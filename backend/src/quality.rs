@@ -1,5 +1,5 @@
 use crate::{
-    App, auth,
+    App, assessment, auth,
     domain::{Result, bad, missing},
     llm,
 };
@@ -14,7 +14,12 @@ use sqlx::Row;
 use std::sync::Arc;
 use uuid::Uuid;
 pub fn routes() -> Router<Arc<App>> {
-    Router::new().route("/attempts/{id}/quality", get(reports).post(enqueue))
+    Router::new()
+        .route("/attempts/{id}/quality", get(reports).post(enqueue))
+        .route(
+            "/attempts/{id}/quality/{report}/apply",
+            axum::routing::post(apply),
+        )
 }
 async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres::PgRow> {
     let row=sqlx::query("SELECT t.*,a.class_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.id=$1").bind(id).fetch_optional(&app.db).await?.ok_or(missing())?;
@@ -76,6 +81,82 @@ async fn enqueue(
     sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'quality',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":question,"rounds":rounds,"dimensions":dimensions,"guidelines":guidelines})).bind(user.id).bind(class).execute(&app.db).await?;
     Ok(Json(json!({"job_id":job})))
 }
+async fn apply(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((id, report_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = access(&app, &user, id).await?;
+    if row.get::<String, _>("status") == "working" {
+        return Err(bad("学生仍在作答"));
+    }
+    let weight = body["weight"].as_f64().ok_or(bad("请输入质量审阅计分权重"))?;
+    if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
+        return Err(bad("质量审阅计分权重应在 0 至 1 之间"));
+    }
+    let report_row = sqlx::query(
+        "SELECT question_id,report FROM quality_reports WHERE id=$1 AND attempt_id=$2",
+    )
+    .bind(report_id)
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(missing())?;
+    let question_id: String = report_row.get("question_id");
+    let report: Value = report_row.get("report");
+    let quality_score = report["score"].as_f64().ok_or(bad("质量审阅分数无效"))?;
+    if !quality_score.is_finite() || !(0.0..=100.0).contains(&quality_score) {
+        return Err(bad("质量审阅分数无效"));
+    }
+    let questions: Value = row.get("questions");
+    let question = questions
+        .as_array()
+        .and_then(|items| items.iter().find(|q| q["id"] == question_id && q["type"] == "java"))
+        .ok_or(bad("编程题不存在"))?;
+    let max_score = question["points"].as_f64().ok_or(bad("题目分值无效"))?;
+    let mut grading: Value = row.get("grading");
+    let entry = grading
+        .as_object_mut()
+        .and_then(|items| items.get_mut(&question_id))
+        .ok_or(bad("请先完成功能判题或教师评分"))?;
+    if entry["status"] != "graded" {
+        return Err(bad("请先完成功能判题或教师评分"));
+    }
+    let functional_score = entry["functional_score"]
+        .as_f64()
+        .or_else(|| entry["score"].as_f64())
+        .ok_or(bad("功能评分无效"))?;
+    if !functional_score.is_finite() || functional_score < 0.0 || functional_score > max_score {
+        return Err(bad("功能评分无效"));
+    }
+    let combined = ((functional_score * (1.0 - weight)
+        + max_score * (quality_score / 100.0) * weight)
+        * 10000.0)
+        .round()
+        / 10000.0;
+    entry["functional_score"] = json!(functional_score);
+    entry["quality_score"] = json!(quality_score);
+    entry["quality_weight"] = json!(weight);
+    entry["quality_report_id"] = json!(report_id);
+    entry["score"] = json!(combined);
+    entry["manual_override"] = json!(true);
+
+    let mut tx = app.db.begin().await?;
+    assessment::update_grade(&mut tx, id, &grading).await?;
+    let class_id: Uuid = row.get("class_id");
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'quality_grade_applied',$4)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(class_id)
+        .bind(json!({"attempt_id":id,"question_id":question_id,"report_id":report_id,"weight":weight,"functional_score":functional_score,"quality_score":quality_score,"score":combined}))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"question_id":question_id,"score":combined,"functional_score":functional_score,"quality_score":quality_score,"weight":weight})))
+}
+
 fn validate(dimensions: &Value) -> Result<()> {
     let list = dimensions.as_array().ok_or(bad("评分维度格式无效"))?;
     if list.is_empty() || list.len() > 10 {
