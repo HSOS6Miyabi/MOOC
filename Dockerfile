@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 FROM node:22-bookworm-slim AS web
 WORKDIR /build/frontend
 RUN npm install --global pnpm@10
@@ -7,14 +8,21 @@ COPY frontend/ ./
 RUN pnpm build
 
 FROM rust:1.92-bookworm AS rust
-RUN apt-get update && apt-get install -y --no-install-recommends cmake pkg-config && apt-get clean
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends cmake pkg-config
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY backend/ backend/
-RUN --mount=type=cache,id=smartcourse-cargo-registry,target=/usr/local/cargo/registry --mount=type=cache,id=smartcourse-cargo-target,target=/build/target cargo build --release --locked && cp /build/target/release/smartcourse /build/smartcourse
+RUN --mount=type=cache,id=smartcourse-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=smartcourse-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=smartcourse-cargo-target,target=/build/target \
+    cargo build --release --locked && cp /build/target/release/smartcourse /build/smartcourse
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libreoffice-writer libreoffice-impress libreoffice-calc fonts-noto-cjk fonts-liberation && apt-get clean
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libreoffice-writer libreoffice-impress libreoffice-calc fonts-noto-cjk fonts-liberation
 RUN useradd --create-home --uid 10001 smartcourse && mkdir -p /app/frontend /data && chown -R smartcourse:smartcourse /app /data
 WORKDIR /app
 COPY --from=rust /build/smartcourse /usr/local/bin/smartcourse
