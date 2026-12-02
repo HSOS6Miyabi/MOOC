@@ -7,11 +7,13 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
+    response::sse::{Event, Sse},
     routing::{get, post},
 };
+use futures_util::{Stream, stream};
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::sync::{Arc, OnceLock};
+use std::{convert::Infallible, sync::{Arc, OnceLock}};
 use uuid::Uuid;
 fn request_semaphore() -> Arc<tokio::sync::Semaphore> {
     static REQUESTS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
@@ -47,6 +49,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/assistant/conversations", post(create))
         .route("/assistant/conversations/{id}", get(history))
         .route("/assistant/conversations/{id}/messages", post(message))
+        .route(
+            "/assistant/conversations/{id}/messages/stream",
+            post(stream_message),
+        )
 }
 async fn permitted(app: &App, user: &auth::User) -> Result<()> {
     if auth::restricted_exam(app, user.id).await?.is_some() {
@@ -332,6 +338,60 @@ async fn message(
         json!({"id":message_id,"role":"assistant","content":answer,"sources":citations}),
     ))
 }
+fn answer_segments(text: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut chars = 0usize;
+    for ch in text.chars() {
+        current.push(ch);
+        chars += 1;
+        if chars >= 120 || matches!(ch, '。' | '！' | '？' | '\n') {
+            if !current.is_empty() {
+                segments.push(std::mem::take(&mut current));
+                chars = 0;
+            }
+        }
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    if segments.is_empty() {
+        segments.push(String::new());
+    }
+    segments
+}
+
+async fn stream_message(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+    let Json(value) = message(State(app), headers, Path(id), Json(body)).await?;
+    let message_id = value["id"].clone();
+    let sources = value["sources"].clone();
+    let content = value["content"].as_str().unwrap_or("").to_string();
+    let mut events = Vec::new();
+    events.push(
+        Event::default().event("meta").data(
+            json!({"id":message_id,"role":"assistant","sources":sources}).to_string(),
+        ),
+    );
+    for segment in answer_segments(&content) {
+        events.push(
+            Event::default()
+                .event("delta")
+                .data(json!({"content":segment}).to_string()),
+        );
+    }
+    events.push(
+        Event::default()
+            .event("done")
+            .data(json!({"id":message_id}).to_string()),
+    );
+    Ok(Sse::new(stream::iter(events.into_iter().map(Ok))))
+}
+
 async fn tutor(
     app: &App,
     previous: &[Value],
