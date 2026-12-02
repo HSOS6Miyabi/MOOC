@@ -528,6 +528,23 @@ jobs:
           done
           cat .local/judge-worker.log || true
           exit 1
+      - name: Seed Java async end-to-end fixtures
+        env:
+          SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION: java-async-student-session-ci
+          SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION: java-async-admin-session-ci
+        shell: pwsh
+        run: ./tests/java-judge/setup-fixtures.ps1 -DatabaseUrl $env:DATABASE_URL
+      - name: Run Java async end-to-end regression
+        env:
+          SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION: java-async-student-session-ci
+          SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION: java-async-admin-session-ci
+        shell: pwsh
+        run: ./tests/java-judge/run-async-e2e.ps1 -ApiRoot 'http://127.0.0.1:18300/api/v1'
+      - name: Run Java judge retry regression
+        env:
+          SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION: java-async-admin-session-ci
+        shell: pwsh
+        run: ./tests/java-judge/retry-check.ps1 -ApiRoot 'http://127.0.0.1:18300/api/v1' -DatabaseUrl $env:DATABASE_URL
       - name: Execute a persisted Java task through the judge worker
         run: |
           JOB_ID=$(psql "$DATABASE_URL" -Atq <<'SQL'
@@ -568,6 +585,7 @@ jobs:
           if-no-files-found: ignore
           path: |
             .local/piston-java-runtime.json
+            tests/.local/java-async-e2e/
             .local/java-api.log
             .local/judge-worker.log
       - name: Stop Piston
