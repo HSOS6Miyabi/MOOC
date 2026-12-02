@@ -418,8 +418,7 @@ fn xlsx_sheet_manifest<R: std::io::Read + std::io::Seek>(
     reader.config_mut().trim_text(true);
     loop {
         match reader.read_event()? {
-            quick_xml::events::Event::Start(event)
-            | quick_xml::events::Event::Empty(event) => {
+            quick_xml::events::Event::Start(event) | quick_xml::events::Event::Empty(event) => {
                 let qname = event.name();
                 let tag = qname.as_ref();
                 if tag == b"sheet" || tag.ends_with(b":sheet") {
@@ -455,8 +454,7 @@ fn xlsx_sheet_manifest<R: std::io::Read + std::io::Seek>(
         reader.config_mut().trim_text(true);
         loop {
             match reader.read_event()? {
-                quick_xml::events::Event::Start(event)
-                | quick_xml::events::Event::Empty(event) => {
+                quick_xml::events::Event::Start(event) | quick_xml::events::Event::Empty(event) => {
                     let qname = event.name();
                     let tag = qname.as_ref();
                     if tag == b"Relationship" || tag.ends_with(b":Relationship") {
@@ -566,7 +564,9 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
                 } else if tag == b"t" || tag.ends_with(b":t") {
                     in_inline_text = false;
                 } else if tag == b"c" || tag.ends_with(b":c") {
-                    if let Some((row, column)) = position.filter(|(row, column)| *row < 50 && *column < 26) {
+                    if let Some((row, column)) =
+                        position.filter(|(row, column)| *row < 50 && *column < 26)
+                    {
                         let value = match cell_type.as_str() {
                             "s" => raw_value
                                 .parse::<usize>()
@@ -602,7 +602,10 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
             _ => {}
         }
     }
-    while rows.last().is_some_and(|row| row.iter().all(String::is_empty)) {
+    while rows
+        .last()
+        .is_some_and(|row| row.iter().all(String::is_empty))
+    {
         rows.pop();
     }
     Ok(rows)
