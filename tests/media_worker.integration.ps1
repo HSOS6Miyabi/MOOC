@@ -540,8 +540,8 @@ try {
     }
 
     if ($WorkerLifecycleOnly) {
-        $runningCancelUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.invalid_document.file) -Session $script:Session
-        Assert-Status $runningCancelUpload 200 'upload invalid document for running cancellation'
+        $runningCancelUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
+        Assert-Status $runningCancelUpload 200 'upload valid document for running cancellation'
         $runningCancelAssetId = [string]$runningCancelUpload.Json.id
         $runningCancelJobId = Get-JobIdForAsset -AssetId $runningCancelAssetId
         $runningCancelJob = Wait-JobStatus -JobId $runningCancelJobId -ExpectedStatus @('running') -TimeoutSeconds 30
@@ -588,26 +588,34 @@ try {
         Set-Content -LiteralPath $modePath -Value 'timeout' -NoNewline -Encoding ascii
         Write-Host 'INFO automatic retry check uses the synthetic timeout mode.'
     }
+    else {
+        $null = Invoke-Docker -DockerArgs @('stop', $script:WorkerContainer)
+        Write-Host 'INFO failure injection stops the Worker before replacing the validated Office source.'
+    }
     $invalidUploadArgs = @{
-        Path = (Join-Path $fixtureDirectory $manifest.invalid_document.file)
+        Path = (Join-Path $fixtureDirectory $manifest.docx.file)
         Session = $script:Session
     }
     $invalidUpload = Upload-Asset @invalidUploadArgs
-    Assert-Status $invalidUpload 200 'upload invalid synthetic DOCX fixture'
+    Assert-Status $invalidUpload 200 'upload valid DOCX failure-injection fixture'
     $invalidAssetId = [string]$invalidUpload.Json.id
     $failedJobId = Get-JobIdForAsset -AssetId $invalidAssetId
+    $invalidAssetStoragePath = Join-Path $storageDirectory "$invalidAssetId.docx"
+    if (-not $WorkerLifecycleOnly) {
+        Copy-Item -LiteralPath (Join-Path $fixtureDirectory $manifest.invalid_document.file) -Destination $invalidAssetStoragePath -Force
+        $null = Invoke-Docker -DockerArgs @('start', $script:WorkerContainer)
+    }
     $failedJob = Wait-JobStatus -JobId $failedJobId -ExpectedStatus @('failed') -TimeoutSeconds 120
-    Assert-True ($failedJob.tries -eq 3) 'invalid document reaches the configured retry limit'
+    Assert-True ($failedJob.tries -eq 3) 'document conversion reaches the configured retry limit'
     Assert-True (-not [string]::IsNullOrWhiteSpace($failedJob.error)) 'failed document task reports an error'
     $timeoutProcessRows = Invoke-Docker -DockerArgs @('top', $script:WorkerContainer)
-    Assert-True (($timeoutProcessRows -join ' ') -notmatch '(?i)(libreoffice|soffice|sleep(?:\s|$))') 'synthetic timeout attempts leave no wrapper or sleep child process'
+    Assert-True (($timeoutProcessRows -join ' ') -notmatch '(?i)(libreoffice|soffice|sleep(?:\s|$))') 'failed conversion leaves no wrapper or office child process'
 
     if ($WorkerLifecycleOnly) {
         Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
         Write-Host 'INFO failure retry uses the real LibreOffice binary.'
     }
     $validDocumentPath = Join-Path $fixtureDirectory $manifest.docx.file
-    $invalidAssetStoragePath = Join-Path $storageDirectory "$invalidAssetId.docx"
     Copy-Item -LiteralPath $validDocumentPath -Destination $invalidAssetStoragePath -Force
     $retryFailed = Invoke-Api -Method POST -Path "/jobs/$failedJobId/retry" -Session $script:Session
     Assert-Status $retryFailed 200 'retry failed media task'
