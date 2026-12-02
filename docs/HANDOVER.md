@@ -8,7 +8,7 @@
 
 原始实施计划已经重新按阶段 6 到阶段 1 逆序审查，并补入发现的功能缺项和对应自动化。由于当前代码晚于最后一次完整成功验证 CI run #179，阶段 1 至阶段 6 当前均为“待测试（当前修改后）”。run #179 只作为提交 `029d6706aa33981a64109b1a33a9fd5cb927d531` 的历史验证记录。
 
-本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn 风格组件、身份资料同步策略、资料分层目录、Markdown 独立预览与无损插图、讨论编辑与无损图片、视频倍速、安全考试学号名单导入与跨标签页同步、教师可配置质量审阅计分权重、相似代码行位置、AI 班级资料检索和提示词注入测试、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署和跨浏览器检查。
+本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn/ui 公共组件、身份资料三种同步策略、资料分层目录、Markdown 独立预览/安全渲染/图片粘贴拖放、静态 WebP 限制、讨论编辑与无损图片、视频倍速和编码前后大小、安全考试学号名单导入/跨标签页同步/旧 SSE 终止、质量审阅结构化结果/提示词/额度/优先级/计分权重、相似代码行位置、AI 班级资料检索/提示词/额度/优先级和提示词注入测试、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署和跨浏览器检查。
 
 ## 配置清单
 
@@ -17,6 +17,9 @@
 - `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`。
 - `IMAGE_CONCURRENCY`、`VIDEO_CONCURRENCY`、`DOCUMENT_CONCURRENCY`、`MEDIA_METADATA_CONCURRENCY`。
 - `JUDGE_CONCURRENCY`、`QUALITY_CONCURRENCY`、`SIMILARITY_CONCURRENCY`。
+- `AI_MODEL_CONCURRENCY`、`ASSISTANT_MODEL_PRIORITY`、`QUALITY_MODEL_PRIORITY`。
+- `ASSISTANT_CONCURRENCY`、`ASSISTANT_RATE_LIMIT_PER_MINUTE`、`ASSISTANT_PROMPT_PREFIX`。
+- `QUALITY_PROMPT_PREFIX`、`QUALITY_MAX_CALLS_PER_JOB`、`NGINX_PORT`。
 
 详细含义见 CONFIGURATION.md；Nginx/Caddy、独立判题节点、GPU、备份恢复见 DEPLOYMENT.md。
 
