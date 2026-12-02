@@ -96,6 +96,8 @@ DELETE FROM learning_events WHERE class_id IN (SELECT id FROM classes WHERE owne
 DELETE FROM progress WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
     OR user_id=(SELECT id FROM users WHERE username=$student);
 DELETE FROM comments WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM audit_log WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
+    OR actor_id IN (SELECT id FROM users WHERE username IN ($teacher,$student));
 DELETE FROM assessments WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM question_bank WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM invites WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
