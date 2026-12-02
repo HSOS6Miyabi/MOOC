@@ -1,6 +1,6 @@
 param(
     [string]$ApiPort = '18310',
-    [string]$Image = $Image,
+    [string]$Image = 'smartcourse:test',
     [switch]$WorkerLifecycleOnly
 )
 
@@ -294,8 +294,8 @@ try {
     if ($WorkerLifecycleOnly) {
         $compileWrapper = @(
             'run', '--rm',
-            '--volume', "${storageWslPath}:/test-tools",
-            '--volume', "${testsWslPath}:/tests",
+            '--volume', "${storageDockerPath}:/test-tools",
+            '--volume', "${testsDockerPath}:/tests",
             'rust:1.92-bookworm', 'rustc',
             '/tests/libreoffice_test_wrapper.rs',
             '-o', '/test-tools/libreoffice-wrapper'
@@ -303,7 +303,7 @@ try {
         $null = Invoke-Docker -DockerArgs $compileWrapper
         $setWrapperExecutable = @(
             'run', '--rm', '--user', 'root',
-            '--volume', "${storageWslPath}:/test-tools",
+            '--volume', "${storageDockerPath}:/test-tools",
             '--entrypoint', 'chmod', $Image,
             '+x', '/test-tools/libreoffice-wrapper'
         )
@@ -342,7 +342,7 @@ try {
     $null = Invoke-Docker -DockerArgs @(
         'run', '-d', '--name', $script:ApiContainer, '--network', $script:NetworkName,
         '--publish', "127.0.0.1:${ApiPort}:18300",
-        '--volume', "${storageWslPath}:/data",
+        '--volume', "${storageDockerPath}:/data",
         '--env', "DATABASE_URL=$($script:DbUrl)",
         '--env', 'STORAGE_PATH=/data',
         '--env', 'BIND_ADDRESS=0.0.0.0:18300',
@@ -381,14 +381,14 @@ try {
 
     $workerCommand = @(
         'run', '-d', '--name', $script:WorkerContainer, '--network', $script:NetworkName,
-        '--volume', "${storageWslPath}:/data",
+        '--volume', "${storageDockerPath}:/data",
         '--env', "DATABASE_URL=$($script:DbUrl)",
         '--env', 'STORAGE_PATH=/data',
         '--env', 'WORKER_CONCURRENCY=1'
     )
     if ($WorkerLifecycleOnly) {
         $workerCommand += @(
-            '--volume', "${storageWslPath}:/test-tools",
+            '--volume', "${storageDockerPath}:/test-tools",
             '--env', 'DOCUMENT_TIMEOUT_SECONDS=5',
             '--env', 'LIBREOFFICE_PATH=/test-tools/libreoffice-wrapper'
         )
@@ -453,7 +453,7 @@ try {
     }
 
     $videoCommand = @(
-        'run', '--rm', '--entrypoint', 'ffmpeg', '--volume', "${fixtureWslPath}:/media",
+        'run', '--rm', '--entrypoint', 'ffmpeg', '--volume', "${fixtureDockerPath}:/media",
         $Image, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
         '-i', 'testsrc2=size=640x360:rate=24:duration=8', '-c:v', 'mpeg4', '-q:v', '4',
         '-pix_fmt', 'yuv420p', '-an', '-movflags', '+faststart', '-y', '/media/source.mp4'
