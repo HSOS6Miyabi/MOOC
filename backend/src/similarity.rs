@@ -143,7 +143,7 @@ fn locations(source: &str, shared: &BTreeSet<String>) -> Vec<Value> {
             hits.push(index + 1);
         }
     }
-    let mut ranges = Vec::new();
+    let mut ranges: Vec<[usize; 2]> = Vec::new();
     for line in hits {
         if let Some(last) = ranges.last_mut() {
             if last[1] + 1 == line {
