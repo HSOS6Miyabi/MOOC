@@ -315,11 +315,12 @@ async fn validate_item(
 }
 
 async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
-    let kind: String = sqlx::query_scalar("SELECT kind FROM collections WHERE id=$1 AND NOT deleted")
-        .bind(collection)
-        .fetch_optional(&app.db)
-        .await?
-        .ok_or(crate::domain::missing())?;
+    let kind: String =
+        sqlx::query_scalar("SELECT kind FROM collections WHERE id=$1 AND NOT deleted")
+            .bind(collection)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(crate::domain::missing())?;
     let raw = body["chapter"].as_str().unwrap_or("").trim();
     if kind != "resource" {
         if raw.chars().count() > 200 {
@@ -329,7 +330,11 @@ async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<Stri
     }
     let normalized = raw.replace('\\', "/");
     let mut segments = Vec::new();
-    for segment in normalized.split('/').map(str::trim).filter(|part| !part.is_empty()) {
+    for segment in normalized
+        .split('/')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
         if segment == "." || segment == ".." {
             return Err(bad("资料目录不能包含 . 或 .."));
         }
