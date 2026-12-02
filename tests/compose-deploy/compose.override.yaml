@@ -1,0 +1,59 @@
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:15436:5432"
+  api:
+    ports: !override
+      - "127.0.0.1:18309:18300"
+    environment:
+      PUBLIC_URL: http://127.0.0.1:18309
+      AI_BASE_URL: ${AI_BASE_URL}
+      AI_MODEL: ${AI_MODEL}
+      AI_API_KEY: ${AI_API_KEY}
+      LDAP_URL: ${LDAP_URL}
+      LDAP_BASE_DN: ${LDAP_BASE_DN}
+      LDAP_BIND_DN: ${LDAP_BIND_DN}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD}
+      LDAP_USER_ATTRIBUTE: uid
+      LDAP_IDENTITY_ATTRIBUTE: uid
+      LDAP_CAS_ATTRIBUTE: uid
+      LDAP_DISPLAY_NAME_ATTRIBUTE: displayName
+      LDAP_EMAIL_ATTRIBUTE: mail
+      LDAP_STUDENT_NO_ATTRIBUTE: employeeNumber
+      LDAP_DEPARTMENT_ATTRIBUTE: departmentNumber
+    volumes:
+      - ./tests/.local/compose-deploy-validation/PLACEHOLDER/storage:/data
+  worker:
+    volumes:
+      - ./tests/.local/compose-deploy-validation/PLACEHOLDER/storage:/data
+  storage-init:
+    volumes:
+      - ./tests/.local/compose-deploy-validation/PLACEHOLDER/storage:/data
+  api-uid-check:
+    image: smartcourse:local
+    entrypoint: ["id"]
+    command: ["-u"]
+    restart: "no"
+  storage-init-volume:
+    image: smartcourse:local
+    user: "0:0"
+    entrypoint: ["chown"]
+    command: ["-R", "10001:10001", "/data"]
+    volumes:
+      - validation-storage-volume:/data
+    restart: "no"
+  storage-check-volume:
+    image: smartcourse:local
+    user: "10001:10001"
+    entrypoint: ["sh"]
+    command: ["-c", "touch /data/nonroot-write-check && stat -c '%u:%g' /data/nonroot-write-check"]
+    volumes:
+      - validation-storage-volume:/data
+    depends_on:
+      storage-init-volume:
+        condition: service_completed_successfully
+    restart: "no"
+
+volumes:
+  validation-storage-volume:
+    name: smartcourse-compose-validation-v2-storage-volume

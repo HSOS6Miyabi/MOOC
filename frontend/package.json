@@ -17,7 +17,7 @@
     "@uiw/react-codemirror": "^4.23.0",
     "@codemirror/lang-java": "^6.0.1",
     "@ffmpeg/ffmpeg": "^0.12.15",
-    "@ffmpeg/core-mt": "^0.12.10",
+    "@ffmpeg/core-mt": "0.12.10",
     "echarts": "^5.6.0",
     "pdfjs-dist": "^4.10.38"
   },

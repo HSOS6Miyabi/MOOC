@@ -20,7 +20,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 班级关联 | /classes/{id}/collections |
 | 文件与预览 | /assets、/assets/{id}/metadata、/assets/{id}/preview |
 | 分片上传 | /uploads、/uploads/{id}/chunks/{position}、/uploads/{id}/complete |
-| 编码任务 | /assets/{id}/encode、/media/encoders、/jobs/{id} |
+| 编码任务 | /assets/{id}/encode、/media/encoders、/jobs/{id}、/jobs/{id}/cancel、/jobs/{id}/retry |
 | 评论 | /classes/{id}/comments |
 | 学习记录 | /classes/{class}/items/{item}/learning、/classes/{class}/progress |
 | 统计 | /classes/{class}/statistics、/classes/{class}/assessment-statistics |
@@ -75,4 +75,4 @@ VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。消息接口接收 content，回复包含 content 和 sources。对话只属于创建者。
 
-质量审阅请求包含 question_id、rounds、dimensions 和 guidelines。每个维度有 name 与 max，满分合计为 100。报告独立保存，不修改作答成绩。质量报告与相似度结果仅教师可见。
+AI 代码质量审阅请求包含 question_id、rounds、dimensions 和 guidelines。每个维度有 name 与 max，满分合计为 100。报告独立保存，不修改作答成绩。质量报告与相似度结果仅教师可见。

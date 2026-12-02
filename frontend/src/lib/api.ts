@@ -4,22 +4,22 @@ export type Course={id:string;deleted?:boolean;title:string;description:string;k
 export type Asset={id:string;url:string;media_type:string;state:string;size:number;metadata:Record<string,unknown>};
 export class ApiError extends Error{constructor(message:string,public status:number){super(message);this.name='ApiError';}}
 
-export async function request<T=any>(path:string,method='GET',body?:unknown):Promise<T>{
+export async function request<T=any>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
  const form=body instanceof FormData;
- const response=await fetch('/api/v1'+path,{method,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
+ const response=await fetch('/api/v1'+path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
  if(!response.ok){if(response.status===423)window.dispatchEvent(new Event('access-mode-changed'));const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
-export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void):Promise<Asset>{
+export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
   const key='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);let state:any=null;
-  const existing=localStorage.getItem(key);if(existing){try{state=await request(`/uploads/${existing}`);}catch{localStorage.removeItem(key);}}
-  if(!state){state=await request('/uploads','POST',{name:file.name,size:file.size});localStorage.setItem(key,state.id);}
+  const existing=localStorage.getItem(key);if(existing){try{state=await request(`/uploads/${existing}`,'GET',undefined,signal);}catch(error){if(signal?.aborted)throw error;localStorage.removeItem(key);}}
+  if(!state){state=await request('/uploads','POST',{name:file.name,size:file.size},signal);localStorage.setItem(key,state.id);}
   const received=new Set<number>(state.received);for(let position=0;position<state.chunks;position++){
-   if(!received.has(position)){const response=await fetch(`/api/v1/uploads/${state.id}/chunks/${position}`,{method:'PUT',headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*state.chunk_size,Math.min(file.size,(position+1)*state.chunk_size))});if(!response.ok){const error=await response.json().catch(()=>({}));throw new Error(error.error||'分片上传失败，请重新选择同一文件继续上传。');}}
+   if(!received.has(position)){const response=await fetch(`/api/v1/uploads/${state.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*state.chunk_size,Math.min(file.size,(position+1)*state.chunk_size))});if(!response.ok){const error=await response.json().catch(()=>({}));throw new Error(error.error||'分片上传失败，请重新选择同一文件继续上传。');}}
    onProgress?.((position+1)/state.chunks*100);
   }
-  const asset=await request<Asset>(`/uploads/${state.id}/complete`,'POST',{});localStorage.removeItem(key);return asset;
+  const asset=await request<Asset>(`/uploads/${state.id}/complete`,'POST',{},signal);localStorage.removeItem(key);return asset;
  }
- const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);const asset=await request<Asset>('/assets','POST',data);onProgress?.(100);return asset;
+ const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);const asset=await request<Asset>('/assets','POST',data,signal);onProgress?.(100);return asset;
 }

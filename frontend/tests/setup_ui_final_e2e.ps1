@@ -1,0 +1,162 @@
+param(
+    [string]$ConfigPath = '',
+    [string]$PostgresContainer = '',
+    [string]$Database = '',
+    [string]$DatabaseUser = '',
+    [switch]$Cleanup
+)
+
+$ErrorActionPreference = 'Stop'
+$workspaceRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
+    $ConfigPath = Join-Path $workspaceRoot '.local\ui-final-e2e-session.json'
+}
+if ([string]::IsNullOrWhiteSpace($PostgresContainer)) {
+    $PostgresContainer = if ([string]::IsNullOrWhiteSpace($env:SMARTCOURSE_TEST_POSTGRES_CONTAINER)) { 'smartcourse-postgres' } else { $env:SMARTCOURSE_TEST_POSTGRES_CONTAINER }
+}
+if ([string]::IsNullOrWhiteSpace($Database)) {
+    $Database = if ([string]::IsNullOrWhiteSpace($env:SMARTCOURSE_TEST_POSTGRES_DATABASE)) { 'smartcourse' } else { $env:SMARTCOURSE_TEST_POSTGRES_DATABASE }
+}
+if ([string]::IsNullOrWhiteSpace($DatabaseUser)) {
+    $DatabaseUser = if ([string]::IsNullOrWhiteSpace($env:SMARTCOURSE_TEST_POSTGRES_USER)) { 'smartcourse' } else { $env:SMARTCOURSE_TEST_POSTGRES_USER }
+}
+
+function Invoke-TestSql {
+    param([Parameter(Mandatory)][string]$Sql)
+    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i $PostgresContainer psql -U $DatabaseUser -d $Database -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "PostgreSQL fixture command failed with exit code $exitCode."
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function ConvertTo-SqlLiteral {
+    param([Parameter(Mandatory)][string]$Value)
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function New-SessionToken {
+    return [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+}
+
+if ($Cleanup) {
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        throw "Fixture configuration was not found: $ConfigPath"
+    }
+    $fixture = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    foreach ($role in @('teacher', 'student')) {
+        $username = [string]$fixture.users.$role.username
+        if ($username -notmatch '^it-ui-e2e-(teacher|student)-[0-9a-f]{8}$') {
+            throw "Cleanup refused an unexpected synthetic username: $username"
+        }
+    }
+    $teacher = ConvertTo-SqlLiteral ([string]$fixture.users.teacher.username)
+    $student = ConvertTo-SqlLiteral ([string]$fixture.users.student.username)
+    $adminToken = ConvertTo-SqlLiteral ([string]$fixture.users.admin.session)
+    $teacherToken = ConvertTo-SqlLiteral ([string]$fixture.users.teacher.session)
+    $studentToken = ConvertTo-SqlLiteral ([string]$fixture.users.student.session)
+    $cleanupSql = @"
+BEGIN;
+DELETE FROM exam_events WHERE attempt_id IN (
+    SELECT a.id FROM attempts a JOIN assessments e ON e.id=a.assessment_id
+    JOIN classes c ON c.id=e.class_id WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
+DELETE FROM jobs WHERE owner_id IN (SELECT id FROM users WHERE username IN ($teacher,$student))
+    OR class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM secure_exam_participants WHERE policy_id IN (
+    SELECT s.id FROM secure_exams s JOIN assessments e ON e.id=s.assessment_id
+    JOIN classes c ON c.id=e.class_id WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
+DELETE FROM secure_exams WHERE assessment_id IN (
+    SELECT e.id FROM assessments e JOIN classes c ON c.id=e.class_id
+    WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
+DELETE FROM attempts WHERE assessment_id IN (
+    SELECT e.id FROM assessments e JOIN classes c ON c.id=e.class_id
+    WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
+DELETE FROM ai_messages WHERE conversation_id IN (
+    SELECT id FROM ai_conversations WHERE user_id=(SELECT id FROM users WHERE username=$student)
+);
+DELETE FROM ai_conversations WHERE user_id=(SELECT id FROM users WHERE username=$student);
+DELETE FROM learning_events WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
+    OR user_id=(SELECT id FROM users WHERE username=$student);
+DELETE FROM progress WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
+    OR user_id=(SELECT id FROM users WHERE username=$student);
+DELETE FROM comments WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM assessments WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM question_bank WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM invites WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM class_collections WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM members WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
+    OR user_id IN (SELECT id FROM users WHERE username IN ($teacher,$student));
+DELETE FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
+DELETE FROM item_revisions WHERE item_id IN (
+    SELECT i.id FROM items i JOIN collections c ON c.id=i.collection_id
+    WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
+DELETE FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM collaborators WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
+DELETE FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
+DELETE FROM sessions WHERE token IN ($adminToken,$teacherToken,$studentToken);
+DELETE FROM users WHERE username IN ($teacher,$student);
+COMMIT;
+"@
+    Invoke-TestSql -Sql $cleanupSql | Out-Null
+    Write-Output "Synthetic UI users and their class data were removed. Local session file remains at $ConfigPath."
+    exit 0
+}
+
+if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+    throw "Fixture configuration already exists: $ConfigPath. Choose another -ConfigPath or clean the previous fixture first."
+}
+$adminId = (Invoke-TestSql -Sql "SELECT id::text FROM users WHERE username='admin';").Trim()
+if ([string]::IsNullOrWhiteSpace($adminId)) {
+    throw 'The local administrator account was not found in the configured database.'
+}
+$suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$teacherUser = "it-ui-e2e-teacher-$suffix"
+$studentUser = "it-ui-e2e-student-$suffix"
+$teacherId = [guid]::NewGuid().ToString()
+$studentId = [guid]::NewGuid().ToString()
+$teacherSession = New-SessionToken
+$studentSession = New-SessionToken
+$adminSession = New-SessionToken
+$teacherUserSql = ConvertTo-SqlLiteral $teacherUser
+$studentUserSql = ConvertTo-SqlLiteral $studentUser
+$teacherNameSql = ConvertTo-SqlLiteral "UI E2E Teacher $suffix"
+$studentNameSql = ConvertTo-SqlLiteral "UI E2E Student $suffix"
+$teacherIdSql = ConvertTo-SqlLiteral $teacherId
+$studentIdSql = ConvertTo-SqlLiteral $studentId
+$teacherSessionSql = ConvertTo-SqlLiteral $teacherSession
+$studentSessionSql = ConvertTo-SqlLiteral $studentSession
+$adminSessionSql = ConvertTo-SqlLiteral $adminSession
+$setupSql = @"
+BEGIN;
+INSERT INTO users(id,username,display_name,platform_role,external_id) VALUES
+($teacherIdSql,$teacherUserSql,$teacherNameSql,'teacher',$teacherUserSql),
+($studentIdSql,$studentUserSql,$studentNameSql,'student',$studentUserSql);
+INSERT INTO sessions(token,user_id,expires_at) VALUES
+($teacherSessionSql,$teacherIdSql,now()+interval '8 hours'),
+($studentSessionSql,$studentIdSql,now()+interval '8 hours'),
+($adminSessionSql,'$adminId'::uuid,now()+interval '8 hours');
+COMMIT;
+"@
+Invoke-TestSql -Sql $setupSql | Out-Null
+$config = [ordered]@{
+    origin = 'http://localhost:5174'
+    users = [ordered]@{
+        admin = [ordered]@{ username = 'admin'; session = $adminSession }
+        teacher = [ordered]@{ username = $teacherUser; displayName = "UI E2E Teacher $suffix"; session = $teacherSession }
+        student = [ordered]@{ username = $studentUser; displayName = "UI E2E Student $suffix"; session = $studentSession }
+    }
+}
+$configDirectory = Split-Path -Parent $ConfigPath
+if (-not (Test-Path -LiteralPath $configDirectory -PathType Container)) {
+    $null = New-Item -ItemType Directory -Path $configDirectory -Force
+}
+$json = $config | ConvertTo-Json -Depth 6
+[System.IO.File]::WriteAllText($ConfigPath, $json, [System.Text.UTF8Encoding]::new($false))
+Write-Output "Created synthetic teacher/student sessions. Config file: $ConfigPath"
+Write-Output "Teacher: $teacherUser; student: $studentUser"

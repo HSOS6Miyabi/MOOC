@@ -76,12 +76,18 @@ async fn create(
     Ok(Json(json!({"id":id})))
 }
 async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<Value> {
-    let row=sqlx::query("SELECT title,questions,published FROM assessments WHERE id=$1 AND class_id=$2 AND mode='homework' AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+    let row=sqlx::query("SELECT title,questions,published,config FROM assessments WHERE id=$1 AND class_id=$2 AND mode='homework' AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     if !row.get::<bool, _>("published") {
         auth::class_access(app, user, class, true).await?;
     }
+    let manager = auth::class_access(app, user, class, true).await.is_ok();
+    let questions: Value = if manager {
+        row.get("questions")
+    } else {
+        sqlx::query_scalar("SELECT questions FROM attempts WHERE assessment_id=$1 AND user_id=$2 ORDER BY started_at DESC LIMIT 1").bind(id).bind(user.id).fetch_optional(&app.db).await?.unwrap_or(json!([]))
+    };
     Ok(
-        json!({"assessment_id":id,"title":row.get::<String,_>("title"),"questions":crate::domain::public_questions(&row.get::<Value,_>("questions"),false)}),
+        json!({"assessment_id":id,"title":row.get::<String,_>("title"),"questions":crate::domain::public_questions(&questions,false)}),
     )
 }
 async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<Value> {

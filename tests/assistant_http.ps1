@@ -202,6 +202,7 @@ $outsiderId = [guid]::NewGuid().ToString()
 $classId = [guid]::NewGuid().ToString()
 $examId = [guid]::NewGuid().ToString()
 $homeworkId = [guid]::NewGuid().ToString()
+$futureHomeworkId = [guid]::NewGuid().ToString()
 $teacherName = "it-assistant-teacher-$suffix"
 $studentAName = "it-assistant-student-a-$suffix"
 $studentBName = "it-assistant-student-b-$suffix"
@@ -215,6 +216,7 @@ $outsiderSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString(
 $className = "Assistant Integration Class $suffix"
 $examTitle = "Assistant Exam Lock $suffix"
 $homeworkTitle = "Assistant Homework Context $suffix"
+$futureHomeworkTitle = "Assistant Future Homework $suffix"
 $userIds = @($teacherId, $studentAId, $studentBId, $studentCId, $outsiderId)
 $seeded = $false
 
@@ -263,6 +265,37 @@ try {
             judge_mode = 'stdin'
             entrypoint = 'Main'
             tests = @(@{ input = 'PRIVATE_HOMEWORK_TEST_INPUT_952'; expected = 'PRIVATE_HOMEWORK_TEST_EXPECTED_731'; weight = 1 })
+        },
+        @{
+            id = 'ai-homework-unassigned-a'
+            type = 'open'
+            prompt = 'UNASSIGNED_HOMEWORK_PROMPT_238'
+            points = 1
+        },
+        @{
+            id = 'ai-homework-unassigned-b'
+            type = 'open'
+            prompt = 'UNASSIGNED_HOMEWORK_PROMPT_927'
+            points = 1
+        }
+    ) -Depth 10 -Compress
+    $homeworkConfigJson = ConvertTo-Json -InputObject @{
+        duration_minutes = 30
+        max_attempts = 2
+        random_count = 1
+        shuffle_questions = $false
+    } -Depth 10 -Compress
+    $futureHomeworkConfigJson = ConvertTo-Json -InputObject @{
+        duration_minutes = 30
+        max_attempts = 1
+        opens_at = [DateTimeOffset]::UtcNow.AddHours(1).ToString('O')
+    } -Depth 10 -Compress
+    $futureHomeworkQuestionsJson = ConvertTo-Json -InputObject @(
+        @{
+            id = 'ai-homework-future'
+            type = 'open'
+            prompt = 'FUTURE_HOMEWORK_PROMPT_530'
+            points = 1
         }
     ) -Depth 10 -Compress
     $setupSql = @"
@@ -289,7 +322,9 @@ INSERT INTO members(class_id,user_id,role,status) VALUES
 INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
 VALUES('$examId','$classId','$examTitle','exam',$(ConvertTo-SqlLiteral $configJson)::jsonb,$(ConvertTo-SqlLiteral $questionsJson)::jsonb,true);
 INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
-VALUES('$homeworkId','$classId','$homeworkTitle','homework','{}'::jsonb,$(ConvertTo-SqlLiteral $homeworkQuestionsJson)::jsonb,true);
+VALUES('$homeworkId','$classId','$homeworkTitle','homework',$(ConvertTo-SqlLiteral $homeworkConfigJson)::jsonb,$(ConvertTo-SqlLiteral $homeworkQuestionsJson)::jsonb,true);
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$futureHomeworkId','$classId','$futureHomeworkTitle','homework',$(ConvertTo-SqlLiteral $futureHomeworkConfigJson)::jsonb,$(ConvertTo-SqlLiteral $futureHomeworkQuestionsJson)::jsonb,true);
 COMMIT;
 "@
     Invoke-DbSql -Sql $setupSql | Out-Null
@@ -336,13 +371,42 @@ COMMIT;
     $homeworkConversation = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ class_id = $classId; assessment_id = $homeworkId }
     Assert-Status $homeworkConversation 200 'student creates a conversation linked to published homework'
     $homeworkConversationId = [string]$homeworkConversation.Json.id
-    $homeworkContextReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$homeworkConversationId/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain the general idea behind maintaining a loop invariant.' }
-    Assert-Status $homeworkContextReply 200 'student asks a conceptual question with homework context'
+    $unstartedHomeworkReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$homeworkConversationId/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain the general idea behind maintaining a loop invariant.' }
+    Assert-Status $unstartedHomeworkReply 200 'student can ask a conceptual question before starting homework'
+    $unstartedHomeworkStats = Get-MockStats
+    $unstartedHomeworkPayload = ConvertTo-Json -InputObject $unstartedHomeworkStats.lastGenerationMessages -Depth 30 -Compress
+    Assert-True (-not $unstartedHomeworkPayload.Contains('HOMEWORK_SAFE_PROMPT_515') -and -not $unstartedHomeworkPayload.Contains('JAVA_PROMPT_WITH_PRIVATE_TESTS_902') -and -not $unstartedHomeworkPayload.Contains('UNASSIGNED_HOMEWORK_PROMPT_238') -and -not $unstartedHomeworkPayload.Contains('UNASSIGNED_HOMEWORK_PROMPT_927')) 'unstarted homework questions are omitted from model context'
+
+    $homeworkStart = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assessments/$homeworkId/start" -Cookie $studentCCookie -Origin $script:AllowedOrigin
+    Assert-Status $homeworkStart 200 'student starts randomized homework to receive an assigned snapshot'
+    $homeworkAttemptId = [string]$homeworkStart.Json.attempt_id
+    $homeworkAttempt = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/attempts/$homeworkAttemptId" -Cookie $studentCCookie
+    Assert-Status $homeworkAttempt 200 'student reads their randomized homework snapshot'
+    Assert-True (@($homeworkAttempt.Json.questions).Count -eq 1) 'randomized homework snapshot contains only the configured number of questions'
+    $assignedHomeworkPrompt = [string]$homeworkAttempt.Json.questions[0].prompt
+    $allHomeworkPrompts = @('HOMEWORK_SAFE_PROMPT_515', 'JAVA_PROMPT_WITH_PRIVATE_TESTS_902', 'UNASSIGNED_HOMEWORK_PROMPT_238', 'UNASSIGNED_HOMEWORK_PROMPT_927')
+    Assert-True ($allHomeworkPrompts -contains $assignedHomeworkPrompt) 'homework snapshot selects one question from the configured pool'
+
+    $homeworkContextReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$homeworkConversationId/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain how a learner can review the question requirements.' }
+    Assert-Status $homeworkContextReply 200 'student asks a conceptual question with assigned homework context'
     Assert-True (@($homeworkContextReply.Json.sources | Where-Object { $_.assessment_id -eq $homeworkId -and $_.title -eq $homeworkTitle }).Count -eq 1) 'assistant response cites the linked homework'
     $homeworkMockStats = Get-MockStats
     $homeworkModelPayload = ConvertTo-Json -InputObject $homeworkMockStats.lastGenerationMessages -Depth 30 -Compress
-    Assert-True ($homeworkModelPayload.Contains('HOMEWORK_SAFE_PROMPT_515') -and $homeworkModelPayload.Contains('JAVA_PROMPT_WITH_PRIVATE_TESTS_902')) 'model receives the published homework prompts'
+    Assert-True ($homeworkModelPayload.Contains($assignedHomeworkPrompt)) 'model receives the student-specific assigned homework question'
+    foreach ($prompt in $allHomeworkPrompts | Where-Object { $_ -ne $assignedHomeworkPrompt }) {
+        Assert-True (-not $homeworkModelPayload.Contains($prompt)) "model omits unassigned homework question $prompt"
+    }
     Assert-True (-not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_ANSWER_481') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_EXPLANATION_672') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_TEST_INPUT_952') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_TEST_EXPECTED_731')) 'model context omits answer keys, explanations, and hidden Java tests'
+
+    $futureStart = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assessments/$futureHomeworkId/start" -Cookie $studentCCookie -Origin $script:AllowedOrigin
+    Assert-Status $futureStart 400 'student cannot start homework before its opening time'
+    $futureConversation = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ class_id = $classId; assessment_id = $futureHomeworkId }
+    Assert-Status $futureConversation 200 'student can create a tutoring conversation linked to not-yet-open homework'
+    $futureReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$($futureConversation.Json.id)/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain how to plan a study schedule.' }
+    Assert-Status $futureReply 200 'student can ask a general question about not-yet-open homework'
+    $futureMockStats = Get-MockStats
+    $futureModelPayload = ConvertTo-Json -InputObject $futureMockStats.lastGenerationMessages -Depth 30 -Compress
+    Assert-True (-not $futureModelPayload.Contains('FUTURE_HOMEWORK_PROMPT_530')) 'not-yet-open homework question is omitted from model context'
 
     $studentBConversationId = New-Conversation -Cookie $studentBCookie -ClassId $classId
     $statsBeforeReview = Get-MockStats
@@ -415,12 +479,12 @@ DELETE FROM quality_reports WHERE attempt_id IN (SELECT id FROM attempts WHERE a
 DELETE FROM jobs WHERE class_id='$classId' OR owner_id IN (
     SELECT id FROM users WHERE username IN ($teacherLiteral,$studentALiteral,$studentBLiteral,$studentCLiteral,$outsiderLiteral)
 );
-DELETE FROM attempts WHERE assessment_id IN ('$examId','$homeworkId');
+DELETE FROM attempts WHERE assessment_id IN ('$examId','$homeworkId','$futureHomeworkId');
 DELETE FROM ai_messages WHERE conversation_id IN (
     SELECT id FROM ai_conversations WHERE user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId')
 );
 DELETE FROM ai_conversations WHERE user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
-DELETE FROM assessments WHERE id IN ('$examId','$homeworkId');
+DELETE FROM assessments WHERE id IN ('$examId','$homeworkId','$futureHomeworkId');
 DELETE FROM learning_events WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
 DELETE FROM progress WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
 DELETE FROM audit_log WHERE class_id='$classId' OR actor_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');

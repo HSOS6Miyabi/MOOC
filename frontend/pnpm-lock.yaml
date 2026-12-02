@@ -12,7 +12,7 @@ importers:
         specifier: ^6.0.1
         version: 6.0.2
       '@ffmpeg/core-mt':
-        specifier: ^0.12.10
+        specifier: 0.12.10
         version: 0.12.10
       '@ffmpeg/ffmpeg':
         specifier: ^0.12.15

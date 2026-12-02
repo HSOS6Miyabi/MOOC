@@ -9,7 +9,6 @@
 **/test-results/
 /frontend/playwright-report/
 /.playwright-mcp/
-/frontend/public/favicon.svg
 /storage/
 **/__pycache__/
 *.log

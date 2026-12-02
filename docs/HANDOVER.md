@@ -8,7 +8,7 @@
 
 主要业务代码已编写，基础构建、课堂和身份协议、考试 HTTP、主要管理与考试浏览器流程已检查。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md 中的阶段状态及待完成工作，再检查当前文件，避免覆盖期间发生的修改。
 
-测试使用分别配置的 API 和数据库：考试专项使用 18303，媒体专项使用独立 Docker 环境与 18310，AI 模拟检查使用 18314/18315，质量审阅使用 18306/18307；前端开发使用 localhost:5173。各测试服务采用独立端口和合成数据。
+测试使用分别配置的 API 和数据库：考试专项使用 18303，媒体专项使用独立 Docker 环境与 18310，AI 模拟检查使用 18314/18315，质量审阅使用 18306/18307，相似度专项同样默认使用 18306，应与质量专项顺序运行；前端开发使用 localhost:5173。各测试服务采用独立端口和合成数据。
 
 ## 配置清单
 
@@ -20,7 +20,7 @@
 
 各阶段验证对应业务行为。重点检查跨班权限、文件授权、Markdown 安全、WebP 转换、浏览器编码延迟加载、异步任务恢复、重复提交、安全考试全站限制及 AI 辅导范围。
 
-最终在 Ubuntu2 验证完整部署、200 人同时考试、数据库及文件恢复；提供 GPU 后再验证真实 NVENC 编码。记录实际测试结果，不使用环境模拟代替真实硬件验证结果。
+Ubuntu2 完整容器部署、200 名学生并发考试及备份恢复已通过。浏览器 VP9 自建核心和完整 UI 自动化仍在验证；最新服务切换尚未执行。实际 NVENC 硬件检查在提供 GPU 的服务器上进行。当前未完成项目与版本记录见 IMPLEMENTATION.md。
 
 ## 提交方式
 
@@ -31,7 +31,7 @@
 - backend/src/api.rs：接口组合、写请求来源及安全考试访问检查。
 - backend/src/content.rs：共享集合、课程、协作与修订。
 - backend/src/assessment.rs：题目、作答、提交、成绩和安全名单。
-- backend/src/judging.rs、quality.rs、similarity.rs：Java 执行、静态审阅和相似度。
+- backend/src/judging.rs、quality.rs、similarity.rs：Java 执行、AI 静态代码审阅和相似度。
 - backend/src/assistant.rs、llm.rs：AI 助教和模型接口。
 - backend/src/worker.rs：任务领取、租约、心跳及执行。
 - frontend/src/screens：业务页面；frontend/src/components：共用界面和业务组件。

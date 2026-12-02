@@ -4,60 +4,65 @@
 
 ## 阶段进度
 
-| 阶段 | 目标 | 当前状态 |
-| --- | --- | --- |
-| 1 | 工程、认证、角色、教学班 | 后端、身份协议及主要管理界面检查通过，已提交 |
-| 2 | 集合、Markdown、WebP、讨论、预览 | 主要界面及媒体转换通过；集合设置、修订恢复及删除恢复通过；PDF.js 手机布局复查中 |
-| 3 | 视频编码、上传播放、学习记录 | 远程编码与任务控制通过；学习记录与统计接口通过，浏览器多线程编码专项进行中 |
-| 4 | 作业考试、Java 判题、安全考试 | 接口与五题型浏览器检查通过，Java 21 运行包十项及完整资源参数检查通过；真实异步队列、中文输入输出、人工覆盖与重新评分检查通过 |
-| 5 | Rust 质量审阅、相似度、AI 助教 | AI 接口模拟检查通过，Rust 质量审阅与相似度异步专项通过，AI 上下文及限制通过 |
-| 6 | 图表、部署、恢复、容量与完整流程 | 图表、导出及部署已编写，备份恢复检查通过，200 名学生并发考试检查通过，最终浏览器完整流程进行中 |
+| 阶段 | 内容 | 已通过的检查 | 当前状态 |
+| --- | --- | --- | --- |
+| 1 | 工程、统一界面、身份、角色、教学班 | Rust/前端构建、课堂接口、CAS/LDAP 模拟协议、主要管理界面 | 已提交 |
+| 2 | 共享集合、Markdown、WebP、讨论、Office 预览 | 集合权限、协作、修订恢复、删除恢复、正文双模式、图片及回复、三类 Office 转 PDF、PDF.js PC/手机查看 | 主要专项通过 |
+| 3 | 视频、分片上传、编码、学习记录 | 服务器 VP9、尺寸和帧率、任务取消/超时/重试、有效学习及统计接口 | 浏览器 VP9 自建核心构建与复测尚未完成；上传取消调整待复测 |
+| 4 | 作业考试、Java 判题、安全考试 | 五题型、快照、会话、自动保存、评分、重新评分保留人工覆盖、真实 Java 队列、中文、JUnit、安全名单及解除 | 后端和主要浏览器专项通过，已提交 |
+| 5 | Rust AI 质量审阅、相似度、AI 助教 | 分项解析、格式修正、多轮中位数、独立报告、相似度、辅导限制及考试禁用 | 主要专项通过；最新作答快照上下文范围调整待回归 |
+| 6 | 图表、部署、恢复、容量、完整流程 | 学习/成绩统计、Compose 部署、非 root 存储、备份恢复、200 名学生并发考试 | 三角色 PC/手机流程已实际操作通过，可从空业务数据重跑的完整脚本正在复跑 |
 
 ## 已运行的检查
 
-| 范围 | 结果 | 脚本或记录 |
+| 范围 | 结果 | 可重复脚本或记录 |
 | --- | --- | --- |
-| 后端基础 | cargo check、6 项单元测试通过 | backend/src/domain.rs |
-| 教学班与身份 | 成员、协作教师、邀请、审批、班间权限、CAS/LDAP、统一账号通过 | tests/classroom_identity_http.ps1 |
-| 主要前端流程 | 教学班、共享课程、Markdown 双模式、正文插图、讨论多图与回复、管理员角色、390px 布局通过 | 浏览器检查 |
-| 媒体 | DOCX/PPTX/XLSX 转 PDF、中文字体、透明 WebP、视频信息及 VP9 尺寸和帧率通过 | tests/media_worker.integration.ps1 |
-| 任务控制 | 运行中取消、文档超时、三次失败后的重试、进程组清理通过 | 媒体专项脚本 |
-| Java 21 运行包 | 多文件、UTF-8、输入输出、编译错误、运行限制、JUnit 完整与部分评分、权限限制及评分结果保护十项检查通过 | tests/.local/piston-java-validation.ps1 与对应 JSON |
-| 考试接口 | 题库、题目快照、随机抽题、作答版本、提交、人工评分、重新评分、会话重置、成绩隐藏及安全考试名单与解除通过 | tests/assessment_http.ps1，含超时自动提交通过 |
+| 基础 | cargo check 通过，6 项单元测试通过；前端 TypeScript/Vite 构建通过 | backend/src/domain.rs、frontend/package.json |
+| 身份与教学班 | 成员、邀请、审批、人数与有效期、班间权限、角色、CAS/LDAP 统一身份通过 | tests/classroom_identity_http.ps1 |
+| 共享内容与学习 | 完整编辑、修订、旧插图恢复、删除恢复、直接资产权限、学习区间/去重/完成及统计策略通过 | tests/learning_content_http.ps1 |
+| 媒体 | DOCX/PPTX/XLSX 转 PDF、中文字体、透明 WebP、服务器 VP9 尺寸/帧率、取消、超时和重试通过 | tests/media_worker.integration.ps1 |
+| 作业与考试 | 题库、快照、随机、版本、会话、提交、人工评分、重新评分、安全模式及超时提交通过 | tests/assessment_http.ps1 |
+| Java 运行环境 | 多文件、输入输出、中文、编译与资源限制、JUnit 正确和部分得分、权限限制通过 | tests/piston-java-runtime.integration.ps1 |
+| Java 异步任务 | 实际请求、入队、Worker、Piston、成绩持久化、调试、重试及人工覆盖保留通过 | tests/java-judge/ |
+| AI 助教 | 概念回答、代做拒绝、多轮历史、回复检查、权限、限额、考试禁用通过 | tests/assistant_http.ps1 |
+| AI 代码审阅 | 严格评分解析、格式修正、有限重试、1/3/5 轮中位数、取消、租约、教师权限及成绩独立通过 | tests/quality_review.integration.ps1 |
+| 相似度 | 阈值、权限、取消重试、命名/注释归一化、初始代码排除、最近提交和结果字段通过 | tests/similarity_review.integration.ps1 |
+| 备份恢复 | 空数据库及文件恢复、非空目标保护通过 | tests/backup-restore.integration.ps1 |
+| 容器部署 | 构建、health、UID10001、上传、DOCX 转 PDF、响应头、JSON404、配置传递及存储初始化通过 | tests/compose-deploy/ |
+| 并发考试 | 会话、开始、保存、提交各 200/200，HTTP/传输错误为 0，200 份成绩正确 | tests/exam-capacity/ |
 
-| AI 助教 | 概念回答、代做拒绝、多轮历史、输出检查、访问权限、请求限额和考试禁用通过 | tests/assistant_http.ps1 |
-| 备份恢复 | 独立 PostgreSQL 与文件恢复、非空数据库与目录保护通过 | tests/.local/backup-restore-validation |
+## 浏览器及界面检查
 
-| Rust 质量审阅 | 严格分项解析、格式修正、有限重试、1/3/5 轮中位数、权限、取消和租约检查通过，作答成绩保持独立 | tests/quality_review.integration.ps1 |
+教师建课与发布、学生入班、阅读、评论与回复、作业自动保存和提交、教师评分、统计、安全考试全屏作答、提交后限制及教师解除，已通过实际 Playwright 操作。PC 和 390px 手机的代码编辑器、PDF.js、课程讨论、统计与管理员页面已检查；PDF.js 和 AI 面板开关的最新复测通过。
 
-| 内容与学习 | 集合及课程完整编辑、旧插图修订恢复、删除恢复、直接资产权限、学习去重与完成、统计成绩策略通过 | tests/learning_content_http.ps1 |
-| 代码相似度 | 阈值、权限、取消重试、无模型配置执行、更名与注释、初始代码排除、最近提交及结果字段检查通过 | tests/similarity_review.integration.ps1 |
+角色回归脚本已完成教师 5 项、学生 6 项、管理员 3 项检查。另有从空业务数据建立完整教学流程的脚本，当前仍在执行和调整，尚未计为完整自动化通过。脚本位于 frontend/tests/，会话参数和生成结果保存在被忽略的 .local 目录。
 
-| Java 异步队列 | 请求、入队、Worker、Piston、评分持久化、中文输入输出、JUnit 部分得分、编译失败、隐藏测试保护、失败重试及人工覆盖保留通过 | tests/java-judge/ |
-| 并发考试 | 会话验证、开始、保存及提交各 200/200，HTTP 和传输错误为 0，200 份成绩正确 | tests/exam-capacity/exam-capacity.integration.ps1 |
+## 当前未完成项目
 
-## 当前实现
+| 项目 | 当前工作 | 完成时需要确认的结果 |
+| --- | --- | --- |
+| 浏览器 VP9 | deploy/wasm/Build.ps1 正在 Ubuntu2 构建带显式主栈与 pthread 栈的多线程核心；已经进入基础镜像和依赖构建阶段 | 实际 VP9 编码完成，CRF/努力参数生效，尺寸与帧率保持，输出播放、取消与延迟加载通过 |
+| 上传取消 | 请求和上传已接入 AbortSignal | multipart/分片取消及继续上传通过 |
+| AI 作业上下文 | 学生上下文仅使用本人已经开始的作答快照 | 未开放与未分配题目不发送给模型，原有辅导与考试限制回归通过 |
+| 完整 UI 自动化 | 从空业务数据建立三角色教学流程的脚本正在复跑 | 完整流程、图表与导出、PC/手机结果保存并可重复运行 |
+| 交付服务 | 等完整 UI 流程释放测试环境后统一切换 | 最新 API18300、Vite5173、真实 Java Worker 和媒体 Worker 健康运行 |
+| 最终提交 | 已有阶段提交，后续修改待验证后提交 | 最新源代码、构建配置、文档、测试脚本齐备；运行产物与凭据排除 |
 
-后端使用 Rust、Axum、PostgreSQL。持久任务使用数据库租约、心跳、重试及取消状态；媒体与判题 Worker 可分别运行。源文件保留，转换文件另行保存。上传采用 8 MiB 分片并可恢复。
+NVENC 的实际硬件检查需在提供 TITAN RTX 的服务器上进行；当前已实现能力检测、编码参数及 GPU 容器配置。
 
-共享课程和资料按集合发布，教学班关联集合。正文使用 Markdown，保存净化后的 HTML；插图和评论图片转为 WebP。文档由 LibreOffice 转 PDF。学习事件记录观看区间和有效阅读时长。
+## 版本记录
 
-作业与考试共用题目、作答和评分模型。题目在开始作答时保存独立快照，自动评分与人工评分共存；Java 判题进入异步队列。重新评分采用独立版本，旧任务不能覆盖新的评分。安全考试按名单和统一时间限制学生访问，提交后持续限制至统一结束或教师解除。
+| 提交说明 | 状态 |
+| --- | --- |
+| feat: establish application foundation and handover records | 已提交 |
+| feat: add identity, shared content and media task services | 已提交 |
+| feat: add assessments, Java judging, tutoring and analytics | 已提交，包含 95 个路径 |
+| 最新浏览器核心、上下文范围及最终测试整理 | 待对应检查完成后提交 |
 
-前端已接入考试编辑、五类题型、作答自动保存、教师评分、安全考试名单管理和指定考试入口。Java 编辑器在 PC 使用 Monaco，在手机使用 CodeMirror，均按需加载。五类题型、自动保存后刷新恢复、教师评分、安全考试进入与解除、PC 和手机代码编辑器均通过浏览器专项检查。
+## 环境与交接入口
 
-## 开发服务与部署
+项目目录为 C:\Work-Station\CppProjects\SmartCourse。主 PostgreSQL 为 Ubuntu2 内 smartcourse-postgres，映射端口15432；真实 Java21 Piston 保留在本机18321。最终开发入口目标为 http://localhost:5173，API目标为127.0.0.1:18300，服务切换尚未完成。
 
-- 工作目录：C:\Work-Station\CppProjects\SmartCourse。
-- 开发 API：127.0.0.1:18300；隔离考试测试 API：127.0.0.1:18303。
-- Vite：localhost:5173，写请求来源须与 PUBLIC_URL 一致。
-- Ubuntu2 中 PostgreSQL 容器 smartcourse-postgres，开发映射端口 15432。本机数据库连接采用 127.0.0.1。
-- Compose 文件：compose.yaml、compose.app.yaml、compose.judge.yaml、compose.judge-worker.yaml。
-- Java 运行包目录：deploy/piston；测试 Piston 映射至 127.0.0.1:18321，生产示例映射至 127.0.0.1:18320。
-- 管理员密钥通过 ADMIN_TOKEN 设置，长度至少 32 个字符。
+当前测试分别使用18303、18314/18315与5174、媒体18310与5175等独立端口。源码和可重复脚本纳入版本管理，数据库、媒体、会话与测试结果保存在本机忽略目录，不包含生产凭据。
 
-## 交接与后续工作
-
-详细需求状态见 REQUIREMENTS.md，配置见 CONFIGURATION.md，最终测试范围见 TESTING.md。
-
-浏览器多线程编码、完整集合管理、学习与考试图表、导出、Rust 代码质量审阅、代码相似度及部署配置已编写，相关专项检查正在进行。备份及空库恢复、非空目标保护已通过独立容器检查。200 名学生并发考试已通过，最终浏览器完整流程正在执行。全部业务功能完成后，使用 Playwright 检查三种角色的 PC 和手机完整流程，保留脚本与结果。
+需求逐项状态见 REQUIREMENTS.md；具体测试范围见 TESTING.md；启动参数见 CONFIGURATION.md；部署与恢复见 DEPLOYMENT.md；接口和交接入口见 API.md、HANDOVER.md。

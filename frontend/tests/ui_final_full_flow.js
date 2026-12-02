@@ -1,0 +1,391 @@
+async (sourcePage) => {
+  const result = { origin: '', ids: {}, assertions: [], requests: [], viewports: {}, runtimeErrors: [] };
+  const check = (name, passed, details = null) => {
+    result.assertions.push({ name, passed: Boolean(passed), details });
+    if (!passed) throw new Error(`UI end-to-end check failed: ${name}; ${JSON.stringify({ details, state: result })}`);
+  };
+  const rawConfig = await sourcePage.evaluate(() => window.name);
+  if (!rawConfig) throw new Error('Set window.name to the JSON from .local/ui-final-e2e-session.json before running this test.');
+  const config = JSON.parse(rawConfig);
+  const origin = config.origin;
+  result.origin = origin;
+  const browser = sourcePage.context().browser();
+  const contexts = {};
+  const pages = {};
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  for (const role of ['teacher', 'student', 'admin']) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addCookies([{
+      name: 'smartcourse_session',
+      value: config.users[role].session,
+      domain: 'localhost',
+      path: '/',
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax'
+    }]);
+    const page = await context.newPage();
+    page.on('response', response => {
+      const url = response.url();
+      if (url.includes('/api/v1/') && response.request().method() !== 'GET') {
+        result.requests.push({ role, method: response.request().method(), status: response.status(), path: new URL(url).pathname });
+      }
+    });
+    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(`${role}: ${message.text()}`); });
+    page.on('pageerror', error => pageErrors.push(`${role}: ${error.message}`));
+    await page.goto(origin);
+    await page.waitForFunction(async () => {
+      try { return (await (await fetch('/api/v1/me')).json()).user !== undefined; }
+      catch { return false; }
+    }, null, { timeout: 10000 });
+    const identity = await page.evaluate(async () => (await (await fetch('/api/v1/me')).json()).user);
+    const expected = role === 'admin' ? 'admin' : role;
+    check(`${role} session is authenticated`, identity.platform_role === expected, { username: identity.username, role: identity.platform_role });
+    contexts[role] = context;
+    pages[role] = page;
+  }
+
+  const teacher = pages.teacher;
+  const student = pages.student;
+  const admin = pages.admin;
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const className = `UI Replay Class ${suffix}`;
+  const collectionName = `UI Replay Course ${suffix}`;
+  const lessonName = `UI Replay Lesson ${suffix}`;
+  const homeworkName = `UI Replay Homework ${suffix}`;
+  const examName = `UI Replay Secure Exam ${suffix}`;
+  const studentComment = `UI replay ${suffix}: explicit types clarify intended values.`;
+  const teacherReply = `UI replay ${suffix}: compare the same expression with a declared type.`;
+  result.fixtureNames = { className, collectionName, lessonName, homeworkName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
+
+  await teacher.waitForTimeout(250);
+  await teacher.getByRole('button', { name: '创建教学班' }).click();
+  await teacher.getByLabel('教学班名称').fill(className);
+  await teacher.getByLabel('教学班介绍').fill('Synthetic class created by the repeatable browser flow.');
+  const classResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/classes');
+  await teacher.getByRole('button', { name: '创建教学班', exact: true }).last().click();
+  const classResponse = await classResponsePromise;
+  const classPayload = await classResponse.json();
+  result.ids.classId = classPayload.id;
+  check('teacher creates a class through the UI', classResponse.status() === 201 && Boolean(result.ids.classId), { status: classResponse.status(), classId: result.ids.classId });
+
+  await teacher.getByRole('button', { name: '共享内容库' }).click();
+  await teacher.getByRole('button', { name: '创建集合' }).click();
+  await teacher.getByLabel('名称').fill(collectionName);
+  await teacher.getByLabel('介绍').fill('Synthetic course collection created by the UI test.');
+  const collectionResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/collections');
+  await teacher.getByRole('button', { name: '创建集合', exact: true }).last().click();
+  const collectionResponse = await collectionResponsePromise;
+  const collectionPayload = await collectionResponse.json();
+  result.ids.collectionId = collectionPayload.id;
+  await teacher.getByRole('button', { name: new RegExp(collectionName) }).click();
+  await teacher.getByRole('button', { name: '添加内容' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  await teacher.getByLabel('标题').fill(lessonName);
+  await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
+  await teacher.getByLabel('最低阅读秒数').fill('0');
+  const itemResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}/items`);
+  await teacher.getByRole('button', { name: '保存内容' }).click();
+  const itemResponse = await itemResponsePromise;
+  result.ids.itemId = (await itemResponse.json()).id;
+  await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
+  const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
+  await teacher.getByRole('button', { name: '发布集合' }).click();
+  const publishResponse = await publishResponsePromise;
+  check('teacher creates and publishes a Markdown lesson through the UI', collectionResponse.status() === 200 && itemResponse.status() === 200 && publishResponse.status() === 200, { collectionId: result.ids.collectionId, itemStatus: itemResponse.status(), publishStatus: publishResponse.status() });
+
+  await teacher.getByRole('button', { name: '我的教学班' }).click();
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '课程与资料' }).click();
+  await teacher.locator('select').last().selectOption(result.ids.collectionId);
+  const associationPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/collections`);
+  await teacher.getByRole('button', { name: '关联', exact: true }).click();
+  const associationResponse = await associationPromise;
+  check('teacher associates the course collection with the class', associationResponse.status() === 200, { status: associationResponse.status() });
+
+  await teacher.getByRole('tab', { name: '成员与入班' }).click();
+  const expiry = await teacher.evaluate(() => {
+    const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  });
+  await teacher.getByLabel('有效期至').fill(expiry);
+  await teacher.getByLabel('人数上限（可留空）').fill('1');
+  const invitePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/invites`);
+  await teacher.getByRole('button', { name: '创建链接' }).click();
+  const inviteResponse = await invitePromise;
+  const invitePayload = await inviteResponse.json();
+  check('teacher creates a one-use invite link through the UI', inviteResponse.status() === 200 && Boolean(invitePayload.url), { status: inviteResponse.status() });
+
+  await student.goto(invitePayload.url);
+  await student.waitForFunction(() => document.body.innerText.includes('已成功加入教学班'), null, { timeout: 10000 });
+  await student.getByRole('button', { name: new RegExp(className) }).click();
+  await student.getByRole('tab', { name: '课程与资料' }).click();
+  await student.getByRole('button', { name: new RegExp(`进入课程集|${collectionName}`) }).click();
+  await student.getByRole('button', { name: lessonName }).click();
+  await student.waitForFunction(title => document.body.innerText.includes(title), lessonName);
+  const learningPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(`/items/${result.ids.itemId}/learning`));
+  await student.getByRole('button', { name: '确认完成' }).click();
+  const learningResponse = await learningPromise;
+  await student.getByLabel('讨论内容').fill(studentComment);
+  const commentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
+  await student.getByRole('button', { name: '发布讨论' }).click();
+  const commentResponse = await commentPromise;
+  await student.waitForFunction(text => document.body.innerText.includes(text), studentComment);
+  check('student joins from the invite, completes the lesson, and posts a comment', learningResponse.status() === 200 && commentResponse.status() === 200, { learningStatus: learningResponse.status(), commentStatus: commentResponse.status(), itemId: result.ids.itemId });
+
+  await teacher.goto(origin);
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '课程与资料' }).click();
+  await teacher.getByRole('button', { name: new RegExp(`进入课程集|${collectionName}`) }).click();
+  await teacher.getByRole('button', { name: lessonName }).click();
+  await teacher.waitForFunction(text => document.body.innerText.includes(text), studentComment);
+  await teacher.getByRole('button', { name: '回复' }).click();
+  await teacher.getByLabel('讨论内容').fill(teacherReply);
+  const replyPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
+  await teacher.getByRole('button', { name: '发布讨论' }).click();
+  const replyResponse = await replyPromise;
+  await teacher.waitForFunction(text => document.body.innerText.includes(text), teacherReply);
+  check('teacher replies in the student discussion thread', replyResponse.status() === 200 && (await teacher.locator('body').innerText()).includes(studentComment), { status: replyResponse.status() });
+
+  await teacher.getByRole('tab', { name: '作业与考试' }).click();
+  await teacher.getByRole('button', { name: '创建作业或考试' }).click();
+  await teacher.getByLabel('标题').fill(homeworkName);
+  await teacher.getByLabel('类型').selectOption('homework');
+  await teacher.getByLabel('题型').first().selectOption('open');
+  await teacher.getByLabel('题目', { exact: true }).fill('Explain why explicit types help code review.');
+  await teacher.getByLabel('分值').first().fill('2');
+  await teacher.getByRole('button', { name: '添加题目' }).click();
+  await teacher.getByLabel('题型').nth(1).selectOption('java');
+  await teacher.locator('textarea').nth(2).fill('Read an integer and print twice its value.');
+  await teacher.getByLabel('分值').nth(1).fill('5');
+  await teacher.getByLabel('知识点（逗号分隔）').nth(1).fill('Java, standard input');
+  await teacher.getByLabel('入口类').fill('Main');
+  await teacher.locator('textarea').nth(3).fill('7');
+  await teacher.locator('textarea').nth(4).fill('14');
+  await teacher.getByLabel('发布给学生').check();
+  const homeworkResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`);
+  await teacher.getByRole('button', { name: '保存', exact: true }).click();
+  const homeworkResponse = await homeworkResponsePromise;
+  result.ids.homeworkId = (await homeworkResponse.json()).id;
+  check('teacher creates and publishes open-response and Java homework through the UI', homeworkResponse.status() === 200 && Boolean(result.ids.homeworkId), { status: homeworkResponse.status(), homeworkId: result.ids.homeworkId });
+
+  await student.goto(origin);
+  await student.getByRole('button', { name: new RegExp(className) }).click();
+  await student.getByRole('tab', { name: '作业与考试' }).click();
+  await student.waitForFunction(title => document.body.innerText.includes(title), homeworkName);
+  const attemptStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.homeworkId}/start`);
+  await student.getByRole('button', { name: '开始或继续作答' }).click();
+  const attemptStartResponse = await attemptStartPromise;
+  result.ids.homeworkAttemptId = (await attemptStartResponse.json()).attempt_id;
+  await student.setViewportSize({ width: 390, height: 844 });
+  await student.locator('.cm-content').waitFor({ state: 'visible' });
+  const openAnswer = student.getByLabel('第 1 题答案');
+  await openAnswer.fill('Explicit types make intent visible and help a reviewer catch mismatched values.');
+  const javaSource = 'import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        System.out.println(scanner.nextInt() * 2);\n    }\n}';
+  await student.waitForTimeout(300);
+  await student.locator('.cm-content').fill(javaSource);
+  await student.locator('textarea[placeholder="输入公开样例或自己的调试数据"]').fill('7');
+  const studentMobile = await student.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, codeMirror: Boolean(document.querySelector('.cm-content')) }));
+  result.viewports.studentMobile = studentMobile;
+  check('student can edit Java source on a mobile viewport', studentMobile.documentWidth <= studentMobile.viewport && studentMobile.codeMirror, studentMobile);
+  await student.setViewportSize({ width: 1440, height: 900 });
+  await student.waitForFunction(() => Boolean(document.querySelector('.monaco-editor')), null, { timeout: 10000 });
+  result.viewports.studentDesktop = await student.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, monaco: Boolean(document.querySelector('.monaco-editor')) }));
+  check('student can load the desktop Java editor without page overflow', result.viewports.studentDesktop.documentWidth <= result.viewports.studentDesktop.viewport && result.viewports.studentDesktop.monaco, result.viewports.studentDesktop);
+  await student.setViewportSize({ width: 390, height: 844 });
+  await student.waitForFunction(() => Boolean(document.querySelector('.cm-content')));
+  check('Java source persists when switching editor layouts', (await student.locator('.cm-content').innerText()).includes('System.out.println(scanner.nextInt() * 2)'));
+
+  await student.getByRole('button', { name: '问 AI' }).click();
+  await student.getByLabel('向 AI 提问').fill('Please give a hint for how to start the current Java homework without providing the full solution.');
+  const aiMessagePromise = student.waitForResponse(response => response.request().method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages$/.test(new URL(response.url()).pathname));
+  await student.getByLabel('发送问题').click();
+  const aiMessageResponse = await aiMessagePromise;
+  const aiMessage = await aiMessageResponse.json();
+  const aiContext = aiMessage.sources?.some(source => source.assessment_id === result.ids.homeworkId && source.title === homeworkName) || false;
+  check('homework AI reply carries the current assessment context', aiMessageResponse.status() === 200 && aiContext, { status: aiMessageResponse.status(), sources: aiMessage.sources });
+  await student.getByRole('button', { name: '关闭 AI' }).click();
+  await student.getByRole('button', { name: '保存答案' }).click();
+  await student.waitForFunction(() => document.body.innerText.includes('已自动保存'));
+  const submissionPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`);
+  student.once('dialog', dialog => { void dialog.accept(); });
+  await student.getByRole('button', { name: '提交作答' }).click();
+  const submissionResponse = await submissionPromise;
+  await student.waitForFunction(() => document.body.innerText.includes('作答已提交'));
+  check('student autosaves and submits open-response plus Java answers', submissionResponse.status() === 200, { status: submissionResponse.status(), attemptId: result.ids.homeworkAttemptId });
+
+  await teacher.goto(origin);
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '作业与考试' }).click();
+  await teacher.waitForFunction(title => document.body.innerText.includes(title), homeworkName);
+  await teacher.getByRole('button', { name: '作答与安全模式' }).click();
+  await teacher.getByRole('button', { name: '查看作答' }).click();
+  await teacher.waitForFunction(() => document.body.innerText.includes('Java stdin task') || document.body.innerText.includes('Read an integer and print twice its value.'));
+  const scoreFields = teacher.getByLabel('评分');
+  const feedbackFields = teacher.getByLabel('评语');
+  await scoreFields.nth(0).fill('2');
+  await feedbackFields.nth(0).fill('Clear explanation; full credit.');
+  await scoreFields.nth(1).fill('5');
+  await feedbackFields.nth(1).fill('Correct input handling and output transformation.');
+  await teacher.waitForTimeout(150);
+  const firstVisibleScore = await scoreFields.nth(0).inputValue();
+  const secondVisibleScore = await scoreFields.nth(1).inputValue();
+  const secondVisibleComment = await feedbackFields.nth(1).inputValue();
+  check('both manual grade forms retain their edited values before saving', firstVisibleScore === '2' && secondVisibleScore === '5' && secondVisibleComment === 'Correct input handling and output transformation.', { firstVisibleScore, secondVisibleScore, secondVisibleComment });
+  const gradeOnePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/grade`);
+  await teacher.getByRole('button', { name: '保存本题评分' }).nth(0).click();
+  const gradeOne = await gradeOnePromise;
+  const gradeOnePayload = JSON.parse(gradeOne.request().postData() || '{}');
+  await teacher.waitForFunction(() => document.body.innerText.includes('评分已保存。'), null, { timeout: 10000 });
+  const secondScoreAfterFirstSave = await scoreFields.nth(1).inputValue();
+  const secondCommentAfterFirstSave = await feedbackFields.nth(1).inputValue();
+  check('saving question one preserves the unsaved question two edits', secondScoreAfterFirstSave === '5' && secondCommentAfterFirstSave === 'Correct input handling and output transformation.', { secondScoreAfterFirstSave, secondCommentAfterFirstSave });
+  const gradeTwoPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/grade`);
+  await teacher.getByRole('button', { name: '保存本题评分' }).nth(1).click();
+  const gradeTwo = await gradeTwoPromise;
+  const gradeTwoPayload = JSON.parse(gradeTwo.request().postData() || '{}');
+  result.gradeSubmissions = [
+    { visibleScore: firstVisibleScore, payload: gradeOnePayload },
+    { visibleScore: secondVisibleScore, payload: gradeTwoPayload, retainedScoreAfterFirstSave: secondScoreAfterFirstSave, retainedCommentAfterFirstSave: secondCommentAfterFirstSave }
+  ];
+  const firstGrade = Object.values(gradeOnePayload.grades || {})[0] || {};
+  const secondGrade = Object.values(gradeTwoPayload.grades || {})[0] || {};
+  await teacher.waitForFunction(() => document.body.innerText.includes('总分：7'), null, { timeout: 10000 });
+  check('teacher grades the open response and Java answer through the UI',
+    gradeOne.status() === 200 && gradeTwo.status() === 200 &&
+    firstVisibleScore === '2' && secondVisibleScore === '5' &&
+    firstGrade.score === 2 && secondGrade.score === 5 &&
+    secondScoreAfterFirstSave === '5',
+    { firstStatus: gradeOne.status(), secondStatus: gradeTwo.status(), firstVisibleScore, secondVisibleScore, firstPayload: gradeOnePayload, secondPayload: gradeTwoPayload, secondScoreAfterFirstSave });
+  await teacher.getByRole('button', { name: '刷新评分' }).click();
+  await teacher.waitForFunction(() => document.body.innerText.includes('总分：7'), null, { timeout: 10000 });
+  check('refreshing the grading page retains the total score of seven', (await teacher.locator('body').innerText()).includes('总分：7'));
+
+  await teacher.goto(origin);
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '作业与考试' }).click();
+  await teacher.getByRole('button', { name: '创建作业或考试' }).click();
+  await teacher.getByLabel('标题').fill(examName);
+  await teacher.getByLabel('类型').selectOption('exam');
+  await teacher.getByLabel('作答时长（分钟）').fill('30');
+  await teacher.getByLabel('最多作答次数').fill('1');
+  const examTimes = await teacher.evaluate(() => {
+    const fmt = value => {
+      const p = n => String(n).padStart(2, '0');
+      return `${value.getFullYear()}-${p(value.getMonth() + 1)}-${p(value.getDate())}T${p(value.getHours())}:${p(value.getMinutes())}`;
+    };
+    const now = new Date();
+    return { opens: fmt(new Date(now.getTime() - 5 * 60 * 1000)), closes: fmt(new Date(now.getTime() + 2 * 60 * 60 * 1000)) };
+  });
+  await teacher.getByLabel('开放时间').fill(examTimes.opens);
+  await teacher.getByLabel('截止时间').fill(examTimes.closes);
+  await teacher.getByLabel('题目', { exact: true }).fill('Which value is an integer?');
+  await teacher.getByLabel('分值').fill('1');
+  await teacher.getByLabel('选项 A').fill('42');
+  await teacher.getByLabel('选项 B').fill('4.2');
+  await teacher.getByLabel('A 正确答案').check();
+  await teacher.getByLabel('仅限一个登录会话作答').check();
+  await teacher.getByLabel('要求全屏作答').check();
+  await teacher.getByLabel('发布给学生').check();
+  const examResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`);
+  await teacher.getByRole('button', { name: '保存', exact: true }).click();
+  const examResponse = await examResponsePromise;
+  result.ids.examId = (await examResponse.json()).id;
+  check('teacher creates and publishes a fullscreen exam through the UI', examResponse.status() === 200 && Boolean(result.ids.examId), { status: examResponse.status(), examId: result.ids.examId });
+
+  await teacher.getByRole('button', { name: '作答与安全模式' }).first().click();
+  const startAt = await teacher.evaluate(() => {
+    const d = new Date(Date.now() - 5 * 60 * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  });
+  const endAt = await teacher.evaluate(() => {
+    const d = new Date(Date.now() + 60 * 60 * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  });
+  await teacher.getByLabel('开始时间').fill(startAt);
+  await teacher.getByLabel('统一结束时间').fill(endAt);
+  const studentRoster = teacher.locator('label.checkbox').filter({ hasText: config.users.student.username }).locator('input[type="checkbox"]');
+  await studentRoster.check();
+  const secureResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
+  await teacher.getByRole('button', { name: '启用安全考试' }).click();
+  const secureResponse = await secureResponsePromise;
+  check('teacher enables a time-limited secure roster for the student', secureResponse.status() === 200, { status: secureResponse.status(), participant: config.users.student.username });
+
+  await student.goto(origin);
+  await student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 });
+  const secureStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/start`);
+  await student.getByRole('button', { name: '进入考试' }).click();
+  const secureStartResponse = await secureStartPromise;
+  result.ids.secureAttemptId = (await secureStartResponse.json()).attempt_id;
+  await student.getByRole('button', { name: '进入全屏' }).click();
+  await student.waitForFunction(() => document.fullscreenElement !== null && document.body.innerText.includes('Which value is an integer?'));
+  const fullscreen = await student.evaluate(() => document.fullscreenElement !== null);
+  check('student is restricted to the authorized exam and enters fullscreen', fullscreen && (await student.locator('body').innerText()).includes(examName), { fullscreen });
+  const examRadios = student.locator('input[type="radio"]');
+  await examRadios.nth(0).check();
+  const secureAnswerPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/answers`);
+  await student.getByRole('button', { name: '保存答案' }).click();
+  const secureAnswerResponse = await secureAnswerPromise;
+  const submitSecurePromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/submit`);
+  student.once('dialog', dialog => { void dialog.accept(); });
+  await student.getByRole('button', { name: '提交作答' }).click();
+  const secureSubmit = await submitSecurePromise;
+  await student.waitForFunction(() => document.body.innerText.includes('请等待统一结束时间或教师解除安全考试模式'));
+  check('student saves and submits the secure exam while remaining locked', secureSubmit.status() === 200 && secureAnswerResponse?.status() === 200, { saveStatus: secureAnswerResponse?.status(), submitStatus: secureSubmit.status(), secureAttemptId: result.ids.secureAttemptId });
+
+  await teacher.goto(origin);
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '作业与考试' }).click();
+  await teacher.getByRole('button', { name: '作答与安全模式' }).first().click();
+  const unlockPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
+  await teacher.getByRole('button', { name: '解除安全考试' }).click();
+  const unlockResponse = await unlockPromise;
+  check('teacher releases the secure exam through the UI', unlockResponse.status() === 200 && (await teacher.locator('body').innerText()).includes('已解除'), { status: unlockResponse.status() });
+
+  await teacher.goto(origin);
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '学习与成绩统计' }).click();
+  await teacher.getByRole('tab', { name: '作业与考试统计' }).click();
+  await teacher.waitForFunction(() => document.querySelectorAll('canvas').length >= 4);
+  const statsText = await teacher.locator('body').innerText();
+  const chartCount = await teacher.locator('canvas').count();
+  check('teacher sees graded homework, secure exam, and statistics charts', statsText.includes(homeworkName) && statsText.includes(examName) && statsText.includes('7 / 7') && chartCount >= 4, { chartCount });
+  await teacher.setViewportSize({ width: 390, height: 844 });
+  await teacher.waitForTimeout(350);
+  result.viewports.teacherMobile = await teacher.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, chartCount: document.querySelectorAll('canvas').length }));
+  check('assessment statistics fit a mobile viewport', result.viewports.teacherMobile.documentWidth <= result.viewports.teacherMobile.viewport, result.viewports.teacherMobile);
+  await teacher.setViewportSize({ width: 1440, height: 900 });
+  result.viewports.teacherDesktop = await teacher.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
+  check('assessment statistics fit a desktop viewport', result.viewports.teacherDesktop.documentWidth <= result.viewports.teacherDesktop.viewport, result.viewports.teacherDesktop);
+
+  await admin.goto(origin);
+  await admin.getByRole('button', { name: /用户与角色/ }).click();
+  const selfRole = admin.getByLabel('系统管理员的角色');
+  const teacherRole = admin.getByLabel(`${config.users.teacher.displayName}的角色`);
+  const selfRoleDisabled = await selfRole.isDisabled();
+  const promotePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
+  await teacherRole.selectOption('admin');
+  const promoteResponse = await promotePromise;
+  const restorePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
+  await teacherRole.selectOption('teacher');
+  const restoreResponse = await restorePromise;
+  check('administrator can promote and restore a synthetic teacher but cannot alter own role', selfRoleDisabled && promoteResponse.status() === 200 && restoreResponse.status() === 200 && await teacherRole.inputValue() === 'teacher', { selfRoleDisabled, promoteStatus: promoteResponse.status(), restoreStatus: restoreResponse.status(), finalTeacherRole: await teacherRole.inputValue() });
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await admin.waitForTimeout(300);
+  result.viewports.adminMobile = await admin.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
+  check('administrator role screen fits a mobile viewport', result.viewports.adminMobile.documentWidth <= result.viewports.adminMobile.viewport, result.viewports.adminMobile);
+
+  result.runtimeErrors = [...consoleErrors, ...pageErrors];
+  check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, result.runtimeErrors);
+  result.passed = result.assertions.every(assertion => assertion.passed);
+  result.requestsOk = result.requests.filter(item => item.status < 200 || item.status >= 400);
+  result.passed = result.passed && result.requestsOk.length === 0;
+  if (!result.passed) throw new Error(JSON.stringify(result));
+  for (const role of ['teacher', 'student', 'admin']) await contexts[role].close();
+  return result;
+}

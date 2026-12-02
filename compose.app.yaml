@@ -1,4 +1,12 @@
 services:
+  storage-init:
+    image: smartcourse:local
+    user: "0:0"
+    entrypoint: ["chown"]
+    command: ["-R", "10001:10001", "/data"]
+    volumes:
+      - ./storage:/data
+    restart: "no"
   api:
     build: .
     image: smartcourse:local
@@ -33,6 +41,8 @@ services:
     volumes:
       - ./storage:/data
     depends_on:
+      storage-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     healthcheck:
