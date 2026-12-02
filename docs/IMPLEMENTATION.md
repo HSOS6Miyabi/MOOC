@@ -2,69 +2,61 @@
 
 更新时间：2026-12-03（Asia/Tokyo）。
 
-## 阶段进度
+## 当前完整验证状态
 
-| 阶段 | 内容 | 已通过的检查 | 当前状态 |
-| --- | --- | --- | --- |
-| 1 | 工程、统一界面、身份、角色、教学班 | Rust/前端构建、课堂接口、CAS/LDAP 模拟协议、主要管理界面 | 待测试（目标环境 CAS/LDAP）；CI run #179 已验证其余仓库内流程及 CAS/LDAP 模拟协议 |
-| 2 | 共享集合、Markdown、WebP、讨论、Office 预览 | 集合权限、协作、修订恢复、删除恢复、正文双模式、图片及回复、三类 Office 转 PDF、PDF.js PC/手机查看 | 已验证；CI run #179 的共享内容、媒体 Worker 和动态完整 UI 全部通过 |
-| 3 | 视频、分片上传、编码、学习记录 | 服务器 VP9、尺寸和帧率、任务取消/超时/重试、有效学习及统计接口；浏览器 VP9、播放、取消、multipart 取消和分片续传 | 待测试（目标环境 NVENC）；CI run #179 已验证浏览器媒体、VP9、媒体 Worker 和无 GPU 分支 |
-| 4 | 作业考试、Java 判题、安全考试 | 五题型、快照、会话、自动保存、评分、重新评分保留人工覆盖、真实 Java 队列、中文、JUnit、安全名单及解除 | 已验证；CI run #179 的 HTTP、浏览器、Java 21、异步判题、重试和 UTF-8 全部通过 |
-| 5 | Rust AI 质量审阅、相似度、AI 助教 | 分项解析、格式修正、多轮中位数、独立报告、相似度、辅导限制及考试禁用 | 已验证；CI run #179 的 AI 上下文、质量审阅与相似度专项全部通过 |
-| 6 | 图表、部署、恢复、容量、完整流程 | 学习/成绩统计、Compose 部署、非 root 存储、备份恢复、200 名学生并发考试、三角色完整浏览器流程 | 已验证；CI run #179 的 Compose、备份恢复、200 人容量、交付媒体和动态三角色 UI 全部通过 |
+当前代码已按原始实施计划从阶段 6 向阶段 1 逆序补齐缺项，并增加对应自动化测试。由于这些修改晚于最后一次完整成功验证，阶段 1 至阶段 6 当前统一保持 **待测试（当前修改后）**。历史完整验证基准为 CI run #179（提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`），该运行的 12 个任务全部成功；它只说明该历史提交已经通过，不用于宣称当前提交已经完成验证。
 
-## 已运行的检查
-
-| 范围 | 结果 | 可重复脚本或记录 |
+| 阶段 | 当前实现范围 | 当前状态 |
 | --- | --- | --- |
-| 基础 | cargo check 通过，6 项单元测试通过；前端 TypeScript/Vite 构建通过 | backend/src/domain.rs、frontend/package.json |
-| 身份与教学班 | 成员、邀请、审批、人数与有效期、班间权限、角色、CAS/LDAP 统一身份通过 | tests/classroom_identity_http.ps1 |
-| 共享内容与学习 | 完整编辑、修订、旧插图恢复、删除恢复、直接资产权限、学习区间/去重/完成及统计策略通过 | tests/learning_content_http.ps1 |
-| 媒体 | DOCX/PPTX/XLSX 转 PDF、中文字体、透明 WebP、服务器 VP9 尺寸/帧率、取消、超时和重试通过 | tests/media_worker.integration.ps1 |
-| 作业与考试 | 题库、快照、随机、版本、会话、提交、人工评分、重新评分、安全模式及超时提交通过 | tests/assessment_http.ps1 |
-| Java 运行环境 | 多文件、输入输出、中文、编译与资源限制、JUnit 正确和部分得分、权限限制通过 | tests/piston-java-runtime.integration.ps1 |
-| Java 异步任务 | 实际请求、入队、Worker、Piston、成绩持久化、调试、重试及人工覆盖保留通过 | tests/java-judge/ |
-| AI 助教 | 概念回答、代做拒绝、多轮历史、回复检查、权限、限额、考试禁用通过 | tests/assistant_http.ps1 |
-| AI 代码审阅 | 严格评分解析、格式修正、有限重试、1/3/5 轮中位数、取消、租约、教师权限及成绩独立通过 | tests/quality_review.integration.ps1 |
-| 相似度 | 阈值、权限、取消重试、命名/注释归一化、初始代码排除、最近提交和结果字段通过 | tests/similarity_review.integration.ps1 |
-| 备份恢复 | 空数据库及文件恢复、非空目标保护通过 | tests/backup-restore.integration.ps1 |
-| 容器部署 | 构建、health、UID10001、上传、DOCX 转 PDF、响应头、JSON404、配置传递及存储初始化通过 | tests/compose-deploy/ |
-| 并发考试 | 会话、开始、保存、提交各 200/200，HTTP/传输错误为 0，200 份成绩正确 | tests/exam-capacity/ |
-| CI run #179（029d6706aa33981a64109b1a33a9fd5cb927d531） | 12 个 GitHub Actions 验证任务全部成功，`Full validation` 成功 | GitHub Actions #46934159308；浏览器媒体 12/12、动态 UI 49/49、Piston 10/10、交付媒体 11/11；Java 异步/UTF-8、Compose、媒体生命周期、备份恢复、200 人容量、AI/相似度等全部通过 |
+| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn 风格公共组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略；Docker Compose、Nginx/Caddy | 待测试（当前修改后）；机构实际 CAS/LDAP 另为目标环境待测试 |
+| 2 | 共享课程集与资料集、分层资料目录、Markdown 可视化/源码/预览、自动保存与修订、WebP 有损/无损、讨论编辑/回复/附件/恢复、Office/PDF.js/XLSX 工作表入口 | 待测试（当前修改后） |
+| 3 | 浏览器多线程 VP9、服务器 VP9/NVENC、试编码与参数模板、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、学习记录与完成条件 | 待测试（当前修改后）；真实 NVIDIA NVENC 另为目标环境待测试 |
+| 4 | 统一作业考试、题库、随机组卷、多次提交/迟交/成绩策略、Java 21/JUnit、SSE 任务进度、安全考试、学号名单导入、跨标签页与实时连接限制 | 待测试（当前修改后） |
+| 5 | Rust 质量审阅、多轮中位数、教师可选计分权重、相似度及相似行位置、AI 助教班级资料检索、资料出处、代做/多轮拼接/提示词注入限制 | 待测试（当前修改后） |
+| 6 | 学习与考试统计、未完成名单、提交率/缺考/知识点/Java 表现、CSV 导出、备份恢复、200 人并发、Nginx 部署、跨浏览器与移动设备检查、Worker 中断恢复 | 待测试（当前修改后） |
 
-## 浏览器及界面检查
+## 本轮按原始计划补齐的工作
 
-教师建课与发布、学生入班、阅读、评论与回复、作业自动保存和提交、教师评分、统计、安全考试全屏作答、提交后限制及教师解除，已通过实际 Playwright 操作。PC 和 390px 手机的代码编辑器、PDF.js、课程讨论、统计与管理员页面已检查；PDF.js 和 AI 面板开关的最新复测通过。
+- 前端技术方案补齐 React Router、TanStack Query、Tailwind CSS 与基于 Radix Slot/CVA 的 shadcn 风格公共按钮组件；依赖锁文件已补齐并完成依赖引用结构检查。
+- AI 助教在未指定具体课程或作业时检索当前教学班已开放、已发布内容，返回资料出处；新增提示词注入拒绝测试。
+- 代码质量审阅支持教师选择 0% 至 100% 权重后计入 Java 题得分，并保留原功能判题分数以便重新计算。
+- 相似度报告增加双方相似代码行范围；安全考试名单支持按学号或机构账号粘贴、文本文件或 CSV 导入。
+- 安全考试访问状态通过 BroadcastChannel、storage 事件和后端实时连接检查同步；提交后各标签页刷新访问模式。
+- 视频增加显式倍速控件；课程插图和讨论图片增加无损 WebP 选项；Markdown 增加独立预览模式；评论作者可以编辑评论。
+- 资料集使用规范化目录路径组织内容，并拒绝 `.`、`..` 路径段；学习统计增加明确的未完成学生筛选与导出。
+- 身份资料同步增加 `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`。
+- 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；新增 Worker 过期租约恢复测试。
+- 增加 Nginx Compose 部署及健康、COOP/COEP 检查；浏览器兼容自动化扩展到桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应 Playwright 设备。
 
-动态三角色完整流程从空业务数据创建教师、学生、课程、资料、修订、PDF、作业、考试和管理员角色数据。CI run #179 中 49 项断言全部通过，覆盖 390px 与 1440px 页面、PDF.js、Markdown 双模式、关联设置、讨论、AI、评分、统计和安全考试；浏览器运行错误和异常写请求均为 0。
+## 历史完整验证
+
+CI run #179（GitHub Actions 46934159308）在提交 `029d6706aa33981a64109b1a33a9fd5cb927d531` 上通过：
+
+- Rust 检查、单元测试、前端构建。
+- 身份/课堂、共享内容、学习、作业考试、安全考试。
+- AI 助教、质量审阅、相似度。
+- 浏览器媒体、动态三角色 UI。
+- Piston Java 21、Java 异步任务和 UTF-8。
+- 生产 Compose、媒体 Worker 生命周期、备份恢复。
+- 200 名学生并发考试和交付媒体。
+- FFmpeg/Piston Release 构建缓存恢复及校验。
+
+当前提交修改了以上多个范围，因此必须重新执行完整流程后才能把阶段状态改回“已验证”。
 
 ## 外部环境验证
 
-仓库内可自动化范围、可重复测试和托管 CI 已完成。以下两项尚未通过目标环境完整流程测试，因此保持“待测试”状态：
-
-| 项目 | 当前状态 | 部署环境验证 |
+| 项目 | 当前状态 | 目标环境完整流程 |
 | --- | --- | --- |
-| NVIDIA NVENC | 待测试（目标环境）；无 GPU 的托管 CI 已确认 Worker 不误报 NVENC；已提供 `tests/nvenc_hardware_ci.mjs` 与 `.github/workflows/nvenc-hardware.yml` | 在带 `self-hosted, linux, x64, nvidia` 标签且配置 NVIDIA Container Toolkit 的 Runner 上实际执行 H.264 NVENC 与 HEVC NVENC 编码 |
-| 机构 CAS/LDAP | 待测试（目标环境）；模拟协议、身份归并和属性映射已在 run #179 通过 | 使用机构实际 CAS 服务注册和 LDAP 目录完成登录、身份归并和属性映射全流程检查 |
+| NVIDIA NVENC | 待测试（目标环境） | 在带 `self-hosted, linux, x64, nvidia` 标签并配置 NVIDIA Container Toolkit 的 Runner 上执行 H.264 NVENC 与 HEVC NVENC 实际编码 |
+| 机构 CAS/LDAP | 待测试（目标环境） | 使用机构真实 CAS 服务注册与 LDAP 目录完成登录、统一身份、资料属性映射和同步策略检查 |
 
 ## 构建缓存
 
-- 浏览器 FFmpeg 运行时与固定上游源码已发布到 Release `build-cache-ffmpeg-wasm-4519c1d`。日常构建使用 `deploy/wasm/Get-Runtime.ps1` 或 `deploy/wasm/Build.ps1` 直接恢复预编译运行时；只有显式使用 `Build.ps1 -Rebuild` 时才从 Release 中的固定源码包重新构建，并复用 Buildx 层缓存。
-- Piston Java 21/JUnit 镜像与对应源码已发布到 Release `build-cache-piston-java21-v1`。日常 CI 通过 `deploy/piston/Get-Image.ps1` 恢复镜像；显式 `-Rebuild` 时使用 Release 中的源码包重新构建。
-- CI 复用 Rust 编译缓存、同一次工作流构建出的 SmartCourse 二进制、pnpm 缓存、Playwright 浏览器缓存和 Release 下载缓存，避免各回归任务重复执行昂贵构建。
-- 以上缓存项已经建立并加入自动校验；业务模块是否完成仍以各自完整流程测试结果为准。
+- 浏览器 FFmpeg 运行时及固定上游源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`。
+- Piston Java 21/JUnit 镜像及固定源码保存在 Release `build-cache-piston-java21-v1`。
+- CI 使用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端构建产物和浏览器运行时。
+- 业务模块的状态只依据对应完整流程测试结果，不依据缓存是否可用。
 
-## 版本记录
+## 文档入口
 
-| 提交说明 | 状态 |
-| --- | --- |
-| feat: establish application foundation and handover records | 已提交 |
-| feat: add identity, shared content and media task services | 已提交 |
-| feat: add assessments, Java judging, tutoring and analytics | 已提交，包含 95 个路径 |
-| 浏览器核心、上下文范围、完整 UI 与 CI 自动化整理 | 已提交；最终自动化在 CI run #179 通过 |
-
-## 环境与交接入口
-
-所有脚本均以仓库根目录为工作目录。开发默认 API 为 127.0.0.1:18300、前端为 http://localhost:5173；各专项使用独立端口或 GitHub Actions PostgreSQL 服务，避免复用生产数据。源码和可重复脚本纳入版本管理，数据库、媒体、会话与测试结果保存在被忽略的 .local / tests/.local 目录，不包含生产凭据。
-
-需求逐项状态见 REQUIREMENTS.md；具体测试范围见 TESTING.md；启动参数见 CONFIGURATION.md；部署与恢复见 DEPLOYMENT.md；接口和交接入口见 API.md、HANDOVER.md。
+需求逐项状态见 REQUIREMENTS.md；测试范围见 TESTING.md；配置见 CONFIGURATION.md；部署与恢复见 DEPLOYMENT.md；接口与交接入口见 API.md、HANDOVER.md。
