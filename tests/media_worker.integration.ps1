@@ -277,6 +277,8 @@ function Test-OfficeConversion {
     $jobId = Get-JobIdForAsset -AssetId $assetId
     $job = Wait-JobStatus -JobId $jobId -ExpectedStatus @('completed') -TimeoutSeconds 90
     Assert-True ($job.progress -ge 1) "$Kind task reached complete progress"
+    Assert-True ([double]$job.queue_ms -ge 0 -and [double]$job.execution_ms -ge 0) "$Kind task reports queue and execution timing"
+    Write-Host ("MEASURE {0} queue_ms={1} execution_ms={2}" -f $Kind,$job.queue_ms,$job.execution_ms)
 
     $metadata = Get-AssetMetadata -AssetId $assetId
     Assert-True ($metadata.state -eq 'ready') "$Kind asset is ready"
