@@ -16,6 +16,47 @@ export async function request<T=any>(path:string,method='GET',body?:unknown,sign
  if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
+export async function streamAssistant(
+ path:string,
+ body:unknown,
+ onEvent:(event:string,data:any)=>void,
+ signal?:AbortSignal
+):Promise<void>{
+ const response=await fetch('/api/v1'+path,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!response.ok){
+  if(response.status===423)notifyAccessModeChanged();
+  const value=await response.json().catch(()=>({}));
+  throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);
+ }
+ if(!response.body)throw new Error('当前浏览器无法读取流式 AI 回复。');
+ const reader=response.body.getReader(),decoder=new TextDecoder();
+ let buffer='';
+ const emit=(block:string)=>{
+  if(!block.trim())return;
+  let event='message';
+  const data:string[]=[];
+  for(const line of block.split(/\r?\n/)){
+   if(line.startsWith('event:'))event=line.slice(6).trim();
+   else if(line.startsWith('data:'))data.push(line.slice(5).trimStart());
+  }
+  if(!data.length)return;
+  const raw=data.join('\n');
+  let value:any=raw;
+  try{value=JSON.parse(raw);}catch{}
+  onEvent(event,value);
+ };
+ while(true){
+  const {done,value}=await reader.read();
+  buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});
+  let index;
+  while((index=buffer.indexOf('\n\n'))>=0){
+   emit(buffer.slice(0,index));
+   buffer=buffer.slice(index+2);
+  }
+  if(done)break;
+ }
+ if(buffer.trim())emit(buffer);
+}
 function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
  return new Promise((resolve,reject)=>{
   const xhr=new XMLHttpRequest(),data=new FormData();
