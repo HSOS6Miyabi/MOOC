@@ -4,10 +4,16 @@ export type Course={id:string;deleted?:boolean;title:string;description:string;k
 export type Asset={id:string;url:string;media_type:string;state:string;size:number;metadata:Record<string,unknown>};
 export class ApiError extends Error{constructor(message:string,public status:number){super(message);this.name='ApiError';}}
 
+export function notifyAccessModeChanged(){
+ window.dispatchEvent(new Event('access-mode-changed'));
+ try{localStorage.setItem('smartcourse-access-mode-changed',String(Date.now()));}catch{}
+ try{const channel=new BroadcastChannel('smartcourse-access-mode');channel.postMessage('changed');channel.close();}catch{}
+}
+
 export async function request<T=any>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
  const form=body instanceof FormData;
  const response=await fetch('/api/v1'+path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
- if(!response.ok){if(response.status===423)window.dispatchEvent(new Event('access-mode-changed'));const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
+ if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
 function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
@@ -19,7 +25,7 @@ function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=
   xhr.onload=()=>{
    let value:any={};try{value=JSON.parse(xhr.responseText||'{}');}catch{}
    if(xhr.status>=200&&xhr.status<300){onProgress(100);resolve(value);}
-   else{if(xhr.status===423)window.dispatchEvent(new Event('access-mode-changed'));reject(new ApiError(value.error||`请求失败 (${xhr.status})`,xhr.status));}
+   else{if(xhr.status===423)notifyAccessModeChanged();reject(new ApiError(value.error||`请求失败 (${xhr.status})`,xhr.status));}
   };
   xhr.onerror=()=>reject(new Error('上传连接中断，请重试。'));
   xhr.onabort=()=>reject(new DOMException('操作已取消','AbortError'));
