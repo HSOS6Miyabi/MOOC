@@ -325,5 +325,14 @@ $report = [ordered]@{
     runtimes = $runtimeRecord
     cases = @($cases)
 }
+$outputDirectory = Split-Path -Parent $OutputPath
+if (-not [string]::IsNullOrWhiteSpace($outputDirectory) -and -not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
+    $null = New-Item -ItemType Directory -Path $outputDirectory -Force
+}
 $report | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+$failedCases = @($cases | Where-Object { -not $_.passed })
+if (-not $runtimeRecord.passed -or $failedCases.Count -gt 0) {
+    $failedNames = @($failedCases | ForEach-Object { $_.name })
+    throw "Piston Java runtime regression failed. Java 21 runtime: $($runtimeRecord.passed); failed cases: $($failedNames -join ', ')"
+}
 $report
