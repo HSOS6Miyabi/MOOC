@@ -132,7 +132,7 @@ try {
     $report.checks.coop = [bool]($headers.Headers['Cross-Origin-Opener-Policy'] -contains 'same-origin')
     $report.checks.coep = [bool]($headers.Headers['Cross-Origin-Embedder-Policy'] -contains 'require-corp')
 
-    $admin = Invoke-WebRequest -Uri 'http://127.0.0.1:18309/api/v1/auth/admin' -Method Post -ContentType 'application/json' -Body ('{"token":"' + $adminToken + '"}')
+    $admin = Invoke-WebRequest -Uri 'http://127.0.0.1:18309/api/v1/auth/admin' -Method Post -Headers @{ Origin = 'http://127.0.0.1:18309' } -ContentType 'application/json' -Body ('{"token":"' + $adminToken + '"}')
     $report.checks.admin_login = ($admin.StatusCode -eq 200 -and $admin.Headers['Set-Cookie'] -match 'smartcourse_session=')
     $cookie = ($admin.Headers['Set-Cookie'] -split ';')[0]
 
@@ -142,7 +142,7 @@ try {
 
     $txtPath = Join-Path $runRoot 'validation.txt'
     Set-Content -LiteralPath $txtPath -Value 'Compose deployment validation' -Encoding utf8
-    $upload = & $script:Curl -sS -D (Join-Path $runRoot 'upload.headers') -b $cookie -F ('file=@' + $txtPath + ';filename=validation.txt') 'http://127.0.0.1:18309/api/v1/assets'
+    $upload = & $script:Curl -sS -D (Join-Path $runRoot 'upload.headers') -H 'Origin: http://127.0.0.1:18309' -b $cookie -F ('file=@' + $txtPath + ';filename=validation.txt') 'http://127.0.0.1:18309/api/v1/assets'
     $asset = $upload | ConvertFrom-Json
     $report.checks.upload_ready = ($null -ne $asset.id -and $asset.state -eq 'ready')
 
@@ -164,7 +164,7 @@ try {
     }
     $archive.Dispose()
     $docxStream.Dispose()
-    $docUpload = (& $script:Curl -sS -b $cookie -F ('file=@' + $docxPath + ';filename=validation.docx') 'http://127.0.0.1:18309/api/v1/assets') | ConvertFrom-Json
+    $docUpload = (& $script:Curl -sS -H 'Origin: http://127.0.0.1:18309' -b $cookie -F ('file=@' + $docxPath + ';filename=validation.docx') 'http://127.0.0.1:18309/api/v1/assets') | ConvertFrom-Json
     $docReady = $false
     for ($i = 0; $i -lt 36; $i++) {
         Start-Sleep -Seconds 5
