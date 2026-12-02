@@ -220,8 +220,14 @@ async fn upsert(app: &App, username: &str, attrs: HashMap<String, Vec<String>>) 
     if name.is_empty() {
         name = field("cn");
     }
-    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id) VALUES($1,$2,COALESCE(NULLIF($3,''),$2),$4,$5,$6,$2) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END,email=CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END,student_no=CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END,department=CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END RETURNING id,username,display_name,email,student_no,department,platform_role")
- .bind(Uuid::new_v4()).bind(username).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).fetch_one(&app.db).await?;
+    let sync_mode = std::env::var("IDENTITY_SYNC_MODE")
+        .unwrap_or_else(|_| "refresh".into())
+        .to_ascii_lowercase();
+    if !["refresh", "fill_missing", "preserve"].contains(&sync_mode.as_str()) {
+        return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
+    }
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id) VALUES($1,$2,COALESCE(NULLIF($3,''),$2),$4,$5,$6,$2) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END RETURNING id,username,display_name,email,student_no,department,platform_role")
+ .bind(Uuid::new_v4()).bind(username).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).fetch_one(&app.db).await?;
     Ok(user)
 }
 
