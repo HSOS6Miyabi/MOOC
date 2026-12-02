@@ -2,6 +2,7 @@
 param(
     [string]$ServerRoot = 'http://127.0.0.1:18304',
     [string]$AllowedOrigin = 'http://127.0.0.1:18304',
+    [string]$DatabaseUrl = $env:DATABASE_URL,
     [int]$ThrottleLimit = 200,
     [switch]$StartServices,
     [switch]$PreflightOnly,
@@ -15,6 +16,7 @@ $ErrorActionPreference = 'Stop'
 $script:StudentCount = 200
 $script:ServerRoot = $ServerRoot.TrimEnd('/')
 $script:AllowedOrigin = $AllowedOrigin
+$script:DatabaseUrl = $DatabaseUrl
 $script:DbContainerName = 'smartcourse-exam-capacity-validation-v2-postgres'
 $script:ApiContainerName = 'smartcourse-exam-capacity-validation-v2-api'
 $script:DbVolumeName = 'smartcourse-exam-capacity-validation-v2-pgdata'
@@ -64,43 +66,57 @@ function Assert-TestResourceName {
     }
 }
 
-function Assert-WslDockerAvailable {
-    Assert-CommandAvailable -Name 'wsl.exe'
-    $output = & wsl.exe --distribution $script:WslDistribution --exec docker version --format '{{.Server.Version}}' 2>&1
-    $exitCode = $LASTEXITCODE
-    if ($exitCode -ne 0) {
+function Assert-DockerAvailable {
+    if ($IsWindows) {
+        Assert-CommandAvailable -Name 'wsl.exe'
+        $output = & wsl.exe --distribution $script:WslDistribution --exec docker version --format '{{.Server.Version}}' 2>&1
+    }
+    else {
+        Assert-CommandAvailable -Name 'docker'
+        $output = & docker version --format '{{.Server.Version}}' 2>&1
+    }
+    if ($LASTEXITCODE -ne 0) {
         $details = ($output -join [Environment]::NewLine).Trim()
-        throw "Docker is unavailable in WSL distribution '$($script:WslDistribution)'. $details"
+        throw "Docker is unavailable. $details"
     }
 }
 
-function ConvertTo-WslPath {
-    param([Parameter(Mandatory)][string]$WindowsPath)
+function ConvertTo-DockerPath {
+    param([Parameter(Mandatory)][string]$HostPath)
 
-    $resolved = (Resolve-Path -LiteralPath $WindowsPath).Path
-    if ($resolved -notmatch '^(?<drive>[A-Za-z]):\\(?<rest>.*)$') {
-        throw "Path is not on a local Windows drive and cannot be passed to WSL: $resolved"
-    }
-    $rest = $Matches['rest'] -replace '\\', '/'
-    return "/mnt/$($Matches['drive'].ToLowerInvariant())/$rest"
+    $resolved = (Resolve-Path -LiteralPath $HostPath).Path
+    if (-not $IsWindows) { return $resolved }
+    $output = & wsl.exe --distribution $script:WslDistribution --exec wslpath -a -u $resolved
+    if ($LASTEXITCODE -ne 0) { throw "Unable to translate Docker path: $resolved" }
+    return (($output -join '').Trim())
 }
 
-function Assert-WslDockerResourceAbsent {
+function Assert-DockerResourceAbsent {
     param(
         [Parameter(Mandatory)][ValidateSet('container', 'volume', 'network')][string]$Kind,
         [Parameter(Mandatory)][string]$Name
     )
 
     Assert-TestResourceName -Name $Name
-    $output = & wsl.exe --distribution $script:WslDistribution --exec docker $Kind inspect $Name 2>&1
+    if ($IsWindows) {
+        $output = & wsl.exe --distribution $script:WslDistribution --exec docker $Kind inspect $Name 2>&1
+    }
+    else {
+        $output = & docker $Kind inspect $Name 2>&1
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -eq 0) {
         throw "Refusing to overwrite existing Docker $Kind '$Name'. Use a new isolated resource name."
     }
 }
 
-function Assert-WslComposeProjectAbsent {
-    $output = & wsl.exe --distribution $script:WslDistribution --exec docker ps -a --filter "label=com.docker.compose.project=$($script:ComposeProject)" --format '{{.Names}}' 2>&1
+function Assert-ComposeProjectAbsent {
+    if ($IsWindows) {
+        $output = & wsl.exe --distribution $script:WslDistribution --exec docker ps -a --filter "label=com.docker.compose.project=$($script:ComposeProject)" --format '{{.Names}}' 2>&1
+    }
+    else {
+        $output = & docker ps -a --filter "label=com.docker.compose.project=$($script:ComposeProject)" --format '{{.Names}}' 2>&1
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "Unable to inspect Docker Compose project '$($script:ComposeProject)'. $($output -join [Environment]::NewLine)"
@@ -111,24 +127,34 @@ function Assert-WslComposeProjectAbsent {
     }
 }
 
-function Invoke-WslDocker {
+function Invoke-Docker {
     param([Parameter(Mandatory)][string[]]$Arguments)
 
-    & wsl.exe --distribution $script:WslDistribution --exec docker @Arguments
+    if ($IsWindows) {
+        & wsl.exe --distribution $script:WslDistribution --exec docker @Arguments
+    }
+    else {
+        & docker @Arguments
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
-        throw "WSL Docker command failed with exit code ${exitCode}: docker $($Arguments -join ' ')"
+        throw "Docker command failed with exit code ${exitCode}: docker $($Arguments -join ' ')"
     }
 }
 
 function Assert-PortFree {
     param([Parameter(Mandatory)][int]$Port)
 
-    $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
-    if ($listeners.Count -gt 0) {
-        $owners = $listeners | Select-Object -ExpandProperty OwningProcess -Unique
-        throw "TCP port $Port is already listening (processes: $($owners -join ', '))."
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1',$Port)
+        if ($task.Wait(250) -and $client.Connected) {
+            throw "TCP port $Port is already listening."
+        }
     }
+    catch [System.Management.Automation.RuntimeException] { throw }
+    catch { }
+    finally { $client.Dispose() }
 }
 
 function Ensure-LocalComposeEnv {
@@ -144,7 +170,7 @@ EXAM_CAPACITY_ADMIN_TOKEN=exam-capacity-validation-admin-token-20261202
 
 function Invoke-ComposeUp {
     Ensure-LocalComposeEnv
-    Assert-WslTestResourcesAvailable
+    Assert-TestResourcesAvailable
 
     foreach ($file in $script:ComposeFiles) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -153,23 +179,23 @@ function Invoke-ComposeUp {
     }
     $args = @('compose')
     if (Test-Path -LiteralPath $script:ComposeEnvFile -PathType Leaf) {
-        $args += @('--env-file', (ConvertTo-WslPath -WindowsPath $script:ComposeEnvFile))
+        $args += @('--env-file', (ConvertTo-DockerPath -HostPath $script:ComposeEnvFile))
     }
     $args += @('-p', $script:ComposeProject)
     foreach ($file in $script:ComposeFiles) {
-        $args += @('-f', (ConvertTo-WslPath -WindowsPath $file))
+        $args += @('-f', (ConvertTo-DockerPath -HostPath $file))
     }
     $args += @('up', '-d', '--build', 'postgres', 'api')
-    Invoke-WslDocker -Arguments $args
+    Invoke-Docker -Arguments $args
 }
 
-function Assert-WslTestResourcesAvailable {
-    Assert-WslDockerAvailable
-    Assert-WslComposeProjectAbsent
-    Assert-WslDockerResourceAbsent -Kind container -Name $script:DbContainerName
-    Assert-WslDockerResourceAbsent -Kind container -Name $script:ApiContainerName
-    Assert-WslDockerResourceAbsent -Kind volume -Name $script:DbVolumeName
-    Assert-WslDockerResourceAbsent -Kind network -Name $script:NetworkName
+function Assert-TestResourcesAvailable {
+    Assert-DockerAvailable
+    Assert-ComposeProjectAbsent
+    Assert-DockerResourceAbsent -Kind container -Name $script:DbContainerName
+    Assert-DockerResourceAbsent -Kind container -Name $script:ApiContainerName
+    Assert-DockerResourceAbsent -Kind volume -Name $script:DbVolumeName
+    Assert-DockerResourceAbsent -Kind network -Name $script:NetworkName
     Assert-PortFree -Port 15433
     Assert-PortFree -Port 18304
 }
@@ -223,8 +249,19 @@ function ConvertTo-SqlLiteral {
 function Invoke-DbSql {
     param([Parameter(Mandatory)][string]$Sql)
 
-    Assert-WslDockerAvailable
-    $output = $Sql | & wsl.exe --distribution $script:WslDistribution --exec docker exec -i $script:DbContainerName psql -U $script:DbUser -d $script:DbName -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        Assert-DockerAvailable
+        if ($IsWindows) {
+            $output = $Sql | & wsl.exe --distribution $script:WslDistribution --exec docker exec -i $script:DbContainerName psql -U $script:DbUser -d $script:DbName -v ON_ERROR_STOP=1 -A -t -q
+        }
+        else {
+            $output = $Sql | & docker exec -i $script:DbContainerName psql -U $script:DbUser -d $script:DbName -v ON_ERROR_STOP=1 -A -t -q
+        }
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "PostgreSQL command failed with exit code $exitCode."
@@ -524,8 +561,8 @@ function Invoke-ConcurrentLoad {
 
 Assert-CommandAvailable -Name 'pwsh'
 if ($PreflightOnly) {
-    Assert-WslTestResourcesAvailable
-    Write-Output "WSL Docker preflight passed for project '$($script:ComposeProject)'. No services were started."
+    Assert-TestResourcesAvailable
+    Write-Output "Docker preflight passed for project '$($script:ComposeProject)'. No services were started."
     exit 0
 }
 if ($StartServices) {
