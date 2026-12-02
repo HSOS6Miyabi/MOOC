@@ -61,6 +61,8 @@ mode 为 homework 或 exam；题型为 single、multiple、fill、open、java。
 
 POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果。学生端响应不包含隐藏测试或未公布的标准答案。
 
+题目可包含 attachments 数组。教师先通过文件接口上传题目图片或附件，保存试题时服务端重新读取并保存附件的真实文件名、媒体类型和预览状态。学生通过 /attempts/{id}/assets/{asset} 读取当前作答快照中的附件；只读文档预览使用 /attempts/{id}/assets/{asset}/preview。安全考试期间普通 /assets/{asset} 地址继续受限制，只有当前作答快照实际引用的附件可以通过作答范围接口读取。
+
 ## 安全考试名单
 
 POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组、starts_at 与 ends_at。时间使用 RFC 3339。学生必须是本班有效成员，名单内不同考试的有效时间不得重叠。发送 {"enabled":false} 统一解除。
