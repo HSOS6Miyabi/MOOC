@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $Runtime = [IO.Path]::GetFullPath($RuntimePath, $ProjectRoot)
 $Output = [IO.Path]::GetFullPath($OutputPath, $ProjectRoot)
+& (Join-Path $PSScriptRoot 'Get-Runtime.ps1') -OutputPath $RuntimePath -ValidateOnly | Out-Null
 $Manifest = Get-Content -LiteralPath (Join-Path $Runtime 'build.json') -Raw | ConvertFrom-Json
 if (
     [string]$Manifest.revision -ne '4519c1d31cebb89b683073306e6deb317e466595' -or
