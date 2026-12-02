@@ -56,7 +56,7 @@ LDAP 和 CAS 使用相同的机构账号标识，本站 admin 名称保留给应
 
 未关联上传默认在 24 小时后进入资源回收区，可通过 ORPHAN_ASSET_GRACE_HOURS 调整；ASSET_RECYCLE_DAYS 默认 7 天，控制回收区保留时间。未完成的分片上传会按 UPLOAD_SESSION_RETENTION_HOURS 清理，默认 24 小时。重新关联或手动恢复资源后会取消自动清理。
 
-Compose 应用配置位于 compose.app.yaml，与 compose.yaml 合并使用。必须设置 POSTGRES_PASSWORD 和 ADMIN_TOKEN，PUBLIC_URL 应与浏览器地址完全一致，包括协议、主机名及端口。默认配置仅向本机发布 API 端口。
+Compose 应用配置位于 compose.app.yaml，与 compose.yaml 合并使用。必须设置 POSTGRES_PASSWORD 和 ADMIN_TOKEN，PUBLIC_URL 应与浏览器地址完全一致，包括协议、主机名及端口。默认配置仅向本机发布 API 端口。 使用 Nginx 前置代理时合并 compose.nginx.yaml，NGINX_PORT 默认 18080。
 
 TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Worker 会报告可见的编码能力；GPU 尚未接入时使用 VP9 CPU 编码。
 
@@ -64,7 +64,9 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 通过 AI_BASE_URL、AI_MODEL 和 AI_API_KEY 指定 OpenAI 兼容的服务。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1；服务端在其后添加 /chat/completions。供应商须兼容 JSON 对象响应模式。密钥仅由后端读取。
 
-助教只读取提问者有权访问的已发布内容和自己的最近对话，不读取标准答案、隐藏测试、其他学生作答或教师专用报告。对话指定课程时读取该课程；只指定教学班时按问题检索已开放的课程正文、文档文本和字幕，并在响应中返回资料出处。请求经过提问分类、提示生成和输出检查；代做、多轮拼接和提示词注入请求会在生成前或输出后拦截。学生在考试作答期间无法调用。每人每分钟最多五次问题，进程内最多同时处理四次请求。
+AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4；ASSISTANT_RATE_LIMIT_PER_MINUTE 控制每名用户每分钟的助教问题数，默认 5。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。
+
+助教只读取提问者有权访问的已发布内容和自己的最近对话，不读取标准答案、隐藏测试、其他学生作答或教师专用报告。对话指定课程时读取该课程；只指定教学班时按问题检索已开放的课程正文、文档文本和字幕，并在响应中返回资料出处。请求经过提问分类、提示生成和输出检查；代做、多轮拼接和提示词注入请求会在生成前或输出后拦截。学生在考试作答期间无法调用。
 
 开发前端可通过 SMARTCOURSE_API_TARGET 指定代理目标，默认 http://127.0.0.1:18300。单独测试服务的 PUBLIC_URL 应与浏览器来源一致。
 
@@ -72,6 +74,6 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，并可通过环境变量覆盖。JUDGE_CONCURRENCY 控制 Java 运行与判题并发，默认 4；QUALITY_CONCURRENCY 控制代码质量审阅并发，默认 2；SIMILARITY_CONCURRENCY 控制相似度分析并发，默认 1。这些限制在数据库任务领取阶段统一执行，多 Worker 实例共同遵守。运行环境配置见 JAVA_RUNTIME.md。
 
-质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。QUALITY_PROMPT_PREFIX 可设置机构附加审阅提示词，系统固定的静态审阅、安全约束和评分格式要求始终保留。QUALITY_MAX_CALLS_PER_JOB 设置单个审阅任务最多可调用模型的次数，默认 20，可配置为 1 至 40；教师提交任务时可指定不超过该服务器上限且不少于审阅轮次的单任务额度。rounds 可选 1、3、5，默认 1。每轮执行一次初始评分请求；格式无效时最多追加一次纠正请求，纠正结果仍无效则任务直接失败。模型服务网络错误由持久任务机制有限重试。分项满分合计为 100，最终取各轮总分的中位数。代码文本上限 256 KiB。报告记录实际模型调用次数与额度，默认只供教师参考；教师可以显式选择 0% 至 100% 权重，将质量分与当前功能判题分合并。本系统保存原功能判题分、质量分、权重和报告编号，便于后续重新计算。
+质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。QUALITY_PROMPT_PREFIX 可设置机构附加审阅提示词，系统固定的静态审阅、安全约束和评分格式要求始终保留。QUALITY_MAX_CALLS_PER_JOB 设置单个审阅任务最多可调用模型的次数，默认 20，可配置为 1 至 40；教师提交任务时可指定不超过该服务器上限且不少于审阅轮次的单任务额度。QUALITY_MODEL_PRIORITY 设置质量审阅模型调用优先级，默认 10。rounds 可选 1、3、5，默认 1；三轮或五轮时取总分中位数。首次请求优先要求结构化 JSON 结果，服务返回文本时兼容末行分数解析。格式无效时最多追加一次纠正请求，纠正结果仍无效则任务直接失败；模型服务网络错误由持久任务机制最多执行三次。分项满分合计为 100。代码文本上限 256 KiB。报告记录实际模型调用次数、额度和优先级，默认只供教师参考；教师可以显式选择 0% 至 100% 权重，将质量分与当前功能判题分合并。本系统保存原功能判题分、质量分、权重和报告编号，便于后续重新计算。
 
 相似度在后台比较每位学生最近提交的 Java 代码，使用去除注释并归一化标识符后的七个 token 连续序列，排除题目初始代码序列。默认 Jaccard 阈值为 0.75，可配置为 0.3 至 1。少于 50 个 token 或有效序列不足的代码不参与比较。报告最多展示 1000 组结果，同时给出双方相似代码行范围和达到阈值的总数；相似度结果默认不自动扣分。
