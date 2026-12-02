@@ -607,6 +607,53 @@ WEBVTT
     Assert-True ($probeJob.result.metadata.width -eq 640 -and $probeJob.result.metadata.height -eq 360) 'ffprobe records source video dimensions'
     Assert-True ($probeJob.result.metadata.frame_rate -eq '24/1') 'ffprobe records the source frame rate'
 
+    $trial = Invoke-Api -Method POST -Path "/assets/$videoId/encode" -Session $script:Session -Body @{
+        encoder = 'libvpx-vp9'
+        crf = 30
+        cpu_used = 5
+        sample_seconds = 2
+    }
+    Assert-Status $trial 200 'queue a two-second VP9 trial encode'
+    $trialJobId = [string]$trial.Json.job_id
+    $trialEvent = Get-SseJobEvent -JobId $trialJobId
+    Assert-True ([string]$trialEvent.id -eq $trialJobId -and $trialEvent.status -in @('queued','running','completed')) 'SSE emits the current background job status'
+    $trialJob = Wait-JobStatus -JobId $trialJobId -ExpectedStatus @('completed') -TimeoutSeconds 120
+    Assert-True ([int]$trialJob.result.sample_seconds -eq 2) 'trial encode result records the requested sample duration'
+    $trialMetadata = Get-AssetMetadata -AssetId ([string]$trial.Json.asset_id)
+    Assert-True ([double]$trialMetadata.metadata.duration -gt 1.0 -and [double]$trialMetadata.metadata.duration -lt 3.5) 'trial encode output contains only the requested short segment'
+
+    $h264 = Invoke-Api -Method POST -Path "/assets/$videoId/encode" -Session $script:Session -Body @{
+        encoder = 'libx264'
+        crf = 23
+        preset = 'ultrafast'
+    }
+    Assert-Status $h264 200 'queue CPU H.264 compatibility encoding task'
+    $null = Wait-JobStatus -JobId ([string]$h264.Json.job_id) -ExpectedStatus @('completed') -TimeoutSeconds 120
+    $h264Metadata = Get-AssetMetadata -AssetId ([string]$h264.Json.asset_id)
+    Assert-True ($h264Metadata.media_type -eq 'video/mp4' -and $h264Metadata.metadata.codec -eq 'h264') 'CPU compatibility encoding produces H.264 MP4'
+    Assert-True ($h264Metadata.metadata.width -eq 640 -and $h264Metadata.metadata.height -eq 360 -and $h264Metadata.metadata.frame_rate -eq '24/1') 'H.264 compatibility output keeps the source dimensions and frame rate'
+    $h264Download = Invoke-Api -Method GET -Path "/assets/$($h264.Json.asset_id)" -Session $script:Session
+    Assert-Status $h264Download 200 'download CPU H.264 compatibility output'
+    $h264Path = Join-Path $fixtureDirectory 'h264-compatible.mp4'
+    [System.IO.File]::WriteAllBytes($h264Path, $h264Download.Bytes)
+    $h264Streams = Invoke-Docker -DockerArgs @(
+        'run','--rm','--entrypoint','ffprobe','--volume',"${fixtureDockerPath}:/media:ro",
+        $Image,'-v','error','-show_entries','stream=codec_name','-of','default=noprint_wrappers=1:nokey=1','/media/h264-compatible.mp4'
+    )
+    Assert-True (($h264Streams -join ' ') -match 'h264' -and ($h264Streams -join ' ') -match 'aac') 'H.264 compatibility output uses H.264 video and AAC audio'
+
+    $compatibility = Invoke-Api -Method POST -Path "/assets/$videoId/compatibility" -Session $script:Session -Body @{}
+    Assert-Status $compatibility 200 'request an on-demand H.264/AAC compatibility file'
+    if ($compatibility.Json.job_id) {
+        $null = Wait-JobStatus -JobId ([string]$compatibility.Json.job_id) -ExpectedStatus @('completed') -TimeoutSeconds 120
+    }
+    $compatibilityStatus = Invoke-Api -Method GET -Path "/assets/$videoId/compatibility" -Session $script:Session
+    Assert-Status $compatibilityStatus 200 'read on-demand compatibility file status'
+    Assert-True ($compatibilityStatus.Json.status -eq 'ready' -and -not [string]::IsNullOrWhiteSpace([string]$compatibilityStatus.Json.asset_id)) 'on-demand compatibility file becomes ready'
+    $compatibilityAgain = Invoke-Api -Method POST -Path "/assets/$videoId/compatibility" -Session $script:Session -Body @{}
+    Assert-Status $compatibilityAgain 200 'repeat the compatibility file request'
+    Assert-True ([string]$compatibilityAgain.Json.asset_id -eq [string]$compatibilityStatus.Json.asset_id) 'repeat compatibility request reuses the generated asset'
+
     $encodeArgs = @{
         Method = 'POST'
         Path = "/assets/$videoId/encode"
