@@ -3,10 +3,25 @@ async function bounded<T>(work:Promise<T>,milliseconds:number,message:string):Pr
   try{return await Promise.race([work,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error(message)),milliseconds);})]);}
   finally{if(timer!==undefined)clearTimeout(timer);}
 }
+
+export function vp9Arguments(crf:number,effort:number,hardwareConcurrency:number):string[]{
+  if(!Number.isInteger(crf)||crf<0||crf>63||!Number.isInteger(effort)||effort<0||effort>5)throw new Error('CRF 应在 0 至 63 之间，编码努力程度参数应在 0 至 5 之间。');
+  const concurrency=Number.isFinite(hardwareConcurrency)?Math.floor(hardwareConcurrency):2;
+  const threads=Math.min(4,Math.max(1,concurrency||2));
+  return [
+    '-filter_threads','2','-filter_complex_threads','2',
+    '-i','input',
+    '-map','0:v:0','-map','0:a?',
+    '-c:v','libvpx-vp9','-b:v','0','-crf',String(crf),
+    '-cpu-used',String(effort),'-row-mt','1','-threads',String(threads),
+    '-c:a','libopus','output.webm'
+  ];
+}
+
 export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal):Promise<File>{
   if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined')throw new Error('当前浏览器环境无法使用多线程编码，请使用服务器编码。');
   if(file.size>500*1024*1024)throw new Error('浏览器编码仅处理 500 MB 以内的视频，请对较大视频使用服务器编码。');
-  if(!Number.isInteger(crf)||crf<0||crf>63||!Number.isInteger(effort)||effort<0||effort>5)throw new Error('CRF 应在 0 至 63 之间，编码努力程度参数应在 0 至 5 之间。');
+  const args=vp9Arguments(crf,effort,navigator.hardwareConcurrency||2);
   const {FFmpeg}=await import('@ffmpeg/ffmpeg');
   const ffmpeg=new FFmpeg();
   const cancel=()=>ffmpeg.terminate();
@@ -19,12 +34,8 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
     ffmpeg.on('progress',({progress})=>onProgress(Math.max(0,Math.min(99,progress*100))));
     const name='input.'+(file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g,'')||'mp4');
     await ffmpeg.writeFile(name,new Uint8Array(await file.arrayBuffer()));
-    const code=await bounded(ffmpeg.exec([
-      '-filter_threads','2','-filter_complex_threads','2','-threads','2','-i',name,
-      '-map','0:v:0','-map','0:a?','-c:v','libvpx-vp9','-b:v','0','-crf',String(crf),
-      '-cpu-used',String(effort),'-row-mt','1','-threads',String(Math.min(8,navigator.hardwareConcurrency||2)),
-      '-c:a','libopus','output.webm'
-    ]),7200000,'浏览器编码超过两小时，请使用服务器编码。');
+    const command=args.map(value=>value==='input'?name:value);
+    const code=await bounded(ffmpeg.exec(command),7200000,'浏览器编码超过两小时，请使用服务器编码。');
     if(code!==0)throw new Error('浏览器编码失败，可改用服务器编码。');
     const data=await ffmpeg.readFile('output.webm');
     if(typeof data==='string')throw new Error('编码结果无效');
