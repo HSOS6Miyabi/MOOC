@@ -155,6 +155,16 @@ async fn encode(
         if !(0..=63).contains(&crf) || !(0..=5).contains(&effort) {
             return Err(bad("VP9 编码参数无效"));
         }
+    } else if encoder == "libx264" {
+        let crf = options["crf"].as_i64().unwrap_or(23);
+        let preset = options["preset"].as_str().unwrap_or("medium");
+        if !(0..=51).contains(&crf) || !crate::media::valid_x264_preset(preset) {
+            return Err(bad("H.264 编码参数无效"));
+        }
+        let available:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities->'encoders' ? 'libx264')").fetch_one(&app.db).await?;
+        if !available {
+            return Err(bad("目前没有可用的 H.264 CPU 编码服务"));
+        }
     } else if ["h264_nvenc", "hevc_nvenc"].contains(&encoder) {
         let cq = options["cq"].as_i64().unwrap_or(20);
         let preset = options["preset"].as_str().unwrap_or("p6");
@@ -168,6 +178,11 @@ async fn encode(
         }
     } else {
         return Err(bad("不支持该编码器"));
+    }
+    if let Some(seconds) = options["sample_seconds"].as_i64() {
+        if !(1..=60).contains(&seconds) {
+            return Err(bad("试编码时长应在 1 至 60 秒之间"));
+        }
     }
     let asset = Uuid::new_v4();
     let job = Uuid::new_v4();
