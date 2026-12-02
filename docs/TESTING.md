@@ -11,7 +11,16 @@
 | frontend 的 pnpm build | TypeScript 及 Vite 构建通过，包括 Markdown 编辑器与角色管理界面 |
 | Docker runtime 构建 | Rust release、前端、LibreOffice、FFmpeg 和 Noto CJK 镜像构建成功 |
 
-前端大型功能按需加载：Markdown 编辑器约 972 kB、PC 代码编辑器约 2,314 kB、统计约 571 kB，以上为未压缩构建大小。ffmpeg 多线程核心约 32.7 MB，仅开始浏览器编码时下载。
+前端大型功能按需加载：Markdown 编辑器、PC 代码编辑器、统计模块和浏览器 FFmpeg 运行时均采用按需加载。浏览器 FFmpeg 运行时使用 FFmpeg 9.0.2 / Emscripten 6.0.10 的多线程构建，只在开始浏览器编码时请求。
+
+## 构建缓存检查
+
+- Release `build-cache-ffmpeg-wasm-4519c1d` 保存浏览器 FFmpeg 预编译运行时、固定上游源码和 SHA-256 清单。CI 会先验证仓库内提交的运行时，再恢复 Release 运行时，并验证固定源码包。PowerShell 部署脚本也会执行语法解析检查。
+- `deploy/wasm/Build.ps1` 默认恢复 Release 运行时；显式 `-Rebuild` 才从 Release 中的固定源码重新构建，并使用 Buildx 缓存。
+- Release `build-cache-piston-java21-v1` 保存 Piston Java 21/JUnit 镜像、固定源码、构建元数据和 SHA-256 清单。CI 优先恢复镜像，不在正常回归中重复构建。
+- 同一次 CI 中，Rust 应用二进制只构建一次，后续 AI、浏览器、Java 和媒体回归复用该产物；pnpm、Playwright、Cargo 和 Release 下载均使用缓存。
+
+构建缓存通过不表示业务模块完成。浏览器编码、上传、完整 UI 和交付服务仍以对应完整流程的实际测试结果更新状态。
 
 ## 课堂 HTTP 与数据库检查
 
@@ -44,8 +53,10 @@
 
 ## 当前验证中的功能
 
-- 后续媒体能力分配、上传结构校验和专用超时的复查。
-- 浏览器实际编码与上传取消继续专项检查；学习事件及统计接口已通过独立脚本。
+- 浏览器 VP9 实际编码、播放、取消、multipart 上传取消及分片续传正在最新主分支 CI 中复核。
+- AI 作业上下文的未开始、未开放和未分配题目场景已经纳入回归，最新主分支 CI 仍需通过。
+- 三角色完整浏览器流程已经覆盖资料讨论权限、人工评分、安全考试、统计 CSV 和 PC/手机尺寸，最新主分支 CI 仍需通过。
+- 交付端口 API 18300、Vite 5173、真实 Java Worker 与媒体 Worker 已纳入自动化，最新主分支 CI 仍需通过。
 
 ## 媒体服务已通过的检查
 
