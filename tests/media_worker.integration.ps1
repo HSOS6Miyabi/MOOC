@@ -1,5 +1,6 @@
 param(
     [string]$ApiPort = '18310',
+    [string]$Image = $Image,
     [switch]$WorkerLifecycleOnly
 )
 
@@ -15,7 +16,12 @@ function Invoke-Docker {
         [switch]$IgnoreFailure
     )
 
-    $output = @(& wsl.exe --distribution Ubuntu2 --exec docker @DockerArgs 2>&1)
+    if ($IsWindows) {
+        $output = @(& wsl.exe --distribution Ubuntu2 --exec docker @DockerArgs 2>&1)
+    }
+    else {
+        $output = @(& docker @DockerArgs 2>&1)
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0 -and -not $IgnoreFailure) {
         throw "Docker command failed ($exitCode): $($output -join [Environment]::NewLine)"
@@ -23,12 +29,15 @@ function Invoke-Docker {
     return $output
 }
 
-function ConvertTo-WslPath {
-    param([Parameter(Mandatory)][string]$WindowsPath)
+function ConvertTo-DockerPath {
+    param([Parameter(Mandatory)][string]$HostPath)
 
-    $output = @(& wsl.exe --distribution Ubuntu2 --exec wslpath -a -u $WindowsPath)
+    if (-not $IsWindows) {
+        return [IO.Path]::GetFullPath($HostPath)
+    }
+    $output = @(& wsl.exe --distribution Ubuntu2 --exec wslpath -a -u $HostPath)
     if ($LASTEXITCODE -ne 0) {
-        throw "Could not convert a test path for Ubuntu2: $WindowsPath"
+        throw "Could not convert a test path for Ubuntu2: $HostPath"
     }
     return ($output -join '').Trim()
 }
@@ -251,6 +260,8 @@ $script:HttpClient.Timeout = [TimeSpan]::FromSeconds(30)
 
 try {
     $pythonCommand = Get-Command python.exe -ErrorAction SilentlyContinue
+    if (-not $pythonCommand) { $pythonCommand = Get-Command python3 -ErrorAction SilentlyContinue }
+    if (-not $pythonCommand) { $pythonCommand = Get-Command python -ErrorAction SilentlyContinue }
     if ($null -eq $pythonCommand) {
         throw 'Python 3 is required to generate office fixtures and inspect converted PDFs.'
     }
@@ -258,7 +269,12 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not create an isolated Python environment for media test dependencies.'
     }
-    $pythonPath = Join-Path $venvDirectory 'Scripts\python.exe'
+    $pythonPath = if ($IsWindows) {
+        Join-Path $venvDirectory 'Scripts/python.exe'
+    }
+    else {
+        Join-Path $venvDirectory 'bin/python'
+    }
     & $pythonPath -m pip install --disable-pip-version-check -r (Join-Path $PSScriptRoot 'requirements-media.txt')
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not install the media test dependencies.'
@@ -271,9 +287,9 @@ try {
     }
     $manifest = Get-Content -LiteralPath (Join-Path $fixtureDirectory 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 
-    $fixtureWslPath = ConvertTo-WslPath -WindowsPath $fixtureDirectory
-    $storageWslPath = ConvertTo-WslPath -WindowsPath $storageDirectory
-    $testsWslPath = ConvertTo-WslPath -WindowsPath $PSScriptRoot
+    $fixtureDockerPath = ConvertTo-DockerPath -HostPath $fixtureDirectory
+    $storageDockerPath = ConvertTo-DockerPath -HostPath $storageDirectory
+    $testsDockerPath = ConvertTo-DockerPath -HostPath $PSScriptRoot
 
     if ($WorkerLifecycleOnly) {
         $compileWrapper = @(
@@ -288,7 +304,7 @@ try {
         $setWrapperExecutable = @(
             'run', '--rm', '--user', 'root',
             '--volume', "${storageWslPath}:/test-tools",
-            '--entrypoint', 'chmod', 'smartcourse:test',
+            '--entrypoint', 'chmod', $Image,
             '+x', '/test-tools/libreoffice-wrapper'
         )
         $null = Invoke-Docker -DockerArgs $setWrapperExecutable
@@ -296,6 +312,9 @@ try {
         Set-Content -LiteralPath $modePath -Value 'timeout' -NoNewline -Encoding ascii
         Write-Host 'INFO lifecycle-only run uses the test LibreOffice timeout wrapper.'
     }
+
+    $imageInspect = Invoke-Docker -DockerArgs @('image','inspect',$Image) -IgnoreFailure
+    if ($LASTEXITCODE -ne 0) { throw "Required test image is unavailable: $Image" }
 
     $null = Invoke-Docker -DockerArgs @('network', 'create', $script:NetworkName)
     $null = Invoke-Docker -DockerArgs @(
@@ -330,7 +349,7 @@ try {
         '--env', "PUBLIC_URL=$($script:Origin)",
         '--env', "ADMIN_TOKEN=$($script:AdminToken)",
         '--env', 'RUST_LOG=smartcourse=info',
-        'smartcourse:test'
+        $Image
     )
 
     $healthy = $false
@@ -374,7 +393,7 @@ try {
             '--env', 'LIBREOFFICE_PATH=/test-tools/libreoffice-wrapper'
         )
     }
-    $workerCommand += @('smartcourse:test', 'worker')
+    $workerCommand += @($Image, 'worker')
     $null = Invoke-Docker -DockerArgs $workerCommand
 
     if (-not $WorkerLifecycleOnly) {
@@ -435,7 +454,7 @@ try {
 
     $videoCommand = @(
         'run', '--rm', '--entrypoint', 'ffmpeg', '--volume', "${fixtureWslPath}:/media",
-        'smartcourse:test', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+        $Image, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
         '-i', 'testsrc2=size=640x360:rate=24:duration=8', '-c:v', 'mpeg4', '-q:v', '4',
         '-pix_fmt', 'yuv420p', '-an', '-movflags', '+faststart', '-y', '/media/source.mp4'
     )
@@ -587,8 +606,11 @@ try {
 finally {
     foreach ($containerName in @($script:WorkerContainer, $script:ApiContainer, $script:DbContainer)) {
         if (-not [string]::IsNullOrWhiteSpace($containerName)) {
-            $null = Invoke-Docker -DockerArgs @('stop', $containerName) -IgnoreFailure
+            $null = Invoke-Docker -DockerArgs @('rm','--force', $containerName) -IgnoreFailure
         }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($script:NetworkName)) {
+        $null = Invoke-Docker -DockerArgs @('network','rm',$script:NetworkName) -IgnoreFailure
     }
     $script:HttpClient.Dispose()
 }
