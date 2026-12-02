@@ -1,0 +1,21 @@
+name: Remove obsolete build cache release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove obsolete duplicate FFmpeg cache Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view cache-ffmpeg-wasm-4519c1d3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete cache-ffmpeg-wasm-4519c1d3 --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          fi

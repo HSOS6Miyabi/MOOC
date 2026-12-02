@@ -21,34 +21,32 @@ env:
   FFMPEG_RUNTIME_RELEASE_ASSET: ffmpeg-core-mt-4519c1d.zip
   FFMPEG_RUNTIME_RELEASE_SHA256: c0c6409048bfd910593801b8fd7ba975aa07663c0840bdba89135fc24289b8b4
   PNPM_VERSION: 10
+  PISTON_RUNTIME_RELEASE_TAG: build-cache-piston-java21-v1
+  PISTON_RUNTIME_RELEASE_ASSET: smartcourse-piston-java21-linux-amd64-v1.tar.zst
+  PISTON_RUNTIME_RELEASE_SHA256: a1a40906d22fbb6b336a95df6f461b39c1e1b56013c2c34160465552a0cfb156
 
 jobs:
-  browser-runtime-release:
-    name: Publish browser FFmpeg build cache
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Package the verified runtime
-        shell: pwsh
-        run: ./deploy/wasm/Package-Release.ps1
-      - name: Publish the cache Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.FFMPEG_RUNTIME_RELEASE_TAG }}
-          name: "Build cache: FFmpeg 9 browser runtime"
-          body: "One-time SmartCourse build cache for ffmpeg.wasm revision 4519c1d31cebb89b683073306e6deb317e466595. This is an internal build dependency, not an application release."
-          prerelease: true
-          make_latest: false
-          files: |
-            .local/runtime-release/*.zip
-            .local/runtime-release/*.sha256
-
   browser-runtime-validation:
     name: Validate modern browser FFmpeg runtime
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Cache FFmpeg Release archive
+        uses: actions/cache@v4
+        with:
+          path: .local/build-cache/ffmpeg/${{ env.FFMPEG_RUNTIME_RELEASE_TAG }}
+          key: ffmpeg-release-${{ runner.os }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}
+      - name: Restore FFmpeg runtime from Release cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $target = '.local/release-runtime-check'
+          if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+          ./deploy/wasm/Get-Runtime.ps1 -OutputPath $target
+          if (-not (Test-Path -LiteralPath (Join-Path $target 'ffmpeg-core.wasm') -PathType Leaf)) {
+            throw 'Release-backed FFmpeg restore did not produce the WebAssembly runtime.'
+          }
       - name: Validate vendored FFmpeg 9 browser runtime
         shell: pwsh
         run: |
@@ -366,12 +364,49 @@ jobs:
         with:
           shared-key: smartcourse-ci
           cache-on-failure: true
-      - name: Install database client
+      - name: Install database client and image decompressor
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          sudo apt-get install -y postgresql-client zstd
+      - name: Cache Piston Release image
+        uses: actions/cache@v4
+        with:
+          path: .local/build-cache/piston/${{ env.PISTON_RUNTIME_RELEASE_TAG }}
+          key: piston-release-${{ runner.os }}-${{ runner.arch }}-${{ env.PISTON_RUNTIME_RELEASE_SHA256 }}
+      - name: Restore Piston image from Release cache
+        id: piston-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cache_dir=".local/build-cache/piston/$PISTON_RUNTIME_RELEASE_TAG"
+          archive="$cache_dir/$PISTON_RUNTIME_RELEASE_ASSET"
+          mkdir -p "$cache_dir"
+          if [ ! -f "$archive" ]; then
+            if ! gh release download "$PISTON_RUNTIME_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PISTON_RUNTIME_RELEASE_ASSET" --dir "$cache_dir" --clobber; then
+              rm -f "$archive"
+              echo "restored=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if ! echo "$PISTON_RUNTIME_RELEASE_SHA256  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! zstd -d -c "$archive" | docker load; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! docker image inspect smartcourse-piston:local >/dev/null 2>&1; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "restored=true" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
+        if: steps.piston-release.outputs.restored != 'true'
       - name: Build cached Piston Java 21 runtime image
+        if: steps.piston-release.outputs.restored != 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
