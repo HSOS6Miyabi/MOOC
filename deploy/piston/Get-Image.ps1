@@ -107,18 +107,28 @@ function Download-ReleaseAsset(
     }
 }
 
-function Invoke-Docker([string[]]$Arguments) {
+function Invoke-Docker([string[]]$Arguments,[switch]$Quiet) {
     if ($IsWindows) {
-        & wsl.exe --distribution $Distribution --exec docker @Arguments
+        if ($Quiet) {
+            & wsl.exe --distribution $Distribution --exec docker @Arguments *> $null
+        }
+        else {
+            & wsl.exe --distribution $Distribution --exec docker @Arguments 2>&1 | ForEach-Object { Write-Host $_ }
+        }
     }
     else {
-        & docker @Arguments
+        if ($Quiet) {
+            & docker @Arguments *> $null
+        }
+        else {
+            & docker @Arguments 2>&1 | ForEach-Object { Write-Host $_ }
+        }
     }
-    return $LASTEXITCODE
+    return [int]$LASTEXITCODE
 }
 
 function Test-Image {
-    return (Invoke-Docker @('image','inspect',$ImageName)) -eq 0
+    return (Invoke-Docker -Arguments @('image','inspect',$ImageName) -Quiet) -eq 0
 }
 
 function Restore-Image {
@@ -191,7 +201,7 @@ function Build-ImageFromCachedSource {
     }
     $Args += $SourceForDocker
 
-    if ((Invoke-Docker $Args) -ne 0) {
+    if ((Invoke-Docker -Arguments $Args) -ne 0) {
         throw 'Piston Java 21 image build failed.'
     }
 
