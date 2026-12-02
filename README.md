@@ -1,6 +1,6 @@
 # SmartCourse
 
-面向学校及培训机构的智慧教学系统，使用 Rust、React、PostgreSQL 和 Docker Compose 构建。
+面向学校及培训机构的智慧教学系统。后端使用 Rust/Axum/Tokio/SQLx/PostgreSQL，前端使用 React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS 和 shadcn 风格公共组件，部署使用 Docker Compose。
 
 ## 项目文档
 
@@ -48,6 +48,8 @@ smartcourse worker
 ```bash
 docker compose -f compose.yaml -f compose.app.yaml up -d --build
 ```
+
+需要 Nginx 前置代理时，可增加 `compose.nginx.yaml`；需要自动 TLS 时使用 `compose.proxy.yaml`。具体配置见部署文档。
 
 Windows 使用 WSL2 Docker 时运行：
 
