@@ -79,7 +79,9 @@ CI 已扩展为统一的 `Full validation` 汇总，只有下列全部任务成�
 
 动态 UI 流程已经加入三次内容修订、修订 1 恢复到编辑器、教学班关联设置持久化、动态 PDF 上传、PDF.js 1440px 与 390px 渲染、PDF 文本层、禁止原文件下载，以及 AI 面板连续开关。旧的固定日期/固定账号 UI 脚本已经删除。以上新增范围在最新主分支完整 CI 成功前仍按待测试记录。
 
-生产 Compose 回归已经确认随机生成的验证环境不会被 GitHub Actions 顶层环境变量覆盖。媒体集成已调整为同时验证上传结构校验和 Worker 故障恢复，日志产物只收集验证 JSON、容器日志、合成清单和下载结果，避免读取 LibreOffice 私有运行目录。部署配置已补齐环境样例和 Worker 参数，并加入 `docker compose config --quiet` 检查。上述改动在最新主分支 `Full validation` 成功前仍按待测试记录。
+生产 Compose 回归已经确认随机生成的验证环境不会被 GitHub Actions 顶层环境变量覆盖。媒体集成同时验证上传结构校验和 Worker 故障恢复：无效 DOCX 在入口返回 400，合法 DOCX 上传后由一次性 root 容器仅在隔离测试存储中替换源文件，以验证 Worker 失败、进程清理和人工重试恢复。日志产物只收集验证 JSON、容器日志、合成清单和下载结果，避免读取 LibreOffice 私有运行目录。部署配置已补齐环境样例和 Worker 参数，并加入 `docker compose config --quiet` 检查。上述改动在最新主分支 `Full validation` 成功前仍按待测试记录。
+
+Markdown 双模式自动化按 MDXEditor 3.55.0 的可访问标签 `Source mode` 和 `Rich text` 切换，随后验证源码修改在富文本模式保留。该修订与多图 WebP、修订历史、教学班关联设置和 PDF.js 动态检查仍以最新完整浏览器流程结果为准。
 
 真实 NVIDIA 编码使用 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。该工作流需要带 `self-hosted, linux, x64, nvidia` 标签的 Runner，实际检查 H.264 NVENC 和 HEVC NVENC；未在真实 GPU 上运行前不计为已验证。
 
