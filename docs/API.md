@@ -18,9 +18,9 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 共享内容 | /collections、/collections/{id}/collaborators、/collections/{id}/items |
 | 内容修订 | /collections/{id}/items/{item}/revisions |
 | 班级关联 | /classes/{id}/collections |
-| 文件与预览 | /assets、/assets/{id}/metadata、/assets/{id}/preview |
+| 文件与预览 | /assets、/assets/{id}/metadata、/assets/{id}/preview、/assets/recycle、/assets/{id}/restore |
 | 分片上传 | /uploads、/uploads/{id}/chunks/{position}、/uploads/{id}/complete |
-| 编码任务 | /assets/{id}/encode、/media/encoders、/jobs/{id}、/jobs/{id}/cancel、/jobs/{id}/retry |
+| 编码任务 | /assets/{id}/encode、/assets/{id}/compatibility、/media/encoders、/jobs/{id}、/jobs/{id}/events、/jobs/{id}/cancel、/jobs/{id}/retry |
 | 评论 | /classes/{id}/comments |
 | 学习记录 | /classes/{class}/items/{item}/learning、/classes/{class}/progress |
 | 统计 | /classes/{class}/statistics、/classes/{class}/assessment-statistics |
@@ -28,7 +28,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 作答 | /assessments/{id}/start、/attempts/{id}/answers、/attempts/{id}/submit |
 | 评分 | /attempts/{id}/grade、/attempts/{id}/regrade |
 | 安全考试 | /assessments/{id}/secure |
-| Java | /attempts/{id}/run、/attempts/{id}/import-code、/attempts/{id}/jobs/{job} |
+| Java | /attempts/{id}/run、/attempts/{id}/import-code、/attempts/{id}/jobs/{job}、/attempts/{id}/jobs/{job}/events |
 | 质量与相似度 | /attempts/{id}/quality、/assessments/{id}/similarity |
 | AI | /assistant/options、/assistant/conversations、/assistant/conversations/{id}/messages |
 
