@@ -40,7 +40,12 @@ async fn reports(
     .fetch_all(&app.db)
     .await?;
     let jobs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'error',error,'progress',progress,'question_id',payload->'question_id') FROM jobs WHERE kind='quality' AND payload->>'attempt_id'=$1 ORDER BY created_at DESC LIMIT 50").bind(id.to_string()).fetch_all(&app.db).await?;
-    Ok(Json(json!({"reports":reports,"jobs":jobs})))
+    let max_calls_cap = std::env::var("QUALITY_MAX_CALLS_PER_JOB")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(20)
+        .clamp(1, 40);
+    Ok(Json(json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap})))
 }
 async fn enqueue(
     State(app): State<Arc<App>>,
