@@ -109,6 +109,32 @@ function Assert-True {
     Write-Output "PASS $Label"
 }
 
+function Read-SseEvent {
+    param(
+        [Parameter(Mandatory)][System.IO.StreamReader]$Reader,
+        [int]$TimeoutSeconds = 8
+    )
+    $source = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($TimeoutSeconds))
+    try {
+        $eventName = ''
+        $data = ''
+        while ($true) {
+            $line = $Reader.ReadLineAsync($source.Token).AsTask().GetAwaiter().GetResult()
+            if ($null -eq $line) { break }
+            if ($line.Length -eq 0) {
+                if ($eventName -or $data) { break }
+                continue
+            }
+            if ($line.StartsWith('event:')) { $eventName = $line.Substring(6).Trim(); continue }
+            if ($line.StartsWith('data:')) { $data = $line.Substring(5).Trim(); continue }
+        }
+        return [pscustomobject]@{ Event = $eventName; Data = $data }
+    }
+    finally {
+        $source.Dispose()
+    }
+}
+
 function Invoke-DbSql {
     param([Parameter(Mandatory)][string]$Sql)
     $psql = Get-Command psql -ErrorAction SilentlyContinue
@@ -697,8 +723,32 @@ COMMIT;
     $invalidRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = $secureStarts; ends_at = $secureEnds; participants = @($outsideStudentId) }
     Assert-Status $invalidRoster 400 'secure roster rejects a student from another class'
     $secureRosterRequest = @{ starts_at = $secureStarts; ends_at = $secureEnds; participants = @($studentAId) }
+
+    $sseJobId = [guid]::NewGuid().ToString()
+    Invoke-DbSql -Sql "INSERT INTO jobs(id,kind,payload,status,owner_id,locked_at,heartbeat_at,lease_id) VALUES('$sseJobId','video','{}'::jsonb,'running','$studentAId',now(),now(),gen_random_uuid());" | Out-Null
+    $sseHandler = [System.Net.Http.HttpClientHandler]::new()
+    $sseHandler.AllowAutoRedirect = $false
+    $sseClient = [System.Net.Http.HttpClient]::new($sseHandler)
+    $sseClient.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    $sseRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/jobs/$sseJobId/events")
+    $null = $sseRequest.Headers.TryAddWithoutValidation('Cookie', $studentACookie)
+    $sseResponse = $sseClient.SendAsync($sseRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    Assert-True ([int]$sseResponse.StatusCode -eq 200) 'student opens a task SSE connection before secure-exam restriction'
+    $sseStream = $sseResponse.Content.ReadAsStream()
+    $sseReader = [System.IO.StreamReader]::new($sseStream)
+    $initialSse = Read-SseEvent -Reader $sseReader
+    Assert-True ($initialSse.Event -eq 'job' -and $initialSse.Data.Contains($sseJobId)) 'pre-existing task SSE connection initially publishes its job state'
+
     $secureFirstRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureRosterRequest
     Assert-Status $secureFirstRoster 200 'teacher creates a secure roster for an active class student'
+    $secureSse = Read-SseEvent -Reader $sseReader
+    Assert-True ($secureSse.Event -eq 'error' -and $secureSse.Data.Contains('安全考试期间任务状态推送已停止')) 'an existing non-exam SSE connection terminates after secure-exam restriction becomes active'
+    $sseReader.Dispose()
+    $sseResponse.Dispose()
+    $sseRequest.Dispose()
+    $sseClient.Dispose()
+    $sseHandler.Dispose()
+    Invoke-DbSql -Sql "DELETE FROM jobs WHERE id='$sseJobId';" | Out-Null
     $secureSecondRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = $secureStarts; ends_at = $secureEnds; participants = @($studentAId, $studentBId) }
     Assert-Status $secureSecondRoster 200 'teacher replaces the secure roster with multiple participants'
     $secureRoster = Invoke-Api -Method GET -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie
