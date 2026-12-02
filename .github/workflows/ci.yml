@@ -109,6 +109,7 @@ jobs:
           name: browser-runtime
           retention-days: 1
           if-no-files-found: error
+          include-hidden-files: true
           path: .local/restored-browser-runtime/
 
   build-and-unit:
@@ -151,6 +152,7 @@ jobs:
           name: smartcourse-debug
           retention-days: 1
           if-no-files-found: error
+          include-hidden-files: true
           path: target/debug/smartcourse
       - name: Share built frontend within this workflow
         uses: actions/upload-artifact@v4
@@ -158,6 +160,7 @@ jobs:
           name: frontend-dist
           retention-days: 1
           if-no-files-found: error
+          include-hidden-files: true
           path: frontend/dist/
 
 
@@ -268,6 +271,7 @@ jobs:
         with:
           name: core-http-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             .local/core-api.log
             .local/identity-mock.log
@@ -317,6 +321,7 @@ jobs:
         with:
           name: analysis-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             /tmp/smartcourse-quality-*/*.log
             /tmp/smartcourse-similarity-*/*.log
@@ -426,6 +431,7 @@ jobs:
         with:
           name: browser-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             .local/browser-media-e2e.json
             .local/ui-final-full-flow-ci.json
@@ -601,6 +607,7 @@ jobs:
         with:
           name: java-runtime-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             .local/piston-java-runtime.json
             tests/.local/java-async-e2e/
@@ -649,6 +656,7 @@ jobs:
         with:
           name: compose-media-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             tests/.local/compose-deploy-validation/
             tests/.local/media-*/
@@ -668,6 +676,7 @@ jobs:
         with:
           name: backup-restore-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: tests/.local/backup-restore-validation/
 
 
@@ -719,6 +728,7 @@ jobs:
         with:
           name: exam-capacity-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             tests/.local/exam-capacity-validation/
             .local/capacity-api.log
@@ -807,6 +817,7 @@ jobs:
         with:
           name: delivery-media-regression
           if-no-files-found: ignore
+          include-hidden-files: true
           path: |
             .local/delivery-media.json
             .local/delivery-api.log
