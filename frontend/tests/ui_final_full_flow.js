@@ -114,6 +114,8 @@ async (sourcePage) => {
     richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
     { richTextAfterSource });
   const markdownEditor = teacher.locator('.markdown-editor').last();
+  check('Markdown editor exposes lossless WebP encoding for screenshot-style illustrations',
+    await markdownEditor.getByRole('checkbox', { name: '插图使用无损 WebP' }).count() === 1);
   await markdownEditor.getByRole('button', { name: '预览', exact: true }).click();
   await markdownEditor.locator('[aria-label="Markdown 预览"]').waitFor({ state: 'visible' });
   const previewText = await markdownEditor.locator('[aria-label="Markdown 预览"]').innerText();
