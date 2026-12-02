@@ -76,7 +76,7 @@ async fn create(
     Ok(Json(json!({"id":id})))
 }
 async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<Value> {
-    let row=sqlx::query("SELECT title,questions,published,config FROM assessments WHERE id=$1 AND class_id=$2 AND mode='homework' AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+    let row=sqlx::query("SELECT title,questions,published,config FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     if !row.get::<bool, _>("published") {
         auth::class_access(app, user, class, true).await?;
     }
@@ -91,10 +91,29 @@ async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result
     )
 }
 async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<Value> {
-    let row=sqlx::query("SELECT i.collection_id,i.title,i.body_markdown FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+    let row=sqlx::query("SELECT i.collection_id,i.title,i.body_markdown,i.asset_id,i.subtitle_asset_id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     content::read(app, user, row.get("collection_id"), Some(class)).await?;
+    let mut text = row.get::<String,_>("body_markdown");
+    if let Some(asset) = row.get::<Option<Uuid>,_>("asset_id") {
+        let metadata:Option<Value>=sqlx::query_scalar("SELECT metadata FROM assets WHERE id=$1 AND state='ready'").bind(asset).fetch_optional(&app.db).await?;
+        if let Some(material) = metadata.and_then(|value| value["text"].as_str().map(str::to_owned)) {
+            if !material.trim().is_empty() {
+                text.push_str("\n\n[文档资料]\n");
+                text.push_str(&material);
+            }
+        }
+    }
+    if let Some(subtitle) = row.get::<Option<Uuid>,_>("subtitle_asset_id") {
+        let path:Option<String>=sqlx::query_scalar("SELECT path FROM assets WHERE id=$1 AND media_type='text/vtt' AND state='ready'").bind(subtitle).fetch_optional(&app.db).await?;
+        if let Some(path) = path {
+            if let Ok(captions) = tokio::fs::read_to_string(app.storage.join(path)).await {
+                text.push_str("\n\n[视频字幕]\n");
+                text.push_str(&captions);
+            }
+        }
+    }
     Ok(
-        json!({"id":item,"title":row.get::<String,_>("title"),"text":row.get::<String,_>("body_markdown").chars().take(20000).collect::<String>()}),
+        json!({"id":item,"title":row.get::<String,_>("title"),"text":text.chars().take(40000).collect::<String>()}),
     )
 }
 async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres::PgRow> {

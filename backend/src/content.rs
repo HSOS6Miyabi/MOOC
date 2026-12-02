@@ -266,7 +266,7 @@ async fn validate_item(
     user: &auth::User,
     collection: Uuid,
     body: &Value,
-) -> Result<Option<Uuid>> {
+) -> Result<(Option<Uuid>, Option<Uuid>)> {
     let kind = required(body, "kind")?;
     if !["content", "video", "document", "file"].contains(&kind) {
         return Err(bad("课程类型无效"));
@@ -276,6 +276,20 @@ async fn validate_item(
         .map(|s| s.parse::<Uuid>())
         .transpose()
         .map_err(|_| bad("文件编号无效"))?;
+    let subtitle = body["subtitle_asset_id"]
+        .as_str()
+        .map(|s| s.parse::<Uuid>())
+        .transpose()
+        .map_err(|_| bad("字幕文件编号无效"))?;
+    if subtitle.is_some() && kind != "video" {
+        return Err(bad("只有视频课程可以配置字幕"));
+    }
+    if let Some(subtitle) = subtitle {
+        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='text/vtt' AND a.state='ready' AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND i.subtitle_asset_id=a.id) OR EXISTS(SELECT 1 FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$4 AND r.snapshot->>'subtitle_asset_id'=$1::text)))").bind(subtitle).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
+        if !yes {
+            return Err(bad("字幕文件不可用或没有使用权限"));
+        }
+    }
     let markdown = body["body_markdown"].as_str().unwrap_or("");
     if markdown.len() > 1_000_000 {
         return Err(bad("正文过长"));
@@ -297,7 +311,7 @@ async fn validate_item(
     if !(0..=86400).contains(&seconds) || !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
         return Err(bad("完成条件无效"));
     }
-    Ok(asset)
+    Ok((asset, subtitle))
 }
 
 async fn create_item(
@@ -308,12 +322,12 @@ async fn create_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    let asset = validate_item(&app, &user, collection, &body).await?;
+    let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
-    sqlx::query("INSERT INTO items(id,collection_id,title,description,kind,asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
- .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(body["body_markdown"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+ .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
     for image in images {
         sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(id).bind(image).execute(&mut *tx).await?;
@@ -353,8 +367,8 @@ async fn update_item(
     let asset = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let mut tx = app.db.begin().await?;
-    let changed=sqlx::query("UPDATE items SET revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR body_markdown IS DISTINCT FROM $4 OR kind IS DISTINCT FROM $11 THEN 1 ELSE 0 END,asset_id=$3,body_markdown=$4,title=$5,description=$6,chapter=$7,position=$8,reading_seconds=$9,completion_ratio=$10,kind=$11,deleted=COALESCE($12,deleted) WHERE id=$1 AND collection_id=$2")
- .bind(item).bind(collection).bind(asset).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
+    let changed=sqlx::query("UPDATE items SET revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR kind IS DISTINCT FROM $12 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted) WHERE id=$1 AND collection_id=$2")
+ .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }

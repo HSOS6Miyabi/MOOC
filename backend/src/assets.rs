@@ -97,7 +97,8 @@ async fn upload(
             "zip" => "application/zip",
             _ => return Err(bad("暂不支持此文件格式")),
         };
-        (bytes, extension, media_type.into(), json!({}))
+        let meta = office_metadata(&bytes, &extension).map_err(|error| bad(&error.to_string()))?;
+        (bytes, extension, media_type.into(), meta)
     };
     let id = Uuid::new_v4();
     validate_document(Cursor::new(&data), &extension).map_err(|error| bad(&error.to_string()))?;
@@ -189,6 +190,99 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
+
+fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
+    if !matches!(extension, "docx" | "pptx" | "xlsx") {
+        return Ok(json!({}));
+    }
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let names = (0..archive.len())
+        .filter_map(|index| archive.by_index(index).ok().map(|file| file.name().to_string()))
+        .collect::<Vec<_>>();
+    let mut text = String::new();
+    let mut worksheets = Vec::new();
+    for name in names {
+        let workbook = extension == "xlsx" && name == "xl/workbook.xml";
+        let textual = match extension {
+            "docx" => name == "word/document.xml",
+            "pptx" => name.starts_with("ppt/slides/slide") && name.ends_with(".xml"),
+            "xlsx" => name == "xl/sharedStrings.xml" || name.starts_with("xl/worksheets/sheet"),
+            _ => false,
+        };
+        if !workbook && !textual {
+            continue;
+        }
+        let mut xml = String::new();
+        {
+            let mut file = archive.by_name(&name)?;
+            if file.size() > 8 * 1024 * 1024 {
+                continue;
+            }
+            std::io::Read::read_to_string(&mut file, &mut xml)?;
+        }
+        let mut reader = quick_xml::Reader::from_str(&xml);
+        reader.config_mut().trim_text(true);
+        let mut in_text = false;
+        loop {
+            match reader.read_event()? {
+                quick_xml::events::Event::Start(event) => {
+                    let qname = event.name();
+                    let tag = qname.as_ref();
+                    if workbook && (tag == b"sheet" || tag.ends_with(b":sheet")) {
+                        for attribute in event.attributes().flatten() {
+                            if attribute.key.as_ref() == b"name" {
+                                let raw = std::str::from_utf8(attribute.value.as_ref())?;
+                                worksheets.push(quick_xml::escape::unescape(raw)?.into_owned());
+                            }
+                        }
+                    }
+                    in_text = tag == b"w:t" || tag == b"a:t" || tag == b"t";
+                }
+                quick_xml::events::Event::Empty(event) if workbook => {
+                    let qname = event.name();
+                    let tag = qname.as_ref();
+                    if tag == b"sheet" || tag.ends_with(b":sheet") {
+                        for attribute in event.attributes().flatten() {
+                            if attribute.key.as_ref() == b"name" {
+                                let raw = std::str::from_utf8(attribute.value.as_ref())?;
+                                worksheets.push(quick_xml::escape::unescape(raw)?.into_owned());
+                            }
+                        }
+                    }
+                }
+                quick_xml::events::Event::Text(value) if in_text => {
+                    let decoded = value.decode()?;
+                    let decoded = quick_xml::escape::unescape(&decoded)?;
+                    if !decoded.trim().is_empty() {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(decoded.trim());
+                    }
+                    if text.len() > 80_000 {
+                        break;
+                    }
+                }
+                quick_xml::events::Event::End(event) => {
+                    let qname = event.name();
+                    let tag = qname.as_ref();
+                    if tag == b"w:t" || tag == b"a:t" || tag == b"t" {
+                        in_text = false;
+                    }
+                }
+                quick_xml::events::Event::Eof => break,
+                _ => {}
+            }
+        }
+    }
+    worksheets.sort();
+    worksheets.dedup();
+    Ok(json!({
+        "text": text.chars().take(40_000).collect::<String>(),
+        "worksheets": worksheets
+    }))
+}
+
 pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(forbidden());
@@ -200,7 +294,7 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
     if owner == Some(user.id) || user.platform_role == "admin" {
         return Ok(());
     }
-    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (NOT c.deleted AND c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()))))) OR EXISTS(SELECT 1 FROM item_revision_images r JOIN items i ON i.id=r.item_id JOIN collections c ON c.id=i.collection_id WHERE r.asset_id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active' AND (c.target_kind='class' OR EXISTS(SELECT 1 FROM items i JOIN collections k ON k.id=i.collection_id JOIN class_collections cc ON cc.collection_id=k.id WHERE i.id=c.item_id AND cc.class_id=c.class_id AND NOT i.deleted AND NOT k.deleted AND k.published AND (cc.open_at IS NULL OR cc.open_at<=now()))))")
+    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR i.subtitle_asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (NOT c.deleted AND c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()))))) OR EXISTS(SELECT 1 FROM item_revision_images r JOIN items i ON i.id=r.item_id JOIN collections c ON c.id=i.collection_id WHERE r.asset_id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active' AND (c.target_kind='class' OR EXISTS(SELECT 1 FROM items i JOIN collections k ON k.id=i.collection_id JOIN class_collections cc ON cc.collection_id=k.id WHERE i.id=c.item_id AND cc.class_id=c.class_id AND NOT i.deleted AND NOT k.deleted AND k.published AND (cc.open_at IS NULL OR cc.open_at<=now()))))")
  .bind(asset).bind(user.id).fetch_one(&app.db).await?;
     if yes { Ok(()) } else { Err(forbidden()) }
 }

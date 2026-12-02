@@ -395,8 +395,8 @@ async fn list(
 fn exam_body(body: &mut Value) -> Result<()> {
     crate::domain::required(body, "title")?;
     let mode = crate::domain::text(body, "mode").to_string();
-    if !["exam", "homework"].contains(&mode.as_str()) {
-        return Err(bad("作业考试类型无效"));
+    if !["exam", "homework", "lab"].contains(&mode.as_str()) {
+        return Err(bad("作业、实验或考试类型无效"));
     }
     if body.get("config").is_none() {
         body["config"] = json!({});
