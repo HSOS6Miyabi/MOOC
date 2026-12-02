@@ -303,6 +303,16 @@ COMMIT;
     Assert-Status $safeItems 200 'teacher reads rendered Markdown safety fixture'
     $safeRendered = [string](@($safeItems.Json.items | Where-Object { $_.id -eq $safeItem.Json.id })[0].body_html)
     Assert-True (-not $safeRendered.Contains('<script') -and -not $safeRendered.Contains('javascript:') -and $safeRendered.Contains('safe rendered text')) 'Markdown renderer escapes raw HTML and removes unsafe URI schemes'
+    $externalImageItem = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'External image rejection fixture'
+        kind = 'content'
+        body_markdown = '![outside](https://example.invalid/image.png)'
+        chapter = '安全'
+        position = 4
+        reading_seconds = 0
+        completion_ratio = 0.9
+    }
+    Assert-Status $externalImageItem 400 'Markdown source rejects images that were not uploaded as authorized site assets'
 
     $videoItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Learning interval video'
