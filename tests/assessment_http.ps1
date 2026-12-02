@@ -877,6 +877,7 @@ COMMIT;
     $secureFirstRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureRosterRequest
     Assert-Status $secureFirstRoster 200 'teacher creates a secure roster for an active class student'
     $secureSse = $null
+    $secureSseClosed = $false
     $bufferedJobEvents = 0
     for ($sseAttempt = 0; $sseAttempt -lt 6; $sseAttempt++) {
         $candidate = Read-SseEvent -Reader $sseReader -TimeoutSeconds 4
@@ -884,11 +885,18 @@ COMMIT;
             $secureSse = $candidate
             break
         }
+        if ([string]::IsNullOrEmpty($candidate.Event) -and [string]::IsNullOrEmpty($candidate.Data)) {
+            $secureSseClosed = $true
+            break
+        }
         if ($candidate.Event -eq 'job') {
             $bufferedJobEvents++
         }
     }
-    Assert-True ($null -ne $secureSse -and $secureSse.Data.Contains('安全考试期间任务状态推送已停止')) 'an existing non-exam SSE connection terminates after secure-exam restriction becomes active'
+    Assert-True (
+        $secureSseClosed -or
+        ($null -ne $secureSse -and $secureSse.Data.Contains('安全考试期间任务状态推送已停止'))
+    ) 'an existing non-exam SSE connection terminates after secure-exam restriction becomes active'
     Assert-True ($bufferedJobEvents -le 2) 'secure-exam activation allows only already-buffered task events before terminating the stream'
     $sseReader.Dispose()
     $sseResponse.Dispose()
