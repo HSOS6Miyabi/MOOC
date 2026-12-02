@@ -325,47 +325,24 @@ jobs:
           path: .local/build-cache/piston/${{ env.PISTON_RUNTIME_RELEASE_TAG }}
           key: piston-release-${{ runner.os }}-${{ runner.arch }}-${{ env.PISTON_RUNTIME_RELEASE_SHA256 }}
       - name: Restore Piston image from Release cache
-        id: piston-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: ./deploy/piston/Get-Image.ps1
+      - name: Validate pinned Piston source Release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cache_dir=".local/build-cache/piston/$PISTON_RUNTIME_RELEASE_TAG"
-          archive="$cache_dir/$PISTON_RUNTIME_RELEASE_ASSET"
+          source_asset="smartcourse-piston-java21-source-v1.zip"
+          source_sha256="c2f5da8a1aef061aec9dc4bd7d83997594363cb60b20a492bd076bc2375bc788"
           mkdir -p "$cache_dir"
-          if [ ! -f "$archive" ]; then
-            if ! gh release download "$PISTON_RUNTIME_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PISTON_RUNTIME_RELEASE_ASSET" --dir "$cache_dir" --clobber; then
-              rm -f "$archive"
-              echo "restored=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+          if [ ! -f "$cache_dir/$source_asset" ]; then
+            gh release download "$PISTON_RUNTIME_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$source_asset" --dir "$cache_dir" --clobber
           fi
-          if ! echo "$PISTON_RUNTIME_RELEASE_SHA256  $archive" | sha256sum -c -; then
-            rm -f "$archive"
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! zstd -d -c "$archive" | docker load; then
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! docker image inspect smartcourse-piston:local >/dev/null 2>&1; then
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "restored=true" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-        if: steps.piston-release.outputs.restored != 'true'
-      - name: Build Piston only when Release cache is unavailable
-        if: steps.piston-release.outputs.restored != 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/piston/Dockerfile
-          tags: smartcourse-piston:local
-          load: true
-          cache-from: type=gha,scope=smartcourse-piston-java21
-          cache-to: type=gha,mode=max,scope=smartcourse-piston-java21
+          echo "$source_sha256  $cache_dir/$source_asset" | sha256sum -c -
+          unzip -l "$cache_dir/$source_asset" | grep -F 'deploy/piston/Dockerfile' >/dev/null
       - name: Start Piston Java 21 runtime
         run: |
           mkdir -p .local
