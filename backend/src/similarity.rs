@@ -139,7 +139,10 @@ fn locations(source: &str, shared: &BTreeSet<String>) -> Vec<Value> {
     let mut hits = Vec::new();
     for (index, line) in source.lines().enumerate() {
         let line_shingles = shingles(&tokens(line));
-        if line_shingles.iter().any(|sequence| shared.contains(sequence)) {
+        if line_shingles
+            .iter()
+            .any(|sequence| shared.contains(sequence))
+        {
             hits.push(index + 1);
         }
     }
