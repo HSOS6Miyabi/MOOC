@@ -395,7 +395,7 @@ jobs:
           if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
             npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           fi
-          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium firefox webkit
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
       - name: Start API, AI mock, and Vite
@@ -435,6 +435,12 @@ jobs:
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
         run: node frontend/tests/run_ui_final_full_flow.cjs
+      - name: Run desktop and mobile browser compatibility
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_COMPAT_RESULT: ${{ github.workspace }}/.local/ui-browser-compatibility.json
+        run: node frontend/tests/browser_compatibility.cjs
       - name: Clean isolated full-flow fixture
         if: always()
         shell: pwsh
@@ -452,6 +458,7 @@ jobs:
           path: |
             .local/browser-media-e2e.json
             .local/ui-final-full-flow-ci.json
+            .local/ui-browser-compatibility.json
             .local/browser-api.log
             .local/browser-vite.log
             .local/ai-mock.log
