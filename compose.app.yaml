@@ -59,6 +59,9 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
       WORKER_ROLE: media
       DOCUMENT_TIMEOUT_SECONDS: ${DOCUMENT_TIMEOUT_SECONDS:-120}
+      FFMPEG_PATH: ${FFMPEG_PATH:-ffmpeg}
+      FFPROBE_PATH: ${FFPROBE_PATH:-ffprobe}
+      LIBREOFFICE_PATH: ${LIBREOFFICE_PATH:-libreoffice}
       HOME: /home/smartcourse
     volumes:
       - ./storage:/data
