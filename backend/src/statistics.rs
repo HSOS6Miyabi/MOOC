@@ -31,5 +31,11 @@ async fn exams(
  .bind(class).bind(filter.assessment_id).bind(filter.student_id).bind(filter.from).bind(filter.until).fetch_all(&app.db).await?;
     let events:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('kind',e.kind,'count',count(*),'students',count(DISTINCT t.user_id)) FROM exam_events e JOIN attempts t ON t.id=e.attempt_id JOIN assessments a ON a.id=t.assessment_id WHERE a.class_id=$1 AND NOT a.deleted AND ($2::uuid IS NULL OR a.id=$2) AND ($3::uuid IS NULL OR t.user_id=$3) AND ($4::timestamptz IS NULL OR e.created_at>=$4) AND ($5::timestamptz IS NULL OR e.created_at<=$5) GROUP BY e.kind ORDER BY e.kind")
  .bind(class).bind(filter.assessment_id).bind(filter.student_id).bind(filter.from).bind(filter.until).fetch_all(&app.db).await?;
-    Ok(Json(json!({"attempts":rows,"events":events})))
+    let assessments:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'title',a.title,'mode',a.mode,'expected_students',(SELECT count(*) FROM members m WHERE m.class_id=a.class_id AND m.status='active' AND m.role='student' AND ($3::uuid IS NULL OR m.user_id=$3))) FROM assessments a WHERE a.class_id=$1 AND NOT a.deleted AND a.published AND ($2::uuid IS NULL OR a.id=$2) ORDER BY a.created_at")
+        .bind(class)
+        .bind(filter.assessment_id)
+        .bind(filter.student_id)
+        .fetch_all(&app.db)
+        .await?;
+    Ok(Json(json!({"attempts":rows,"events":events,"assessments":assessments})))
 }
