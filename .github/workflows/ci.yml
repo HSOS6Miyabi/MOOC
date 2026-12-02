@@ -33,6 +33,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate FFmpeg build script syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './deploy/wasm/Build.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | ForEach-Object Message | Out-String) }
       - name: Validate vendored browser runtime
         shell: pwsh
         run: ./deploy/wasm/Get-Runtime.ps1 -OutputPath 'frontend/vendor/ffmpeg-core-mt' -ValidateOnly
