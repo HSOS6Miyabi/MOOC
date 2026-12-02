@@ -116,6 +116,60 @@ async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result
         json!({"id":item,"title":row.get::<String,_>("title"),"text":text.chars().take(40000).collect::<String>()}),
     )
 }
+fn relevance(query: &str, source: &Value) -> usize {
+    let query = query.to_lowercase();
+    let material = format!(
+        "{} {}",
+        source["title"].as_str().unwrap_or(""),
+        source["text"].as_str().unwrap_or("")
+    )
+    .to_lowercase();
+    let mut score = 0usize;
+    for term in query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|term| term.chars().count() >= 2)
+    {
+        score += material.matches(term).count() * term.chars().count();
+    }
+    let chars: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+    for pair in chars.windows(2) {
+        let term: String = pair.iter().collect();
+        if material.contains(&term) {
+            score += 1;
+        }
+    }
+    score
+}
+
+async fn class_materials(
+    app: &App,
+    user: &auth::User,
+    class: Uuid,
+    query: &str,
+) -> Result<Vec<Value>> {
+    auth::class_access(app, user, class, false).await?;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.id FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) ORDER BY cc.position,i.position,i.id LIMIT 200",
+    )
+    .bind(class)
+    .fetch_all(&app.db)
+    .await?;
+    let mut ranked = Vec::new();
+    for id in ids {
+        let mut source = course(app, user, class, id).await?;
+        let score = relevance(query, &source);
+        if score == 0 {
+            continue;
+        }
+        if let Some(text) = source["text"].as_str() {
+            source["text"] = json!(text.chars().take(16000).collect::<String>());
+        }
+        ranked.push((score, source));
+    }
+    ranked.sort_by(|left, right| right.0.cmp(&left.0));
+    Ok(ranked.into_iter().take(4).map(|(_, source)| source).collect())
+}
+
 async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres::PgRow> {
     permitted(app, user).await?;
     let row = sqlx::query("SELECT * FROM ai_conversations WHERE id=$1 AND user_id=$2")
@@ -212,6 +266,9 @@ async fn message(
     }
     if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
         sources.push(homework(&app, &user, conversation.get("class_id"), assessment).await?);
+    }
+    if sources.is_empty() {
+        sources = class_materials(&app, &user, conversation.get("class_id"), text).await?;
     }
     if json!(sources).to_string().len() > 100000 {
         return Err(bad("当前资料过长，请选择具体课程提问"));
