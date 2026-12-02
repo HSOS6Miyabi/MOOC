@@ -11,14 +11,16 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
   ADMIN_TOKEN: smartcourse-development-admin-token-2026
   PLAYWRIGHT_VERSION: 1.65.2
-  FFMPEG_RUNTIME_RELEASE_TAG: cache-ffmpeg-wasm-4519c1d3
-  FFMPEG_RUNTIME_RELEASE_ASSET: smartcourse-ffmpeg-core-mt-4519c1d3.zip
+  FFMPEG_RUNTIME_RELEASE_TAG: build-cache-ffmpeg-wasm-4519c1d
+  FFMPEG_RUNTIME_RELEASE_ASSET: ffmpeg-core-mt-4519c1d.zip
+  FFMPEG_RUNTIME_RELEASE_SHA256: c0c6409048bfd910593801b8fd7ba975aa07663c0840bdba89135fc24289b8b4
+  PNPM_VERSION: 10
 
 jobs:
   browser-runtime-release:
@@ -89,13 +91,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
       - name: Rust checks
         run: |
           cargo check --workspace
@@ -103,7 +110,7 @@ jobs:
       - name: Frontend build
         run: |
           cd frontend
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --prefer-offline
           pnpm build
 
   assistant-regression:
@@ -130,6 +137,9 @@ jobs:
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
@@ -161,24 +171,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
+      - name: Cache Playwright browser and package
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            .local/playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Install browser and database tools
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-          npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
+            npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          fi
           ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
       - name: Build application
         run: |
           cargo build --workspace
           cd frontend
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --prefer-offline
           pnpm build
       - name: Start API, AI mock, and Vite
         run: |
@@ -248,24 +272,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
+      - name: Cache Playwright browser and package
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            .local/playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Install media, browser, and database tools
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql-client
-          npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
+            npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          fi
           ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
       - name: Build application
         run: |
           cargo build --workspace
           cd frontend
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --prefer-offline
       - name: Start API and Vite
         run: |
           mkdir -p .local/storage-media
@@ -325,14 +363,27 @@ jobs:
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
       - name: Install database client
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-      - name: Build Piston Java 21 runtime
+      - uses: docker/setup-buildx-action@v3
+      - name: Build cached Piston Java 21 runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/piston/Dockerfile
+          tags: smartcourse-piston:local
+          load: true
+          cache-from: type=gha,scope=smartcourse-piston-java21
+          cache-to: type=gha,mode=max,scope=smartcourse-piston-java21
+      - name: Start Piston Java 21 runtime
         run: |
           mkdir -p .local
-          docker compose -f compose.judge.yaml up -d --build piston
+          docker compose -f compose.judge.yaml up -d --no-build piston
           for i in {1..180}; do
             if curl -fsS http://127.0.0.1:18320/api/v2/runtimes | grep -q '"java"'; then
               exit 0
@@ -434,13 +485,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
       - name: Install media tools
         run: |
           sudo apt-get update
@@ -449,7 +505,7 @@ jobs:
         run: |
           cargo build --workspace
           cd frontend
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --prefer-offline
       - name: Start delivery API, Vite, and media worker
         run: |
           mkdir -p .local/storage-delivery
