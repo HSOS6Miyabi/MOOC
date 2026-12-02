@@ -85,6 +85,7 @@ class Handler(BaseHTTPRequestHandler):
             "repair_request": "请仅输出一行评分" in last_content,
             "model": body.get("model"),
             "system_content": system_content,
+            "structured_request": body.get("response_format", {}).get("type") == "json_object",
         }
         with LOCK:
             STATE["calls"].append(call)
