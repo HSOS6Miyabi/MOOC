@@ -1,6 +1,6 @@
 export type User={id:string;username:string;display_name:string;platform_role:string};
 export type Collection={id:string;name:string;kind:'course'|'resource';description:string;published:boolean;owner_id:string;deleted?:boolean;open_at?:string|null;position?:number;allow_download?:boolean};
-export type Course={id:string;deleted?:boolean;title:string;description:string;kind:'content'|'video'|'document'|'file';body_markdown:string;body_html:string;asset_id:string|null;revision:number;position:number;chapter:string;reading_seconds:number;completion_ratio:number};
+export type Course={id:string;deleted?:boolean;title:string;description:string;kind:'content'|'video'|'document'|'file';body_markdown:string;body_html:string;asset_id:string|null;subtitle_asset_id:string|null;revision:number;position:number;chapter:string;reading_seconds:number;completion_ratio:number};
 export type Asset={id:string;url:string;media_type:string;state:string;size:number;metadata:Record<string,unknown>};
 export class ApiError extends Error{constructor(message:string,public status:number){super(message);this.name='ApiError';}}
 
