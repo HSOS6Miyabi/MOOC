@@ -570,8 +570,12 @@ async (sourcePage) => {
   });
   await teacher.getByLabel('开始时间').fill(startAt);
   await teacher.getByLabel('统一结束时间').fill(endAt);
-  const studentRoster = teacher.locator('label.checkbox').filter({ hasText: config.users.student.username }).locator('input[type="checkbox"]');
-  await studentRoster.check();
+  await teacher.getByLabel('安全考试名单导入').fill(config.users.student.studentNo);
+  await teacher.getByRole('button', { name: '校验并导入名单' }).click();
+  await teacher.waitForFunction(() => document.body.innerText.includes('已选择 1 人'));
+  check('teacher imports and validates the secure-exam roster by student number',
+    (await teacher.locator('label.checkbox').filter({ hasText: config.users.student.studentNo }).locator('input[type="checkbox"]').isChecked()),
+    { studentNo: config.users.student.studentNo });
   const secureResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
   await teacher.getByRole('button', { name: '启用安全考试' }).click();
   const secureResponse = await secureResponsePromise;
