@@ -18,10 +18,14 @@ export function vp9Arguments(crf:number,effort:number,hardwareConcurrency:number
   ];
 }
 
-export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal,onLog?:(message:string)=>void):Promise<File>{
+export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal,onLog?:(message:string)=>void,sampleSeconds?:number):Promise<File>{
   if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined')throw new Error('当前浏览器环境无法使用多线程编码，请使用服务器编码。');
   if(file.size>500*1024*1024)throw new Error('浏览器编码仅处理 500 MB 以内的视频，请对较大视频使用服务器编码。');
   const args=vp9Arguments(crf,effort,navigator.hardwareConcurrency||2);
+  if(sampleSeconds!==undefined){
+    if(!Number.isFinite(sampleSeconds)||sampleSeconds<1||sampleSeconds>60)throw new Error('试编码时长应在 1 至 60 秒之间。');
+    args.splice(args.length-1,0,'-t',String(sampleSeconds));
+  }
   const {FFmpeg}=await import('@ffmpeg/ffmpeg');
   const ffmpeg=new FFmpeg();
   const cancel=()=>ffmpeg.terminate();
