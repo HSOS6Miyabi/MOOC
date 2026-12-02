@@ -19,13 +19,21 @@
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/core-mt": "0.12.10",
     "echarts": "^5.6.0",
-    "pdfjs-dist": "^4.10.38"
+    "pdfjs-dist": "^4.10.38",
+    "@radix-ui/react-slot": "^1.5.0",
+    "@tanstack/react-query": "^5.108.4",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "react-router-dom": "^7.18.3",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "typescript": "~5.7.2",
     "vite": "^6.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
+    "@types/react-dom": "^19.0.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5"
   }
 }
