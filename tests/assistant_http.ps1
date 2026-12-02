@@ -253,6 +253,8 @@ $studentBId = [guid]::NewGuid().ToString()
 $studentCId = [guid]::NewGuid().ToString()
 $outsiderId = [guid]::NewGuid().ToString()
 $classId = [guid]::NewGuid().ToString()
+$collectionId = [guid]::NewGuid().ToString()
+$itemId = [guid]::NewGuid().ToString()
 $examId = [guid]::NewGuid().ToString()
 $homeworkId = [guid]::NewGuid().ToString()
 $futureHomeworkId = [guid]::NewGuid().ToString()
@@ -372,6 +374,12 @@ INSERT INTO members(class_id,user_id,role,status) VALUES
 ('$classId','$studentAId','student','active'),
 ('$classId','$studentBId','student','active'),
 ('$classId','$studentCId','student','active');
+INSERT INTO collections(id,owner_id,kind,name,description,published)
+VALUES('$collectionId','$teacherId','course','Assistant Retrieval Material','Synthetic material for class-wide retrieval',true);
+INSERT INTO class_collections(class_id,collection_id,position,allow_download)
+VALUES('$classId','$collectionId',1,true);
+INSERT INTO items(id,collection_id,title,description,kind,body_markdown,chapter,position,reading_seconds,completion_ratio)
+VALUES('$itemId','$collectionId','Retrieval Marker Lesson','Synthetic published lesson','content','CONTEXT_RETRIEVAL_MARKER_913 explains why typed parameters make interfaces easier to inspect.','AI context',1,0,0.9);
 INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
 VALUES('$examId','$classId','$examTitle','exam',$(ConvertTo-SqlLiteral $configJson)::jsonb,$(ConvertTo-SqlLiteral $questionsJson)::jsonb,true);
 INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
@@ -401,9 +409,13 @@ COMMIT;
     $crossStudentHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentBCookie
     Assert-Status $crossStudentHistory 404 'another class student cannot read a private conversation'
 
-    $concept = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain why a function parameter type helps a reader understand a program, without giving code.' }
+    $concept = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain CONTEXT_RETRIEVAL_MARKER_913 and why a function parameter type helps a reader understand a program, without giving code.' }
     Assert-Status $concept 200 'student asks for a conceptual explanation'
     Assert-True ($concept.Json.content.Contains('逐步检查') -and -not $concept.Json.content.Contains('MOCK_UNSAFE_FINAL')) 'student receives the deterministic safe teaching response'
+    Assert-True (@($concept.Json.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' }).Count -eq 1) 'class-level assistant retrieves and cites a relevant published lesson'
+    $retrievalStats = Get-MockStats
+    $retrievalPayload = ConvertTo-Json -InputObject $retrievalStats.lastGenerationMessages -Depth 30 -Compress
+    Assert-True ($retrievalPayload.Contains('CONTEXT_RETRIEVAL_MARKER_913')) 'retrieved lesson content is present in the tutoring model context'
     $history = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
     Assert-Status $history 200 'student reads their conversation history'
     Assert-True (@($history.Json.messages).Count -eq 2 -and $history.Json.messages[0].role -eq 'user' -and $history.Json.messages[1].role -eq 'assistant') 'conversation history stores both user and assistant messages in order'
@@ -550,6 +562,9 @@ DELETE FROM assessments WHERE id IN ('$examId','$homeworkId','$futureHomeworkId'
 DELETE FROM learning_events WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
 DELETE FROM progress WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
 DELETE FROM audit_log WHERE class_id='$classId' OR actor_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM class_collections WHERE class_id='$classId' OR collection_id='$collectionId';
+DELETE FROM items WHERE collection_id='$collectionId';
+DELETE FROM collections WHERE id='$collectionId';
 DELETE FROM members WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
 DELETE FROM classes WHERE id='$classId';
 DELETE FROM sessions WHERE user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
