@@ -211,7 +211,10 @@ async fn complete(
         let full_path = app.storage.join(&path);
         let document_extension = extension.clone();
         match tokio::task::spawn_blocking(move || {
-            crate::assets::validate_document(std::fs::File::open(&full_path)?, &document_extension)?;
+            crate::assets::validate_document(
+                std::fs::File::open(&full_path)?,
+                &document_extension,
+            )?;
             crate::assets::office_metadata(std::fs::File::open(&full_path)?, &document_extension)
         })
         .await
