@@ -53,6 +53,21 @@ async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result
     }
     Err(forbidden())
 }
+const JOB_STATUS_SQL: &str = "SELECT jsonb_build_object(
+    'id',id,
+    'kind',kind,
+    'status',status,
+    'progress',progress,
+    'result',result,
+    'error',error,
+    'tries',tries,
+    'created_at',created_at,
+    'started_at',locked_at,
+    'updated_at',updated_at,
+    'queue_ms',GREATEST(0,EXTRACT(EPOCH FROM (COALESCE(locked_at,updated_at)-created_at))*1000),
+    'execution_ms',CASE WHEN locked_at IS NULL THEN NULL ELSE GREATEST(0,EXTRACT(EPOCH FROM ((CASE WHEN status IN ('completed','failed','cancelled') THEN updated_at ELSE now() END)-locked_at))*1000) END
+) FROM jobs WHERE id=$1";
+
 async fn status(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -60,7 +75,10 @@ async fn status(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, false).await?;
-    let result:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_one(&app.db).await?;
+    let result: Value = sqlx::query_scalar(JOB_STATUS_SQL)
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
     Ok(Json(result))
 }
 async fn events(
@@ -98,7 +116,12 @@ pub fn job_events(
                     ));
                 }
             }
-            let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_optional(&app.db).await.ok().flatten();
+            let value: Option<Value> = sqlx::query_scalar(JOB_STATUS_SQL)
+                .bind(id)
+                .fetch_optional(&app.db)
+                .await
+                .ok()
+                .flatten();
             let Some(value) = value else {
                 return Some((
                     Ok(Event::default()
