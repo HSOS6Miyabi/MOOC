@@ -21,6 +21,27 @@ env:
   FFMPEG_RUNTIME_RELEASE_ASSET: smartcourse-ffmpeg-core-mt-4519c1d3.zip
 
 jobs:
+  browser-runtime-release:
+    name: Publish browser FFmpeg build cache
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the verified runtime
+        shell: pwsh
+        run: ./deploy/wasm/Package-Release.ps1
+      - name: Publish the cache Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.FFMPEG_RUNTIME_RELEASE_TAG }}
+          name: "Build cache: FFmpeg 9 browser runtime"
+          body: "One-time SmartCourse build cache for ffmpeg.wasm revision 4519c1d31cebb89b683073306e6deb317e466595. This is an internal build dependency, not an application release."
+          prerelease: true
+          make_latest: false
+          files: |
+            .local/runtime-release/*.zip
+            .local/runtime-release/*.sha256
+
   browser-runtime-validation:
     name: Validate modern browser FFmpeg runtime
     runs-on: ubuntu-latest
