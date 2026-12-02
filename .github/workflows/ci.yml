@@ -261,6 +261,55 @@ jobs:
             .local/core-api.log
             .local/identity-mock.log
 
+  analysis-regression:
+    name: Quality review and similarity analysis
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SMARTCOURSE_TEST_ADMIN_DATABASE_URL: postgresql://smartcourse:smartcourse-local-development@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Prepare analysis test tools
+        run: |
+          chmod +x target/debug/smartcourse
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Run quality review regression
+        shell: pwsh
+        run: ./tests/quality_review.integration.ps1 -BinaryPath 'target/debug/smartcourse' -AdminDatabaseUrl $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
+      - name: Run similarity regression
+        shell: pwsh
+        run: ./tests/similarity_review.integration.ps1 -BinaryPath 'target/debug/smartcourse' -AdminDatabaseUrl $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
+      - name: Upload analysis logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analysis-regression
+          if-no-files-found: ignore
+          path: |
+            /tmp/smartcourse-quality-*/*.log
+            /tmp/smartcourse-similarity-*/*.log
+
   browser-regression:
     name: Browser VP9, upload, and three-role full flow
     needs: [browser-runtime, build-and-unit]
