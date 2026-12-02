@@ -896,6 +896,7 @@ COMMIT;
     $scopedSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$secureAttachmentId" -Cookie $studentACookie
     Assert-Status $scopedSecureAttachment 200 'secure student reads an attachment through the current attempt scope'
     Assert-True ($scopedSecureAttachment.Body.Contains('SECURE_ATTACHED_TEXT_2026')) 'attempt-scoped attachment returns the expected file'
+    Assert-True ([string]$scopedSecureAttachment.Headers['Cache-Control'] -match 'no-store') 'secure attempt attachment disables browser caching'
     $unrelatedScopedAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$unrelatedAttachmentId" -Cookie $studentACookie
     Assert-Status $unrelatedScopedAttachment 404 'attempt scope rejects an unrelated asset id'
     $secureSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/submit" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{ 'secure-choice' = 'secure-choice-correct' } }
