@@ -178,30 +178,46 @@ function Restore-CachedRuntime {
     New-Item -ItemType Directory -Path $Extracted -Force | Out-Null
     Expand-Archive -LiteralPath $Archive -DestinationPath $Extracted -Force
 
+    $RuntimeRoot = $Extracted
+    $NestedRuntime = Join-Path $Extracted 'ffmpeg-core-mt'
+    if (Test-Path -LiteralPath $NestedRuntime -PathType Container) {
+        $RuntimeRoot = $NestedRuntime
+    }
     foreach ($Name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ffmpeg-wasm')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $Extracted $Name) -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $RuntimeRoot $Name) -PathType Leaf)) {
             throw "Cached runtime is missing $Name."
         }
     }
-    $Manifest = Get-Content -LiteralPath (Join-Path $Extracted 'build.json') -Raw | ConvertFrom-Json
+    $Manifest = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'build.json') -Raw | ConvertFrom-Json
     if (
         [string]$Manifest.revision -ne $Revision -or
         [string]$Manifest.runtime -ne 'core-mt' -or
         [string]$Manifest.emscripten -ne '6.0.10' -or
         [string]$Manifest.ffmpeg -ne '9.0.2' -or
         [string]$Manifest.libvpx -ne '1.17.0' -or
+        [int]$Manifest.pthread_pool -ne 64 -or
+        [string]$Manifest.pthread_stack -ne '2MB' -or
+        [string]$Manifest.initial_memory -ne '1GB' -or
+        [string]$Manifest.maximum_memory -ne '2GB' -or
         [bool]$Manifest.worker_file
     ) {
         throw 'Cached runtime metadata does not match the requested FFmpeg build.'
     }
-    if ((Get-Item -LiteralPath (Join-Path $Extracted 'ffmpeg-core.wasm')).Length -lt 1000000) {
+    $WasmPath = Join-Path $RuntimeRoot 'ffmpeg-core.wasm'
+    if ((Get-Item -LiteralPath $WasmPath).Length -lt 1000000) {
         throw 'Cached FFmpeg WebAssembly file is unexpectedly small.'
+    }
+    $RuntimeJs = Get-Content -LiteralPath (Join-Path $RuntimeRoot 'ffmpeg-core.js') -Raw
+    if (-not $RuntimeJs.Contains('mainScriptUrlOrBlob') -or
+        -not $RuntimeJs.Contains('var pthreadPoolSize=64') -or
+        $RuntimeJs.Contains('ffmpeg-core.worker.js')) {
+        throw 'Cached FFmpeg JavaScript does not match the verified pthread runtime.'
     }
 
     $Output = WorkspacePath $OutputPath
     New-Item -ItemType Directory -Path $Output -Force | Out-Null
     foreach ($Name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ffmpeg-wasm')) {
-        Copy-Item -LiteralPath (Join-Path $Extracted $Name) -Destination (Join-Path $Output $Name) -Force
+        Copy-Item -LiteralPath (Join-Path $RuntimeRoot $Name) -Destination (Join-Path $Output $Name) -Force
     }
     $LegacyWorker = Join-Path $Output 'ffmpeg-core.worker.js'
     if (Test-Path -LiteralPath $LegacyWorker) { Remove-Item -LiteralPath $LegacyWorker -Force }
