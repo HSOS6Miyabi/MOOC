@@ -686,4 +686,3 @@ mod image_tests {
         assert!(!animated_webp(b"not a webp file"));
     }
 }
-
