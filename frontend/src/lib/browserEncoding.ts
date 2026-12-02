@@ -4,50 +4,92 @@ async function bounded<T>(work:Promise<T>,milliseconds:number,message:string):Pr
   finally{if(timer!==undefined)clearTimeout(timer);}
 }
 
-export function vp9Arguments(crf:number,effort:number,hardwareConcurrency:number):string[]{
-  if(!Number.isInteger(crf)||crf<0||crf>63||!Number.isInteger(effort)||effort<0||effort>5)throw new Error('CRF 应在 0 至 63 之间，编码努力程度参数应在 0 至 5 之间。');
-  const concurrency=Number.isFinite(hardwareConcurrency)?Math.floor(hardwareConcurrency):2;
-  const threads=Math.min(2,Math.max(1,concurrency||2));
-  return [
-    '-filter_threads','1','-filter_complex_threads','1',
-    '-i','input',
-    '-map','0:v:0','-map','0:a?',
-    '-c:v','libvpx-vp9','-b:v','0','-crf',String(crf),
-    '-cpu-used',String(effort),'-row-mt','1','-threads',String(threads),
-    '-c:a','libvorbis','output.webm'
-  ];
+export type BrowserVp9Profile={
+  crf:number;
+  quality:number;
+  effort:number;
+  hardwareAcceleration:'no-preference'|'prefer-hardware'|'prefer-software';
+};
+
+export function browserVp9Profile(crf:number,effort:number):BrowserVp9Profile{
+  if(!Number.isInteger(crf)||crf<0||crf>63)throw new Error('CRF 应在 0 至 63 之间。');
+  if(!Number.isInteger(effort)||effort<0||effort>5)throw new Error('编码努力程度参数应在 0 至 5 之间。');
+  const hardwareAcceleration=effort<=1?'prefer-hardware':effort>=4?'prefer-software':'no-preference';
+  return {crf,quality:1-crf/63,effort,hardwareAcceleration};
 }
 
-export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal,onLog?:(message:string)=>void):Promise<File>{
-  if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined')throw new Error('当前浏览器环境无法使用多线程编码，请使用服务器编码。');
+export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal):Promise<File>{
   if(file.size>500*1024*1024)throw new Error('浏览器编码仅处理 500 MB 以内的视频，请对较大视频使用服务器编码。');
-  const args=vp9Arguments(crf,effort,navigator.hardwareConcurrency||2);
-  const {FFmpeg}=await import('@ffmpeg/ffmpeg');
-  const ffmpeg=new FFmpeg();
-  const cancel=()=>ffmpeg.terminate();
+  if(!('VideoEncoder' in globalThis)||!('VideoDecoder' in globalThis))throw new Error('当前浏览器不支持 WebCodecs，请使用服务器编码。');
+
+  const profile=browserVp9Profile(crf,effort);
+  const media=await bounded(import('mediabunny'),120000,'浏览器编码组件加载超时，请检查连接或使用服务器编码。');
+  const {ALL_FORMATS,BlobSource,BufferTarget,Conversion,ConversionCanceledError,Input,Output,Quality,WebMOutputFormat}=media;
+  const input=new Input({formats:ALL_FORMATS,source:new BlobSource(file)});
+  const target=new BufferTarget();
+  const output=new Output({format:new WebMOutputFormat(),target});
+  let conversion:Awaited<ReturnType<typeof Conversion.init>>|null=null;
+  let timedOut=false;
+
+  const cancel=()=>{
+    if(conversion)void conversion.cancel();
+    else input.dispose();
+  };
   signal.addEventListener('abort',cancel,{once:true});
+
   try{
     if(signal.aborted)throw new Error('编码已取消');
     onProgress(0);
-    await bounded(ffmpeg.load({coreURL:'/media-runtime/ffmpeg-core.js',wasmURL:'/media-runtime/ffmpeg-core.wasm',workerURL:'/media-runtime/ffmpeg-core.worker.js'}),120000,'浏览器编码器加载超时，请检查连接或选择服务器编码。');
+    conversion=await Conversion.init({
+      input,
+      output,
+      tracks:'primary',
+      copy:false,
+      showWarnings:false,
+      video:{
+        codec:'vp9',
+        quality:new Quality({quality:profile.quality,preferBitrate:false}),
+        hardwareAcceleration:profile.hardwareAcceleration,
+        forceTranscode:true
+      },
+      audio:{codec:'opus',forceTranscode:true}
+    });
+
     if(signal.aborted)throw new Error('编码已取消');
-    ffmpeg.on('progress',({progress})=>onProgress(Math.max(0,Math.min(99,progress*100))));
-    if(onLog)ffmpeg.on('log',({message})=>onLog(message));
-    const name='input.'+(file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g,'')||'mp4');
-    await ffmpeg.writeFile(name,new Uint8Array(await file.arrayBuffer()));
-    const command=args.map(value=>value==='input'?name:value);
-    const code=await bounded(ffmpeg.exec(command),7200000,'浏览器编码超过两小时，请使用服务器编码。');
-    if(code!==0)throw new Error('浏览器编码失败，可改用服务器编码。');
-    const data=await ffmpeg.readFile('output.webm');
-    if(typeof data==='string')throw new Error('编码结果无效');
+    if(!conversion.isValid)throw new Error('当前浏览器无法使用 VP9/Opus 完成转码，请使用服务器编码。');
+
+    conversion.onProgress=(progress)=>{
+      onProgress(Math.max(0,Math.min(99,progress*100)));
+      if(signal.aborted)void conversion?.cancel();
+    };
+
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    try{
+      const execute=conversion.execute();
+      const timeoutPromise=new Promise<never>((_,reject)=>{
+        timeout=setTimeout(()=>{
+          timedOut=true;
+          void conversion?.cancel();
+          reject(new Error('浏览器编码超过两小时，请使用服务器编码。'));
+        },7200000);
+      });
+      await Promise.race([execute,timeoutPromise]);
+    }finally{
+      if(timeout!==undefined)clearTimeout(timeout);
+    }
+
+    if(signal.aborted)throw new Error('编码已取消');
+    if(!target.buffer)throw new Error('浏览器编码没有生成输出文件。');
     onProgress(100);
-    return new File([data.slice().buffer as ArrayBuffer],file.name.replace(/\.[^.]+$/,'')+'.webm',{type:'video/webm'});
+    return new File([target.buffer],file.name.replace(/\.[^.]+$/,'')+'.webm',{type:'video/webm'});
   }catch(error){
-    if(signal.aborted)throw new Error('编码已取消');
-    if(error instanceof Error&&!error.message.includes('memory access out of bounds'))throw error;
-    throw new Error('浏览器编码未能完成，请选择服务器编码。');
+    if(signal.aborted||error instanceof ConversionCanceledError)throw new Error('编码已取消');
+    if(timedOut)throw new Error('浏览器编码超过两小时，请使用服务器编码。');
+    const message=error instanceof Error?error.message:String(error);
+    if(message.startsWith('当前浏览器')||message.startsWith('浏览器编码'))throw error;
+    throw new Error(`浏览器 VP9 编码失败：${message}`);
   }finally{
     signal.removeEventListener('abort',cancel);
-    try{ffmpeg.terminate();}catch{}
+    input.dispose();
   }
 }
