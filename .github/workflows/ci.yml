@@ -265,6 +265,18 @@ jobs:
       - name: Run assessment and secure-exam regression
         shell: pwsh
         run: ./tests/assessment_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL -WorkerExecutable 'target/debug/smartcourse'
+      - name: Smoke-test assessment UI fixture lifecycle
+        shell: pwsh
+        run: |
+          $json = (./tests/assessment_ui_fixture.ps1 -DatabaseUrl $env:DATABASE_URL | Out-String).Trim()
+          $fixture = $json | ConvertFrom-Json
+          if ([string]::IsNullOrWhiteSpace([string]$fixture.username) -or [string]::IsNullOrWhiteSpace([string]$fixture.session_cookie)) {
+            throw 'Assessment UI fixture did not return a usable synthetic user and session.'
+          }
+          $cleanup = (./tests/assessment_ui_fixture.ps1 -DatabaseUrl $env:DATABASE_URL -Cleanup -Username $fixture.username | Out-String)
+          if (-not $cleanup.Contains('remaining_users|0') -or -not $cleanup.Contains('remaining_classes|0')) {
+            throw "Assessment UI fixture cleanup left synthetic rows behind.`n$cleanup"
+          }
       - name: Upload core HTTP logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -547,6 +559,34 @@ jobs:
           done
           cat .local/judge-worker.log || true
           exit 1
+      - name: Smoke-test Java service launcher
+        shell: pwsh
+        run: |
+          $processFile = 'tests/.local/java-async-e2e/processes.txt'
+          try {
+            $metadata = (./tests/java-judge/start-services.ps1 -DatabaseUrl $env:DATABASE_URL -AdminToken $env:ADMIN_TOKEN -PistonRoot 'http://127.0.0.1:18320' -ApiPort 18308 -BinaryPath 'target/debug/smartcourse' | Out-String).Trim() | ConvertFrom-Json
+            if ([int]$metadata.api_pid -le 0 -or [int]$metadata.worker_pid -le 0) { throw 'Java service launcher did not return both process IDs.' }
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              try {
+                $response = Invoke-WebRequest -Uri 'http://127.0.0.1:18308/api/v1/health' -TimeoutSec 2 -SkipHttpErrorCheck
+                if ([int]$response.StatusCode -eq 200) { $ready = $true; break }
+              }
+              catch {}
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) { throw 'Java service launcher API did not become healthy.' }
+            foreach ($pidValue in @([int]$metadata.api_pid,[int]$metadata.worker_pid)) {
+              if (-not (Get-Process -Id $pidValue -ErrorAction SilentlyContinue)) { throw "Launched process $pidValue exited before the smoke test completed." }
+            }
+          }
+          finally {
+            if (Test-Path -LiteralPath $processFile) {
+              foreach ($pidText in ((Get-Content -LiteralPath $processFile -Raw).Trim() -split '\s+')) {
+                if ($pidText -match '^\d+$') { Stop-Process -Id ([int]$pidText) -Force -ErrorAction SilentlyContinue }
+              }
+            }
+          }
       - name: Seed Java async end-to-end fixtures
         env:
           SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION: java-async-student-session-ci
