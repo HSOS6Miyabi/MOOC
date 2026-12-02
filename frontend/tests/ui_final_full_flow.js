@@ -99,6 +99,20 @@ async (sourcePage) => {
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   await teacher.getByLabel('标题').fill(lessonName);
   await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
+  const markdownSource = '# Synthetic lesson\n\nThis synthetic lesson explains why explicit types help reviewers understand a program.\n\n- Markdown source mode marker';
+  await teacher.locator('[title="Source"]').last().click();
+  const sourceEditor = teacher.locator('.mdxeditor-source-editor .cm-content');
+  await sourceEditor.waitFor({ state: 'visible' });
+  await sourceEditor.fill(markdownSource);
+  check('Markdown editor switches to source mode and accepts Markdown source',
+    (await sourceEditor.innerText()).includes('Markdown source mode marker'),
+    { sourceVisible: await sourceEditor.isVisible() });
+  await teacher.locator('[title="Rich text"]').last().click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  const richTextAfterSource = await teacher.locator('[aria-label="editable markdown"]').innerText();
+  check('Markdown editor returns to rich-text mode with source changes preserved',
+    richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
+    { richTextAfterSource });
   await teacher.getByLabel('最低阅读秒数').fill('0');
   const itemResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}/items`);
   await teacher.getByRole('button', { name: '保存内容' }).click();
@@ -321,12 +335,49 @@ async (sourcePage) => {
   await student.setViewportSize({ width: 1440, height: 900 });
 
   await student.getByRole('button', { name: resourceItemName }).click();
+  const pngPayloads = [
+    { name: 'ui-comment-alpha.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=', 'base64') },
+    { name: 'ui-comment-beta.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAE0lEQVR4nGNgAIL/DP8bgCQEAAA43gl4M/k1dwAAAABJRU5ErkJggg==', 'base64') }
+  ];
+  const imageUploads = [];
+  const imageResponseListener = async response => {
+    try {
+      if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets' && response.ok()) {
+        const payload = await response.json();
+        if (payload?.media_type === 'image/webp') imageUploads.push(payload);
+      }
+    } catch {}
+  };
+  student.on('response', imageResponseListener);
+  await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(pngPayloads);
+  await student.waitForFunction(() => document.querySelectorAll('img[alt="待发布图片"]').length === 2);
+  for (let attempt = 0; attempt < 50 && imageUploads.length < 2; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  student.off('response', imageResponseListener);
+  check('two PNG comment attachments are converted to ready WebP assets',
+    imageUploads.length === 2 && imageUploads.every(asset =>
+      asset.media_type === 'image/webp' && asset.state === 'ready' &&
+      asset.metadata?.width === 2 && asset.metadata?.height === 2
+    ),
+    imageUploads);
+
   await student.getByLabel('讨论内容').fill(resourceComment);
   const resourceCommentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
   await student.getByRole('button', { name: '发布讨论' }).click();
   const resourceCommentResponse = await resourceCommentPromise;
   await student.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
-  check('joined student can post to the associated resource discussion', resourceCommentResponse.status() === 200, { status: resourceCommentResponse.status(), itemId: result.ids.resourceItemId });
+  const resourceCommentArticle = student.locator('article.comment').filter({ hasText: resourceComment });
+  const resourceCommentImages = resourceCommentArticle.locator('.image-preview');
+  await resourceCommentImages.first().waitFor({ state: 'visible' });
+  check('joined student can post a resource discussion with two image attachments',
+    resourceCommentResponse.status() === 200 && await resourceCommentImages.count() === 2,
+    { status: resourceCommentResponse.status(), imageCount: await resourceCommentImages.count(), itemId: result.ids.resourceItemId });
+  await resourceCommentImages.first().click();
+  await student.locator('.image-zoom').waitFor({ state: 'visible' });
+  check('comment image preview opens the full-size overlay', await student.locator('.image-zoom img').isVisible());
+  await student.getByRole('button', { name: '关闭图片' }).click();
+  await student.locator('.image-zoom').waitFor({ state: 'detached' });
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
@@ -345,7 +396,11 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
   await teacher.getByRole('button', { name: resourceItemName }).click();
   await teacher.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
-  check('teacher can read the joined student resource discussion', (await teacher.locator('body').innerText()).includes(resourceComment));
+  const teacherResourceComment = teacher.locator('article.comment').filter({ hasText: resourceComment });
+  check('teacher can read the joined student resource discussion and both WebP attachments',
+    (await teacher.locator('body').innerText()).includes(resourceComment) &&
+    await teacherResourceComment.locator('.image-preview').count() === 2,
+    { imageCount: await teacherResourceComment.locator('.image-preview').count() });
 
   await teacher.getByRole('tab', { name: '作业与考试' }).click();
   await teacher.getByRole('button', { name: '创建作业或考试' }).click();

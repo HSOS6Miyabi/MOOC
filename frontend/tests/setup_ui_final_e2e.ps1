@@ -72,7 +72,7 @@ if ($Cleanup) {
     }
     $teacher = ConvertTo-SqlLiteral ([string]$fixture.users.teacher.username)
     $student = ConvertTo-SqlLiteral ([string]$fixture.users.student.username)
-    $assetRows = Invoke-TestSql -Sql "SELECT concat_ws('|',path,COALESCE(preview_path,'')) FROM assets WHERE owner_id=(SELECT id FROM users WHERE username=$teacher) ORDER BY id;"
+    $assetRows = Invoke-TestSql -Sql "SELECT concat_ws('|',path,COALESCE(preview_path,'')) FROM assets WHERE owner_id IN (SELECT id FROM users WHERE username IN ($teacher,$student)) ORDER BY id;"
     $adminToken = ConvertTo-SqlLiteral ([string]$fixture.users.admin.session)
     $teacherToken = ConvertTo-SqlLiteral ([string]$fixture.users.teacher.session)
     $studentToken = ConvertTo-SqlLiteral ([string]$fixture.users.student.session)
@@ -128,7 +128,7 @@ DELETE FROM item_revisions WHERE item_id IN (
 DELETE FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM collaborators WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
-DELETE FROM assets WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
+DELETE FROM assets WHERE owner_id IN (SELECT id FROM users WHERE username IN ($teacher,$student));
 DELETE FROM sessions WHERE token IN ($adminToken,$teacherToken,$studentToken);
 DELETE FROM users WHERE username IN ($teacher,$student);
 COMMIT;
@@ -148,7 +148,7 @@ COMMIT;
             }
         }
     }
-    Write-Output "Synthetic UI users, class data, and owned assets were removed. Local session file remains at $ConfigPath."
+    Write-Output "Synthetic UI users, class data, and teacher/student-owned assets were removed. Local session file remains at $ConfigPath."
     exit 0
 }
 
