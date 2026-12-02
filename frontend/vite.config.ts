@@ -3,17 +3,32 @@ import react from '@vitejs/plugin-react';
 import {readFile} from 'node:fs/promises';
 
 const runtimeFiles=['ffmpeg-core.js','ffmpeg-core.wasm','ffmpeg-core.worker.js'];
-async function runtimeFile(name:string){
-  const source=await readFile(new URL(`./node_modules/@ffmpeg/core-mt/dist/esm/${name}`,import.meta.url));
-  if(name!=='ffmpeg-core.js')return source;
-  const cores='function _emscripten_num_logical_cores(){return navigator["hardwareConcurrency"]}';
-  const pool='getNewWorker:function(){if(PThread.unusedWorkers.length==0){PThread.allocateUnusedWorker();PThread.loadWasmModuleToWorker(PThread.unusedWorkers[0])}return PThread.unusedWorkers.pop()}';
-  const code=source.toString('utf8');
-  if(!code.includes(cores)||!code.includes(pool))throw new Error('Unsupported ffmpeg-core-mt runtime version');
-  return Buffer.from(code
-    .replace(cores,'function _emscripten_num_logical_cores(){return Math.min(4,Math.max(1,navigator["hardwareConcurrency"]||1))}')
-    .replace(pool,'getNewWorker:function(){return PThread.unusedWorkers.pop()}'));
+const runtimeRoot=new URL('./vendor/ffmpeg-core-mt/',import.meta.url);
+let validation:Promise<void>|null=null;
+
+function validateRuntime(){
+  if(validation)return validation;
+  validation=(async()=>{
+    const manifest=JSON.parse(await readFile(new URL('build.json',runtimeRoot),'utf8'));
+    const js=await readFile(new URL('ffmpeg-core.js',runtimeRoot),'utf8');
+    if(manifest.runtime!=='core-mt'||manifest.stack!=='5MB'||manifest.pthread_stack!=='5MB'||Number(manifest.pool)<4){
+      throw new Error('Invalid vendored ffmpeg-core-mt build metadata');
+    }
+    if(!String(manifest.ldflags||'').includes('PTHREAD_POOL_SIZE_STRICT=2')){
+      throw new Error('Vendored ffmpeg-core-mt must use strict pthread pool allocation');
+    }
+    if(!js.includes('pthreadPoolSize=32')||!js.includes('getNewWorker:function(){if(PThread.unusedWorkers.length==0){return}')){
+      throw new Error('Vendored ffmpeg-core-mt runtime does not match the expected pthread build');
+    }
+  })();
+  return validation;
 }
+
+async function runtimeFile(name:string){
+  await validateRuntime();
+  return readFile(new URL(name,runtimeRoot));
+}
+
 function mediaRuntime(){
   return {
     name:'media-runtime',
@@ -36,6 +51,7 @@ function mediaRuntime(){
     }
   };
 }
+
 export default defineConfig(({mode})=>{
   const env=loadEnv(mode,'.','SMARTCOURSE_');
   return {
