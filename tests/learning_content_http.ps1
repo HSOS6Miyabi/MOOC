@@ -254,6 +254,34 @@ COMMIT;
     $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $collectionLink 200 'teacher links the collection to the class'
 
+    $resourceCollection = Invoke-Api -Method POST -Path '/api/v1/collections' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ kind = 'resource'; name = "Learning Test Resources $suffix"; description = 'Synthetic hierarchical resources' }
+    Assert-Status $resourceCollection 200 'teacher creates a resource collection'
+    $resourceCollectionId = [string]$resourceCollection.Json.id
+    $resourceItem = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Hierarchical resource'
+        kind = 'content'
+        body_markdown = 'Resource directory validation.'
+        chapter = '实验\第一周//附件'
+        position = 1
+        reading_seconds = 0
+        completion_ratio = 0.9
+    }
+    Assert-Status $resourceItem 200 'resource item accepts a hierarchical directory path'
+    $resourceItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
+    Assert-Status $resourceItems 200 'teacher reads hierarchical resource items'
+    $storedResource = @($resourceItems.Json.items | Where-Object { $_.id -eq $resourceItem.Json.id })[0]
+    Assert-True ($storedResource.chapter -eq '实验/第一周/附件') 'resource directory path is normalized before storage'
+    $invalidResource = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Invalid resource directory'
+        kind = 'content'
+        body_markdown = 'This item must be rejected.'
+        chapter = '../私有'
+        position = 2
+        reading_seconds = 0
+        completion_ratio = 0.9
+    }
+    Assert-Status $invalidResource 400 'resource directory rejects parent traversal segments'
+
     $videoItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Learning interval video'
         description = 'Synthetic learning record video'
