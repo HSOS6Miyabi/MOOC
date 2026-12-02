@@ -6,7 +6,6 @@ async function bounded<T>(work:Promise<T>,milliseconds:number,message:string):Pr
 
 export type BrowserVp9Profile={
   crf:number;
-  quality:number;
   effort:number;
   hardwareAcceleration:'no-preference'|'prefer-hardware'|'prefer-software';
 };
@@ -14,8 +13,8 @@ export type BrowserVp9Profile={
 export function browserVp9Profile(crf:number,effort:number):BrowserVp9Profile{
   if(!Number.isInteger(crf)||crf<0||crf>63)throw new Error('CRF 应在 0 至 63 之间。');
   if(!Number.isInteger(effort)||effort<0||effort>5)throw new Error('编码努力程度参数应在 0 至 5 之间。');
-  const hardwareAcceleration=effort<=1?'prefer-hardware':effort>=4?'prefer-software':'no-preference';
-  return {crf,quality:1-crf/63,effort,hardwareAcceleration};
+  const hardwareAcceleration=effort<=1?'prefer-software':effort>=4?'prefer-hardware':'no-preference';
+  return {crf,effort,hardwareAcceleration};
 }
 
 export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal):Promise<File>{
@@ -48,7 +47,7 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
       showWarnings:false,
       video:{
         codec:'vp9',
-        quality:new Quality({quality:profile.quality,preferBitrate:false}),
+        quality:new Quality({quantizer:profile.crf}),
         hardwareAcceleration:profile.hardwareAcceleration,
         forceTranscode:true
       },
