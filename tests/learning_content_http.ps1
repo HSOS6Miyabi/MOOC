@@ -479,7 +479,7 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $studentLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $studentACookie
     Assert-Status $studentLearningStatistics 200 'student reads their class learning statistics'
     Assert-True ($studentLearningStatistics.Json.can_manage -eq $false -and @($studentLearningStatistics.Json.students).Count -eq 1 -and $studentLearningStatistics.Json.students[0].id -eq $studentAId) 'student statistics include only the current student'
-    Assert-True ([int]$studentLearningStatistics.Json.total_courses -eq 3 -and @($studentLearningStatistics.Json.details).Count -eq 3) 'student statistics include published course items and their own details'
+    Assert-True ([int]$studentLearningStatistics.Json.total_courses -eq 4 -and @($studentLearningStatistics.Json.details).Count -eq 3) 'student statistics include all published learning items and only the students own progress details'
     $teacherLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $teacherCookie
     Assert-Status $teacherLearningStatistics 200 'teacher reads class learning statistics'
     Assert-True ($teacherLearningStatistics.Json.can_manage -eq $true -and @($teacherLearningStatistics.Json.students).Count -eq 2) 'teacher statistics include all active students'
