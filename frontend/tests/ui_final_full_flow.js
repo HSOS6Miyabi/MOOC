@@ -523,17 +523,32 @@ async (sourcePage) => {
     homeworkDefaults.duration === '' && homeworkDefaults.attempts === '100' && !homeworkDefaults.singleSession,
     homeworkDefaults);
   await teacher.getByLabel('题型').first().selectOption('open');
-  await teacher.getByLabel('题目', { exact: true }).fill('Explain why explicit types help code review.');
+  await teacher.getByText('学生提交后，由教师评分。').waitFor({ state: 'visible' });
+  await teacher.getByLabel('题目', { exact: true }).first().fill('Explain why explicit types help code review.');
   await teacher.getByLabel('分值').first().fill('2');
   await teacher.getByRole('button', { name: '添加题目' }).click();
   await teacher.getByLabel('题型').nth(1).selectOption('java');
-  await teacher.locator('textarea').nth(2).fill('Read an integer and print twice its value.');
+  await teacher.getByLabel('入口类').waitFor({ state: 'visible' });
+  await teacher.getByLabel('题目', { exact: true }).nth(1).fill('Read an integer and print twice its value.');
   await teacher.getByLabel('分值').nth(1).fill('5');
   await teacher.getByLabel('知识点（逗号分隔）').nth(1).fill('Java, standard input');
   await teacher.getByLabel('入口类').fill('Main');
-  await teacher.locator('textarea').nth(3).fill('7');
-  await teacher.locator('textarea').nth(4).fill('14');
+  await teacher.getByLabel('标准输入').fill('7');
+  await teacher.getByLabel('预期输出').fill('14');
   await teacher.getByLabel('发布给学生').check();
+  const homeworkFormValidity = await teacher.locator('form').evaluate(form => ({
+    valid: form.checkValidity(),
+    invalid: Array.from(form.elements)
+      .filter(element => typeof element.checkValidity === 'function' && !element.checkValidity())
+      .map(element => ({
+        tag: element.tagName,
+        type: element.type || '',
+        name: element.getAttribute('aria-label') || element.getAttribute('name') || '',
+        value: element.value || '',
+        message: element.validationMessage || ''
+      }))
+  }));
+  check('homework editor form is valid before submission', homeworkFormValidity.valid, homeworkFormValidity);
   const homeworkResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`);
   await teacher.getByRole('button', { name: '保存', exact: true }).click();
   const homeworkResponse = await homeworkResponsePromise;
