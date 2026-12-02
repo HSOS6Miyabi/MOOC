@@ -581,11 +581,9 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
                 } else if tag == b"t" || tag.ends_with(b":t") {
                     in_inline_text = false;
                 } else if tag == b"c" || tag.ends_with(b":c") {
-                    if let Some((row, column)) =
-                        position.filter(|(row, column)| {
-                            *row < XLSX_PREVIEW_MAX_ROWS && *column < XLSX_PREVIEW_MAX_COLUMNS
-                        })
-                    {
+                    if let Some((row, column)) = position.filter(|(row, column)| {
+                        *row < XLSX_PREVIEW_MAX_ROWS && *column < XLSX_PREVIEW_MAX_COLUMNS
+                    }) {
                         let value = match cell_type.as_str() {
                             "s" => raw_value
                                 .parse::<usize>()
