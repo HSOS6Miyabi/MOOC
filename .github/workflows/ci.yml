@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
@@ -50,6 +50,10 @@ jobs:
             [string]$manifest.emscripten -ne '6.0.10' -or
             [string]$manifest.ffmpeg -ne '9.0.2' -or
             [string]$manifest.libvpx -ne '1.17.0' -or
+            [int]$manifest.pthread_pool -ne 64 -or
+            [string]$manifest.pthread_stack -ne '2MB' -or
+            [string]$manifest.initial_memory -ne '1GB' -or
+            [string]$manifest.maximum_memory -ne '2GB' -or
             [bool]$manifest.worker_file
           ) {
             throw 'Vendored browser FFmpeg metadata does not match the verified runtime.'
