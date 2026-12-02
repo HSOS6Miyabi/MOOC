@@ -326,11 +326,332 @@ fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn xml_text(value: quick_xml::events::BytesText<'_>) -> anyhow::Result<String> {
+    let decoded = value.decode()?;
+    Ok(quick_xml::escape::unescape(&decoded)?.into_owned())
+}
+
+fn xlsx_cell_position(reference: &str) -> Option<(usize, usize)> {
+    let mut column = 0usize;
+    let mut split = 0usize;
+    for (index, byte) in reference.bytes().enumerate() {
+        if !byte.is_ascii_alphabetic() {
+            split = index;
+            break;
+        }
+        column = column
+            .checked_mul(26)?
+            .checked_add((byte.to_ascii_uppercase() - b'A' + 1) as usize)?;
+    }
+    if split == 0 || column == 0 {
+        return None;
+    }
+    let row = reference[split..].parse::<usize>().ok()?;
+    if row == 0 {
+        return None;
+    }
+    Some((row - 1, column - 1))
+}
+
+fn xlsx_shared_strings<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> anyhow::Result<Vec<String>> {
+    let Ok(mut file) = archive.by_name("xl/sharedStrings.xml") else {
+        return Ok(Vec::new());
+    };
+    if file.size() > 8 * 1024 * 1024 {
+        return Ok(Vec::new());
+    }
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut file, &mut xml)?;
+    drop(file);
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    reader.config_mut().trim_text(false);
+    let mut strings = Vec::new();
+    let mut current = String::new();
+    let mut in_item = false;
+    let mut in_text = false;
+    loop {
+        match reader.read_event()? {
+            quick_xml::events::Event::Start(event) => {
+                let qname = event.name();
+                let tag = qname.as_ref();
+                if tag == b"si" || tag.ends_with(b":si") {
+                    in_item = true;
+                    current.clear();
+                } else if in_item && (tag == b"t" || tag.ends_with(b":t")) {
+                    in_text = true;
+                }
+            }
+            quick_xml::events::Event::Text(value) if in_item && in_text => {
+                current.push_str(&xml_text(value)?);
+            }
+            quick_xml::events::Event::End(event) => {
+                let qname = event.name();
+                let tag = qname.as_ref();
+                if tag == b"t" || tag.ends_with(b":t") {
+                    in_text = false;
+                } else if tag == b"si" || tag.ends_with(b":si") {
+                    strings.push(current.clone());
+                    current.clear();
+                    in_item = false;
+                }
+            }
+            quick_xml::events::Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(strings)
+}
+
+fn xlsx_sheet_manifest<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let mut workbook = String::new();
+    {
+        let mut file = archive.by_name("xl/workbook.xml")?;
+        anyhow::ensure!(file.size() <= 8 * 1024 * 1024, "XLSX 工作簿元数据过大");
+        std::io::Read::read_to_string(&mut file, &mut workbook)?;
+    }
+    let mut sheets = Vec::<(String, String)>::new();
+    let mut reader = quick_xml::Reader::from_str(&workbook);
+    reader.config_mut().trim_text(true);
+    loop {
+        match reader.read_event()? {
+            quick_xml::events::Event::Start(event)
+            | quick_xml::events::Event::Empty(event) => {
+                let qname = event.name();
+                let tag = qname.as_ref();
+                if tag == b"sheet" || tag.ends_with(b":sheet") {
+                    let mut name = None;
+                    let mut relation = None;
+                    for attribute in event.attributes().flatten() {
+                        let key = attribute.key.as_ref();
+                        let raw = std::str::from_utf8(attribute.value.as_ref())?;
+                        let value = quick_xml::escape::unescape(raw)?.into_owned();
+                        if key == b"name" {
+                            name = Some(value);
+                        } else if key == b"r:id" || key.ends_with(b":id") {
+                            relation = Some(value);
+                        }
+                    }
+                    if let (Some(name), Some(relation)) = (name, relation) {
+                        sheets.push((name, relation));
+                    }
+                }
+            }
+            quick_xml::events::Event::Eof => break,
+            _ => {}
+        }
+    }
+
+    let mut relationships = std::collections::HashMap::<String, String>::new();
+    if let Ok(mut file) = archive.by_name("xl/_rels/workbook.xml.rels") {
+        anyhow::ensure!(file.size() <= 8 * 1024 * 1024, "XLSX 关系元数据过大");
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut file, &mut xml)?;
+        drop(file);
+        let mut reader = quick_xml::Reader::from_str(&xml);
+        reader.config_mut().trim_text(true);
+        loop {
+            match reader.read_event()? {
+                quick_xml::events::Event::Start(event)
+                | quick_xml::events::Event::Empty(event) => {
+                    let qname = event.name();
+                    let tag = qname.as_ref();
+                    if tag == b"Relationship" || tag.ends_with(b":Relationship") {
+                        let mut id = None;
+                        let mut target = None;
+                        for attribute in event.attributes().flatten() {
+                            let key = attribute.key.as_ref();
+                            let raw = std::str::from_utf8(attribute.value.as_ref())?;
+                            let value = quick_xml::escape::unescape(raw)?.into_owned();
+                            if key == b"Id" {
+                                id = Some(value);
+                            } else if key == b"Target" {
+                                target = Some(value);
+                            }
+                        }
+                        if let (Some(id), Some(target)) = (id, target) {
+                            relationships.insert(id, target);
+                        }
+                    }
+                }
+                quick_xml::events::Event::Eof => break,
+                _ => {}
+            }
+        }
+    }
+
+    Ok(sheets
+        .into_iter()
+        .filter_map(|(name, relation)| {
+            let target = relationships.get(&relation)?;
+            if target.contains("..") || target.contains('\\') {
+                return None;
+            }
+            let path = if target.starts_with('/') {
+                target.trim_start_matches('/').to_string()
+            } else {
+                format!("xl/{}", target.trim_start_matches("./"))
+            };
+            if !path.starts_with("xl/worksheets/") {
+                return None;
+            }
+            Some((name, path))
+        })
+        .collect())
+}
+
+fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    path: &str,
+    shared: &[String],
+) -> anyhow::Result<Vec<Vec<String>>> {
+    let mut file = archive.by_name(path)?;
+    if file.size() > 16 * 1024 * 1024 {
+        return Ok(Vec::new());
+    }
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut file, &mut xml)?;
+    drop(file);
+
+    let mut rows = vec![Vec::<String>::new(); 50];
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    reader.config_mut().trim_text(false);
+    let mut position: Option<(usize, usize)> = None;
+    let mut cell_type = String::new();
+    let mut raw_value = String::new();
+    let mut inline_value = String::new();
+    let mut in_value = false;
+    let mut in_inline_text = false;
+
+    loop {
+        match reader.read_event()? {
+            quick_xml::events::Event::Start(event) => {
+                let qname = event.name();
+                let tag = qname.as_ref();
+                if tag == b"c" || tag.ends_with(b":c") {
+                    position = None;
+                    cell_type.clear();
+                    raw_value.clear();
+                    inline_value.clear();
+                    for attribute in event.attributes().flatten() {
+                        let key = attribute.key.as_ref();
+                        let raw = std::str::from_utf8(attribute.value.as_ref())?;
+                        let value = quick_xml::escape::unescape(raw)?.into_owned();
+                        if key == b"r" {
+                            position = xlsx_cell_position(&value);
+                        } else if key == b"t" {
+                            cell_type = value;
+                        }
+                    }
+                } else if position.is_some() && (tag == b"v" || tag.ends_with(b":v")) {
+                    in_value = true;
+                } else if position.is_some() && (tag == b"t" || tag.ends_with(b":t")) {
+                    in_inline_text = true;
+                }
+            }
+            quick_xml::events::Event::Text(value) if in_value => {
+                raw_value.push_str(&xml_text(value)?);
+            }
+            quick_xml::events::Event::Text(value) if in_inline_text => {
+                inline_value.push_str(&xml_text(value)?);
+            }
+            quick_xml::events::Event::End(event) => {
+                let qname = event.name();
+                let tag = qname.as_ref();
+                if tag == b"v" || tag.ends_with(b":v") {
+                    in_value = false;
+                } else if tag == b"t" || tag.ends_with(b":t") {
+                    in_inline_text = false;
+                } else if tag == b"c" || tag.ends_with(b":c") {
+                    if let Some((row, column)) = position.filter(|(row, column)| *row < 50 && *column < 26) {
+                        let value = match cell_type.as_str() {
+                            "s" => raw_value
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|index| shared.get(index))
+                                .cloned()
+                                .unwrap_or_default(),
+                            "b" => {
+                                if raw_value.trim() == "1" {
+                                    "TRUE".to_string()
+                                } else {
+                                    "FALSE".to_string()
+                                }
+                            }
+                            "inlineStr" => inline_value.clone(),
+                            _ => {
+                                if !inline_value.is_empty() {
+                                    inline_value.clone()
+                                } else {
+                                    raw_value.clone()
+                                }
+                            }
+                        };
+                        if rows[row].len() <= column {
+                            rows[row].resize(column + 1, String::new());
+                        }
+                        rows[row][column] = value.chars().take(500).collect();
+                    }
+                    position = None;
+                }
+            }
+            quick_xml::events::Event::Eof => break,
+            _ => {}
+        }
+    }
+    while rows.last().is_some_and(|row| row.iter().all(String::is_empty)) {
+        rows.pop();
+    }
+    Ok(rows)
+}
+
+fn xlsx_metadata<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> anyhow::Result<Value> {
+    let shared = xlsx_shared_strings(archive)?;
+    let manifest = xlsx_sheet_manifest(archive)?;
+    let mut worksheets = Vec::new();
+    let mut previews = Vec::new();
+    let mut searchable = String::new();
+    for (name, path) in manifest.into_iter().take(100) {
+        let rows = xlsx_sheet_preview(archive, &path, &shared)?;
+        for row in &rows {
+            for cell in row {
+                if !cell.trim().is_empty() {
+                    if !searchable.is_empty() {
+                        searchable.push(' ');
+                    }
+                    searchable.push_str(cell.trim());
+                    if searchable.len() > 80_000 {
+                        break;
+                    }
+                }
+            }
+            if searchable.len() > 80_000 {
+                break;
+            }
+        }
+        worksheets.push(name.clone());
+        previews.push(json!({"name":name,"rows":rows}));
+    }
+    Ok(json!({
+        "text": searchable.chars().take(40_000).collect::<String>(),
+        "worksheets": worksheets,
+        "worksheet_previews": previews
+    }))
+}
+
 fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
     if !matches!(extension, "docx" | "pptx" | "xlsx") {
         return Ok(json!({}));
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    if extension == "xlsx" {
+        return xlsx_metadata(&mut archive);
+    }
     let names = (0..archive.len())
         .filter_map(|index| {
             archive
@@ -340,16 +661,13 @@ fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
         })
         .collect::<Vec<_>>();
     let mut text = String::new();
-    let mut worksheets = Vec::new();
     for name in names {
-        let workbook = extension == "xlsx" && name == "xl/workbook.xml";
         let textual = match extension {
             "docx" => name == "word/document.xml",
             "pptx" => name.starts_with("ppt/slides/slide") && name.ends_with(".xml"),
-            "xlsx" => name == "xl/sharedStrings.xml" || name.starts_with("xl/worksheets/sheet"),
             _ => false,
         };
-        if !workbook && !textual {
+        if !textual {
             continue;
         }
         let mut xml = String::new();
@@ -368,31 +686,10 @@ fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
                 quick_xml::events::Event::Start(event) => {
                     let qname = event.name();
                     let tag = qname.as_ref();
-                    if workbook && (tag == b"sheet" || tag.ends_with(b":sheet")) {
-                        for attribute in event.attributes().flatten() {
-                            if attribute.key.as_ref() == b"name" {
-                                let raw = std::str::from_utf8(attribute.value.as_ref())?;
-                                worksheets.push(quick_xml::escape::unescape(raw)?.into_owned());
-                            }
-                        }
-                    }
-                    in_text = tag == b"w:t" || tag == b"a:t" || tag == b"t";
-                }
-                quick_xml::events::Event::Empty(event) if workbook => {
-                    let qname = event.name();
-                    let tag = qname.as_ref();
-                    if tag == b"sheet" || tag.ends_with(b":sheet") {
-                        for attribute in event.attributes().flatten() {
-                            if attribute.key.as_ref() == b"name" {
-                                let raw = std::str::from_utf8(attribute.value.as_ref())?;
-                                worksheets.push(quick_xml::escape::unescape(raw)?.into_owned());
-                            }
-                        }
-                    }
+                    in_text = tag == b"w:t" || tag == b"a:t";
                 }
                 quick_xml::events::Event::Text(value) if in_text => {
-                    let decoded = value.decode()?;
-                    let decoded = quick_xml::escape::unescape(&decoded)?;
+                    let decoded = xml_text(value)?;
                     if !decoded.trim().is_empty() {
                         if !text.is_empty() {
                             text.push(' ');
@@ -406,7 +703,7 @@ fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
                 quick_xml::events::Event::End(event) => {
                     let qname = event.name();
                     let tag = qname.as_ref();
-                    if tag == b"w:t" || tag == b"a:t" || tag == b"t" {
+                    if tag == b"w:t" || tag == b"a:t" {
                         in_text = false;
                     }
                 }
@@ -415,11 +712,10 @@ fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
             }
         }
     }
-    worksheets.sort();
-    worksheets.dedup();
     Ok(json!({
         "text": text.chars().take(40_000).collect::<String>(),
-        "worksheets": worksheets
+        "worksheets": Vec::<String>::new(),
+        "worksheet_previews": Vec::<Value>::new()
     }))
 }
 
