@@ -51,7 +51,9 @@ LDAP 和 CAS 使用相同的机构账号标识，本站 admin 名称保留给应
 
 通过 `smartcourse worker` 运行，使用与 API 相同的 DATABASE_URL 和 STORAGE_PATH。Linux 镜像包含 LibreOffice、FFmpeg 和中文字体。WORKER_CONCURRENCY 默认为 2，可配置为 1 至 16。FFMPEG_PATH、FFPROBE_PATH、LIBREOFFICE_PATH 可指定可执行程序位置。
 
-DOCUMENT_TIMEOUT_SECONDS 默认 120 秒，可配置为 5 至 600 秒。超时或取消时终止本次转换的子进程组。Worker 根据实际文档、视频信息和编码器能力领取任务，CPU 节点不会领取要求 GPU 编码器的任务。
+图片上传使用 IMAGE_CONCURRENCY 独立限制并发，默认 2。媒体 Worker 分别使用 VIDEO_CONCURRENCY、DOCUMENT_CONCURRENCY 和 MEDIA_METADATA_CONCURRENCY 限制视频编码、Office 转换与媒体信息读取，默认值分别为 1、1、2。DOCUMENT_TIMEOUT_SECONDS 默认 120 秒，可配置为 5 至 600 秒。超时或取消时终止本次转换的子进程组。Worker 根据实际文档、视频信息和编码器能力领取任务，CPU 节点不会领取要求 GPU 编码器的任务。
+
+未关联上传默认在 24 小时后进入资源回收区，可通过 ORPHAN_ASSET_GRACE_HOURS 调整；ASSET_RECYCLE_DAYS 默认 7 天，控制回收区保留时间。未完成的分片上传会按 UPLOAD_SESSION_RETENTION_HOURS 清理，默认 24 小时。重新关联或手动恢复资源后会取消自动清理。
 
 Compose 应用配置位于 compose.app.yaml，与 compose.yaml 合并使用。必须设置 POSTGRES_PASSWORD 和 ADMIN_TOKEN，PUBLIC_URL 应与浏览器地址完全一致，包括协议、主机名及端口。默认配置仅向本机发布 API 端口。
 
