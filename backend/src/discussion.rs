@@ -81,7 +81,7 @@ async fn images(app: &App, user: &auth::User, body: &Value) -> Result<Vec<Uuid>>
             .as_str()
             .and_then(|s| s.parse::<Uuid>().ok())
             .ok_or(bad("图片编号无效"))?;
-        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND owner_id=$2 AND media_type='image/webp' AND state='ready')").bind(id).bind(user.id).fetch_one(&app.db).await?;
+        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND owner_id=$2 AND media_type='image/webp' AND state='ready' AND recycle_at IS NULL)").bind(id).bind(user.id).fetch_one(&app.db).await?;
         if !valid {
             return Err(bad("图片不可用或没有使用权限"));
         }
