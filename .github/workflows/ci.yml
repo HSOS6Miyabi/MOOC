@@ -48,6 +48,13 @@ jobs:
               }
             }
           }
+      - name: Validate Python and Node test syntax
+        run: |
+          set -euo pipefail
+          find tests -type f -name '*.py' -print0 | xargs -0 -r python3 -m py_compile
+          while IFS= read -r -d '' file; do
+            node --check "$file"
+          done < <(find tests frontend/tests -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0)
       - name: Validate vendored browser runtime
         shell: pwsh
         run: ./deploy/wasm/Get-Runtime.ps1 -OutputPath 'frontend/vendor/ffmpeg-core-mt' -ValidateOnly
@@ -129,6 +136,7 @@ jobs:
           path: frontend/vendor/ffmpeg-core-mt
       - name: Rust checks and application build
         run: |
+          cargo fmt --all -- --check
           cargo check --workspace
           cargo test --workspace
           cargo build --workspace
@@ -790,6 +798,7 @@ jobs:
           SMARTCOURSE_API_ROOT: http://127.0.0.1:18300/api/v1
           SMARTCOURSE_PUBLIC_ORIGIN: http://localhost:5173
           SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
+          SMARTCOURSE_EXPECT_NVENC: absent
           SMARTCOURSE_DELIVERY_MEDIA_RESULT: ${{ github.workspace }}/.local/delivery-media.json
         run: node tests/delivery_media_ci.mjs
       - name: Upload delivery media results
