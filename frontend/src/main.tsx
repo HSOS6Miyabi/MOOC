@@ -1,6 +1,6 @@
 import React,{useEffect,useState,lazy,Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter,useLocation,useNavigate} from 'react-router-dom';
+import {BrowserRouter,useLocation,useNavigate} from 'react-router';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
 import {BookOpen,GraduationCap,Plus,LogOut,ArrowRight,ShieldCheck,LibraryBig,Menu,X} from 'lucide-react';
 import {request,ApiError,type User} from './lib/api';
