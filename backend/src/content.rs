@@ -364,7 +364,7 @@ async fn update_item(
         }
         return Ok(Json(json!({"ok":true})));
     }
-    let asset = validate_item(&app, &user, collection, &body).await?;
+    let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let mut tx = app.db.begin().await?;
     let changed=sqlx::query("UPDATE items SET revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR kind IS DISTINCT FROM $12 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted) WHERE id=$1 AND collection_id=$2")
