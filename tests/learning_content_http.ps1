@@ -472,16 +472,31 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-Status $restoredItemList 200 'collaborator rereads the item after restoring its old revision'
     $restoredItem = @($restoredItemList.Json.items | Where-Object { $_.id -eq $videoItemId })[0]
     Assert-True ($restoredItem.body_markdown.Contains("/api/v1/assets/$imageAId") -and $restoredItem.title -eq 'Video restored from revision one') 'restored item points to its old illustration revision'
+    Assert-True ([int]$restoredItem.revision -eq 1 -and [int]$restoredItem.content_revision -eq 3) 'video note and metadata edits create content history without replacing the learning revision'
     $studentRestoredImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
     Assert-Status $studentRestoredImage 200 'student can directly access an illustration restored to the current item'
     $studentCannotReadRevisions = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items/$videoItemId/revisions" -Cookie $studentACookie
     Assert-Status $studentCannotReadRevisions 403 'student cannot read editor-only revision history'
 
-    $staleLearning = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 5; confirm = $true }
-    Assert-Status $staleLearning 409 'learning record with a stale item revision is rejected'
-    $progressAfterRevision = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
-    Assert-Status $progressAfterRevision 200 'student rereads progress after a content revision'
-    Assert-True (@($progressAfterRevision.Json.items | Where-Object { $_.item_id -eq $videoItemId }).Count -eq 0) 'progress from an old item revision is not presented as current'
+    $preservedVideoLearning = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 5; confirm = $true }
+    Assert-Status $preservedVideoLearning 200 'video learning record remains valid after note and metadata edits'
+    $progressAfterVideoEdit = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
+    Assert-Status $progressAfterVideoEdit 200 'student rereads progress after a non-learning video edit'
+    Assert-True (@($progressAfterVideoEdit.Json.items | Where-Object { $_.item_id -eq $videoItemId -and [int]$_.revision -eq 1 }).Count -eq 1) 'video progress remains current when the main media and completion conditions are unchanged'
+
+    $readingBeforeRevision = @($restoredItemList.Json.items | Where-Object { $_.id -eq $readingItemId })[0]
+    $readingBeforeRevision['body_markdown'] = 'Updated pure Markdown lesson body.'
+    $readingBodyEdit = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$readingItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body $readingBeforeRevision
+    Assert-Status $readingBodyEdit 200 'collaborator updates the body of a pure Markdown lesson'
+    $readingAfterRevisionList = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items" -Cookie $collaboratorCookie
+    Assert-Status $readingAfterRevisionList 200 'collaborator rereads pure Markdown lesson after editing'
+    $readingAfterRevision = @($readingAfterRevisionList.Json.items | Where-Object { $_.id -eq $readingItemId })[0]
+    Assert-True ([int]$readingAfterRevision.revision -eq 2 -and [int]$readingAfterRevision.content_revision -eq 2) 'pure Markdown body edit creates both a learning revision and a content revision'
+    $staleReading = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$readingItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 5; confirm = $true }
+    Assert-Status $staleReading 409 'learning record with a stale pure Markdown revision is rejected'
+    $progressAfterReadingRevision = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
+    Assert-Status $progressAfterReadingRevision 200 'student rereads progress after a pure Markdown learning revision'
+    Assert-True (@($progressAfterReadingRevision.Json.items | Where-Object { $_.item_id -eq $readingItemId }).Count -eq 0) 'progress from the old pure Markdown revision is no longer presented as current'
 
     $outsiderRevision = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items/$videoItemId/revisions" -Cookie $outsiderCookie
     Assert-Status $outsiderRevision 403 'non-collaborating teacher cannot read collection history'
