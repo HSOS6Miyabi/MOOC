@@ -1,44 +1,153 @@
-use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub struct Error(pub StatusCode, pub String);
-impl IntoResponse for Error { fn into_response(self) -> Response { (self.0, Json(json!({"error": self.1}))).into_response() } }
-impl From<sqlx::Error> for Error { fn from(e: sqlx::Error) -> Self { tracing::error!(error=%e, "database request failed"); Self(StatusCode::INTERNAL_SERVER_ERROR, "数据库操作失败".into()) } }
-impl From<anyhow::Error> for Error { fn from(e: anyhow::Error) -> Self { tracing::error!(error=%e, "request failed"); Self(StatusCode::INTERNAL_SERVER_ERROR, "操作失败，请查看服务日志".into()) } }
-impl From<std::io::Error> for Error { fn from(e: std::io::Error) -> Self { Self::from(anyhow::Error::from(e)) } }
-pub fn bad(message: &str) -> Error { Error(StatusCode::BAD_REQUEST, message.into()) }
-pub fn forbidden() -> Error { Error(StatusCode::FORBIDDEN, "没有访问权限".into()) }
-pub fn missing() -> Error { Error(StatusCode::NOT_FOUND, "记录不存在".into()) }
-pub fn id(v: &Value, key: &str) -> Result<Uuid> { v[key].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| bad(&format!("缺少有效的 {key}"))) }
-pub fn text<'a>(v: &'a Value, key: &str) -> &'a str { v[key].as_str().unwrap_or("") }
-pub fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> { let s = text(v,key).trim(); if s.is_empty() || s.len()>20000 { Err(bad(&format!("{key} 不能为空或过长"))) } else { Ok(s) } }
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+impl From<sqlx::Error> for Error {
+    fn from(e: sqlx::Error) -> Self {
+        tracing::error!(error=%e, "database request failed");
+        Self(StatusCode::INTERNAL_SERVER_ERROR, "数据库操作失败".into())
+    }
+}
+impl From<anyhow::Error> for Error {
+    fn from(e: anyhow::Error) -> Self {
+        tracing::error!(error=%e, "request failed");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "操作失败，请查看服务日志".into(),
+        )
+    }
+}
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::from(anyhow::Error::from(e))
+    }
+}
+pub fn bad(message: &str) -> Error {
+    Error(StatusCode::BAD_REQUEST, message.into())
+}
+pub fn forbidden() -> Error {
+    Error(StatusCode::FORBIDDEN, "没有访问权限".into())
+}
+pub fn missing() -> Error {
+    Error(StatusCode::NOT_FOUND, "记录不存在".into())
+}
+pub fn id(v: &Value, key: &str) -> Result<Uuid> {
+    v[key]
+        .as_str()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| bad(&format!("缺少有效的 {key}")))
+}
+pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or("")
+}
+pub fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    let s = text(v, key).trim();
+    if s.is_empty() || s.len() > 20000 {
+        Err(bad(&format!("{key} 不能为空或过长")))
+    } else {
+        Ok(s)
+    }
+}
 
-pub fn merge_intervals(mut values: Vec<[f64;2]>, next: [f64;2]) -> Vec<[f64;2]> {
-    if next[0].is_finite() && next[1].is_finite() && next[0]>=0.0 && next[1]>next[0] { values.push(next); }
-    values.sort_by(|a,b| a[0].total_cmp(&b[0]));
-    let mut result: Vec<[f64;2]> = Vec::new();
-    for pair in values { if let Some(last) = result.last_mut() { if pair[0]<=last[1] { last[1]=last[1].max(pair[1]); continue; } } result.push(pair); }
+pub fn merge_intervals(mut values: Vec<[f64; 2]>, next: [f64; 2]) -> Vec<[f64; 2]> {
+    if next[0].is_finite() && next[1].is_finite() && next[0] >= 0.0 && next[1] > next[0] {
+        values.push(next);
+    }
+    values.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut result: Vec<[f64; 2]> = Vec::new();
+    for pair in values {
+        if let Some(last) = result.last_mut() {
+            if pair[0] <= last[1] {
+                last[1] = last[1].max(pair[1]);
+                continue;
+            }
+        }
+        result.push(pair);
+    }
     result
 }
 
 pub fn objective_grade(question: &Value, answer: &Value) -> Option<f64> {
     let points = question["points"].as_f64().unwrap_or(1.0);
     let correct = &question["answer"];
-    let matched = match text(question,"type") {
+    let matched = match text(question, "type") {
         "single" => answer.is_string() && answer == correct,
-        "multiple" => { let mut a: Vec<String> = answer.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(); let mut b: Vec<String> = correct.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(); a.sort(); a.dedup(); b.sort(); b.dedup(); !a.is_empty() && a==b },
-        "fill" => { let normalize = |s:&str| { let mut s = if question["trim"].as_bool().unwrap_or(true) { s.trim().to_owned() } else { s.into() }; if question["ignore_case"].as_bool().unwrap_or(false) { s=s.to_lowercase(); } s }; answer.as_str().is_some_and(|s| correct.as_array().into_iter().flatten().any(|x| x.as_str().is_some_and(|x| normalize(x)==normalize(s)))) },
+        "multiple" => {
+            let mut a: Vec<String> = answer
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
+            let mut b: Vec<String> = correct
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
+            a.sort();
+            a.dedup();
+            b.sort();
+            b.dedup();
+            !a.is_empty() && a == b
+        }
+        "fill" => {
+            let normalize = |s: &str| {
+                let mut s = if question["trim"].as_bool().unwrap_or(true) {
+                    s.trim().to_owned()
+                } else {
+                    s.into()
+                };
+                if question["ignore_case"].as_bool().unwrap_or(false) {
+                    s = s.to_lowercase();
+                }
+                s
+            };
+            answer.as_str().is_some_and(|s| {
+                correct
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|x| x.as_str().is_some_and(|x| normalize(x) == normalize(s)))
+            })
+        }
         _ => return None,
     };
     Some(if matched { points } else { 0.0 })
 }
 
 pub fn public_questions(questions: &Value, reveal: bool) -> Value {
-    if reveal { return questions.clone(); }
-    Value::Array(questions.as_array().into_iter().flatten().map(|q| { let mut q=q.clone(); if let Some(o)=q.as_object_mut() { for k in ["answer","explanation","tests","junit","dependencies"] { o.remove(k); } } q }).collect())
+    if reveal {
+        return questions.clone();
+    }
+    Value::Array(
+        questions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|q| {
+                let mut q = q.clone();
+                if let Some(o) = q.as_object_mut() {
+                    for k in ["answer", "explanation", "tests", "junit", "dependencies"] {
+                        o.remove(k);
+                    }
+                }
+                q
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -79,7 +188,10 @@ mod tests {
         assert_eq!(objective_grade(&single, &json!("A")), Some(0.0));
 
         let multiple = json!({"type":"multiple", "answer":["A", "C"], "points":3});
-        assert_eq!(objective_grade(&multiple, &json!(["C", "A", "A"])), Some(3.0));
+        assert_eq!(
+            objective_grade(&multiple, &json!(["C", "A", "A"])),
+            Some(3.0)
+        );
         assert_eq!(objective_grade(&multiple, &json!(["A"])), Some(0.0));
     }
 

@@ -1,0 +1,160 @@
+use crate::{
+    App, auth, content,
+    domain::{Result, bad, forbidden},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::HeaderMap,
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use sqlx::Row;
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/classes/{class}/items/{item}/learning", post(record))
+        .route("/classes/{class}/progress", get(progress))
+        .route("/classes/{class}/statistics", get(statistics))
+}
+
+async fn item_access(
+    app: &App,
+    user: &auth::User,
+    class: Uuid,
+    item: Uuid,
+) -> Result<sqlx::postgres::PgRow> {
+    auth::class_access(app, user, class, false).await?;
+    let row=sqlx::query("SELECT i.*,a.metadata AS asset_metadata FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id LEFT JOIN assets a ON a.id=i.asset_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted")
+ .bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(forbidden())?;
+    content::read(app, user, row.get("collection_id"), Some(class)).await?;
+    Ok(row)
+}
+
+async fn record(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((class, item)): Path<(Uuid, Uuid)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let course = item_access(&app, &user, class, item).await?;
+    let event = crate::domain::id(&body, "event_id")?;
+    let revision: i32 = course.get("revision");
+    if body["revision"].as_i64() != Some(revision as i64) {
+        return Err(crate::domain::Error(
+            axum::http::StatusCode::CONFLICT,
+            "课程已更新，请刷新后继续学习".into(),
+        ));
+    }
+    let seconds = body["active_seconds"].as_f64().unwrap_or(0.0);
+    if !seconds.is_finite() || !(0.0..=60.0).contains(&seconds) {
+        return Err(bad("学习时长无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query("INSERT INTO progress(class_id,user_id,item_id,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(class).bind(user.id).bind(item).bind(revision).execute(&mut *tx).await?;
+    let prior=sqlx::query("SELECT * FROM progress WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4 FOR UPDATE").bind(class).bind(user.id).bind(item).bind(revision).fetch_one(&mut *tx).await?;
+    let previous_time: chrono::DateTime<chrono::Utc> = prior.get("updated_at");
+    let elapsed = (chrono::Utc::now() - previous_time).num_milliseconds() as f64 / 1000.0;
+    let accepted = seconds.min(elapsed.clamp(0.0, 30.0));
+    let kind: String = course.get("kind");
+    let asset: Option<Value> = course.get("asset_metadata");
+    let duration = asset
+        .as_ref()
+        .and_then(|v| v["duration"].as_f64())
+        .unwrap_or(0.0);
+    let mut watched: Vec<[f64; 2]> =
+        serde_json::from_value(prior.get("watched")).unwrap_or_default();
+    let from = body["from"].as_f64().unwrap_or(0.0);
+    let to = body["to"].as_f64().unwrap_or(0.0);
+    let ranges: Vec<[f64; 2]> = if let Some(ranges) = body.get("ranges") {
+        serde_json::from_value(ranges.clone()).map_err(|_| bad("观看区间无效"))?
+    } else if to > from {
+        vec![[from, to]]
+    } else {
+        Vec::new()
+    };
+    if ranges.len() > 32 {
+        return Err(bad("观看区间数量过多"));
+    }
+    if kind == "video"
+        && duration > 0.0
+        && ranges.iter().all(|p| {
+            p[0].is_finite()
+                && p[1].is_finite()
+                && p[0] >= 0.0
+                && p[1] > p[0]
+                && p[1] <= duration + 0.5
+        })
+        && ranges.iter().map(|p| p[1] - p[0]).sum::<f64>() <= accepted * 3.0 + 0.5
+    {
+        for range in ranges {
+            watched = crate::domain::merge_intervals(watched, [range[0], range[1].min(duration)]);
+        }
+    }
+    let active = prior.get::<f64, _>("active_seconds") + accepted;
+    let ratio = if duration > 0.0 {
+        watched.iter().map(|p| p[1] - p[0]).sum::<f64>() / duration
+    } else {
+        0.0
+    };
+    let completed = prior.get::<bool, _>("completed")
+        || if kind == "video" {
+            duration > 0.0 && ratio >= course.get::<f32, _>("completion_ratio") as f64
+        } else {
+            active >= course.get::<i32, _>("reading_seconds") as f64
+                && body["confirm"].as_bool().unwrap_or(false)
+        };
+    let position = body["last_position"]
+        .as_f64()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0)
+        .min(if duration > 0.0 { duration } else { 0.0 });
+    let inserted=sqlx::query("INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING").bind(event).bind(class).bind(user.id).bind(item).bind(revision).bind(json!({"active_seconds":accepted,"completed":completed,"position":position})).execute(&mut *tx).await?;
+    if inserted.rows_affected() > 0 {
+        sqlx::query("UPDATE progress SET watched=$5,active_seconds=$6,completed=$7,last_position=$8,updated_at=now() WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4")
+ .bind(class).bind(user.id).bind(item).bind(revision).bind(json!(watched)).bind(active).bind(completed).bind(position).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let saved = inserted.rows_affected() > 0;
+    let prior_watched: Vec<[f64; 2]> =
+        serde_json::from_value(prior.get("watched")).unwrap_or_default();
+    Ok(Json(
+        json!({"completed":if saved{completed}else{prior.get::<bool,_>("completed")},"active_seconds":if saved{active}else{prior.get::<f64,_>("active_seconds")},"watched_ratio":if saved{ratio}else if duration>0.0{prior_watched.iter().map(|p|p[1]-p[0]).sum::<f64>()/duration}else{0.0},"last_position":if saved{position}else{prior.get::<f64,_>("last_position")} }),
+    ))
+}
+
+async fn progress(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, false).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(p) FROM progress p JOIN items i ON i.id=p.item_id AND i.revision=p.revision WHERE p.class_id=$1 AND p.user_id=$2 AND NOT i.deleted")
+ .bind(class).bind(user.id).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+
+async fn statistics(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, false).await?;
+    let manage = auth::class_access(&app, &user, class, true).await.is_ok();
+    let total:i64=sqlx::query_scalar("SELECT count(DISTINCT i.id) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now())")
+ .bind(class).fetch_one(&app.db).await?;
+    let students:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'name',u.display_name,'student_no',u.student_no,'completed',count(p.item_id) FILTER(WHERE p.completed),'active_seconds',COALESCE(sum(p.active_seconds),0),'last_active',max(p.updated_at)) FROM members m JOIN users u ON u.id=m.user_id LEFT JOIN progress p ON p.user_id=u.id AND p.class_id=m.class_id AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE i.id=p.item_id AND i.revision=p.revision AND NOT i.deleted AND c.published AND cc.class_id=m.class_id AND (cc.open_at IS NULL OR cc.open_at<=now())) WHERE m.class_id=$1 AND m.status='active' AND m.role='student' AND ($2 OR u.id=$3) GROUP BY u.id ORDER BY u.display_name")
+ .bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
+    let courses:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'kind',i.kind,'chapter',i.chapter,'completed',count(p.user_id) FILTER(WHERE p.completed),'started',count(p.user_id),'active_seconds',COALESCE(sum(p.active_seconds),0)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN progress p ON p.item_id=i.id AND p.revision=i.revision AND p.class_id=cc.class_id AND ($2 OR p.user_id=$3) AND EXISTS(SELECT 1 FROM members m WHERE m.user_id=p.user_id AND m.class_id=p.class_id AND m.role='student' AND m.status='active') WHERE cc.class_id=$1 AND NOT i.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) GROUP BY i.id ORDER BY i.position,i.title")
+ .bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
+    let daily:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('date',created_at::date,'active_seconds',sum(COALESCE((payload->>'active_seconds')::double precision,0)),'students',count(DISTINCT user_id)) FROM learning_events WHERE class_id=$1 AND ($2 OR user_id=$3) AND created_at>now()-interval '30 days' GROUP BY created_at::date ORDER BY created_at::date")
+ .bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
+    Ok(Json(
+        json!({"total_courses":total,"students":students,"courses":courses,"daily":daily,"can_manage":manage}),
+    ))
+}

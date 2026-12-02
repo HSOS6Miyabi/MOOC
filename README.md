@@ -6,6 +6,9 @@
 
 - [实施台账](docs/IMPLEMENTATION.md)
 - [系统设计](docs/ARCHITECTURE.md)
+- [功能实施记录](docs/REQUIREMENTS.md)
+- [配置说明](docs/CONFIGURATION.md)
+- [测试记录](docs/TESTING.md)
 - [交接说明](docs/HANDOVER.md)
 
 当前已能启动基础后端，前端提供管理员登录和教学班列表、创建界面。完整系统仍在开发，功能完成情况以实施台账为准。

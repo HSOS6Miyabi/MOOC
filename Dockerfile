@@ -1,0 +1,25 @@
+FROM node:22-bookworm-slim AS web
+WORKDIR /build/frontend
+RUN npm install --global pnpm@10
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY frontend/ ./
+RUN pnpm build
+
+FROM rust:1.92-bookworm AS rust
+RUN apt-get update && apt-get install -y --no-install-recommends cmake pkg-config && apt-get clean
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY backend/ backend/
+RUN --mount=type=cache,id=smartcourse-cargo-registry,target=/usr/local/cargo/registry --mount=type=cache,id=smartcourse-cargo-target,target=/build/target cargo build --release --locked && cp /build/target/release/smartcourse /build/smartcourse
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libreoffice-writer libreoffice-impress libreoffice-calc fonts-noto-cjk fonts-liberation && apt-get clean
+RUN useradd --create-home --uid 10001 smartcourse && mkdir -p /app/frontend /data && chown -R smartcourse:smartcourse /app /data
+WORKDIR /app
+COPY --from=rust /build/smartcourse /usr/local/bin/smartcourse
+COPY --from=web /build/frontend/dist /app/frontend/dist
+ENV STORAGE_PATH=/data BIND_ADDRESS=0.0.0.0:18300 RUST_LOG=smartcourse=info
+USER smartcourse
+EXPOSE 18300
+ENTRYPOINT ["smartcourse"]

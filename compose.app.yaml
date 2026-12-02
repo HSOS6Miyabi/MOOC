@@ -1,0 +1,37 @@
+services:
+  api:
+    build: .
+    image: smartcourse:local
+    environment:
+      DATABASE_URL: postgres://smartcourse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/smartcourse
+      STORAGE_PATH: /data
+      BIND_ADDRESS: 0.0.0.0:18300
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:18300}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Set ADMIN_TOKEN}
+      CAS_URL: ${CAS_URL:-}
+    ports:
+      - "127.0.0.1:18300:18300"
+    volumes:
+      - ./storage:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:18300/api/v1/health"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+  worker:
+    image: smartcourse:local
+    command: ["worker"]
+    environment:
+      DATABASE_URL: postgres://smartcourse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/smartcourse
+      STORAGE_PATH: /data
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      HOME: /home/smartcourse
+    volumes:
+      - ./storage:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped

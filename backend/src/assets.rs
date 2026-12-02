@@ -1,0 +1,310 @@
+use crate::{
+    App, auth,
+    domain::{Result, bad, forbidden},
+};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Multipart, Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::Response,
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use sqlx::Row;
+use std::{io::Cursor, sync::Arc};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route(
+            "/assets",
+            post(upload).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/assets/{id}", get(download))
+        .route("/assets/{id}/preview", get(preview))
+        .route("/assets/{id}/metadata", get(metadata))
+}
+
+async fn upload(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let mut file = None;
+    let mut filename = String::new();
+    let mut lossless = false;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| bad("上传格式无效"))?
+    {
+        if field.name() == Some("lossless") {
+            lossless = field.text().await.map_err(|_| bad("上传设置无效"))? == "true";
+            continue;
+        }
+        if field.name() != Some("file") {
+            continue;
+        }
+        if file.is_some() {
+            return Err(bad("每次只上传一个文件"));
+        }
+        filename = field.file_name().unwrap_or("upload").to_string();
+        if filename.len() > 255 {
+            return Err(bad("文件名过长"));
+        }
+        let bytes = field.bytes().await.map_err(|_| bad("读取上传文件失败"))?;
+        if bytes.is_empty() {
+            return Err(bad("文件不能为空"));
+        }
+        file = Some(bytes.to_vec());
+    }
+    let bytes = file.ok_or(bad("请选择文件"))?;
+    let extension = filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
+    let (data, extension, media_type, meta) = if image {
+        let result = tokio::task::spawn_blocking(move || encode_image(&bytes, lossless))
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(|e| bad(&e.to_string()))?;
+        (
+            result.0,
+            "webp".to_string(),
+            "image/webp".to_string(),
+            result.1,
+        )
+    } else {
+        let media_type = match extension.as_str() {
+            "pdf" => "application/pdf",
+            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
+            "mov" => "video/quicktime",
+            "vtt" => "text/vtt",
+            "java" | "txt" => "text/plain",
+            "zip" => "application/zip",
+            _ => return Err(bad("暂不支持此文件格式")),
+        };
+        (bytes, extension, media_type.into(), json!({}))
+    };
+    let id = Uuid::new_v4();
+    validate_document(Cursor::new(&data), &extension).map_err(|error| bad(&error.to_string()))?;
+    let relative = format!("{id}.{extension}");
+    tokio::fs::write(app.storage.join(&relative), &data).await?;
+    let state = if matches!(
+        extension.as_str(),
+        "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
+    ) {
+        "processing"
+    } else {
+        "ready"
+    };
+    let mut tx = app.db.begin().await?;
+    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+ .bind(id).bind(user.id).bind(&filename).bind(relative).bind(&media_type).bind(data.len() as i64).bind(state).bind(&meta).execute(&mut *tx).await?;
+    if state == "processing" {
+        sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
+            .bind(Uuid::new_v4())
+            .bind(if media_type.starts_with("video/") {
+                "probe"
+            } else {
+                "document"
+            })
+            .bind(json!({"asset_id":id}))
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(
+        json!({"id":id,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),
+    ))
+}
+
+pub fn encode_image(bytes: &[u8], lossless: bool) -> anyhow::Result<(Vec<u8>, Value)> {
+    anyhow::ensure!(bytes.len() <= 20 * 1024 * 1024, "图片不能超过 20 MiB");
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    anyhow::ensure!(
+        matches!(
+            reader.format(),
+            Some(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)
+        ),
+        "图片实际格式不受支持"
+    );
+    let (width, height) = reader.into_dimensions()?;
+    anyhow::ensure!(
+        width > 0 && height > 0 && (width as u64) * (height as u64) <= 32_000_000,
+        "图片像素数量超出限制"
+    );
+    let image = image::load_from_memory(bytes)?.to_rgba8();
+    let encoder = webp::Encoder::from_rgba(image.as_raw(), width, height);
+    let result = if lossless {
+        encoder.encode_lossless()
+    } else {
+        encoder.encode(85.0)
+    };
+    Ok((
+        result.to_vec(),
+        json!({"width":width,"height":height,"lossless":lossless,"quality":if lossless{100}else{85}}),
+    ))
+}
+
+pub fn validate_document<R: std::io::Read + std::io::Seek>(
+    reader: R,
+    extension: &str,
+) -> anyhow::Result<()> {
+    let expected = match extension {
+        "docx" => "word/document.xml",
+        "pptx" => "ppt/presentation.xml",
+        "xlsx" => "xl/workbook.xml",
+        _ => return Ok(()),
+    };
+    let mut archive = zip::ZipArchive::new(reader)
+        .map_err(|_| anyhow::anyhow!("文件不是有效的 Office Open XML 文档"))?;
+    anyhow::ensure!(archive.len() <= 10000, "文档内文件数量超出限制");
+    let mut size = 0_u64;
+    for index in 0..archive.len() {
+        let file = archive.by_index(index)?;
+        size = size
+            .checked_add(file.size())
+            .ok_or_else(|| anyhow::anyhow!("文档展开大小超出限制"))?;
+        anyhow::ensure!(size <= 1024 * 1024 * 1024, "文档展开大小不能超过 1 GiB");
+    }
+    anyhow::ensure!(
+        archive.by_name("[Content_Types].xml").is_ok() && archive.by_name(expected).is_ok(),
+        "文档内容与所选文件格式不匹配"
+    );
+    Ok(())
+}
+
+pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
+    if auth::restricted_exam(app, user.id).await?.is_some() {
+        return Err(forbidden());
+    }
+    let owner: Option<Uuid> = sqlx::query_scalar("SELECT owner_id FROM assets WHERE id=$1")
+        .bind(asset)
+        .fetch_optional(&app.db)
+        .await?;
+    if owner == Some(user.id) || user.platform_role == "admin" {
+        return Ok(());
+    }
+    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()))))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active')")
+ .bind(asset).bind(user.id).fetch_one(&app.db).await?;
+    if yes { Ok(()) } else { Err(forbidden()) }
+}
+
+async fn metadata(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    access(&app, &user, id).await?;
+    let row:Option<Value>=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('preview_ready',preview_path IS NOT NULL OR media_type='application/pdf') FROM assets a WHERE id=$1").bind(id).fetch_optional(&app.db).await?;
+    Ok(Json(row.ok_or(crate::domain::missing())?))
+}
+
+async fn download(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Response> {
+    serve(app, headers, id, false).await
+}
+async fn preview(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Response> {
+    serve(app, headers, id, true).await
+}
+async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Result<Response> {
+    let user = auth::current(&app, &headers).await?;
+    access(&app, &user, id).await?;
+    let row = sqlx::query("SELECT path,preview_path,media_type,size FROM assets WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    let (path, mime): (String, String) = if preview {
+        if let Some(path) = row.get::<Option<String>, _>("preview_path") {
+            (path, "application/pdf".into())
+        } else if row.get::<String, _>("media_type") == "application/pdf" {
+            (row.get("path"), "application/pdf".into())
+        } else {
+            return Err(bad("文档预览尚未就绪"));
+        }
+    } else {
+        (row.get("path"), row.get("media_type"))
+    };
+    let mut file = tokio::fs::File::open(app.storage.join(path)).await?;
+    let size = file.metadata().await?.len();
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (start, end, partial) = if let Some(range) = range {
+        let Some(value) = range.strip_prefix("bytes=") else {
+            return Err(bad("Range 格式无效"));
+        };
+        let Some((a, b)) = value.split_once('-') else {
+            return Err(bad("Range 格式无效"));
+        };
+        if value.contains(',') || size == 0 {
+            return Err(crate::domain::Error(
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                "Range 超出范围".into(),
+            ));
+        }
+        let pair = if a.is_empty() {
+            let suffix = b.parse::<u64>().map_err(|_| bad("Range 格式无效"))?;
+            if suffix == 0 {
+                return Err(bad("Range 格式无效"));
+            }
+            (size.saturating_sub(suffix), size - 1)
+        } else {
+            let start = a.parse::<u64>().map_err(|_| bad("Range 格式无效"))?;
+            let end = if b.is_empty() {
+                size - 1
+            } else {
+                b.parse::<u64>()
+                    .map_err(|_| bad("Range 格式无效"))?
+                    .min(size - 1)
+            };
+            (start, end)
+        };
+        if pair.0 >= size || pair.1 < pair.0 {
+            return Err(crate::domain::Error(
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                "Range 超出范围".into(),
+            ));
+        }
+        (pair.0, pair.1, true)
+    } else {
+        (0, size.saturating_sub(1), false)
+    };
+    let length = if size == 0 { 0 } else { end - start + 1 };
+    file.seek(std::io::SeekFrom::Start(start)).await?;
+    let stream = tokio_util::io::ReaderStream::new(file.take(length));
+    let mut response = Response::builder()
+        .status(if partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("x-content-type-options", "nosniff")
+        .header(header::CONTENT_DISPOSITION, "inline");
+    if partial {
+        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    response
+        .body(Body::from_stream(stream))
+        .map_err(|_| bad("文件响应创建失败"))
+}

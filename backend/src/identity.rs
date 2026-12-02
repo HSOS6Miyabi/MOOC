@@ -1,0 +1,348 @@
+use crate::{
+    App,
+    auth::User,
+    domain::{Result, bad, forbidden},
+};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    http::{HeaderMap, HeaderValue},
+    response::Redirect,
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc};
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/auth/options", get(options))
+        .route("/auth/ldap", post(ldap_login))
+        .route("/auth/cas", get(cas_start))
+        .route("/auth/cas/callback", get(cas_callback))
+}
+fn configured(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|s| !s.trim().is_empty())
+}
+async fn options() -> Json<Value> {
+    Json(json!({"cas":configured("CAS_URL"),"ldap":configured("LDAP_URL")}))
+}
+
+pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
+    tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
+    let mut connection = app.db.acquire().await?;
+    tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
+    sqlx::query(
+        "INSERT INTO sessions(token,user_id,expires_at) VALUES($1,$2,now()+interval '8 hours')",
+    )
+    .bind(&token)
+    .bind(user.id)
+    .execute(&mut *connection)
+    .await?;
+    tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
+    let secure = if app.public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "set-cookie",
+        HeaderValue::from_str(&format!(
+            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800{secure}"
+        ))
+        .map_err(|_| bad("会话创建失败"))?,
+    );
+    headers.insert("cache-control", HeaderValue::from_static("no-store"));
+    Ok((headers, Json(json!({"user":user}))))
+}
+
+async fn directory(
+    username: &str,
+    password: Option<&str>,
+) -> anyhow::Result<HashMap<String, Vec<String>>> {
+    use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
+    let address = std::env::var("LDAP_URL")?;
+    let insecure = std::env::var("LDAP_ALLOW_INSECURE").as_deref() == Ok("true");
+    let starttls = !address.starts_with("ldaps://") && !insecure;
+    let settings = LdapConnSettings::new()
+        .set_conn_timeout(std::time::Duration::from_secs(10))
+        .set_starttls(starttls);
+    let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &address).await?;
+    ldap3::drive!(connection);
+    ldap.simple_bind(
+        &std::env::var("LDAP_BIND_DN").unwrap_or_default(),
+        &std::env::var("LDAP_BIND_PASSWORD").unwrap_or_default(),
+    )
+    .await?
+    .success()?;
+    let login_attribute = std::env::var("LDAP_USER_ATTRIBUTE").unwrap_or("uid".into());
+    let identity_attribute = std::env::var("LDAP_IDENTITY_ATTRIBUTE").unwrap_or("uid".into());
+    let attribute = if password.is_some() {
+        login_attribute.clone()
+    } else {
+        std::env::var("LDAP_CAS_ATTRIBUTE").unwrap_or(login_attribute)
+    };
+    anyhow::ensure!(
+        attribute
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        "invalid LDAP attribute"
+    );
+    let filter = format!("({}={})", attribute, ldap3::ldap_escape(username));
+    let mappings = field_mappings("LDAP");
+    let mut requested = vec![attribute.as_str(), identity_attribute.as_str(), "uid", "cn"];
+    for (_, source) in &mappings {
+        if !requested.contains(&source.as_str()) {
+            requested.push(source);
+        }
+    }
+    let (entries, _) = ldap
+        .search(
+            &std::env::var("LDAP_BASE_DN")?,
+            Scope::Subtree,
+            &filter,
+            requested,
+        )
+        .await?
+        .success()?;
+    anyhow::ensure!(entries.len() == 1, "LDAP identity not found or ambiguous");
+    let entry = SearchEntry::construct(entries.into_iter().next().unwrap());
+    if let Some(password) = password {
+        anyhow::ensure!(!password.is_empty(), "empty password");
+        ldap.simple_bind(&entry.dn, password).await?.success()?;
+    }
+    ldap.unbind().await?;
+    let mut attrs = normalize_fields(entry.attrs, "LDAP");
+    let canonical = attrs
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&identity_attribute))
+        .and_then(|(_, v)| v.first())
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("LDAP stable identity attribute missing"))?;
+    attrs.insert("_username".into(), vec![canonical]);
+    Ok(attrs)
+}
+
+fn field_mappings(prefix: &str) -> Vec<(&'static str, String)> {
+    [
+        ("displayName", "DISPLAY_NAME_ATTRIBUTE", "displayName"),
+        ("mail", "EMAIL_ATTRIBUTE", "mail"),
+        ("employeeNumber", "STUDENT_NO_ATTRIBUTE", "employeeNumber"),
+        (
+            "departmentNumber",
+            "DEPARTMENT_ATTRIBUTE",
+            "departmentNumber",
+        ),
+    ]
+    .into_iter()
+    .map(|(target, key, default)| {
+        (
+            target,
+            std::env::var(format!("{prefix}_{key}")).unwrap_or(default.into()),
+        )
+    })
+    .collect()
+}
+fn normalize_fields(
+    mut attrs: HashMap<String, Vec<String>>,
+    prefix: &str,
+) -> HashMap<String, Vec<String>> {
+    for (target, source) in field_mappings(prefix) {
+        if let Some(value) = attrs
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(&source))
+            .map(|(_, v)| v.clone())
+        {
+            attrs.insert(target.into(), value);
+        }
+    }
+    attrs
+}
+
+fn cas_attributes(xml: &str) -> anyhow::Result<HashMap<String, Vec<String>>> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut in_attributes = false;
+    let mut key = String::new();
+    let mut attrs: HashMap<String, Vec<String>> = HashMap::new();
+    loop {
+        match reader.read_event()? {
+            Event::Start(event) => {
+                let name = String::from_utf8_lossy(event.local_name().as_ref()).to_string();
+                if name == "attributes" {
+                    in_attributes = true;
+                } else if in_attributes {
+                    key = name;
+                }
+            }
+            Event::End(event) => {
+                if event.local_name().as_ref() == b"attributes" {
+                    in_attributes = false;
+                }
+                key.clear();
+            }
+            Event::Text(text) if in_attributes && !key.is_empty() => {
+                let decoded = text.decode()?;
+                let decoded = quick_xml::escape::unescape(&decoded)?.into_owned();
+                attrs.entry(key.clone()).or_default().push(decoded);
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    attrs.remove("_username");
+    Ok(normalize_fields(attrs, "CAS"))
+}
+
+async fn upsert(app: &App, username: &str, attrs: HashMap<String, Vec<String>>) -> Result<User> {
+    let username = attrs
+        .get("_username")
+        .and_then(|v| v.first())
+        .map(String::as_str)
+        .unwrap_or(username);
+    if username.eq_ignore_ascii_case("admin") || username.trim().is_empty() || username.len() > 200
+    {
+        return Err(forbidden());
+    }
+    let field = |key: &str| {
+        attrs
+            .get(key)
+            .and_then(|v| v.first())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut name = field("displayName");
+    if name.is_empty() {
+        name = field("cn");
+    }
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id) VALUES($1,$2,COALESCE(NULLIF($3,''),$2),$4,$5,$6,$2) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END,email=CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END,student_no=CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END,department=CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END RETURNING id,username,display_name,email,student_no,department,platform_role")
+ .bind(Uuid::new_v4()).bind(username).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).fetch_one(&app.db).await?;
+    Ok(user)
+}
+
+async fn ldap_login(
+    State(app): State<Arc<App>>,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let username = crate::domain::required(&body, "username")?;
+    if username == "admin" {
+        return Err(forbidden());
+    }
+    let password = crate::domain::required(&body, "password")?;
+    let attrs = directory(username, Some(password)).await.map_err(|e| {
+        tracing::warn!(error=%e,"LDAP authentication failed");
+        forbidden()
+    })?;
+    let user = upsert(&app, username, attrs).await?;
+    session(&app, user).await
+}
+
+async fn cas_start(State(app): State<Arc<App>>) -> Result<(HeaderMap, Redirect)> {
+    let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
+    let nonce = Uuid::new_v4().simple().to_string();
+    let service = format!(
+        "{}/api/v1/auth/cas/callback?state={nonce}",
+        app.public_url.trim_end_matches('/')
+    );
+    sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at) VALUES($1,$2,now()+interval '5 minutes')").bind(&nonce).bind(&service).execute(&app.db).await?;
+    let mut url = url::Url::parse(&format!("{}/login", base.trim_end_matches('/')))
+        .map_err(|_| bad("CAS 地址无效"))?;
+    url.query_pairs_mut().append_pair("service", &service);
+    let mut headers = HeaderMap::new();
+    let secure = if app.public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    headers.insert("set-cookie",HeaderValue::from_str(&format!("smartcourse_cas={nonce}; Path=/api/v1/auth/cas; HttpOnly; SameSite=Lax; Max-Age=300{secure}")).map_err(|_|bad("登录状态创建失败"))?);
+    Ok((headers, Redirect::to(url.as_str())))
+}
+
+#[derive(Deserialize)]
+struct Callback {
+    state: String,
+    ticket: String,
+}
+async fn cas_callback(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<Callback>,
+) -> Result<(HeaderMap, Redirect)> {
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.split(';')
+                .find_map(|s| s.trim().strip_prefix("smartcourse_cas="))
+        });
+    if cookie != Some(query.state.as_str()) {
+        return Err(forbidden());
+    }
+    let service: Option<String> = sqlx::query_scalar(
+        "DELETE FROM login_flows WHERE nonce=$1 AND expires_at>now() RETURNING service_url",
+    )
+    .bind(&query.state)
+    .fetch_optional(&app.db)
+    .await?;
+    let service = service.ok_or(forbidden())?;
+    let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
+    let endpoint = std::env::var("CAS_VALIDATION_PATH").unwrap_or("p3/serviceValidate".into());
+    let response = app
+        .http
+        .get(format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            endpoint.trim_start_matches('/')
+        ))
+        .query(&[
+            ("service", service.as_str()),
+            ("ticket", query.ticket.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(anyhow::Error::from)?
+        .error_for_status()
+        .map_err(anyhow::Error::from)?;
+    let xml = response.text().await.map_err(anyhow::Error::from)?;
+    if xml.len() > 65536 || xml.contains("<!DOCTYPE") {
+        return Err(forbidden());
+    }
+    #[derive(Deserialize)]
+    struct CasEnvelope {
+        #[serde(rename = "authenticationSuccess")]
+        success: Option<CasSuccess>,
+    }
+    #[derive(Deserialize)]
+    struct CasSuccess {
+        user: String,
+    }
+    let envelope: CasEnvelope = quick_xml::de::from_str(&xml).map_err(|_| forbidden())?;
+    let username = envelope.success.ok_or(forbidden())?.user;
+    if username == "admin" || username.is_empty() {
+        return Err(forbidden());
+    }
+    let mut attrs = cas_attributes(&xml).map_err(|_| forbidden())?;
+    if configured("LDAP_URL") {
+        match directory(&username, None).await {
+            Ok(directory) => {
+                for (key, value) in directory {
+                    if attrs
+                        .get(&key)
+                        .is_none_or(|v| v.iter().all(|s| s.is_empty()))
+                    {
+                        attrs.insert(key, value);
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error,"LDAP profile enrichment unavailable"),
+        }
+    }
+    let user = upsert(&app, &username, attrs).await?;
+    let (headers, _) = session(&app, user).await?;
+    Ok((headers, Redirect::to("/")))
+}

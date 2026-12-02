@@ -1,0 +1,594 @@
+param(
+    [string]$ApiPort = '18310',
+    [switch]$WorkerLifecycleOnly
+)
+
+$ErrorActionPreference = 'Stop'
+$script:ApiRoot = "http://127.0.0.1:$ApiPort/api/v1"
+$script:Origin = "http://localhost:$ApiPort"
+$script:HttpClient = [System.Net.Http.HttpClient]::new()
+$script:HttpClient.Timeout = [TimeSpan]::FromSeconds(30)
+
+function Invoke-Docker {
+    param(
+        [Parameter(Mandatory)][string[]]$DockerArgs,
+        [switch]$IgnoreFailure
+    )
+
+    $output = @(& wsl.exe --distribution Ubuntu2 --exec docker @DockerArgs 2>&1)
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0 -and -not $IgnoreFailure) {
+        throw "Docker command failed ($exitCode): $($output -join [Environment]::NewLine)"
+    }
+    return $output
+}
+
+function ConvertTo-WslPath {
+    param([Parameter(Mandatory)][string]$WindowsPath)
+
+    $output = @(& wsl.exe --distribution Ubuntu2 --exec wslpath -a -u $WindowsPath)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not convert a test path for Ubuntu2: $WindowsPath"
+    }
+    return ($output -join '').Trim()
+}
+
+function Invoke-Api {
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Session,
+        [hashtable]$Body,
+        [System.Net.Http.HttpContent]$Content
+    )
+
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::new($Method),
+        "$($script:ApiRoot)$Path"
+    )
+    $null = $request.Headers.TryAddWithoutValidation('Origin', $script:Origin)
+    if ($Session) {
+        $null = $request.Headers.TryAddWithoutValidation(
+            'Cookie',
+            "smartcourse_session=$Session"
+        )
+    }
+    if ($null -ne $Body) {
+        $json = ConvertTo-Json -InputObject $Body -Depth 20 -Compress
+        $Content = [System.Net.Http.StringContent]::new(
+            $json,
+            [System.Text.Encoding]::UTF8,
+            'application/json'
+        )
+    }
+    if ($null -ne $Content) {
+        $request.Content = $Content
+    }
+
+    try {
+        $response = $script:HttpClient.SendAsync($request).GetAwaiter().GetResult()
+        try {
+            $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+            $text = [System.Text.UTF8Encoding]::new($false).GetString($bytes)
+            $jsonBody = $null
+            $setCookie = $null
+            if ($response.Headers.Contains('Set-Cookie')) {
+                $setCookie = $response.Headers.GetValues('Set-Cookie') | Select-Object -First 1
+            }
+            if (-not [string]::IsNullOrWhiteSpace($text)) {
+                try {
+                    $jsonBody = ConvertFrom-Json -InputObject $text -AsHashtable
+                }
+                catch {
+                    $jsonBody = $null
+                }
+            }
+            return [pscustomobject]@{
+                Status = [int]$response.StatusCode
+                Json = $jsonBody
+                Body = $text
+                Bytes = $bytes
+                ContentType = $response.Content.Headers.ContentType.MediaType
+                SetCookie = $setCookie
+            }
+        }
+        finally {
+            $response.Dispose()
+        }
+    }
+    finally {
+        $request.Dispose()
+        if ($null -ne $Content) {
+            $Content.Dispose()
+        }
+    }
+}
+
+function Assert-Status {
+    param(
+        [pscustomobject]$Response,
+        [int]$Expected,
+        [string]$Label
+    )
+
+    if ($Response.Status -ne $Expected) {
+        throw "$Label expected HTTP $Expected, received $($Response.Status): $($Response.Body)"
+    }
+    Write-Host "PASS $Label (HTTP $Expected)"
+}
+
+function Assert-True {
+    param([bool]$Condition, [string]$Label)
+
+    if (-not $Condition) {
+        throw "FAILED $Label"
+    }
+    Write-Host "PASS $Label"
+}
+
+function Upload-Asset {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Session,
+        [switch]$Lossless
+    )
+
+    $content = [System.Net.Http.MultipartFormDataContent]::new()
+    $fileContent = [System.Net.Http.ByteArrayContent]::new(
+        [System.IO.File]::ReadAllBytes($Path)
+    )
+    $content.Add($fileContent, 'file', [System.IO.Path]::GetFileName($Path))
+    if ($Lossless) {
+        $content.Add([System.Net.Http.StringContent]::new('true'), 'lossless')
+    }
+    return Invoke-Api -Method POST -Path '/assets' -Session $Session -Content $content
+}
+
+function Get-JobIdForAsset {
+    param([Parameter(Mandatory)][string]$AssetId)
+
+    $sql = "SELECT id FROM jobs WHERE payload->>'asset_id' = '$AssetId' ORDER BY created_at DESC LIMIT 1;"
+    $output = Invoke-Docker -DockerArgs @(
+        'exec', $script:DbContainer, 'psql', '-U', $script:DbUser,
+        '-d', $script:DbName, '-v', 'ON_ERROR_STOP=1', '-A', '-t', '-q', '-c', $sql
+    )
+    $jobId = ($output -join '').Trim()
+    if ([string]::IsNullOrWhiteSpace($jobId)) {
+        throw "No synthetic media job was created for asset $AssetId."
+    }
+    return $jobId
+}
+
+function Get-Job {
+    param([Parameter(Mandatory)][string]$JobId)
+
+    $response = Invoke-Api -Method GET -Path "/jobs/$JobId" -Session $script:Session
+    if ($response.Status -ne 200) {
+        throw "Could not read job $($JobId): HTTP $($response.Status): $($response.Body)"
+    }
+    return $response.Json
+}
+
+function Wait-JobStatus {
+    param(
+        [Parameter(Mandatory)][string]$JobId,
+        [Parameter(Mandatory)][string[]]$ExpectedStatus,
+        [int]$TimeoutSeconds = 90
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $latest = $null
+    while ((Get-Date) -lt $deadline) {
+        $latest = Get-Job -JobId $JobId
+        if ($latest.status -in $ExpectedStatus) {
+            Write-Host "PASS job $JobId reached $($latest.status) after $($latest.tries) attempt(s)"
+            return $latest
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    throw "Job $JobId did not reach $($ExpectedStatus -join ', ') within $TimeoutSeconds seconds; last status was $($latest.status)."
+}
+
+function Get-AssetMetadata {
+    param([Parameter(Mandatory)][string]$AssetId)
+
+    $response = Invoke-Api -Method GET -Path "/assets/$AssetId/metadata" -Session $script:Session
+    Assert-Status $response 200 "read asset metadata $AssetId"
+    return $response.Json
+}
+
+function Test-OfficeConversion {
+    param(
+        [Parameter(Mandatory)][string]$Kind,
+        [Parameter(Mandatory)][string]$FixturePath,
+        [Parameter(Mandatory)][string]$PythonPath,
+        [Parameter(Mandatory)][string]$FixtureToolPath,
+        [Parameter(Mandatory)][string]$DownloadDirectory,
+        [Parameter(Mandatory)][string]$ManifestPath
+    )
+
+    $upload = Upload-Asset -Path $FixturePath -Session $script:Session
+    Assert-Status $upload 200 "upload $Kind office fixture"
+    $assetId = [string]$upload.Json.id
+    $jobId = Get-JobIdForAsset -AssetId $assetId
+    $job = Wait-JobStatus -JobId $jobId -ExpectedStatus @('completed') -TimeoutSeconds 90
+    Assert-True ($job.progress -ge 1) "$Kind task reached complete progress"
+
+    $metadata = Get-AssetMetadata -AssetId $assetId
+    Assert-True ($metadata.state -eq 'ready') "$Kind asset is ready"
+    Assert-True ($metadata.preview_ready -eq $true) "$Kind PDF preview is ready"
+
+    $preview = Invoke-Api -Method GET -Path "/assets/$assetId/preview" -Session $script:Session
+    Assert-Status $preview 200 "download $Kind PDF preview"
+    Assert-True ($preview.ContentType -eq 'application/pdf') "$Kind preview has PDF content type"
+    $pdfPath = Join-Path $DownloadDirectory "$Kind-preview.pdf"
+    [System.IO.File]::WriteAllBytes($pdfPath, $preview.Bytes)
+    & $PythonPath $FixtureToolPath 'check-pdf' $pdfPath '--manifest' $ManifestPath '--kind' $Kind
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Kind preview did not contain its synthetic Chinese text."
+    }
+}
+
+$runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
+$runRoot = Join-Path $PSScriptRoot ".local\media-$runId"
+$fixtureDirectory = Join-Path $runRoot 'fixtures'
+$storageDirectory = Join-Path $runRoot 'storage'
+$downloadDirectory = Join-Path $runRoot 'downloads'
+$venvDirectory = Join-Path $runRoot 'python-env'
+$null = New-Item -ItemType Directory -Force -Path $fixtureDirectory, $storageDirectory, $downloadDirectory
+
+$script:NetworkName = "sc-media-$runId"
+$script:DbContainer = "sc-media-db-$runId"
+$script:ApiContainer = "sc-media-api-$runId"
+$script:WorkerContainer = "sc-media-worker-$runId"
+$script:DbUser = 'media_test'
+$script:DbName = 'media_test'
+$script:DbPassword = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$script:AdminToken = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$script:DbUrl = "postgres://$($script:DbUser):$($script:DbPassword)@$($script:DbContainer):5432/$($script:DbName)"
+$script:Session = $null
+$script:HttpClient.Timeout = [TimeSpan]::FromSeconds(30)
+
+try {
+    $pythonCommand = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($null -eq $pythonCommand) {
+        throw 'Python 3 is required to generate office fixtures and inspect converted PDFs.'
+    }
+    & $pythonCommand.Source -m venv $venvDirectory
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not create an isolated Python environment for media test dependencies.'
+    }
+    $pythonPath = Join-Path $venvDirectory 'Scripts\python.exe'
+    & $pythonPath -m pip install --disable-pip-version-check -r (Join-Path $PSScriptRoot 'requirements-media.txt')
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not install the media test dependencies.'
+    }
+
+    $fixtureToolPath = Join-Path $PSScriptRoot 'generate_media_fixtures.py'
+    & $pythonPath $fixtureToolPath 'build' $fixtureDirectory
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not create synthetic media fixtures.'
+    }
+    $manifest = Get-Content -LiteralPath (Join-Path $fixtureDirectory 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+
+    $fixtureWslPath = ConvertTo-WslPath -WindowsPath $fixtureDirectory
+    $storageWslPath = ConvertTo-WslPath -WindowsPath $storageDirectory
+    $testsWslPath = ConvertTo-WslPath -WindowsPath $PSScriptRoot
+
+    if ($WorkerLifecycleOnly) {
+        $compileWrapper = @(
+            'run', '--rm',
+            '--volume', "${storageWslPath}:/test-tools",
+            '--volume', "${testsWslPath}:/tests",
+            'rust:1.92-bookworm', 'rustc',
+            '/tests/libreoffice_test_wrapper.rs',
+            '-o', '/test-tools/libreoffice-wrapper'
+        )
+        $null = Invoke-Docker -DockerArgs $compileWrapper
+        $setWrapperExecutable = @(
+            'run', '--rm', '--user', 'root',
+            '--volume', "${storageWslPath}:/test-tools",
+            '--entrypoint', 'chmod', 'smartcourse:test',
+            '+x', '/test-tools/libreoffice-wrapper'
+        )
+        $null = Invoke-Docker -DockerArgs $setWrapperExecutable
+        $modePath = Join-Path $storageDirectory 'lo-mode'
+        Set-Content -LiteralPath $modePath -Value 'timeout' -NoNewline -Encoding ascii
+        Write-Host 'INFO lifecycle-only run uses the test LibreOffice timeout wrapper.'
+    }
+
+    $null = Invoke-Docker -DockerArgs @('network', 'create', $script:NetworkName)
+    $null = Invoke-Docker -DockerArgs @(
+        'run', '-d', '--name', $script:DbContainer, '--network', $script:NetworkName,
+        '--network-alias', 'media-db',
+        '--env', "POSTGRES_USER=$($script:DbUser)",
+        '--env', "POSTGRES_PASSWORD=$($script:DbPassword)",
+        '--env', "POSTGRES_DB=$($script:DbName)",
+        'postgres:17-alpine'
+    )
+
+    $dbReady = $false
+    for ($attempt = 0; $attempt -lt 90; $attempt++) {
+        $readyOutput = Invoke-Docker -DockerArgs @(
+            'exec', $script:DbContainer, 'pg_isready', '-U', $script:DbUser, '-d', $script:DbName
+        ) -IgnoreFailure
+        if (($readyOutput -join ' ') -match 'accepting connections') {
+            $dbReady = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    Assert-True $dbReady 'isolated PostgreSQL test database accepts connections'
+
+    $null = Invoke-Docker -DockerArgs @(
+        'run', '-d', '--name', $script:ApiContainer, '--network', $script:NetworkName,
+        '--publish', "127.0.0.1:${ApiPort}:18300",
+        '--volume', "${storageWslPath}:/data",
+        '--env', "DATABASE_URL=$($script:DbUrl)",
+        '--env', 'STORAGE_PATH=/data',
+        '--env', 'BIND_ADDRESS=0.0.0.0:18300',
+        '--env', "PUBLIC_URL=$($script:Origin)",
+        '--env', "ADMIN_TOKEN=$($script:AdminToken)",
+        '--env', 'RUST_LOG=smartcourse=info',
+        'smartcourse:test'
+    )
+
+    $healthy = $false
+    for ($attempt = 0; $attempt -lt 90; $attempt++) {
+        try {
+            $health = Invoke-Api -Method GET -Path '/health'
+            if ($health.Status -eq 200) {
+                $healthy = $true
+                break
+            }
+        }
+        catch {
+            Start-Sleep -Seconds 1
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    Assert-True $healthy 'isolated media API is ready'
+
+    $login = Invoke-Api -Method POST -Path '/auth/admin' -Body @{ token = $script:AdminToken }
+    Assert-Status $login 200 'administrator login on isolated media API'
+    $sessionCookie = $null
+    if ($login.SetCookie -match 'smartcourse_session=([^;]+)') {
+        $sessionCookie = $Matches[1]
+    }
+    if ([string]::IsNullOrWhiteSpace($sessionCookie)) {
+        throw 'Administrator login did not return a session cookie.'
+    }
+    $script:Session = $sessionCookie
+
+    $workerCommand = @(
+        'run', '-d', '--name', $script:WorkerContainer, '--network', $script:NetworkName,
+        '--volume', "${storageWslPath}:/data",
+        '--env', "DATABASE_URL=$($script:DbUrl)",
+        '--env', 'STORAGE_PATH=/data',
+        '--env', 'WORKER_CONCURRENCY=1'
+    )
+    if ($WorkerLifecycleOnly) {
+        $workerCommand += @(
+            '--volume', "${storageWslPath}:/test-tools",
+            '--env', 'DOCUMENT_TIMEOUT_SECONDS=5',
+            '--env', 'LIBREOFFICE_PATH=/test-tools/libreoffice-wrapper'
+        )
+    }
+    $workerCommand += @('smartcourse:test', 'worker')
+    $null = Invoke-Docker -DockerArgs $workerCommand
+
+    if (-not $WorkerLifecycleOnly) {
+        $fontOutput = Invoke-Docker -DockerArgs @(
+            'exec', $script:ApiContainer, 'fc-match', '-f', '%{family}', 'Noto Sans CJK SC'
+        )
+        Assert-True (($fontOutput -join '') -match 'Noto Sans CJK') 'runtime image resolves the Noto CJK font'
+
+    $docxConversion = @{
+        Kind = 'docx'
+        FixturePath = (Join-Path $fixtureDirectory $manifest.docx.file)
+        PythonPath = $pythonPath
+        FixtureToolPath = $fixtureToolPath
+        DownloadDirectory = $downloadDirectory
+        ManifestPath = Join-Path $fixtureDirectory 'manifest.json'
+    }
+    Test-OfficeConversion @docxConversion
+    $pptxConversion = @{
+        Kind = 'pptx'
+        FixturePath = (Join-Path $fixtureDirectory $manifest.pptx.file)
+        PythonPath = $pythonPath
+        FixtureToolPath = $fixtureToolPath
+        DownloadDirectory = $downloadDirectory
+        ManifestPath = Join-Path $fixtureDirectory 'manifest.json'
+    }
+    Test-OfficeConversion @pptxConversion
+    $xlsxConversion = @{
+        Kind = 'xlsx'
+        FixturePath = (Join-Path $fixtureDirectory $manifest.xlsx.file)
+        PythonPath = $pythonPath
+        FixtureToolPath = $fixtureToolPath
+        DownloadDirectory = $downloadDirectory
+        ManifestPath = Join-Path $fixtureDirectory 'manifest.json'
+    }
+    Test-OfficeConversion @xlsxConversion
+
+    $imageUploadArgs = @{
+        Path = (Join-Path $fixtureDirectory $manifest.image.file)
+        Session = $script:Session
+        Lossless = $true
+    }
+    $imageUpload = Upload-Asset @imageUploadArgs
+    Assert-Status $imageUpload 200 'upload transparent PNG fixture'
+    $imageId = [string]$imageUpload.Json.id
+    $imageMetadata = Get-AssetMetadata -AssetId $imageId
+    Assert-True ($imageMetadata.media_type -eq 'image/webp') 'uploaded PNG is stored as WebP'
+    Assert-True ($imageMetadata.metadata.lossless -eq $true) 'WebP conversion used lossless mode'
+    Assert-True ($imageMetadata.metadata.width -eq 48 -and $imageMetadata.metadata.height -eq 48) 'WebP metadata keeps image dimensions'
+    $imageDownload = Invoke-Api -Method GET -Path "/assets/$imageId" -Session $script:Session
+    Assert-Status $imageDownload 200 'download converted WebP image'
+    Assert-True ($imageDownload.ContentType -eq 'image/webp') 'converted image has WebP content type'
+    $webpPath = Join-Path $downloadDirectory 'transparent.webp'
+    [System.IO.File]::WriteAllBytes($webpPath, $imageDownload.Bytes)
+    & $pythonPath $fixtureToolPath 'check-webp' $webpPath
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Converted WebP did not preserve transparent pixels.'
+    }
+
+    $videoCommand = @(
+        'run', '--rm', '--entrypoint', 'ffmpeg', '--volume', "${fixtureWslPath}:/media",
+        'smartcourse:test', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+        '-i', 'testsrc2=size=640x360:rate=24:duration=8', '-c:v', 'mpeg4', '-q:v', '4',
+        '-pix_fmt', 'yuv420p', '-an', '-movflags', '+faststart', '-y', '/media/source.mp4'
+    )
+    $null = Invoke-Docker -DockerArgs $videoCommand
+
+    $videoUpload = Upload-Asset -Path (Join-Path $fixtureDirectory 'source.mp4') -Session $script:Session
+    Assert-Status $videoUpload 200 'upload synthetic MP4 fixture'
+    $videoId = [string]$videoUpload.Json.id
+    $probeJobId = Get-JobIdForAsset -AssetId $videoId
+    $probeJob = Wait-JobStatus -JobId $probeJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
+    Assert-True ($probeJob.result.metadata.codec -eq 'mpeg4') 'ffprobe records the source video codec'
+    Assert-True ($probeJob.result.metadata.width -eq 640 -and $probeJob.result.metadata.height -eq 360) 'ffprobe records source video dimensions'
+    Assert-True ($probeJob.result.metadata.frame_rate -eq '24/1') 'ffprobe records the source frame rate'
+
+    $encodeArgs = @{
+        Method = 'POST'
+        Path = "/assets/$videoId/encode"
+        Session = $script:Session
+        Body = @{ encoder = 'libvpx-vp9'; crf = 30; cpu_used = 5 }
+    }
+    $encode = Invoke-Api @encodeArgs
+    Assert-Status $encode 200 'queue VP9 encoding task'
+    $encodeJobId = [string]$encode.Json.job_id
+    $encodedAssetId = [string]$encode.Json.asset_id
+    $encodeJob = Wait-JobStatus -JobId $encodeJobId -ExpectedStatus @('completed') -TimeoutSeconds 120
+    Assert-True ($encodeJob.result.size -gt 0) 'VP9 output contains data'
+    $encodedMetadata = Get-AssetMetadata -AssetId $encodedAssetId
+    Assert-True ($encodedMetadata.media_type -eq 'video/webm') 'VP9 output uses the WebM media type'
+    Assert-True ($encodedMetadata.metadata.codec -eq 'vp9') 'ffprobe confirms the output codec is VP9'
+    Assert-True ($encodedMetadata.metadata.width -eq 640 -and $encodedMetadata.metadata.height -eq 360) 'VP9 output keeps the source dimensions'
+    Assert-True ($encodedMetadata.metadata.frame_rate -eq '24/1') 'VP9 output keeps the source frame rate'
+    }
+
+    if (-not $WorkerLifecycleOnly) {
+        $null = Invoke-Docker -DockerArgs @('stop', $script:WorkerContainer)
+        $cancelUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
+        Assert-Status $cancelUpload 200 'upload document for cancellation recovery'
+        $cancelAssetId = [string]$cancelUpload.Json.id
+        $cancelJobId = Get-JobIdForAsset -AssetId $cancelAssetId
+        $queued = Get-Job -JobId $cancelJobId
+        Assert-True ($queued.status -eq 'queued') 'stopped worker leaves the cancellation fixture queued'
+
+        $cancel = Invoke-Api -Method POST -Path "/jobs/$cancelJobId/cancel" -Session $script:Session
+        Assert-Status $cancel 200 'cancel queued media task'
+        $cancelled = Wait-JobStatus -JobId $cancelJobId -ExpectedStatus @('cancelled') -TimeoutSeconds 10
+        $retryCancelled = Invoke-Api -Method POST -Path "/jobs/$cancelJobId/retry" -Session $script:Session
+        Assert-Status $retryCancelled 200 'retry cancelled media task'
+        $requeued = Get-Job -JobId $cancelJobId
+        Assert-True ($requeued.status -eq 'queued' -and $requeued.tries -eq 0) 'retry resets cancellation state and attempt count'
+        $null = Invoke-Docker -DockerArgs @('start', $script:WorkerContainer)
+        $recovered = Wait-JobStatus -JobId $cancelJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
+        Assert-True ($recovered.tries -eq 1) 'retried cancelled task completes on its new attempt'
+        $recoveredMetadata = Get-AssetMetadata -AssetId $cancelAssetId
+        Assert-True ($recoveredMetadata.state -eq 'ready' -and $recoveredMetadata.preview_ready) 'recovered document task produces a preview'
+    }
+
+    if ($WorkerLifecycleOnly) {
+        $runningCancelUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.invalid_document.file) -Session $script:Session
+        Assert-Status $runningCancelUpload 200 'upload invalid document for running cancellation'
+        $runningCancelAssetId = [string]$runningCancelUpload.Json.id
+        $runningCancelJobId = Get-JobIdForAsset -AssetId $runningCancelAssetId
+        $runningCancelJob = Wait-JobStatus -JobId $runningCancelJobId -ExpectedStatus @('running') -TimeoutSeconds 30
+        Assert-True ($runningCancelJob.tries -eq 1) 'worker leased the task before cancellation'
+
+        $sofficeObserved = $false
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            $processRows = Invoke-Docker -DockerArgs @('top', $script:WorkerContainer)
+            if (($processRows -join ' ') -match '(?i)(libreoffice|soffice|sleep(?:\s|$))') {
+                $sofficeObserved = $true
+                break
+            }
+            Start-Sleep -Milliseconds 200
+        }
+        Assert-True $sofficeObserved 'synthetic LibreOffice wrapper process is active before cancellation'
+
+        $runningCancel = Invoke-Api -Method POST -Path "/jobs/$runningCancelJobId/cancel" -Session $script:Session
+        Assert-Status $runningCancel 200 'cancel running document task'
+        $cancelledRunningJob = Wait-JobStatus -JobId $runningCancelJobId -ExpectedStatus @('cancelled') -TimeoutSeconds 10
+        Assert-True ($cancelledRunningJob.tries -eq 1) 'running cancellation retains its consumed attempt'
+
+        $sofficeStillRunning = $true
+        for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            $processRows = Invoke-Docker -DockerArgs @('top', $script:WorkerContainer)
+            if (($processRows -join ' ') -notmatch '(?i)(libreoffice|soffice|sleep(?:\s|$))') {
+                $sofficeStillRunning = $false
+                break
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        Assert-True (-not $sofficeStillRunning) 'cancelled wrapper and sleep process group has no remaining process'
+
+        Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
+        Write-Host 'INFO cancellation retry uses the real LibreOffice binary.'
+        $activeDocumentPath = Join-Path $storageDirectory "$runningCancelAssetId.docx"
+        Copy-Item -LiteralPath (Join-Path $fixtureDirectory $manifest.docx.file) -Destination $activeDocumentPath -Force
+        $retryRunningCancel = Invoke-Api -Method POST -Path "/jobs/$runningCancelJobId/retry" -Session $script:Session
+        Assert-Status $retryRunningCancel 200 'retry running task after cancellation'
+        $activeCancelRecovered = Wait-JobStatus -JobId $runningCancelJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
+        Assert-True ($activeCancelRecovered.tries -eq 1) 'cancelled task completes after retry with a valid source'
+    }
+
+    if ($WorkerLifecycleOnly) {
+        Set-Content -LiteralPath $modePath -Value 'timeout' -NoNewline -Encoding ascii
+        Write-Host 'INFO automatic retry check uses the synthetic timeout mode.'
+    }
+    $invalidUploadArgs = @{
+        Path = (Join-Path $fixtureDirectory $manifest.invalid_document.file)
+        Session = $script:Session
+    }
+    $invalidUpload = Upload-Asset @invalidUploadArgs
+    Assert-Status $invalidUpload 200 'upload invalid synthetic DOCX fixture'
+    $invalidAssetId = [string]$invalidUpload.Json.id
+    $failedJobId = Get-JobIdForAsset -AssetId $invalidAssetId
+    $failedJob = Wait-JobStatus -JobId $failedJobId -ExpectedStatus @('failed') -TimeoutSeconds 120
+    Assert-True ($failedJob.tries -eq 3) 'invalid document reaches the configured retry limit'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($failedJob.error)) 'failed document task reports an error'
+    $timeoutProcessRows = Invoke-Docker -DockerArgs @('top', $script:WorkerContainer)
+    Assert-True (($timeoutProcessRows -join ' ') -notmatch '(?i)(libreoffice|soffice|sleep(?:\s|$))') 'synthetic timeout attempts leave no wrapper or sleep child process'
+
+    if ($WorkerLifecycleOnly) {
+        Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
+        Write-Host 'INFO failure retry uses the real LibreOffice binary.'
+    }
+    $validDocumentPath = Join-Path $fixtureDirectory $manifest.docx.file
+    $invalidAssetStoragePath = Join-Path $storageDirectory "$invalidAssetId.docx"
+    Copy-Item -LiteralPath $validDocumentPath -Destination $invalidAssetStoragePath -Force
+    $retryFailed = Invoke-Api -Method POST -Path "/jobs/$failedJobId/retry" -Session $script:Session
+    Assert-Status $retryFailed 200 'retry failed media task'
+    $retriedFailure = Wait-JobStatus -JobId $failedJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
+    Assert-True ($retriedFailure.tries -eq 1) 'manual retry resets the failure attempt count'
+    $repairedMetadata = Get-AssetMetadata -AssetId $invalidAssetId
+    Assert-True ($repairedMetadata.state -eq 'ready' -and $repairedMetadata.preview_ready) 'repaired document completes after retry'
+    $repairedPreview = Invoke-Api -Method GET -Path "/assets/$invalidAssetId/preview" -Session $script:Session
+    Assert-Status $repairedPreview 200 'download preview from repaired document retry'
+    $repairedPdfPath = Join-Path $downloadDirectory 'repaired-preview.pdf'
+    [System.IO.File]::WriteAllBytes($repairedPdfPath, $repairedPreview.Bytes)
+    $repairedPdfCheckArgs = @(
+        $fixtureToolPath, 'check-pdf', $repairedPdfPath,
+        '--manifest', (Join-Path $fixtureDirectory 'manifest.json'),
+        '--kind', 'docx'
+    )
+    & $pythonPath @repairedPdfCheckArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Retried document preview did not contain its synthetic Chinese text.'
+    }
+
+    Write-Host "PASS media Worker integration suite finished. Test data: $runRoot"
+}
+finally {
+    foreach ($containerName in @($script:WorkerContainer, $script:ApiContainer, $script:DbContainer)) {
+        if (-not [string]::IsNullOrWhiteSpace($containerName)) {
+            $null = Invoke-Docker -DockerArgs @('stop', $containerName) -IgnoreFailure
+        }
+    }
+    $script:HttpClient.Dispose()
+}

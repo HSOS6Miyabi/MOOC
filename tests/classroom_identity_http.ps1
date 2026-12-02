@@ -1,0 +1,468 @@
+param(
+    [switch]$ClassroomOnly,
+    [switch]$IdentityOnly,
+    [string]$ServerRoot = 'http://127.0.0.1:18300',
+    [string]$AllowedOrigin = 'http://localhost:5173',
+    [string]$FallbackServerRoot = '',
+    [switch]$SkipAdminLogin
+)
+
+$ErrorActionPreference = 'Stop'
+if ($ClassroomOnly -and $IdentityOnly) {
+    throw 'Select at most one focused test mode.'
+}
+
+$script:ServerRoot = $ServerRoot
+$script:ApiRoot = "$($script:ServerRoot)/api/v1"
+$script:AllowedOrigin = $AllowedOrigin
+$script:HttpHandler = [System.Net.Http.HttpClientHandler]::new()
+$script:HttpHandler.AllowAutoRedirect = $false
+$script:HttpClient = [System.Net.Http.HttpClient]::new($script:HttpHandler)
+$script:HttpClient.Timeout = [TimeSpan]::FromSeconds(15)
+
+function Invoke-Api {
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Cookie,
+        [string]$Origin,
+        [hashtable]$Body
+    )
+
+    $uri = if ($Path.StartsWith('http')) { $Path } else { "$($script:ServerRoot)$Path" }
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::new($Method),
+        $uri
+    )
+    if ($Origin) {
+        $null = $request.Headers.TryAddWithoutValidation('Origin', $Origin)
+    }
+    if ($Cookie) {
+        $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+    }
+    if ($null -ne $Body) {
+        $json = ConvertTo-Json -InputObject $Body -Depth 20 -Compress
+        $request.Content = [System.Net.Http.StringContent]::new(
+            $json,
+            [System.Text.Encoding]::UTF8,
+            'application/json'
+        )
+    }
+
+    $response = $script:HttpClient.SendAsync($request).GetAwaiter().GetResult()
+    $responseBody = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    $headers = @{}
+    foreach ($header in $response.Headers) {
+        $headers[$header.Key] = $header.Value -join ', '
+    }
+    foreach ($header in $response.Content.Headers) {
+        $headers[$header.Key] = $header.Value -join ', '
+    }
+    $payload = $null
+    if (-not [string]::IsNullOrWhiteSpace($responseBody)) {
+        try {
+            $payload = ConvertFrom-Json -InputObject $responseBody -AsHashtable
+        }
+        catch {
+            $payload = $null
+        }
+    }
+    $result = [pscustomobject]@{
+        Status = [int]$response.StatusCode
+        Headers = $headers
+        Json = $payload
+        Body = $responseBody
+    }
+    $response.Dispose()
+    $request.Dispose()
+    return $result
+}
+
+function Assert-Status {
+    param([pscustomobject]$Response, [int]$Expected, [string]$Label)
+    if ($Response.Status -ne $Expected) {
+        throw "$Label expected HTTP $Expected, received $($Response.Status): $($Response.Body)"
+    }
+    Write-Output "PASS $Label (HTTP $Expected)"
+}
+
+function Assert-True {
+    param([bool]$Condition, [string]$Label)
+    if (-not $Condition) {
+        throw "FAILED $Label"
+    }
+    Write-Output "PASS $Label"
+}
+
+function Invoke-DbSql {
+    param([Parameter(Mandatory)][string]$Sql)
+    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "PostgreSQL command failed with exit code $exitCode."
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function Get-CookieValue {
+    param([pscustomobject]$Response, [string]$Name)
+    $setCookie = $Response.Headers['Set-Cookie']
+    foreach ($value in @($setCookie)) {
+        if ($value -match "(?:^|,\\s*)$([regex]::Escape($Name))=([^;]+)") {
+            return $Matches[1]
+        }
+    }
+    throw "Response did not set the expected $Name cookie."
+}
+
+function ConvertTo-SqlList {
+    param([string[]]$Values)
+    if ($Values.Count -eq 0) {
+        return 'NULL'
+    }
+    return (($Values | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ',')
+}
+
+$suffix = [guid]::NewGuid().ToString('N')
+$teacherId = [guid]::NewGuid().ToString()
+$otherTeacherId = [guid]::NewGuid().ToString()
+$studentId = [guid]::NewGuid().ToString()
+$otherStudentId = [guid]::NewGuid().ToString()
+$applicantId = [guid]::NewGuid().ToString()
+$ldapId = [guid]::NewGuid().ToString()
+$classAId = [guid]::NewGuid().ToString()
+$classBId = [guid]::NewGuid().ToString()
+$teacherName = "it-teacher-$suffix"
+$otherTeacherName = "it-other-teacher-$suffix"
+$studentName = "it-student-$suffix"
+$otherStudentName = "it-other-student-$suffix"
+$applicantName = "it-applicant-$suffix"
+$ldapName = if ([string]::IsNullOrWhiteSpace($env:SMARTCOURSE_TEST_LDAP_USER)) { "it-ldap-$suffix" } else { $env:SMARTCOURSE_TEST_LDAP_USER }
+$teacherSession = "it-session-teacher-$suffix"
+$otherTeacherSession = "it-session-other-teacher-$suffix"
+$studentSession = "it-session-student-$suffix"
+$otherStudentSession = "it-session-other-student-$suffix"
+$applicantSession = "it-session-applicant-$suffix"
+$ldapDirectSession = "it-session-ldap-$suffix"
+$adminDirectSession = "it-session-admin-$suffix"
+$classIds = @($classAId, $classBId)
+$userNames = @($teacherName, $otherTeacherName, $studentName, $otherStudentName, $applicantName, $ldapName)
+$directSessions = @($teacherSession, $otherTeacherSession, $studentSession, $otherStudentSession, $applicantSession, $ldapDirectSession, $adminDirectSession)
+$createdSessionCookies = [System.Collections.Generic.List[string]]::new()
+$flowNonces = [System.Collections.Generic.List[string]]::new()
+$seeded = $false
+$createdClassId = $null
+
+try {
+    Assert-True (-not [string]::IsNullOrWhiteSpace($env:ADMIN_TOKEN)) 'ADMIN_TOKEN is set for the local server'
+    $health = Invoke-Api -Method GET -Path '/api/v1/health'
+    Assert-Status $health 200 'health endpoint'
+    $page = Invoke-Api -Method GET -Path '/'
+    Assert-Status $page 200 'frontend is served by the backend'
+
+    $setupSql = @"
+BEGIN;
+INSERT INTO users(id,username,display_name,email,platform_role) VALUES
+('$teacherId','$teacherName','Integration Teacher','teacher@example.test','teacher'),
+('$otherTeacherId','$otherTeacherName','Other Integration Teacher','other-teacher@example.test','teacher'),
+('$studentId','$studentName','Integration Student','student@example.test','student'),
+('$otherStudentId','$otherStudentName','Other Integration Student','other-student@example.test','student'),
+('$applicantId','$applicantName','Integration Applicant','applicant@example.test','student'),
+('$ldapId','$ldapName','Existing LDAP Account','existing-ldap@example.test','teacher');
+INSERT INTO sessions(token,user_id,expires_at) VALUES
+('$teacherSession','$teacherId',now()+interval '2 hours'),
+('$otherTeacherSession','$otherTeacherId',now()+interval '2 hours'),
+('$studentSession','$studentId',now()+interval '2 hours'),
+('$otherStudentSession','$otherStudentId',now()+interval '2 hours'),
+('$applicantSession','$applicantId',now()+interval '2 hours'),
+('$ldapDirectSession','$ldapId',now()+interval '2 hours');
+INSERT INTO sessions(token,user_id,expires_at)
+SELECT '$adminDirectSession',id,now()+interval '2 hours' FROM users WHERE username='admin';
+INSERT INTO classes(id,owner_id,name,description) VALUES
+('$classAId','$teacherId','Integration Class A $suffix','Temporary integration fixture'),
+('$classBId','$otherTeacherId','Integration Class B $suffix','Temporary integration fixture');
+INSERT INTO members(class_id,user_id,role,status) VALUES
+('$classAId','$teacherId','teacher','active'),
+('$classBId','$otherTeacherId','teacher','active'),
+('$classAId','$studentId','student','active'),
+('$classBId','$otherStudentId','student','active');
+COMMIT;
+"@
+    Invoke-DbSql -Sql $setupSql | Out-Null
+    $seeded = $true
+
+    $options = Invoke-Api -Method GET -Path '/api/v1/auth/options' -Origin 'https://evil.example'
+    Assert-Status $options 200 'read requests are unaffected by a foreign Origin'
+    if ($ClassroomOnly) {
+        Assert-True ($options.Json.cas -eq $false -and $options.Json.ldap -eq $false) 'optional identity providers are disabled in this server instance'
+    }
+    else {
+        Assert-True ($options.Json.cas -eq $true -and $options.Json.ldap -eq $true) 'CAS and LDAP are advertised as configured'
+    }
+
+    $anonymous = Invoke-Api -Method GET -Path '/api/v1/me'
+    Assert-Status $anonymous 401 'protected endpoint rejects an anonymous request'
+
+    $badLogin = Invoke-Api -Method POST -Path '/api/v1/auth/admin' -Origin 'https://evil.example' -Body @{ token = $env:ADMIN_TOKEN }
+    Assert-Status $badLogin 403 'administrator login rejects a foreign Origin'
+    if ($SkipAdminLogin) {
+        $adminSession = $adminDirectSession
+    }
+    else {
+        $adminLogin = Invoke-Api -Method POST -Path '/api/v1/auth/admin' -Origin $script:AllowedOrigin -Body @{ token = $env:ADMIN_TOKEN }
+        Assert-Status $adminLogin 200 'administrator login creates a session'
+        $adminSession = Get-CookieValue $adminLogin 'smartcourse_session'
+        $createdSessionCookies.Add($adminSession)
+    }
+    $adminCookie = "smartcourse_session=$adminSession"
+    $adminIdentity = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $adminCookie
+    Assert-Status $adminIdentity 200 'administrator session is accepted'
+    Assert-True ($adminIdentity.Json.user.platform_role -eq 'admin') 'administrator session returns the administrator role'
+
+    if (-not $IdentityOnly) {
+    $teacherCookie = "smartcourse_session=$teacherSession"
+    $otherTeacherCookie = "smartcourse_session=$otherTeacherSession"
+    $studentCookie = "smartcourse_session=$studentSession"
+    $otherStudentCookie = "smartcourse_session=$otherStudentSession"
+    $applicantCookie = "smartcourse_session=$applicantSession"
+    $ldapDirectCookie = "smartcourse_session=$ldapDirectSession"
+
+    $teacherClasses = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $teacherCookie
+    Assert-Status $teacherClasses 200 'teacher class list'
+    Assert-True (@($teacherClasses.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'teacher sees the owned class'
+    Assert-True (@($teacherClasses.Json.items | Where-Object id -eq $classBId).Count -eq 0) 'teacher does not see another teacher class'
+
+    $studentClasses = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $studentCookie
+    Assert-Status $studentClasses 200 'student class list'
+    Assert-True (@($studentClasses.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'student sees an active member class'
+    Assert-True (@($studentClasses.Json.items | Where-Object id -eq $classBId).Count -eq 0) 'student does not see a cross-class record'
+
+    $studentDetail = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentCookie
+    Assert-Status $studentDetail 200 'active student can read class details'
+    $studentMembers = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/members" -Cookie $studentCookie
+    Assert-Status $studentMembers 403 'student cannot manage class members'
+    $studentSettings = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $studentCookie -Origin $script:AllowedOrigin -Body @{ name = 'Should Not Change' }
+    Assert-Status $studentSettings 403 'student cannot change class settings'
+    $crossClass = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin -Body @{ name = 'Cross Class Change' }
+    Assert-Status $crossClass 403 'a teacher from another class is denied'
+    $studentCreate = Invoke-Api -Method POST -Path '/api/v1/classes' -Cookie $studentCookie -Origin $script:AllowedOrigin -Body @{ name = "it-denied-$suffix" }
+    Assert-Status $studentCreate 403 'student cannot create a class'
+
+    $createdClass = Invoke-Api -Method POST -Path '/api/v1/classes' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "it-created-$suffix"; description = 'Temporary integration class' }
+    Assert-Status $createdClass 201 'teacher can create a class'
+    $createdClassId = [string]$createdClass.Json.id
+    $classIds += $createdClassId
+
+    $classSettings = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "Integration Updated $suffix"; description = 'Updated by test'; archived = $false }
+    Assert-Status $classSettings 200 'teacher can change class settings'
+    Assert-True ($classSettings.Json.name -eq "Integration Updated $suffix") 'class settings update is persisted'
+
+    $members = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie
+    Assert-Status $members 200 'teacher can list class members'
+    $ownerDowngrade = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $teacherName; role = 'student'; status = 'active' }
+    Assert-Status $ownerDowngrade 400 'class owner cannot be downgraded'
+    $ownerRow = Invoke-DbSql -Sql "SELECT role || ':' || status FROM members WHERE class_id='$classAId' AND user_id='$teacherId';"
+    Assert-True ($ownerRow -eq 'teacher:active') 'owner role remains active after a rejected downgrade'
+
+    $memberAdd = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = 'pending' }
+    Assert-Status $memberAdd 200 'teacher can create a pending membership'
+    $pendingList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $applicantCookie
+    Assert-Status $pendingList 200 'pending user class list'
+    Assert-True (@($pendingList.Json.items | Where-Object id -eq $classAId).Count -eq 0) 'pending membership is excluded from the class list'
+    $approval = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = 'active' }
+    Assert-Status $approval 200 'teacher approves a pending member'
+    $approvedList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $applicantCookie
+    Assert-True (@($approvedList.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'approved member can see the class'
+
+    $capacityInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ max_uses = 2; approval = $false }
+    Assert-Status $capacityInvite 200 'teacher can create an invite link'
+    $capacityToken = [string]$capacityInvite.Json.token
+    $joinFirst = Invoke-Api -Method POST -Path "/api/v1/join/$capacityToken" -Cookie $otherStudentCookie -Origin $script:AllowedOrigin
+    Assert-Status $joinFirst 200 'student can join through an active invite'
+    Assert-True ($joinFirst.Json.status -eq 'active') 'non-approval invite activates membership'
+    $usesAfterFirst = Invoke-DbSql -Sql "SELECT uses FROM invites WHERE token='$capacityToken';"
+    Assert-True ($usesAfterFirst -eq '1') 'first join consumes one use'
+    $joinDuplicate = Invoke-Api -Method POST -Path "/api/v1/join/$capacityToken" -Cookie $otherStudentCookie -Origin $script:AllowedOrigin
+    Assert-Status $joinDuplicate 200 'repeated join is idempotent'
+    $usesAfterDuplicate = Invoke-DbSql -Sql "SELECT uses FROM invites WHERE token='$capacityToken';"
+    Assert-True ($usesAfterDuplicate -eq '1') 'repeated join does not consume another use'
+    $joinSecond = Invoke-Api -Method POST -Path "/api/v1/join/$capacityToken" -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin
+    Assert-Status $joinSecond 200 'second applicant can use the remaining capacity'
+    $joinFull = Invoke-Api -Method POST -Path "/api/v1/join/$capacityToken" -Cookie $ldapDirectCookie -Origin $script:AllowedOrigin
+    Assert-Status $joinFull 400 'invite rejects another user after reaching its use limit'
+    $usesAtLimit = Invoke-DbSql -Sql "SELECT uses FROM invites WHERE token='$capacityToken';"
+    Assert-True ($usesAtLimit -eq '2') 'use count stops at the configured limit'
+
+    $approvalInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ approval = $true }
+    Assert-Status $approvalInvite 200 'teacher can create an approval invite'
+    $approvalToken = [string]$approvalInvite.Json.token
+    $approvalJoin = Invoke-Api -Method POST -Path "/api/v1/join/$approvalToken" -Cookie $ldapDirectCookie -Origin $script:AllowedOrigin
+    Assert-Status $approvalJoin 200 'student can request entry through an approval invite'
+    Assert-True ($approvalJoin.Json.status -eq 'pending') 'approval invite creates pending membership'
+    $approvalPendingList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $ldapDirectCookie
+    Assert-Status $approvalPendingList 200 'approval applicant class list'
+    Assert-True (@($approvalPendingList.Json.items | Where-Object id -eq $classAId).Count -eq 0) 'approval applicant cannot see the class while pending'
+    $inviteApproval = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $ldapName; role = 'student'; status = 'active' }
+    Assert-Status $inviteApproval 200 'teacher approves an invite applicant'
+    $approvalActiveList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $ldapDirectCookie
+    Assert-True (@($approvalActiveList.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'approved invite applicant can see the class'
+
+    $expiredInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ expires_at = [DateTimeOffset]::UtcNow.AddMinutes(-2).ToString('O') }
+    Assert-Status $expiredInvite 200 'teacher can create an invite with an expiry time'
+    $expiredJoin = Invoke-Api -Method POST -Path "/api/v1/join/$($expiredInvite.Json.token)" -Cookie $studentCookie -Origin $script:AllowedOrigin
+    Assert-Status $expiredJoin 400 'expired invite cannot be used'
+
+    $disabledInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ approval = $false }
+    Assert-Status $disabledInvite 200 'teacher can create an invite for deactivation'
+    $disabledToken = [string]$disabledInvite.Json.token
+    $disabled = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/invites/$disabledToken" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ enabled = $false }
+    Assert-Status $disabled 200 'teacher can deactivate an invite'
+    $disabledJoin = Invoke-Api -Method POST -Path "/api/v1/join/$disabledToken" -Cookie $studentCookie -Origin $script:AllowedOrigin
+    Assert-Status $disabledJoin 400 'deactivated invite cannot be used'
+
+    $adminUsers = Invoke-Api -Method GET -Path '/api/v1/admin/users' -Cookie $adminCookie
+    Assert-Status $adminUsers 200 'administrator can list users'
+    $teacherUsers = Invoke-Api -Method GET -Path '/api/v1/admin/users' -Cookie $teacherCookie
+    Assert-Status $teacherUsers 403 'teacher cannot list administrator users'
+    $selfRoleChange = Invoke-Api -Method POST -Path '/api/v1/admin/users' -Cookie $adminCookie -Origin $script:AllowedOrigin -Body @{ user_id = $adminIdentity.Json.user.id; role = 'teacher' }
+    Assert-Status $selfRoleChange 400 'administrator cannot change their own role'
+    $roleChange = Invoke-Api -Method POST -Path '/api/v1/admin/users' -Cookie $adminCookie -Origin $script:AllowedOrigin -Body @{ user_id = $otherStudentId; role = 'teacher' }
+    Assert-Status $roleChange 200 'administrator can change another user role'
+    $changedRole = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $otherStudentCookie
+    Assert-Status $changedRole 200 'session remains valid after a role change'
+    Assert-True ($changedRole.Json.user.platform_role -eq 'teacher') 'updated platform role is reflected by the current session'
+    }
+
+    if (-not $ClassroomOnly) {
+        $ldapAlias = $ldapName.ToUpperInvariant()
+        $ldapWrongPassword = Invoke-Api -Method POST -Path '/api/v1/auth/ldap' -Origin $script:AllowedOrigin -Body @{ username = $ldapAlias; password = 'wrong-password' }
+        Assert-Status $ldapWrongPassword 403 'LDAP rejects an invalid password'
+        $ldapAdmin = Invoke-Api -Method POST -Path '/api/v1/auth/ldap' -Origin $script:AllowedOrigin -Body @{ username = 'admin'; password = 'test-password' }
+        Assert-Status $ldapAdmin 403 'LDAP cannot authenticate the reserved administrator account'
+        $ldapInjection = Invoke-Api -Method POST -Path '/api/v1/auth/ldap' -Origin $script:AllowedOrigin -Body @{ username = "$ldapName)(uid=*)"; password = 'test-password' }
+        Assert-Status $ldapInjection 403 'LDAP search filter does not authenticate an injected username'
+        $ldapLogin = Invoke-Api -Method POST -Path '/api/v1/auth/ldap' -Origin $script:AllowedOrigin -Body @{ username = $ldapAlias; password = 'test-password' }
+        Assert-Status $ldapLogin 200 'LDAP authenticates a valid user over the LDAP protocol'
+        $ldapSession = Get-CookieValue $ldapLogin 'smartcourse_session'
+        $createdSessionCookies.Add($ldapSession)
+        Assert-True ($ldapLogin.Json.user.id -eq $ldapId) 'case-insensitive LDAP alias resolves to the existing canonical account'
+        Assert-True ($ldapLogin.Json.user.username -eq $ldapName) 'LDAP login stores the canonical uid'
+        Assert-True ($ldapLogin.Json.user.platform_role -eq 'teacher') 'LDAP account update preserves the existing platform role'
+        Assert-True ($ldapLogin.Json.user.display_name -eq 'LDAP Test User') 'LDAP attributes populate the display name'
+        Assert-True ($ldapLogin.Json.user.email -eq 'ldap-test@example.test') 'LDAP attributes populate the email'
+        Assert-True ($ldapLogin.Json.user.student_no -eq 'TEST-001') 'LDAP attributes populate the student number'
+        Assert-True ($ldapLogin.Json.user.department -eq 'QA') 'LDAP attributes populate the department'
+        $ldapMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$ldapSession"
+        Assert-Status $ldapMe 200 'LDAP session is accepted by the common session endpoint'
+        Assert-True ($ldapMe.Json.user.id -eq $ldapLogin.Json.user.id) 'LDAP login and common session use the same user record'
+
+        $expiredNonce = "it-expired-$suffix"
+        $flowNonces.Add($expiredNonce)
+        $expiredService = "$($script:AllowedOrigin)/api/v1/auth/cas/callback?state=$expiredNonce"
+        Invoke-DbSql -Sql "INSERT INTO login_flows(nonce,service_url,expires_at) VALUES('$expiredNonce','$expiredService',now()-interval '1 minute');" | Out-Null
+        $expiredFlow = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$expiredNonce&ticket=ST-expired-$suffix" -Cookie "smartcourse_cas=$expiredNonce"
+        Assert-Status $expiredFlow 403 'expired CAS flow is rejected'
+
+        $casStart = Invoke-Api -Method GET -Path '/api/v1/auth/cas'
+        Assert-Status $casStart 303 'CAS login starts with a redirect'
+        $expectedCasPrefix = "$($env:CAS_URL.TrimEnd('/'))/login?"
+        Assert-True ($casStart.Headers.Location.StartsWith($expectedCasPrefix)) 'CAS start redirects to the configured provider'
+        $casNonce = Get-CookieValue $casStart 'smartcourse_cas'
+        $flowNonces.Add($casNonce)
+        $badCasCookie = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casNonce&ticket=ST-$suffix" -Cookie 'smartcourse_cas=wrong-state'
+        Assert-Status $badCasCookie 403 'CAS callback rejects a mismatched nonce cookie'
+        $casCallback = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casNonce&ticket=ST-$suffix" -Cookie "smartcourse_cas=$casNonce"
+        Assert-Status $casCallback 303 'CAS validates the ticket and creates a session'
+        $casSession = Get-CookieValue $casCallback 'smartcourse_session'
+        $createdSessionCookies.Add($casSession)
+        $casMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$casSession"
+        Assert-Status $casMe 200 'CAS session is accepted by the common session endpoint'
+        Assert-True ($casMe.Json.user.id -eq $ldapLogin.Json.user.id) 'CAS and LDAP resolve to the same user record'
+        Assert-True ($casMe.Json.user.display_name -eq 'CAS Preferred Name') 'CAS profile values take precedence over LDAP values'
+        Assert-True ($casMe.Json.user.email -eq 'cas-email@example.test') 'CAS email takes precedence over LDAP email'
+        Assert-True ($casMe.Json.user.student_no -eq 'TEST-001' -and $casMe.Json.user.department -eq 'QA') 'LDAP fills profile fields omitted by CAS'
+        $casReplay = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casNonce&ticket=ST-$suffix" -Cookie "smartcourse_cas=$casNonce"
+        Assert-Status $casReplay 403 'CAS flow cannot be replayed'
+
+        $adminCasStart = Invoke-Api -Method GET -Path '/api/v1/auth/cas'
+        Assert-Status $adminCasStart 303 'CAS reserved-account test starts'
+        $adminCasNonce = Get-CookieValue $adminCasStart 'smartcourse_cas'
+        $flowNonces.Add($adminCasNonce)
+        $adminCas = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$adminCasNonce&ticket=ST-admin-$suffix" -Cookie "smartcourse_cas=$adminCasNonce"
+        Assert-Status $adminCas 403 'CAS refuses the reserved administrator account'
+
+        if ($FallbackServerRoot) {
+            Invoke-DbSql -Sql "UPDATE users SET display_name='Cached LDAP Name' WHERE id='$ldapId';" | Out-Null
+            $fallbackOptions = Invoke-Api -Method GET -Path "$($FallbackServerRoot.TrimEnd('/'))/api/v1/auth/options"
+            Assert-Status $fallbackOptions 200 'fallback identity options'
+            Assert-True ($fallbackOptions.Json.cas -eq $true -and $fallbackOptions.Json.ldap -eq $false) 'fallback server runs without LDAP configuration'
+            $fallbackStart = Invoke-Api -Method GET -Path "$($FallbackServerRoot.TrimEnd('/'))/api/v1/auth/cas"
+            Assert-Status $fallbackStart 303 'CAS starts while LDAP is unavailable'
+            $fallbackNonce = Get-CookieValue $fallbackStart 'smartcourse_cas'
+            $flowNonces.Add($fallbackNonce)
+            $fallbackCallback = Invoke-Api -Method GET -Path "$($FallbackServerRoot.TrimEnd('/'))/api/v1/auth/cas/callback?state=$fallbackNonce&ticket=ST-fallback-$suffix" -Cookie "smartcourse_cas=$fallbackNonce"
+            Assert-Status $fallbackCallback 303 'CAS login succeeds without LDAP enrichment'
+            $fallbackSession = Get-CookieValue $fallbackCallback 'smartcourse_session'
+            $createdSessionCookies.Add($fallbackSession)
+            $fallbackMe = Invoke-Api -Method GET -Path "$($FallbackServerRoot.TrimEnd('/'))/api/v1/me" -Cookie "smartcourse_session=$fallbackSession"
+            Assert-Status $fallbackMe 200 'fallback CAS session is accepted'
+            Assert-True ($fallbackMe.Json.user.id -eq $ldapId) 'fallback CAS login reuses the cached account'
+            Assert-True ($fallbackMe.Json.user.display_name -eq 'Cached LDAP Name') 'CAS login preserves the cached display name when LDAP is unavailable'
+        }
+    }
+
+    if (-not $IdentityOnly) {
+    $originCases = @(
+        @{ Name = 'admin logout'; Method = 'POST'; Path = '/api/v1/auth/logout'; Cookie = $adminCookie; Body = $null },
+        @{ Name = 'class creation'; Method = 'POST'; Path = '/api/v1/classes'; Cookie = $teacherCookie; Body = @{ name = 'blocked' } },
+        @{ Name = 'class settings'; Method = 'PATCH'; Path = "/api/v1/classes/$classAId/settings"; Cookie = $teacherCookie; Body = @{ name = 'blocked' } },
+        @{ Name = 'member update'; Method = 'POST'; Path = "/api/v1/classes/$classAId/members"; Cookie = $teacherCookie; Body = @{ username = $studentName; role = 'student'; status = 'active' } },
+        @{ Name = 'invite creation'; Method = 'POST'; Path = "/api/v1/classes/$classAId/invites"; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'invite update'; Method = 'PATCH'; Path = "/api/v1/classes/$classAId/invites/$disabledToken"; Cookie = $teacherCookie; Body = @{ enabled = $true } },
+        @{ Name = 'class join'; Method = 'POST'; Path = "/api/v1/join/$capacityToken"; Cookie = $studentCookie; Body = $null },
+        @{ Name = 'administrator role update'; Method = 'POST'; Path = '/api/v1/admin/users'; Cookie = $adminCookie; Body = @{ user_id = $studentId; role = 'teacher' } },
+        @{ Name = 'LDAP login'; Method = 'POST'; Path = '/api/v1/auth/ldap'; Cookie = ''; Body = @{ username = $ldapName; password = 'test-password' } },
+        @{ Name = 'collection creation'; Method = 'POST'; Path = '/api/v1/collections'; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'collection update'; Method = 'PATCH'; Path = "/api/v1/collections/$classAId"; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'collaborator update'; Method = 'POST'; Path = "/api/v1/collections/$classAId/collaborators"; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'collection item creation'; Method = 'POST'; Path = "/api/v1/collections/$classAId/items"; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'collection item update'; Method = 'PATCH'; Path = "/api/v1/collections/$classAId/items/$classBId"; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'class collection link'; Method = 'POST'; Path = "/api/v1/classes/$classAId/collections"; Cookie = $teacherCookie; Body = @{} },
+        @{ Name = 'class collection unlink'; Method = 'DELETE'; Path = "/api/v1/classes/$classAId/collections/$classBId"; Cookie = $teacherCookie; Body = $null }
+    )
+    foreach ($case in $originCases) {
+        $response = Invoke-Api -Method $case.Method -Path $case.Path -Cookie $case.Cookie -Origin 'https://evil.example' -Body $case.Body
+        Assert-Status $response 403 "foreign Origin blocks $($case.Name)"
+    }
+    }
+
+    $originSession = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$studentSession" -Origin 'https://evil.example'
+    Assert-Status $originSession 200 'read-only session request accepts a foreign Origin'
+    $cacheControl = $originSession.Headers['Cache-Control']
+    Assert-True (($cacheControl -match 'private') -and ($cacheControl -match 'no-store')) 'authenticated API responses are not cached'
+}
+finally {
+    if ($seeded) {
+        $userList = ConvertTo-SqlList -Values $userNames
+        $classList = ConvertTo-SqlList -Values $classIds
+        $directSessionList = ConvertTo-SqlList -Values $directSessions
+        $createdCookieList = ConvertTo-SqlList -Values @($createdSessionCookies)
+        $flowList = ConvertTo-SqlList -Values @($flowNonces)
+        $cleanupSql = @"
+BEGIN;
+DELETE FROM login_flows WHERE nonce IN ($flowList);
+DELETE FROM sessions WHERE token IN ($directSessionList,$createdCookieList)
+  OR user_id IN (SELECT id FROM users WHERE username IN ($userList));
+DELETE FROM invites WHERE class_id IN ($classList);
+DELETE FROM members WHERE class_id IN ($classList)
+  OR user_id IN (SELECT id FROM users WHERE username IN ($userList));
+DELETE FROM classes WHERE id IN ($classList);
+DELETE FROM users WHERE username IN ($userList);
+COMMIT;
+"@
+        Invoke-DbSql -Sql $cleanupSql | Out-Null
+        Write-Output 'Cleaned up isolated HTTP integration database records.'
+    }
+    $script:HttpClient.Dispose()
+    $script:HttpHandler.Dispose()
+}

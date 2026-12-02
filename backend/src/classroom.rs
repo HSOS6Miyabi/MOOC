@@ -1,0 +1,235 @@
+use crate::{
+    App, auth,
+    domain::{Result, bad, forbidden, required},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, patch, post},
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/classes/{id}/settings", patch(update))
+        .route("/classes/{id}/members", get(members).post(set_member))
+        .route("/classes/{id}/invites", get(invites).post(create_invite))
+        .route("/classes/{id}/invites/{token}", patch(update_invite))
+        .route("/join/{token}", post(join))
+        .route("/admin/users", get(users).post(update_role))
+}
+
+async fn update(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let name = required(&body, "name")?;
+    if name.chars().count() > 200 {
+        return Err(bad("名称过长"));
+    }
+    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=$3,archived=$4 WHERE id=$1 RETURNING to_jsonb(classes)")
+      .bind(class).bind(name).bind(body["description"].as_str().unwrap_or("")).bind(body["archived"].as_bool().unwrap_or(false)).fetch_one(&app.db).await?;
+    Ok(Json(value))
+}
+
+async fn members(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'student_no',u.student_no,'role',m.role,'status',m.status) FROM members m JOIN users u ON u.id=m.user_id WHERE class_id=$1 ORDER BY u.username")
+      .bind(class).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+
+async fn set_member(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let username = required(&body, "username")?;
+    let target: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE username=$1")
+        .bind(username)
+        .fetch_optional(&app.db)
+        .await?;
+    let target = target.ok_or(bad("账号尚未登录系统"))?;
+    let role = body["role"].as_str().unwrap_or("student");
+    let status = body["status"].as_str().unwrap_or("active");
+    if !["teacher", "student"].contains(&role)
+        || !["active", "pending", "removed"].contains(&status)
+    {
+        return Err(bad("成员角色或状态无效"));
+    }
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM classes WHERE id=$1")
+        .bind(class)
+        .fetch_one(&app.db)
+        .await?;
+    if target == owner && (role != "teacher" || status != "active") {
+        return Err(bad("不能移除或降级教学班所有者"));
+    }
+    sqlx::query("INSERT INTO members(class_id,user_id,role,status) VALUES($1,$2,$3,$4) ON CONFLICT(class_id,user_id) DO UPDATE SET role=$3,status=$4")
+      .bind(class).bind(target).bind(role).bind(status).execute(&app.db).await?;
+    Ok(Json(json!({"id":target,"role":role,"status":status})))
+}
+
+async fn invites(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(i) FROM invites i WHERE class_id=$1 ORDER BY expires_at DESC NULLS FIRST",
+    )
+    .bind(class)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!({"items":rows})))
+}
+
+async fn create_invite(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let expiry = body["expires_at"]
+        .as_str()
+        .map(|s| s.parse::<chrono::DateTime<chrono::Utc>>())
+        .transpose()
+        .map_err(|_| bad("到期时间无效"))?;
+    let max = body["max_uses"].as_i64();
+    if max.is_some_and(|v| v <= 0 || v > i32::MAX as i64) {
+        return Err(bad("人数上限无效"));
+    }
+    let token = Uuid::new_v4().simple().to_string();
+    sqlx::query(
+        "INSERT INTO invites(token,class_id,expires_at,max_uses,approval) VALUES($1,$2,$3,$4,$5)",
+    )
+    .bind(&token)
+    .bind(class)
+    .bind(expiry)
+    .bind(max.map(|v| v as i32))
+    .bind(body["approval"].as_bool().unwrap_or(false))
+    .execute(&app.db)
+    .await?;
+    Ok(Json(
+        json!({"token":token,"url":format!("{}/join/{}",app.public_url.trim_end_matches('/'),token)}),
+    ))
+}
+
+async fn update_invite(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((class, token)): Path<(Uuid, String)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let updated = sqlx::query("UPDATE invites SET enabled=$3 WHERE class_id=$1 AND token=$2")
+        .bind(class)
+        .bind(token)
+        .bind(body["enabled"].as_bool().unwrap_or(false))
+        .execute(&app.db)
+        .await?;
+    if updated.rows_affected() == 0 {
+        return Err(crate::domain::missing());
+    }
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn join(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+) -> Result<Json<Value>> {
+    use sqlx::Row;
+    let user = auth::current(&app, &headers).await?;
+    if auth::restricted_exam(&app, user.id).await?.is_some() {
+        return Err(crate::domain::Error(
+            StatusCode::LOCKED,
+            "安全考试期间不可加入教学班".into(),
+        ));
+    }
+    let mut tx = app.db.begin().await?;
+    let invite=sqlx::query("SELECT i.class_id,i.approval,c.archived FROM invites i JOIN classes c ON c.id=i.class_id WHERE i.token=$1 AND i.enabled AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.max_uses IS NULL OR i.uses<i.max_uses) FOR UPDATE OF i")
+      .bind(&token).fetch_optional(&mut *tx).await?.ok_or(bad("入班链接已失效或人数已满"))?;
+    if invite.get::<bool, _>("archived") {
+        return Err(bad("教学班已归档"));
+    }
+    let class: Uuid = invite.get("class_id");
+    let status = if invite.get::<bool, _>("approval") {
+        "pending"
+    } else {
+        "active"
+    };
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT status FROM members WHERE class_id=$1 AND user_id=$2")
+            .bind(class)
+            .bind(user.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if existing.as_deref() == Some("active") || existing.as_deref() == Some("pending") {
+        return Ok(Json(json!({"class_id":class,"status":existing})));
+    }
+    sqlx::query("INSERT INTO members(class_id,user_id,role,status) VALUES($1,$2,'student',$3) ON CONFLICT(class_id,user_id) DO UPDATE SET role='student',status=$3")
+      .bind(class).bind(user.id).bind(status).execute(&mut *tx).await?;
+    sqlx::query("UPDATE invites SET uses=uses+1 WHERE token=$1")
+        .bind(token)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"class_id":class,"status":status})))
+}
+
+async fn users(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    let rows:Vec<auth::User>=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users ORDER BY username LIMIT 1000").fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+
+async fn update_role(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    let target = crate::domain::id(&body, "user_id")?;
+    let role = required(&body, "role")?;
+    if !["teacher", "student", "admin"].contains(&role) {
+        return Err(bad("角色无效"));
+    }
+    if target == user.id {
+        return Err(bad("不能修改自身管理员权限"));
+    }
+    let result = sqlx::query("UPDATE users SET platform_role=$2 WHERE id=$1")
+        .bind(target)
+        .bind(role)
+        .execute(&app.db)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(crate::domain::missing());
+    }
+    Ok(Json(json!({"ok":true})))
+}

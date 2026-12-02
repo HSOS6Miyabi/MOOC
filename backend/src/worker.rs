@@ -1,10 +1,401 @@
 use crate::App;
-use std::sync::Arc;
+use serde_json::{Value, json};
+use sqlx::Row;
+use std::{process::Stdio, sync::Arc};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+};
+use uuid::Uuid;
 
-pub async fn run(app:Arc<App>)->anyhow::Result<()> {
-    tracing::info!("worker started");
+pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
+    let count = std::env::var("WORKER_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(2)
+        .clamp(1, 16);
+    let worker = Uuid::new_v4().to_string();
+    let capabilities = capabilities().await;
+    let mut tasks = tokio::task::JoinSet::new();
+    tracing::info!(count, "worker started");
     loop {
-        sqlx::query("UPDATE jobs SET status='queued',locked_at=NULL,available_at=now(),updated_at=now() WHERE status='running' AND locked_at<now()-interval '10 minutes'").execute(&app.db).await?;
-        tokio::select! { _=tokio::signal::ctrl_c()=>return Ok(()), _=tokio::time::sleep(std::time::Duration::from_secs(10))=>{} }
+        sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
+   .bind(&worker).bind(&capabilities).execute(&app.db).await?;
+        sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,lease_id=NULL,locked_at=NULL,available_at=now(),error='执行进程中断，等待重试',updated_at=now() WHERE status='running' AND COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds'").execute(&app.db).await?;
+        while tasks.len() < count {
+            let lease = Uuid::new_v4();
+            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND kind IN ('document','video','probe') AND (kind<>'video' OR $2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9')) AND (kind<>'document' OR $3) AND (kind<>'probe' OR $4) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
+    .bind(lease).bind(&capabilities["encoders"]).bind(capabilities["documents"].as_bool().unwrap_or(false)).bind(capabilities["probe"].as_bool().unwrap_or(false)).fetch_optional(&app.db).await?;
+            let Some(row) = row else {
+                break;
+            };
+            let app = app.clone();
+            tasks.spawn(async move {
+                let id: Uuid = row.get("id");
+                let kind: String = row.get("kind");
+                let payload: Value = row.get("payload");
+                if let Err(error) = execute(app, id, lease, kind, payload).await {
+                    tracing::error!(%id,%error,"job bookkeeping failed");
+                }
+            });
+        }
+        tokio::select! {_=tokio::signal::ctrl_c()=>{tasks.abort_all();return Ok(());},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>{},_=tasks.join_next(),if !tasks.is_empty()=>{}}
     }
+}
+
+async fn capabilities() -> Value {
+    let output = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()))
+        .arg("-encoders")
+        .output()
+        .await;
+    let mut encoders = Vec::new();
+    if let Ok(out) = output {
+        let list = String::from_utf8_lossy(&out.stdout);
+        if list.contains("libvpx-vp9") {
+            encoders.push("libvpx-vp9");
+        }
+        if Command::new("nvidia-smi")
+            .args(["--query-gpu=name", "--format=csv,noheader"])
+            .output()
+            .await
+            .is_ok_and(|v| v.status.success())
+        {
+            for name in ["h264_nvenc", "hevc_nvenc"] {
+                if list.contains(name) {
+                    encoders.push(name);
+                }
+            }
+        }
+    }
+    let documents = Command::new(std::env::var("LIBREOFFICE_PATH").unwrap_or("libreoffice".into()))
+        .arg("--version")
+        .output()
+        .await
+        .is_ok_and(|v| v.status.success());
+    let probe = Command::new(std::env::var("FFPROBE_PATH").unwrap_or("ffprobe".into()))
+        .arg("-version")
+        .output()
+        .await
+        .is_ok_and(|v| v.status.success());
+    json!({"encoders":encoders,"documents":documents,"probe":probe})
+}
+
+async fn execute(
+    app: Arc<App>,
+    id: Uuid,
+    lease: Uuid,
+    kind: String,
+    payload: Value,
+) -> anyhow::Result<()> {
+    let heartbeat_app = app.clone();
+    let heartbeat = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            let updated=sqlx::query("UPDATE jobs SET heartbeat_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).execute(&heartbeat_app.db).await;
+            if !updated.is_ok_and(|r| r.rows_affected() == 1) {
+                break;
+            }
+        }
+    });
+    let work = async {
+        match kind.as_str() {
+            "document" => document(&app, id, lease, &payload).await,
+            "video" => video(&app, id, lease, &payload).await,
+            "probe" => probe(&app, &payload).await,
+            _ => anyhow::bail!("unsupported task"),
+        }
+    };
+    let cancelled = async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let active=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')").bind(id).bind(lease).fetch_one(&app.db).await?;
+            if !active {
+                return Ok::<(), sqlx::Error>(());
+            }
+        }
+    };
+    let result = tokio::select! {
+     result=tokio::time::timeout(std::time::Duration::from_secs(7200),work)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("任务执行超时"))),
+     _=cancelled=>Err(anyhow::anyhow!("任务已取消或执行租约已失效"))
+    };
+    heartbeat.abort();
+    match result {
+        Ok(value) => {
+            sqlx::query("UPDATE jobs SET status='completed',progress=1,result=$3,error=NULL,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(value).execute(&app.db).await?;
+        }
+        Err(error) => {
+            tracing::warn!(%id,%error,"background processing failed");
+            sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,available_at=now()+interval '20 seconds',updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(error.to_string().chars().take(2000).collect::<String>()).execute(&app.db).await?;
+            if let Some(asset) = payload["asset_id"]
+                .as_str()
+                .and_then(|s| s.parse::<Uuid>().ok())
+            {
+                sqlx::query("UPDATE assets SET state='failed' WHERE id=$1 AND EXISTS(SELECT 1 FROM jobs WHERE id=$2 AND lease_id=$3 AND status='failed')").bind(asset).bind(id).bind(lease).execute(&app.db).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn probe(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    let asset = crate::domain::id(payload, "asset_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let path: String = sqlx::query_scalar("SELECT path FROM assets WHERE id=$1")
+        .bind(asset)
+        .fetch_one(&app.db)
+        .await?;
+    let metadata = video_metadata(&app.storage.join(path)).await?;
+    sqlx::query("UPDATE assets SET metadata=metadata||$2,state='ready' WHERE id=$1")
+        .bind(asset)
+        .bind(&metadata)
+        .execute(&app.db)
+        .await?;
+    Ok(json!({"asset_id":asset,"metadata":metadata}))
+}
+
+async fn video_metadata(path: &std::path::Path) -> anyhow::Result<Value> {
+    let output = Command::new(std::env::var("FFPROBE_PATH").unwrap_or("ffprobe".into()))
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "format=duration:stream=width,height,r_frame_rate,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .kill_on_drop(true)
+        .output()
+        .await?;
+    anyhow::ensure!(output.status.success(), "无法读取视频信息");
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    let stream = &value["streams"][0];
+    let duration = value["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    anyhow::ensure!(
+        duration.is_finite() && duration > 0.0 && stream["width"].as_u64().unwrap_or(0) > 0,
+        "视频信息无效"
+    );
+    Ok(
+        json!({"duration":duration,"width":stream["width"],"height":stream["height"],"frame_rate":stream["r_frame_rate"],"codec":stream["codec_name"]}),
+    )
+}
+
+async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
+    let asset = crate::domain::id(payload, "asset_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let path: String = sqlx::query_scalar("SELECT path FROM assets WHERE id=$1")
+        .bind(asset)
+        .fetch_one(&app.db)
+        .await?;
+    let root = tokio::fs::canonicalize(&app.storage).await?;
+    let work = root.join(format!("document-{id}-{lease}"));
+    tokio::fs::create_dir_all(&work).await?;
+    let profile = work.join("profile");
+    let profile = url::Url::from_directory_path(&profile)
+        .map_err(|_| anyhow::anyhow!("invalid conversion directory"))?;
+    let mut command =
+        Command::new(std::env::var("LIBREOFFICE_PATH").unwrap_or("libreoffice".into()));
+    command
+        .arg(format!("-env:UserInstallation={profile}"))
+        .args([
+            "--headless",
+            "--nologo",
+            "--nodefault",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+        ])
+        .arg(&work)
+        .arg(root.join(&path))
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::process::isolate(&mut command);
+    let child = command.spawn()?;
+    let mut group = crate::process::ProcessGroup::new(child.id());
+    let timeout = std::env::var("DOCUMENT_TIMEOUT_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(120)
+        .clamp(5, 600);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(timeout),
+        child.wait_with_output(),
+    )
+    .await;
+    if result.as_ref().is_ok_and(|value| value.is_ok()) {
+        group.disarm();
+    }
+    let output = result.map_err(|_| anyhow::anyhow!("文档转换超时"))??;
+    anyhow::ensure!(
+        output.status.success(),
+        "文档转换失败：{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stem = std::path::Path::new(&path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| anyhow::anyhow!("invalid source path"))?;
+    let generated = work.join(format!("{stem}.pdf"));
+    let metadata = tokio::fs::metadata(&generated).await?;
+    anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
+    let relative = format!("document-{id}-{lease}/{stem}.pdf");
+    let mut tx = app.db.begin().await?;
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+    )
+    .bind(id)
+    .bind(lease)
+    .fetch_one(&mut *tx)
+    .await?;
+    anyhow::ensure!(active, "任务已取消");
+    sqlx::query("UPDATE assets SET preview_path=$2,state='ready' WHERE id=$1")
+        .bind(asset)
+        .bind(relative)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(json!({"asset_id":asset,"preview_ready":true}))
+}
+
+async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
+    let source = crate::domain::id(payload, "source_asset_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let asset = crate::domain::id(payload, "asset_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let row = sqlx::query("SELECT path,size FROM assets WHERE id=$1")
+        .bind(source)
+        .fetch_one(&app.db)
+        .await?;
+    let path: String = row.get("path");
+    let original_size: i64 = row.get("size");
+    let duration: f64 = sqlx::query_scalar(
+        "SELECT COALESCE((metadata->>'duration')::double precision,0) FROM assets WHERE id=$1",
+    )
+    .bind(source)
+    .fetch_one(&app.db)
+    .await?;
+    let root = tokio::fs::canonicalize(&app.storage).await?;
+    let options = &payload["options"];
+    let encoder = options["encoder"].as_str().unwrap_or("libvpx-vp9");
+    let webm = encoder == "libvpx-vp9";
+    let output = format!("{asset}-{lease}.{}", if webm { "webm" } else { "mp4" });
+    let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
+    command
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(root.join(path))
+        .args(["-map", "0:v:0", "-map", "0:a:0?"]);
+    if webm {
+        let arguments = crate::media::Vp9Options {
+            crf: options["crf"].as_u64().unwrap_or(24) as u8,
+            cpu_used: options["cpu_used"].as_u64().unwrap_or(2) as u8,
+        }
+        .arguments()?;
+        command.args(arguments);
+    } else {
+        anyhow::ensure!(
+            ["h264_nvenc", "hevc_nvenc"].contains(&encoder),
+            "invalid encoder"
+        );
+        let preset = options["preset"].as_str().unwrap_or("p6");
+        anyhow::ensure!(
+            ["p1", "p2", "p3", "p4", "p5", "p6", "p7"].contains(&preset),
+            "invalid preset"
+        );
+        let quality = options["cq"].as_u64().unwrap_or(20);
+        anyhow::ensure!(quality <= 51, "invalid quality");
+        command.args([
+            "-c:v",
+            encoder,
+            "-preset",
+            preset,
+            "-rc",
+            "vbr",
+            "-cq",
+            &quality.to_string(),
+            "-b:v",
+            "0",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+        ]);
+    }
+    command
+        .args(["-progress", "pipe:1", "-nostats"])
+        .arg(root.join(&output))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    crate::process::isolate(&mut command);
+    let mut child = command.spawn()?;
+    let mut group = crate::process::ProcessGroup::new(child.id());
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("missing stderr"))?;
+    let error_task = tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr).lines();
+        let mut last = String::new();
+        while let Ok(Some(line)) = reader.next_line().await {
+            last = line.chars().take(2000).collect();
+        }
+        last
+    });
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
+    let mut lines = BufReader::new(stdout).lines();
+    let mut last_check = std::time::Instant::now();
+    while let Some(line) = lines.next_line().await? {
+        if duration > 0.0 {
+            if let Some(time) = line
+                .strip_prefix("out_time_us=")
+                .and_then(|s| s.parse::<f64>().ok())
+            {
+                let progress = (time / 1_000_000.0 / duration).clamp(0.0, 0.99) as f32;
+                sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(progress).execute(&app.db).await?;
+            }
+        }
+        if last_check.elapsed().as_secs() >= 2 {
+            last_check = std::time::Instant::now();
+            let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')").bind(id).bind(lease).fetch_one(&app.db).await?;
+            if !active {
+                child.kill().await?;
+                anyhow::bail!("任务已取消");
+            }
+        }
+    }
+    let status = child.wait().await?;
+    group.disarm();
+    let errors = error_task.await.unwrap_or_default();
+    anyhow::ensure!(status.success(), "视频编码失败：{errors}");
+    let size = tokio::fs::metadata(root.join(&output)).await?.len();
+    anyhow::ensure!(size > 0, "编码结果为空");
+    let mut tx = app.db.begin().await?;
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+    )
+    .bind(id)
+    .bind(lease)
+    .fetch_one(&mut *tx)
+    .await?;
+    anyhow::ensure!(active, "任务已取消");
+    let metadata = video_metadata(&root.join(&output)).await?;
+    sqlx::query(
+        "UPDATE assets SET state='ready',path=$2,size=$3,metadata=metadata||$4 WHERE id=$1",
+    )
+    .bind(asset)
+    .bind(&output)
+    .bind(size as i64)
+    .bind(metadata)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(
+        json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":size<(original_size as u64),"encoding":options}),
+    )
 }
