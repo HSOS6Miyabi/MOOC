@@ -95,6 +95,11 @@ class Handler(BaseHTTPRequestHandler):
             self._write_json(503, {"error": "no mock response queued"})
             return
 
+        status = int(response.get("status", 200))
+        if status != 200:
+            self._write_json(status, {"error": response.get("error", "synthetic model failure")})
+            return
+
         delay = max(0, min(int(response.get("delay_ms", 0)), 30000))
         if delay:
             time.sleep(delay / 1000)
