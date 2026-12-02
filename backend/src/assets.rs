@@ -100,6 +100,9 @@ async fn upload(
             "zip" => "application/zip",
             _ => return Err(bad("暂不支持此文件格式")),
         };
+        if extension == "vtt" {
+            validate_webvtt(&bytes).map_err(|error| bad(&error.to_string()))?;
+        }
         let meta = office_metadata(&bytes, &extension).map_err(|error| bad(&error.to_string()))?;
         (bytes, extension, media_type.into(), meta)
     };
@@ -255,6 +258,19 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
+
+fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
+    anyhow::ensure!(bytes.len() <= 5 * 1024 * 1024, "字幕文件不能超过 5 MiB");
+    let text = std::str::from_utf8(bytes)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let first = text.lines().next().unwrap_or("").trim_end_matches('\r');
+    anyhow::ensure!(
+        first == "WEBVTT" || first.starts_with("WEBVTT "),
+        "字幕文件必须是有效的 WebVTT"
+    );
+    anyhow::ensure!(!text.contains('\0'), "字幕文件包含无效字符");
+    Ok(())
+}
 
 fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
     if !matches!(extension, "docx" | "pptx" | "xlsx") {
