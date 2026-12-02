@@ -7,14 +7,14 @@ async function bounded<T>(work:Promise<T>,milliseconds:number,message:string):Pr
 export function vp9Arguments(crf:number,effort:number,hardwareConcurrency:number):string[]{
   if(!Number.isInteger(crf)||crf<0||crf>63||!Number.isInteger(effort)||effort<0||effort>5)throw new Error('CRF 应在 0 至 63 之间，编码努力程度参数应在 0 至 5 之间。');
   const concurrency=Number.isFinite(hardwareConcurrency)?Math.floor(hardwareConcurrency):2;
-  const threads=Math.min(4,Math.max(1,concurrency||2));
+  const threads=Math.min(2,Math.max(1,concurrency||2));
   return [
-    '-filter_threads','2','-filter_complex_threads','2',
+    '-filter_threads','1','-filter_complex_threads','1',
     '-i','input',
     '-map','0:v:0','-map','0:a?',
     '-c:v','libvpx-vp9','-b:v','0','-crf',String(crf),
     '-cpu-used',String(effort),'-row-mt','1','-threads',String(threads),
-    '-c:a','libopus','output.webm'
+    '-c:a','libvorbis','output.webm'
   ];
 }
 
