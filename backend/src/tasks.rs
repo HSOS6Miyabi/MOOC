@@ -70,21 +70,30 @@ async fn events(
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, false).await?;
-    Ok(job_events(app, id))
+    Ok(job_events(app, id, Some(user.id)))
 }
 pub fn job_events(
     app: Arc<App>,
     id: Uuid,
+    guard_user: Option<Uuid>,
 ) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
-    let stream = stream::unfold((app, id, false), |(app, id, finished)| async move {
+    let stream = stream::unfold((app, id, guard_user, false), |(app, id, guard_user, finished)| async move {
         if finished {
             return None;
+        }
+        if let Some(user) = guard_user {
+            if auth::restricted_exam(&app, user).await.ok().flatten().is_some() {
+                return Some((
+                    Ok(Event::default().event("error").data("{\"error\":\"安全考试期间任务状态推送已停止\"}")),
+                    (app, id, guard_user, true),
+                ));
+            }
         }
         let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_optional(&app.db).await.ok().flatten();
         let Some(value) = value else {
             return Some((
                 Ok(Event::default().event("error").data("{\"error\":\"任务状态不可用\"}")),
-                (app, id, true),
+                (app, id, guard_user, true),
             ));
         };
         let finished = matches!(
@@ -95,7 +104,7 @@ pub fn job_events(
         if !finished {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Some((Ok(event), (app, id, finished)))
+        Some((Ok(event), (app, id, guard_user, finished)))
     });
     Sse::new(stream).keep_alive(
         KeepAlive::new()
@@ -198,7 +207,7 @@ async fn compatibility_request(
         return Err(bad("目前没有可用的 H.264 CPU 编码服务"));
     }
     let mut tx=app.db.begin().await?;
-    let source=sqlx::query("SELECT owner_id,name,media_type,state,metadata FROM assets WHERE id=$1 FOR UPDATE")
+    let source=sqlx::query("SELECT owner_id,name,media_type,state,metadata FROM assets WHERE id=$1 AND recycle_at IS NULL FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -251,7 +260,7 @@ async fn encode(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let row =
-        sqlx::query("SELECT owner_id,media_type,name FROM assets WHERE id=$1 AND state='ready'")
+        sqlx::query("SELECT owner_id,media_type,name FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL")
             .bind(id)
             .fetch_optional(&app.db)
             .await?
