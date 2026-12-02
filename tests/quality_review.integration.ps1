@@ -572,25 +572,23 @@ VALUES(
         Assert-Near -Actual ([double]$report.score) -Expected ([double]$roundCase.Median) -Label "$($roundCase.Rounds)-round median total"
     }
 
-    # Two invalid score/fix pairs per round exhaust the finite internal retry count.
+    # One invalid response receives one correction; a second format failure is terminal.
     Reset-Mock -Responses @(
         @{ content = 'invalid first response' },
-        @{ content = 'invalid first correction' },
-        @{ content = 'invalid second response' },
-        @{ content = 'invalid second correction' }
+        @{ content = 'invalid correction' }
     )
     $created = New-QualityJob -Rounds 1
     $finiteJobId = [string]$created.Json.job_id
     $failedAttempt = Wait-QualityFailure -JobId $finiteJobId
     $mockState = Get-MockState
-    if (@($mockState.Json.calls).Count -ne 4) {
+    if (@($mockState.Json.calls).Count -ne 2) {
         Write-Output ("Observed finite-retry calls: " + (ConvertTo-Json -InputObject $mockState.Json.calls -Compress))
-        throw 'Assertion failed: invalid output is bounded to two score attempts and their two correction calls'
+        throw 'Assertion failed: invalid output receives exactly one format correction'
     }
-    Write-Output 'PASS invalid output is bounded to two score attempts and their two correction calls'
-    Assert-True ($failedAttempt.status -eq 'queued') 'exhausted format retries return a worker error for normal job retry handling'
+    Write-Output 'PASS invalid output receives exactly one format correction'
+    Assert-True ($failedAttempt.status -eq 'failed') 'exhausted format correction fails the quality task without a worker retry'
     $tries = [int](Invoke-TestSql -Sql "SELECT tries FROM jobs WHERE id='$finiteJobId'::uuid;")
-    Assert-True ($tries -eq 1) 'format exhaustion performs one worker attempt'
+    Assert-True ($tries -eq 1) 'format exhaustion performs exactly one worker attempt'
     $null = Invoke-TestSql -Sql "UPDATE jobs SET status='failed' WHERE id='$finiteJobId'::uuid AND status='queued';"
 
     # Model service failures use the persistent worker retry policy and stop after three attempts.
