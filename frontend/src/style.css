@@ -17,3 +17,17 @@
 
 .panel,.learning-layout>div{min-width:0}.panel{max-width:100%}.pdf-viewer{width:100%;min-width:0}.pdf-page{width:100%;min-width:0}.summary{flex-wrap:wrap}@media(max-width:760px){.learning-layout{grid-template-columns:minmax(0,1fr)}.page-heading,.section-actions{flex-wrap:wrap}.page-heading>div{min-width:0;max-width:100%}.panel{padding:20px}.pdf-toolbar{gap:8px}.pdf-toolbar button{padding:9px 12px}.pdf-toolbar label{white-space:nowrap}}
 @media(max-width:640px){.pending-image{grid-template-columns:minmax(0,1fr) auto}.pending-image progress{grid-column:1/-1}.pdf-search{align-items:stretch;flex-direction:column}.pdf-search button{width:100%}}
+
+.mobile-topbar,.mobile-nav-backdrop,.mobile-nav-heading{display:none}
+@media(max-width:760px){
+ .mobile-topbar{position:sticky;top:0;z-index:50;display:flex;height:58px;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #e5eaf2}
+ .mobile-topbar .icon{margin:0}.mobile-topbar .brand{font-size:17px}.mobile-user{margin-left:auto;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#64748b;font-size:12px}
+ .mobile-nav-backdrop{display:block;position:fixed;inset:0;z-index:55;width:100%;height:100%;padding:0;border:0;border-radius:0;background:#0f172a66}
+ aside{position:fixed;z-index:60;inset:0 auto 0 0;width:min(320px,86vw);padding:22px;background:#fff;border-right:1px solid #e5eaf2;border-bottom:0;display:flex;flex-direction:column;align-items:stretch;transform:translateX(-105%);transition:transform .2s ease;box-shadow:0 20px 50px #0f172a22}
+ aside.mobile-open{transform:translateX(0)}
+ .desktop-brand{display:none}.mobile-nav-heading{display:flex;align-items:center;justify-content:space-between}.mobile-nav-heading .brand{font-size:18px}.mobile-nav-heading .icon{margin:0}
+ .nav-label{display:block;margin:34px 12px 12px}.nav{display:flex;width:100%;font-size:14px;padding:12px 14px;margin:0 0 6px;order:initial}
+ .profile{order:initial;margin-top:auto;display:flex}.profile .avatar{display:grid}.profile>div{display:block}.profile small{display:block}
+ .workspace{margin-left:0;width:100%;padding:0 20px 30px}header{height:46px}
+ .ai-widget{right:14px;bottom:14px}.ai-window{position:fixed;inset:0;width:100vw;max-width:none;height:100dvh;max-height:none;border:0;border-radius:0;z-index:80}.ai-heading{padding-top:max(16px,env(safe-area-inset-top))}.ai-compose{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+}
