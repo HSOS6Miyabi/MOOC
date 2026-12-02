@@ -1,8 +1,14 @@
+param(
+    [string]$ApiRoot = 'http://127.0.0.1:18308/api/v1',
+    [string]$PistonRoot = 'http://127.0.0.1:18321',
+    [string]$DatabaseUrl = $env:DATABASE_URL
+)
+
 $ErrorActionPreference='Stop'
-$root=(Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+$root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $outDir=Join-Path $root 'tests/.local/java-async-e2e'
 $null=New-Item -ItemType Directory -Force -Path $outDir
-$api='http://127.0.0.1:18308/api/v1'
+$api=$ApiRoot.TrimEnd('/')
 $studentSession = $env:SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION
 if ([string]::IsNullOrWhiteSpace($studentSession)) { throw 'Set SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION.' }
 $studentCookie=$studentSession
@@ -38,7 +44,9 @@ function Describe([string]$Label,[string]$Text) {
   [ordered]@{label=$Label;text=$Text;code_units=$codes;contains_question=$Text.Contains('?');length=$Text.Length}
 }
 function Query-Hex([string]$Sql) {
-  $line=(($Sql | & wsl.exe --distribution Ubuntu2 --exec docker exec -i smartcourse-java-async-e2e-pg psql -U smartcourse -d smartcourse -A -t -q) -join '').Trim()
+  if([string]::IsNullOrWhiteSpace($DatabaseUrl)){throw 'Set DATABASE_URL or pass -DatabaseUrl.'}
+  $psql=Get-Command psql -ErrorAction Stop
+  $line=(($Sql | & $psql.Source $DatabaseUrl -A -t -q) -join '').Trim()
   if($LASTEXITCODE -ne 0){throw 'psql query failed'}
   if($line){return $utf8.GetString([Convert]::FromHexString($line))}
   return ''
@@ -66,7 +74,7 @@ $resultText=Query-Hex "SELECT encode(convert_to(result::text,'UTF8'),'hex') FROM
 
 $pistonSource='import java.io.*; public class Solution { public static void main(String[] x) throws Exception { System.out.print(new BufferedReader(new InputStreamReader(System.in)).readLine()); } }'
 $pistonBody=@{language='java';version='21.0.0';files=@(@{name='student/Solution.java';content=$pistonSource});args=@('stdin','256','Solution');stdin=$fixed;compile_timeout=60000;compile_cpu_time=30000;compile_memory_limit=1073741824;run_timeout=5000;run_cpu_time=3000;run_memory_limit=536870912}
-$piston=Send-JsonBytes POST 'http://127.0.0.1:18321/api/v2/execute' '' $pistonBody
+$piston=Send-JsonBytes POST "$($PistonRoot.TrimEnd('/'))/api/v2/execute" '' $pistonBody
 [IO.File]::WriteAllBytes((Join-Path $outDir 'piston-response.raw'),$piston.Bytes)
 
 $encodingSource='public class Solution { public static void main(String[] a){ System.out.println("file.encoding="+System.getProperty("file.encoding")); System.out.println("native.encoding="+System.getProperty("native.encoding")); System.out.println("stdout.encoding="+System.getProperty("stdout.encoding")); } }'
