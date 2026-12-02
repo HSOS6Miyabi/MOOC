@@ -10,12 +10,50 @@ concurrency:
   group: smartcourse-validation-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 env:
   DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
   ADMIN_TOKEN: smartcourse-development-admin-token-2026
   PLAYWRIGHT_VERSION: 1.65.2
 
 jobs:
+  browser-runtime-bootstrap:
+    name: Prepare modern browser FFmpeg runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check browser runtime revision
+        id: runtime
+        shell: pwsh
+        run: |
+          $expected = '4519c1d31cebb89b683073306e6deb317e466595'
+          $manifestPath = 'frontend/vendor/ffmpeg-core-mt/build.json'
+          $current = ''
+          if (Test-Path -LiteralPath $manifestPath) {
+            try { $current = [string]((Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).revision) } catch {}
+          }
+          $worker = Test-Path -LiteralPath 'frontend/vendor/ffmpeg-core-mt/ffmpeg-core.worker.js'
+          $needed = $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/master' -and ($current -ne $expected -or $worker)
+          "needed=$($needed.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Build pinned FFmpeg 9 browser runtime
+        if: steps.runtime.outputs.needed == 'true'
+        shell: pwsh
+        run: ./deploy/wasm/Build.ps1 -Jobs 4
+      - name: Commit generated browser runtime
+        if: steps.runtime.outputs.needed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A frontend/vendor/ffmpeg-core-mt
+          git diff --cached --quiet && exit 0
+          git commit -m "build: upgrade browser FFmpeg runtime"
+          git push origin HEAD:master
+
   build-and-unit:
     name: Build and unit tests
     runs-on: ubuntu-latest

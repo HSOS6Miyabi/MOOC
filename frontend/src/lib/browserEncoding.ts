@@ -29,7 +29,7 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
   try{
     if(signal.aborted)throw new Error('编码已取消');
     onProgress(0);
-    await bounded(ffmpeg.load({coreURL:'/media-runtime/ffmpeg-core.js',wasmURL:'/media-runtime/ffmpeg-core.wasm',workerURL:'/media-runtime/ffmpeg-core.worker.js'}),120000,'浏览器编码器加载超时，请检查连接或选择服务器编码。');
+    await bounded(ffmpeg.load({coreURL:'/media-runtime/ffmpeg-core.js',wasmURL:'/media-runtime/ffmpeg-core.wasm'}),120000,'浏览器编码器加载超时，请检查连接或选择服务器编码。');
     if(signal.aborted)throw new Error('编码已取消');
     ffmpeg.on('progress',({progress})=>onProgress(Math.max(0,Math.min(99,progress*100))));
     if(onLog)ffmpeg.on('log',({message})=>onLog(message));

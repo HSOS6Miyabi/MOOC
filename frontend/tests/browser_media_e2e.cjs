@@ -35,15 +35,17 @@ function createInput(file) {
   execFileSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'lavfi', '-i', 'testsrc=size=96x54:rate=12',
-    '-t', '1', '-c:v', 'mpeg4', '-q:v', '5', '-pix_fmt', 'yuv420p',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-t', '1', '-shortest',
+    '-c:v', 'mpeg4', '-q:v', '5', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
     file,
   ], { stdio: 'inherit' });
 }
 
 function probe(file) {
   return JSON.parse(execFileSync('ffprobe', [
-    '-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=codec_name,width,height,r_frame_rate',
+    '-v', 'error',
+    '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate',
     '-of', 'json', file,
   ], { encoding: 'utf8' }));
 }
@@ -176,12 +178,16 @@ async function main() {
 
     fs.writeFileSync(outputPath, Buffer.from(encoded.outputBase64, 'base64'));
     const metadata = probe(outputPath);
-    const stream = metadata.streams && metadata.streams[0];
-    result.encoding.ffprobe = stream;
+    const videoStream = metadata.streams?.find(stream => stream.codec_type === 'video');
+    const audioStream = metadata.streams?.find(stream => stream.codec_type === 'audio');
+    result.encoding.ffprobe = { video: videoStream, audio: audioStream };
     check('browser output is VP9 with the source dimensions and frame rate',
-      stream && stream.codec_name === 'vp9' && stream.width === 96 && stream.height === 54 &&
-      Math.abs(rate(stream.r_frame_rate) - 12) < 0.01,
-      stream);
+      videoStream && videoStream.codec_name === 'vp9' && videoStream.width === 96 && videoStream.height === 54 &&
+      Math.abs(rate(videoStream.r_frame_rate) - 12) < 0.01,
+      videoStream);
+    check('browser output preserves audio as 48 kHz Vorbis',
+      audioStream && audioStream.codec_name === 'vorbis' && audioStream.sample_rate === '48000',
+      audioStream);
     check('Chromium can decode and play the encoded WebM output',
       encoded.playback.readyState >= 3 && encoded.playback.duration > 0 &&
       encoded.playback.width === 96 && encoded.playback.height === 54 && encoded.playback.playSucceeded,

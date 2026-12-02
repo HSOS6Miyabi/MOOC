@@ -2,8 +2,9 @@ import {defineConfig,loadEnv} from 'vite';
 import react from '@vitejs/plugin-react';
 import {readFile} from 'node:fs/promises';
 
-const runtimeFiles=['ffmpeg-core.js','ffmpeg-core.wasm','ffmpeg-core.worker.js'];
+const runtimeFiles=['ffmpeg-core.js','ffmpeg-core.wasm'];
 const runtimeRoot=new URL('./vendor/ffmpeg-core-mt/',import.meta.url);
+const expectedRevision='4519c1d31cebb89b683073306e6deb317e466595';
 let validation:Promise<void>|null=null;
 
 function validateRuntime(){
@@ -11,14 +12,11 @@ function validateRuntime(){
   validation=(async()=>{
     const manifest=JSON.parse(await readFile(new URL('build.json',runtimeRoot),'utf8'));
     const js=await readFile(new URL('ffmpeg-core.js',runtimeRoot),'utf8');
-    if(manifest.runtime!=='core-mt'||manifest.stack!=='5MB'||manifest.pthread_stack!=='5MB'||Number(manifest.pool)!==32){
+    if(manifest.runtime!=='core-mt'||manifest.revision!==expectedRevision||manifest.emscripten!=='6.0.10'||manifest.ffmpeg!=='9.0.2'||manifest.libvpx!=='1.17.0'||manifest.worker_file!==false){
       throw new Error('Invalid vendored ffmpeg-core-mt build metadata');
     }
-    if(!String(manifest.ldflags||'').includes('PTHREAD_POOL_SIZE_STRICT=2')){
-      throw new Error('Vendored ffmpeg-core-mt must use strict pthread pool allocation');
-    }
-    if(!js.includes('pthreadPoolSize=32')||!js.includes('getNewWorker:function(){if(PThread.unusedWorkers.length==0){return}')){
-      throw new Error('Vendored ffmpeg-core-mt runtime does not match the expected pthread build');
+    if(!js.includes('mainScriptUrlOrBlob')||!js.includes('var pthreadPoolSize=64')||js.includes('ffmpeg-core.worker.js')){
+      throw new Error('Vendored ffmpeg-core-mt runtime does not match the expected modern pthread build');
     }
   })();
   return validation;
