@@ -31,6 +31,7 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 | LDAP_IDENTITY_ATTRIBUTE | 稳定内部账号属性，默认 uid |
 | LDAP_CAS_ATTRIBUTE | 根据 CAS principal 查询 LDAP 的属性，默认与 LDAP_USER_ATTRIBUTE 一致 |
 | LDAP_ALLOW_INSECURE | 仅本地测试设置 true，停用 StartTLS |
+| IDENTITY_SYNC_MODE | 登录时资料同步策略：refresh 更新非空机构字段；fill_missing 仅补充本站空字段；preserve 保留本站既有资料 |
 
 默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE 指定对应目录属性。
 
@@ -45,7 +46,7 @@ CAS 应注册 PUBLIC_URL 下的 /api/v1/auth/cas/callback 服务地址，并兼�
 
 CAS 资料映射使用 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE，默认属性名与 LDAP 一致。优先保留 CAS 已提供的资料，LDAP 补充缺失项。LDAP 查询暂时不可用时保留本站既有资料。
 
-LDAP 和 CAS 使用相同的机构账号标识，本站 admin 名称保留给应急管理员。生产部署前仍需进行目标目录与 CAS 的实际接入验证。
+LDAP 和 CAS 使用相同的机构账号标识，本站 admin 名称保留给应急管理员。IDENTITY_SYNC_MODE 默认 refresh；机构需要保留本站人工维护资料时可选 fill_missing 或 preserve。生产部署前仍需使用目标目录与 CAS 完成实际接入验证。
 
 ## 媒体 Worker
 
@@ -63,14 +64,14 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 通过 AI_BASE_URL、AI_MODEL 和 AI_API_KEY 指定 OpenAI 兼容的服务。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1；服务端在其后添加 /chat/completions。供应商须兼容 JSON 对象响应模式。密钥仅由后端读取。
 
-助教只读取提问者有权访问的当前课程正文及自己的最近对话，不读取标准答案、隐藏测试或其他学生作答。请求经过提问分类、提示生成和输出检查；学生在考试作答期间无法调用。每人每分钟最多五次问题，进程内最多同时处理四次请求。
+助教只读取提问者有权访问的已发布内容和自己的最近对话，不读取标准答案、隐藏测试、其他学生作答或教师专用报告。对话指定课程时读取该课程；只指定教学班时按问题检索已开放的课程正文、文档文本和字幕，并在响应中返回资料出处。请求经过提问分类、提示生成和输出检查；代做、多轮拼接和提示词注入请求会在生成前或输出后拦截。学生在考试作答期间无法调用。每人每分钟最多五次问题，进程内最多同时处理四次请求。
 
 开发前端可通过 SMARTCOURSE_API_TARGET 指定代理目标，默认 http://127.0.0.1:18300。单独测试服务的 PUBLIC_URL 应与浏览器来源一致。
 
 ## 判题与静态审阅 Worker
 
-WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，并可通过环境变量覆盖；Docker Compose 中使用 JUDGE_CONCURRENCY 设置并发，默认 4。运行环境配置见 JAVA_RUNTIME.md。
+WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，并可通过环境变量覆盖。JUDGE_CONCURRENCY 控制 Java 运行与判题并发，默认 4；QUALITY_CONCURRENCY 控制代码质量审阅并发，默认 2；SIMILARITY_CONCURRENCY 控制相似度分析并发，默认 1。这些限制在数据库任务领取阶段统一执行，多 Worker 实例共同遵守。运行环境配置见 JAVA_RUNTIME.md。
 
-质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。rounds 可选 1、3、5，默认 3。每轮最多两次有效格式尝试，每次可进行一次格式修正；后台任务最多执行三次。分项满分合计为 100，最终取各轮总分的中位数。代码文本上限 256 KiB，报告仅供教师读取，不自动写入作答成绩。
+质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。rounds 可选 1、3、5，默认 3。每轮最多两次有效格式尝试，每次可进行一次格式修正；后台任务最多执行三次。分项满分合计为 100，最终取各轮总分的中位数。代码文本上限 256 KiB。报告默认只供教师参考；教师可以显式选择 0% 至 100% 权重，将质量分与当前功能判题分合并。本系统保存原功能判题分、质量分、权重和报告编号，便于后续重新计算。
 
-相似度在后台比较每位学生最近提交的 Java 代码，使用去除注释并归一化标识符后的七个 token 连续序列，排除题目初始代码序列。默认 Jaccard 阈值为 0.75，可配置为 0.3 至 1。少于 50 个 token 或有效序列不足的代码不参与比较。报告最多展示 1000 组结果，并保留达到阈值的总数。
+相似度在后台比较每位学生最近提交的 Java 代码，使用去除注释并归一化标识符后的七个 token 连续序列，排除题目初始代码序列。默认 Jaccard 阈值为 0.75，可配置为 0.3 至 1。少于 50 个 token 或有效序列不足的代码不参与比较。报告最多展示 1000 组结果，同时给出双方相似代码行范围和达到阈值的总数；相似度结果默认不自动扣分。
