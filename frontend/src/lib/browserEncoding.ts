@@ -23,7 +23,17 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
 
   const profile=browserVp9Profile(crf,effort);
   const media=await bounded(import('mediabunny'),120000,'浏览器编码组件加载超时，请检查连接或使用服务器编码。');
-  const {ALL_FORMATS,BlobSource,BufferTarget,Conversion,ConversionCanceledError,Input,Output,Quality,WebMOutputFormat}=media;
+  const {ALL_FORMATS,BlobSource,BufferTarget,Conversion,ConversionCanceledError,Input,Output,Quality,WebMOutputFormat,canEncodeAudio,canEncodeVideo}=media;
+  const quality=new Quality({quantizer:profile.crf});
+  const preferredSupported=await canEncodeVideo('vp9',{quality,hardwareAcceleration:profile.hardwareAcceleration});
+  const hardwareAcceleration=preferredSupported?profile.hardwareAcceleration:'no-preference';
+  if(!preferredSupported&&!await canEncodeVideo('vp9',{quality,hardwareAcceleration:'no-preference'})){
+    throw new Error('当前浏览器无法使用指定 VP9 质量参数，请使用服务器编码。');
+  }
+  if(!await canEncodeAudio('opus')){
+    throw new Error('当前浏览器无法编码 Opus 音频，请使用服务器编码。');
+  }
+
   const input=new Input({formats:ALL_FORMATS,source:new BlobSource(file)});
   const target=new BufferTarget();
   const output=new Output({format:new WebMOutputFormat(),target});
@@ -47,8 +57,8 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
       showWarnings:false,
       video:{
         codec:'vp9',
-        quality:new Quality({quantizer:profile.crf}),
-        hardwareAcceleration:profile.hardwareAcceleration,
+        quality,
+        hardwareAcceleration,
         forceTranscode:true
       },
       audio:{codec:'opus',forceTranscode:true}
