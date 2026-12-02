@@ -671,6 +671,29 @@ WEBVTT
     Assert-True ($encodedMetadata.metadata.codec -eq 'vp9') 'ffprobe confirms the output codec is VP9'
     Assert-True ($encodedMetadata.metadata.width -eq 640 -and $encodedMetadata.metadata.height -eq 360) 'VP9 output keeps the source dimensions'
     Assert-True ($encodedMetadata.metadata.frame_rate -eq '24/1') 'VP9 output keeps the source frame rate'
+
+    $orphanPath = Join-Path $fixtureDirectory 'orphan.txt'
+    [System.IO.File]::WriteAllText($orphanPath, 'temporary orphan upload', [System.Text.UTF8Encoding]::new($false))
+    $orphanUpload = Upload-Asset -Path $orphanPath -Session $script:Session
+    Assert-Status $orphanUpload 200 'upload an unlinked file for retention testing'
+    $orphanId = [string]$orphanUpload.Json.id
+    $null = Invoke-Docker -DockerArgs @(
+        'exec',$script:DbContainer,'psql','-U',$script:DbUser,'-d',$script:DbName,
+        '-v','ON_ERROR_STOP=1','-q','-c',"UPDATE assets SET created_at=now()-interval '48 hours' WHERE id='$orphanId';"
+    )
+    $null = Invoke-Docker -DockerArgs @('restart', $script:WorkerContainer)
+    $recycled = $null
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        Start-Sleep -Milliseconds 500
+        $recycled = Invoke-Api -Method GET -Path '/assets/recycle' -Session $script:Session
+        if ($recycled.Status -eq 200 -and @($recycled.Json.items | Where-Object { $_.id -eq $orphanId }).Count -eq 1) { break }
+    }
+    Assert-Status $recycled 200 'read the unlinked upload recycle area'
+    Assert-True (@($recycled.Json.items | Where-Object { $_.id -eq $orphanId }).Count -eq 1) 'old unlinked upload enters the recycle area when the media worker starts'
+    $restoreOrphan = Invoke-Api -Method POST -Path "/assets/$orphanId/restore" -Session $script:Session -Body @{}
+    Assert-Status $restoreOrphan 200 'restore an unlinked upload from the recycle area'
+    $restoredOrphan = Get-AssetMetadata -AssetId $orphanId
+    Assert-True ($restoredOrphan.state -eq 'ready') 'restored unlinked upload remains usable'
     }
 
     if (-not $WorkerLifecycleOnly) {
