@@ -307,6 +307,16 @@ async function main() {
       } finally {
         globalThis.fetch = originalFetch;
       }
+      const largeTextFile = new File([new Uint8Array(20 * 1024 * 1024 + 2048)], 'large-resource.txt', {
+        type: 'text/plain',
+        lastModified: 1700000000003,
+      });
+      const textCompleted = await upload(
+        largeTextFile,
+        false,
+        () => {},
+        new AbortController().signal,
+      );
       const chunkPositions = urls => urls
         .map(url => /\/chunks\/(\d+)(?:$|\?)/.exec(url))
         .filter(Boolean)
@@ -320,6 +330,7 @@ async function main() {
         firstChunkPositions: chunkPositions(firstRequests),
         secondChunkPositions: chunkPositions(secondRequests),
         completed,
+        textCompleted,
         keyRemoved: localStorage.getItem(key) === null,
       };
     });
@@ -336,6 +347,11 @@ async function main() {
       uploadChecks.secondChunkPositions.includes(1) && uploadChecks.secondChunkPositions.includes(2) &&
       uploadChecks.completed && uploadChecks.completed.id && uploadChecks.keyRemoved,
       uploadChecks);
+    check('large text resources use resumable upload and become immediately ready',
+      uploadChecks.textCompleted?.media_type === 'text/plain' &&
+      uploadChecks.textCompleted?.state === 'ready' &&
+      Boolean(uploadChecks.textCompleted?.id),
+      uploadChecks.textCompleted);
 
     result.browser.crossOriginIsolated = await page.evaluate(() => crossOriginIsolated);
     check('browser test page is cross-origin isolated', result.browser.crossOriginIsolated === true, result.browser);
