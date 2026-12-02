@@ -823,3 +823,27 @@ jobs:
             .local/delivery-api.log
             .local/delivery-vite.log
             .local/media-worker.log
+
+  full-validation:
+    name: Full validation
+    if: always()
+    needs:
+      - browser-runtime
+      - build-and-unit
+      - assistant-regression
+      - core-http-regression
+      - analysis-regression
+      - browser-regression
+      - java-runtime-regression
+      - compose-deploy-regression
+      - backup-restore-regression
+      - exam-capacity-regression
+      - delivery-media-regression
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every validation job to pass
+        env:
+          VALIDATION_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s\n' "$VALIDATION_RESULTS" | jq .
+          printf '%s\n' "$VALIDATION_RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
