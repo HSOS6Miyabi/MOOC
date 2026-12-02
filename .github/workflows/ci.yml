@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
@@ -19,75 +19,46 @@ env:
   PLAYWRIGHT_VERSION: 1.65.2
 
 jobs:
-  browser-runtime-bootstrap:
-    name: Prepare modern browser FFmpeg runtime
+  browser-runtime-validation:
+    name: Validate modern browser FFmpeg runtime
     runs-on: ubuntu-latest
-    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check browser runtime revision
-        id: runtime
+      - name: Validate vendored FFmpeg 9 browser runtime
         shell: pwsh
         run: |
-          $expected = '4519c1d31cebb89b683073306e6deb317e466595'
-          $manifestPath = 'frontend/vendor/ffmpeg-core-mt/build.json'
-          $current = ''
-          if (Test-Path -LiteralPath $manifestPath) {
-            try { $current = [string]((Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).revision) } catch {}
+          $ErrorActionPreference = 'Stop'
+          $root = 'frontend/vendor/ffmpeg-core-mt'
+          $manifestPath = Join-Path $root 'build.json'
+          $jsPath = Join-Path $root 'ffmpeg-core.js'
+          $wasmPath = Join-Path $root 'ffmpeg-core.wasm'
+          $workerPath = Join-Path $root 'ffmpeg-core.worker.js'
+          foreach ($path in @($manifestPath, $jsPath, $wasmPath)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Missing browser FFmpeg runtime file: $path"
+            }
           }
-          $worker = Test-Path -LiteralPath 'frontend/vendor/ffmpeg-core-mt/ffmpeg-core.worker.js'
-          $needed = $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/master' -and ($current -ne $expected -or $worker)
-          "needed=$($needed.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-      - name: Import verified FFmpeg 9 browser runtime
-        if: steps.runtime.outputs.needed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p .local/ffmpeg-core-mt frontend/vendor/ffmpeg-core-mt
-          curl --fail --location --retry 4 \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -o .local/ffmpeg-core-mt.zip \
-            https://api.github.com/repos/ffmpegwasm/ffmpeg.wasm/actions/artifacts/11028533452/zip
-          echo "cc87b0eb593068aced08b3af2e419a23fec4cb68908f6b596c9539fed76e0b8f  .local/ffmpeg-core-mt.zip" | sha256sum -c -
-          unzip -q .local/ffmpeg-core-mt.zip -d .local/ffmpeg-core-mt
-          runtime_dir="$(dirname "$(find .local/ffmpeg-core-mt -type f -name ffmpeg-core.wasm | head -n 1)")"
-          test -n "$runtime_dir"
-          cp "$runtime_dir/ffmpeg-core.js" frontend/vendor/ffmpeg-core-mt/ffmpeg-core.js
-          cp "$runtime_dir/ffmpeg-core.wasm" frontend/vendor/ffmpeg-core-mt/ffmpeg-core.wasm
-          rm -f frontend/vendor/ffmpeg-core-mt/ffmpeg-core.worker.js
-          curl --fail --location --retry 4 \
-            -o frontend/vendor/ffmpeg-core-mt/LICENSE.ffmpeg-wasm \
-            https://raw.githubusercontent.com/ffmpegwasm/ffmpeg.wasm/4519c1d31cebb89b683073306e6deb317e466595/LICENSE
-          cat > frontend/vendor/ffmpeg-core-mt/build.json <<'EOF'
-          {
-            "upstream": "https://github.com/ffmpegwasm/ffmpeg.wasm",
-            "revision": "4519c1d31cebb89b683073306e6deb317e466595",
-            "runtime": "core-mt",
-            "emscripten": "6.0.10",
-            "ffmpeg": "9.0.2",
-            "libvpx": "1.17.0",
-            "pthread_pool": 64,
-            "pthread_stack": "2MB",
-            "initial_memory": "1GB",
-            "maximum_memory": "2GB",
-            "worker_file": false,
-            "source_artifact": 11028533452,
-            "source_artifact_sha256": "cc87b0eb593068aced08b3af2e419a23fec4cb68908f6b596c9539fed76e0b8f"
+          if (Test-Path -LiteralPath $workerPath) {
+            throw 'The verified modern browser runtime must not include ffmpeg-core.worker.js.'
           }
-          EOF
-      - name: Commit generated browser runtime
-        if: steps.runtime.outputs.needed == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A frontend/vendor/ffmpeg-core-mt
-          git diff --cached --quiet && exit 0
-          git commit -m "build: upgrade browser FFmpeg runtime"
-          git push origin HEAD:master
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if (
+            [string]$manifest.revision -ne '4519c1d31cebb89b683073306e6deb317e466595' -or
+            [string]$manifest.runtime -ne 'core-mt' -or
+            [string]$manifest.emscripten -ne '6.0.10' -or
+            [string]$manifest.ffmpeg -ne '9.0.2' -or
+            [string]$manifest.libvpx -ne '1.17.0' -or
+            [bool]$manifest.worker_file
+          ) {
+            throw 'Vendored browser FFmpeg metadata does not match the verified runtime.'
+          }
+          if ((Get-Item -LiteralPath $wasmPath).Length -lt 1000000) {
+            throw 'Vendored browser FFmpeg WebAssembly file is unexpectedly small.'
+          }
+          $js = Get-Content -LiteralPath $jsPath -Raw
+          if (-not $js.Contains('mainScriptUrlOrBlob') -or -not $js.Contains('var pthreadPoolSize=64') -or $js.Contains('ffmpeg-core.worker.js')) {
+            throw 'Vendored browser FFmpeg JavaScript does not match the verified modern pthread runtime.'
+          }
 
   build-and-unit:
     name: Build and unit tests
