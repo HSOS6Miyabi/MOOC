@@ -237,7 +237,7 @@ function Wait-MockCalls {
 }
 
 function New-QualityJob {
-    param([int]$Rounds, [string]$Cookie = $script:TeacherCookie)
+    param([int]$Rounds, [string]$Cookie = $script:TeacherCookie, [int]$MaxCalls = 0)
     $body = @{
         question_id = 'q-java'
         rounds = $Rounds
@@ -248,6 +248,7 @@ function New-QualityJob {
         )
         guidelines = '只用于本地合成测试。'
     }
+    if ($MaxCalls -gt 0) { $body.max_calls = $MaxCalls }
     return Invoke-Api -Method POST -Path "/attempts/$($script:AttemptId)/quality" -Cookie $Cookie -Body $body
 }
 
@@ -369,6 +370,8 @@ try {
         AI_BASE_URL = "$($script:MockRoot)/v1"
         AI_MODEL = 'quality-test-model'
         AI_API_KEY = 'local-quality-test-key'
+        QUALITY_PROMPT_PREFIX = 'QUALITY_PROMPT_MARKER_2026'
+        QUALITY_MAX_CALLS_PER_JOB = '20'
         STORAGE_PATH = (Join-Path $script:TempDir 'storage')
         PISTON_URL = $null
     }
@@ -457,13 +460,17 @@ VALUES(
 
     # One round: valid breakdown is returned, and the final score line is removed from the comment.
     Reset-Mock -Responses @(@{ content = "评语：代码结构清楚。`n45 38 12" })
-    $created = New-QualityJob -Rounds 1
-    Assert-True ($created.Status -eq 200) 'teacher can enqueue a one-round quality review'
+    $overBudget = New-QualityJob -Rounds 1 -MaxCalls 21
+    Assert-True ($overBudget.Status -eq 400) 'quality review rejects a per-job model-call budget above the server cap'
+    $created = New-QualityJob -Rounds 1 -MaxCalls 1
+    Assert-True ($created.Status -eq 200) 'teacher can enqueue a one-round quality review with an explicit call budget'
     $jobId = [string]$created.Json.job_id
     $null = Wait-QualityJob -JobId $jobId -Statuses @('completed')
     $mockState = Get-MockState
     Assert-True (@($mockState.Json.calls).Count -eq 1) 'one-round review makes one initial completion request'
+    Assert-True ([string]$mockState.Json.calls[0].system_content -like '*QUALITY_PROMPT_MARKER_2026*') 'configured institution quality prompt is appended to the mandatory review prompt'
     $report = Get-LatestReport
+    Assert-True ([int]$report.model_calls -eq 1 -and [int]$report.call_limit -eq 1) 'quality report records the effective model call budget and usage'
     Assert-Near -Actual ([double]$report.score) -Expected 95 -Label 'one-round total score'
     Assert-ScoreVector -Actual @($report.rounds[0].scores) -Expected @(45, 38, 12) -Label 'one-round breakdown'
     if ($report.rounds[0].comment -ne '评语：代码结构清楚。') {
