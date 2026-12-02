@@ -71,7 +71,7 @@ impl H264Options {
             self.crf <= 51 && valid_x264_preset(&self.preset),
             "invalid H.264 settings"
         );
-        Ok([
+        Ok(vec![
             "-c:v".to_string(),
             "libx264".to_string(),
             "-preset".to_string(),
