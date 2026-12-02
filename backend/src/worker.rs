@@ -66,6 +66,9 @@ async fn capabilities() -> Value {
         if list.contains("libvpx-vp9") {
             encoders.push("libvpx-vp9");
         }
+        if list.contains("libx264") {
+            encoders.push("libx264");
+        }
         if Command::new("nvidia-smi")
             .args(["--query-gpu=name", "--format=csv,noheader"])
             .output()
@@ -304,6 +307,13 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let root = tokio::fs::canonicalize(&app.storage).await?;
     let options = &payload["options"];
     let encoder = options["encoder"].as_str().unwrap_or("libvpx-vp9");
+    let sample_seconds = options["sample_seconds"]
+        .as_u64()
+        .filter(|value| (1..=60).contains(value));
+    let progress_duration = sample_seconds
+        .map(|value| duration.min(value as f64))
+        .unwrap_or(duration)
+        .max(0.001);
     let webm = encoder == "libvpx-vp9";
     let output = format!("{asset}-{lease}.{}", if webm { "webm" } else { "mp4" });
     let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
@@ -315,6 +325,13 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         let arguments = crate::media::Vp9Options {
             crf: options["crf"].as_u64().unwrap_or(24) as u8,
             cpu_used: options["cpu_used"].as_u64().unwrap_or(2) as u8,
+        }
+        .arguments()?;
+        command.args(arguments);
+    } else if encoder == "libx264" {
+        let arguments = crate::media::H264Options {
+            crf: options["crf"].as_u64().unwrap_or(23) as u8,
+            preset: options["preset"].as_str().unwrap_or("medium").to_string(),
         }
         .arguments()?;
         command.args(arguments);
@@ -346,6 +363,9 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
             "-movflags",
             "+faststart",
         ]);
+    }
+    if let Some(seconds) = sample_seconds {
+        command.arg("-t").arg(seconds.to_string());
     }
     command
         .args(["-progress", "pipe:1", "-nostats"])
@@ -380,7 +400,8 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
                 .strip_prefix("out_time_us=")
                 .and_then(|s| s.parse::<f64>().ok())
             {
-                let progress = (time / 1_000_000.0 / duration).clamp(0.0, 0.99) as f32;
+                let progress =
+                    (time / 1_000_000.0 / progress_duration).clamp(0.0, 0.99) as f32;
                 sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(progress).execute(&app.db).await?;
             }
         }
@@ -420,6 +441,6 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     .await?;
     tx.commit().await?;
     Ok(
-        json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":size<(original_size as u64),"encoding":options}),
+        json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":sample_seconds.is_none()&&size<(original_size as u64),"sample_seconds":sample_seconds,"encoding":options}),
     )
 }
