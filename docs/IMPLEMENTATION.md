@@ -6,9 +6,9 @@
 
 | 阶段 | 内容 | 已通过的检查 | 当前状态 |
 | --- | --- | --- | --- |
-| 1 | 工程、统一界面、身份、角色、教学班 | Rust/前端构建、课堂接口、CAS/LDAP 模拟协议、主要管理界面 | 已验证；CI run #179 的基础、身份/课堂与完整浏览器流程通过 |
+| 1 | 工程、统一界面、身份、角色、教学班 | Rust/前端构建、课堂接口、CAS/LDAP 模拟协议、主要管理界面 | 待测试（目标环境 CAS/LDAP）；CI run #179 已验证其余仓库内流程及 CAS/LDAP 模拟协议 |
 | 2 | 共享集合、Markdown、WebP、讨论、Office 预览 | 集合权限、协作、修订恢复、删除恢复、正文双模式、图片及回复、三类 Office 转 PDF、PDF.js PC/手机查看 | 已验证；CI run #179 的共享内容、媒体 Worker 和动态完整 UI 全部通过 |
-| 3 | 视频、分片上传、编码、学习记录 | 服务器 VP9、尺寸和帧率、任务取消/超时/重试、有效学习及统计接口；浏览器 VP9、播放、取消、multipart 取消和分片续传 | 已验证；CI run #179 的浏览器媒体 12 项断言和媒体 Worker 全流程通过 |
+| 3 | 视频、分片上传、编码、学习记录 | 服务器 VP9、尺寸和帧率、任务取消/超时/重试、有效学习及统计接口；浏览器 VP9、播放、取消、multipart 取消和分片续传 | 待测试（目标环境 NVENC）；CI run #179 已验证浏览器媒体、VP9、媒体 Worker 和无 GPU 分支 |
 | 4 | 作业考试、Java 判题、安全考试 | 五题型、快照、会话、自动保存、评分、重新评分保留人工覆盖、真实 Java 队列、中文、JUnit、安全名单及解除 | 已验证；CI run #179 的 HTTP、浏览器、Java 21、异步判题、重试和 UTF-8 全部通过 |
 | 5 | Rust AI 质量审阅、相似度、AI 助教 | 分项解析、格式修正、多轮中位数、独立报告、相似度、辅导限制及考试禁用 | 已验证；CI run #179 的 AI 上下文、质量审阅与相似度专项全部通过 |
 | 6 | 图表、部署、恢复、容量、完整流程 | 学习/成绩统计、Compose 部署、非 root 存储、备份恢复、200 名学生并发考试、三角色完整浏览器流程 | 已验证；CI run #179 的 Compose、备份恢复、200 人容量、交付媒体和动态三角色 UI 全部通过 |
@@ -40,12 +40,12 @@
 
 ## 外部环境验证
 
-仓库内实现、可重复自动化和托管 CI 已完成。以下两项需要目标部署环境中的外部资源，不影响当前代码与自动化状态：
+仓库内可自动化范围、可重复测试和托管 CI 已完成。以下两项尚未通过目标环境完整流程测试，因此保持“待测试”状态：
 
 | 项目 | 当前状态 | 部署环境验证 |
 | --- | --- | --- |
-| NVIDIA NVENC | 无 GPU 的托管 CI 已确认 Worker 不误报 NVENC；已提供 `tests/nvenc_hardware_ci.mjs` 与 `.github/workflows/nvenc-hardware.yml` | 在带 `self-hosted, linux, x64, nvidia` 标签且配置 NVIDIA Container Toolkit 的 Runner 上实际执行 H.264 NVENC 与 HEVC NVENC 编码 |
-| 机构 CAS/LDAP | 模拟协议、身份归并和属性映射已在 run #179 通过 | 使用机构实际 CAS 服务注册和 LDAP 目录进行上线前接入检查 |
+| NVIDIA NVENC | 待测试（目标环境）；无 GPU 的托管 CI 已确认 Worker 不误报 NVENC；已提供 `tests/nvenc_hardware_ci.mjs` 与 `.github/workflows/nvenc-hardware.yml` | 在带 `self-hosted, linux, x64, nvidia` 标签且配置 NVIDIA Container Toolkit 的 Runner 上实际执行 H.264 NVENC 与 HEVC NVENC 编码 |
+| 机构 CAS/LDAP | 待测试（目标环境）；模拟协议、身份归并和属性映射已在 run #179 通过 | 使用机构实际 CAS 服务注册和 LDAP 目录完成登录、身份归并和属性映射全流程检查 |
 
 ## 构建缓存
 

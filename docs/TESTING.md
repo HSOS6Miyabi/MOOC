@@ -20,7 +20,7 @@
 - Release `build-cache-piston-java21-v1` 保存 Piston Java 21/JUnit 镜像、固定源码、构建元数据和 SHA-256 清单。CI 优先恢复镜像，不在正常回归中重复构建。
 - 同一次 CI 中，Rust 应用二进制只构建一次，后续 AI、浏览器、Java 和媒体回归复用该产物；pnpm、Playwright、Cargo 和 Release 下载均使用缓存。
 
-构建缓存与业务完整流程均在 CI run #179 通过；后续修改对应模块后继续按相同规则重新验证。
+构建缓存与仓库内可自动化业务流程均在 CI run #179 通过；后续修改对应模块后继续按相同规则重新验证。
 
 ## 课堂 HTTP 与数据库检查
 
@@ -122,7 +122,7 @@ tests/similarity_review.integration.ps1 通过阈值边界、学生访问限制�
 
 ## 继续验证
 
-普通托管 CI 的全部可自动化范围已在 run #179 通过。上线前仅需在目标环境执行真实 NVIDIA GPU 编码检查和机构实际 CAS/LDAP 接入检查。
+普通托管 CI 的全部可自动化范围已在 run #179 通过。真实 NVIDIA GPU 编码和机构实际 CAS/LDAP 接入仍为“待测试（目标环境）”；完成对应目标环境全流程前，不将这两个范围记为已验证。
 
 ## 最终 Playwright 全流程测试
 
