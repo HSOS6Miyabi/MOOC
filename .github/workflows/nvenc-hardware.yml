@@ -78,6 +78,15 @@ jobs:
           SMARTCOURSE_NVENC_INPUT: .local/nvenc-hardware/input.mp4
           SMARTCOURSE_NVENC_RESULT: .local/nvenc-hardware/result.json
         run: node tests/nvenc_hardware_ci.mjs
+      - name: Collect logs and stop isolated GPU validation services
+        if: always()
+        run: |
+          mkdir -p .local/nvenc-hardware
+          docker logs "$NVENC_RUN-worker" >.local/nvenc-hardware/worker.log 2>&1 || true
+          docker logs "$NVENC_RUN-api" >.local/nvenc-hardware/api.log 2>&1 || true
+          docker rm -f "$NVENC_RUN-worker" "$NVENC_RUN-api" "$NVENC_RUN-db" 2>/dev/null || true
+          docker volume rm -f "$NVENC_RUN-storage" 2>/dev/null || true
+          docker network rm "$NVENC_RUN-network" 2>/dev/null || true
       - name: Upload NVENC validation result
         if: always()
         uses: actions/upload-artifact@v4
@@ -87,11 +96,3 @@ jobs:
           if-no-files-found: ignore
           path: |
             .local/nvenc-hardware/
-      - name: Stop isolated GPU validation services
-        if: always()
-        run: |
-          docker logs "$NVENC_RUN-worker" >.local/nvenc-hardware/worker.log 2>&1 || true
-          docker logs "$NVENC_RUN-api" >.local/nvenc-hardware/api.log 2>&1 || true
-          docker rm -f "$NVENC_RUN-worker" "$NVENC_RUN-api" "$NVENC_RUN-db" 2>/dev/null || true
-          docker volume rm -f "$NVENC_RUN-storage" 2>/dev/null || true
-          docker network rm "$NVENC_RUN-network" 2>/dev/null || true
