@@ -276,6 +276,9 @@ jobs:
       - name: Run classroom and identity regression
         shell: pwsh
         run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
+      - name: Run identity profile synchronization modes
+        shell: pwsh
+        run: ./tests/identity_sync_modes.ps1 -DatabaseUrl $env:DATABASE_URL -BinaryPath 'target/debug/smartcourse' -LdapUrl $env:LDAP_URL -Username $env:SMARTCOURSE_TEST_LDAP_USER -AllowedOrigin 'http://localhost:5173'
       - name: Run learning and shared-content regression
         shell: pwsh
         run: ./tests/learning_content_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
