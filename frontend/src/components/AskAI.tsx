@@ -2,12 +2,114 @@ import {useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X} from 'lucide-react';
 import {request} from '../lib/api';
 import {ErrorMessage} from './ui';
+
 export default function AskAI({classId,itemId,assessmentId,userId}:{classId:string;itemId?:string;assessmentId?:string;userId:string}){
- const [open,setOpen]=useState(false),[available,setAvailable]=useState(false),[configured,setConfigured]=useState(false),[conversation,setConversation]=useState<string|null>(null),[messages,setMessages]=useState<any[]>([]),[text,setText]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [open,setOpen]=useState(false);
+ const [available,setAvailable]=useState(false);
+ const [configured,setConfigured]=useState(false);
+ const [conversation,setConversation]=useState<string|null>(null);
+ const [messages,setMessages]=useState<any[]>([]);
+ const [text,setText]=useState('');
+ const [selectedText,setSelectedText]=useState('');
+ const [errorText,setErrorText]=useState('');
+ const [codeText,setCodeText]=useState('');
+ const [showContext,setShowContext]=useState(false);
+ const [error,setError]=useState('');
+ const [busy,setBusy]=useState(false);
  const generation=useRef(0),bottom=useRef<HTMLDivElement>(null);
- useEffect(()=>{const check=()=>void request('/assistant/options').then(value=>{setAvailable(value.available);setConfigured(value.configured);}).catch(()=>setAvailable(false));check();const timer=setInterval(check,15000);return()=>clearInterval(timer);},[classId]);
- useEffect(()=>{generation.current++;setConversation(null);setMessages([]);setError('');setBusy(false);const key=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;const id=localStorage.getItem(key);if(id){const current=generation.current;void request(`/assistant/conversations/${id}`).then(value=>{if(current===generation.current){setConversation(id);setMessages(value.messages);}}).catch(()=>localStorage.removeItem(key));}},[classId,itemId,assessmentId,userId]);
+
+ useEffect(()=>{
+  const check=()=>void request('/assistant/options').then(value=>{setAvailable(value.available);setConfigured(value.configured);}).catch(()=>setAvailable(false));
+  check();
+  const timer=setInterval(check,15000);
+  return()=>clearInterval(timer);
+ },[classId]);
+ useEffect(()=>{
+  generation.current++;
+  setConversation(null);setMessages([]);setError('');setBusy(false);
+  setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
+  const key=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
+  const id=localStorage.getItem(key);
+  if(id){
+   const current=generation.current;
+   void request(`/assistant/conversations/${id}`).then(value=>{
+    if(current===generation.current){setConversation(id);setMessages(value.messages);}
+   }).catch(()=>localStorage.removeItem(key));
+  }
+ },[classId,itemId,assessmentId,userId]);
  useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open]);
- async function send(){if(!text.trim()||busy||!available)return;setBusy(true);setError('');const current=generation.current,content=text.trim();setText('');try{let id=conversation;if(!id){id=(await request('/assistant/conversations','POST',{class_id:classId,item_id:itemId||null,assessment_id:assessmentId||null})).id;if(current!==generation.current)return;setConversation(id);localStorage.setItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`,id!);}setMessages(previous=>[...previous,{role:'user',content}]);const answer=await request(`/assistant/conversations/${id}/messages`,'POST',{content});if(current===generation.current)setMessages(previous=>[...previous,answer]);}catch(e){if(current===generation.current){setError((e as Error).message);setText(content);}}finally{if(current===generation.current)setBusy(false);}}
- return <div className="ai-widget">{open&&<section className="ai-window" aria-label="问 AI"><div className="ai-heading"><div><strong>问 AI</strong><small>{itemId?'当前课程辅导':assessmentId?'当前作业辅导':'教学班学习辅导'}</small></div><button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div><div className="ai-messages" aria-live="polite"><p className="ai-intro">可以提问知识点、学习思路或调试方法。请独立完成作业，助教会给出提示。</p>{messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}><small>{message.role==='user'?'我':'AI 助教'}</small><p>{message.content}</p>{message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any)=><span key={source.item_id||source.assessment_id}>{source.title}</span>)}</div>}</div>)}{busy&&<p className="muted">正在思考…</p>}<div ref={bottom}/></div><div className="ai-compose"><ErrorMessage message={error}/>{!available&&<p className="muted">{configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}<form onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!available||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/><button type="submit" aria-label="发送问题" disabled={!available||busy||!text.trim()}><Send size={17}/></button></form><button className="text-button" disabled={busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button></div></section>}<button className="ai-toggle" onClick={()=>setOpen(!open)} aria-expanded={open}><MessageCircle size={21}/>问 AI</button></div>;
+
+ function captureSelection(){
+  const value=window.getSelection()?.toString().trim()||'';
+  if(!value){setError('请先在课程正文、题目或其他可选文本中选中需要附带的内容。');return;}
+  setSelectedText(value.slice(0,8000));
+  setShowContext(true);
+  setError('');
+ }
+ async function send(){
+  if(!text.trim()||busy||!available)return;
+  setBusy(true);setError('');
+  const current=generation.current,content=text.trim();
+  const context={selected_text:selectedText.trim(),error:errorText.trim(),code:codeText.trim()};
+  setText('');
+  try{
+   let id=conversation;
+   if(!id){
+    id=(await request('/assistant/conversations','POST',{class_id:classId,item_id:itemId||null,assessment_id:assessmentId||null})).id;
+    if(current!==generation.current)return;
+    setConversation(id);
+    localStorage.setItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`,id!);
+   }
+   const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
+   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount}]);
+   const answer=await request(`/assistant/conversations/${id}/messages`,'POST',{content,context});
+   if(current===generation.current){
+    setMessages(previous=>[...previous,answer]);
+    setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
+   }
+  }catch(e){
+   if(current===generation.current){setError((e as Error).message);setText(content);}
+  }finally{
+   if(current===generation.current)setBusy(false);
+  }
+ }
+
+ return <div className="ai-widget">
+  {open&&<section className="ai-window" aria-label="问 AI">
+   <div className="ai-heading">
+    <div><strong>问 AI</strong><small>{itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导'}</small></div>
+    <button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button>
+   </div>
+   <div className="ai-messages" aria-live="polite">
+    <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
+    {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
+     <small>{message.role==='user'?'我':'AI 助教'}</small>
+     <p>{message.content}</p>
+     {message.context_count>0&&<small className="muted">已附带 {message.context_count} 项上下文</small>}
+     {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any)=><span key={source.item_id||source.assessment_id}>{source.title}</span>)}</div>}
+    </div>)}
+    {busy&&<p className="muted">正在思考…</p>}
+    <div ref={bottom}/>
+   </div>
+   <div className="ai-compose">
+    <ErrorMessage message={error}/>
+    {!available&&<p className="muted">{configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
+    <div className="section-actions">
+     <button type="button" className="text-button" disabled={!available||busy} onClick={captureSelection}>附带选中文本</button>
+     <button type="button" className="text-button" disabled={!available||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
+    </div>
+    {(showContext||selectedText)&&<div className="ai-context">
+     <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!available||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
+     <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!available||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
+     <label>我的代码<textarea rows={5} maxLength={30000} className="source-input" value={codeText} disabled={!available||busy} onChange={e=>setCodeText(e.target.value)} placeholder="只附带你希望助教分析的本人代码。"/></label>
+    </div>}
+    <form onSubmit={e=>{e.preventDefault();void send();}}>
+     <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!available||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
+     <button type="submit" aria-label="发送问题" disabled={!available||busy||!text.trim()}><Send size={17}/></button>
+    </form>
+    <button className="text-button" disabled={busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button>
+   </div>
+  </section>}
+  <button className="ai-toggle" onClick={()=>setOpen(!open)} aria-expanded={open}><MessageCircle size={21}/>问 AI</button>
+ </div>;
 }
