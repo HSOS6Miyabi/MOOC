@@ -190,6 +190,49 @@ function Get-Job {
     return $response.Json
 }
 
+function Get-SseJobEvent {
+    param([Parameter(Mandatory)][string]$JobId)
+
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::Get,
+        "$($script:ApiRoot)/jobs/$JobId/events"
+    )
+    $null = $request.Headers.TryAddWithoutValidation('Cookie', "smartcourse_session=$($script:Session)")
+    try {
+        $response = $script:HttpClient.SendAsync(
+            $request,
+            [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead
+        ).GetAwaiter().GetResult()
+        try {
+            if ([int]$response.StatusCode -ne 200) {
+                throw "SSE job endpoint returned HTTP $([int]$response.StatusCode)."
+            }
+            Assert-True ($response.Content.Headers.ContentType.MediaType -eq 'text/event-stream') 'job progress endpoint uses text/event-stream'
+            $stream = $response.Content.ReadAsStream()
+            $reader = [System.IO.StreamReader]::new($stream)
+            try {
+                for ($lineNumber = 0; $lineNumber -lt 20; $lineNumber++) {
+                    $line = $reader.ReadLine()
+                    if ($null -eq $line) { break }
+                    if ($line.StartsWith('data:')) {
+                        return ConvertFrom-Json -InputObject $line.Substring(5).Trim() -AsHashtable
+                    }
+                }
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+        finally {
+            $response.Dispose()
+        }
+    }
+    finally {
+        $request.Dispose()
+    }
+    throw "SSE job endpoint did not emit a data event for $JobId."
+}
+
 function Wait-JobStatus {
     param(
         [Parameter(Mandatory)][string]$JobId,
@@ -238,6 +281,11 @@ function Test-OfficeConversion {
     $metadata = Get-AssetMetadata -AssetId $assetId
     Assert-True ($metadata.state -eq 'ready') "$Kind asset is ready"
     Assert-True ($metadata.preview_ready -eq $true) "$Kind PDF preview is ready"
+    $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    Assert-True ([string]$metadata.metadata.text -match [regex]::Escape([string]$manifest[$Kind].expected_text)) "$Kind upload metadata exposes searchable document text"
+    if ($Kind -eq 'xlsx') {
+        Assert-True (@($metadata.metadata.worksheets) -contains '中文课程') 'XLSX upload metadata exposes the worksheet preview entry'
+    }
 
     $preview = Invoke-Api -Method GET -Path "/assets/$assetId/preview" -Session $script:Session
     Assert-Status $preview 200 "download $Kind PDF preview"
@@ -502,6 +550,22 @@ try {
     }
     Test-OfficeConversion @xlsxConversion
 
+    $validVttPath = Join-Path $fixtureDirectory 'captions.vtt'
+    $validVttText = @'
+WEBVTT
+
+00:00:00.000 --> 00:00:02.000
+字幕测试内容
+'@
+    [System.IO.File]::WriteAllText($validVttPath, $validVttText, [System.Text.UTF8Encoding]::new($false))
+    $validVtt = Upload-Asset -Path $validVttPath -Session $script:Session
+    Assert-Status $validVtt 200 'upload valid WebVTT subtitle'
+    Assert-True ($validVtt.Json.media_type -eq 'text/vtt' -and $validVtt.Json.state -eq 'ready') 'valid WebVTT subtitle is immediately available'
+    $invalidVttPath = Join-Path $fixtureDirectory 'invalid.vtt'
+    [System.IO.File]::WriteAllText($invalidVttPath, 'not a webvtt file', [System.Text.UTF8Encoding]::new($false))
+    $invalidVtt = Upload-Asset -Path $invalidVttPath -Session $script:Session
+    Assert-Status $invalidVtt 400 'reject a .vtt file whose content is not WebVTT'
+
     $imageUploadArgs = @{
         Path = (Join-Path $fixtureDirectory $manifest.image.file)
         Session = $script:Session
@@ -526,9 +590,11 @@ try {
 
     $videoCommand = @(
         'run', '--rm', '--entrypoint', 'ffmpeg', '--volume', "${fixtureDockerPath}:/media",
-        $Image, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
-        '-i', 'testsrc2=size=640x360:rate=24:duration=8', '-c:v', 'mpeg4', '-q:v', '4',
-        '-pix_fmt', 'yuv420p', '-an', '-movflags', '+faststart', '-y', '/media/source.mp4'
+        $Image, '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=8',
+        '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=8',
+        '-c:v', 'mpeg4', '-q:v', '4', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-shortest', '-movflags', '+faststart', '-y', '/media/source.mp4'
     )
     $null = Invoke-Docker -DockerArgs $videoCommand
 
