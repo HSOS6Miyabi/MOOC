@@ -100,14 +100,14 @@ async (sourcePage) => {
   await teacher.getByLabel('标题').fill(lessonName);
   await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
   const markdownSource = '# Synthetic lesson\n\nThis synthetic lesson explains why explicit types help reviewers understand a program.\n\n- Markdown source mode marker';
-  await teacher.locator('[title="Source"]').last().click();
+  await teacher.getByRole('button', { name: 'Source', exact: true }).click();
   const sourceEditor = teacher.locator('.mdxeditor-source-editor .cm-content');
   await sourceEditor.waitFor({ state: 'visible' });
   await sourceEditor.fill(markdownSource);
   check('Markdown editor switches to source mode and accepts Markdown source',
     (await sourceEditor.innerText()).includes('Markdown source mode marker'),
     { sourceVisible: await sourceEditor.isVisible() });
-  await teacher.locator('[title="Rich text"]').last().click();
+  await teacher.getByRole('button', { name: 'Rich text', exact: true }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   const richTextAfterSource = await teacher.locator('[aria-label="editable markdown"]').innerText();
   check('Markdown editor returns to rich-text mode with source changes preserved',
