@@ -395,7 +395,7 @@ jobs:
           if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
             npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           fi
-          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium firefox webkit
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium firefox webkit msedge
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
       - name: Start API, AI mock, and Vite
