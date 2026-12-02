@@ -1,5 +1,6 @@
 param(
     [switch]$BuildOnly,
+    [switch]$SkipBuild,
     [switch]$KeepRunning
 )
 
@@ -14,7 +15,7 @@ $resultPath = Join-Path $runRoot 'validation.json'
 New-Item -ItemType Directory -Force -Path $storagePath | Out-Null
 
 $project = ('smartcourse-compose-validation-' + ($runName -replace '[^A-Za-z0-9_-]', '-')).ToLowerInvariant()
-$envFile = Join-Path $localRoot '.env.runtime'
+$envFile = Join-Path $runRoot '.env.runtime'
 $adminToken = 'compose-validation-admin-' + ([Guid]::NewGuid().ToString('N'))
 $dbPassword = 'compose-validation-db-' + ([Guid]::NewGuid().ToString('N'))
 $envLines = @(
@@ -45,31 +46,61 @@ $overrideText = $overrideText.Replace('PLACEHOLDER', $runName)
 $overrideText = $overrideText.Replace('smartcourse-compose-validation-v2', $project)
 [System.IO.File]::WriteAllText($override, $overrideText, [System.Text.UTF8Encoding]::new($false))
 $overrideRelative = "tests/.local/compose-deploy-validation/$runName/compose.generated.yaml"
+$envRelative = "tests/.local/compose-deploy-validation/$runName/.env.runtime"
 $report = [ordered]@{ project = $project; api_port = 18309; postgres_port = 15436; checks = [ordered]@{} }
+$curlCommand = Get-Command curl.exe -ErrorAction SilentlyContinue
+if (-not $curlCommand) { $curlCommand = Get-Command curl -ErrorAction Stop }
+$script:Curl = $curlCommand.Source
 
-function Invoke-WslDocker([string[]]$DockerArgs) {
-    $linuxRoot = (& wsl.exe --distribution Ubuntu2 --exec wslpath -a $repoRoot).Trim()
-    $linuxRoot = $linuxRoot -replace '\r|\n',''
-    $inner = 'cd ' + ("'{0}'" -f ($linuxRoot -replace "'", "'\\''")) + '; docker ' + (($DockerArgs | ForEach-Object { "'{0}'" -f ($_ -replace "'", "'\\''") }) -join ' ')
-    $output = & wsl.exe --distribution Ubuntu2 --exec bash -lc $inner 2>&1
+function Invoke-Docker([string[]]$DockerArgs) {
+    if ($IsWindows) {
+        $linuxRoot = (& wsl.exe --distribution Ubuntu2 --exec wslpath -a $repoRoot).Trim()
+        $linuxRoot = $linuxRoot -replace '\r|\n',''
+        $inner = 'cd ' + ("'{0}'" -f ($linuxRoot -replace "'", "'\\''")) + '; docker ' + (($DockerArgs | ForEach-Object { "'{0}'" -f ($_ -replace "'", "'\\''") }) -join ' ')
+        $output = & wsl.exe --distribution Ubuntu2 --exec bash -lc $inner 2>&1
+    }
+    else {
+        Push-Location $repoRoot
+        try { $output = & docker @DockerArgs 2>&1 }
+        finally { Pop-Location }
+    }
     if ($LASTEXITCODE -ne 0) { throw ($output -join [Environment]::NewLine) }
     return $output
 }
 
 function Invoke-Compose([string[]]$ComposeArgs) {
-    $base = @('compose','--project-name',$project,'--env-file',"tests/.local/compose-deploy-validation/.env.runtime",'-f','compose.yaml','-f','compose.app.yaml','-f',$overrideRelative)
-    return Invoke-WslDocker ($base + $ComposeArgs)
+    $base = @('compose','--project-name',$project,'--env-file',$envRelative,'-f','compose.yaml','-f','compose.app.yaml','-f',$overrideRelative)
+    return Invoke-Docker ($base + $ComposeArgs)
+}
+
+function Test-TcpPortInUse([int]$Port) {
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1',$Port)
+        return $task.Wait(250) -and $client.Connected
+    }
+    catch { return $false }
+    finally { $client.Dispose() }
 }
 
 $report.checks.port_preflight = @(
-    [bool](Get-NetTCPConnection -LocalPort 18309 -ErrorAction SilentlyContinue),
-    [bool](Get-NetTCPConnection -LocalPort 15436 -ErrorAction SilentlyContinue)
+    (Test-TcpPortInUse -Port 18309),
+    (Test-TcpPortInUse -Port 15436)
 )
 if ($report.checks.port_preflight -contains $true) { throw 'Validation ports 18309 or 15436 are already in use.' }
 
 Invoke-Compose @('config','--quiet') | Out-Null
-Invoke-Compose @('build','api','worker') | Out-File -LiteralPath (Join-Path $runRoot 'build.log') -Encoding utf8
-$report.checks.image_built = $true
+if ($SkipBuild) {
+    $imageId = (Invoke-Docker @('image','inspect','--format','{{.Id}}','smartcourse:local') | Select-Object -Last 1).Trim()
+    if ([string]::IsNullOrWhiteSpace($imageId)) { throw 'The prebuilt smartcourse:local image is unavailable.' }
+    $report.checks.image_built = $true
+    $report.checks.image_source = 'prebuilt'
+}
+else {
+    Invoke-Compose @('build','api','worker') | Out-File -LiteralPath (Join-Path $runRoot 'build.log') -Encoding utf8
+    $report.checks.image_built = $true
+    $report.checks.image_source = 'compose-build'
+}
 if ($BuildOnly) {
     $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $resultPath -Encoding utf8
     Write-Output $resultPath
@@ -91,7 +122,7 @@ try {
 
     $apiInspect = Invoke-Compose @('ps','-q','api') | Select-Object -Last 1
     $workerInspect = Invoke-Compose @('ps','-q','worker') | Select-Object -Last 1
-    $apiUidConfig = (Invoke-WslDocker @('inspect','-f','{{.Config.User}}',$apiInspect)).Trim()
+    $apiUidConfig = (Invoke-Docker @('inspect','-f','{{.Config.User}}',$apiInspect)).Trim()
     $uidCheck = (Invoke-Compose @('run','--name',"${project}-api-uid-check",'--no-deps','api-uid-check') | Select-Object -Last 1).Trim()
     $report.checks.api_user_non_root = ($uidCheck -eq '10001')
     $report.checks.api_user_value = $uidCheck
@@ -111,7 +142,7 @@ try {
 
     $txtPath = Join-Path $runRoot 'validation.txt'
     Set-Content -LiteralPath $txtPath -Value 'Compose deployment validation' -Encoding utf8
-    $upload = curl.exe -sS -D (Join-Path $runRoot 'upload.headers') -b $cookie -F ('file=@' + $txtPath + ';filename=validation.txt') 'http://127.0.0.1:18309/api/v1/assets'
+    $upload = & $script:Curl -sS -D (Join-Path $runRoot 'upload.headers') -b $cookie -F ('file=@' + $txtPath + ';filename=validation.txt') 'http://127.0.0.1:18309/api/v1/assets'
     $asset = $upload | ConvertFrom-Json
     $report.checks.upload_ready = ($null -ne $asset.id -and $asset.state -eq 'ready')
 
@@ -133,7 +164,7 @@ try {
     }
     $archive.Dispose()
     $docxStream.Dispose()
-    $docUpload = (curl.exe -sS -b $cookie -F ('file=@' + $docxPath + ';filename=validation.docx') 'http://127.0.0.1:18309/api/v1/assets') | ConvertFrom-Json
+    $docUpload = (& $script:Curl -sS -b $cookie -F ('file=@' + $docxPath + ';filename=validation.docx') 'http://127.0.0.1:18309/api/v1/assets') | ConvertFrom-Json
     $docReady = $false
     for ($i = 0; $i -lt 36; $i++) {
         Start-Sleep -Seconds 5
@@ -146,7 +177,7 @@ try {
     $report.checks.document_conversion = $docReady
 
     $envNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD')
-    $envCheck = Invoke-WslDocker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
+    $envCheck = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
     $report.checks.compose_env_present = @{}
     foreach ($name in $envNames) { $report.checks.compose_env_present[$name] = [bool]($envCheck | Where-Object { $_ -like "$name=*" }) }
 
@@ -157,6 +188,6 @@ try {
 finally {
     Invoke-Compose @('logs','--no-color','api','worker') | Out-File -LiteralPath (Join-Path $runRoot 'service.log') -Encoding utf8
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $resultPath -Encoding utf8
-    if (-not $KeepRunning) { Invoke-Compose @('stop','api','worker','postgres') | Out-File -LiteralPath (Join-Path $runRoot 'stop.log') -Encoding utf8 }
+    if (-not $KeepRunning) { Invoke-Compose @('down','--volumes','--remove-orphans') | Out-File -LiteralPath (Join-Path $runRoot 'down.log') -Encoding utf8 }
 }
 Write-Output $resultPath
