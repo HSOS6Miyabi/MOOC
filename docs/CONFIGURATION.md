@@ -52,3 +52,19 @@ DOCUMENT_TIMEOUT_SECONDS 默认 120 秒，可配置为 5 至 600 秒。超时或
 Compose 应用配置位于 compose.app.yaml，与 compose.yaml 合并使用。必须设置 POSTGRES_PASSWORD 和 ADMIN_TOKEN，PUBLIC_URL 应与浏览器地址完全一致，包括协议、主机名及端口。默认配置仅向本机发布 API 端口。
 
 TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Worker 会报告可见的编码能力；GPU 尚未接入时使用 VP9 CPU 编码。
+
+## AI 助教
+
+通过 AI_BASE_URL、AI_MODEL 和 AI_API_KEY 指定 OpenAI 兼容的服务。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1；服务端在其后添加 /chat/completions。供应商须兼容 JSON 对象响应模式。密钥仅由后端读取。
+
+助教只读取提问者有权访问的当前课程正文及自己的最近对话，不读取标准答案、隐藏测试或其他学生作答。请求经过提问分类、提示生成和输出检查；学生在考试作答期间无法调用。每人每分钟最多五次问题，进程内最多同时处理四次请求。
+
+开发前端可通过 SMARTCOURSE_API_TARGET 指定代理目标，默认 http://127.0.0.1:18300。单独测试服务的 PUBLIC_URL 应与浏览器来源一致。
+
+## 判题与静态审阅 Worker
+
+WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向内部 Piston 服务，JAVA_RUNTIME_VERSION 默认 21.0.0。Docker Compose 中使用 JUDGE_CONCURRENCY 设置并发，默认 4；运行环境配置见 JAVA_RUNTIME.md。
+
+质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。rounds 可选 1、3、5，默认 3。每轮最多两次有效格式尝试，每次可进行一次格式修正；后台任务最多执行三次。分项满分合计为 100，最终取各轮总分的中位数。代码文本上限 256 KiB，报告仅供教师读取，不自动写入作答成绩。
+
+相似度在后台比较每位学生最近提交的 Java 代码，使用去除注释并归一化标识符后的七个 token 连续序列，排除题目初始代码序列。默认 Jaccard 阈值为 0.75，可配置为 0.3 至 1。少于 50 个 token 或有效序列不足的代码不参与比较。报告最多展示 1000 组结果，并保留达到阈值的总数。

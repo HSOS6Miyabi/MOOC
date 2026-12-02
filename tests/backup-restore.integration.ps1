@@ -1,0 +1,277 @@
+[CmdletBinding()]
+param(
+    [string]$Distribution = 'Ubuntu2',
+    [string]$Image = 'postgres:16-alpine',
+    [string]$BaseContainer = 'smartcourse-backup-restore-test-pg',
+    [string]$BaseVolume = 'smartcourse-backup-restore-test-data',
+    [string]$DatabaseUser = 'backup_admin'
+)
+
+$ErrorActionPreference = 'Stop'
+
+$ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+$LocalRoot = Join-Path $ProjectRoot 'tests\.local\backup-restore-validation'
+New-Item -ItemType Directory -Path $LocalRoot -Force | Out-Null
+
+$RunName = 'run-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$RunPath = Join-Path $LocalRoot $RunName
+New-Item -ItemType Directory -Path $RunPath -Force | Out-Null
+
+$SourceStorage = Join-Path $RunPath 'source-storage'
+$BackupRoot = Join-Path $RunPath 'backups'
+$TargetStorage = Join-Path $RunPath 'target-storage-empty'
+$DbRejectionStorage = Join-Path $RunPath 'target-storage-db-rejection'
+$StorageRejectionStorage = Join-Path $RunPath 'target-storage-storage-rejection'
+New-Item -ItemType Directory -Path $SourceStorage, $BackupRoot, $TargetStorage, $DbRejectionStorage, $StorageRejectionStorage -Force | Out-Null
+
+$BackupLog = Join-Path $RunPath 'backup.log'
+$RestoreLog = Join-Path $RunPath 'restore-empty.log'
+$DbRejectionLog = Join-Path $RunPath 'restore-nonempty-db.log'
+$StorageRejectionLog = Join-Path $RunPath 'restore-nonempty-storage.log'
+$ReportPath = Join-Path $RunPath 'validation-report.json'
+
+$Report = [ordered]@{
+    status = 'running'
+    run_directory = $RunPath
+    distribution = $Distribution
+    image = $Image
+    container = $null
+    volume = $null
+    host_port_mapping = $null
+    backup_directory = $null
+    logs = [ordered]@{
+        backup = $BackupLog
+        restore_empty = $RestoreLog
+        restore_nonempty_database = $DbRejectionLog
+        restore_nonempty_storage = $StorageRejectionLog
+    }
+}
+
+function Invoke-WslDocker {
+    param(
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    $Output = @(& wsl.exe -d $Distribution --exec docker @Arguments 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Docker command failed in WSL distribution '$Distribution'."
+    }
+    return $Output
+}
+
+function Test-DockerObjectExists {
+    param(
+        [Parameter(Mandatory)][ValidateSet('container', 'volume')][string]$Type,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if ($Type -eq 'container') {
+        & wsl.exe -d $Distribution --exec docker inspect $Name *> $null
+    } else {
+        & wsl.exe -d $Distribution --exec docker volume inspect $Name *> $null
+    }
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Invoke-Psql {
+    param(
+        [Parameter(Mandatory)][string]$Database,
+        [Parameter(Mandatory)][string]$Sql
+    )
+
+    $Output = @(Invoke-WslDocker -Arguments @(
+            'exec', $ContainerName, 'psql', '-U', $DatabaseUser, '-d', $Database,
+            '-v', 'ON_ERROR_STOP=1', '-Atc', $Sql
+        ))
+    return (($Output | ForEach-Object { [string]$_ }) -join "`n").Trim()
+}
+
+function Assert-Equal {
+    param(
+        [Parameter(Mandatory)][string]$Expected,
+        [Parameter(Mandatory)][string]$Actual,
+        [Parameter(Mandatory)][string]$Message
+    )
+
+    if ($Expected -cne $Actual) {
+        throw "$Message Expected [$Expected], received [$Actual]."
+    }
+}
+
+function Invoke-BackupScript {
+    $Arguments = @{
+        Distribution = $Distribution
+        Container = $ContainerName
+        Database = 'backup_source'
+        DatabaseUser = $DatabaseUser
+        StoragePath = $SourceStorage
+        BackupRoot = $BackupRoot
+    }
+
+    try {
+        $Output = @(& $BackupScript @Arguments 2>&1)
+        $Output | Set-Content -LiteralPath $BackupLog -Encoding utf8
+        return $Output
+    } catch {
+        $_.Exception.ToString() | Set-Content -LiteralPath $BackupLog -Encoding utf8
+        throw
+    }
+}
+
+function Invoke-RestoreScript {
+    param(
+        [Parameter(Mandatory)][string]$Database,
+        [Parameter(Mandatory)][string]$StoragePath,
+        [Parameter(Mandatory)][string]$LogPath,
+        [switch]$ExpectFailure
+    )
+
+    $Arguments = @{
+        BackupPath = $BackupPath
+        Distribution = $Distribution
+        Container = $ContainerName
+        Database = $Database
+        DatabaseUser = $DatabaseUser
+        StoragePath = $StoragePath
+    }
+    $Output = @()
+    $Failed = $false
+    $ErrorMessage = $null
+
+    try {
+        $Output = @(& $RestoreScript @Arguments 2>&1)
+    } catch {
+        $Failed = $true
+        $ErrorMessage = $_.Exception.Message
+        $Output += $ErrorMessage
+    }
+
+    $Output | Set-Content -LiteralPath $LogPath -Encoding utf8
+
+    if ($ExpectFailure) {
+        if (-not $Failed) {
+            throw "Restore unexpectedly succeeded for database '$Database'."
+        }
+        return $ErrorMessage
+    }
+
+    if ($Failed) {
+        throw $ErrorMessage
+    }
+    return (($Output | ForEach-Object { [string]$_ }) -join "`n").Trim()
+}
+
+$BackupScript = Join-Path $ProjectRoot 'deploy\Backup.ps1'
+$RestoreScript = Join-Path $ProjectRoot 'deploy\Restore.ps1'
+$ContainerName = $BaseContainer
+$VolumeName = $BaseVolume
+$ForbiddenContainers = @('smartcourse-postgres', 'smartcourse-piston-test', 'smartcourse-piston-test-limits')
+$ForbiddenVolumes = @('smartcourse-postgres-data')
+
+try {
+    if ($BaseContainer -in $ForbiddenContainers -or $BaseVolume -in $ForbiddenVolumes) {
+        throw 'The requested test name is reserved for an existing service.'
+    }
+    if (-not (Test-Path -LiteralPath $BackupScript -PathType Leaf) -or -not (Test-Path -LiteralPath $RestoreScript -PathType Leaf)) {
+        throw 'The production backup and restore scripts are required.'
+    }
+    if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        throw 'wsl.exe is required.'
+    }
+
+    $NameSuffix = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    if ((Test-DockerObjectExists -Type container -Name $ContainerName) -or (Test-DockerObjectExists -Type volume -Name $VolumeName)) {
+        do {
+            $ContainerName = "$BaseContainer-$NameSuffix"
+            $VolumeName = "$BaseVolume-$NameSuffix"
+            $NameSuffix = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+        } while ((Test-DockerObjectExists -Type container -Name $ContainerName) -or (Test-DockerObjectExists -Type volume -Name $VolumeName))
+    }
+
+    $Report.container = $ContainerName
+    $Report.volume = $VolumeName
+
+    $DatabasePassword = [Guid]::NewGuid().ToString('N')
+    Invoke-WslDocker -Arguments @(
+        'run', '--detach', '--name', $ContainerName,
+        '--env', "POSTGRES_USER=$DatabaseUser",
+        '--env', "POSTGRES_PASSWORD=$DatabasePassword",
+        '--env', 'POSTGRES_DB=postgres',
+        '--volume', "${VolumeName}:/var/lib/postgresql/data",
+        $Image
+    ) | Out-Null
+
+    $Ready = $false
+    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
+        & wsl.exe -d $Distribution --exec docker exec $ContainerName pg_isready -U $DatabaseUser -d postgres *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $Ready = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $Ready) {
+        throw 'The isolated PostgreSQL container did not become ready.'
+    }
+
+    $PortBindings = ((Invoke-WslDocker -Arguments @('inspect', '--format', '{{json .HostConfig.PortBindings}}', $ContainerName)) -join '').Trim()
+    Assert-Equal -Expected '{}' -Actual $PortBindings -Message 'The test container must not expose a host port.'
+    $Report.host_port_mapping = $PortBindings
+
+    foreach ($Database in @('backup_source', 'backup_target_empty', 'backup_target_nonempty_db', 'backup_target_nonempty_storage')) {
+        Invoke-Psql -Database 'postgres' -Sql "CREATE DATABASE $Database" | Out-Null
+    }
+
+    Invoke-Psql -Database 'backup_source' -Sql "CREATE TABLE synthetic_records (id integer PRIMARY KEY, label text NOT NULL, quantity integer NOT NULL); INSERT INTO synthetic_records (id,label,quantity) VALUES (1,'alpha',7),(2,'beta',11),(3,'gamma',13);" | Out-Null
+    Invoke-Psql -Database 'backup_target_nonempty_db' -Sql "CREATE TABLE preexisting_records (id integer PRIMARY KEY, note text NOT NULL); INSERT INTO preexisting_records VALUES (1,'keep-this-row');" | Out-Null
+    Set-Content -LiteralPath (Join-Path $SourceStorage 'source-marker.txt') -Value 'synthetic-storage-marker-v1' -Encoding utf8
+
+    $SourceRows = Invoke-Psql -Database 'backup_source' -Sql "SELECT id || '|' || label || '|' || quantity FROM synthetic_records ORDER BY id"
+    Assert-Equal -Expected "1|alpha|7`n2|beta|11`n3|gamma|13" -Actual $SourceRows -Message 'The source database fixture is incorrect.'
+
+    Invoke-BackupScript | Out-Null
+    $BackupPath = Get-ChildItem -LiteralPath $BackupRoot -Directory | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
+    if ([string]::IsNullOrWhiteSpace($BackupPath)) {
+        throw 'The backup script did not produce a backup directory.'
+    }
+    $Report.backup_directory = $BackupPath
+    if (-not (Test-Path -LiteralPath (Join-Path $BackupPath 'database.dump') -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $BackupPath 'storage') -PathType Container)) {
+        throw 'The backup output is incomplete.'
+    }
+
+    Invoke-RestoreScript -Database 'backup_target_empty' -StoragePath $TargetStorage -LogPath $RestoreLog | Out-Null
+    $TargetRows = Invoke-Psql -Database 'backup_target_empty' -Sql "SELECT id || '|' || label || '|' || quantity FROM synthetic_records ORDER BY id"
+    Assert-Equal -Expected $SourceRows -Actual $TargetRows -Message 'The restored database rows do not match the source rows.'
+    $RestoredMarker = Get-Content -LiteralPath (Join-Path $TargetStorage 'source-marker.txt') -Raw
+    Assert-Equal -Expected 'synthetic-storage-marker-v1' -Actual $RestoredMarker.TrimEnd("`r", "`n") -Message 'The restored storage marker does not match the source marker.'
+
+    $DbRejectionMessage = Invoke-RestoreScript -Database 'backup_target_nonempty_db' -StoragePath $DbRejectionStorage -LogPath $DbRejectionLog -ExpectFailure
+    Assert-Equal -Expected 'Restore requires an empty database. Stop the application and use a new database.' -Actual $DbRejectionMessage -Message 'The non-empty database precondition message changed.'
+    Assert-Equal -Expected '1' -Actual (Invoke-Psql -Database 'backup_target_nonempty_db' -Sql "SELECT count(*) FROM pg_tables WHERE schemaname='public'") -Message 'The non-empty database changed after rejection.'
+    Assert-Equal -Expected '1|keep-this-row' -Actual (Invoke-Psql -Database 'backup_target_nonempty_db' -Sql 'SELECT id || ''|'' || note FROM preexisting_records ORDER BY id') -Message 'The pre-existing database row changed after rejection.'
+    $DbRejectionItemCount = @((Get-ChildItem -LiteralPath $DbRejectionStorage -Force)).Count
+    Assert-Equal -Expected '0' -Actual ([string]$DbRejectionItemCount) -Message 'The database rejection storage directory was modified.'
+
+    Set-Content -LiteralPath (Join-Path $StorageRejectionStorage 'preexisting-storage.txt') -Value 'must-remain-untouched' -Encoding utf8
+    $StorageRejectionMessage = Invoke-RestoreScript -Database 'backup_target_nonempty_storage' -StoragePath $StorageRejectionStorage -LogPath $StorageRejectionLog -ExpectFailure
+    Assert-Equal -Expected 'Restore requires an empty storage directory.' -Actual $StorageRejectionMessage -Message 'The non-empty storage precondition message changed.'
+    Assert-Equal -Expected '0' -Actual (Invoke-Psql -Database 'backup_target_nonempty_storage' -Sql "SELECT count(*) FROM pg_tables WHERE schemaname='public'") -Message 'The empty database changed after storage rejection.'
+    Assert-Equal -Expected 'must-remain-untouched' -Actual (Get-Content -LiteralPath (Join-Path $StorageRejectionStorage 'preexisting-storage.txt') -Raw).TrimEnd("`r", "`n") -Message 'The pre-existing storage file changed after rejection.'
+
+    $Report.status = 'passed'
+    $Report.results = [ordered]@{
+        source_rows = $SourceRows -split "`n"
+        target_rows = $TargetRows -split "`n"
+        restored_storage_marker = $RestoredMarker.TrimEnd("`r", "`n")
+        rejected_nonempty_database = $DbRejectionMessage
+        rejected_nonempty_storage = $StorageRejectionMessage
+    }
+} catch {
+    $Report.status = 'failed'
+    $Report.error = $_.Exception.Message
+    throw
+} finally {
+    $Report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ReportPath -Encoding utf8
+}
+
+Write-Output $ReportPath

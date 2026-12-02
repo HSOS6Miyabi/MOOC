@@ -1,0 +1,594 @@
+param(
+    [int]$ApiPort = 18306,
+    [int]$MockPort = 18307,
+    [string]$BinaryPath = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$script:Exe = if ([string]::IsNullOrWhiteSpace($BinaryPath)) {
+    Join-Path $script:Root 'target\debug\smartcourse.exe'
+}
+else {
+    (Resolve-Path -LiteralPath $BinaryPath).Path
+}
+$script:MockPath = Join-Path $PSScriptRoot 'quality_mock.py'
+$script:ApiRoot = "http://127.0.0.1:$ApiPort/api/v1"
+$script:MockRoot = "http://127.0.0.1:$MockPort"
+$script:Http = [System.Net.Http.HttpClient]::new()
+$script:Http.Timeout = [TimeSpan]::FromSeconds(12)
+$script:ApiProcess = $null
+$script:WorkerProcess = $null
+$script:MockProcess = $null
+$script:TestRoleCreated = $false
+$script:TestDbCreated = $false
+$script:TestFailed = $false
+$script:TempDir = $null
+
+function Assert-True {
+    param([bool]$Condition, [string]$Label)
+    if (-not $Condition) {
+        throw "Assertion failed: $Label"
+    }
+    Write-Output "PASS $Label"
+}
+
+function Assert-Near {
+    param([double]$Actual, [double]$Expected, [string]$Label)
+    if ([Math]::Abs($Actual - $Expected) -gt 0.001) {
+        throw "Assertion failed: $Label"
+    }
+    Write-Output "PASS $Label"
+}
+
+function Invoke-HttpJson {
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Url,
+        [AllowNull()][object]$Body = $null,
+        [string]$Cookie = ''
+    )
+
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::new($Method),
+        $Url
+    )
+    if ($Cookie) {
+        $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+    }
+    if ($null -ne $Body) {
+        $serialized = ConvertTo-Json -InputObject $Body -Depth 40 -Compress
+        $request.Content = [System.Net.Http.StringContent]::new(
+            $serialized,
+            [System.Text.Encoding]::UTF8,
+            'application/json'
+        )
+    }
+
+    $response = $null
+    try {
+        $response = $script:Http.SendAsync($request).GetAwaiter().GetResult()
+        $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $json = $null
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            try {
+                $json = ConvertFrom-Json -InputObject $text -AsHashtable
+            }
+            catch {
+                $json = $null
+            }
+        }
+        return [pscustomobject]@{
+            Status = [int]$response.StatusCode
+            Json = $json
+            Text = $text
+        }
+    }
+    finally {
+        if ($null -ne $response) {
+            $response.Dispose()
+        }
+        $request.Dispose()
+    }
+}
+
+function Invoke-AdminSql {
+    param([Parameter(Mandatory)][string]$Sql)
+    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw 'PostgreSQL admin operation failed.'
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function Invoke-TestSql {
+    param([Parameter(Mandatory)][string]$Sql)
+    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw 'PostgreSQL test-fixture operation failed.'
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function Start-ConfiguredProcess {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Arguments,
+        [Parameter(Mandatory)][hashtable]$Environment,
+        [Parameter(Mandatory)][string]$StdoutPath,
+        [Parameter(Mandatory)][string]$StderrPath
+    )
+    $prior = @{}
+    foreach ($key in $Environment.Keys) {
+        $prior[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+    }
+    try {
+        foreach ($key in $Environment.Keys) {
+            [Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], 'Process')
+        }
+        return Start-Process `
+            -FilePath $script:Exe `
+            -ArgumentList $Arguments `
+            -WorkingDirectory (Join-Path $script:Root 'backend') `
+            -WindowStyle Hidden `
+            -PassThru `
+            -RedirectStandardOutput $StdoutPath `
+            -RedirectStandardError $StderrPath
+    }
+    finally {
+        foreach ($key in $Environment.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $prior[$key], 'Process')
+        }
+    }
+}
+
+function Wait-ForHttp {
+    param([Parameter(Mandatory)][string]$Url, [int]$TimeoutSeconds = 30)
+    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        if (($null -ne $script:ApiProcess) -and $script:ApiProcess.HasExited) {
+            throw 'The isolated API process exited during startup.'
+        }
+        if (($null -ne $script:MockProcess) -and $script:MockProcess.HasExited) {
+            throw 'The local LLM mock exited during startup.'
+        }
+        try {
+            $response = Invoke-HttpJson -Method GET -Url $Url
+            if ($response.Status -eq 200) {
+                return
+            }
+        }
+        catch {
+            Start-Sleep -Milliseconds 250
+        }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $until)
+    throw 'A local test service did not become ready in time.'
+}
+
+function Invoke-Api {
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Cookie = '',
+        [AllowNull()][object]$Body = $null
+    )
+    return Invoke-HttpJson -Method $Method -Url "$($script:ApiRoot)$Path" -Body $Body -Cookie $Cookie
+}
+
+function Reset-Mock {
+    param([Parameter(Mandatory)][object[]]$Responses)
+    $result = Invoke-HttpJson -Method POST -Url "$($script:MockRoot)/__reset" -Body @{ responses = @($Responses) }
+    if ($result.Status -ne 200) {
+        throw 'The local LLM mock could not reset its response queue.'
+    }
+}
+
+function Get-MockState {
+    return Invoke-HttpJson -Method GET -Url "$($script:MockRoot)/__state"
+}
+
+function Wait-MockCalls {
+    param([int]$Count, [int]$TimeoutSeconds = 15)
+    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $state = Get-MockState
+        if (@($state.Json.calls).Count -ge $Count) {
+            return $state.Json
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $until)
+    throw 'The worker did not call the local LLM mock in time.'
+}
+
+function New-QualityJob {
+    param([int]$Rounds, [string]$Cookie = $script:TeacherCookie)
+    $body = @{
+        question_id = 'q-java'
+        rounds = $Rounds
+        dimensions = @(
+            @{ name = '代码正确性'; max = 45 },
+            @{ name = '代码逻辑'; max = 40 },
+            @{ name = '代码风格'; max = 15 }
+        )
+        guidelines = '只用于本地合成测试。'
+    }
+    return Invoke-Api -Method POST -Path "/attempts/$($script:AttemptId)/quality" -Cookie $Cookie -Body $body
+}
+
+function Wait-QualityJob {
+    param(
+        [Parameter(Mandatory)][string]$JobId,
+        [Parameter(Mandatory)][string[]]$Statuses,
+        [int]$TimeoutSeconds = 30
+    )
+    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $view = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie
+        $job = @($view.Json.jobs | Where-Object { $_.id -eq $JobId } | Select-Object -First 1)
+        if ($job.Count -gt 0 -and $Statuses -contains [string]$job[0].status) {
+            return $job[0]
+        }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $until)
+    throw 'A quality-review job did not reach the expected state.'
+}
+
+function Wait-QualityFailure {
+    param([Parameter(Mandatory)][string]$JobId, [int]$TimeoutSeconds = 30)
+    $until = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    do {
+        $view = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie
+        $job = @($view.Json.jobs | Where-Object { $_.id -eq $JobId } | Select-Object -First 1)
+        if ($job.Count -gt 0 -and $job[0].error -like '*模型评分格式无效*') {
+            return $job[0]
+        }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $until)
+    throw 'A malformed quality review did not report its exhausted format-retry error.'
+}
+
+function Get-LatestReport {
+    $view = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie
+    if ($view.Status -ne 200 -or @($view.Json.reports).Count -eq 0) {
+        throw 'The completed quality review report was not visible to its teacher.'
+    }
+    return $view.Json.reports[0].report
+}
+
+function Assert-ScoreVector {
+    param([object[]]$Actual, [double[]]$Expected, [string]$Label)
+    Assert-True ($Actual.Count -eq $Expected.Count) "$Label contains the configured number of scores"
+    for ($index = 0; $index -lt $Expected.Count; $index++) {
+        Assert-Near -Actual ([double]$Actual[$index]) -Expected $Expected[$index] -Label "$Label score $($index + 1)"
+    }
+}
+
+function Stop-TrackedProcess {
+    param([AllowNull()][System.Diagnostics.Process]$Process)
+    if ($null -ne $Process -and -not $Process.HasExited) {
+        Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+        try {
+            Wait-Process -Id $Process.Id -Timeout 5 -ErrorAction SilentlyContinue
+        }
+        catch {
+        }
+    }
+}
+
+try {
+    if (-not (Test-Path -LiteralPath $script:Exe -PathType Leaf)) {
+        throw 'Build the backend binary before running this integration script.'
+    }
+    if (-not (Test-Path -LiteralPath $script:MockPath -PathType Leaf)) {
+        throw 'The test-only local LLM mock is missing.'
+    }
+    foreach ($port in @($ApiPort, $MockPort)) {
+        $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
+        if ($listener) {
+            throw "A required local test port is already in use: $port"
+        }
+    }
+
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $script:TestRole = "quality_test_$suffix"
+    $script:TestDbName = "quality_test_$suffix"
+    $script:TestPassword = [Guid]::NewGuid().ToString('N')
+    $script:TestTeacherId = [Guid]::NewGuid().ToString()
+    $script:TestStudentId = [Guid]::NewGuid().ToString()
+    $script:TestClassId = [Guid]::NewGuid().ToString()
+    $script:TestAssessmentId = [Guid]::NewGuid().ToString()
+    $script:AttemptId = [Guid]::NewGuid().ToString()
+    $script:TeacherSession = "teacher_$([Guid]::NewGuid().ToString('N'))"
+    $script:StudentSession = "student_$([Guid]::NewGuid().ToString('N'))"
+    $script:TeacherCookie = "smartcourse_session=$($script:TeacherSession)"
+    $script:StudentCookie = "smartcourse_session=$($script:StudentSession)"
+    $script:DatabaseUrl = "postgresql://$($script:TestRole):$($script:TestPassword)@127.0.0.1:15432/$($script:TestDbName)"
+
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    $script:TempDir = Join-Path $tempRoot "smartcourse-quality-$suffix"
+    $null = New-Item -ItemType Directory -Path $script:TempDir
+
+    $null = Invoke-AdminSql -Sql "CREATE ROLE `"$($script:TestRole)`" LOGIN PASSWORD '$($script:TestPassword)';"
+    $script:TestRoleCreated = $true
+    $null = Invoke-AdminSql -Sql "CREATE DATABASE `"$($script:TestDbName)`" OWNER `"$($script:TestRole)`";"
+    $script:TestDbCreated = $true
+
+    $pythonShim = (Get-Command python -ErrorAction Stop).Source
+    $python = (& $pythonShim -c 'import sys; print(sys.executable)').Trim()
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        throw 'The Python interpreter for the local mock could not be resolved.'
+    }
+    $script:MockProcess = Start-Process `
+        -FilePath $python `
+        -ArgumentList @($script:MockPath, '--port', [string]$MockPort) `
+        -WorkingDirectory $script:Root `
+        -WindowStyle Hidden `
+        -PassThru `
+        -RedirectStandardOutput (Join-Path $script:TempDir 'mock.stdout.log') `
+        -RedirectStandardError (Join-Path $script:TempDir 'mock.stderr.log')
+    Wait-ForHttp -Url "$($script:MockRoot)/__state"
+
+    $commonEnvironment = @{
+        DATABASE_URL = $script:DatabaseUrl
+        AI_BASE_URL = "$($script:MockRoot)/v1"
+        AI_MODEL = 'quality-test-model'
+        AI_API_KEY = 'local-quality-test-key'
+        STORAGE_PATH = (Join-Path $script:TempDir 'storage')
+        PISTON_URL = $null
+    }
+    $apiEnvironment = @{} + $commonEnvironment
+    $apiEnvironment['BIND_ADDRESS'] = "127.0.0.1:$ApiPort"
+    $script:ApiProcess = Start-ConfiguredProcess `
+        -Name 'quality-test-api' `
+        -Arguments @() `
+        -Environment $apiEnvironment `
+        -StdoutPath (Join-Path $script:TempDir 'api.stdout.log') `
+        -StderrPath (Join-Path $script:TempDir 'api.stderr.log')
+    Wait-ForHttp -Url "$($script:ApiRoot)/health"
+
+    $fixtureSql = @"
+INSERT INTO users(id,username,display_name,platform_role)
+VALUES
+('$($script:TestTeacherId)'::uuid,'teacher_$suffix','Synthetic Quality Teacher','teacher'),
+('$($script:TestStudentId)'::uuid,'student_$suffix','Synthetic Quality Student','student');
+INSERT INTO sessions(token,user_id,expires_at)
+VALUES
+('$($script:TeacherSession)','$($script:TestTeacherId)'::uuid,now()+interval '1 day'),
+('$($script:StudentSession)','$($script:TestStudentId)'::uuid,now()+interval '1 day');
+INSERT INTO classes(id,owner_id,name)
+VALUES('$($script:TestClassId)'::uuid,'$($script:TestTeacherId)'::uuid,'Synthetic quality test class');
+INSERT INTO members(class_id,user_id,role,status)
+VALUES
+('$($script:TestClassId)'::uuid,'$($script:TestTeacherId)'::uuid,'teacher','active'),
+('$($script:TestClassId)'::uuid,'$($script:TestStudentId)'::uuid,'student','active');
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES(
+  '$($script:TestAssessmentId)'::uuid,
+  '$($script:TestClassId)'::uuid,
+  'Synthetic quality review',
+  'homework',
+  '{}'::jsonb,
+  jsonb_build_array(jsonb_build_object('id','q-java','type','java','prompt','Create a Java class that prints OK.','points',100)),
+  true
+);
+INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,grading,score,deadline,session_token,submitted_at)
+VALUES(
+  '$($script:AttemptId)'::uuid,
+  '$($script:TestAssessmentId)'::uuid,
+  '$($script:TestStudentId)'::uuid,
+  'submitted',
+  (SELECT questions FROM assessments WHERE id='$($script:TestAssessmentId)'::uuid),
+  jsonb_build_object('q-java',jsonb_build_object('files',jsonb_build_array(jsonb_build_object('name','Main.java','content','public class Main { public static void main(String[] args) { System.out.println("OK"); } }')))),
+  '{"sentinel":"preserve"}'::jsonb,
+  61.25,
+  now()+interval '1 day',
+  'attempt_$suffix',
+  now()
+);
+"@
+    $null = Invoke-TestSql -Sql $fixtureSql
+    $script:BeforeScore = Invoke-TestSql -Sql "SELECT score::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
+    $script:BeforeGrading = Invoke-TestSql -Sql "SELECT grading::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
+
+    $workerEnvironment = @{} + $commonEnvironment
+    $workerEnvironment['WORKER_ROLE'] = 'judge'
+    $workerEnvironment['WORKER_CONCURRENCY'] = '1'
+    $script:WorkerProcess = Start-ConfiguredProcess `
+        -Name 'quality-test-worker' `
+        -Arguments @('worker') `
+        -Environment $workerEnvironment `
+        -StdoutPath (Join-Path $script:TempDir 'worker.stdout.log') `
+        -StderrPath (Join-Path $script:TempDir 'worker.stderr.log')
+
+    # One round: valid breakdown is returned, and the final score line is removed from the comment.
+    Reset-Mock -Responses @(@{ content = "评语：代码结构清楚。`n45 38 12" })
+    $created = New-QualityJob -Rounds 1
+    Assert-True ($created.Status -eq 200) 'teacher can enqueue a one-round quality review'
+    $jobId = [string]$created.Json.job_id
+    $null = Wait-QualityJob -JobId $jobId -Statuses @('completed')
+    $mockState = Get-MockState
+    Assert-True (@($mockState.Json.calls).Count -eq 1) 'one-round review makes one initial completion request'
+    $report = Get-LatestReport
+    Assert-Near -Actual ([double]$report.score) -Expected 95 -Label 'one-round total score'
+    Assert-ScoreVector -Actual @($report.rounds[0].scores) -Expected @(45, 38, 12) -Label 'one-round breakdown'
+    if ($report.rounds[0].comment -ne '评语：代码结构清楚。') {
+        throw 'Assertion failed: valid final score line is excluded from the teacher comment'
+    }
+    Write-Output 'PASS valid final score line is excluded from the teacher comment'
+    Assert-True ($report.grading_effect -eq 'teacher_reference') 'quality report is marked as teacher reference'
+
+    # Strict final-line parsing rejects trailing text even when a prior line contains valid-looking scores.
+    Reset-Mock -Responses @(
+        @{ content = "原始评语。`n45 40 15`n总分 100" },
+        @{ content = "45 40 15" }
+    )
+    $created = New-QualityJob -Rounds 1
+    $null = Wait-QualityJob -JobId ([string]$created.Json.job_id) -Statuses @('completed')
+    $mockState = Get-MockState
+    Assert-True (@($mockState.Json.calls).Count -eq 2) 'malformed final line receives exactly one format correction'
+    Assert-True ((@($mockState.Json.calls[1].roles) -join ',') -eq 'system,user,assistant,user') 'format correction retains the prior assistant response'
+    Assert-True ($mockState.Json.calls[1].repair_request -eq $true) 'format correction uses the dedicated score-only instruction'
+    Assert-ScoreVector -Actual @((Get-LatestReport).rounds[0].scores) -Expected @(45, 40, 15) -Label 'strict final-line corrected breakdown'
+
+    # Negative and per-dimension over-limit scores are rejected and corrected.
+    foreach ($scenario in @(
+        @{ Label = 'negative score'; Invalid = "-1 40 15"; Fixed = '45 40 15' },
+        @{ Label = 'dimension score above its maximum'; Invalid = '46 39 15'; Fixed = '40 40 15' }
+    )) {
+        Reset-Mock -Responses @(
+            @{ content = $scenario.Invalid },
+            @{ content = $scenario.Fixed }
+        )
+        $created = New-QualityJob -Rounds 1
+        $null = Wait-QualityJob -JobId ([string]$created.Json.job_id) -Statuses @('completed')
+        $mockState = Get-MockState
+        Assert-True (@($mockState.Json.calls).Count -eq 2) "$($scenario.Label) is rejected before one correction call"
+        Assert-ScoreVector -Actual @((Get-LatestReport).rounds[0].scores) -Expected @([double[]]([string]$scenario.Fixed -split ' ')) -Label "$($scenario.Label) corrected breakdown"
+    }
+
+    # Median behavior is exercised at every accepted review-round count.
+    $roundCases = @(
+        @{ Rounds = 3; Contents = @("r1`n30 0 0", "r2`n45 25 0", "r3`n45 15 0"); Median = 60 },
+        @{ Rounds = 5; Contents = @("r1`n20 0 0", "r2`n45 30 5", "r3`n40 0 0", "r4`n45 15 0", "r5`n45 40 15"); Median = 60 }
+    )
+    foreach ($roundCase in $roundCases) {
+        $responses = @($roundCase.Contents | ForEach-Object { @{ content = $_ } })
+        Reset-Mock -Responses $responses
+        $created = New-QualityJob -Rounds $roundCase.Rounds
+        $null = Wait-QualityJob -JobId ([string]$created.Json.job_id) -Statuses @('completed')
+        $mockState = Get-MockState
+        Assert-True (@($mockState.Json.calls).Count -eq $roundCase.Rounds) "$($roundCase.Rounds)-round review requests the configured number of model completions"
+        $report = Get-LatestReport
+        Assert-True (@($report.rounds).Count -eq $roundCase.Rounds) "$($roundCase.Rounds)-round report retains every round"
+        Assert-Near -Actual ([double]$report.score) -Expected ([double]$roundCase.Median) -Label "$($roundCase.Rounds)-round median total"
+    }
+
+    # Two invalid score/fix pairs per round exhaust the finite internal retry count.
+    Reset-Mock -Responses @(
+        @{ content = 'invalid first response' },
+        @{ content = 'invalid first correction' },
+        @{ content = 'invalid second response' },
+        @{ content = 'invalid second correction' }
+    )
+    $created = New-QualityJob -Rounds 1
+    $finiteJobId = [string]$created.Json.job_id
+    $failedAttempt = Wait-QualityFailure -JobId $finiteJobId
+    $mockState = Get-MockState
+    if (@($mockState.Json.calls).Count -ne 4) {
+        Write-Output ("Observed finite-retry calls: " + (ConvertTo-Json -InputObject $mockState.Json.calls -Compress))
+        throw 'Assertion failed: invalid output is bounded to two score attempts and their two correction calls'
+    }
+    Write-Output 'PASS invalid output is bounded to two score attempts and their two correction calls'
+    Assert-True ($failedAttempt.status -eq 'queued') 'exhausted format retries return a worker error for normal job retry handling'
+    $tries = [int](Invoke-TestSql -Sql "SELECT tries FROM jobs WHERE id='$finiteJobId'::uuid;")
+    Assert-True ($tries -eq 1) 'format exhaustion performs one worker attempt'
+    $null = Invoke-TestSql -Sql "UPDATE jobs SET status='failed' WHERE id='$finiteJobId'::uuid AND status='queued';"
+
+    # Reports are teacher-only, and student requests do not create jobs.
+    $teacherView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie
+    Assert-True ($teacherView.Status -eq 200 -and @($teacherView.Json.reports).Count -ge 5) 'teacher can read completed reports'
+    $studentView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:StudentCookie
+    Assert-True ($studentView.Status -eq 403) 'student cannot read teacher quality reports'
+    $jobCountBeforeDeniedRequest = [int](Invoke-TestSql -Sql "SELECT count(*) FROM jobs WHERE kind='quality' AND payload->>'attempt_id'='$($script:AttemptId)';")
+    $studentEnqueue = New-QualityJob -Rounds 1 -Cookie $script:StudentCookie
+    Assert-True ($studentEnqueue.Status -eq 403) 'student cannot enqueue a teacher quality review'
+    $jobCountAfterDeniedRequest = [int](Invoke-TestSql -Sql "SELECT count(*) FROM jobs WHERE kind='quality' AND payload->>'attempt_id'='$($script:AttemptId)';")
+    Assert-True ($jobCountAfterDeniedRequest -eq $jobCountBeforeDeniedRequest) 'student request creates no quality job'
+
+    # Cancellation while the mock is delayed must prevent report insertion.
+    Reset-Mock -Responses @(@{ content = "遅延评语。`n45 40 15"; delay_ms = 15000 })
+    $reportCountBeforeCancel = [int](Invoke-TestSql -Sql "SELECT count(*) FROM quality_reports WHERE attempt_id='$($script:AttemptId)'::uuid;")
+    $created = New-QualityJob -Rounds 1
+    $cancelJobId = [string]$created.Json.job_id
+    $null = Wait-MockCalls -Count 1
+    $null = Invoke-TestSql -Sql "UPDATE jobs SET status='cancelled',lease_id=NULL WHERE id='$cancelJobId'::uuid;"
+    Start-Sleep -Seconds 3
+    $reportCountAfterCancel = [int](Invoke-TestSql -Sql "SELECT count(*) FROM quality_reports WHERE attempt_id='$($script:AttemptId)'::uuid;")
+    Assert-True ($reportCountAfterCancel -eq $reportCountBeforeCancel) 'cancelled in-flight review inserts no report'
+    Assert-True (@((Get-MockState).Json.calls).Count -eq 1) 'cancelled request does not begin another model call'
+
+    # Replacing the lease during an in-flight request must prevent report insertion.
+    Reset-Mock -Responses @(@{ content = "延迟租约评语。`n45 40 15"; delay_ms = 15000 })
+    $reportCountBeforeLease = [int](Invoke-TestSql -Sql "SELECT count(*) FROM quality_reports WHERE attempt_id='$($script:AttemptId)'::uuid;")
+    $created = New-QualityJob -Rounds 1
+    $leaseJobId = [string]$created.Json.job_id
+    $null = Wait-MockCalls -Count 1
+    $replacementLease = [Guid]::NewGuid().ToString()
+    $null = Invoke-TestSql -Sql "UPDATE jobs SET lease_id='$replacementLease'::uuid WHERE id='$leaseJobId'::uuid AND status='running';"
+    Start-Sleep -Seconds 3
+    $storedLease = Invoke-TestSql -Sql "SELECT lease_id::text FROM jobs WHERE id='$leaseJobId'::uuid;"
+    $reportCountAfterLease = [int](Invoke-TestSql -Sql "SELECT count(*) FROM quality_reports WHERE attempt_id='$($script:AttemptId)'::uuid;")
+    Assert-True ($storedLease -eq $replacementLease) 'replacement lease remains owned by the new lease id'
+    Assert-True ($reportCountAfterLease -eq $reportCountBeforeLease) 'stale worker lease inserts no report'
+    Assert-True (@((Get-MockState).Json.calls).Count -eq 1) 'stale lease stops before another model call'
+
+    # AI quality review is independent of the stored attempt grade and grading details.
+    $afterScore = Invoke-TestSql -Sql "SELECT score::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
+    $afterGrading = Invoke-TestSql -Sql "SELECT grading::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
+    Assert-True ($afterScore -eq $script:BeforeScore) 'quality review leaves the attempt score unchanged'
+    Assert-True ($afterGrading -eq $script:BeforeGrading) 'quality review leaves judged grading data unchanged'
+
+    Write-Output 'All quality review integration checks passed.'
+}
+catch {
+    $script:TestFailed = $true
+    $message = $_.Exception.Message
+    if ($script:DatabaseUrl) {
+        $message = $message.Replace($script:DatabaseUrl, '[isolated DATABASE_URL omitted]')
+    }
+    Write-Output "FAILED $message"
+}
+finally {
+    Stop-TrackedProcess -Process $script:WorkerProcess
+    Stop-TrackedProcess -Process $script:ApiProcess
+    Stop-TrackedProcess -Process $script:MockProcess
+    $null = $script:Http.Dispose()
+
+    if ($script:TestDbCreated -and $script:TestDbName -match '^quality_test_[0-9a-f]{32}$') {
+        try {
+            $null = Invoke-AdminSql -Sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$($script:TestDbName)' AND pid<>pg_backend_pid();"
+            $null = Invoke-AdminSql -Sql "DROP DATABASE `"$($script:TestDbName)`";"
+            $script:TestDbCreated = $false
+        }
+        catch {
+            $script:TestFailed = $true
+            Write-Output 'FAILED isolated quality test database cleanup'
+        }
+    }
+    if ($script:TestRoleCreated -and $script:TestRole -match '^quality_test_[0-9a-f]{32}$') {
+        try {
+            $null = Invoke-AdminSql -Sql "DROP ROLE `"$($script:TestRole)`";"
+            $script:TestRoleCreated = $false
+        }
+        catch {
+            $script:TestFailed = $true
+            Write-Output 'FAILED isolated quality test role cleanup'
+        }
+    }
+
+    if ($script:TempDir -and (Test-Path -LiteralPath $script:TempDir)) {
+        $resolvedTemp = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $script:TempDir).Path)
+        $resolvedTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+        $insideTemp = $resolvedTemp.StartsWith($resolvedTempRoot, [StringComparison]::OrdinalIgnoreCase)
+        $hasExpectedPrefix = [IO.Path]::GetFileName($resolvedTemp).StartsWith('smartcourse-quality-', [StringComparison]::Ordinal)
+        if ($insideTemp -and $hasExpectedPrefix) {
+            Add-Type -AssemblyName Microsoft.VisualBasic
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
+                $resolvedTemp,
+                [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+            )
+        }
+        else {
+            $script:TestFailed = $true
+            Write-Output 'FAILED temporary test directory failed the cleanup path check'
+        }
+    }
+}
+
+if ($script:TestFailed) {
+    exit 1
+}

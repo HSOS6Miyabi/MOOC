@@ -21,12 +21,23 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/media/encoders", get(encoders))
         .route("/assets/{id}/encode", post(encode))
 }
-async fn owner(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
-    let row = sqlx::query("SELECT owner_id,class_id FROM jobs WHERE id=$1")
+async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result<()> {
+    let row = sqlx::query("SELECT owner_id,class_id,kind FROM jobs WHERE id=$1")
         .bind(id)
         .fetch_optional(&app.db)
         .await?
         .ok_or(crate::domain::missing())?;
+    if ["quality", "similarity"].contains(&row.get::<String, _>("kind").as_str())
+        || row.get::<String, _>("kind") == "judge"
+    {
+        return auth::class_access(
+            app,
+            user,
+            row.get::<Option<Uuid>, _>("class_id").ok_or(forbidden())?,
+            true,
+        )
+        .await;
+    }
     if row.get::<Option<Uuid>, _>("owner_id") == Some(user.id) || user.platform_role == "admin" {
         return Ok(());
     }
@@ -41,7 +52,7 @@ async fn status(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    owner(&app, &user, id).await?;
+    owner(&app, &user, id, false).await?;
     let result:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_one(&app.db).await?;
     Ok(Json(result))
 }
@@ -51,7 +62,7 @@ async fn cancel(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    owner(&app, &user, id).await?;
+    owner(&app, &user, id, true).await?;
     sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&app.db).await?;
     Ok(Json(json!({"ok":true})))
 }
@@ -61,7 +72,7 @@ async fn retry(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    owner(&app, &user, id).await?;
+    owner(&app, &user, id, true).await?;
     let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&app.db).await?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));

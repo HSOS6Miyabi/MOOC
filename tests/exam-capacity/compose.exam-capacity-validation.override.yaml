@@ -1,0 +1,54 @@
+# Standalone test-only Compose specification.
+# It is intentionally invoked without compose.yaml or compose.app.yaml so the
+# production PostgreSQL binding at 15432 cannot be inherited.
+
+services:
+  postgres:
+    container_name: smartcourse-exam-capacity-validation-v2-postgres
+    image: postgres:17
+    environment:
+      POSTGRES_USER: exam_capacity_validation
+      POSTGRES_PASSWORD: ${EXAM_CAPACITY_POSTGRES_PASSWORD:?Set EXAM_CAPACITY_POSTGRES_PASSWORD}
+      POSTGRES_DB: exam_capacity_validation
+    ports:
+      - "127.0.0.1:15433:5432"
+    volumes:
+      - smartcourse-exam-capacity-validation-v2-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exam_capacity_validation -d exam_capacity_validation"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    container_name: smartcourse-exam-capacity-validation-v2-api
+    build:
+      context: ../../
+      dockerfile: Dockerfile
+    image: smartcourse-exam-capacity-validation-v2-api:local
+    environment:
+      DATABASE_URL: postgres://exam_capacity_validation:${EXAM_CAPACITY_POSTGRES_PASSWORD:?Set EXAM_CAPACITY_POSTGRES_PASSWORD}@postgres:5432/exam_capacity_validation
+      STORAGE_PATH: /data
+      BIND_ADDRESS: 0.0.0.0:18304
+      PUBLIC_URL: http://127.0.0.1:18304
+      ADMIN_TOKEN: ${EXAM_CAPACITY_ADMIN_TOKEN:?Set EXAM_CAPACITY_ADMIN_TOKEN}
+      CAS_URL: ""
+      LDAP_URL: ""
+      AI_BASE_URL: ""
+      AI_MODEL: ""
+      AI_API_KEY: ""
+    ports:
+      - "127.0.0.1:18304:18304"
+    volumes:
+      - ../.local/exam-capacity-validation/storage:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  smartcourse-exam-capacity-validation-v2-pgdata:
+    name: smartcourse-exam-capacity-validation-v2-pgdata
+
+networks:
+  default:
+    name: smartcourse-exam-capacity-validation-v2-network

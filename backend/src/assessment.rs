@@ -1,0 +1,1290 @@
+use crate::{
+    App, auth,
+    domain::{Error, Result, bad, forbidden, missing},
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, patch, post},
+};
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+use std::{collections::BTreeSet, sync::Arc};
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/classes/{class}/questions", get(bank).post(bank_create))
+        .route(
+            "/classes/{class}/questions/{id}",
+            patch(bank_update).delete(bank_delete),
+        )
+        .route("/classes/{class}/assessments", get(list).post(create))
+        .route("/assessments/{id}", get(detail).patch(update))
+        .route("/assessments/{id}/start", post(start))
+        .route("/assessments/{id}/attempts", get(attempts))
+        .route("/assessments/{id}/secure", get(secure_get).post(secure_set))
+        .route("/attempts/{id}", get(attempt_detail))
+        .route("/attempts/{id}/answers", patch(save))
+        .route("/attempts/{id}/submit", post(submit))
+        .route("/attempts/{id}/events", post(event))
+        .route("/attempts/{id}/grade", post(manual_grade))
+        .route("/attempts/{id}/regrade", post(regrade))
+        .route("/attempts/{id}/reset-session", post(reset_session))
+        .route("/attempts/{id}/run", post(run))
+        .route("/attempts/{id}/import-code", post(import_code))
+        .route("/attempts/{id}/jobs/{job}", get(attempt_job))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+}
+
+pub fn public_config(config: &Value) -> Value {
+    let mut config = config.clone();
+    if let Some(fields) = config.as_object_mut() {
+        fields.retain(|key, _| {
+            [
+                "instructions",
+                "opens_at",
+                "closes_at",
+                "duration_minutes",
+                "max_attempts",
+                "shuffle_questions",
+                "shuffle_options",
+                "single_session",
+                "disable_copy_paste",
+                "require_fullscreen",
+                "random_count",
+                "score_policy",
+                "release_scores",
+                "answer_release_at",
+            ]
+            .contains(&key.as_str())
+        });
+    }
+    config
+}
+
+pub fn timestamp(config: &Value, key: &str) -> Result<Option<DateTime<Utc>>> {
+    config
+        .get(key)
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            v.as_str()
+                .ok_or(bad("时间格式无效"))?
+                .parse()
+                .map_err(|_| bad("时间格式无效"))
+        })
+        .transpose()
+}
+
+pub fn validate_question(question: &mut Value) -> Result<()> {
+    if !question.is_object() {
+        return Err(bad("题目必须是对象"));
+    }
+    if question["id"].as_str().is_none() {
+        question["id"] = json!(Uuid::new_v4());
+    }
+    let id = crate::domain::required(question, "id")?;
+    if id.len() > 100 {
+        return Err(bad("题目编号过长"));
+    }
+    crate::domain::required(question, "prompt")?;
+    let points = question["points"].as_f64().unwrap_or(1.0);
+    if !points.is_finite() || points <= 0.0 || points > 1000.0 {
+        return Err(bad("题目分值无效"));
+    }
+    question["points"] = json!(points);
+    match crate::domain::text(question, "type") {
+        "single" | "multiple" => {
+            let options = question["options"]
+                .as_array()
+                .ok_or(bad("选择题缺少选项"))?;
+            if !(2..=26).contains(&options.len()) {
+                return Err(bad("选择题需要 2 至 26 个选项"));
+            }
+            let mut ids = BTreeSet::new();
+            for option in options {
+                let id = crate::domain::required(option, "id")?;
+                crate::domain::required(option, "text")?;
+                if !ids.insert(id.to_string()) {
+                    return Err(bad("选项编号重复"));
+                }
+            }
+            if question["type"] == "single" {
+                if !question["answer"].as_str().is_some_and(|v| ids.contains(v)) {
+                    return Err(bad("单选题正确答案无效"));
+                }
+            } else {
+                let answers = question["answer"]
+                    .as_array()
+                    .ok_or(bad("多选题正确答案无效"))?;
+                if answers.is_empty()
+                    || answers
+                        .iter()
+                        .any(|v| !v.as_str().is_some_and(|s| ids.contains(s)))
+                {
+                    return Err(bad("多选题正确答案无效"));
+                }
+            }
+        }
+        "fill" => {
+            let answers = question["answer"]
+                .as_array()
+                .ok_or(bad("填空题需要认可答案列表"))?;
+            if answers.is_empty()
+                || answers.len() > 30
+                || answers
+                    .iter()
+                    .any(|v| !v.as_str().is_some_and(|s| s.len() <= 1000))
+            {
+                return Err(bad("填空题认可答案无效"));
+            }
+        }
+        "open" => {}
+        "java" => {
+            let mode = question["judge_mode"].as_str().unwrap_or("stdin");
+            if !["stdin", "junit"].contains(&mode) {
+                return Err(bad("编程题判题方式无效"));
+            }
+            let entry = question["entrypoint"].as_str().unwrap_or("Main");
+            if !java_identifier(entry) {
+                return Err(bad("Java 入口类名称无效"));
+            }
+            if mode == "stdin" {
+                let tests = question["tests"]
+                    .as_array()
+                    .ok_or(bad("编程题需要测试用例"))?;
+                if tests.is_empty() || tests.len() > 100 {
+                    return Err(bad("测试用例数量无效"));
+                }
+                for test in tests {
+                    if !test["input"].is_string()
+                        || !test["expected"].is_string()
+                        || test["input"].as_str().unwrap().len() > 65536
+                        || test["expected"].as_str().unwrap().len() > 65536
+                    {
+                        return Err(bad("测试用例格式或长度无效"));
+                    }
+                    let weight = test["weight"].as_f64().unwrap_or(1.0);
+                    if !weight.is_finite() || weight <= 0.0 || weight > 1000.0 {
+                        return Err(bad("测试权重无效"));
+                    }
+                }
+            } else {
+                validate_files(&question["junit"])?;
+                let classes = question["junit_classes"]
+                    .as_array()
+                    .ok_or(bad("请选择 JUnit 测试类"))?;
+                if classes.is_empty()
+                    || classes.len() > 30
+                    || classes
+                        .iter()
+                        .any(|v| !v.as_str().is_some_and(java_identifier))
+                {
+                    return Err(bad("JUnit 测试类无效"));
+                }
+            }
+            let time = question["time_limit_ms"].as_i64().unwrap_or(3000);
+            let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
+            if !(100..=30000).contains(&time) || !(64..=2048).contains(&memory) {
+                return Err(bad("编程题资源限制无效"));
+            }
+        }
+        _ => return Err(bad("题型无效")),
+    }
+    Ok(())
+}
+
+pub fn java_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && value.split('.').all(|part| {
+            let mut chars = part.chars();
+            chars
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+                && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        })
+}
+pub fn validate_files(value: &Value) -> Result<()> {
+    let files = value.as_array().ok_or(bad("代码文件列表无效"))?;
+    if files.is_empty() || files.len() > 50 {
+        return Err(bad("需要 1 至 50 份 Java 源文件"));
+    }
+    let mut size = 0;
+    let mut names = BTreeSet::new();
+    for file in files {
+        let name = crate::domain::required(file, "name")?;
+        if !name.ends_with(".java")
+            || name.len() > 240
+            || name.contains('\\')
+            || name.split('/').any(|s| {
+                s.is_empty()
+                    || s == "."
+                    || s == ".."
+                    || !s.chars().all(|c| c.is_alphanumeric() || "._-$".contains(c))
+            })
+            || !names.insert(name)
+        {
+            return Err(bad("Java 文件路径无效或重复"));
+        }
+        let content = file["content"].as_str().ok_or(bad("代码内容无效"))?;
+        if content.contains('\0') {
+            return Err(bad("代码不能包含空字符"));
+        }
+        size += content.len();
+    }
+    if size > 2 * 1024 * 1024 {
+        return Err(bad("代码总长度不能超过 2 MiB"));
+    }
+    Ok(())
+}
+
+fn validate_config(config: &Value, mode: &str) -> Result<()> {
+    if !config.is_object() {
+        return Err(bad("考试配置无效"));
+    }
+    let opens = timestamp(config, "opens_at")?;
+    let closes = timestamp(config, "closes_at")?;
+    if opens.zip(closes).is_some_and(|(a, b)| a >= b) {
+        return Err(bad("关闭时间必须晚于开放时间"));
+    }
+    timestamp(config, "answer_release_at")?;
+    let minutes = config["duration_minutes"]
+        .as_i64()
+        .unwrap_or(if mode == "exam" { 60 } else { 10080 });
+    if !(1..=43200).contains(&minutes) {
+        return Err(bad("作答时长无效"));
+    }
+    let tries = config["max_attempts"]
+        .as_i64()
+        .unwrap_or(if mode == "exam" { 1 } else { 100 });
+    if !(1..=1000).contains(&tries) {
+        return Err(bad("作答次数无效"));
+    }
+    if let Some(policy) = config["score_policy"].as_str() {
+        if !["highest", "latest"].contains(&policy) {
+            return Err(bad("成绩选取策略无效"));
+        }
+    }
+    Ok(())
+}
+
+async fn exam_access(
+    app: &App,
+    user: &auth::User,
+    id: Uuid,
+    manage: bool,
+) -> Result<sqlx::postgres::PgRow> {
+    let row = sqlx::query("SELECT * FROM assessments WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(missing())?;
+    let class: Uuid = row.get("class_id");
+    if row.get::<bool, _>("deleted") && auth::class_access(app, user, class, true).await.is_err() {
+        return Err(missing());
+    }
+    if let Some(required) = auth::restricted_exam(app, user.id).await? {
+        if manage || required != id {
+            return Err(forbidden());
+        }
+        let member:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND status='active')").bind(class).bind(user.id).fetch_one(&app.db).await?;
+        if !member {
+            return Err(forbidden());
+        }
+    } else {
+        auth::class_access(app, user, class, manage).await?;
+    }
+    Ok(row)
+}
+
+async fn bank(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'spec',spec) FROM question_bank WHERE class_id=$1 ORDER BY created_at DESC").bind(class).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+async fn bank_create(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(mut spec): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let id = Uuid::new_v4();
+    spec["id"] = json!(id);
+    validate_question(&mut spec)?;
+    sqlx::query("INSERT INTO question_bank(id,class_id,spec) VALUES($1,$2,$3)")
+        .bind(id)
+        .bind(class)
+        .bind(&spec)
+        .execute(&app.db)
+        .await?;
+    Ok(Json(json!({"id":id,"spec":spec})))
+}
+async fn bank_update(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((class, id)): Path<(Uuid, Uuid)>,
+    Json(mut spec): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    spec["id"] = json!(id);
+    validate_question(&mut spec)?;
+    let result = sqlx::query("UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2")
+        .bind(class)
+        .bind(id)
+        .bind(spec)
+        .execute(&app.db)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    Ok(Json(json!({"ok":true})))
+}
+async fn bank_delete(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((class, id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    sqlx::query("DELETE FROM question_bank WHERE class_id=$1 AND id=$2")
+        .bind(class)
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+#[derive(serde::Deserialize)]
+struct ListOptions {
+    include_deleted: Option<bool>,
+}
+
+async fn list(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Query(options): Query<ListOptions>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, false).await?;
+    let manager = auth::class_access(&app, &user, class, true).await.is_ok();
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'title',a.title,'mode',a.mode,'published',a.published,'deleted',a.deleted,'config',a.config,'question_count',jsonb_array_length(a.questions),'revision',a.revision,'attempt_count',(SELECT count(*) FROM attempts WHERE assessment_id=a.id AND user_id=$3)) FROM assessments a WHERE class_id=$1 AND (NOT deleted OR ($2 AND $4)) AND ($2 OR published) ORDER BY created_at DESC").bind(class).bind(manager).bind(user.id).bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .map(|mut value| {
+            if !manager {
+                value["config"] = public_config(&value["config"]);
+            }
+            value
+        })
+        .collect();
+    Ok(Json(json!({"items":rows,"can_manage":manager})))
+}
+
+fn exam_body(body: &mut Value) -> Result<()> {
+    crate::domain::required(body, "title")?;
+    let mode = crate::domain::text(body, "mode").to_string();
+    if !["exam", "homework"].contains(&mode.as_str()) {
+        return Err(bad("作业考试类型无效"));
+    }
+    if body.get("config").is_none() {
+        body["config"] = json!({});
+    }
+    validate_config(&body["config"], &mode)?;
+    let published = body["published"].as_bool().unwrap_or(false);
+    let random_count = body["config"]["random_count"].as_u64();
+    let questions = body["questions"]
+        .as_array_mut()
+        .ok_or(bad("题目列表无效"))?;
+    if questions.len() > 200 {
+        return Err(bad("每份作业或试卷最多 200 题"));
+    }
+    let mut ids = BTreeSet::new();
+    for question in questions.iter_mut() {
+        validate_question(question)?;
+        if !ids.insert(question["id"].as_str().unwrap().to_string()) {
+            return Err(bad("题目编号重复"));
+        }
+    }
+    if published && questions.is_empty() {
+        return Err(bad("没有题目的作业不能发布"));
+    }
+    if let Some(count) = random_count {
+        if count == 0 || count > questions.len() as u64 {
+            return Err(bad("随机抽题数量无效"));
+        }
+    }
+    Ok(())
+}
+async fn create(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    exam_body(&mut body)?;
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO assessments(id,class_id,title,mode,config,questions,published) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(id).bind(class).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
+    Ok(Json(json!({"id":id})))
+}
+async fn update(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(mut body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    exam_access(&app, &user, id, true).await?;
+    if body["deleted"] == true && body.get("title").is_some() {
+        return Err(bad("请单独提交删除操作"));
+    }
+    if let Some(deleted) = body["deleted"]
+        .as_bool()
+        .filter(|_| body.get("title").is_none())
+    {
+        if deleted {
+            let active: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM attempts WHERE assessment_id=$1 AND status='working')",
+            )
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+            if active {
+                return Err(bad("仍有学生作答，不能删除"));
+            }
+        }
+        sqlx::query("UPDATE assessments SET deleted=$2 WHERE id=$1")
+            .bind(id)
+            .bind(deleted)
+            .execute(&app.db)
+            .await?;
+        if deleted {
+            sqlx::query("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1")
+                .bind(id)
+                .execute(&app.db)
+                .await?;
+        }
+        return Ok(Json(json!({"ok":true})));
+    }
+    exam_body(&mut body)?;
+    sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
+    Ok(Json(json!({"ok":true})))
+}
+async fn detail(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = exam_access(&app, &user, id, false).await?;
+    let manager = auth::class_access(&app, &user, row.get("class_id"), true)
+        .await
+        .is_ok();
+    if !manager && !row.get::<bool, _>("published") {
+        return Err(forbidden());
+    }
+    Ok(Json(
+        json!({"id":id,"class_id":row.get::<Uuid,_>("class_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{row.get::<Value,_>("config")}else{public_config(&row.get::<Value,_>("config"))},"published":row.get::<bool,_>("published"),"deleted":row.get::<bool,_>("deleted"),"revision":row.get::<i32,_>("revision"),"questions":if manager{row.get::<Value,_>("questions")}else{json!([])},"question_count":row.get::<Value,_>("questions").as_array().map_or(0,Vec::len),"can_manage":manager}),
+    ))
+}
+
+fn session_token(headers: &HeaderMap) -> String {
+    headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            s.split(';')
+                .find_map(|v| v.trim().strip_prefix("smartcourse_session="))
+        })
+        .unwrap_or("")
+        .into()
+}
+
+async fn start(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let exam = exam_access(&app, &user, id, false).await?;
+    if !exam.get::<bool, _>("published") {
+        return Err(bad("尚未发布"));
+    }
+    let config: Value = exam.get("config");
+    let mode: String = exam.get("mode");
+    let now = Utc::now();
+    if timestamp(&config, "opens_at")?.is_some_and(|v| v > now)
+        || timestamp(&config, "closes_at")?.is_some_and(|v| v <= now)
+    {
+        return Err(bad("当前不在作答时间内"));
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let working=sqlx::query("SELECT id,deadline,session_token FROM attempts WHERE assessment_id=$1 AND user_id=$2 AND status='working' FOR UPDATE").bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
+    if let Some(working) = working {
+        let attempt: Uuid = working.get("id");
+        if working.get::<DateTime<Utc>, _>("deadline") <= now {
+            finalize(&mut tx, attempt).await?;
+            tx.commit().await?;
+            return Err(bad("上次作答已截止并提交，请重新进入"));
+        }
+        if working.get::<String, _>("session_token").is_empty() {
+            sqlx::query("UPDATE attempts SET session_token=$2 WHERE id=$1")
+                .bind(attempt)
+                .bind(session_token(&headers))
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(Json(json!({"attempt_id":attempt,"resumed":true})));
+        }
+        if config["single_session"].as_bool().unwrap_or(mode == "exam")
+            && working.get::<String, _>("session_token") != session_token(&headers)
+        {
+            return Err(Error(
+                StatusCode::CONFLICT,
+                "已有其他登录会话正在作答，请联系教师恢复会话".into(),
+            ));
+        }
+        return Ok(Json(json!({"attempt_id":attempt,"resumed":true})));
+    }
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM attempts WHERE assessment_id=$1 AND user_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if count
+        >= config["max_attempts"]
+            .as_i64()
+            .unwrap_or(if mode == "exam" { 1 } else { 100 })
+    {
+        return Err(bad("作答次数已用尽"));
+    }
+    let mut questions: Vec<Value> =
+        serde_json::from_value(exam.get("questions")).map_err(anyhow::Error::from)?;
+    if config["shuffle_questions"]
+        .as_bool()
+        .unwrap_or(mode == "exam")
+        || config["random_count"].is_number()
+    {
+        questions.sort_by_cached_key(|_| Uuid::new_v4());
+    }
+    if let Some(count) = config["random_count"].as_u64() {
+        questions.truncate(count as usize);
+    }
+    if config["shuffle_options"]
+        .as_bool()
+        .unwrap_or(mode == "exam")
+    {
+        for question in &mut questions {
+            if let Some(options) = question["options"].as_array_mut() {
+                options.sort_by_cached_key(|_| Uuid::new_v4());
+            }
+        }
+    }
+    let minutes = config["duration_minutes"]
+        .as_i64()
+        .unwrap_or(if mode == "exam" { 60 } else { 10080 });
+    let mut deadline = now + Duration::minutes(minutes);
+    if let Some(close) = timestamp(&config, "closes_at")? {
+        deadline = deadline.min(close);
+    }
+    let secure_end:Option<DateTime<Utc>>=sqlx::query_scalar("SELECT min(s.ends_at) FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=now() AND s.ends_at>now()").bind(id).bind(user.id).fetch_one(&mut *tx).await?;
+    if let Some(end) = secure_end {
+        deadline = deadline.min(end);
+    }
+    let attempt = Uuid::new_v4();
+    sqlx::query("INSERT INTO attempts(id,assessment_id,user_id,questions,deadline,session_token,assessment_revision) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(attempt).bind(id).bind(user.id).bind(json!(questions)).bind(deadline).bind(session_token(&headers)).bind(exam.get::<i32,_>("revision")).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"attempt_id":attempt,"deadline":deadline,"resumed":false}),
+    ))
+}
+
+async fn attempt_access(
+    app: &App,
+    user: &auth::User,
+    id: Uuid,
+    headers: &HeaderMap,
+    manage: bool,
+) -> Result<sqlx::postgres::PgRow> {
+    let row=sqlx::query("SELECT t.*,a.class_id,a.config,a.mode,a.title FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.id=$1").bind(id).fetch_optional(&app.db).await?.ok_or(missing())?;
+    exam_access(app, user, row.get("assessment_id"), manage).await?;
+    if manage {
+        return Ok(row);
+    }
+    if row.get::<Uuid, _>("user_id") != user.id {
+        auth::class_access(app, user, row.get("class_id"), true).await?;
+    } else if row.get::<String, _>("status") == "working" {
+        let config: Value = row.get("config");
+        if config["single_session"]
+            .as_bool()
+            .unwrap_or(row.get::<String, _>("mode") == "exam")
+            && row.get::<String, _>("session_token") != session_token(headers)
+        {
+            return Err(Error(
+                StatusCode::CONFLICT,
+                "当前会话没有这次作答的编辑权限".into(),
+            ));
+        }
+    }
+    Ok(row)
+}
+
+async fn attempt_detail(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    let manager = auth::class_access(&app, &user, row.get("class_id"), true)
+        .await
+        .is_ok();
+    let config: Value = row.get("config");
+    let status: String = row.get("status");
+    let secure = auth::restricted_exam(&app, user.id).await?.is_some();
+    let scores = manager
+        || (!secure && status != "working" && config["release_scores"].as_bool().unwrap_or(false));
+    let reveal = manager
+        || (!secure
+            && status != "working"
+            && timestamp(&config, "answer_release_at")?.is_some_and(|v| v <= Utc::now()));
+    let questions: Value = row.get("questions");
+    let mut visible_questions = crate::domain::public_questions(&questions, manager);
+    if reveal && !manager {
+        if let (Some(original), Some(visible)) =
+            (questions.as_array(), visible_questions.as_array_mut())
+        {
+            for (original, visible) in original.iter().zip(visible) {
+                for field in ["answer", "explanation"] {
+                    if let Some(value) = original.get(field) {
+                        visible[field] = value.clone();
+                    }
+                }
+            }
+        }
+    }
+    let events = if manager {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT to_jsonb(e) FROM exam_events e WHERE attempt_id=$1 ORDER BY created_at",
+        )
+        .bind(id)
+        .fetch_all(&app.db)
+        .await?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(
+        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{row.get::<Value,_>("grading")}else{json!({})},"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"can_manage":manager}),
+    ))
+}
+
+fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
+    let object = answers.as_object().ok_or(bad("答案格式无效"))?;
+    if object.len() > 200 {
+        return Err(bad("答案数量过多"));
+    }
+    for (id, answer) in object {
+        let question = questions
+            .as_array()
+            .and_then(|v| v.iter().find(|q| q["id"] == *id))
+            .ok_or(bad("答案包含未知题目"))?;
+        match crate::domain::text(question, "type") {
+            "single" => {
+                if !answer.is_null()
+                    && !answer.as_str().is_some_and(|v| {
+                        question["options"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|o| o["id"] == v)
+                    })
+                {
+                    return Err(bad("选择题答案无效"));
+                }
+            }
+            "multiple" => {
+                let values = answer.as_array().ok_or(bad("多选题答案无效"))?;
+                if values.len() > 26
+                    || values.iter().any(|v| {
+                        !v.as_str().is_some_and(|v| {
+                            question["options"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|o| o["id"] == v)
+                        })
+                    })
+                {
+                    return Err(bad("多选题答案无效"));
+                }
+            }
+            "fill" | "open" => {
+                if !answer.as_str().is_some_and(|v| v.len() <= 100000) {
+                    return Err(bad("文本答案无效或过长"));
+                }
+            }
+            "java" => validate_files(&answer["files"])?,
+            _ => return Err(bad("题型无效")),
+        }
+    }
+    Ok(())
+}
+
+async fn save(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id {
+        return Err(forbidden());
+    }
+    validate_answers(&row.get::<Value, _>("questions"), &body["answers"])?;
+    let mut tx = app.db.begin().await?;
+    let current =
+        sqlx::query("SELECT status,deadline,version FROM attempts WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if current.get::<String, _>("status") != "working" {
+        return Err(bad("本次作答已经提交"));
+    }
+    if current.get::<DateTime<Utc>, _>("deadline") <= Utc::now() {
+        finalize(&mut tx, id).await?;
+        tx.commit().await?;
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "作答已截止，已提交保存的答案".into(),
+        ));
+    }
+    if body["version"].as_i64() != Some(current.get::<i32, _>("version") as i64) {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "答案版本已变化，请刷新后恢复最新内容".into(),
+        ));
+    }
+    let version: i32 = sqlx::query_scalar(
+        "UPDATE attempts SET answers=$2,version=version+1 WHERE id=$1 RETURNING version",
+    )
+    .bind(id)
+    .bind(&body["answers"])
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"version":version,"saved_at":Utc::now()})))
+}
+
+pub async fn finalize(connection: &mut PgConnection, id: Uuid) -> Result<()> {
+    let row = sqlx::query("SELECT * FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *connection)
+        .await?;
+    if row.get::<String, _>("status") != "working" {
+        return Ok(());
+    }
+    grade_submission(connection, &row, false).await
+}
+async fn grade_submission(
+    connection: &mut PgConnection,
+    row: &sqlx::postgres::PgRow,
+    regrade: bool,
+) -> Result<()> {
+    let id: Uuid = row.get("id");
+    if regrade {
+        sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE kind='judge' AND payload->>'attempt_id'=$1 AND status IN ('queued','running')").bind(id.to_string()).execute(&mut *connection).await?;
+    }
+    let questions: Value = row.get("questions");
+    let answers: Value = row.get("answers");
+    let previous_grading: Value = row.get("grading");
+    let generation = row.get::<i32, _>("grading_revision") + if regrade { 1 } else { 0 };
+    let class: Uuid = sqlx::query_scalar("SELECT class_id FROM assessments WHERE id=$1")
+        .bind(row.get::<Uuid, _>("assessment_id"))
+        .fetch_one(&mut *connection)
+        .await?;
+    let mut grading = serde_json::Map::new();
+    let mut pending = false;
+    let mut score = 0.0;
+    for question in questions.as_array().ok_or(bad("试题数据无效"))? {
+        let key = question["id"].as_str().ok_or(bad("题目编号无效"))?;
+        let answer = &answers[key];
+        let max = question["points"].as_f64().unwrap_or(1.0);
+        if regrade
+            && previous_grading[key]["manual_override"]
+                .as_bool()
+                .unwrap_or(false)
+        {
+            score += previous_grading[key]["score"].as_f64().unwrap_or(0.0);
+            grading.insert(key.into(), previous_grading[key].clone());
+            continue;
+        }
+        if let Some(points) = crate::domain::objective_grade(question, answer) {
+            score += points;
+            grading.insert(
+                key.into(),
+                json!({"status":"graded","score":points,"max_score":max}),
+            );
+        } else if answer.is_null() || answer.as_str() == Some("") {
+            grading.insert(
+                key.into(),
+                json!({"status":"graded","score":0,"max_score":max}),
+            );
+        } else if question["type"] == "java" {
+            let job = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'judge',$2,$3,$4)",
+            )
+            .bind(job)
+            .bind(json!({"attempt_id":id,"question_id":key,"generation":generation}))
+            .bind(row.get::<Uuid, _>("user_id"))
+            .bind(class)
+            .execute(&mut *connection)
+            .await?;
+            grading.insert(
+                key.into(),
+                json!({"status":"queued","score":null,"max_score":max,"job_id":job}),
+            );
+            pending = true;
+        } else {
+            grading.insert(
+                key.into(),
+                json!({"status":"manual","score":null,"max_score":max}),
+            );
+            pending = true;
+        }
+    }
+    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,now()),version=version+1,grading_revision=$5 WHERE id=$1")
+        .bind(id).bind(if pending{"submitted"}else{"graded"}).bind(json!(grading)).bind(if pending{None}else{Some(score)}).bind(generation).execute(&mut *connection).await?;
+    Ok(())
+}
+
+async fn submit(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let prior = attempt_access(&app, &user, id, &headers, false).await?;
+    if prior.get::<Uuid, _>("user_id") != user.id {
+        return Err(forbidden());
+    }
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT * FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if row.get::<String, _>("status") == "working" {
+        if row.get::<DateTime<Utc>, _>("deadline") > Utc::now() && body.get("answers").is_some() {
+            validate_answers(&row.get::<Value, _>("questions"), &body["answers"])?;
+            if body["version"].as_i64() != Some(row.get::<i32, _>("version") as i64) {
+                return Err(Error(StatusCode::CONFLICT, "答案版本已变化".into()));
+            }
+            sqlx::query("UPDATE attempts SET answers=$2 WHERE id=$1")
+                .bind(id)
+                .bind(&body["answers"])
+                .execute(&mut *tx)
+                .await?;
+        }
+        finalize(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn attempts(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let exam = exam_access(&app, &user, id, false).await?;
+    let manager = auth::class_access(&app, &user, exam.get("class_id"), true)
+        .await
+        .is_ok();
+    let scores = manager
+        || (exam.get::<Value, _>("config")["release_scores"]
+            .as_bool()
+            .unwrap_or(false)
+            && auth::restricted_exam(&app, user.id).await?.is_none());
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+async fn manual_grade(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let access = attempt_access(&app, &user, id, &headers, true).await?;
+    let class: Uuid = access.get("class_id");
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT * FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if row.get::<String, _>("status") == "working" {
+        return Err(bad("学生仍在作答"));
+    }
+    let questions: Value = row.get("questions");
+    let mut grading: Value = row.get("grading");
+    let scores = body["grades"].as_object().ok_or(bad("评分格式无效"))?;
+    for (key, value) in scores {
+        let question = questions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| q["id"] == *key)
+            .ok_or(bad("题目不存在"))?;
+        let points = value["score"].as_f64().ok_or(bad("分值无效"))?;
+        let max = question["points"].as_f64().unwrap_or(1.0);
+        if !points.is_finite() || points < 0.0 || points > max {
+            return Err(bad("评分超出题目分值"));
+        }
+        grading[key] = json!({"status":"graded","score":points,"max_score":max,"comment":value["comment"].as_str().unwrap_or(""),"manual_override":true});
+        sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE kind='judge' AND payload->>'attempt_id'=$1 AND payload->>'question_id'=$2 AND status IN ('queued','running')").bind(id.to_string()).bind(key).execute(&mut *tx).await?;
+    }
+    update_grade(&mut tx, id, &grading).await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'manual_grade',$4)").bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"attempt_id":id,"grades":scores})).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+async fn reset_session(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, true).await?;
+    let result = sqlx::query(
+        "UPDATE attempts SET session_token='' WHERE id=$1 AND status='working' AND deadline>now()",
+    )
+    .bind(id)
+    .execute(&app.db)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(bad("只有仍在有效时间内的作答可以恢复会话"));
+    }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'attempt_session_reset',$4)").bind(Uuid::new_v4()).bind(user.id).bind(row.get::<Uuid,_>("class_id")).bind(json!({"attempt_id":id})).execute(&app.db).await?;
+    Ok(Json(json!({"ok":true})))
+}
+pub async fn update_grade(connection: &mut PgConnection, id: Uuid, grading: &Value) -> Result<()> {
+    let entries = grading.as_object().ok_or(bad("评分数据无效"))?;
+    let complete = entries.values().all(|g| g["status"] == "graded");
+    let score = if complete {
+        Some(
+            entries
+                .values()
+                .filter_map(|g| g["score"].as_f64())
+                .sum::<f64>(),
+        )
+    } else {
+        None
+    };
+    sqlx::query("UPDATE attempts SET grading=$2,score=$3,status=$4 WHERE id=$1")
+        .bind(id)
+        .bind(grading)
+        .bind(score)
+        .bind(if complete { "graded" } else { "submitted" })
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+async fn regrade(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    attempt_access(&app, &user, id, &headers, true).await?;
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT * FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if row.get::<String, _>("status") == "working" {
+        return Err(bad("学生仍在作答"));
+    }
+    grade_submission(&mut tx, &row, true).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+async fn event(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id {
+        return Err(forbidden());
+    }
+    let kind = crate::domain::required(&body, "kind")?;
+    if ![
+        "visibility_hidden",
+        "visibility_visible",
+        "fullscreen_exit",
+        "fullscreen_enter",
+        "paste_blocked",
+        "copy_blocked",
+        "reconnected",
+    ]
+    .contains(&kind)
+    {
+        return Err(bad("事件类型无效"));
+    }
+    sqlx::query("INSERT INTO exam_events(id,attempt_id,kind,details) VALUES($1,$2,$3,$4)")
+        .bind(Uuid::new_v4())
+        .bind(id)
+        .bind(kind)
+        .bind(body.get("details").cloned().unwrap_or(json!({})))
+        .execute(&app.db)
+        .await?;
+    Ok(Json(json!({"ok":true})))
+}
+async fn run(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id
+        || row.get::<String, _>("status") != "working"
+        || row.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
+    {
+        return Err(forbidden());
+    }
+    let questions: Value = row.get("questions");
+    let key = crate::domain::required(&body, "question_id")?;
+    let question = questions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["id"] == key && q["type"] == "java")
+        .ok_or(bad("编程题不存在"))?;
+    validate_files(&body["files"])?;
+    let stdin = body["stdin"].as_str().unwrap_or("");
+    if stdin.len() > 65536 {
+        return Err(bad("输入过长"));
+    }
+    let queued:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE owner_id=$1 AND kind='java_run' AND status IN ('queued','running')").bind(user.id).fetch_one(&app.db).await?;
+    if queued >= 3 {
+        return Err(Error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "请等待已有运行任务完成".into(),
+        ));
+    }
+    let job = Uuid::new_v4();
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"stdin":stdin,"entrypoint":question["entrypoint"].as_str().unwrap_or("Main"),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&app.db).await?;
+    Ok(Json(json!({"job_id":job})))
+}
+async fn attempt_job(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((id, job)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id {
+        auth::class_access(&app, &user, row.get("class_id"), true).await?;
+    }
+    let result:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'progress',progress,'result',result,'error',error) FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind='java_run'").bind(job).bind(id.to_string()).fetch_optional(&app.db).await?;
+    Ok(Json(result.ok_or(missing())?))
+}
+
+async fn secure_get(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    exam_access(&app, &user, id, true).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('participants',COALESCE((SELECT jsonb_agg(user_id) FROM secure_exam_participants WHERE policy_id=s.id),'[]'::jsonb)) FROM secure_exams s WHERE assessment_id=$1 ORDER BY starts_at DESC").bind(id).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+async fn secure_set(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let exam = exam_access(&app, &user, id, true).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("LOCK TABLE secure_exams IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    if body["enabled"].as_bool() == Some(false) {
+        sqlx::query("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(Json(json!({"ok":true})));
+    }
+    if exam.get::<String, _>("mode") != "exam" || !exam.get::<bool, _>("published") {
+        return Err(bad("只能为已发布的考试启用安全模式"));
+    }
+    let start = timestamp(&body, "starts_at")?.unwrap_or_else(Utc::now);
+    let end = timestamp(&body, "ends_at")?.ok_or(bad("必须设置统一结束时间"))?;
+    if end <= start || end <= Utc::now() {
+        return Err(bad("安全考试结束时间无效"));
+    }
+    let participants = body["participants"]
+        .as_array()
+        .ok_or(bad("请选择考试名单"))?;
+    if participants.is_empty() || participants.len() > 10000 {
+        return Err(bad("考试名单数量无效"));
+    }
+    let class: Uuid = exam.get("class_id");
+    let mut ids = BTreeSet::new();
+    for participant in participants {
+        let target = participant
+            .as_str()
+            .and_then(|v| v.parse::<Uuid>().ok())
+            .ok_or(bad("考试名单编号无效"))?;
+        let member:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND role='student' AND status='active')").bind(class).bind(target).fetch_one(&mut *tx).await?;
+        if !member {
+            return Err(bad("考试名单只能包含本班已加入的学生"));
+        }
+        let conflict:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=$1 AND s.enabled AND s.assessment_id<>$2 AND s.starts_at<$4 AND s.ends_at>$3)").bind(target).bind(id).bind(start).bind(end).fetch_one(&mut *tx).await?;
+        if conflict {
+            return Err(bad("名单中有学生的安全考试时间冲突"));
+        }
+        ids.insert(target);
+    }
+    sqlx::query("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let policy = Uuid::new_v4();
+    sqlx::query("INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by) VALUES($1,$2,$3,$4,$5)").bind(policy).bind(id).bind(start).bind(end).bind(user.id).execute(&mut *tx).await?;
+    for target in ids {
+        sqlx::query("INSERT INTO secure_exam_participants(policy_id,user_id) VALUES($1,$2)")
+            .bind(policy)
+            .bind(target)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_enabled',$4)").bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"assessment_id":id,"policy_id":policy,"starts_at":start,"ends_at":end})).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id":policy})))
+}
+
+#[derive(serde::Deserialize)]
+struct CodeImport {
+    question_id: String,
+}
+
+async fn import_code(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(context): Query<CodeImport>,
+    mut multipart: Multipart,
+) -> Result<Json<Value>> {
+    use std::io::Read;
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id
+        || row.get::<String, _>("status") != "working"
+        || row.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
+    {
+        return Err(forbidden());
+    }
+    let questions: Value = row.get("questions");
+    if !questions
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|q| q["id"] == context.question_id && q["type"] == "java")
+    {
+        return Err(bad("编程题不存在"));
+    }
+    let mut files = Vec::new();
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| bad("上传数据无效"))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let name = field.file_name().unwrap_or("").to_string();
+        let bytes = field.bytes().await.map_err(|_| bad("代码文件读取失败"))?;
+        if name.to_ascii_lowercase().ends_with(".zip") {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+                .map_err(|_| bad("ZIP 文件无效"))?;
+            if archive.len() > 1000 {
+                return Err(bad("ZIP 内的文件数量过多"));
+            }
+            for index in 0..archive.len() {
+                let file = archive
+                    .by_index(index)
+                    .map_err(|_| bad("ZIP 文件读取失败"))?;
+                if file.is_dir() || !file.name().ends_with(".java") {
+                    continue;
+                }
+                let name = file.name().to_string();
+                let mut content = Vec::new();
+                file.take(2 * 1024 * 1024 + 1)
+                    .read_to_end(&mut content)
+                    .map_err(|_| bad("ZIP 解压失败"))?;
+                if content.len() > 2 * 1024 * 1024 {
+                    return Err(bad("源文件过长"));
+                }
+                let content =
+                    String::from_utf8(content).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
+                files.push(json!({"name":name,"content":content}));
+                if files.len() > 50 {
+                    return Err(bad("Java 文件数量过多"));
+                }
+            }
+        } else if name.ends_with(".java") {
+            let content =
+                String::from_utf8(bytes.to_vec()).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
+            files.push(json!({"name":name,"content":content}));
+        } else {
+            return Err(bad("请选择 Java 源文件或 ZIP"));
+        }
+    }
+    let files = json!(files);
+    validate_files(&files)?;
+    Ok(Json(json!({"files":files})))
+}
+
+pub async fn submit_expired(app: &App) -> Result<()> {
+    for _ in 0..100 {
+        let mut tx = app.db.begin().await?;
+        let id:Option<Uuid>=sqlx::query_scalar("SELECT id FROM attempts WHERE status='working' AND deadline<=now() ORDER BY deadline FOR UPDATE SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await?;
+        let Some(id) = id else {
+            break;
+        };
+        finalize(&mut tx, id).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}

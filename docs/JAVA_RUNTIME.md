@@ -1,6 +1,6 @@
 # Java 判题运行环境设计
 
-本部分尚待实现。执行环境与教学 API 分别部署，学生提交通过异步任务发送到内部 Piston 服务。
+执行环境与教学 API 分别部署，学生提交通过异步任务发送到内部 Piston 服务。Rust 执行器位于 backend/src/judging.rs，运行包位于 deploy/piston。
 
 ## 自定义 Java 21 运行包
 
@@ -26,6 +26,18 @@ build_platform 使用 docker- 加目标镜像的发行版 ID，例如 docker-deb
 
 Piston 的 files 是有序数组，首项是主要文件。compile 接收所有 UTF-8 文件名，run 接收主要文件名及 args。程序输入通过 stdin 传递。[执行实现](https://github.com/engineer-man/piston/blob/master/api/src/job.js)
 
-本系统需要同时实现标准输入输出测试和教师 JUnit 测试。教师依赖由运行环境预先提供，执行时不联网下载依赖。程序、测试用例、编译输出和运行结果按任务分别保存，隐藏测试及参考答案不返回学生端。
+系统执行标准输入输出测试和教师 JUnit 测试。教师依赖由运行环境预先提供，执行时不联网下载依赖。程序、测试用例、编译输出和运行结果按任务分别保存，隐藏测试及参考答案不返回学生端。
 
-Java 21 和 JUnit 运行包、Rust 判题执行器及相关界面尚未编写，不能依据此设计认定编程题功能已经完成。
+## 执行限制与评分
+
+compose.judge.yaml 将编译墙钟时间设为 60 秒、编译 CPU 时间设为 30 秒、编译内存设为 1 GiB。运行请求最多使用 30 秒 CPU 时间、32 秒墙钟时间和 2 GiB 内存。Rust HTTP 请求超时为 120 秒。
+
+标准输入输出题按测试权重计算成绩。JUnit 通过独立的可信运行器输出测试计数，学生代码使用受限的 ProtectionDomain；程序、教师测试及运行器分别编译和加载。运行环境的进程和资源限制仍由 Piston 执行。
+
+评分任务保存作答版本和任务租约。人工修改成绩或重新评分后，旧任务不能覆盖当前成绩。学生通过作答接口读取已公布的成绩；通用判题任务结果仅供教师读取。
+
+## 运行检查
+
+已在 Ubuntu2 构建 smartcourse-piston:test，并检查十项运行行为：多文件与 UTF-8、标准输入输出、编译错误、运行超时、内存限制、JUnit 成功和失败及部分得分、文件和进程权限、反射限制，以及提前退出或伪造评分输出。结果保存在 tests/.local/piston-java-validation.json。
+
+Rust 队列与 API 的完整集成检查通过，脚本位于 tests/java-judge/。覆盖中文输入输出、JUnit 正确与部分评分、编译失败、任务重试和人工评分保留。运行参数固定 file.encoding、stdout.encoding、stderr.encoding 为 UTF-8，语言环境使用 C.UTF-8。

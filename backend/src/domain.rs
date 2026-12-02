@@ -140,8 +140,34 @@ pub fn public_questions(questions: &Value, reveal: bool) -> Value {
             .map(|q| {
                 let mut q = q.clone();
                 if let Some(o) = q.as_object_mut() {
-                    for k in ["answer", "explanation", "tests", "junit", "dependencies"] {
-                        o.remove(k);
+                    o.retain(|key, _| {
+                        [
+                            "id",
+                            "type",
+                            "prompt",
+                            "points",
+                            "options",
+                            "samples",
+                            "starter_files",
+                            "entrypoint",
+                            "judge_mode",
+                            "time_limit_ms",
+                            "memory_limit_mb",
+                            "topics",
+                            "difficulty",
+                            "trim",
+                            "ignore_case",
+                            "public_junit",
+                            "public_junit_classes",
+                        ]
+                        .contains(&key.as_str())
+                    });
+                    if let Some(options) = o.get_mut("options").and_then(Value::as_array_mut) {
+                        for option in options {
+                            if let Some(fields) = option.as_object_mut() {
+                                fields.retain(|key, _| ["id", "text"].contains(&key.as_str()));
+                            }
+                        }
                     }
                 }
                 q

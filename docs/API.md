@@ -1,0 +1,78 @@
+# 接口说明
+
+API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.json 获取路径、方法、认证及错误响应目录。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
+
+## 权限与访问状态
+
+教学班中的成员、讨论、学习记录和考试分别授权。共享集合的所有者与协作教师管理集合，学生通过已经加入的教学班读取已发布且到达开放时间的内容。
+
+/me 返回 user 和 required_exam_id。required_exam_id 有值时，仅可读取指定考试、创建或继续对应作答、提交及退出登录。其他业务接口返回 423。普通考试作答期间，AI 请求同样受到服务端限制。
+
+## 主要接口
+
+| 范围 | 路径 |
+| --- | --- |
+| 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
+| 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
+| 入班链接 | /classes/{id}/invites、/join/{token} |
+| 共享内容 | /collections、/collections/{id}/collaborators、/collections/{id}/items |
+| 内容修订 | /collections/{id}/items/{item}/revisions |
+| 班级关联 | /classes/{id}/collections |
+| 文件与预览 | /assets、/assets/{id}/metadata、/assets/{id}/preview |
+| 分片上传 | /uploads、/uploads/{id}/chunks/{position}、/uploads/{id}/complete |
+| 编码任务 | /assets/{id}/encode、/media/encoders、/jobs/{id} |
+| 评论 | /classes/{id}/comments |
+| 学习记录 | /classes/{class}/items/{item}/learning、/classes/{class}/progress |
+| 统计 | /classes/{class}/statistics、/classes/{class}/assessment-statistics |
+| 题库和考试 | /classes/{class}/questions、/classes/{class}/assessments、/assessments/{id} |
+| 作答 | /assessments/{id}/start、/attempts/{id}/answers、/attempts/{id}/submit |
+| 评分 | /attempts/{id}/grade、/attempts/{id}/regrade |
+| 安全考试 | /assessments/{id}/secure |
+| Java | /attempts/{id}/run、/attempts/{id}/import-code、/attempts/{id}/jobs/{job} |
+| 质量与相似度 | /attempts/{id}/quality、/assessments/{id}/similarity |
+| AI | /assistant/options、/assistant/conversations、/assistant/conversations/{id}/messages |
+
+## 创建作业或考试
+
+POST /classes/{class}/assessments 接收：
+
+```json
+{
+  "title": "Java 基础练习",
+  "mode": "homework",
+  "published": true,
+  "config": {
+    "duration_minutes": 60,
+    "max_attempts": 2,
+    "shuffle_questions": true,
+    "shuffle_options": true,
+    "single_session": true,
+    "score_policy": "highest",
+    "release_scores": false
+  },
+  "questions": [
+    {"id":"q1","type":"single","prompt":"选择正确选项","points":10,"options":[{"id":"A","text":"选项 A"},{"id":"B","text":"选项 B"}],"answer":"A"},
+    {"id":"q2","type":"open","prompt":"解释你的思路","points":10}
+  ]
+}
+```
+
+mode 为 homework 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。详细输入约束由 backend/src/assessment.rs 校验。
+
+POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果。学生端响应不包含隐藏测试或未公布的标准答案。
+
+## 安全考试名单
+
+POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组、starts_at 与 ends_at。时间使用 RFC 3339。学生必须是本班有效成员，名单内不同考试的有效时间不得重叠。发送 {"enabled":false} 统一解除。
+
+## 媒体与任务
+
+POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。完成后调用 /complete。
+
+VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。
+
+## AI 与代码审阅
+
+创建对话时提供 class_id，可选 item_id 或作业 assessment_id。消息接口接收 content，回复包含 content 和 sources。对话只属于创建者。
+
+质量审阅请求包含 question_id、rounds、dimensions 和 guidelines。每个维度有 name 与 max，满分合计为 100。报告独立保存，不修改作答成绩。质量报告与相似度结果仅教师可见。

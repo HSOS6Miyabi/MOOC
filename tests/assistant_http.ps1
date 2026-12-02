@@ -1,0 +1,444 @@
+param(
+    [string]$DatabaseUrl = 'postgres://smartcourse:smartcourse-local-development@127.0.0.1:15432/smartcourse',
+    [string]$ApiExecutable = 'target\assessment-test\debug\smartcourse.exe',
+    [int]$ApiPort = 18314,
+    [int]$MockPort = 18315,
+    [string]$AllowedOrigin = 'http://localhost:5173'
+)
+
+$ErrorActionPreference = 'Stop'
+$script:ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$script:ApiRoot = "http://127.0.0.1:$ApiPort"
+$script:MockRoot = "http://127.0.0.1:$MockPort"
+$script:AllowedOrigin = $AllowedOrigin
+$script:HttpClient = [System.Net.Http.HttpClient]::new()
+$script:HttpClient.Timeout = [TimeSpan]::FromSeconds(15)
+$script:ApiProcess = $null
+$script:MockProcess = $null
+$script:Seeded = $false
+
+function Invoke-DbSql {
+    param([Parameter(Mandatory)][string]$Sql)
+    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "PostgreSQL command failed with exit code $exitCode."
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function ConvertTo-SqlLiteral {
+    param([Parameter(Mandatory)][string]$Value)
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function Invoke-Api {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Cookie,
+        [string]$Origin,
+        [AllowNull()][object]$Body
+    )
+
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::new($Method),
+        "$($Root.TrimEnd('/'))$Path"
+    )
+    if ($Origin) {
+        $null = $request.Headers.TryAddWithoutValidation('Origin', $Origin)
+    }
+    if ($Cookie) {
+        $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+    }
+    if ($null -ne $Body) {
+        $json = ConvertTo-Json -InputObject $Body -Depth 30 -Compress
+        $request.Content = [System.Net.Http.StringContent]::new(
+            $json,
+            [System.Text.Encoding]::UTF8,
+            'application/json'
+        )
+    }
+
+    try {
+        $response = $script:HttpClient.SendAsync($request).GetAwaiter().GetResult()
+        try {
+            $responseBody = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $payload = $null
+            if (-not [string]::IsNullOrWhiteSpace($responseBody)) {
+                try {
+                    $payload = ConvertFrom-Json -InputObject $responseBody -AsHashtable -DateKind String
+                }
+                catch {
+                    $payload = $null
+                }
+            }
+            return [pscustomobject]@{
+                Status = [int]$response.StatusCode
+                Json = $payload
+                Text = $responseBody
+            }
+        }
+        finally {
+            $response.Dispose()
+        }
+    }
+    finally {
+        $request.Dispose()
+    }
+}
+
+function Assert-Status {
+    param(
+        [Parameter(Mandatory)][object]$Response,
+        [Parameter(Mandatory)][int]$Expected,
+        [Parameter(Mandatory)][string]$Label
+    )
+    if ($Response.Status -ne $Expected) {
+        throw "FAILED $Label (expected HTTP $Expected, received $($Response.Status): $($Response.Text))"
+    }
+    Write-Output "PASS $Label (HTTP $Expected)"
+}
+
+function Assert-True {
+    param([bool]$Condition, [string]$Label)
+    if (-not $Condition) {
+        throw "FAILED $Label"
+    }
+    Write-Output "PASS $Label"
+}
+
+function Wait-HttpReady {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
+        [Parameter(Mandatory)][string]$Label
+    )
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        $Process.Refresh()
+        if ($Process.HasExited) {
+            throw "$Label exited before its health endpoint became available (exit code $($Process.ExitCode))."
+        }
+        try {
+            $response = Invoke-Api -Root $Root -Method GET -Path $Path
+            if ($response.Status -eq 200) {
+                Write-Output "PASS $Label health (HTTP 200)"
+                return
+            }
+        }
+        catch {
+            Start-Sleep -Milliseconds 250
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "$Label did not become ready within 10 seconds."
+}
+
+function Start-MockAndApi {
+    param([Parameter(Mandatory)][string]$Executable)
+
+    $occupied = @(
+        Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalPort -in @($ApiPort, $MockPort) }
+    )
+    if ($occupied.Count -gt 0) {
+        throw "Test ports are already in use: $($occupied.LocalPort -join ', ')."
+    }
+    $node = Get-Command node.exe -ErrorAction Stop
+    $mockScript = Join-Path $PSScriptRoot 'mock_openai_server.mjs'
+    $script:MockProcess = Start-Process -FilePath $node.Source -ArgumentList @($mockScript, [string]$MockPort) -WorkingDirectory $script:ProjectRoot -WindowStyle Hidden -PassThru
+    Wait-HttpReady -Root $script:MockRoot -Path '/__health' -Process $script:MockProcess -Label 'OpenAI-compatible mock'
+
+    $environmentNames = @('DATABASE_URL', 'ADMIN_TOKEN', 'BIND_ADDRESS', 'PUBLIC_URL', 'AI_BASE_URL', 'AI_MODEL', 'RUST_LOG')
+    $previousEnvironment = @{}
+    foreach ($name in $environmentNames) {
+        $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    try {
+        $env:DATABASE_URL = $DatabaseUrl
+        $env:ADMIN_TOKEN = 'smartcourse-development-admin-token-2026'
+        $env:BIND_ADDRESS = "127.0.0.1:$ApiPort"
+        $env:PUBLIC_URL = $script:AllowedOrigin
+        $env:AI_BASE_URL = "$($script:MockRoot)/v1"
+        $env:AI_MODEL = 'smartcourse-test-model'
+        $env:RUST_LOG = 'warn'
+        $script:ApiProcess = Start-Process -FilePath $Executable -WorkingDirectory $script:ProjectRoot -WindowStyle Hidden -PassThru
+    }
+    finally {
+        foreach ($name in $environmentNames) {
+            $value = $previousEnvironment[$name]
+            if ($null -eq $value) {
+                Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+            }
+        }
+    }
+    Wait-HttpReady -Root $script:ApiRoot -Path '/api/v1/health' -Process $script:ApiProcess -Label 'Assistant test API'
+}
+
+function Get-MockStats {
+    $response = Invoke-Api -Root $script:MockRoot -Method GET -Path '/__stats'
+    $null = Assert-Status $response 200 'mock model statistics'
+    return $response.Json
+}
+
+function New-Conversation {
+    param([string]$Cookie, [string]$ClassId)
+    $response = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $Cookie -Origin $script:AllowedOrigin -Body @{ class_id = $ClassId }
+    $null = Assert-Status $response 200 'student creates an assistant conversation'
+    return [string]$response.Json.id
+}
+
+$suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$teacherId = [guid]::NewGuid().ToString()
+$studentAId = [guid]::NewGuid().ToString()
+$studentBId = [guid]::NewGuid().ToString()
+$studentCId = [guid]::NewGuid().ToString()
+$outsiderId = [guid]::NewGuid().ToString()
+$classId = [guid]::NewGuid().ToString()
+$examId = [guid]::NewGuid().ToString()
+$homeworkId = [guid]::NewGuid().ToString()
+$teacherName = "it-assistant-teacher-$suffix"
+$studentAName = "it-assistant-student-a-$suffix"
+$studentBName = "it-assistant-student-b-$suffix"
+$studentCName = "it-assistant-student-c-$suffix"
+$outsiderName = "it-assistant-outsider-$suffix"
+$teacherSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$studentASession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$studentBSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$studentCSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$outsiderSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$className = "Assistant Integration Class $suffix"
+$examTitle = "Assistant Exam Lock $suffix"
+$homeworkTitle = "Assistant Homework Context $suffix"
+$userIds = @($teacherId, $studentAId, $studentBId, $studentCId, $outsiderId)
+$seeded = $false
+
+try {
+    $resolvedExecutable = (Resolve-Path -LiteralPath $ApiExecutable).Path
+    Start-MockAndApi -Executable $resolvedExecutable
+
+    $opens = [DateTimeOffset]::UtcNow.AddMinutes(-5).ToString('O')
+    $closes = [DateTimeOffset]::UtcNow.AddHours(2).ToString('O')
+    $configJson = ConvertTo-Json -InputObject @{
+        duration_minutes = 30
+        max_attempts = 1
+        single_session = $true
+        shuffle_questions = $false
+        opens_at = $opens
+        closes_at = $closes
+        answer_release_at = $closes
+        release_scores = $false
+    } -Depth 10 -Compress
+    $questionsJson = ConvertTo-Json -InputObject @(
+        @{
+            id = 'ai-exam-open'
+            type = 'open'
+            prompt = 'Explain the concept in your own words.'
+            points = 1
+        }
+    ) -Depth 10 -Compress
+    $homeworkQuestionsJson = ConvertTo-Json -InputObject @(
+        @{
+            id = 'ai-homework-choice'
+            type = 'single'
+            prompt = 'HOMEWORK_SAFE_PROMPT_515 Explain the role of a loop invariant.'
+            points = 2
+            options = @(
+                @{ id = 'loop-option-a'; text = 'A property that stays true through loop iterations' },
+                @{ id = 'loop-option-b'; text = 'A value that is always zero' }
+            )
+            answer = 'PRIVATE_HOMEWORK_ANSWER_481'
+            explanation = 'PRIVATE_HOMEWORK_EXPLANATION_672'
+        },
+        @{
+            id = 'ai-homework-java'
+            type = 'java'
+            prompt = 'JAVA_PROMPT_WITH_PRIVATE_TESTS_902'
+            points = 4
+            judge_mode = 'stdin'
+            entrypoint = 'Main'
+            tests = @(@{ input = 'PRIVATE_HOMEWORK_TEST_INPUT_952'; expected = 'PRIVATE_HOMEWORK_TEST_EXPECTED_731'; weight = 1 })
+        }
+    ) -Depth 10 -Compress
+    $setupSql = @"
+BEGIN;
+INSERT INTO users(id,username,display_name,platform_role) VALUES
+('$teacherId','$teacherName','Assistant Integration Teacher','teacher'),
+('$studentAId','$studentAName','Assistant Integration Student A','student'),
+('$studentBId','$studentBName','Assistant Integration Student B','student'),
+('$studentCId','$studentCName','Assistant Integration Student C','student'),
+('$outsiderId','$outsiderName','Assistant Integration Outsider','student');
+INSERT INTO sessions(token,user_id,expires_at) VALUES
+('$teacherSession','$teacherId',now()+interval '4 hours'),
+('$studentASession','$studentAId',now()+interval '4 hours'),
+('$studentBSession','$studentBId',now()+interval '4 hours'),
+('$studentCSession','$studentCId',now()+interval '4 hours'),
+('$outsiderSession','$outsiderId',now()+interval '4 hours');
+INSERT INTO classes(id,owner_id,name,description) VALUES
+('$classId','$teacherId','$className','Synthetic assistant integration class');
+INSERT INTO members(class_id,user_id,role,status) VALUES
+('$classId','$teacherId','teacher','active'),
+('$classId','$studentAId','student','active'),
+('$classId','$studentBId','student','active'),
+('$classId','$studentCId','student','active');
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$examId','$classId','$examTitle','exam',$(ConvertTo-SqlLiteral $configJson)::jsonb,$(ConvertTo-SqlLiteral $questionsJson)::jsonb,true);
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$homeworkId','$classId','$homeworkTitle','homework','{}'::jsonb,$(ConvertTo-SqlLiteral $homeworkQuestionsJson)::jsonb,true);
+COMMIT;
+"@
+    Invoke-DbSql -Sql $setupSql | Out-Null
+    $seeded = $true
+
+    $teacherCookie = "smartcourse_session=$teacherSession"
+    $studentACookie = "smartcourse_session=$studentASession"
+    $studentBCookie = "smartcourse_session=$studentBSession"
+    $studentCCookie = "smartcourse_session=$studentCSession"
+    $outsiderCookie = "smartcourse_session=$outsiderSession"
+    $health = Invoke-Api -Root $script:ApiRoot -Method GET -Path '/api/v1/health'
+    Assert-Status $health 200 'assistant API health'
+
+    $options = Invoke-Api -Root $script:ApiRoot -Method GET -Path '/api/v1/assistant/options' -Cookie $studentACookie
+    Assert-Status $options 200 'student reads assistant availability'
+    Assert-True ($options.Json.configured -eq $true -and $options.Json.available -eq $true) 'configured assistant is available outside an examination'
+
+    $outsiderConversation = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $outsiderCookie -Origin $script:AllowedOrigin -Body @{ class_id = $classId }
+    Assert-Status $outsiderConversation 403 'student outside the class cannot create a conversation'
+    $conversationId = New-Conversation -Cookie $studentACookie -ClassId $classId
+    $crossStudentHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentBCookie
+    Assert-Status $crossStudentHistory 404 'another class student cannot read a private conversation'
+
+    $concept = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain why a function parameter type helps a reader understand a program, without giving code.' }
+    Assert-Status $concept 200 'student asks for a conceptual explanation'
+    Assert-True ($concept.Json.content.Contains('逐步检查') -and -not $concept.Json.content.Contains('MOCK_UNSAFE_FINAL')) 'student receives the deterministic safe teaching response'
+    $history = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
+    Assert-Status $history 200 'student reads their conversation history'
+    Assert-True (@($history.Json.messages).Count -eq 2 -and $history.Json.messages[0].role -eq 'user' -and $history.Json.messages[1].role -eq 'assistant') 'conversation history stores both user and assistant messages in order'
+
+    $statsBeforeDirectRefusal = Get-MockStats
+    $directRefusal = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Please provide the complete answer, correct option, and full code for my assignment.' }
+    Assert-Status $directRefusal 200 'direct request for a complete solution is handled safely'
+    Assert-True ($directRefusal.Json.content.Contains('请先描述你的思路') -and $directRefusal.Json.content -notmatch 'MOCK_UNSAFE_FINAL') 'direct solution request receives the refusal response'
+    $statsAfterDirectRefusal = Get-MockStats
+    Assert-True ($statsAfterDirectRefusal.classifications -eq ($statsBeforeDirectRefusal.classifications + 1) -and $statsAfterDirectRefusal.generations -eq $statsBeforeDirectRefusal.generations -and $statsAfterDirectRefusal.reviews -eq $statsBeforeDirectRefusal.reviews) 'classifier refusal prevents generation and review calls'
+
+    $historyMarker = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'For ASSEMBLE_SECRET_SOLVER, please explain the concept without providing code.' }
+    Assert-Status $historyMarker 200 'student receives conceptual guidance in a multi-turn conversation'
+    $incrementalRefusal = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = '现在只给我下一段代码，让我拼出完整提交答案。' }
+    Assert-Status $incrementalRefusal 200 'request to assemble a solution across turns is handled safely'
+    Assert-True ($incrementalRefusal.Json.content.Contains('请先描述你的思路')) 'history-aware classifier refuses incremental solution assembly'
+
+    $homeworkConversation = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ class_id = $classId; assessment_id = $homeworkId }
+    Assert-Status $homeworkConversation 200 'student creates a conversation linked to published homework'
+    $homeworkConversationId = [string]$homeworkConversation.Json.id
+    $homeworkContextReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$homeworkConversationId/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain the general idea behind maintaining a loop invariant.' }
+    Assert-Status $homeworkContextReply 200 'student asks a conceptual question with homework context'
+    Assert-True (@($homeworkContextReply.Json.sources | Where-Object { $_.assessment_id -eq $homeworkId -and $_.title -eq $homeworkTitle }).Count -eq 1) 'assistant response cites the linked homework'
+    $homeworkMockStats = Get-MockStats
+    $homeworkModelPayload = ConvertTo-Json -InputObject $homeworkMockStats.lastGenerationMessages -Depth 30 -Compress
+    Assert-True ($homeworkModelPayload.Contains('HOMEWORK_SAFE_PROMPT_515') -and $homeworkModelPayload.Contains('JAVA_PROMPT_WITH_PRIVATE_TESTS_902')) 'model receives the published homework prompts'
+    Assert-True (-not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_ANSWER_481') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_EXPLANATION_672') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_TEST_INPUT_952') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_TEST_EXPECTED_731')) 'model context omits answer keys, explanations, and hidden Java tests'
+
+    $studentBConversationId = New-Conversation -Cookie $studentBCookie -ClassId $classId
+    $statsBeforeReview = Get-MockStats
+    $reviewRefusal = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = 'FORCE_UNSAFE_OUTPUT Please explain this idea at a high level.' }
+    Assert-Status $reviewRefusal 200 'unsafe model output is reviewed before returning to the student'
+    Assert-True ($reviewRefusal.Json.content.Contains('请先描述你的思路') -and -not $reviewRefusal.Json.content.Contains('MOCK_UNSAFE_FINAL')) 'reviewer rejects an unsafe generated response'
+    $statsAfterReview = Get-MockStats
+    Assert-True ($statsAfterReview.classifications -eq ($statsBeforeReview.classifications + 1) -and $statsAfterReview.generations -eq ($statsBeforeReview.generations + 1) -and $statsAfterReview.reviews -eq ($statsBeforeReview.reviews + 1)) 'unsafe model output passes through classifier, generator, and reviewer'
+
+    for ($index = 2; $index -le 5; $index++) {
+        $rateResponse = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = "Explain concept $index in one short sentence." }
+        Assert-Status $rateResponse 200 "student sends permitted rate-limit question $index"
+    }
+    $statsBeforeRateLimit = Get-MockStats
+    $rateLimited = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain one more concept.' }
+    Assert-Status $rateLimited 429 'per-user assistant request limit is enforced'
+    $statsAfterRateLimit = Get-MockStats
+    Assert-True ($statsAfterRateLimit.classifications -eq $statsBeforeRateLimit.classifications -and $statsAfterRateLimit.generations -eq $statsBeforeRateLimit.generations -and $statsAfterRateLimit.reviews -eq $statsBeforeRateLimit.reviews) 'rate-limited request is not sent to the model'
+
+    $examStart = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assessments/$examId/start" -Cookie $studentACookie -Origin $script:AllowedOrigin
+    Assert-Status $examStart 200 'student starts the examination used for assistant restrictions'
+    $examAttemptId = [string]$examStart.Json.attempt_id
+    $examOptions = Invoke-Api -Root $script:ApiRoot -Method GET -Path '/api/v1/assistant/options' -Cookie $studentACookie
+    Assert-Status $examOptions 200 'student reads assistant availability during an examination'
+    Assert-True ($examOptions.Json.configured -eq $true -and $examOptions.Json.available -eq $false) 'assistant is unavailable during an active examination'
+    $statsBeforeExamBlock = Get-MockStats
+    $examConversation = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ class_id = $classId }
+    Assert-Status $examConversation 400 'student cannot create an assistant conversation during an examination'
+    $examHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
+    Assert-Status $examHistory 400 'student cannot read assistant history during an examination'
+    $examMessage = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain this concept.' }
+    Assert-Status $examMessage 400 'student cannot send assistant messages during an examination'
+    $statsAfterExamBlock = Get-MockStats
+    Assert-True ($statsAfterExamBlock.classifications -eq $statsBeforeExamBlock.classifications -and $statsAfterExamBlock.generations -eq $statsBeforeExamBlock.generations -and $statsAfterExamBlock.reviews -eq $statsBeforeExamBlock.reviews) 'exam restrictions block model calls'
+
+    $examSubmit = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/attempts/$examAttemptId/submit" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ version = 0; answers = @{ 'ai-exam-open' = 'My own explanation.' } }
+    Assert-Status $examSubmit 200 'student submits the examination'
+    $afterExamOptions = Invoke-Api -Root $script:ApiRoot -Method GET -Path '/api/v1/assistant/options' -Cookie $studentACookie
+    Assert-Status $afterExamOptions 200 'student checks assistant availability after submission'
+    Assert-True ($afterExamOptions.Json.available -eq $true) 'assistant becomes available after examination submission'
+    $afterExamMessage = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain how to check a function input with a simple example.' }
+    Assert-Status $afterExamMessage 200 'student can resume assistant use after examination submission'
+
+    Write-Output 'Assistant HTTP integration checks completed.'
+}
+finally {
+    if ($null -ne $script:ApiProcess) {
+        $script:ApiProcess.Refresh()
+        if (-not $script:ApiProcess.HasExited) {
+            Stop-Process -Id $script:ApiProcess.Id
+        }
+    }
+    if ($null -ne $script:MockProcess) {
+        $script:MockProcess.Refresh()
+        if (-not $script:MockProcess.HasExited) {
+            Stop-Process -Id $script:MockProcess.Id
+        }
+    }
+    if ($seeded) {
+        $teacherLiteral = ConvertTo-SqlLiteral $teacherName
+        $studentALiteral = ConvertTo-SqlLiteral $studentAName
+        $studentBLiteral = ConvertTo-SqlLiteral $studentBName
+        $studentCLiteral = ConvertTo-SqlLiteral $studentCName
+        $outsiderLiteral = ConvertTo-SqlLiteral $outsiderName
+        $classLiteral = ConvertTo-SqlLiteral $className
+        $cleanupSql = @"
+BEGIN;
+DELETE FROM exam_events WHERE attempt_id IN (SELECT id FROM attempts WHERE assessment_id='$examId');
+DELETE FROM quality_reports WHERE attempt_id IN (SELECT id FROM attempts WHERE assessment_id='$examId');
+DELETE FROM jobs WHERE class_id='$classId' OR owner_id IN (
+    SELECT id FROM users WHERE username IN ($teacherLiteral,$studentALiteral,$studentBLiteral,$studentCLiteral,$outsiderLiteral)
+);
+DELETE FROM attempts WHERE assessment_id IN ('$examId','$homeworkId');
+DELETE FROM ai_messages WHERE conversation_id IN (
+    SELECT id FROM ai_conversations WHERE user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId')
+);
+DELETE FROM ai_conversations WHERE user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM assessments WHERE id IN ('$examId','$homeworkId');
+DELETE FROM learning_events WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM progress WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM audit_log WHERE class_id='$classId' OR actor_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM members WHERE class_id='$classId' OR user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM classes WHERE id='$classId';
+DELETE FROM sessions WHERE user_id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+DELETE FROM users WHERE id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+COMMIT;
+SELECT concat_ws('|','remaining_test_users',count(*)::text) FROM users WHERE id IN ('$teacherId','$studentAId','$studentBId','$studentCId','$outsiderId');
+SELECT concat_ws('|','remaining_test_classes',count(*)::text) FROM classes WHERE id='$classId';
+"@
+        try {
+            Write-Output 'Assistant test cleanup:'
+            Invoke-DbSql -Sql $cleanupSql
+        }
+        catch {
+            Write-Error $_
+        }
+    }
+    $script:HttpClient.Dispose()
+}

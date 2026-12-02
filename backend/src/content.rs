@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::HeaderMap,
-    routing::{get, patch, post},
+    routing::{get, patch},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,9 +17,13 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/collections", get(list).post(create))
         .route("/collections/{id}", patch(update))
-        .route("/collections/{id}/collaborators", post(collaborator))
+        .route(
+            "/collections/{id}/collaborators",
+            get(collaborators).post(collaborator),
+        )
         .route("/collections/{id}/items", get(items).post(create_item))
         .route("/collections/{id}/items/{item}", patch(update_item))
+        .route("/collections/{id}/items/{item}/revisions", get(revisions))
         .route(
             "/classes/{id}/collections",
             get(class_collections).post(link),
@@ -50,18 +54,22 @@ pub async fn read(
     }
     let class = class.ok_or(forbidden())?;
     auth::class_access(app, user, class, false).await?;
-    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND c.id=$2 AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))")
+    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND c.id=$2 AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))")
  .bind(class).bind(collection).fetch_one(&app.db).await?;
     if yes { Ok(()) } else { Err(forbidden()) }
 }
 
-async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+async fn list(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(options): Query<Context>,
+) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM collections c WHERE $2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1) ORDER BY created_at DESC LIMIT 500")
- .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM collections c WHERE (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY created_at DESC LIMIT 500")
+ .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
@@ -102,11 +110,23 @@ async fn update(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, id).await?;
-    sqlx::query("UPDATE collections SET name=$2,description=$3,published=$4 WHERE id=$1")
+    if let Some(deleted) = body["deleted"]
+        .as_bool()
+        .filter(|_| body.get("name").is_none())
+    {
+        sqlx::query("UPDATE collections SET deleted=$2 WHERE id=$1")
+            .bind(id)
+            .bind(deleted)
+            .execute(&app.db)
+            .await?;
+        return Ok(Json(json!({"ok":true})));
+    }
+    sqlx::query("UPDATE collections SET name=$2,description=$3,published=$4,deleted=COALESCE($5,deleted) WHERE id=$1")
         .bind(id)
         .bind(required(&body, "name")?)
         .bind(body["description"].as_str().unwrap_or(""))
         .bind(body["published"].as_bool().unwrap_or(false))
+        .bind(body["deleted"].as_bool())
         .execute(&app.db)
         .await?;
     Ok(Json(json!({"ok":true})))
@@ -152,9 +172,32 @@ async fn collaborator(
     Ok(Json(json!({"ok":true})))
 }
 
+async fn collaborators(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    manage(&app, &user, id).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name) FROM collaborators x JOIN users u ON u.id=x.user_id WHERE x.collection_id=$1 ORDER BY u.display_name").bind(id).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+
+async fn revisions(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((collection, item)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    manage(&app, &user, collection).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(r) FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$1 AND i.id=$2 ORDER BY r.revision DESC").bind(collection).bind(item).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows})))
+}
+
 #[derive(Deserialize)]
 struct Context {
     class_id: Option<Uuid>,
+    include_deleted: Option<bool>,
 }
 async fn items(
     State(app): State<Arc<App>>,
@@ -164,7 +207,8 @@ async fn items(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     read(&app, &user, id, context.class_id).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND NOT deleted ORDER BY position,id").bind(id).fetch_all(&app.db).await?;
+    let trash = context.include_deleted.unwrap_or(false) && manage(&app, &user, id).await.is_ok();
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND (NOT deleted OR $2) ORDER BY position,id").bind(id).bind(trash).fetch_all(&app.db).await?;
     let rows: Vec<Value> = rows
         .into_iter()
         .map(|mut row| {
@@ -204,7 +248,7 @@ async fn validate_images(
                 .strip_prefix("/api/v1/assets/")
                 .and_then(|s| s.parse::<Uuid>().ok())
                 .ok_or(bad("正文图片必须先上传到本站"))?;
-            let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='image/webp' AND a.state='ready' AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4)))")
+            let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='image/webp' AND a.state='ready' AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4)))")
    .bind(id).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
             if !yes {
                 return Err(bad("正文图片不可用或没有使用权限"));
@@ -217,7 +261,12 @@ async fn validate_images(
     Ok(images)
 }
 
-async fn validate_item(app: &App, user: &auth::User, body: &Value) -> Result<Option<Uuid>> {
+async fn validate_item(
+    app: &App,
+    user: &auth::User,
+    collection: Uuid,
+    body: &Value,
+) -> Result<Option<Uuid>> {
     let kind = required(body, "kind")?;
     if !["content", "video", "document", "file"].contains(&kind) {
         return Err(bad("课程类型无效"));
@@ -238,7 +287,7 @@ async fn validate_item(app: &App, user: &auth::User, body: &Value) -> Result<Opt
         return Err(bad("请选择主要文件"));
     }
     if let Some(asset) = asset {
-        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND (owner_id=$2 OR $3) AND state='ready')").bind(asset).bind(user.id).bind(user.platform_role=="admin").fetch_one(&app.db).await?;
+        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND (i.asset_id=a.id OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.item_id=i.id AND r.asset_id=a.id)))) AND a.state='ready' AND ($5 IN ('file','content') OR ($5='video' AND a.media_type LIKE 'video/%') OR ($5='document' AND (a.media_type='application/pdf' OR a.media_type LIKE 'application/vnd.openxmlformats-officedocument.%'))))").bind(asset).bind(user.id).bind(user.platform_role=="admin").bind(collection).bind(kind).fetch_one(&app.db).await?;
         if !yes {
             return Err(bad("文件尚未就绪或没有访问权限"));
         }
@@ -259,14 +308,15 @@ async fn create_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    let asset = validate_item(&app, &user, &body).await?;
+    let asset = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO items(id,collection_id,title,description,kind,asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
  .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(body["body_markdown"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown) SELECT id,revision,asset_id,body_markdown FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
     for image in images {
+        sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(id).bind(image).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO item_images(item_id,asset_id) VALUES($1,$2)")
             .bind(id)
             .bind(image)
@@ -285,7 +335,10 @@ async fn update_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    if let Some(deleted) = body["deleted"].as_bool() {
+    if let Some(deleted) = body["deleted"]
+        .as_bool()
+        .filter(|_| body.get("title").is_none())
+    {
         let count = sqlx::query("UPDATE items SET deleted=$3 WHERE id=$1 AND collection_id=$2")
             .bind(item)
             .bind(collection)
@@ -297,20 +350,21 @@ async fn update_item(
         }
         return Ok(Json(json!({"ok":true})));
     }
-    let asset = validate_item(&app, &user, &body).await?;
+    let asset = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let mut tx = app.db.begin().await?;
-    let changed=sqlx::query("UPDATE items SET revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR (kind='content' AND body_markdown IS DISTINCT FROM $4) THEN 1 ELSE 0 END,asset_id=$3,body_markdown=$4,title=$5,description=$6,chapter=$7,position=$8,reading_seconds=$9,completion_ratio=$10,kind=$11 WHERE id=$1 AND collection_id=$2")
- .bind(item).bind(collection).bind(asset).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).execute(&mut *tx).await?;
+    let changed=sqlx::query("UPDATE items SET revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR body_markdown IS DISTINCT FROM $4 OR kind IS DISTINCT FROM $11 THEN 1 ELSE 0 END,asset_id=$3,body_markdown=$4,title=$5,description=$6,chapter=$7,position=$8,reading_seconds=$9,completion_ratio=$10,kind=$11,deleted=COALESCE($12,deleted) WHERE id=$1 AND collection_id=$2")
+ .bind(item).bind(collection).bind(asset).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
-    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown) SELECT id,revision,asset_id,body_markdown FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM item_images WHERE item_id=$1")
         .bind(item)
         .execute(&mut *tx)
         .await?;
     for image in images {
+        sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).bind(image).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO item_images(item_id,asset_id) VALUES($1,$2)")
             .bind(item)
             .bind(image)
@@ -329,7 +383,7 @@ async fn class_collections(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
     let teacher = auth::class_access(&app, &user, class, true).await.is_ok();
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND NOT c.deleted AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
  .bind(class).bind(teacher).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -343,7 +397,17 @@ async fn link(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
     let collection = crate::domain::id(&body, "collection_id")?;
-    manage(&app, &user, collection).await?;
+    let linked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND cc.collection_id=$2 AND NOT c.deleted)").bind(class).bind(collection).fetch_one(&app.db).await?;
+    if !linked {
+        manage(&app, &user, collection).await?;
+    }
+    let deleted: bool = sqlx::query_scalar("SELECT deleted FROM collections WHERE id=$1")
+        .bind(collection)
+        .fetch_one(&app.db)
+        .await?;
+    if deleted {
+        return Err(bad("请先恢复集合再关联教学班"));
+    }
     let open = body["open_at"]
         .as_str()
         .map(|v| v.parse::<chrono::DateTime<chrono::Utc>>())

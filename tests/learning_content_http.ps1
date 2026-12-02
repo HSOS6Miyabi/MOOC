@@ -1,0 +1,562 @@
+param(
+    [string]$ServerRoot = 'http://127.0.0.1:18303',
+    [string]$DatabaseUrl = 'postgres://smartcourse:smartcourse-local-development@127.0.0.1:15432/smartcourse',
+    [string]$AllowedOrigin = 'http://localhost:5173'
+)
+
+$ErrorActionPreference = 'Stop'
+$script:ServerRoot = $ServerRoot.TrimEnd('/')
+$script:ApiRoot = "$($script:ServerRoot)/api/v1"
+$script:AllowedOrigin = $AllowedOrigin
+$script:DatabaseUrl = $DatabaseUrl
+$script:HttpClient = [System.Net.Http.HttpClient]::new()
+$script:HttpClient.Timeout = [TimeSpan]::FromSeconds(15)
+$seeded = $false
+
+function Invoke-DbSql {
+    param([Parameter(Mandatory)][string]$Sql)
+    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "PostgreSQL command failed with exit code $exitCode."
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function Invoke-Api {
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Cookie,
+        [string]$Origin,
+        [AllowNull()][object]$Body
+    )
+
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::new($Method),
+        "$($script:ServerRoot)$Path"
+    )
+    if ($Origin) {
+        $null = $request.Headers.TryAddWithoutValidation('Origin', $Origin)
+    }
+    if ($Cookie) {
+        $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+    }
+    if ($null -ne $Body) {
+        $json = ConvertTo-Json -InputObject $Body -Depth 30 -Compress
+        $request.Content = [System.Net.Http.StringContent]::new(
+            $json,
+            [System.Text.Encoding]::UTF8,
+            'application/json'
+        )
+    }
+
+    try {
+        $response = $script:HttpClient.SendAsync($request).GetAwaiter().GetResult()
+        try {
+            $responseBody = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $payload = $null
+            if (-not [string]::IsNullOrWhiteSpace($responseBody)) {
+                try {
+                    $payload = ConvertFrom-Json -InputObject $responseBody -AsHashtable -DateKind String
+                }
+                catch {
+                    $payload = $null
+                }
+            }
+            return [pscustomobject]@{
+                Status = [int]$response.StatusCode
+                Json = $payload
+                Text = $responseBody
+            }
+        }
+        finally {
+            $response.Dispose()
+        }
+    }
+    finally {
+        $request.Dispose()
+    }
+}
+
+function Assert-Status {
+    param(
+        [Parameter(Mandatory)][object]$Response,
+        [Parameter(Mandatory)][int]$Expected,
+        [Parameter(Mandatory)][string]$Label
+    )
+    if ($Response.Status -ne $Expected) {
+        throw "FAILED $Label (expected HTTP $Expected, received $($Response.Status): $($Response.Text))"
+    }
+    Write-Host "PASS $Label (HTTP $Expected)"
+}
+
+function Assert-True {
+    param([bool]$Condition, [string]$Label)
+    if (-not $Condition) {
+        throw "FAILED $Label"
+    }
+    Write-Host "PASS $Label"
+}
+
+function New-SingleQuestion {
+    param([string]$Id, [string]$Prompt)
+    return @{
+        id = $Id
+        type = 'single'
+        prompt = $Prompt
+        points = 2
+        options = @(
+            @{ id = 'choice-correct'; text = 'Correct' },
+            @{ id = 'choice-wrong'; text = 'Incorrect' }
+        )
+        answer = 'choice-correct'
+    }
+}
+
+function Create-Assessment {
+    param(
+        [string]$Title,
+        [string]$ClassId,
+        [string]$Cookie,
+        [string]$ScorePolicy,
+        [bool]$ReleaseScores
+    )
+    $config = @{
+        duration_minutes = 30
+        max_attempts = 2
+        single_session = $false
+        score_policy = $ScorePolicy
+        answer_release_at = [DateTimeOffset]::UtcNow.AddHours(2).ToString('O')
+        release_scores = $ReleaseScores
+    }
+    $body = @{
+        title = $Title
+        mode = 'homework'
+        config = $config
+        questions = @((New-SingleQuestion -Id 'score-policy-choice' -Prompt 'Select the correct option.'))
+        published = $true
+    }
+    $response = Invoke-Api -Method POST -Path "/api/v1/classes/$ClassId/assessments" -Cookie $Cookie -Origin $script:AllowedOrigin -Body $body
+    Assert-Status $response 200 "teacher creates a $ScorePolicy score-policy assessment"
+    return [string]$response.Json.id
+}
+
+function Start-And-Submit {
+    param(
+        [string]$AssessmentId,
+        [string]$Cookie,
+        [bool]$Correct,
+        [string]$Label
+    )
+    $start = Invoke-Api -Method POST -Path "/api/v1/assessments/$AssessmentId/start" -Cookie $Cookie -Origin $script:AllowedOrigin
+    Assert-Status $start 200 "$Label starts"
+    $attemptId = [string]$start.Json.attempt_id
+    $answer = if ($Correct) { 'choice-correct' } else { 'choice-wrong' }
+    $submit = Invoke-Api -Method POST -Path "/api/v1/attempts/$attemptId/submit" -Cookie $Cookie -Origin $script:AllowedOrigin -Body @{ version = 0; answers = @{ 'score-policy-choice' = $answer } }
+    Assert-Status $submit 200 "$Label submits"
+    return $attemptId
+}
+
+$suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$teacherId = [guid]::NewGuid().ToString()
+$collaboratorId = [guid]::NewGuid().ToString()
+$studentAId = [guid]::NewGuid().ToString()
+$studentBId = [guid]::NewGuid().ToString()
+$outsiderId = [guid]::NewGuid().ToString()
+$classId = [guid]::NewGuid().ToString()
+$assetId = [guid]::NewGuid().ToString()
+$imageAId = [guid]::NewGuid().ToString()
+$imageBId = [guid]::NewGuid().ToString()
+$teacherName = "it-learning-teacher-$suffix"
+$collaboratorName = "it-learning-collaborator-$suffix"
+$studentAName = "it-learning-student-a-$suffix"
+$studentBName = "it-learning-student-b-$suffix"
+$outsiderName = "it-learning-outsider-$suffix"
+$className = "Learning Integration Class $suffix"
+$teacherSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$collaboratorSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$studentASession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$studentBSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$outsiderSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$userIds = @($teacherId, $collaboratorId, $studentAId, $studentBId, $outsiderId)
+$assetIds = @($assetId, $imageAId, $imageBId)
+
+try {
+    if ([string]::IsNullOrWhiteSpace($DatabaseUrl)) {
+        throw 'Set DATABASE_URL or pass -DatabaseUrl for the test database.'
+    }
+    $health = Invoke-Api -Method GET -Path '/api/v1/health'
+    Assert-Status $health 200 'learning/content service health'
+
+    $setupSql = @"
+BEGIN;
+INSERT INTO users(id,username,display_name,platform_role) VALUES
+('$teacherId','$teacherName','Learning Integration Teacher','teacher'),
+('$collaboratorId','$collaboratorName','Learning Integration Collaborator','teacher'),
+('$studentAId','$studentAName','Learning Integration Student A','student'),
+('$studentBId','$studentBName','Learning Integration Student B','student'),
+('$outsiderId','$outsiderName','Learning Integration Outsider','student');
+INSERT INTO sessions(token,user_id,expires_at) VALUES
+('$teacherSession','$teacherId',now()+interval '4 hours'),
+('$collaboratorSession','$collaboratorId',now()+interval '4 hours'),
+('$studentASession','$studentAId',now()+interval '4 hours'),
+('$studentBSession','$studentBId',now()+interval '4 hours'),
+('$outsiderSession','$outsiderId',now()+interval '4 hours');
+INSERT INTO classes(id,owner_id,name,description) VALUES
+('$classId','$teacherId','$className','Synthetic learning and statistics class');
+INSERT INTO members(class_id,user_id,role,status) VALUES
+('$classId','$teacherId','teacher','active'),
+('$classId','$studentAId','student','active'),
+('$classId','$studentBId','student','active');
+INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata)
+VALUES('$assetId','$teacherId','learning-fixture.mp4','learning-fixture-$suffix.mp4','video/mp4',1,'ready','{"duration":100}'::jsonb);
+INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES
+('$imageAId','$teacherId','learning-fixture-a.webp','learning-fixture-a-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb),
+('$imageBId','$collaboratorId','learning-fixture-b.webp','learning-fixture-b-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb);
+COMMIT;
+"@
+    Invoke-DbSql -Sql $setupSql | Out-Null
+    $seeded = $true
+
+    $teacherCookie = "smartcourse_session=$teacherSession"
+    $collaboratorCookie = "smartcourse_session=$collaboratorSession"
+    $studentACookie = "smartcourse_session=$studentASession"
+    $studentBCookie = "smartcourse_session=$studentBSession"
+    $outsiderCookie = "smartcourse_session=$outsiderSession"
+
+    $collectionCreate = Invoke-Api -Method POST -Path '/api/v1/collections' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ kind = 'course'; name = "Learning Test Course $suffix"; description = 'Synthetic learning collection' }
+    Assert-Status $collectionCreate 200 'teacher creates a course collection'
+    $collectionId = [string]$collectionCreate.Json.id
+    $ownerCollectionsBeforeEdit = Invoke-Api -Method GET -Path '/api/v1/collections' -Cookie $teacherCookie
+    Assert-Status $ownerCollectionsBeforeEdit 200 'teacher reads the newly created course collection'
+    $collectionEditBody = @($ownerCollectionsBeforeEdit.Json.items | Where-Object { $_.id -eq $collectionId })[0]
+    Assert-True ($null -ne $collectionEditBody) 'new course collection appears in its owner list'
+    $collectionEditBody['name'] = "Learning Test Course $suffix"
+    $collectionEditBody['description'] = 'Synthetic learning collection updated from the read object'
+    $collectionEditBody['published'] = $true
+    $collectionEditBody['deleted'] = $false
+    $collectionPublish = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $collectionEditBody
+    Assert-Status $collectionPublish 200 'teacher updates and publishes a full course object with deleted false'
+    $updatedCollectionList = Invoke-Api -Method GET -Path '/api/v1/collections' -Cookie $teacherCookie
+    Assert-Status $updatedCollectionList 200 'teacher rereads the updated course collection'
+    $updatedCollection = @($updatedCollectionList.Json.items | Where-Object { $_.id -eq $collectionId })[0]
+    Assert-True ($updatedCollection.name -eq "Learning Test Course $suffix" -and $updatedCollection.description -eq 'Synthetic learning collection updated from the read object' -and $updatedCollection.published -eq $true -and $updatedCollection.deleted -eq $false) 'full course update persists editable fields and retains its active state'
+    $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
+    Assert-Status $collectionLink 200 'teacher links the collection to the class'
+
+    $videoItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Learning interval video'
+        description = 'Synthetic learning record video'
+        kind = 'video'
+        asset_id = $assetId
+        body_markdown = "Original video notes. `n`n![Original illustration](/api/v1/assets/$imageAId)"
+        chapter = 'Unit 1'
+        position = 1
+        reading_seconds = 1
+        completion_ratio = 0.2
+    }
+    Assert-Status $videoItem 200 'teacher creates a video item with an existing asset'
+    $videoItemId = [string]$videoItem.Json.id
+    $readingItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Reading completion item'
+        kind = 'content'
+        body_markdown = 'Read these notes and confirm completion.'
+        chapter = 'Unit 2'
+        position = 2
+        reading_seconds = 5
+        completion_ratio = 0.9
+    }
+    Assert-Status $readingItem 200 'teacher creates a reading item'
+    $readingItemId = [string]$readingItem.Json.id
+    $unconfirmedItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Unconfirmed reading item'
+        kind = 'content'
+        body_markdown = 'Read these notes without confirming completion.'
+        chapter = 'Unit 2'
+        position = 3
+        reading_seconds = 5
+        completion_ratio = 0.9
+    }
+    Assert-Status $unconfirmedItem 200 'teacher creates an unconfirmed reading item'
+    $unconfirmedItemId = [string]$unconfirmedItem.Json.id
+
+    $studentCollections = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/collections" -Cookie $studentACookie
+    Assert-Status $studentCollections 200 'student lists published class collections'
+    Assert-True (@($studentCollections.Json.items | Where-Object { $_.id -eq $collectionId }).Count -eq 1) 'published collection appears in the student class list'
+    $studentItems = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items?class_id=$classId" -Cookie $studentACookie
+    Assert-Status $studentItems 200 'student reads items in a linked collection'
+    Assert-True (@($studentItems.Json.items | Where-Object { $_.id -eq $videoItemId }).Count -eq 1) 'student can see the published video item'
+    $studentAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$assetId/metadata" -Cookie $studentACookie
+    Assert-Status $studentAsset 200 'student reads metadata for a published item asset'
+    $studentImageA = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
+    Assert-Status $studentImageA 200 'student reads metadata for a published illustration'
+
+    $learningEvents = @(
+        @{ id = [guid]::NewGuid().ToString(); item = $videoItemId },
+        @{ id = [guid]::NewGuid().ToString(); item = $readingItemId },
+        @{ id = [guid]::NewGuid().ToString(); item = $unconfirmedItemId }
+    )
+    $progressSeed = @"
+INSERT INTO progress(class_id,user_id,item_id,revision,updated_at)
+VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
+('$classId','$studentAId','$readingItemId',1,now()-interval '10 seconds'),
+('$classId','$studentAId','$unconfirmedItemId',1,now()-interval '10 seconds');
+"@
+    Invoke-DbSql -Sql $progressSeed | Out-Null
+
+    $ranges = [object[]]::new(2)
+    $ranges[0] = [double[]]@(0, 5)
+    $ranges[1] = [double[]]@(3, 10)
+    $videoEventId = $learningEvents[0].id
+    $videoRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{
+        event_id = $videoEventId
+        revision = 1
+        active_seconds = 60
+        ranges = $ranges
+        last_position = 20
+        confirm = $false
+    }
+    Assert-Status $videoRecord 200 'student records video learning activity'
+    Assert-True ([double]$videoRecord.Json.active_seconds -eq 30 -and [Math]::Abs([double]$videoRecord.Json.watched_ratio - 0.1) -lt 0.0001) 'video learning time is capped and overlapping ranges are merged'
+    Assert-True ([double]$videoRecord.Json.last_position -eq 20 -and $videoRecord.Json.completed -eq $false) 'video progress stores position without completing below the watched threshold'
+
+    $duplicateRanges = [object[]]::new(1)
+    $duplicateRanges[0] = [double[]]@(10, 20)
+    $duplicateVideoRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{
+        event_id = $videoEventId
+        revision = 1
+        active_seconds = 60
+        ranges = $duplicateRanges
+        last_position = 50
+        confirm = $false
+    }
+    Assert-Status $duplicateVideoRecord 200 'duplicate learning event is accepted idempotently'
+    Assert-True ([double]$duplicateVideoRecord.Json.active_seconds -eq 30 -and [Math]::Abs([double]$duplicateVideoRecord.Json.watched_ratio - 0.1) -lt 0.0001 -and [double]$duplicateVideoRecord.Json.last_position -eq 20) 'duplicate event does not add time, watched ranges, or position'
+    $duplicateEventCount = [int](Invoke-DbSql -Sql "SELECT count(*) FROM learning_events WHERE id='$videoEventId';")
+    Assert-True ($duplicateEventCount -eq 1) 'duplicate event identifier creates one learning event row'
+
+    $invalidSecondsEventId = [guid]::NewGuid().ToString()
+    $invalidSeconds = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $invalidSecondsEventId; revision = 1; active_seconds = 61; ranges = @(); last_position = 0 }
+    Assert-Status $invalidSeconds 400 'learning API rejects an excessive activity duration'
+    $invalidSecondsCount = [int](Invoke-DbSql -Sql "SELECT count(*) FROM learning_events WHERE id='$invalidSecondsEventId';")
+    Assert-True ($invalidSecondsCount -eq 0) 'invalid activity duration is not recorded'
+
+    $tooManyRanges = [System.Collections.Generic.List[object]]::new()
+    for ($index = 0; $index -lt 33; $index++) {
+        $tooManyRanges.Add([double[]]@(0, 1))
+    }
+    $tooManyEventId = [guid]::NewGuid().ToString()
+    $tooManyRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $tooManyEventId; revision = 1; active_seconds = 60; ranges = $tooManyRanges.ToArray(); last_position = 0 }
+    Assert-Status $tooManyRecord 400 'learning API rejects more than 32 watch ranges'
+
+    $outOfDurationRanges = [object[]]::new(1)
+    $outOfDurationRanges[0] = [double[]]@(0, 101)
+    $invalidRange = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 60; ranges = $outOfDurationRanges; last_position = 99 }
+    Assert-Status $invalidRange 200 'learning API accepts an event with an out-of-duration range'
+    Assert-True ([Math]::Abs([double]$invalidRange.Json.watched_ratio - 0.1) -lt 0.0001) 'out-of-duration watch range is ignored'
+
+    $readingEventId = $learningEvents[1].id
+    $readingRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$readingItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $readingEventId; revision = 1; active_seconds = 60; confirm = $true; last_position = 0 }
+    Assert-Status $readingRecord 200 'student records reading activity and confirms completion'
+    Assert-True ($readingRecord.Json.completed -eq $true -and [double]$readingRecord.Json.active_seconds -ge 5) 'reading completes after the minimum active time and confirmation'
+
+    $unconfirmedEventId = $learningEvents[2].id
+    $unconfirmedRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$unconfirmedItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $unconfirmedEventId; revision = 1; active_seconds = 60; confirm = $false; last_position = 0 }
+    Assert-Status $unconfirmedRecord 200 'student records reading time without confirming completion'
+    Assert-True ($unconfirmedRecord.Json.completed -eq $false -and [double]$unconfirmedRecord.Json.active_seconds -ge 5) 'reading time alone does not complete an unconfirmed item'
+
+    $studentProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
+    Assert-Status $studentProgress 200 'student reads their learning progress'
+    Assert-True (@($studentProgress.Json.items).Count -eq 3) 'student progress lists only the students own item records'
+    $studentBProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentBCookie
+    Assert-Status $studentBProgress 200 'another student reads their own progress'
+    Assert-True (@($studentBProgress.Json.items).Count -eq 0) 'student progress does not expose another students records'
+
+    $studentLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $studentACookie
+    Assert-Status $studentLearningStatistics 200 'student reads their class learning statistics'
+    Assert-True ($studentLearningStatistics.Json.can_manage -eq $false -and @($studentLearningStatistics.Json.students).Count -eq 1 -and $studentLearningStatistics.Json.students[0].id -eq $studentAId) 'student statistics include only the current student'
+    Assert-True ([int]$studentLearningStatistics.Json.total_courses -eq 3 -and @($studentLearningStatistics.Json.details).Count -eq 3) 'student statistics include published course items and their own details'
+    $teacherLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $teacherCookie
+    Assert-Status $teacherLearningStatistics 200 'teacher reads class learning statistics'
+    Assert-True ($teacherLearningStatistics.Json.can_manage -eq $true -and @($teacherLearningStatistics.Json.students).Count -eq 2) 'teacher statistics include all active students'
+    $outsiderLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $outsiderCookie
+    Assert-Status $outsiderLearningStatistics 403 'student outside the class cannot read class learning statistics'
+
+    $highestAssessmentId = Create-Assessment -Title "Highest score assessment $suffix" -ClassId $classId -Cookie $teacherCookie -ScorePolicy 'highest' -ReleaseScores $false
+    $highestFirstAttempt = Start-And-Submit -AssessmentId $highestAssessmentId -Cookie $studentACookie -Correct $false -Label 'first highest-policy attempt'
+    $highestSecondAttempt = Start-And-Submit -AssessmentId $highestAssessmentId -Cookie $studentACookie -Correct $true -Label 'second highest-policy attempt'
+    $studentHiddenAttempts = Invoke-Api -Method GET -Path "/api/v1/assessments/$highestAssessmentId/attempts" -Cookie $studentACookie
+    Assert-Status $studentHiddenAttempts 200 'student lists their assessment attempts'
+    Assert-True (@($studentHiddenAttempts.Json.items).Count -eq 2 -and @($studentHiddenAttempts.Json.items | Where-Object { $null -ne $_.score }).Count -eq 0) 'unreleased assessment scores remain hidden from the student attempt list'
+    $hiddenScoreDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$highestSecondAttempt" -Cookie $studentACookie
+    Assert-Status $hiddenScoreDetail 200 'student reads an unreleased attempt'
+    Assert-True ($null -eq $hiddenScoreDetail.Json.score) 'unreleased attempt score remains hidden'
+
+    $latestAssessmentId = Create-Assessment -Title "Latest score assessment $suffix" -ClassId $classId -Cookie $teacherCookie -ScorePolicy 'latest' -ReleaseScores $true
+    $latestFirstAttempt = Start-And-Submit -AssessmentId $latestAssessmentId -Cookie $studentBCookie -Correct $true -Label 'first latest-policy attempt'
+    $latestSecondAttempt = Start-And-Submit -AssessmentId $latestAssessmentId -Cookie $studentBCookie -Correct $false -Label 'second latest-policy attempt'
+    $releasedScoreDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$latestSecondAttempt" -Cookie $studentBCookie
+    Assert-Status $releasedScoreDetail 200 'student reads an attempt with released scores'
+    Assert-True ([double]$releasedScoreDetail.Json.score -eq 0 -and -not ($releasedScoreDetail.Json.questions[0].Keys -contains 'answer')) 'released score is visible while unreleased answer keys stay hidden'
+
+    $studentAssessmentStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$highestAssessmentId" -Cookie $studentACookie
+    Assert-Status $studentAssessmentStatistics 403 'student cannot read teacher assessment statistics'
+    $outsiderAssessmentStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics" -Cookie $outsiderCookie
+    Assert-Status $outsiderAssessmentStatistics 403 'student outside the class cannot read assessment statistics'
+    $highestStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$highestAssessmentId&student_id=$studentAId" -Cookie $teacherCookie
+    Assert-Status $highestStatistics 200 'teacher filters assessment statistics by student and assessment'
+    $highestRows = @($highestStatistics.Json.attempts | Where-Object { $_.student_id -eq $studentAId -and $_.assessment_id -eq $highestAssessmentId })
+    Assert-True ($highestRows.Count -eq 2 -and @($highestRows | Where-Object { $_.selected -eq $true }).Count -eq 1) 'highest-score policy selects exactly one attempt'
+    $selectedHighest = @($highestRows | Where-Object { $_.selected -eq $true })[0]
+    Assert-True ([double]$selectedHighest.score -eq 2) 'highest-score policy selects the larger score'
+    $latestStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$latestAssessmentId" -Cookie $teacherCookie
+    Assert-Status $latestStatistics 200 'teacher reads latest-score assessment statistics'
+    $latestRows = @($latestStatistics.Json.attempts | Where-Object { $_.student_id -eq $studentBId -and $_.assessment_id -eq $latestAssessmentId })
+    Assert-True ($latestRows.Count -eq 2 -and @($latestRows | Where-Object { $_.selected -eq $true }).Count -eq 1) 'latest-score policy selects exactly one attempt'
+    $selectedLatest = @($latestRows | Where-Object { $_.selected -eq $true })[0]
+    Assert-True ([double]$selectedLatest.score -eq 0) 'latest-score policy selects the most recent submission'
+    $filteredStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$latestAssessmentId&student_id=$studentAId" -Cookie $teacherCookie
+    Assert-Status $filteredStatistics 200 'teacher filters statistics for a student without submissions'
+    Assert-True (@($filteredStatistics.Json.attempts).Count -eq 0) 'assessment statistics respect the student filter'
+
+    $collaboratorAdd = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName }
+    Assert-Status $collaboratorAdd 200 'collection owner adds a teacher collaborator'
+    $collaboratorList = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $collaboratorCookie
+    Assert-Status $collaboratorList 200 'collaborator reads the collaborator list'
+    Assert-True (@($collaboratorList.Json.items | Where-Object { $_.username -eq $collaboratorName }).Count -eq 1) 'collaborator appears in the collection collaborator list'
+    $collaboratorCollections = Invoke-Api -Method GET -Path '/api/v1/collections' -Cookie $collaboratorCookie
+    Assert-Status $collaboratorCollections 200 'collaborator lists shared collections'
+    Assert-True (@($collaboratorCollections.Json.items | Where-Object { $_.id -eq $collectionId }).Count -eq 1) 'shared collection appears in collaborator collection list'
+    $collaboratorItems = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items" -Cookie $collaboratorCookie
+    Assert-Status $collaboratorItems 200 'collaborator reads collection items'
+    $revisionOne = @($collaboratorItems.Json.items | Where-Object { $_.id -eq $videoItemId })[0]
+    Assert-True ($revisionOne.asset_id -eq $assetId -and $revisionOne.body_markdown.Contains("/api/v1/assets/$imageAId")) 'existing media item keeps its linked asset and original illustration'
+    $itemEditBody = $revisionOne
+    $itemEditBody['title'] = 'Video edited by collaborator'
+    $itemEditBody['description'] = 'Existing video asset retained'
+    $itemEditBody['body_markdown'] = "Updated notes from the collaborator.`n`n![Updated illustration](/api/v1/assets/$imageBId)"
+    $itemEditBody['deleted'] = $false
+    $collaboratorEdit = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$videoItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body $itemEditBody
+    Assert-Status $collaboratorEdit 200 'collaborator updates a full media item object with deleted false'
+    $collaboratorRevisions = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items/$videoItemId/revisions" -Cookie $collaboratorCookie
+    Assert-Status $collaboratorRevisions 200 'collaborator reads item revision history'
+    Assert-True (@($collaboratorRevisions.Json.items).Count -eq 2) 'editing media creates a new revision snapshot'
+    $oldRevision = @($collaboratorRevisions.Json.items | Where-Object { $_.revision -eq 1 })[0]
+    $newRevision = @($collaboratorRevisions.Json.items | Where-Object { $_.revision -eq 2 })[0]
+    Assert-True ($oldRevision.snapshot.body_markdown.Contains("/api/v1/assets/$imageAId") -and $oldRevision.snapshot.asset_id -eq $assetId) 'revision history preserves the original illustration reference and video asset'
+    Assert-True ($newRevision.snapshot.body_markdown.Contains("/api/v1/assets/$imageBId") -and $newRevision.snapshot.asset_id -eq $assetId) 'revision history preserves the collaborator edit and its illustration'
+    $collaboratorOldImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $collaboratorCookie
+    Assert-Status $collaboratorOldImage 200 'collaborator retains direct access to an illustration in an old revision'
+    $collaboratorCurrentImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageBId/metadata" -Cookie $collaboratorCookie
+    Assert-Status $collaboratorCurrentImage 200 'collaborator reads metadata for the current illustration'
+    $studentOldImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
+    Assert-Status $studentOldImage 403 'student cannot directly fetch an illustration removed from the current item'
+    $studentCurrentImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageBId/metadata" -Cookie $studentACookie
+    Assert-Status $studentCurrentImage 200 'student can directly fetch the illustration used by the current item'
+    $restoreRevisionBody = $oldRevision.snapshot
+    $restoreRevisionBody['title'] = 'Video restored from revision one'
+    $restoreRevisionBody['deleted'] = $false
+    $restoreOldIllustration = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$videoItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body $restoreRevisionBody
+    Assert-Status $restoreOldIllustration 200 'collaborator restores an item from its old illustration revision'
+    $restoredItemList = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items" -Cookie $collaboratorCookie
+    Assert-Status $restoredItemList 200 'collaborator rereads the item after restoring its old revision'
+    $restoredItem = @($restoredItemList.Json.items | Where-Object { $_.id -eq $videoItemId })[0]
+    Assert-True ($restoredItem.body_markdown.Contains("/api/v1/assets/$imageAId") -and $restoredItem.title -eq 'Video restored from revision one') 'restored item points to its old illustration revision'
+    $studentRestoredImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
+    Assert-Status $studentRestoredImage 200 'student can directly access an illustration restored to the current item'
+    $studentCannotReadRevisions = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items/$videoItemId/revisions" -Cookie $studentACookie
+    Assert-Status $studentCannotReadRevisions 403 'student cannot read editor-only revision history'
+
+    $staleLearning = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 5; confirm = $true }
+    Assert-Status $staleLearning 409 'learning record with a stale item revision is rejected'
+    $progressAfterRevision = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
+    Assert-Status $progressAfterRevision 200 'student rereads progress after a content revision'
+    Assert-True (@($progressAfterRevision.Json.items | Where-Object { $_.item_id -eq $videoItemId }).Count -eq 0) 'progress from an old item revision is not presented as current'
+
+    $outsiderRevision = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items/$videoItemId/revisions" -Cookie $outsiderCookie
+    Assert-Status $outsiderRevision 403 'non-collaborating teacher cannot read collection history'
+    $deleteCollection = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ deleted = $true }
+    Assert-Status $deleteCollection 200 'owner soft-deletes a collection'
+    $deletedClassCollections = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/collections" -Cookie $studentACookie
+    Assert-Status $deletedClassCollections 200 'student lists class collections after a soft delete'
+    Assert-True (@($deletedClassCollections.Json.items | Where-Object { $_.id -eq $collectionId }).Count -eq 0) 'soft-deleted collection disappears from the student class list'
+    $deletedItems = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items?class_id=$classId" -Cookie $studentACookie
+    Assert-Status $deletedItems 403 'student cannot read items from a soft-deleted collection'
+    $deletedAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$assetId/metadata" -Cookie $studentACookie
+    Assert-Status $deletedAsset 403 'student cannot access an asset directly after its collection is deleted'
+    $deletedImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
+    Assert-Status $deletedImage 403 'student cannot directly access a current illustration while its collection is deleted'
+    $deletedCollectionStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $studentACookie
+    Assert-Status $deletedCollectionStatistics 200 'student reads class statistics after collection deletion'
+    Assert-True ([int]$deletedCollectionStatistics.Json.total_courses -eq 0 -and @($deletedCollectionStatistics.Json.courses).Count -eq 0) 'deleted collection items disappear from student learning statistics'
+    $ownerCollections = Invoke-Api -Method GET -Path '/api/v1/collections' -Cookie $teacherCookie
+    Assert-Status $ownerCollections 200 'owner lists active collections'
+    Assert-True (@($ownerCollections.Json.items | Where-Object { $_.id -eq $collectionId }).Count -eq 0) 'soft-deleted collection is hidden from the active collection list'
+    $ownerTrash = Invoke-Api -Method GET -Path '/api/v1/collections?include_deleted=true' -Cookie $teacherCookie
+    Assert-Status $ownerTrash 200 'owner lists deleted collections'
+    Assert-True (@($ownerTrash.Json.items | Where-Object { $_.id -eq $collectionId -and $_.deleted -eq $true }).Count -eq 1) 'soft-deleted collection remains available for restoration'
+    $restoreCollection = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ deleted = $false }
+    Assert-Status $restoreCollection 200 'owner restores a collection'
+    $restoredClassCollections = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/collections" -Cookie $studentACookie
+    Assert-Status $restoredClassCollections 200 'student lists class collections after restoration'
+    Assert-True (@($restoredClassCollections.Json.items | Where-Object { $_.id -eq $collectionId }).Count -eq 1) 'restored collection returns to the student class list'
+    $restoredAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$assetId/metadata" -Cookie $studentACookie
+    Assert-Status $restoredAsset 200 'student can access the linked asset after restoration'
+    $restoredCollectionImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
+    Assert-Status $restoredCollectionImage 200 'student can directly access an illustration after collection restoration'
+    $collaboratorRemove = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName; remove = $true }
+    Assert-Status $collaboratorRemove 200 'owner removes a collaborator'
+    $removedCollaboratorEdit = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$videoItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Rejected collaborator edit'
+        kind = 'video'
+        asset_id = $assetId
+        body_markdown = 'No longer shared.'
+        reading_seconds = 1
+        completion_ratio = 0.2
+    }
+    Assert-Status $removedCollaboratorEdit 403 'removed collaborator cannot edit an existing media item'
+
+    Write-Output 'Learning, content, and statistics HTTP integration checks completed.'
+}
+finally {
+    if ($seeded) {
+        $cleanupSql = @"
+BEGIN;
+DELETE FROM exam_events WHERE attempt_id IN (SELECT id FROM attempts WHERE assessment_id IN (SELECT id FROM assessments WHERE class_id='$classId'));
+DELETE FROM quality_reports WHERE attempt_id IN (SELECT id FROM attempts WHERE assessment_id IN (SELECT id FROM assessments WHERE class_id='$classId'));
+DELETE FROM jobs WHERE class_id='$classId' OR owner_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM attempts WHERE assessment_id IN (SELECT id FROM assessments WHERE class_id='$classId');
+DELETE FROM assessments WHERE class_id='$classId';
+DELETE FROM learning_events WHERE class_id='$classId' OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM progress WHERE class_id='$classId' OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM comments WHERE class_id='$classId';
+DELETE FROM audit_log WHERE class_id='$classId' OR actor_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM question_bank WHERE class_id='$classId';
+DELETE FROM item_images WHERE item_id IN (SELECT id FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId')));
+DELETE FROM item_revisions WHERE item_id IN (SELECT id FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId')));
+DELETE FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId'));
+DELETE FROM class_collections WHERE class_id='$classId';
+DELETE FROM collaborators WHERE user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId')
+    OR collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId'));
+DELETE FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId');
+DELETE FROM assets WHERE id IN ('$assetId','$imageAId','$imageBId') OR owner_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM members WHERE class_id='$classId' OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM classes WHERE id='$classId';
+DELETE FROM sessions WHERE user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM users WHERE id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+COMMIT;
+SELECT concat_ws('|','remaining_test_users',count(*)::text) FROM users WHERE id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+SELECT concat_ws('|','remaining_test_classes',count(*)::text) FROM classes WHERE id='$classId';
+SELECT concat_ws('|','remaining_test_collections',count(*)::text) FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId');
+"@
+        try {
+            Write-Output 'Learning/content test cleanup:'
+            Invoke-DbSql -Sql $cleanupSql
+        }
+        catch {
+            Write-Error $_
+        }
+    }
+    $script:HttpClient.Dispose()
+}

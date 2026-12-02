@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p classes/student classes/tests work
+student=()
+tests=()
+for source in "$@"; do
+    case "$source" in
+        student/*.java) student+=("$source") ;;
+        tests/*.java) tests+=("$source") ;;
+        *) printf 'Unsupported source path\n' >&2; exit 1 ;;
+    esac
+done
+if [ "${#student[@]}" -eq 0 ]; then exit 1; fi
+javac -J-Xmx256m -J-XX:ActiveProcessorCount=2 -proc:none -encoding UTF-8 -cp "$JUNIT_JAR" -d classes/student "${student[@]}"
+if [ "${#tests[@]}" -gt 0 ]; then
+    javac -J-Xmx256m -J-XX:ActiveProcessorCount=2 -proc:none -encoding UTF-8 -cp "classes/student:$JUNIT_JAR" -d classes/tests "${tests[@]}"
+fi

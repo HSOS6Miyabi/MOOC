@@ -1,0 +1,19 @@
+services:
+  piston:
+    build:
+      context: .
+      dockerfile: deploy/piston/Dockerfile
+    image: smartcourse-piston:local
+    privileged: true
+    environment:
+      PISTON_COMPILE_TIMEOUT: "60000"
+      PISTON_COMPILE_CPU_TIME: "30000"
+      PISTON_RUN_TIMEOUT: "32000"
+      PISTON_RUN_CPU_TIME: "30000"
+      PISTON_COMPILE_MEMORY_LIMIT: "1073741824"
+      PISTON_RUN_MEMORY_LIMIT: "2147483648"
+    ports:
+      - "127.0.0.1:18320:2000"
+    tmpfs:
+      - /tmp:exec,size=1024m
+    restart: unless-stopped

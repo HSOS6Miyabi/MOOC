@@ -1,14 +1,22 @@
 mod api;
+mod assessment;
 mod assets;
+mod assistant;
 mod auth;
 mod classroom;
 mod content;
 mod discussion;
 mod domain;
 mod identity;
+mod judging;
 mod learning;
+mod llm;
 mod media;
+mod openapi;
 mod process;
+mod quality;
+mod similarity;
+mod statistics;
 mod tasks;
 mod uploads;
 mod worker;
@@ -65,10 +73,27 @@ async fn main() -> anyhow::Result<()> {
         .fallback_service(
             ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")),
         )
+        .layer(axum::middleware::from_fn(browser_isolation))
         .layer(TraceLayer::new_for_http());
     let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:3000".into());
     tracing::info!(%address, "SmartCourse is ready");
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+async fn browser_isolation(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        "cross-origin-opener-policy",
+        axum::http::HeaderValue::from_static("same-origin"),
+    );
+    response.headers_mut().insert(
+        "cross-origin-embedder-policy",
+        axum::http::HeaderValue::from_static("require-corp"),
+    );
+    response
 }

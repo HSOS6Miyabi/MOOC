@@ -15,17 +15,29 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         .unwrap_or(2)
         .clamp(1, 16);
     let worker = Uuid::new_v4().to_string();
-    let capabilities = capabilities().await;
+    let mut capabilities = capabilities().await;
+    capabilities["java"] = json!(crate::judging::available(&app).await);
+    let role = std::env::var("WORKER_ROLE").unwrap_or("all".into());
+    let media = role == "media" || role == "all";
+    let java = role == "judge" || role == "all";
+    let mut capability_checked = std::time::Instant::now();
     let mut tasks = tokio::task::JoinSet::new();
     tracing::info!(count, "worker started");
     loop {
+        if capability_checked.elapsed().as_secs() >= 15 {
+            capabilities["java"] = json!(crate::judging::available(&app).await);
+            capability_checked = std::time::Instant::now();
+        }
+        if let Err(error) = crate::assessment::submit_expired(&app).await {
+            tracing::warn!(error=?error,"automatic submission deferred");
+        }
         sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
    .bind(&worker).bind(&capabilities).execute(&app.db).await?;
         sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,lease_id=NULL,locked_at=NULL,available_at=now(),error='执行进程中断，等待重试',updated_at=now() WHERE status='running' AND COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds'").execute(&app.db).await?;
         while tasks.len() < count {
             let lease = Uuid::new_v4();
-            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND kind IN ('document','video','probe') AND (kind<>'video' OR $2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9')) AND (kind<>'document' OR $3) AND (kind<>'probe' OR $4) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
-    .bind(lease).bind(&capabilities["encoders"]).bind(capabilities["documents"].as_bool().unwrap_or(false)).bind(capabilities["probe"].as_bool().unwrap_or(false)).fetch_optional(&app.db).await?;
+            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND ((kind IN ('document','video','probe') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR $2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9')) AND (kind<>'document' OR $3) AND (kind<>'probe' OR $4) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
+    .bind(lease).bind(&capabilities["encoders"]).bind(capabilities["documents"].as_bool().unwrap_or(false)).bind(capabilities["probe"].as_bool().unwrap_or(false)).bind(media).bind(java).bind(capabilities["java"].as_bool().unwrap_or(false)).bind(crate::llm::configured()).fetch_optional(&app.db).await?;
             let Some(row) = row else {
                 break;
             };
@@ -102,6 +114,15 @@ async fn execute(
             "document" => document(&app, id, lease, &payload).await,
             "video" => video(&app, id, lease, &payload).await,
             "probe" => probe(&app, &payload).await,
+            "judge" => {
+                let mut input = payload.clone();
+                input["_job_id"] = json!(id);
+                input["_lease_id"] = json!(lease);
+                crate::judging::judge(&app, &input).await
+            }
+            "java_run" => crate::judging::run(&app, &payload).await,
+            "quality" => crate::quality::execute(&app, id, lease, &payload).await,
+            "similarity" => crate::similarity::execute(&app, &payload).await,
             _ => anyhow::bail!("unsupported task"),
         }
     };
@@ -126,6 +147,9 @@ async fn execute(
         Err(error) => {
             tracing::warn!(%id,%error,"background processing failed");
             sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,available_at=now()+interval '20 seconds',updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(error.to_string().chars().take(2000).collect::<String>()).execute(&app.db).await?;
+            if kind == "judge" {
+                crate::judging::mark_failed(&app, id, lease, &payload).await?;
+            }
             if let Some(asset) = payload["asset_id"]
                 .as_str()
                 .and_then(|s| s.parse::<Uuid>().ok())

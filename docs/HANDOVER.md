@@ -6,13 +6,13 @@
 
 ## 当前状态
 
-完整系统尚未实现。基础构建、课堂 HTTP 与主要内容管理浏览器流程已检查。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md 中的阶段状态及待完成工作，再检查当前文件，避免覆盖期间发生的修改。
+主要业务代码已编写，基础构建、课堂和身份协议、考试 HTTP、主要管理与考试浏览器流程已检查。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md 中的阶段状态及待完成工作，再检查当前文件，避免覆盖期间发生的修改。
 
-目前有三类并行测试：课堂及身份认证使用本机 18300/18301，媒体测试使用独立 Docker 环境与 18310，前端开发使用 localhost:5173。启动、重启及测试工作由 Luna 执行，协调好端口和测试数据后再操作。
+测试使用分别配置的 API 和数据库：考试专项使用 18303，媒体专项使用独立 Docker 环境与 18310，AI 模拟检查使用 18314/18315，质量审阅使用 18306/18307；前端开发使用 localhost:5173。各测试服务采用独立端口和合成数据。
 
 ## 配置清单
 
-目前启动入口读取 DATABASE_URL、STORAGE_PATH、PUBLIC_URL、BIND_ADDRESS 和 ADMIN_TOKEN。参考 .env.example 配置，后端开发端口为 18300。模型、外部认证、判题及媒体服务配置仍待实现，不应据此尝试生产部署。
+目前启动入口读取 DATABASE_URL、STORAGE_PATH、PUBLIC_URL、BIND_ADDRESS 和 ADMIN_TOKEN。参考 .env.example 配置，后端开发端口为 18300。CAS/LDAP、AI、判题与媒体配置见 CONFIGURATION.md；HTTPS、独立判题节点、GPU 及备份恢复见 DEPLOYMENT.md。
 
 部署前需要准备 CAS 地址及服务注册、LDAP 连接和属性映射、模型接口及密钥、判题服务地址、域名和 TLS 证书。真实值通过环境变量或受保护配置注入。
 
@@ -24,4 +24,15 @@
 
 ## 提交方式
 
-主模型完成实现及提交说明，Luna 执行检查和阶段 Git 提交。提交前检查文件列表，不包含凭据、学生数据和运行产物。
+阶段提交包含对应功能、数据库迁移、配置和可重复测试脚本。凭据、学生数据和运行产物不进入版本控制。
+
+## 代码入口
+
+- backend/src/api.rs：接口组合、写请求来源及安全考试访问检查。
+- backend/src/content.rs：共享集合、课程、协作与修订。
+- backend/src/assessment.rs：题目、作答、提交、成绩和安全名单。
+- backend/src/judging.rs、quality.rs、similarity.rs：Java 执行、静态审阅和相似度。
+- backend/src/assistant.rs、llm.rs：AI 助教和模型接口。
+- backend/src/worker.rs：任务领取、租约、心跳及执行。
+- frontend/src/screens：业务页面；frontend/src/components：共用界面和业务组件。
+- docs/API.md：接口示例；登录后 /api/v1/openapi.json：接口目录。

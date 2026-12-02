@@ -10,6 +10,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
+use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::{io::Cursor, sync::Arc};
@@ -68,6 +69,9 @@ async fn upload(
         .unwrap_or("")
         .to_ascii_lowercase();
     let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
+    if !image && !["admin", "teacher"].contains(&user.platform_role.as_str()) {
+        return Err(forbidden());
+    }
     let (data, extension, media_type, meta) = if image {
         let result = tokio::task::spawn_blocking(move || encode_image(&bytes, lossless))
             .await
@@ -196,7 +200,7 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
     if owner == Some(user.id) || user.platform_role == "admin" {
         return Ok(());
     }
-    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()))))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active')")
+    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (NOT c.deleted AND c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()))))) OR EXISTS(SELECT 1 FROM item_revision_images r JOIN items i ON i.id=r.item_id JOIN collections c ON c.id=i.collection_id WHERE r.asset_id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active' AND (c.target_kind='class' OR EXISTS(SELECT 1 FROM items i JOIN collections k ON k.id=i.collection_id JOIN class_collections cc ON cc.collection_id=k.id WHERE i.id=c.item_id AND cc.class_id=c.class_id AND NOT i.deleted AND NOT k.deleted AND k.published AND (cc.open_at IS NULL OR cc.open_at<=now()))))")
  .bind(asset).bind(user.id).fetch_one(&app.db).await?;
     if yes { Ok(()) } else { Err(forbidden()) }
 }
@@ -289,7 +293,29 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
     };
     let length = if size == 0 { 0 } else { end - start + 1 };
     file.seek(std::io::SeekFrom::Start(start)).await?;
-    let stream = tokio_util::io::ReaderStream::new(file.take(length));
+    let reader = tokio_util::io::ReaderStream::new(file.take(length));
+    let stream = futures_util::stream::try_unfold(
+        (reader, std::time::Instant::now(), app, user.id),
+        |(mut reader, mut checked, app, user)| async move {
+            if checked.elapsed().as_secs() >= 1 {
+                if auth::restricted_exam(&app, user)
+                    .await
+                    .map_err(|_| std::io::Error::other("access check failed"))?
+                    .is_some()
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "exam access restriction",
+                    ));
+                }
+                checked = std::time::Instant::now();
+            }
+            Ok(reader
+                .try_next()
+                .await?
+                .map(|bytes| (bytes, (reader, checked, app, user))))
+        },
+    );
     let mut response = Response::builder()
         .status(if partial {
             StatusCode::PARTIAL_CONTENT

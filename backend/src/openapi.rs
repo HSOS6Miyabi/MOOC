@@ -1,0 +1,120 @@
+use axum::Json;
+use serde_json::{Value, json};
+pub async fn document() -> Json<Value> {
+    let mut paths = serde_json::Map::new();
+    for (path, methods, tag) in [
+        ("/auth/options", "get", "Identity"),
+        ("/auth/admin", "post", "Identity"),
+        ("/auth/ldap", "post", "Identity"),
+        ("/auth/cas", "get", "Identity"),
+        ("/auth/cas/callback", "get", "Identity"),
+        ("/auth/logout", "post", "Identity"),
+        ("/me", "get", "Identity"),
+        ("/classes", "get post", "Classrooms"),
+        ("/classes/{id}", "get", "Classrooms"),
+        ("/classes/{id}/settings", "patch", "Classrooms"),
+        ("/classes/{id}/members", "get post", "Classrooms"),
+        ("/classes/{id}/invites", "get post", "Classrooms"),
+        ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
+        ("/join/{token}", "post", "Classrooms"),
+        ("/admin/users", "get post", "Classrooms"),
+        ("/collections", "get post", "Content"),
+        ("/collections/{id}", "patch", "Content"),
+        ("/collections/{id}/collaborators", "get post", "Content"),
+        ("/collections/{id}/items", "get post", "Content"),
+        ("/collections/{id}/items/{item}", "patch", "Content"),
+        ("/collections/{id}/items/{item}/revisions", "get", "Content"),
+        ("/classes/{id}/collections", "get post", "Content"),
+        (
+            "/classes/{id}/collections/{collection}",
+            "delete",
+            "Content",
+        ),
+        ("/assets", "post", "Media"),
+        ("/assets/{id}", "get", "Media"),
+        ("/assets/{id}/metadata", "get", "Media"),
+        ("/assets/{id}/preview", "get", "Media"),
+        ("/assets/{id}/encode", "post", "Media"),
+        ("/media/encoders", "get", "Media"),
+        ("/uploads", "post", "Media"),
+        ("/uploads/{id}", "get", "Media"),
+        ("/uploads/{id}/chunks/{position}", "put", "Media"),
+        ("/uploads/{id}/complete", "post", "Media"),
+        ("/jobs/{id}", "get", "Tasks"),
+        ("/jobs/{id}/cancel", "post", "Tasks"),
+        ("/jobs/{id}/retry", "post", "Tasks"),
+        ("/classes/{id}/comments", "get post", "Discussion"),
+        ("/classes/{id}/comments/{comment}", "patch", "Discussion"),
+        ("/classes/{class}/items/{item}/learning", "post", "Learning"),
+        ("/classes/{class}/progress", "get", "Learning"),
+        ("/classes/{class}/statistics", "get", "Statistics"),
+        (
+            "/classes/{class}/assessment-statistics",
+            "get",
+            "Statistics",
+        ),
+        ("/classes/{class}/questions", "get post", "Assessments"),
+        (
+            "/classes/{class}/questions/{id}",
+            "patch delete",
+            "Assessments",
+        ),
+        ("/classes/{class}/assessments", "get post", "Assessments"),
+        ("/assessments/{id}", "get patch", "Assessments"),
+        ("/assessments/{id}/start", "post", "Assessments"),
+        ("/assessments/{id}/attempts", "get", "Assessments"),
+        ("/assessments/{id}/secure", "get post", "Assessments"),
+        ("/attempts/{id}", "get", "Assessments"),
+        ("/attempts/{id}/answers", "patch", "Assessments"),
+        ("/attempts/{id}/submit", "post", "Assessments"),
+        ("/attempts/{id}/events", "post", "Assessments"),
+        ("/attempts/{id}/grade", "post", "Assessments"),
+        ("/attempts/{id}/regrade", "post", "Assessments"),
+        ("/attempts/{id}/reset-session", "post", "Assessments"),
+        ("/attempts/{id}/run", "post", "Assessments"),
+        ("/attempts/{id}/import-code", "post", "Assessments"),
+        ("/attempts/{id}/jobs/{job}", "get", "Assessments"),
+        ("/attempts/{id}/quality", "get post", "Quality"),
+        ("/assessments/{id}/similarity", "get post", "Quality"),
+        ("/assistant/options", "get", "Assistant"),
+        ("/assistant/conversations", "post", "Assistant"),
+        ("/assistant/conversations/{id}", "get", "Assistant"),
+        (
+            "/assistant/conversations/{id}/messages",
+            "post",
+            "Assistant",
+        ),
+    ] {
+        let parameters: Vec<Value> = path
+            .split('/')
+            .filter_map(|part| part.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+            .map(|name| json!({"name":name,"in":"path","required":true,"schema":{"type":"string"}}))
+            .collect();
+        let mut operations = serde_json::Map::new();
+        for method in methods.split_whitespace() {
+            let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam restriction"},"429":{"description":"Request limit reached"}}});
+            if path.starts_with("/auth/") {
+                operation["security"] = json!([]);
+            }
+            if ["post", "patch", "put"].contains(&method) {
+                let mime = if path == "/assets" || path.ends_with("/import-code") {
+                    "multipart/form-data"
+                } else if path.contains("/chunks/") {
+                    "application/octet-stream"
+                } else {
+                    "application/json"
+                };
+                operation["requestBody"] = json!({"required":true,"content":{mime:{"schema":if mime=="application/octet-stream"{json!({"type":"string","format":"binary"})}else if mime=="multipart/form-data"{json!({"type":"object","properties":{"file":{"type":"string","format":"binary"}}})}else{json!({"type":"object","additionalProperties":true})}}}});
+            }
+            if path == "/assets/{id}" || path.ends_with("/preview") {
+                operation["responses"]["206"] =
+                    json!({"description":"Partial content; accepts a single byte range"});
+            }
+            operations.insert(method.into(), operation);
+        }
+        paths.insert(path.into(), Value::Object(operations));
+    }
+    Json(
+        json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}}),
+    )
+}

@@ -1,0 +1,14 @@
+services:
+  judge-worker:
+    image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
+    command: ["worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      PISTON_URL: ${PISTON_URL:?Set PISTON_URL}
+      WORKER_ROLE: judge
+      WORKER_CONCURRENCY: ${JUDGE_CONCURRENCY:-4}
+      JAVA_RUNTIME_VERSION: "21.0.0"
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+    restart: unless-stopped

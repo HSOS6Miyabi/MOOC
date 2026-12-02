@@ -1,0 +1,9 @@
+{$SMARTCOURSE_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy api:18300
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+}

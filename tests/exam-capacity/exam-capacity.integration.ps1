@@ -1,0 +1,600 @@
+[CmdletBinding()]
+param(
+    [string]$ServerRoot = 'http://127.0.0.1:18304',
+    [string]$AllowedOrigin = 'http://127.0.0.1:18304',
+    [int]$ThrottleLimit = 200,
+    [switch]$StartServices,
+    [switch]$PreflightOnly,
+    [switch]$SkipReadiness,
+    [int]$ReadinessTimeoutSeconds = 120,
+    [string]$RunId = ''
+)
+
+$ErrorActionPreference = 'Stop'
+
+$script:StudentCount = 200
+$script:ServerRoot = $ServerRoot.TrimEnd('/')
+$script:AllowedOrigin = $AllowedOrigin
+$script:DbContainerName = 'smartcourse-exam-capacity-validation-v2-postgres'
+$script:ApiContainerName = 'smartcourse-exam-capacity-validation-v2-api'
+$script:DbVolumeName = 'smartcourse-exam-capacity-validation-v2-pgdata'
+$script:NetworkName = 'smartcourse-exam-capacity-validation-v2-network'
+$script:DbUser = 'exam_capacity_validation'
+$script:DbName = 'exam_capacity_validation'
+$script:WslDistribution = 'Ubuntu2'
+$script:OutputDirectoryPath = Join-Path $PSScriptRoot '..\.local\exam-capacity-validation'
+if (-not (Test-Path -LiteralPath $script:OutputDirectoryPath -PathType Container)) {
+    New-Item -ItemType Directory -Force -Path $script:OutputDirectoryPath | Out-Null
+}
+$script:OutputDirectory = (Resolve-Path $script:OutputDirectoryPath).Path
+$script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$script:ComposeProject = 'smartcourse-exam-capacity-validation-v2'
+$script:ComposeFiles = @(
+    (Join-Path $PSScriptRoot 'compose.exam-capacity-validation.override.yaml')
+)
+$script:ComposeEnvFile = Join-Path $script:OutputDirectory 'compose.exam-capacity-validation.env'
+
+if ([string]::IsNullOrWhiteSpace($RunId)) {
+    $script:RunId = '{0}-{1}' -f (Get-Date -AsUTC -Format 'yyyyMMddTHHmmssfffZ'), ((New-Guid).ToString('N').Substring(0, 8))
+}
+else {
+    if ($RunId -notmatch '^[A-Za-z0-9-]+$') {
+        throw 'RunId may contain only letters, digits, and hyphens.'
+    }
+    $script:RunId = $RunId
+}
+
+if ($ThrottleLimit -lt 1 -or $ThrottleLimit -gt $script:StudentCount) {
+    throw "ThrottleLimit must be between 1 and $($script:StudentCount)."
+}
+
+function Assert-CommandAvailable {
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ($null -eq (Get-Command -Name $Name -ErrorAction SilentlyContinue)) {
+        throw "Required command is unavailable: $Name"
+    }
+}
+
+function Assert-TestResourceName {
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ($Name -in @('smartcourse-postgres', 'smartcourse-piston')) {
+        throw "Refusing to use a reserved production or judge resource name: $Name"
+    }
+}
+
+function Assert-WslDockerAvailable {
+    Assert-CommandAvailable -Name 'wsl.exe'
+    $output = & wsl.exe --distribution $script:WslDistribution --exec docker version --format '{{.Server.Version}}' 2>&1
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        $details = ($output -join [Environment]::NewLine).Trim()
+        throw "Docker is unavailable in WSL distribution '$($script:WslDistribution)'. $details"
+    }
+}
+
+function ConvertTo-WslPath {
+    param([Parameter(Mandatory)][string]$WindowsPath)
+
+    $resolved = (Resolve-Path -LiteralPath $WindowsPath).Path
+    if ($resolved -notmatch '^(?<drive>[A-Za-z]):\\(?<rest>.*)$') {
+        throw "Path is not on a local Windows drive and cannot be passed to WSL: $resolved"
+    }
+    $rest = $Matches['rest'] -replace '\\', '/'
+    return "/mnt/$($Matches['drive'].ToLowerInvariant())/$rest"
+}
+
+function Assert-WslDockerResourceAbsent {
+    param(
+        [Parameter(Mandatory)][ValidateSet('container', 'volume', 'network')][string]$Kind,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    Assert-TestResourceName -Name $Name
+    $output = & wsl.exe --distribution $script:WslDistribution --exec docker $Kind inspect $Name 2>&1
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -eq 0) {
+        throw "Refusing to overwrite existing Docker $Kind '$Name'. Use a new isolated resource name."
+    }
+}
+
+function Assert-WslComposeProjectAbsent {
+    $output = & wsl.exe --distribution $script:WslDistribution --exec docker ps -a --filter "label=com.docker.compose.project=$($script:ComposeProject)" --format '{{.Names}}' 2>&1
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "Unable to inspect Docker Compose project '$($script:ComposeProject)'. $($output -join [Environment]::NewLine)"
+    }
+    $resources = @($output | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($resources.Count -gt 0) {
+        throw "Refusing to reuse existing Docker Compose project '$($script:ComposeProject)': $($resources -join ', ')"
+    }
+}
+
+function Invoke-WslDocker {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+
+    & wsl.exe --distribution $script:WslDistribution --exec docker @Arguments
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "WSL Docker command failed with exit code ${exitCode}: docker $($Arguments -join ' ')"
+    }
+}
+
+function Assert-PortFree {
+    param([Parameter(Mandatory)][int]$Port)
+
+    $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    if ($listeners.Count -gt 0) {
+        $owners = $listeners | Select-Object -ExpandProperty OwningProcess -Unique
+        throw "TCP port $Port is already listening (processes: $($owners -join ', '))."
+    }
+}
+
+function Ensure-LocalComposeEnv {
+    if (Test-Path -LiteralPath $script:ComposeEnvFile -PathType Leaf) {
+        return
+    }
+
+    @'
+EXAM_CAPACITY_POSTGRES_PASSWORD=exam-capacity-validation-db-password
+EXAM_CAPACITY_ADMIN_TOKEN=exam-capacity-validation-admin-token-20261202
+'@ | Set-Content -LiteralPath $script:ComposeEnvFile -Encoding UTF8
+}
+
+function Invoke-ComposeUp {
+    Ensure-LocalComposeEnv
+    Assert-WslTestResourcesAvailable
+
+    foreach ($file in $script:ComposeFiles) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Compose file is missing: $file"
+        }
+    }
+    $args = @('compose')
+    if (Test-Path -LiteralPath $script:ComposeEnvFile -PathType Leaf) {
+        $args += @('--env-file', (ConvertTo-WslPath -WindowsPath $script:ComposeEnvFile))
+    }
+    $args += @('-p', $script:ComposeProject)
+    foreach ($file in $script:ComposeFiles) {
+        $args += @('-f', (ConvertTo-WslPath -WindowsPath $file))
+    }
+    $args += @('up', '-d', '--build', 'postgres', 'api')
+    Invoke-WslDocker -Arguments $args
+}
+
+function Assert-WslTestResourcesAvailable {
+    Assert-WslDockerAvailable
+    Assert-WslComposeProjectAbsent
+    Assert-WslDockerResourceAbsent -Kind container -Name $script:DbContainerName
+    Assert-WslDockerResourceAbsent -Kind container -Name $script:ApiContainerName
+    Assert-WslDockerResourceAbsent -Kind volume -Name $script:DbVolumeName
+    Assert-WslDockerResourceAbsent -Kind network -Name $script:NetworkName
+    Assert-PortFree -Port 15433
+    Assert-PortFree -Port 18304
+}
+
+function Wait-ApiReady {
+    if ($SkipReadiness) {
+        return
+    }
+
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(5)
+    $deadline = [DateTime]::UtcNow.AddSeconds($ReadinessTimeoutSeconds)
+    try {
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $response = $null
+            try {
+                $response = $client.GetAsync("$($script:ServerRoot)/api/v1/health").GetAwaiter().GetResult()
+                if ([int]$response.StatusCode -eq 200) {
+                    return
+                }
+            }
+            catch {
+                # The next iteration retries until the bounded readiness deadline.
+            }
+            finally {
+                if ($null -ne $response) {
+                    $response.Dispose()
+                }
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
+    finally {
+        $client.Dispose()
+        $handler.Dispose()
+    }
+    throw "API did not become ready within $ReadinessTimeoutSeconds seconds: $($script:ServerRoot)"
+}
+
+function ConvertTo-SqlLiteral {
+    param([AllowNull()][string]$Value)
+
+    if ($null -eq $Value) {
+        return 'NULL'
+    }
+    return "'$(($Value.Replace("'", "''")))'"
+}
+
+function Invoke-DbSql {
+    param([Parameter(Mandatory)][string]$Sql)
+
+    Assert-WslDockerAvailable
+    $output = $Sql | & wsl.exe --distribution $script:WslDistribution --exec docker exec -i $script:DbContainerName psql -U $script:DbUser -d $script:DbName -v ON_ERROR_STOP=1 -A -t -q
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "PostgreSQL command failed with exit code $exitCode."
+    }
+    return (($output -join [Environment]::NewLine).Trim())
+}
+
+function New-TestFixture {
+    $teacherId = [guid]::NewGuid().ToString()
+    $classId = [guid]::NewGuid().ToString()
+    $assessmentId = [guid]::NewGuid().ToString()
+    $teacherName = "capacity-teacher-$($script:RunId)"
+
+    $students = [System.Collections.Generic.List[object]]::new()
+    $userRows = [System.Collections.Generic.List[string]]::new()
+    $sessionRows = [System.Collections.Generic.List[string]]::new()
+    $memberRows = [System.Collections.Generic.List[string]]::new()
+
+    $userRows.Add(("({0},{1},{2},{3},'teacher')" -f (ConvertTo-SqlLiteral $teacherId), (ConvertTo-SqlLiteral $teacherName), (ConvertTo-SqlLiteral 'Capacity Validation Teacher'), (ConvertTo-SqlLiteral "$teacherName@example.test")))
+    $memberRows.Add(("({0},{1},'teacher','active')" -f (ConvertTo-SqlLiteral $classId), (ConvertTo-SqlLiteral $teacherId)))
+
+    for ($index = 1; $index -le $script:StudentCount; $index++) {
+        $ordinal = '{0:D3}' -f $index
+        $userId = [guid]::NewGuid().ToString()
+        $username = "capacity-student-$($script:RunId)-$ordinal"
+        $displayName = "Capacity Validation Student $ordinal"
+        $email = "$username@example.test"
+        $token = "capacity-session-$($script:RunId)-$ordinal"
+        $students.Add([pscustomobject]@{
+                Index = $index
+                UserId = $userId
+                Username = $username
+                Token = $token
+            })
+        $userRows.Add(("({0},{1},{2},{3},'student')" -f (ConvertTo-SqlLiteral $userId), (ConvertTo-SqlLiteral $username), (ConvertTo-SqlLiteral $displayName), (ConvertTo-SqlLiteral $email)))
+        $sessionRows.Add(("({0},{1},now()+interval '4 hours')" -f (ConvertTo-SqlLiteral $token), (ConvertTo-SqlLiteral $userId)))
+        $memberRows.Add(("({0},{1},'student','active')" -f (ConvertTo-SqlLiteral $classId), (ConvertTo-SqlLiteral $userId)))
+    }
+
+    $configJson = '{"duration_minutes":30,"max_attempts":1,"single_session":true,"shuffle_questions":false,"shuffle_options":false,"release_scores":true}'
+    $questionsJson = '[{"id":"capacity-single","type":"single","prompt":"Capacity validation question","points":1,"options":[{"id":"capacity-correct","text":"Correct choice"},{"id":"capacity-wrong","text":"Other choice"}],"answer":"capacity-correct"}]'
+    $sql = @"
+BEGIN;
+INSERT INTO users(id,username,display_name,email,platform_role) VALUES
+$($userRows -join ",`n");
+INSERT INTO sessions(token,user_id,expires_at) VALUES
+$($sessionRows -join ",`n");
+INSERT INTO classes(id,owner_id,name,description) VALUES
+($(ConvertTo-SqlLiteral $classId),$(ConvertTo-SqlLiteral $teacherId),$(ConvertTo-SqlLiteral "Capacity Validation Class $($script:RunId)"),$(ConvertTo-SqlLiteral 'Synthetic capacity validation class'));
+INSERT INTO members(class_id,user_id,role,status) VALUES
+$($memberRows -join ",`n");
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published) VALUES
+($(ConvertTo-SqlLiteral $assessmentId),$(ConvertTo-SqlLiteral $classId),$(ConvertTo-SqlLiteral "Capacity Validation Assessment $($script:RunId)"),'exam',$(ConvertTo-SqlLiteral $configJson)::jsonb,$(ConvertTo-SqlLiteral $questionsJson)::jsonb,true);
+COMMIT;
+"@
+
+    return [pscustomobject]@{
+        RunId = $script:RunId
+        TeacherId = $teacherId
+        ClassId = $classId
+        AssessmentId = $assessmentId
+        Students = $students.ToArray()
+        Sql = $sql
+    }
+}
+
+function Get-Percentile {
+    param(
+        [double[]]$Values,
+        [Parameter(Mandatory)][double]$Percentile
+    )
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return $null
+    }
+    $sorted = @($Values | Sort-Object)
+    $rank = [Math]::Max(1, [Math]::Ceiling($Percentile * $sorted.Count))
+    return [Math]::Round([double]$sorted[$rank - 1], 2)
+}
+
+function Get-StageSummary {
+    param(
+        [Parameter(Mandatory)][object[]]$Records,
+        [Parameter(Mandatory)][string]$Stage
+    )
+
+    $stageRecords = @($Records | Where-Object { $_.Stage -eq $Stage })
+    $observed = @($stageRecords | Where-Object { $_.Status -ne -1 })
+    $latencies = @($observed | ForEach-Object { [double]$_.LatencyMs })
+    $statusCounts = [ordered]@{}
+    foreach ($record in $observed) {
+        $key = [string]$record.Status
+        if (-not $statusCounts.Contains($key)) {
+            $statusCounts[$key] = 0
+        }
+        $statusCounts[$key]++
+    }
+    $success = @($observed | Where-Object { $_.Status -eq 200 })
+    $failed = @($observed | Where-Object { $_.Status -ne 200 })
+    $skipped = @($stageRecords | Where-Object { $_.Status -eq -1 })
+    $transportErrors = @($observed | Where-Object { $_.Status -eq 0 })
+    $httpErrors = @($observed | Where-Object { $_.Status -ge 400 -and $_.Status -le 599 })
+
+    return [ordered]@{
+        expected_requests = $script:StudentCount
+        observed_requests = $observed.Count
+        successful_requests = $success.Count
+        failed_requests = $failed.Count
+        skipped_requests = $skipped.Count
+        transport_errors = $transportErrors.Count
+        http_errors = $httpErrors.Count
+        p50_ms = Get-Percentile -Values $latencies -Percentile 0.50
+        p95_ms = Get-Percentile -Values $latencies -Percentile 0.95
+        max_ms = if ($latencies.Count -gt 0) { [Math]::Round(($latencies | Measure-Object -Maximum).Maximum, 2) } else { $null }
+        http_statuses = $statusCounts
+    }
+}
+
+function Invoke-ConcurrentLoad {
+    param([Parameter(Mandatory)][object]$Fixture)
+
+    $students = @($Fixture.Students)
+    $serverRoot = $script:ServerRoot
+    $allowedOrigin = $script:AllowedOrigin
+    $assessmentId = $Fixture.AssessmentId
+    $studentCount = $script:StudentCount
+
+    $runs = @($students | ForEach-Object -Parallel {
+            $student = $_
+            $serverRootLocal = $using:serverRoot
+            $allowedOriginLocal = $using:allowedOrigin
+            $assessmentIdLocal = $using:assessmentId
+            $clientHandler = [System.Net.Http.HttpClientHandler]::new()
+            $clientHandler.AllowAutoRedirect = $false
+            $client = [System.Net.Http.HttpClient]::new($clientHandler)
+            $client.Timeout = [TimeSpan]::FromSeconds(30)
+            $records = [System.Collections.Generic.List[object]]::new()
+            $cookie = "smartcourse_session=$($student.Token)"
+            $answers = @{ 'capacity-single' = 'capacity-correct' }
+
+            function Invoke-Request {
+                param(
+                    [Parameter(Mandatory)][string]$Stage,
+                    [Parameter(Mandatory)][string]$Method,
+                    [Parameter(Mandatory)][string]$Path,
+                    [string]$CookieValue,
+                    [string]$OriginValue,
+                    [AllowNull()][object]$Body
+                )
+
+                $request = $null
+                $response = $null
+                $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                try {
+                    $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), "$serverRootLocal$Path")
+                    if (-not [string]::IsNullOrWhiteSpace($CookieValue)) {
+                        $null = $request.Headers.TryAddWithoutValidation('Cookie', $CookieValue)
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($OriginValue)) {
+                        $null = $request.Headers.TryAddWithoutValidation('Origin', $OriginValue)
+                    }
+                    if ($null -ne $Body) {
+                        $json = ConvertTo-Json -InputObject $Body -Depth 20 -Compress
+                        $request.Content = [System.Net.Http.StringContent]::new($json, [System.Text.Encoding]::UTF8, 'application/json')
+                    }
+                    $response = $client.SendAsync($request).GetAwaiter().GetResult()
+                    $bodyText = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    $payload = $null
+                    if (-not [string]::IsNullOrWhiteSpace($bodyText)) {
+                        try {
+                            $payload = ConvertFrom-Json -InputObject $bodyText -AsHashtable -DateKind String
+                        }
+                        catch {
+                            $payload = $null
+                        }
+                    }
+                    $timer.Stop()
+                    $errorText = if ([int]$response.StatusCode -eq 200) {
+                        ''
+                    }
+                    elseif ($null -eq $bodyText) {
+                        ''
+                    }
+                    else {
+                        $bodyText.Substring(0, [Math]::Min(500, $bodyText.Length))
+                    }
+                    return [pscustomobject]@{
+                        Stage = $Stage
+                        UserIndex = [int]$student.Index
+                        Username = $student.Username
+                        Status = [int]$response.StatusCode
+                        LatencyMs = [Math]::Round($timer.Elapsed.TotalMilliseconds, 2)
+                        Error = $errorText
+                        Payload = $payload
+                    }
+                }
+                catch {
+                    $timer.Stop()
+                    return [pscustomobject]@{
+                        Stage = $Stage
+                        UserIndex = [int]$student.Index
+                        Username = $student.Username
+                        Status = 0
+                        LatencyMs = [Math]::Round($timer.Elapsed.TotalMilliseconds, 2)
+                        Error = $_.Exception.Message
+                        Payload = $null
+                    }
+                }
+                finally {
+                    if ($null -ne $response) {
+                        $response.Dispose()
+                    }
+                    if ($null -ne $request) {
+                        $request.Dispose()
+                    }
+                }
+            }
+
+            function New-Skipped {
+                param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)][string]$Reason)
+                return [pscustomobject]@{
+                    Stage = $Stage
+                    UserIndex = [int]$student.Index
+                    Username = $student.Username
+                    Status = -1
+                    LatencyMs = 0
+                    Error = $Reason
+                    Payload = $null
+                }
+            }
+
+            try {
+                $login = Invoke-Request -Stage 'login-session' -Method 'GET' -Path '/api/v1/me' -CookieValue $cookie
+                $null = $records.Add($login)
+                if ($login.Status -eq 200) {
+                    $start = Invoke-Request -Stage 'start-assessment' -Method 'POST' -Path "/api/v1/assessments/$assessmentIdLocal/start" -CookieValue $cookie -OriginValue $allowedOriginLocal -Body $null
+                    $null = $records.Add($start)
+                }
+                else {
+                    $start = New-Skipped -Stage 'start-assessment' -Reason 'Skipped because login-session failed.'
+                    $null = $records.Add($start)
+                }
+
+                $attemptId = ''
+                if ($start.Status -eq 200 -and $null -ne $start.Payload -and $start.Payload.ContainsKey('attempt_id')) {
+                    $attemptId = [string]$start.Payload['attempt_id']
+                }
+                if ($start.Status -eq 200 -and -not [string]::IsNullOrWhiteSpace($attemptId)) {
+                    $save = Invoke-Request -Stage 'save-answers' -Method 'PATCH' -Path "/api/v1/attempts/$attemptId/answers" -CookieValue $cookie -OriginValue $allowedOriginLocal -Body @{ version = 0; answers = $answers }
+                    $null = $records.Add($save)
+                }
+                else {
+                    $save = New-Skipped -Stage 'save-answers' -Reason 'Skipped because start-assessment did not return an attempt.'
+                    $null = $records.Add($save)
+                }
+
+                if ($save.Status -eq 200 -and -not [string]::IsNullOrWhiteSpace($attemptId)) {
+                    $submit = Invoke-Request -Stage 'submit-assessment' -Method 'POST' -Path "/api/v1/attempts/$attemptId/submit" -CookieValue $cookie -OriginValue $allowedOriginLocal -Body @{ version = 1; answers = $answers }
+                    $null = $records.Add($submit)
+                }
+                else {
+                    $submit = New-Skipped -Stage 'submit-assessment' -Reason 'Skipped because save-answers failed.'
+                    $null = $records.Add($submit)
+                }
+
+                $complete = @($records | Where-Object { $_.Status -eq 200 }).Count -eq 4
+                $requestArray = $records.ToArray()
+                return [pscustomobject]@{
+                    UserIndex = [int]$student.Index
+                    Username = $student.Username
+                    Complete = $complete
+                    Requests = $requestArray
+                }
+            }
+            finally {
+                $client.Dispose()
+                $clientHandler.Dispose()
+            }
+        } -ThrottleLimit $ThrottleLimit)
+
+    $allRecords = [System.Collections.Generic.List[object]]::new()
+    $completeCount = 0
+    foreach ($run in $runs) {
+        if ($run.Complete) {
+            $completeCount++
+        }
+        foreach ($record in @($run.Requests)) {
+            $null = $allRecords.Add($record)
+        }
+    }
+    return [pscustomobject]@{
+        Records = $allRecords.ToArray()
+        CompletedStudents = $completeCount
+        ObservedStudents = $runs.Count
+    }
+}
+
+Assert-CommandAvailable -Name 'pwsh'
+if ($PreflightOnly) {
+    Assert-WslTestResourcesAvailable
+    Write-Output "WSL Docker preflight passed for project '$($script:ComposeProject)'. No services were started."
+    exit 0
+}
+if ($StartServices) {
+    Invoke-ComposeUp
+}
+Wait-ApiReady
+
+$fixture = New-TestFixture
+Invoke-DbSql -Sql $fixture.Sql | Out-Null
+$seededStudents = [int](Invoke-DbSql -Sql "SELECT count(*) FROM users WHERE username LIKE 'capacity-student-$($script:RunId)-%';")
+if ($seededStudents -ne $script:StudentCount) {
+    throw "Expected $($script:StudentCount) seeded students, found $seededStudents."
+}
+
+$load = Invoke-ConcurrentLoad -Fixture $fixture
+$records = @($load.Records)
+$stageSummary = [ordered]@{}
+foreach ($stage in @('login-session', 'start-assessment', 'save-answers', 'submit-assessment')) {
+    $stageSummary[$stage] = Get-StageSummary -Records $records -Stage $stage
+}
+
+$dbSummaryText = Invoke-DbSql -Sql @"
+SELECT json_build_object(
+  'attempt_count', count(*),
+  'graded_count', count(*) FILTER (WHERE status='graded'),
+  'correct_score_count', count(*) FILTER (WHERE status='graded' AND score=1.0),
+  'correct_question_count', count(*) FILTER (WHERE grading->'capacity-single'->>'status'='graded' AND (grading->'capacity-single'->>'score')::double precision=1.0)
+)::text
+FROM attempts
+WHERE assessment_id=$(ConvertTo-SqlLiteral $fixture.AssessmentId);
+"@
+$dbSummary = ConvertFrom-Json -InputObject $dbSummaryText -AsHashtable
+
+$passed = $load.CompletedStudents -eq $script:StudentCount -and
+    [int]$dbSummary['attempt_count'] -eq $script:StudentCount -and
+    [int]$dbSummary['graded_count'] -eq $script:StudentCount -and
+    [int]$dbSummary['correct_score_count'] -eq $script:StudentCount -and
+    [int]$dbSummary['correct_question_count'] -eq $script:StudentCount
+
+$publicRecords = @($records | Select-Object Stage,UserIndex,Username,Status,LatencyMs,Error)
+$resultPath = Join-Path $script:OutputDirectory "run-$($script:RunId).results.json"
+$summaryPath = Join-Path $script:OutputDirectory "run-$($script:RunId).summary.json"
+$publicRecords | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding UTF8
+$summary = [ordered]@{
+    run_id = $script:RunId
+    server_root = $script:ServerRoot
+    allowed_origin = $script:AllowedOrigin
+    student_count = $script:StudentCount
+    throttle_limit = $ThrottleLimit
+    class_id = $fixture.ClassId
+    assessment_id = $fixture.AssessmentId
+    completed_students = $load.CompletedStudents
+    observed_students = $load.ObservedStudents
+    stages = $stageSummary
+    database = $dbSummary
+    passed = $passed
+}
+$summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $summaryPath -Encoding UTF8
+
+Write-Output "Run: $($script:RunId)"
+Write-Output "Completed students: $($load.CompletedStudents)/$($script:StudentCount)"
+foreach ($stage in $stageSummary.Keys) {
+    $s = $stageSummary[$stage]
+    Write-Output ("{0}: p50={1}ms p95={2}ms max={3}ms success={4}/{5} http_errors={6} transport_errors={7} skipped={8}" -f $stage, $s.p50_ms, $s.p95_ms, $s.max_ms, $s.successful_requests, $s.expected_requests, $s.http_errors, $s.transport_errors, $s.skipped_requests)
+}
+Write-Output "Database: attempts=$($dbSummary['attempt_count']) graded=$($dbSummary['graded_count']) correct_scores=$($dbSummary['correct_score_count']) correct_questions=$($dbSummary['correct_question_count'])"
+Write-Output "Summary: $summaryPath"
+Write-Output "Results: $resultPath"
+
+if (-not $passed) {
+    throw 'Exam capacity validation did not meet the expected 200-student completion and scoring criteria.'
+}

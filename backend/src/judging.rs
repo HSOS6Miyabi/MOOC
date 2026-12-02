@@ -1,0 +1,296 @@
+use crate::{App, assessment};
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+pub async fn available(app: &App) -> bool {
+    let Ok(base) = std::env::var("PISTON_URL") else {
+        return false;
+    };
+    if base.is_empty() {
+        return false;
+    }
+    let result = app
+        .http
+        .get(format!("{}/api/v2/runtimes", base.trim_end_matches('/')))
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await;
+    if let Ok(response) = result {
+        if let Ok(runtimes) = response.json::<Value>().await {
+            return runtimes.as_array().is_some_and(|values| {
+                values.iter().any(|v| {
+                    v["language"] == "java"
+                        && v["version"].as_str().is_some_and(|s| s.starts_with("21."))
+                })
+            });
+        }
+    }
+    false
+}
+
+fn files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
+    assessment::validate_files(value).map_err(|e| anyhow::anyhow!(e.1))?;
+    Ok(value.as_array().unwrap().iter().map(|file|json!({"name":format!("{prefix}/{}",file["name"].as_str().unwrap()),"content":file["content"].as_str().unwrap().trim_start_matches('\u{feff}')})).collect())
+}
+
+async fn execute(
+    app: &App,
+    source: Vec<Value>,
+    args: Vec<String>,
+    stdin: &str,
+    time: i64,
+    memory: i64,
+) -> anyhow::Result<Value> {
+    let base = std::env::var("PISTON_URL")?;
+    let version = std::env::var("JAVA_RUNTIME_VERSION").unwrap_or("21.0.0".into());
+    let request = json!({"language":"java","version":version,"files":source,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
+    let response = app
+        .http
+        .post(format!("{}/api/v2/execute", base.trim_end_matches('/')))
+        .timeout(std::time::Duration::from_secs(120))
+        .json(&request)
+        .send()
+        .await?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "判题服务响应错误：{}",
+        response.status()
+    );
+    let value: Value = response.json().await?;
+    anyhow::ensure!(
+        value.get("run").is_some() || value.get("compile").is_some(),
+        "判题服务响应格式无效"
+    );
+    Ok(value)
+}
+
+fn failure(result: &Value) -> Option<&'static str> {
+    if let Some(compile) = result.get("compile") {
+        if compile["code"].as_i64() != Some(0) || !compile["signal"].is_null() {
+            return Some("compile_error");
+        }
+    }
+    let run = &result["run"];
+    if !run["signal"].is_null() {
+        return Some(if run["signal"].as_str() == Some("SIGKILL") {
+            "time_or_memory_limit"
+        } else {
+            "runtime_error"
+        });
+    }
+    if run["code"].as_i64() != Some(0) {
+        return Some("runtime_error");
+    }
+    None
+}
+
+pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    let source = files(&payload["files"], "student")?;
+    let entry = payload["entrypoint"].as_str().unwrap_or("Main");
+    anyhow::ensure!(assessment::java_identifier(entry), "invalid entrypoint");
+    let memory = payload["memory_limit_mb"].as_i64().unwrap_or(512);
+    let time = payload["time_limit_ms"].as_i64().unwrap_or(3000);
+    let value = execute(
+        app,
+        source,
+        vec![
+            "stdin".into(),
+            (memory / 2).clamp(16, 1536).to_string(),
+            entry.into(),
+        ],
+        payload["stdin"].as_str().unwrap_or(""),
+        time,
+        memory,
+    )
+    .await?;
+    Ok(
+        json!({"status":failure(&value).unwrap_or("completed"),"stdout":value["run"]["stdout"].as_str().unwrap_or("").chars().take(16000).collect::<String>(),"stderr":value["run"]["stderr"].as_str().unwrap_or(value["compile"]["stderr"].as_str().unwrap_or("")).chars().take(16000).collect::<String>()}),
+    )
+}
+
+pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    let attempt = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let key = payload["question_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing question"))?;
+    let generation = payload["generation"].as_i64().unwrap_or(1) as i32;
+    let row = sqlx::query("SELECT questions,answers,grading_revision FROM attempts WHERE id=$1")
+        .bind(attempt)
+        .fetch_one(&app.db)
+        .await?;
+    if row.get::<i32, _>("grading_revision") != generation {
+        return Ok(json!({"superseded":true}));
+    }
+    let questions: Value = row.get("questions");
+    let answers: Value = row.get("answers");
+    let question = questions
+        .as_array()
+        .and_then(|values| values.iter().find(|q| q["id"] == key))
+        .ok_or_else(|| anyhow::anyhow!("question not found"))?;
+    let sources = files(&answers[key]["files"], "student")?;
+    let time = question["time_limit_ms"].as_i64().unwrap_or(3000);
+    let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
+    let heap = (memory / 2).clamp(16, 1536).to_string();
+    let max = question["points"].as_f64().unwrap_or(1.0);
+    let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
+        let mut sources = sources;
+        sources.extend(files(&question["junit"], "tests")?);
+        let mut args = vec!["junit".into(), heap];
+        for name in question["junit_classes"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("missing JUnit classes"))?
+        {
+            let name = name
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid JUnit class"))?;
+            anyhow::ensure!(assessment::java_identifier(name), "invalid test class");
+            args.push(name.into());
+        }
+        let result = execute(app, sources, args, "", time, memory).await?;
+        if let Some(status) = failure(&result) {
+            (0.0, status, json!({"status":status}))
+        } else {
+            let stdout = result["run"]["stdout"].as_str().unwrap_or("");
+            let receipt = stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("SMARTCOURSE_JUNIT_RESULT "))
+                .ok_or_else(|| anyhow::anyhow!("JUnit 未返回有效结果"))?;
+            let summary: Value = serde_json::from_str(receipt)?;
+            let started = summary["started"].as_u64().unwrap_or(0);
+            let passed = summary["passed"].as_u64().unwrap_or(0);
+            anyhow::ensure!(
+                started > 0 && passed <= started,
+                "JUnit 没有执行可评分的测试"
+            );
+            (
+                max * passed as f64 / started as f64,
+                if passed == started {
+                    "accepted"
+                } else {
+                    "wrong_answer"
+                },
+                summary,
+            )
+        }
+    } else {
+        let tests = question["tests"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("missing tests"))?;
+        let mut passed = 0.0;
+        let mut total = 0.0;
+        let mut results = Vec::new();
+        let mut status = "accepted";
+        for (index, test) in tests.iter().enumerate() {
+            let weight = test["weight"].as_f64().unwrap_or(1.0);
+            total += weight;
+            let result = execute(
+                app,
+                sources.clone(),
+                vec![
+                    "stdin".into(),
+                    heap.clone(),
+                    question["entrypoint"].as_str().unwrap_or("Main").into(),
+                ],
+                test["input"].as_str().unwrap_or(""),
+                time,
+                memory,
+            )
+            .await?;
+            let state = if let Some(error) = failure(&result) {
+                error
+            } else {
+                let actual = result["run"]["stdout"]
+                    .as_str()
+                    .unwrap_or("")
+                    .replace("\r\n", "\n");
+                let expected = test["expected"]
+                    .as_str()
+                    .unwrap_or("")
+                    .replace("\r\n", "\n");
+                let equal = if question["exact_output"].as_bool().unwrap_or(false) {
+                    actual == expected
+                } else {
+                    actual.split_whitespace().eq(expected.split_whitespace())
+                };
+                if equal { "accepted" } else { "wrong_answer" }
+            };
+            if state == "accepted" {
+                passed += weight;
+            } else {
+                status = state;
+            }
+            results.push(json!({"index":index+1,"status":state}));
+        }
+        anyhow::ensure!(total > 0.0, "no tests");
+        (max * passed / total, status, json!({"cases":results}))
+    };
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(attempt)
+        .fetch_one(&mut *tx)
+        .await?;
+    if row.get::<i32, _>("grading_revision") != generation {
+        return Ok(json!({"superseded":true}));
+    }
+    let mut grading: Value = row.get("grading");
+    if grading[key]["manual_override"].as_bool().unwrap_or(false) {
+        return Ok(json!({"manual_override":true}));
+    }
+    let job = crate::domain::id(payload, "_job_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let lease = crate::domain::id(payload, "_lease_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let active = sqlx::query("SELECT status,lease_id FROM jobs WHERE id=$1 FOR UPDATE")
+        .bind(job)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some_and(|row| {
+            row.get::<String, _>("status") == "running"
+                && row.get::<Option<Uuid>, _>("lease_id") == Some(lease)
+        });
+    if !active {
+        return Ok(json!({"cancelled":true}));
+    }
+    grading[key] = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details});
+    assessment::update_grade(&mut tx, attempt, &grading)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let summary = json!({"attempt_id":attempt,"question_id":key,"score":earned,"verdict":status});
+    sqlx::query("UPDATE jobs SET status='completed',progress=1,result=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(job).bind(lease).bind(&summary).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(summary)
+}
+
+pub async fn mark_failed(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<()> {
+    let attempt = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let key = payload["question_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing question"))?;
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(attempt)
+        .fetch_one(&mut *tx)
+        .await?;
+    if row.get::<i32, _>("grading_revision") != payload["generation"].as_i64().unwrap_or(1) as i32 {
+        return Ok(());
+    }
+    let mut grading: Value = row.get("grading");
+    if grading[key]["manual_override"].as_bool().unwrap_or(false) {
+        return Ok(());
+    }
+    let failed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='failed')",
+    )
+    .bind(job)
+    .bind(lease)
+    .fetch_one(&mut *tx)
+    .await?;
+    if failed {
+        grading[key]["status"] = json!("error");
+        grading[key]["comment"] = json!("自动判题暂未完成，请等待教师处理。");
+        assessment::update_grade(&mut tx, attempt, &grading)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.1))?;
+    }
+    tx.commit().await?;
+    Ok(())
+}

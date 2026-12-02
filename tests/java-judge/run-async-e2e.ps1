@@ -1,0 +1,129 @@
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+$outDir = Join-Path $root 'tests/.local/java-async-e2e'
+$null = New-Item -ItemType Directory -Force -Path $outDir
+$api = 'http://127.0.0.1:18308/api/v1'
+$studentSession = $env:SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION
+$adminSession = $env:SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION
+if ([string]::IsNullOrWhiteSpace($studentSession) -or [string]::IsNullOrWhiteSpace($adminSession)) { throw 'Set SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION and SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION.' }
+$studentCookie = "smartcourse_session=$studentSession"
+$adminCookie = "smartcourse_session=$adminSession"
+$assessment = '33333333-3333-4333-8333-333333333333'
+$report = [ordered]@{ started = (Get-Date).ToUniversalTime().ToString('o'); checks = [ordered]@{} }
+
+function Invoke-Api {
+    param([string]$Method,[string]$Path,[string]$Cookie,[AllowNull()][object]$Body=$null)
+    $params = @{ Method=$Method; Uri="$api$Path"; SkipHttpErrorCheck=$true; TimeoutSec=20 }
+    if ($Cookie) { $params.Headers = @{ Cookie = $Cookie } }
+    if ($null -ne $Body) { $params.ContentType='application/json'; $params.Body=(ConvertTo-Json $Body -Depth 40 -Compress) }
+    $response = Invoke-WebRequest @params
+    $json = $null
+    if ($response.Content) { try { $json = ConvertFrom-Json $response.Content -AsHashtable } catch {} }
+    return [pscustomobject]@{ Status=[int]$response.StatusCode; Json=$json; Text=$response.Content }
+}
+function Require-Status { param($Response,[int]$Expected,[string]$Label)
+    if ($Response.Status -ne $Expected) { throw "$Label HTTP $($Response.Status): $($Response.Text)" }
+    $report.checks[$Label] = 'ok'
+}
+function Wait-ApiJob { param([string]$Attempt,[string]$Job,[string]$Cookie,[int]$TimeoutSeconds=90)
+    $until=(Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
+    do {
+        $r=Invoke-Api GET "/attempts/$Attempt/jobs/$Job" $Cookie
+        if ($r.Status -eq 200 -and $r.Json.status -in @('completed','failed','cancelled')) { return $r.Json }
+        Start-Sleep -Milliseconds 300
+    } while ((Get-Date).ToUniversalTime() -lt $until)
+    throw "java_run job timeout $Job"
+}
+function Wait-Task { param([string]$Job,[int]$TimeoutSeconds=120)
+    $until=(Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
+    do {
+        $r=Invoke-Api GET "/jobs/$Job" $adminCookie
+        if ($r.Status -eq 200 -and $r.Json.status -in @('completed','failed','cancelled')) { return $r.Json }
+        Start-Sleep -Milliseconds 400
+    } while ((Get-Date).ToUniversalTime() -lt $until)
+    throw "judge job timeout $Job"
+}
+
+Require-Status (Invoke-Api GET '/health' '') 200 'health'
+$me = Invoke-Api GET '/me' $studentCookie
+Require-Status $me 200 'student_session'
+$start = Invoke-Api POST "/assessments/$assessment/start" $studentCookie @{}
+Require-Status $start 200 'attempt_start'
+$attempt = [string]$start.Json.attempt_id
+$sourceGood = 'public class Solution { static int answer(){ return 42; } public static void main(String[] args){ System.out.println("debug-output"); } }'
+$sourceCompileBad = 'public class Solution { static int answer(){ return ; } }'
+$answers = @{
+    'q-pass' = @{ files = @(@{ name='Solution.java'; content=$sourceGood }) }
+    'q-partial' = @{ files = @(@{ name='Solution.java'; content=$sourceGood }) }
+    'q-compile' = @{ files = @(@{ name='Solution.java'; content=$sourceCompileBad }) }
+}
+$saved = Invoke-Api PATCH "/attempts/$attempt/answers" $studentCookie @{ version=0; answers=$answers }
+Require-Status $saved 200 'answers_saved'
+$detailWorking = Invoke-Api GET "/attempts/$attempt" $studentCookie
+Require-Status $detailWorking 200 'student_detail_working'
+$workingText = $detailWorking.Text
+if ($workingText.Contains('HiddenPass') -or $workingText.Contains('HiddenPartial') -or $workingText.Contains('assertEquals')) { throw 'student detail leaked hidden JUnit source' }
+$report.checks['hidden_junit_not_leaked_working'] = 'ok'
+
+$debug = Invoke-Api POST "/attempts/$attempt/run" $studentCookie @{ question_id='q-pass'; files=@(@{name='Solution.java';content=$sourceGood}); stdin='' }
+Require-Status $debug 200 'debug_enqueue'
+$debugJob = [string]$debug.Json.job_id
+$debugResult = Wait-ApiJob $attempt $debugJob $studentCookie
+if ($debugResult.status -ne 'completed' -or -not ([string]$debugResult.result.stdout).Contains('debug-output')) { throw "debug result unexpected: $($debugResult | ConvertTo-Json -Depth 20)" }
+$report.checks['debug_stdout_stderr'] = 'ok'
+
+$submitted = Invoke-Api POST "/attempts/$attempt/submit" $studentCookie @{ version=1; answers=$answers }
+Require-Status $submitted 200 'submit_enqueue'
+$judgeJobs = @{}
+$until=(Get-Date).ToUniversalTime().AddSeconds(150)
+do {
+    $teacherDetail = Invoke-Api GET "/attempts/$attempt" $adminCookie
+    if ($teacherDetail.Status -eq 200 -and $teacherDetail.Json.status -eq 'graded') { break }
+    Start-Sleep -Milliseconds 500
+} while ((Get-Date).ToUniversalTime() -lt $until)
+if ($teacherDetail.Status -ne 200 -or $teacherDetail.Json.status -ne 'graded') { throw "attempt did not reach graded: $($teacherDetail.Text)" }
+$grading = $teacherDetail.Json.grading
+$pass = $grading.'q-pass'; $partial=$grading.'q-partial'; $compile=$grading.'q-compile'
+if ($pass.verdict -ne 'accepted' -or [double]$pass.score -ne 4) { throw "pass grading unexpected" }
+if ($partial.verdict -ne 'wrong_answer' -or [double]$partial.score -ne 2) { throw "partial grading unexpected" }
+if ($compile.verdict -ne 'compile_error' -or [double]$compile.score -ne 0) { throw "compile grading unexpected" }
+$report.checks['junit_correct_partial_compile'] = 'ok'
+$report.grading = $grading
+$report.attempt_status_after_grade = $teacherDetail.Json.status
+
+$studentDone = Invoke-Api GET "/attempts/$attempt" $studentCookie
+Require-Status $studentDone 200 'student_detail_graded'
+if ($studentDone.Text.Contains('HiddenPass') -or $studentDone.Text.Contains('HiddenPartial') -or $studentDone.Text.Contains('assertEquals')) { throw 'student detail leaked hidden JUnit after grading' }
+$report.checks['hidden_junit_not_leaked_graded'] = 'ok'
+
+foreach ($entry in @(@{k='q-pass';v=$pass},@{k='q-partial';v=$partial},@{k='q-compile';v=$compile})) {
+    $jobId = [string]$entry.v.job_id
+    if ($jobId) {
+        $task = Wait-Task $jobId
+        if ($task.status -ne 'completed') { throw "judge task $($entry.k) did not complete" }
+        $judgeJobs[$entry.k]=$task
+    }
+}
+$report.checks['judge_jobs_terminal_persisted'] = 'ok'
+
+$manual = Invoke-Api POST "/attempts/$attempt/grade" $adminCookie @{ grades = @{ 'q-partial' = @{ score=4; comment='manual correction' } } }
+Require-Status $manual 200 'manual_override'
+$afterManual = Invoke-Api GET "/attempts/$attempt" $adminCookie
+if (-not $afterManual.Json.grading.'q-partial'.manual_override -or [double]$afterManual.Json.grading.'q-partial'.score -ne 4) { throw 'manual override was not persisted' }
+$report.checks['manual_override_persisted'] = 'ok'
+
+$regrade = Invoke-Api POST "/attempts/$attempt/regrade" $adminCookie @{}
+Require-Status $regrade 200 'regrade_enqueue'
+$until=(Get-Date).ToUniversalTime().AddSeconds(150)
+do {
+    $afterRegrade = Invoke-Api GET "/attempts/$attempt" $adminCookie
+    if ($afterRegrade.Status -eq 200 -and $afterRegrade.Json.status -eq 'graded' -and [int]$afterRegrade.Json.version -gt [int]$afterManual.Json.version) { break }
+    Start-Sleep -Milliseconds 500
+} while ((Get-Date).ToUniversalTime() -lt $until)
+if ($afterRegrade.Status -ne 200 -or [int]$afterRegrade.Json.version -le [int]$afterManual.Json.version) { throw 'regrade generation/version did not advance' }
+if (-not $afterRegrade.Json.grading.'q-partial'.manual_override -or [double]$afterRegrade.Json.grading.'q-partial'.score -ne 4) { throw 'manual override was lost on regrade' }
+$report.checks['regrade_generation_preserved_override'] = 'ok'
+
+$report.finished = (Get-Date).ToUniversalTime().ToString('o')
+$report | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath (Join-Path $outDir 'report.json')
+Write-Output ($report | ConvertTo-Json -Depth 40)

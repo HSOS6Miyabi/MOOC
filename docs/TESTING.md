@@ -1,6 +1,6 @@
 # 测试记录
 
-更新时间：2026-12-02。所有检查、测试和浏览器验证由 Luna 执行。
+更新时间：2026-12-02。
 
 ## 已通过的基础检查
 
@@ -11,7 +11,7 @@
 | frontend 的 pnpm build | TypeScript 及 Vite 构建通过，包括 Markdown 编辑器与角色管理界面 |
 | Docker runtime 构建 | Rust release、前端、LibreOffice、FFmpeg 和 Noto CJK 镜像构建成功 |
 
-编辑器独立构建文件约 1.4 MB，需要继续优化加载体验。构建通过不代表全部业务功能完成。
+前端大型功能按需加载：Markdown 编辑器约 972 kB、PC 代码编辑器约 2,314 kB、统计约 571 kB，以上为未压缩构建大小。ffmpeg 多线程核心约 32.7 MB，仅开始浏览器编码时下载。
 
 ## 课堂 HTTP 与数据库检查
 
@@ -28,7 +28,7 @@
 
 ## 浏览器检查
 
-Luna 使用 Playwright 检查实际页面，已通过：
+使用 Playwright 检查实际页面，已通过：
 
 - 管理员登录、教学班创建、设置保存及成员添加。
 - 邀请链接的审核、人数限制和状态切换。
@@ -40,7 +40,7 @@ Luna 使用 Playwright 检查实际页面，已通过：
 - 390px 手机窗口下讨论页面没有横向溢出。
 - 当前页面刷新后控制台没有新增错误，图标请求正常。
 
-上述浏览器记录不覆盖后续新增的学习计时、服务器编码和考试功能。
+考试浏览器专项另见下文；学习计时及编码专项单独执行。
 
 ## 当前验证中的功能
 
@@ -49,7 +49,7 @@ Luna 使用 Playwright 检查实际页面，已通过：
 
 ## 媒体服务已通过的检查
 
-Luna 在独立 Docker 环境运行实际转换，已检查 DOCX、PPTX、XLSX 到 PDF，中文正文提取及 Noto CJK 字体嵌入，透明 WebP，源视频信息和 VP9 编码后的尺寸、帧率。运行中取消转换、子进程清理及修复后重试也已通过首批检查。
+在独立 Docker 环境运行实际转换，已检查 DOCX、PPTX、XLSX 到 PDF，中文正文提取及 Noto CJK 字体嵌入，透明 WebP，源视频信息和 VP9 编码后的尺寸、帧率。运行中取消转换、子进程清理及手动重试也已通过首批检查。
 
 更新镜像的定向生命周期检查也已通过：测试专用转换程序产生可观察的子进程，验证运行中取消、5 秒超时后三次失败、进程组清理，以及修复后手动重试成功。真实文档转换和故障注入分别验证。
 
@@ -57,17 +57,55 @@ Luna 在独立 Docker 环境运行实际转换，已检查 DOCX、PPTX、XLSX �
 
 ## 身份协议检查
 
-Luna 已通过 tests/classroom_identity_http.ps1 的完整模式及 IdentityOnly 模式，覆盖本地 CAS/LDAP 登录、canonical uid 身份归并和资料查询。最终后端 cargo check、cargo test 通过。协议测试使用本机模拟服务；机构实际 CAS 注册和目录属性通过部署配置接入。
+已通过 tests/classroom_identity_http.ps1 的完整模式及 IdentityOnly 模式，覆盖本地 CAS/LDAP 登录、canonical uid 身份归并和资料查询。最终后端 cargo check、cargo test 通过。协议测试使用本机模拟服务；机构实际 CAS 注册和目录属性通过部署配置接入。
 
 Windows 开发连接 WSL2 PostgreSQL 时，DATABASE_URL 使用 127.0.0.1；Docker 服务之间使用 postgres 服务名。
 
+## 考试与 Java
+
+- tests/assessment_http.ps1 通过题库、快照、随机抽题、会话、版本、提交、人工评分、重新评分、成绩隐藏、安全考试名单、冲突、解除及超时自动提交。
+- 浏览器专项通过五题型创建与作答、自动保存与刷新恢复、教师评分及安全考试进入和解除。桌面 Monaco 与 390px 手机 CodeMirror 均可编辑并保存。
+- Java 21 运行包在独立 Piston 容器通过十项测试，包括多文件、UTF-8、输入输出、错误及资源限制、JUnit 评分和权限限制。随后使用与 Rust 执行器完全一致的六项资源参数检查标准输入输出和 JUnit，均返回成功。
+
+## Java 异步队列与中文
+
+可重复脚本位于 tests/java-judge/。独立 API、数据库、Worker 和 Piston 完成实际 start、save、run、submit、后台评分及成绩查询。JUnit 全对、部分通过和编译失败的成绩均正确写入；失败任务可重试，人工覆盖在重新评分后保留，隐藏测试不返回学生。
+
+Java 运行包固定 UTF-8 文件与标准输入输出编码。中文在请求、任务参数、Piston 输出、任务结果和 API 响应中保持完整，中文 stderr 与 JUnit 同样通过。运行包脚本在镜像构建时统一为 LF。
+
+## 200 名学生并发考试
+
+可重复脚本位于 tests/exam-capacity/。使用独立 API 18304 和 PostgreSQL 15433，200 名学生同时执行会话验证、开始作答、保存及提交。四类请求各 200/200，HTTP 与传输错误均为 0，数据库中 200 份客观题答卷全部正确评分。
+
+本次环境下，各阶段 p95 延迟分别为 51.71、16.10、21.41、16.55 毫秒。该场景不执行 Java 编译任务；Java 资源限制与队列行为分别测试。结果位于 tests/.local/exam-capacity-validation。
+
+## AI 助教
+
+使用 tests/assistant_http.ps1 与本地 OpenAI 兼容服务模拟检查。概念回答、直接代做拒绝、多轮拼接答案拒绝、不适当输出拦截、历史及跨用户权限、每分钟五次限额、考试作答期间禁用和交卷后恢复均通过。作业题目上下文检查确认只发送公开字段，答案、解释及隐藏测试均不发送给模型；界面专项继续检查。
+
+## 内容与学习统计
+
+tests/learning_content_http.ps1 通过集合及课程完整编辑、携带 deleted:false 的更新、协作教师旧插图修订恢复、集合删除和恢复前后的直接资产访问、有效阅读、观看区间、重复事件、完成确认，以及统计与成绩公布规则。
+
+## Rust 代码质量审阅
+
+测试脚本为 tests/quality_review.integration.ps1，模型模拟服务为 tests/quality_mock.py。使用独立数据库、API 和 Worker 检查有效评分、严格末行解析、负分与单项越界、一次格式修正、有限调用、1/3/5 轮中位数、教师与学生权限、取消及租约替换，全部通过。报告写入后，作答 score 和 grading 不发生变化。
+
+## 代码相似度
+
+tests/similarity_review.integration.ps1 通过阈值边界、学生访问限制、取消及重试、无模型和 Java 服务时的独立执行、标识符更名与注释、结构差异、初始代码与短代码排除、最近提交及同题不同学生配对。报告不含源码，作答成绩保持独立。
+
+## 备份恢复
+
+在独立 PostgreSQL 容器及数据卷检查 deploy/Backup.ps1 和 deploy/Restore.ps1。备份及空库恢复通过，恢复后的 SQL 行与文件内容符合预期。非空数据库和非空目录均被拒绝，原内容保留。测试报告位于 tests/.local/backup-restore-validation。
+
 ## 继续验证
 
-后续按 REQUIREMENTS.md 的功能编号补充实际运行结果。考试、Java 判题、AI 助教、完整统计图表及容量测试尚未完成，不应据基础检查推定这些功能可用。
+后续按 REQUIREMENTS.md 的功能编号补充实际运行结果。浏览器编码及部分界面专项继续执行；最终三角色 PC 和手机 Playwright 流程正在运行。
 
 ## 最终 Playwright 全流程测试
 
-全部业务功能实现后，由 Luna 使用 Playwright 执行可重复的全流程测试，保留测试脚本、结果和必要截图。主模型修复发现的问题，再由 Luna 复测对应流程及受影响功能。
+全部业务功能实现后，使用 Playwright 执行可重复的全流程测试，保留测试脚本、结果和必要截图。对应流程和受影响功能在修改后重新检查。
 
 覆盖管理员、教师、学生三种角色，以及 PC 和手机尺寸，至少包括：
 

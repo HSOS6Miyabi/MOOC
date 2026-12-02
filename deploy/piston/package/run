@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shift
+mode="${1:-stdin}"
+shift
+heap="${1:-256}"
+shift
+case "$heap" in *[!0-9]*|'') exit 1 ;; esac
+if [ "$heap" -lt 16 ] || [ "$heap" -gt 1536 ]; then exit 1; fi
+if [ "$mode" = "junit" ]; then
+    exec java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Xmx"${heap}m" -Xss512k -XX:ActiveProcessorCount=2 -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=32m -Djava.security.manager=allow -cp "$SMARTCOURSE_RUNTIME/runner:$JUNIT_JAR" SmartCourseJUnit "$@"
+elif [ "$mode" = "stdin" ]; then
+    exec java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Xmx"${heap}m" -Xss512k -XX:ActiveProcessorCount=2 -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=32m -cp "classes/student:$JUNIT_JAR" "$@"
+else
+    exit 1
+fi

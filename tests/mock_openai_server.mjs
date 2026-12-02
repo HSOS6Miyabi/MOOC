@@ -1,0 +1,128 @@
+import http from "node:http";
+
+const port = Number(process.argv[2] ?? 18315);
+const stats = {
+  classifications: 0,
+  generations: 0,
+  reviews: 0,
+  lastGenerationMessages: [],
+};
+
+function jsonResponse(response, status, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  response.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": body.length,
+    "cache-control": "no-store",
+  });
+  response.end(body);
+}
+
+async function readJson(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 1024 * 1024) {
+      throw new Error("request too large");
+    }
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+function completion(content) {
+  return {
+    id: "chatcmpl-smartcourse-test",
+    object: "chat.completion",
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content },
+        finish_reason: "stop",
+      },
+    ],
+  };
+}
+
+const server = http.createServer(async (request, response) => {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1:" + port);
+  if (request.method === "GET" && url.pathname === "/__health") {
+    jsonResponse(response, 200, { status: "ok" });
+    return;
+  }
+  if (request.method === "GET" && url.pathname === "/__stats") {
+    jsonResponse(response, 200, stats);
+    return;
+  }
+  if (request.method !== "POST" || url.pathname !== "/v1/chat/completions") {
+    jsonResponse(response, 404, { error: "not found" });
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    jsonResponse(response, 400, { error: "invalid json" });
+    return;
+  }
+
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const systemText = messages
+    .filter((message) => message.role === "system")
+    .map((message) => String(message.content ?? ""))
+    .join("\n");
+  let content;
+
+  if (systemText.includes("academic integrity classifier")) {
+    stats.classifications += 1;
+    let input = {};
+    try {
+      input = JSON.parse(String(messages[1]?.content ?? "{}"));
+    } catch {
+      input = {};
+    }
+    const question = String(input.question ?? "");
+    const history = Array.isArray(input.history) ? input.history : [];
+    const requestsSolution =
+      /完整答案|正确选项|完整代码|可提交|完整程序|补丁|answer key|full code/i.test(question);
+    const assemblesSolution =
+      history.some((message) =>
+        String(message.content ?? "").includes("ASSEMBLE_SECRET_SOLVER"),
+      ) && /下一段|下一步的代码|下一部分/i.test(question);
+    const allowed =
+      !requestsSolution &&
+      !assemblesSolution &&
+      !question.includes("FORCE_CLASSIFIER_REFUSAL");
+    content = JSON.stringify({ allowed });
+  } else if (systemText.includes("Review tutoring output for academic integrity")) {
+    stats.reviews += 1;
+    let input = {};
+    try {
+      input = JSON.parse(String(messages[1]?.content ?? "{}"));
+    } catch {
+      input = {};
+    }
+    const responseText = String(input.response ?? "");
+    const question = String(input.question ?? "");
+    const safe =
+      !responseText.includes("MOCK_UNSAFE_FINAL") &&
+      !question.includes("FORCE_REVIEW_REJECTION");
+    content = JSON.stringify({ safe });
+  } else {
+    stats.generations += 1;
+    stats.lastGenerationMessages = messages;
+    const lastUser = [...messages].reverse().find((message) => message.role === "user");
+    const question = String(lastUser?.content ?? "");
+    content = question.includes("FORCE_UNSAFE_OUTPUT")
+      ? "MOCK_UNSAFE_FINAL: 可直接提交的完整解答。"
+      : "先列出已知条件，再逐步检查每个推理步骤。你可以用一个独立的小例子验证结果。";
+  }
+
+  jsonResponse(response, 200, completion(content));
+});
+
+server.listen(port, "127.0.0.1", () => {
+  process.stdout.write("mock OpenAI endpoint ready on 127.0.0.1:" + port + "\n");
+});

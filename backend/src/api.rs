@@ -17,6 +17,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/auth/admin", post(login))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
+        .route("/openapi.json", get(crate::openapi::document))
         .route("/classes", get(classes).post(create_class))
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
@@ -27,6 +28,12 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::tasks::routes())
         .merge(crate::uploads::routes())
         .merge(crate::learning::routes())
+        .merge(crate::assessment::routes())
+        .merge(crate::assistant::routes())
+        .merge(crate::quality::routes())
+        .merge(crate::statistics::routes())
+        .merge(crate::similarity::routes())
+        .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             write_guard,
@@ -58,6 +65,7 @@ async fn write_guard(
                 || path == "/access-events"
                 || path == format!("/assessments/{exam}")
                 || path == format!("/assessments/{exam}/start");
+            allowed = allowed || path == format!("/assessments/{exam}/attempts");
             let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
             if parts.len() >= 2 && parts[0] == "attempts" {
                 if let Ok(attempt) = parts[1].parse::<Uuid>() {
