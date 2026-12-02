@@ -296,6 +296,8 @@ COMMIT;
     Assert-Status $health 200 'assessment service health'
 
     $bankQuestion = New-SingleQuestion -Id 'bank-question' -Prompt 'Bank original prompt' -Answer 'bank-question-correct' -Points 2
+    $bankQuestion['difficulty'] = 'hard'
+    $bankQuestion['topics'] = @('Java', 'branching')
     $bankCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/questions" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $bankQuestion
     Assert-Status $bankCreate 200 'teacher creates a question-bank entry'
     $bankQuestionId = [string]$bankCreate.Json.spec.id
@@ -303,6 +305,12 @@ COMMIT;
     $bankList = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/questions" -Cookie $teacherCookie
     Assert-Status $bankList 200 'teacher lists question-bank entries'
     Assert-True (@($bankList.Json.items | Where-Object { $_.id -eq $bankQuestionId }).Count -eq 1) 'created question appears in the question bank'
+    $bankFiltered = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/questions?type=single&difficulty=hard&topic=Java" -Cookie $teacherCookie
+    Assert-Status $bankFiltered 200 'teacher filters question bank by type, difficulty, and topic'
+    Assert-True (@($bankFiltered.Json.items | Where-Object { $_.id -eq $bankQuestionId }).Count -eq 1) 'matching question remains visible after classification filters'
+    $bankWrongDifficulty = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/questions?difficulty=easy" -Cookie $teacherCookie
+    Assert-Status $bankWrongDifficulty 200 'teacher can apply a different difficulty filter'
+    Assert-True (@($bankWrongDifficulty.Json.items | Where-Object { $_.id -eq $bankQuestionId }).Count -eq 0) 'difficulty filter excludes nonmatching question'
     $studentBank = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/questions" -Cookie $studentACookie
     Assert-Status $studentBank 403 'student cannot read the teacher question bank'
     $studentBankCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/questions" -Cookie $studentACookie -Origin $AllowedOrigin -Body $bankQuestion
@@ -361,6 +369,36 @@ COMMIT;
     Assert-Status $draftRestore 200 'teacher restores a soft-deleted assessment'
     $restoredFlag = Invoke-DbSql -Sql "SELECT deleted FROM assessments WHERE id='$draftId';"
     Assert-True ($restoredFlag -eq 'f') 'restore clears the soft-delete state'
+
+    $labQuestion = New-SingleQuestion -Id 'lab-question' -Prompt 'Lab classification question' -Answer 'lab-question-correct' -Points 1
+    $labBody = New-AssessmentBody -Title 'Published laboratory activity' -Mode 'lab' -Config @{ duration_minutes = 30; max_attempts = 2; single_session = $false } -Questions @($labQuestion)
+    $labCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $labBody
+    Assert-Status $labCreate 200 'teacher creates a published laboratory assessment'
+    $labId = [string]$labCreate.Json.id
+    $labStudentDetail = Invoke-Api -Method GET -Path "/api/v1/assessments/$labId" -Cookie $studentACookie
+    Assert-Status $labStudentDetail 200 'student can open a published laboratory activity'
+
+    $normalClose = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('O')
+    $lateUntil = [DateTimeOffset]::UtcNow.AddMinutes(30).ToString('O')
+    $lateBody = New-AssessmentBody -Title 'Late submission activity' -Mode 'homework' -Config @{ duration_minutes = 20; max_attempts = 1; closes_at = $normalClose; allow_late = $true; late_until = $lateUntil; single_session = $false } -Questions @((New-SingleQuestion -Id 'late-q' -Prompt 'Late question' -Answer 'late-q-correct'))
+    $lateCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $lateBody
+    Assert-Status $lateCreate 200 'teacher creates an activity with a late-submission window'
+    $lateId = [string]$lateCreate.Json.id
+    $lateStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$lateId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
+    Assert-Status $lateStart 200 'student can start after the normal deadline while the late window is open'
+    Assert-True ($lateStart.Json.late -eq $true) 'late start is marked as late'
+    $lateAttemptId = [string]$lateStart.Json.attempt_id
+    $lateAttempt = Invoke-Api -Method GET -Path "/api/v1/attempts/$lateAttemptId" -Cookie $studentBCookie
+    Assert-Status $lateAttempt 200 'student can read a late attempt'
+    Assert-True ($lateAttempt.Json.late -eq $true) 'working attempt reports the late state'
+    $lateSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$lateAttemptId/submit" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{ 'late-q' = 'late-q-correct' } }
+    Assert-Status $lateSubmit 200 'student submits inside the late window'
+    $lateAttempts = Invoke-Api -Method GET -Path "/api/v1/assessments/$lateId/attempts" -Cookie $teacherCookie
+    Assert-Status $lateAttempts 200 'teacher lists attempts for the late-submission activity'
+    Assert-True ((@($lateAttempts.Json.items | Where-Object { $_.id -eq $lateAttemptId })[0].late) -eq $true) 'teacher attempt list identifies the late submission'
+    $invalidLate = New-AssessmentBody -Title 'Invalid late window' -Mode 'homework' -Config @{ duration_minutes = 20; closes_at = $normalClose; allow_late = $true; late_until = [DateTimeOffset]::UtcNow.AddMinutes(-2).ToString('O') } -Questions @((New-SingleQuestion -Id 'invalid-late-q' -Prompt 'Invalid late question' -Answer 'invalid-late-q-correct'))
+    $invalidLateCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $invalidLate
+    Assert-Status $invalidLateCreate 400 'late-submission deadline must be later than the normal deadline'
 
     $opensAt = [DateTimeOffset]::UtcNow.AddMinutes(10).ToString('O')
     $windowExamBody = New-AssessmentBody -Title 'Future opening assessment' -Mode 'homework' -Config @{ duration_minutes = 60; max_attempts = 1; opens_at = $opensAt } -Questions @((New-SingleQuestion -Id 'future-q' -Prompt 'Future question' -Answer 'future-q-correct'))
