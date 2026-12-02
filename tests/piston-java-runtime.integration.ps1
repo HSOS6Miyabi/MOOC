@@ -193,6 +193,19 @@ Add-Case $cases 'execute-network-denied' (New-Request $networkFiles @('stdin', '
     return $null -ne $j -and $null -ne $j.run -and -not ([string]$j.run.stdout).Contains('CONNECTED') -and (($null -ne $j.run.signal -and [string]$j.run.signal -ne '') -or $j.run.code -ne 0)
 }
 
+$outputLimitFiles = @([ordered]@{ name = 'student/OutputLimit.java'; content = @'
+public class OutputLimit {
+    public static void main(String[] args) {
+        for (int i = 0; i < 70000; i++) System.out.print('x');
+    }
+}
+'@ })
+Add-Case $cases 'execute-output-limit' (New-Request $outputLimitFiles @('stdin', '64', 'OutputLimit') '' 5000 3000 64) 'student stdout is terminated at the configured Piston output limit' {
+    param($r)
+    $j = $r.response.response_json
+    return $null -ne $j -and $null -ne $j.run -and [string]$j.run.status -eq 'OL'
+}
+
 $junitPassFiles = @(
     [ordered]@{ name = 'student/Calculator.java'; content = 'public class Calculator { public int add(int a, int b) { return a + b; } }' },
     [ordered]@{ name = 'tests/CalculatorTest.java'; content = @'
