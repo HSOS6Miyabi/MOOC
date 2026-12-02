@@ -14,6 +14,8 @@ async (sourcePage) => {
   const pages = {};
   const consoleErrors = [];
   const pageErrors = [];
+  const expectedRuntimeErrors = [];
+  let expectingStudentPermissionDenial = false;
 
   for (const role of ['teacher', 'student', 'admin']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -33,7 +35,15 @@ async (sourcePage) => {
         result.requests.push({ role, method: response.request().method(), status: response.status(), path: new URL(url).pathname });
       }
     });
-    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(`${role}: ${message.text()}`); });
+    page.on('console', message => {
+      if (message.type() !== 'error') return;
+      const text = `${role}: ${message.text()}`;
+      if (role === 'student' && expectingStudentPermissionDenial && message.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') {
+        expectedRuntimeErrors.push(text);
+      } else {
+        consoleErrors.push(text);
+      }
+    });
     page.on('pageerror', error => pageErrors.push(`${role}: ${error.message}`));
     await page.goto(origin);
     await page.waitForFunction(async () => {
@@ -153,15 +163,22 @@ async (sourcePage) => {
   const invitePayload = await inviteResponse.json();
   check('teacher creates a one-use invite link through the UI', inviteResponse.status() === 200 && Boolean(invitePayload.url), { status: inviteResponse.status() });
 
-  const resourceBeforeJoin = await student.evaluate(async ({ classId, itemId }) => {
-    const response = await fetch(`/api/v1/classes/${classId}/comments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target_kind: 'resource', item_id: itemId, body: 'must be rejected before joining' }),
-    });
-    return { status: response.status, body: await response.text() };
-  }, { classId: result.ids.classId, itemId: result.ids.resourceItemId });
-  check('student cannot post to a class resource before joining the class', resourceBeforeJoin.status === 403, resourceBeforeJoin);
+  expectingStudentPermissionDenial = true;
+  let resourceBeforeJoin;
+  try {
+    resourceBeforeJoin = await student.evaluate(async ({ classId, itemId }) => {
+      const response = await fetch(`/api/v1/classes/${classId}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_kind: 'resource', item_id: itemId, body: 'must be rejected before joining' }),
+      });
+      return { status: response.status, body: await response.text() };
+    }, { classId: result.ids.classId, itemId: result.ids.resourceItemId });
+    await student.waitForTimeout(100);
+  } finally {
+    expectingStudentPermissionDenial = false;
+  }
+  check('student cannot post to a class resource before joining the class', resourceBeforeJoin?.status === 403, resourceBeforeJoin);
 
   await student.goto(invitePayload.url);
   await student.waitForFunction(() => document.body.innerText.includes('已成功加入教学班'), null, { timeout: 10000 });
@@ -459,8 +476,9 @@ async (sourcePage) => {
   result.viewports.adminMobile = await admin.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
   check('administrator role screen fits a mobile viewport', result.viewports.adminMobile.documentWidth <= result.viewports.adminMobile.viewport, result.viewports.adminMobile);
 
+  result.expectedRuntimeErrors = expectedRuntimeErrors;
   result.runtimeErrors = [...consoleErrors, ...pageErrors];
-  check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, result.runtimeErrors);
+  check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, { unexpected: result.runtimeErrors, expected: result.expectedRuntimeErrors });
   result.expectedHttpFailures = result.requests.filter(item =>
     item.role === 'student' &&
     item.status === 403 &&
