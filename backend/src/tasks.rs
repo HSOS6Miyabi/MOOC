@@ -6,16 +6,19 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::HeaderMap,
+    response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
+use futures_util::{Stream, stream};
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/jobs/{id}", get(status))
+        .route("/jobs/{id}/events", get(events))
         .route("/jobs/{id}/cancel", post(cancel))
         .route("/jobs/{id}/retry", post(retry))
         .route("/media/encoders", get(encoders))
@@ -55,6 +58,46 @@ async fn status(
     owner(&app, &user, id, false).await?;
     let result:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_one(&app.db).await?;
     Ok(Json(result))
+}
+async fn events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+    let user = auth::current(&app, &headers).await?;
+    owner(&app, &user, id, false).await?;
+    Ok(job_events(app, id))
+}
+pub fn job_events(
+    app: Arc<App>,
+    id: Uuid,
+) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+    let stream = stream::unfold((app, id, false), |(app, id, finished)| async move {
+        if finished {
+            return None;
+        }
+        let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_optional(&app.db).await.ok().flatten();
+        let Some(value) = value else {
+            return Some((
+                Ok(Event::default().event("error").data("{\"error\":\"任务状态不可用\"}")),
+                (app, id, true),
+            ));
+        };
+        let finished = matches!(
+            value["status"].as_str(),
+            Some("completed") | Some("failed") | Some("cancelled")
+        );
+        let event = Event::default().event("job").data(value.to_string());
+        if !finished {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Some((Ok(event), (app, id, finished)))
+    });
+    Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(10))
+            .text("keep-alive"),
+    )
 }
 async fn cancel(
     State(app): State<Arc<App>>,

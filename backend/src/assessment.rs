@@ -36,6 +36,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/attempts/{id}/run", post(run))
         .route("/attempts/{id}/import-code", post(import_code))
         .route("/attempts/{id}/jobs/{job}", get(attempt_job))
+        .route("/attempts/{id}/jobs/{job}/events", get(attempt_job_events))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
 }
 
@@ -1113,6 +1114,23 @@ async fn attempt_job(
     }
     let result:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'progress',progress,'result',result,'error',error) FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind='java_run'").bind(job).bind(id.to_string()).fetch_optional(&app.db).await?;
     Ok(Json(result.ok_or(missing())?))
+}
+
+async fn attempt_job_events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((id, job)): Path<(Uuid, Uuid)>,
+) -> Result<impl axum::response::IntoResponse> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id {
+        auth::class_access(&app, &user, row.get("class_id"), true).await?;
+    }
+    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind='java_run')").bind(job).bind(id.to_string()).fetch_one(&app.db).await?;
+    if !exists {
+        return Err(missing());
+    }
+    Ok(crate::tasks::job_events(app, job))
 }
 
 async fn secure_get(
