@@ -90,6 +90,7 @@ async function main() {
     }, adminToken);
     check('administrator login succeeds for browser media checks', login.status === 200, login);
 
+    const runtimeBeforeEncoding = runtimeRequests.length;
     const encoded = await page.evaluate(async payload => {
       const module = await import('/src/lib/browserEncoding.ts');
       const args = module.vp9Arguments(31, 4, 16);
@@ -155,9 +156,10 @@ async function main() {
       encoded.args.includes('-threads') && encoded.args[encoded.args.lastIndexOf('-threads') + 1] === '4',
       encoded.args);
     check('FFmpeg browser runtime is loaded only when encoding starts',
+      runtimeBeforeEncoding === 0 &&
       result.encoding.runtimeRequests.some(name => name.includes('/media-runtime/ffmpeg-core.js')) &&
       result.encoding.runtimeRequests.some(name => name.includes('/media-runtime/ffmpeg-core.wasm')),
-      result.encoding.runtimeRequests);
+      { before: runtimeBeforeEncoding, requests: result.encoding.runtimeRequests });
 
     fs.writeFileSync(outputPath, Buffer.from(encoded.outputBase64, 'base64'));
     const metadata = probe(outputPath);
