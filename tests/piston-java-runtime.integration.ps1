@@ -176,6 +176,23 @@ Add-Case $cases 'execute-memory-limit' (New-Request $memoryFiles @('stdin', '16'
     return $null -ne $j -and $null -ne $j.run -and (($null -ne $j.run.signal -and [string]$j.run.signal -ne '') -or $j.run.code -ne 0)
 }
 
+$networkFiles = @([ordered]@{ name = 'student/NetworkProbe.java'; content = @'
+import java.net.*;
+public class NetworkProbe {
+    public static void main(String[] args) throws Exception {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("1.1.1.1", 443), 750);
+            System.out.print("CONNECTED");
+        }
+    }
+}
+'@ })
+Add-Case $cases 'execute-network-denied' (New-Request $networkFiles @('stdin', '64', 'NetworkProbe') '' 2500 2000 64) 'student program cannot establish an external network connection' {
+    param($r)
+    $j = $r.response.response_json
+    return $null -ne $j -and $null -ne $j.run -and -not ([string]$j.run.stdout).Contains('CONNECTED') -and (($null -ne $j.run.signal -and [string]$j.run.signal -ne '') -or $j.run.code -ne 0)
+}
+
 $junitPassFiles = @(
     [ordered]@{ name = 'student/Calculator.java'; content = 'public class Calculator { public int add(int a, int b) { return a + b; } }' },
     [ordered]@{ name = 'tests/CalculatorTest.java'; content = @'
