@@ -36,6 +36,8 @@ $envLines = @(
     'LDAP_EMAIL_ATTRIBUTE=mail',
     'LDAP_STUDENT_NO_ATTRIBUTE=employeeNumber',
     'LDAP_DEPARTMENT_ATTRIBUTE=departmentNumber',
+    'LDAP_ALLOW_INSECURE=true',
+    'RUST_LOG=compose-validation=debug',
     'WORKER_CONCURRENCY=3',
     'DOCUMENT_TIMEOUT_SECONDS=121',
     'FFMPEG_PATH=ffmpeg',
@@ -181,12 +183,12 @@ try {
     }
     $report.checks.document_conversion = $docReady
 
-    $apiEnvNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD')
+    $apiEnvNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD','LDAP_ALLOW_INSECURE','RUST_LOG')
     $apiEnv = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
     $apiEnvPresent = [ordered]@{}
     foreach ($name in $apiEnvNames) { $apiEnvPresent[$name] = [bool]($apiEnv | Where-Object { $_ -like "$name=*" }) }
 
-    $workerEnvNames = @('WORKER_CONCURRENCY','DOCUMENT_TIMEOUT_SECONDS','FFMPEG_PATH','FFPROBE_PATH','LIBREOFFICE_PATH')
+    $workerEnvNames = @('WORKER_CONCURRENCY','DOCUMENT_TIMEOUT_SECONDS','FFMPEG_PATH','FFPROBE_PATH','LIBREOFFICE_PATH','RUST_LOG')
     $workerEnv = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$workerInspect)
     $workerEnvPresent = [ordered]@{}
     foreach ($name in $workerEnvNames) { $workerEnvPresent[$name] = [bool]($workerEnv | Where-Object { $_ -like "$name=*" }) }
@@ -199,7 +201,12 @@ try {
         ($workerEnv | Where-Object { $_ -eq 'DOCUMENT_TIMEOUT_SECONDS=121' }).Count -eq 1 -and
         ($workerEnv | Where-Object { $_ -eq 'FFMPEG_PATH=ffmpeg' }).Count -eq 1 -and
         ($workerEnv | Where-Object { $_ -eq 'FFPROBE_PATH=ffprobe' }).Count -eq 1 -and
-        ($workerEnv | Where-Object { $_ -eq 'LIBREOFFICE_PATH=libreoffice' }).Count -eq 1
+        ($workerEnv | Where-Object { $_ -eq 'LIBREOFFICE_PATH=libreoffice' }).Count -eq 1 -and
+        ($workerEnv | Where-Object { $_ -eq 'RUST_LOG=compose-validation=debug' }).Count -eq 1
+    )
+    $report.checks.api_compose_env_values = (
+        ($apiEnv | Where-Object { $_ -eq 'LDAP_ALLOW_INSECURE=true' }).Count -eq 1 -and
+        ($apiEnv | Where-Object { $_ -eq 'RUST_LOG=compose-validation=debug' }).Count -eq 1
     )
 
     Invoke-Compose @('run','--name',"${project}-storage-check-volume",'--no-deps','storage-check-volume') | Out-File -LiteralPath (Join-Path $runRoot 'storage-check.log') -Encoding utf8
