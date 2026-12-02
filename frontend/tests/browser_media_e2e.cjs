@@ -97,8 +97,14 @@ async function main() {
       const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));
       const file = new File([bytes], 'browser-input.mp4', { type: 'video/mp4', lastModified: 1700000000000 });
       const progress = [];
+      const logs = [];
       const controller = new AbortController();
-      const output = await module.encodeVideo(file, 31, 4, value => progress.push(value), controller.signal);
+      let output;
+      try {
+        output = await module.encodeVideo(file, 31, 4, value => progress.push(value), controller.signal, message => logs.push(message));
+      } catch (error) {
+        return { args, progress, logs: logs.slice(-80), error: String(error && error.message || error) };
+      }
       const outputBytes = new Uint8Array(await output.arrayBuffer());
       let binary = '';
       for (let offset = 0; offset < outputBytes.length; offset += 32768) {
@@ -133,6 +139,8 @@ async function main() {
       return {
         args,
         progress,
+        logs: logs.slice(-80),
+        error: null,
         outputName: output.name,
         outputType: output.type,
         outputSize: output.size,
@@ -143,6 +151,8 @@ async function main() {
 
     result.encoding = {
       args: encoded.args,
+      error: encoded.error || null,
+      logs: encoded.logs || [],
       runtimeRequests: [...new Set(runtimeRequests)],
       progress: encoded.progress,
       outputName: encoded.outputName,
@@ -150,6 +160,7 @@ async function main() {
       outputSize: encoded.outputSize,
       playback: encoded.playback,
     };
+    check('browser VP9 encoding completes without a WebAssembly runtime failure', !encoded.error, { error: encoded.error, logs: encoded.logs });
     check('VP9 command applies CRF, effort, row multithreading and bounded browser threads',
       encoded.args.includes('-crf') && encoded.args[encoded.args.indexOf('-crf') + 1] === '31' &&
       encoded.args.includes('-cpu-used') && encoded.args[encoded.args.indexOf('-cpu-used') + 1] === '4' &&
