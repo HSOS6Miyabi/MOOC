@@ -21,6 +21,8 @@ env:
   FFMPEG_RUNTIME_RELEASE_TAG: build-cache-ffmpeg-wasm-4519c1d
   FFMPEG_RUNTIME_RELEASE_ASSET: ffmpeg-core-mt-4519c1d.zip
   FFMPEG_RUNTIME_RELEASE_SHA256: c0c6409048bfd910593801b8fd7ba975aa07663c0840bdba89135fc24289b8b4
+  FFMPEG_SOURCE_RELEASE_ASSET: ffmpeg-wasm-source-4519c1d.zip
+  FFMPEG_SOURCE_RELEASE_SHA256: a6801a2b1b32c4e99d1ca354df513d5c117c9440d01620854172d65b2218a025
   PISTON_RUNTIME_RELEASE_TAG: build-cache-piston-java21-v1
   PISTON_RUNTIME_RELEASE_ASSET: smartcourse-piston-java21-linux-amd64-v1.tar.zst
   PISTON_RUNTIME_RELEASE_SHA256: a1a40906d22fbb6b336a95df6f461b39c1e1b56013c2c34160465552a0cfb156
@@ -51,6 +53,460 @@ jobs:
               throw "Missing restored runtime file: $name"
             }
           }
+      - name: Validate pinned FFmpeg source Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cache_dir=".local/build-cache/ffmpeg/$FFMPEG_RUNTIME_RELEASE_TAG"
+          archive="$cache_dir/$FFMPEG_SOURCE_RELEASE_ASSET"
+          mkdir -p "$cache_dir"
+          if [ ! -f "$archive" ]; then
+            gh release download "$FFMPEG_RUNTIME_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$FFMPEG_SOURCE_RELEASE_ASSET" --dir "$cache_dir" --clobber
+          fi
+          echo "$FFMPEG_SOURCE_RELEASE_SHA256  $archive" | sha256sum -c -
+          unzip -l "$archive" | grep -E '/Dockerfile      - name: Share browser runtime within this workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-runtime
+          retention-days: 1
+          if-no-files-found: error
+          path: .local/restored-browser-runtime/
+
+  build-and-unit:
+    name: Build and unit tests
+    needs: browser-runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - name: Rust checks and application build
+        run: |
+          cargo check --workspace
+          cargo test --workspace
+          cargo build --workspace
+      - name: Frontend build
+        run: |
+          cd frontend
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm build
+      - name: Share compiled application within this workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcourse-debug
+          retention-days: 1
+          if-no-files-found: error
+          path: target/debug/smartcourse
+
+  assistant-regression:
+    name: AI tutoring and assessment context
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Prepare application and database client
+        run: |
+          chmod +x target/debug/smartcourse
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Run AI tutoring regression
+        shell: pwsh
+        run: ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
+
+  browser-regression:
+    name: Browser VP9, upload, and three-role full flow
+    needs: [browser-runtime, build-and-unit]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Cache Playwright browser and package
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            .local/playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Install browser and test tools
+        run: |
+          chmod +x target/debug/smartcourse
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg postgresql-client
+          if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
+            npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          fi
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+          cd frontend
+          pnpm install --frozen-lockfile --prefer-offline
+      - name: Start API, AI mock, and Vite
+        run: |
+          mkdir -p .local/storage-browser
+          nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
+          (
+            cd frontend
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
+          )
+          for i in {1..120}; do
+            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
+               curl -fsS http://localhost:5174/ >/dev/null &&
+               curl -fsS http://127.0.0.1:18315/__health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/browser-api.log || true
+          cat .local/browser-vite.log || true
+          cat .local/ai-mock.log || true
+          exit 1
+      - name: Run browser VP9 and upload regression
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
+          SMARTCOURSE_BROWSER_MEDIA_RESULT: ${{ github.workspace }}/.local/browser-media-e2e.json
+        run: node frontend/tests/browser_media_e2e.cjs
+      - name: Create isolated full-flow fixture
+        shell: pwsh
+        run: ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
+      - name: Run three-role full browser flow
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+        run: node frontend/tests/run_ui_final_full_flow.cjs
+      - name: Clean isolated full-flow fixture
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path '.local/ui-final-e2e-session.json') {
+            ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Cleanup
+          }
+      - name: Upload browser regression results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-regression
+          if-no-files-found: ignore
+          path: |
+            .local/browser-media-e2e.json
+            .local/ui-final-full-flow-ci.json
+            .local/browser-api.log
+            .local/browser-vite.log
+            .local/ai-mock.log
+
+  java-runtime-regression:
+    name: Real Java 21 runtime and judge worker
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Install database client and image decompressor
+        run: |
+          chmod +x target/debug/smartcourse
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client zstd
+      - name: Cache Piston Release image
+        uses: actions/cache@v4
+        with:
+          path: .local/build-cache/piston/${{ env.PISTON_RUNTIME_RELEASE_TAG }}
+          key: piston-release-${{ runner.os }}-${{ runner.arch }}-${{ env.PISTON_RUNTIME_RELEASE_SHA256 }}
+      - name: Restore Piston image from Release cache
+        id: piston-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cache_dir=".local/build-cache/piston/$PISTON_RUNTIME_RELEASE_TAG"
+          archive="$cache_dir/$PISTON_RUNTIME_RELEASE_ASSET"
+          mkdir -p "$cache_dir"
+          if [ ! -f "$archive" ]; then
+            if ! gh release download "$PISTON_RUNTIME_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PISTON_RUNTIME_RELEASE_ASSET" --dir "$cache_dir" --clobber; then
+              rm -f "$archive"
+              echo "restored=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if ! echo "$PISTON_RUNTIME_RELEASE_SHA256  $archive" | sha256sum -c -; then
+            rm -f "$archive"
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! zstd -d -c "$archive" | docker load; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! docker image inspect smartcourse-piston:local >/dev/null 2>&1; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "restored=true" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+        if: steps.piston-release.outputs.restored != 'true'
+      - name: Build Piston only when Release cache is unavailable
+        if: steps.piston-release.outputs.restored != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/piston/Dockerfile
+          tags: smartcourse-piston:local
+          load: true
+          cache-from: type=gha,scope=smartcourse-piston-java21
+          cache-to: type=gha,mode=max,scope=smartcourse-piston-java21
+      - name: Start Piston Java 21 runtime
+        run: |
+          mkdir -p .local
+          docker compose -f compose.judge.yaml up -d --no-build piston
+          for i in {1..180}; do
+            if curl -fsS http://127.0.0.1:18320/api/v2/runtimes | grep -q '"java"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose -f compose.judge.yaml logs piston
+          exit 1
+      - name: Run direct Piston regression
+        shell: pwsh
+        run: ./tests/piston-java-runtime.integration.ps1 -BaseUrl 'http://127.0.0.1:18320' -OutputPath '.local/piston-java-runtime.json'
+      - name: Start API and real judge worker
+        run: |
+          mkdir -p .local/storage-java
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18300 PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" RUST_LOG=warn target/debug/smartcourse >.local/java-api.log 2>&1 &
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null
+          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" WORKER_ROLE=judge WORKER_CONCURRENCY=1 PISTON_URL=http://127.0.0.1:18320 JAVA_RUNTIME_VERSION=21.0.0 RUST_LOG=warn target/debug/smartcourse worker >.local/judge-worker.log 2>&1 &
+          for i in {1..90}; do
+            READY=$(psql "$DATABASE_URL" -Atc "SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '30 seconds' AND capabilities->>'java'='true');")
+            if [ "$READY" = "t" ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/judge-worker.log || true
+          exit 1
+      - name: Execute a persisted Java task through the judge worker
+        run: |
+          JOB_ID=$(psql "$DATABASE_URL" -Atq <<'SQL'
+          INSERT INTO jobs(id,kind,payload,owner_id)
+          SELECT gen_random_uuid(),'java_run',
+            jsonb_build_object(
+              'files',jsonb_build_array(jsonb_build_object('name','Main.java','content','public class Main { public static void main(String[] args) throws Exception { int v=Integer.parseInt(new String(System.in.readAllBytes()).trim()); System.out.println(v*2); } }')),
+              'stdin','5',
+              'entrypoint','Main',
+              'time_limit_ms',3000,
+              'memory_limit_mb',128
+            ),
+            id
+          FROM users WHERE username='admin'
+          RETURNING id;
+          SQL
+          )
+          JOB_ID=$(echo "$JOB_ID" | tail -n 1 | tr -d '[:space:]')
+          test -n "$JOB_ID"
+          for i in {1..120}; do
+            STATUS=$(psql "$DATABASE_URL" -Atc "SELECT status FROM jobs WHERE id='$JOB_ID';")
+            if [ "$STATUS" = "completed" ]; then
+              break
+            fi
+            if [ "$STATUS" = "failed" ] || [ "$STATUS" = "cancelled" ]; then
+              psql "$DATABASE_URL" -x -c "SELECT status,error,result FROM jobs WHERE id='$JOB_ID';"
+              exit 1
+            fi
+            sleep 1
+          done
+          RESULT=$(psql "$DATABASE_URL" -Atc "SELECT result::text FROM jobs WHERE id='$JOB_ID';")
+          echo "$RESULT" | jq -e '.status == "completed" and .stdout == "10\n"'
+      - name: Upload Java runtime results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-runtime-regression
+          if-no-files-found: ignore
+          path: |
+            .local/piston-java-runtime.json
+            .local/java-api.log
+            .local/judge-worker.log
+      - name: Stop Piston
+        if: always()
+        run: docker compose -f compose.judge.yaml down --remove-orphans || true
+
+  delivery-media-regression:
+    name: Delivery ports and real media worker
+    needs: [browser-runtime, build-and-unit]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Install media tools and frontend dependencies
+        run: |
+          chmod +x target/debug/smartcourse
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          cd frontend
+          pnpm install --frozen-lockfile --prefer-offline
+      - name: Start delivery API, Vite, and media worker
+        run: |
+          mkdir -p .local/storage-delivery
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18300 PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-delivery" RUST_LOG=warn target/debug/smartcourse >.local/delivery-api.log 2>&1 &
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null
+          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-delivery" WORKER_ROLE=media WORKER_CONCURRENCY=1 FFMPEG_PATH=ffmpeg FFPROBE_PATH=ffprobe RUST_LOG=warn target/debug/smartcourse worker >.local/media-worker.log 2>&1 &
+          (
+            cd frontend
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18300 pnpm exec vite --host 127.0.0.1 --port 5173 --strictPort >../.local/delivery-vite.log 2>&1 &
+          )
+          for i in {1..90}; do
+            if curl -fsS http://localhost:5173/ >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/delivery-api.log || true
+          cat .local/delivery-vite.log || true
+          cat .local/media-worker.log || true
+          exit 1
+      - name: Run real media worker regression
+        env:
+          SMARTCOURSE_API_ROOT: http://127.0.0.1:18300/api/v1
+          SMARTCOURSE_PUBLIC_ORIGIN: http://localhost:5173
+          SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
+          SMARTCOURSE_DELIVERY_MEDIA_RESULT: ${{ github.workspace }}/.local/delivery-media.json
+        run: node tests/delivery_media_ci.mjs
+      - name: Upload delivery media results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-media-regression
+          if-no-files-found: ignore
+          path: |
+            .local/delivery-media.json
+            .local/delivery-api.log
+            .local/delivery-vite.log
+            .local/media-worker.log
+ >/dev/null
       - name: Share browser runtime within this workflow
         uses: actions/upload-artifact@v4
         with:

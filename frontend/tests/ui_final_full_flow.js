@@ -483,14 +483,25 @@ async (sourcePage) => {
   result.viewports.adminMobile = await admin.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
   check('administrator role screen fits a mobile viewport', result.viewports.adminMobile.documentWidth <= result.viewports.adminMobile.viewport, result.viewports.adminMobile);
 
-  result.expectedRuntimeErrors = expectedRuntimeErrors;
-  result.runtimeErrors = [...consoleErrors, ...pageErrors];
-  check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, { unexpected: result.runtimeErrors, expected: result.expectedRuntimeErrors });
   result.expectedHttpFailures = result.requests.filter(item =>
     item.role === 'student' &&
     item.status === 403 &&
     item.path === `/api/v1/classes/${result.ids.classId}/comments`
   );
+  const permissionConsoleText = 'student: Failed to load resource: the server responded with a status of 403 (Forbidden)';
+  let remainingExpectedConsoleErrors = result.expectedHttpFailures.length;
+  const unexpectedConsoleErrors = [];
+  for (const error of consoleErrors) {
+    if (remainingExpectedConsoleErrors > 0 && error === permissionConsoleText) {
+      expectedRuntimeErrors.push(error);
+      remainingExpectedConsoleErrors -= 1;
+    } else {
+      unexpectedConsoleErrors.push(error);
+    }
+  }
+  result.expectedRuntimeErrors = expectedRuntimeErrors;
+  result.runtimeErrors = [...unexpectedConsoleErrors, ...pageErrors];
+  check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, { unexpected: result.runtimeErrors, expected: result.expectedRuntimeErrors });
   result.requestsOk = result.requests.filter(item =>
     (item.status < 200 || item.status >= 400) &&
     !(item.role === 'student' && item.status === 403 && item.path === `/api/v1/classes/${result.ids.classId}/comments`)
