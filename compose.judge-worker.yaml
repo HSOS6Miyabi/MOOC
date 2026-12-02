@@ -6,8 +6,8 @@ services:
       DATABASE_URL: postgres://smartcourse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/smartcourse
       WORKER_ROLE: judge
       WORKER_CONCURRENCY: ${JUDGE_CONCURRENCY:-4}
-      PISTON_URL: ${PISTON_URL:?Set PISTON_URL}
-      JAVA_RUNTIME_VERSION: "21.0.0"
+      PISTON_URL: ${PISTON_URL:-http://piston:2000}
+      JAVA_RUNTIME_VERSION: ${JAVA_RUNTIME_VERSION:-21.0.0}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_API_KEY: ${AI_API_KEY:-}
