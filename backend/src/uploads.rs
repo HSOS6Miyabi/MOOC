@@ -123,11 +123,12 @@ async fn chunk(
     if data.len() as i64 != expected {
         return Err(bad("分片大小不正确"));
     }
-    let previous:Option<String>=sqlx::query_scalar("SELECT path FROM upload_chunks WHERE upload_id=$1 AND position=$2")
-        .bind(id)
-        .bind(position)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let previous: Option<String> =
+        sqlx::query_scalar("SELECT path FROM upload_chunks WHERE upload_id=$1 AND position=$2")
+            .bind(id)
+            .bind(position)
+            .fetch_optional(&mut *tx)
+            .await?;
     let path = format!("upload-{id}-{}-{}.part", position, Uuid::new_v4());
     tokio::fs::write(app.storage.join(&path), &data).await?;
     sqlx::query("INSERT INTO upload_chunks(upload_id,position,path,size) VALUES($1,$2,$3,$4) ON CONFLICT(upload_id,position) DO UPDATE SET path=$3,size=$4").bind(id).bind(position).bind(&path).bind(data.len() as i32).execute(&mut *tx).await?;
@@ -136,9 +137,9 @@ async fn chunk(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    if let Some(previous)=previous.filter(|previous| previous!=&path) {
-        if let Err(error)=tokio::fs::remove_file(app.storage.join(previous)).await {
-            if error.kind()!=std::io::ErrorKind::NotFound {
+    if let Some(previous) = previous.filter(|previous| previous != &path) {
+        if let Err(error) = tokio::fs::remove_file(app.storage.join(previous)).await {
+            if error.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error=?error,"failed to remove replaced upload chunk");
             }
         }
@@ -219,7 +220,10 @@ async fn complete(
             .execute(&mut *tx)
             .await?;
     }
-    let part_paths=parts.iter().map(|part|part.get::<String,_>("path")).collect::<Vec<_>>();
+    let part_paths = parts
+        .iter()
+        .map(|part| part.get::<String, _>("path"))
+        .collect::<Vec<_>>();
     sqlx::query("UPDATE uploads SET state='completed',asset_id=$2,updated_at=now() WHERE id=$1")
         .bind(id)
         .bind(asset)
@@ -231,8 +235,8 @@ async fn complete(
         .await?;
     tx.commit().await?;
     for path in part_paths {
-        if let Err(error)=tokio::fs::remove_file(app.storage.join(path)).await {
-            if error.kind()!=std::io::ErrorKind::NotFound {
+        if let Err(error) = tokio::fs::remove_file(app.storage.join(path)).await {
+            if error.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error=?error,"failed to remove completed upload chunk");
             }
         }
@@ -243,12 +247,12 @@ async fn complete(
 }
 
 pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
-    let hours=std::env::var("UPLOAD_SESSION_RETENTION_HOURS")
+    let hours = std::env::var("UPLOAD_SESSION_RETENTION_HOURS")
         .ok()
-        .and_then(|value|value.parse::<i64>().ok())
+        .and_then(|value| value.parse::<i64>().ok())
         .unwrap_or(24)
-        .clamp(1,24*30);
-    let mut tx=app.db.begin().await?;
+        .clamp(1, 24 * 30);
+    let mut tx = app.db.begin().await?;
     let paths:Vec<String>=sqlx::query_scalar("SELECT c.path FROM upload_chunks c JOIN uploads u ON u.id=c.upload_id WHERE u.updated_at<now()-($1::text||' hours')::interval")
         .bind(hours)
         .fetch_all(&mut *tx)
@@ -263,8 +267,8 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         .await?;
     tx.commit().await?;
     for path in paths {
-        if let Err(error)=tokio::fs::remove_file(app.storage.join(path)).await {
-            if error.kind()!=std::io::ErrorKind::NotFound {
+        if let Err(error) = tokio::fs::remove_file(app.storage.join(path)).await {
+            if error.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error=?error,"failed to remove expired upload chunk");
             }
         }
