@@ -36,5 +36,8 @@
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5"
   },
-  "packageManager": "pnpm@10.0.0"
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=22"
+  }
 }
