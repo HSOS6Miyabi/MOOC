@@ -5,11 +5,19 @@ param(
     [string]$DatabaseUser = '',
     [string]$DatabaseUrl = $env:DATABASE_URL,
     [string]$Origin = 'http://localhost:5174',
+    [string]$StoragePath = $env:SMARTCOURSE_TEST_STORAGE_PATH,
     [switch]$Cleanup
 )
 
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+if ([string]::IsNullOrWhiteSpace($StoragePath)) {
+    $StoragePath = Join-Path $workspaceRoot '.local/storage-browser'
+}
+else {
+    $StoragePath = [System.IO.Path]::GetFullPath($StoragePath, $workspaceRoot)
+}
+$pdfFixturePath = Join-Path $workspaceRoot 'frontend/tests/fixtures/pdfjs-preview-sample.pdf'
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
     $ConfigPath = Join-Path $workspaceRoot '.local\ui-final-e2e-session.json'
 }
@@ -64,6 +72,7 @@ if ($Cleanup) {
     }
     $teacher = ConvertTo-SqlLiteral ([string]$fixture.users.teacher.username)
     $student = ConvertTo-SqlLiteral ([string]$fixture.users.student.username)
+    $assetRows = Invoke-TestSql -Sql "SELECT concat_ws('|',path,COALESCE(preview_path,'')) FROM assets WHERE owner_id=(SELECT id FROM users WHERE username=$teacher) ORDER BY id;"
     $adminToken = ConvertTo-SqlLiteral ([string]$fixture.users.admin.session)
     $teacherToken = ConvertTo-SqlLiteral ([string]$fixture.users.teacher.session)
     $studentToken = ConvertTo-SqlLiteral ([string]$fixture.users.student.session)
@@ -95,6 +104,9 @@ DELETE FROM learning_events WHERE class_id IN (SELECT id FROM classes WHERE owne
     OR user_id=(SELECT id FROM users WHERE username=$student);
 DELETE FROM progress WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
     OR user_id=(SELECT id FROM users WHERE username=$student);
+DELETE FROM comment_images WHERE comment_id IN (
+    SELECT id FROM comments WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
+);
 DELETE FROM comments WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM audit_log WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
     OR actor_id IN (SELECT id FROM users WHERE username IN ($teacher,$student));
@@ -105,6 +117,10 @@ DELETE FROM class_collections WHERE class_id IN (SELECT id FROM classes WHERE ow
 DELETE FROM members WHERE class_id IN (SELECT id FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher))
     OR user_id IN (SELECT id FROM users WHERE username IN ($teacher,$student));
 DELETE FROM classes WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
+DELETE FROM item_images WHERE item_id IN (
+    SELECT i.id FROM items i JOIN collections c ON c.id=i.collection_id
+    WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
 DELETE FROM item_revisions WHERE item_id IN (
     SELECT i.id FROM items i JOIN collections c ON c.id=i.collection_id
     WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
@@ -112,12 +128,27 @@ DELETE FROM item_revisions WHERE item_id IN (
 DELETE FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM collaborators WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher));
 DELETE FROM collections WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
+DELETE FROM assets WHERE owner_id=(SELECT id FROM users WHERE username=$teacher);
 DELETE FROM sessions WHERE token IN ($adminToken,$teacherToken,$studentToken);
 DELETE FROM users WHERE username IN ($teacher,$student);
 COMMIT;
 "@
     Invoke-TestSql -Sql $cleanupSql | Out-Null
-    Write-Output "Synthetic UI users and their class data were removed. Local session file remains at $ConfigPath."
+    if (-not [string]::IsNullOrWhiteSpace($assetRows) -and (Test-Path -LiteralPath $StoragePath -PathType Container)) {
+        $storageRoot = [System.IO.Path]::GetFullPath($StoragePath).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+        foreach ($row in ($assetRows -split "\r?\n")) {
+            if ([string]::IsNullOrWhiteSpace($row)) { continue }
+            foreach ($relative in ($row -split '\|', 2)) {
+                if ([string]::IsNullOrWhiteSpace($relative)) { continue }
+                $candidate = [System.IO.Path]::GetFullPath((Join-Path $StoragePath $relative))
+                if (-not $candidate.StartsWith($storageRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Cleanup refused an asset path outside the configured storage directory: $candidate"
+                }
+                Remove-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Write-Output "Synthetic UI users, class data, and owned assets were removed. Local session file remains at $ConfigPath."
     exit 0
 }
 
@@ -157,8 +188,12 @@ INSERT INTO sessions(token,user_id,expires_at) VALUES
 COMMIT;
 "@
 Invoke-TestSql -Sql $setupSql | Out-Null
+if (-not (Test-Path -LiteralPath $pdfFixturePath -PathType Leaf)) {
+    throw "PDF.js test fixture was not found: $pdfFixturePath"
+}
 $config = [ordered]@{
     origin = $Origin
+    pdfFixturePath = $pdfFixturePath
     users = [ordered]@{
         admin = [ordered]@{ username = 'admin'; session = $adminSession }
         teacher = [ordered]@{ username = $teacherUser; displayName = "UI E2E Teacher $suffix"; session = $teacherSession }
