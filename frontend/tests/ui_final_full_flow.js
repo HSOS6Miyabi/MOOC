@@ -405,6 +405,15 @@ async (sourcePage) => {
   const aiContext = aiMessage.sources?.some(source => source.assessment_id === result.ids.homeworkId && source.title === homeworkName) || false;
   check('homework AI reply carries the current assessment context', aiMessageResponse.status() === 200 && aiContext, { status: aiMessageResponse.status(), sources: aiMessage.sources });
   await student.getByRole('button', { name: '关闭 AI' }).click();
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await student.getByRole('button', { name: '问 AI' }).click();
+    await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'visible' });
+    await student.getByRole('button', { name: '关闭 AI' }).click();
+    await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'detached' });
+  }
+  check('AI panel can be reopened and closed repeatedly without leaving a stale panel',
+    await student.getByRole('region', { name: '问 AI' }).count() === 0,
+    { cycles: 3 });
   await student.getByRole('button', { name: '保存答案' }).click();
   await student.waitForFunction(() => document.body.innerText.includes('已自动保存'));
   const submissionPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`);
