@@ -160,10 +160,7 @@ async fn upload(
     ))
 }
 
-async fn recycle_bin(
-    State(app): State<Arc<App>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>> {
+async fn recycle_bin(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     if !["teacher", "admin"].contains(&user.platform_role.as_str()) {
         return Err(forbidden());
@@ -188,7 +185,7 @@ async fn restore(
         .bind(user.platform_role=="admin")
         .execute(&app.db)
         .await?;
-    if result.rows_affected()==0 {
+    if result.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
     Ok(Json(json!({"ok":true})))
@@ -200,9 +197,9 @@ async fn link_original(
     Path(id): Path<Uuid>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    let user=auth::current(&app,&headers).await?;
-    let source=crate::domain::id(&body,"source_asset_id")?;
-    if source==id {
+    let user = auth::current(&app, &headers).await?;
+    let source = crate::domain::id(&body, "source_asset_id")?;
+    if source == id {
         return Err(bad("原视频与优化视频不能是同一文件"));
     }
     let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets target JOIN assets source ON source.id=$2 WHERE target.id=$1 AND target.owner_id=$3 AND source.owner_id=$3 AND target.media_type LIKE 'video/%' AND source.media_type LIKE 'video/%' AND target.recycle_at IS NULL AND source.recycle_at IS NULL)")
@@ -278,7 +275,6 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
-
 fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
     anyhow::ensure!(bytes.len() <= 5 * 1024 * 1024, "字幕文件不能超过 5 MiB");
     let text = std::str::from_utf8(bytes)?;
@@ -298,7 +294,12 @@ fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let names = (0..archive.len())
-        .filter_map(|index| archive.by_index(index).ok().map(|file| file.name().to_string()))
+        .filter_map(|index| {
+            archive
+                .by_index(index)
+                .ok()
+                .map(|file| file.name().to_string())
+        })
         .collect::<Vec<_>>();
     let mut text = String::new();
     let mut worksheets = Vec::new();
@@ -404,7 +405,10 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
     if row.get::<Uuid, _>("owner_id") == user.id || user.platform_role == "admin" {
         return Ok(());
     }
-    if row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("recycle_at").is_some() {
+    if row
+        .get::<Option<chrono::DateTime<chrono::Utc>>, _>("recycle_at")
+        .is_some()
+    {
         return Err(forbidden());
     }
     if linked_access(app, user, asset).await? {
@@ -416,10 +420,11 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
             .as_str()
             .and_then(|value| value.parse::<Uuid>().ok())
         {
-            let source_owner:Option<Uuid>=sqlx::query_scalar("SELECT owner_id FROM assets WHERE id=$1")
-                .bind(source)
-                .fetch_optional(&app.db)
-                .await?;
+            let source_owner: Option<Uuid> =
+                sqlx::query_scalar("SELECT owner_id FROM assets WHERE id=$1")
+                    .bind(source)
+                    .fetch_optional(&app.db)
+                    .await?;
             if source_owner == Some(user.id) || linked_access(app, user, source).await? {
                 return Ok(());
             }
@@ -449,11 +454,11 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
         OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
         OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
     "#;
-    let restore_sql=format!(
+    let restore_sql = format!(
         "UPDATE assets a SET recycle_at=NULL,purge_after=NULL,metadata=metadata-'retention' WHERE recycle_at IS NOT NULL AND ({referenced})"
     );
     sqlx::query(&restore_sql).execute(&app.db).await?;
-    let recycle_sql=format!(
+    let recycle_sql = format!(
         "UPDATE assets a SET recycle_at=now(),purge_after=now()+($2::text||' days')::interval,metadata=metadata||jsonb_build_object('retention','unlinked') WHERE recycle_at IS NULL AND created_at<now()-($1::text||' hours')::interval AND state<>'processing' AND NOT ({referenced})"
     );
     sqlx::query(&recycle_sql)
@@ -461,15 +466,18 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
         .bind(recycle_days)
         .execute(&app.db)
         .await?;
-    let purge_sql=format!(
+    let purge_sql = format!(
         "DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path"
     );
-    let rows=sqlx::query(&purge_sql).fetch_all(&app.db).await?;
+    let rows = sqlx::query(&purge_sql).fetch_all(&app.db).await?;
     for row in rows {
-        for path in [Some(row.get::<String,_>("path")),row.get::<Option<String>,_>("preview_path")] {
-            if let Some(path)=path {
-                if let Err(error)=tokio::fs::remove_file(app.storage.join(path)).await {
-                    if error.kind()!=std::io::ErrorKind::NotFound {
+        for path in [
+            Some(row.get::<String, _>("path")),
+            row.get::<Option<String>, _>("preview_path"),
+        ] {
+            if let Some(path) = path {
+                if let Err(error) = tokio::fs::remove_file(app.storage.join(path)).await {
+                    if error.kind() != std::io::ErrorKind::NotFound {
                         tracing::warn!(error=?error,"failed to delete expired asset file");
                     }
                 }
