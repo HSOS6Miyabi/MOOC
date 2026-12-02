@@ -75,10 +75,16 @@ class Handler(BaseHTTPRequestHandler):
         last_content = ""
         if messages and isinstance(messages[-1], dict):
             last_content = str(messages[-1].get("content", ""))
+        system_content = ""
+        for message in messages:
+            if isinstance(message, dict) and message.get("role") == "system":
+                system_content = str(message.get("content", ""))
+                break
         call = {
             "roles": roles,
             "repair_request": "请仅输出一行评分" in last_content,
             "model": body.get("model"),
+            "system_content": system_content,
         }
         with LOCK:
             STATE["calls"].append(call)
