@@ -47,13 +47,13 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             tracing::warn!(error=?error,"automatic submission deferred");
         }
         if media && cleanup_checked.elapsed().as_secs() >= 60 {
-            if let Err(error)=crate::uploads::cleanup_expired(&app).await {
+            if let Err(error) = crate::uploads::cleanup_expired(&app).await {
                 tracing::warn!(error=?error,"expired upload cleanup deferred");
             }
-            if let Err(error)=crate::assets::cleanup_retention(&app).await {
+            if let Err(error) = crate::assets::cleanup_retention(&app).await {
                 tracing::warn!(error=?error,"asset retention cleanup deferred");
             }
-            cleanup_checked=std::time::Instant::now();
+            cleanup_checked = std::time::Instant::now();
         }
         sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
    .bind(&worker).bind(&capabilities).execute(&app.db).await?;
@@ -439,8 +439,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
                 .strip_prefix("out_time_us=")
                 .and_then(|s| s.parse::<f64>().ok())
             {
-                let progress =
-                    (time / 1_000_000.0 / progress_duration).clamp(0.0, 0.99) as f32;
+                let progress = (time / 1_000_000.0 / progress_duration).clamp(0.0, 0.99) as f32;
                 sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(progress).execute(&app.db).await?;
             }
         }
