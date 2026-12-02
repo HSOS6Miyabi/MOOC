@@ -292,15 +292,23 @@ try {
     $testsDockerPath = ConvertTo-DockerPath -HostPath $PSScriptRoot
 
     if ($WorkerLifecycleOnly) {
-        $compileWrapper = @(
-            'run', '--rm',
-            '--volume', "${storageDockerPath}:/test-tools",
-            '--volume', "${testsDockerPath}:/tests",
-            'rust:1.92-bookworm', 'rustc',
-            '/tests/libreoffice_test_wrapper.rs',
-            '-o', '/test-tools/libreoffice-wrapper'
-        )
-        $null = Invoke-Docker -DockerArgs $compileWrapper
+        $wrapperPath = Join-Path $storageDirectory 'libreoffice-wrapper'
+        $rustc = Get-Command rustc -ErrorAction SilentlyContinue
+        if ($rustc) {
+            & $rustc.Source (Join-Path $PSScriptRoot 'libreoffice_test_wrapper.rs') -o $wrapperPath
+            if ($LASTEXITCODE -ne 0) { throw 'Could not compile the LibreOffice lifecycle wrapper.' }
+        }
+        else {
+            $compileWrapper = @(
+                'run', '--rm',
+                '--volume', "${storageDockerPath}:/test-tools",
+                '--volume', "${testsDockerPath}:/tests",
+                'rust:1.92-bookworm', 'rustc',
+                '/tests/libreoffice_test_wrapper.rs',
+                '-o', '/test-tools/libreoffice-wrapper'
+            )
+            $null = Invoke-Docker -DockerArgs $compileWrapper
+        }
         $setWrapperExecutable = @(
             'run', '--rm', '--user', 'root',
             '--volume', "${storageDockerPath}:/test-tools",
