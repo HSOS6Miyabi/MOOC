@@ -20,7 +20,13 @@
 
 各阶段验证对应业务行为。重点检查跨班权限、文件授权、Markdown 安全、WebP 转换、浏览器编码延迟加载、异步任务恢复、重复提交、安全考试全站限制及 AI 辅导范围。
 
-Ubuntu2 完整容器部署、200 名学生并发考试及备份恢复已通过。浏览器 VP9 自建核心和完整 UI 自动化仍在验证；最新服务切换尚未执行。实际 NVENC 硬件检查在提供 GPU 的服务器上进行。当前未完成项目与版本记录见 IMPLEMENTATION.md。
+Ubuntu2 完整容器部署、200 名学生并发考试及备份恢复已通过。浏览器 VP9、上传续传、AI 作业上下文和完整 UI 自动化仍按最新主分支 CI 结果确认；交付端口、真实 Java Worker 与媒体 Worker 已纳入自动化。实际 NVENC 硬件检查在提供 GPU 的服务器上进行。当前未完成项目与版本记录见 IMPLEMENTATION.md。
+
+## 构建缓存
+
+浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`，Piston Java 21/JUnit 镜像与对应源码保存在 Release `build-cache-piston-java21-v1`。日常 CI 不重新编译这两项；FFmpeg 使用 `deploy/wasm/Get-Runtime.ps1`，Piston 使用 `deploy/piston/Get-Image.ps1` 恢复。需要重新构建时分别显式使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`，两者都使用 Release 中固定的源码包。
+
+GitHub Actions 复用 Rust 编译缓存、pnpm 缓存、Playwright 浏览器缓存、Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制。排查 CI 时应先确认 Release 缓存和 SHA-256 校验，再决定是否执行显式重建。
 
 ## 提交方式
 
