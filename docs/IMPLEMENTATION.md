@@ -8,24 +8,24 @@
 
 | 阶段 | 当前实现范围 | 当前状态 |
 | --- | --- | --- |
-| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn 风格公共组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略；Docker Compose、Nginx/Caddy | 待测试（当前修改后）；机构实际 CAS/LDAP 另为目标环境待测试 |
+| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn/ui 源码组件与公共业务组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略；Docker Compose、Nginx/Caddy | 待测试（当前修改后）；机构实际 CAS/LDAP 另为目标环境待测试 |
 | 2 | 共享课程集与资料集、分层资料目录、Markdown 可视化/源码/预览、自动保存与修订、WebP 有损/无损、讨论编辑/回复/附件/恢复、Office/PDF.js/XLSX 工作表入口 | 待测试（当前修改后） |
-| 3 | 浏览器多线程 VP9、服务器 VP9/NVENC、试编码与参数模板、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、学习记录与完成条件 | 待测试（当前修改后）；真实 NVIDIA NVENC 另为目标环境待测试 |
+| 3 | 浏览器多线程 VP9、服务器 VP9/NVENC、试编码与参数模板、编码前后大小、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、学习记录与完成条件 | 待测试（当前修改后）；真实 NVIDIA NVENC 另为目标环境待测试 |
 | 4 | 统一作业考试、题库、随机组卷、多次提交/迟交/成绩策略、Java 21/JUnit、SSE 任务进度、安全考试、学号名单导入、跨标签页与实时连接限制 | 待测试（当前修改后） |
-| 5 | Rust 质量审阅、多轮中位数、教师可选计分权重、相似度及相似行位置、AI 助教班级资料检索、资料出处、代做/多轮拼接/提示词注入限制 | 待测试（当前修改后） |
+| 5 | Rust 质量审阅、结构化结果优先与文本兼容、单轮默认/多轮中位数、提示词/额度/优先级、教师可选计分权重、相似度及相似行位置、AI 助教资料检索/出处/额度/优先级与学术诚信限制 | 待测试（当前修改后） |
 | 6 | 学习与考试统计、未完成名单、提交率/缺考/知识点/Java 表现、CSV 导出、备份恢复、200 人并发、Nginx 部署、跨浏览器与移动设备检查、Worker 中断恢复 | 待测试（当前修改后） |
 
 ## 本轮按原始计划补齐的工作
 
-- 前端技术方案补齐 React Router、TanStack Query、Tailwind CSS 与基于 Radix Slot/CVA 的 shadcn 风格公共按钮组件；依赖锁文件已补齐并完成依赖引用结构检查。
-- AI 助教在未指定具体课程或作业时检索当前教学班已开放、已发布内容，返回资料出处；新增提示词注入拒绝测试。
-- 代码质量审阅支持教师选择 0% 至 100% 权重后计入 Java 题得分，并保留原功能判题分数以便重新计算。
+- 前端技术方案补齐 React Router、TanStack Query、Tailwind CSS 与 shadcn/ui 源码组件配置；公共 Button 与 Panel/Card 已使用 Radix Slot、CVA、`cn` 和 Card 组件实现；依赖锁文件已补齐并完成依赖引用结构检查。
+- AI 助教在未指定具体课程或作业时检索当前教学班已开放、已发布内容，返回资料出处；助教提示词、并发、每分钟额度和模型优先级可配置，并新增提示词注入拒绝测试。
+- 代码质量审阅默认单轮，支持三轮/五轮中位数；首次优先解析结构化 JSON，兼容文本分数；提示词、单任务调用额度和模型优先级可配置；格式错误最多纠正一次，服务故障最多三次任务尝试；教师可选择 0% 至 100% 权重计入 Java 题得分。
 - 相似度报告增加双方相似代码行范围；安全考试名单支持按学号或机构账号粘贴、文本文件或 CSV 导入。
-- 安全考试访问状态通过 BroadcastChannel、storage 事件和后端实时连接检查同步；提交后各标签页刷新访问模式。
-- 视频增加显式倍速控件；课程插图和讨论图片增加无损 WebP 选项；Markdown 增加独立预览模式；评论作者可以编辑评论。
+- 安全考试访问状态通过 BroadcastChannel、storage 事件和后端实时连接检查同步；测试覆盖先建立任务 SSE、再启用安全考试后旧连接主动结束。
+- 视频增加显式倍速控件和正式编码前后大小显示；课程插图和讨论图片增加无损 WebP 选项，动画 WebP 明确拒绝；Markdown 增加独立预览、粘贴/拖放图片和安全渲染回归；评论作者可以编辑评论。
 - 资料集使用规范化目录路径组织内容，并拒绝 `.`、`..` 路径段；学习统计增加明确的未完成学生筛选与导出。
-- 身份资料同步增加 `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`。
-- 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；新增 Worker 过期租约恢复测试。
+- 身份资料同步增加 `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`，并新增三种模式分别启动 API 的 LDAP 登录回归。
+- 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；质量审阅专项增加队列积压、Worker 过期租约恢复和模型服务故障有限重试。
 - 增加 Nginx Compose 部署及健康、COOP/COEP 检查；浏览器兼容自动化扩展到桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应 Playwright 设备。
 
 ## 历史完整验证
