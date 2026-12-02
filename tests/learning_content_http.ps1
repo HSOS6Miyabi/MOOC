@@ -282,6 +282,28 @@ COMMIT;
     }
     Assert-Status $invalidResource 400 'resource directory rejects parent traversal segments'
 
+    $unsafeMarkdown = @'
+<script>window.SMARTCOURSE_MARKDOWN_PWNED=1</script>
+
+[unsafe link](javascript:alert(1))
+
+**safe rendered text**
+'@
+    $safeItem = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Markdown safety fixture'
+        kind = 'content'
+        body_markdown = $unsafeMarkdown
+        chapter = '安全'
+        position = 3
+        reading_seconds = 0
+        completion_ratio = 0.9
+    }
+    Assert-Status $safeItem 200 'teacher stores Markdown containing hostile raw HTML and URL input as source text'
+    $safeItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
+    Assert-Status $safeItems 200 'teacher reads rendered Markdown safety fixture'
+    $safeRendered = [string](@($safeItems.Json.items | Where-Object { $_.id -eq $safeItem.Json.id })[0].body_html)
+    Assert-True (-not $safeRendered.Contains('<script') -and -not $safeRendered.Contains('javascript:') -and $safeRendered.Contains('safe rendered text')) 'Markdown renderer escapes raw HTML and removes unsafe URI schemes'
+
     $videoItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Learning interval video'
         description = 'Synthetic learning record video'
