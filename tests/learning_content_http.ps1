@@ -419,6 +419,8 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-True ($highestRows.Count -eq 2 -and @($highestRows | Where-Object { $_.selected -eq $true }).Count -eq 1) 'highest-score policy selects exactly one attempt'
     $selectedHighest = @($highestRows | Where-Object { $_.selected -eq $true })[0]
     Assert-True ([double]$selectedHighest.score -eq 2) 'highest-score policy selects the larger score'
+    $highestAssessmentSummary = @($highestStatistics.Json.assessments | Where-Object { $_.id -eq $highestAssessmentId })[0]
+    Assert-True ([int]$highestAssessmentSummary.expected_students -eq 1) 'assessment statistics expose expected enrollment after applying the student filter'
     $latestStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$latestAssessmentId" -Cookie $teacherCookie
     Assert-Status $latestStatistics 200 'teacher reads latest-score assessment statistics'
     $latestRows = @($latestStatistics.Json.attempts | Where-Object { $_.student_id -eq $studentBId -and $_.assessment_id -eq $latestAssessmentId })
@@ -428,6 +430,8 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $filteredStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$latestAssessmentId&student_id=$studentAId" -Cookie $teacherCookie
     Assert-Status $filteredStatistics 200 'teacher filters statistics for a student without submissions'
     Assert-True (@($filteredStatistics.Json.attempts).Count -eq 0) 'assessment statistics respect the student filter'
+    $filteredAssessmentSummary = @($filteredStatistics.Json.assessments | Where-Object { $_.id -eq $latestAssessmentId })[0]
+    Assert-True ([int]$filteredAssessmentSummary.expected_students -eq 1) 'statistics keep the expected student count even when the filtered student has no submission'
 
     $collaboratorAdd = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName }
     Assert-Status $collaboratorAdd 200 'collection owner adds a teacher collaborator'
