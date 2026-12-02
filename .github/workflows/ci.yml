@@ -650,6 +650,14 @@ jobs:
       - name: Run media Worker lifecycle integration
         shell: pwsh
         run: ./tests/media_worker.integration.ps1 -ApiPort 18311 -Image 'smartcourse:local' -WorkerLifecycleOnly
+      - name: Make synthetic media results readable
+        if: always()
+        run: |
+          for path in tests/.local/compose-deploy-validation tests/.local/media-*; do
+            if [ -e "$path" ]; then
+              sudo chmod -R a+rX "$path" || true
+            fi
+          done
       - name: Upload Compose and media worker results
         if: always()
         uses: actions/upload-artifact@v4
