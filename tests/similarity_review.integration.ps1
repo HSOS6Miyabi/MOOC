@@ -1,12 +1,14 @@
 param(
     [int]$ApiPort = 18306,
-    [string]$BinaryPath = ''
+    [string]$BinaryPath = '',
+    [string]$AdminDatabaseUrl = $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
 )
 
 $ErrorActionPreference = 'Stop'
 $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:Exe = if ([string]::IsNullOrWhiteSpace($BinaryPath)) {
-    Join-Path $script:Root 'target\debug\smartcourse.exe'
+    if ($IsWindows) { Join-Path $script:Root 'target\debug\smartcourse.exe' }
+    else { Join-Path $script:Root 'target/debug/smartcourse' }
 }
 else {
     (Resolve-Path -LiteralPath $BinaryPath).Path
@@ -20,6 +22,12 @@ $script:TestDbCreated = $false
 $script:TestRoleCreated = $false
 $script:TestFailed = $false
 $script:TempDir = $null
+$script:AdminDatabaseUrl = if ([string]::IsNullOrWhiteSpace($AdminDatabaseUrl)) {
+    'postgresql://smartcourse:smartcourse-local-development@127.0.0.1:15432/postgres'
+}
+else {
+    $AdminDatabaseUrl
+}
 
 function Assert-True {
     param([bool]$Condition, [string]$Label)
@@ -67,14 +75,32 @@ function Invoke-HttpJson {
 
 function Invoke-AdminSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:AdminDatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:AdminDatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
+    }
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL admin operation failed.' }
     return (($output -join [Environment]::NewLine).Trim())
 }
 
 function Invoke-TestSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
+    }
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL fixture operation failed.' }
     return (($output -join [Environment]::NewLine).Trim())
 }
@@ -105,20 +131,33 @@ function Start-TestProcess {
         foreach ($key in $Environment.Keys) {
             [Environment]::SetEnvironmentVariable($key, $Environment[$key], 'Process')
         }
-        return Start-Process `
-            -FilePath $script:Exe `
-            -ArgumentList $Arguments `
-            -WorkingDirectory $script:TempDir `
-            -WindowStyle Hidden `
-            -PassThru `
-            -RedirectStandardOutput $StdoutPath `
-            -RedirectStandardError $StderrPath
+        $parameters = @{
+            FilePath = $script:Exe
+            ArgumentList = $Arguments
+            WorkingDirectory = $script:TempDir
+            PassThru = $true
+            RedirectStandardOutput = $StdoutPath
+            RedirectStandardError = $StderrPath
+        }
+        if ($IsWindows) { $parameters.WindowStyle = 'Hidden' }
+        return Start-Process @parameters
     }
     finally {
         foreach ($key in $Environment.Keys) {
             [Environment]::SetEnvironmentVariable($key, $prior[$key], 'Process')
         }
     }
+}
+
+function Test-TcpPortInUse {
+    param([Parameter(Mandatory)][int]$Port)
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        return $task.Wait(250) -and $client.Connected
+    }
+    catch { return $false }
+    finally { $client.Dispose() }
 }
 
 function Wait-ForApi {
@@ -251,8 +290,7 @@ try {
     if (-not (Test-Path -LiteralPath $script:Exe -PathType Leaf)) {
         throw 'Build the backend binary before running this integration script.'
     }
-    $listener = Get-NetTCPConnection -State Listen -LocalPort $ApiPort -ErrorAction SilentlyContinue
-    if ($listener) { throw "The isolated API port is already in use: $ApiPort" }
+    if (Test-TcpPortInUse -Port $ApiPort) { throw "The isolated API port is already in use: $ApiPort" }
 
     $suffix = [Guid]::NewGuid().ToString('N')
     $script:TestRole = "similarity_test_$suffix"
@@ -269,7 +307,9 @@ try {
     $script:StudentSession = "student_$suffix"
     $script:TeacherCookie = "smartcourse_session=$($script:TeacherSession)"
     $script:StudentCookie = "smartcourse_session=$($script:StudentSession)"
-    $databaseUrl = "postgresql://$($script:TestRole):$($script:TestPassword)@127.0.0.1:15432/$($script:TestDbName)"
+    $adminUri = [Uri]$script:AdminDatabaseUrl
+    $databaseUrl = "postgresql://$($script:TestRole):$($script:TestPassword)@$($adminUri.Host):$($adminUri.Port)/$($script:TestDbName)"
+    $script:DatabaseUrl = $databaseUrl
     $script:TempDir = Join-Path ([IO.Path]::GetTempPath()) "smartcourse-similarity-$suffix"
     $null = New-Item -ItemType Directory -Path $script:TempDir
 
@@ -453,16 +493,21 @@ finally {
     }
     if ($script:TempDir -and (Test-Path -LiteralPath $script:TempDir)) {
         $resolvedTemp = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $script:TempDir).Path)
-        $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+        $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
         $insideTemp = $resolvedTemp.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)
         $hasPrefix = [IO.Path]::GetFileName($resolvedTemp).StartsWith('smartcourse-similarity-', [StringComparison]::Ordinal)
         if ($insideTemp -and $hasPrefix) {
-            Add-Type -AssemblyName Microsoft.VisualBasic
-            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-                $resolvedTemp,
-                [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-            )
+            if ($IsWindows) {
+                Add-Type -AssemblyName Microsoft.VisualBasic
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
+                    $resolvedTemp,
+                    [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                    [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+                )
+            }
+            else {
+                Remove-Item -LiteralPath $resolvedTemp -Recurse -Force
+            }
         }
         else {
             $script:TestFailed = $true
