@@ -355,7 +355,7 @@ async (sourcePage) => {
   result.ids.examId = (await examResponse.json()).id;
   check('teacher creates and publishes a fullscreen exam through the UI', examResponse.status() === 200 && Boolean(result.ids.examId), { status: examResponse.status(), examId: result.ids.examId });
 
-  await teacher.getByRole('button', { name: '作答与安全模式' }).first().click();
+  await teacher.locator('.panel').filter({ hasText: examName }).getByRole('button', { name: '作答与安全模式' }).click();
   const startAt = await teacher.evaluate(() => {
     const d = new Date(Date.now() - 5 * 60 * 1000);
     const p = n => String(n).padStart(2, '0');
@@ -400,7 +400,7 @@ async (sourcePage) => {
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '作业与考试' }).click();
-  await teacher.getByRole('button', { name: '作答与安全模式' }).first().click();
+  await teacher.locator('.panel').filter({ hasText: examName }).getByRole('button', { name: '作答与安全模式' }).click();
   const unlockPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
   await teacher.getByRole('button', { name: '解除安全考试' }).click();
   const unlockResponse = await unlockPromise;
