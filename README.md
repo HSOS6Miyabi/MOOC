@@ -1,6 +1,6 @@
 # SmartCourse
 
-面向学校及培训机构的智慧教学系统，使用 Rust 和 React 构建。
+面向学校及培训机构的智慧教学系统，使用 Rust、React、PostgreSQL 和 Docker Compose 构建。
 
 ## 项目文档
 
@@ -13,26 +13,68 @@
 - [部署与恢复](docs/DEPLOYMENT.md)
 - [接口说明](docs/API.md)
 
-已实现教学班、CAS/LDAP、共享内容、Markdown 编辑、媒体处理、讨论、作业考试、异步 Java 判题、质量审阅、AI 助教及统计界面。专项测试持续进行，实际通过范围见实施台账。
+系统包含教学班、CAS/LDAP、共享课程与资料、Markdown 编辑、图片和 Office 预览、视频处理、讨论、作业考试、异步 Java 21 判题、代码质量审阅、相似度分析、AI 助教、学习统计和安全考试。实际测试状态以实施台账和测试记录为准。
 
-## 开发启动
+## 本地开发
 
-配置 .env.example 所列环境变量，使用 PostgreSQL 17。后端在项目根目录运行 `cargo run`，开发监听地址设为 `127.0.0.1:18300`。前端在 frontend 目录运行 `pnpm install` 和 `pnpm dev`，默认代理该后端地址。管理员登录使用 ADMIN_TOKEN 配置值。
+根据 `.env.example` 配置 PostgreSQL 17、管理员令牌和公开地址。
 
-运行 `smartcourse worker` 启动后台任务。媒体 Worker 使用 WORKER_ROLE=media；判题与代码审阅 Worker 使用 WORKER_ROLE=judge。测试脚本与当前检查结果见 docs/TESTING.md。
+后端：
 
-## 目标运行环境
+```powershell
+cargo run
+```
 
-开发使用 Windows PowerShell 7，Linux 集成测试使用 WSL2 Ubuntu2。生产使用 Linux 和 Docker Compose。判题服务独立部署。
+前端：
 
-配置和凭据通过环境变量注入，不提交真实凭据、学生数据、媒体文件或运行目录。
+```powershell
+cd frontend
+pnpm install
+pnpm dev
+```
+
+后台任务使用同一个 SmartCourse 可执行文件：
+
+```powershell
+smartcourse worker
+```
+
+媒体 Worker 设置 `WORKER_ROLE=media`；Java 判题和代码审阅 Worker 设置 `WORKER_ROLE=judge`。开发环境支持 Windows PowerShell 7 + WSL2 Docker，也支持原生 Linux。
 
 ## 容器部署
 
-使用 compose.yaml 与 compose.app.yaml 启动数据库、API 及媒体 Worker。设置 POSTGRES_PASSWORD、ADMIN_TOKEN 和 PUBLIC_URL 后执行：
+设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN` 和 `PUBLIC_URL` 后，原生 Linux 可直接运行：
+
+```bash
+docker compose -f compose.yaml -f compose.app.yaml up -d --build
+```
+
+Windows 使用 WSL2 Docker 时运行：
 
 ```powershell
 wsl.exe --distribution Ubuntu2 --exec docker compose -f compose.yaml -f compose.app.yaml up -d --build
 ```
 
-判题运行环境见 docs/JAVA_RUNTIME.md，TLS 代理、GPU、独立判题节点及备份恢复见 docs/DEPLOYMENT.md。API 目录位于登录后的 /api/v1/openapi.json，使用示例见 docs/API.md。
+判题运行环境见 [Java 运行环境说明](docs/JAVA_RUNTIME.md)。TLS 代理、GPU、独立 Worker、备份与恢复见 [部署与恢复](docs/DEPLOYMENT.md)。
+
+## 构建缓存
+
+浏览器 FFmpeg 运行时及固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`。日常开发和 CI 直接恢复预编译运行时；需要重新构建时运行：
+
+```powershell
+./deploy/wasm/Build.ps1 -Rebuild
+```
+
+Piston Java 21/JUnit 镜像及固定源码保存在 Release `build-cache-piston-java21-v1`。日常使用：
+
+```powershell
+./deploy/piston/Get-Image.ps1
+```
+
+只有需要重新生成镜像时才使用 `-Rebuild`。两类显式重建都使用固定源码包和 Buildx 缓存。
+
+GitHub Actions 还复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存，并在同一次工作流中共享已编译的 SmartCourse 二进制与浏览器运行时。
+
+## 数据与凭据
+
+配置和凭据通过环境变量注入。仓库不应包含真实凭据、学生数据、媒体文件或运行目录。API 目录位于登录后的 `/api/v1/openapi.json`，调用示例见 [接口说明](docs/API.md)。
