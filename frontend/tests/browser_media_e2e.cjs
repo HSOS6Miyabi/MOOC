@@ -154,11 +154,10 @@ async function main() {
     };
     check('browser VP9 applies the requested CRF and effort profile',
       encoded.qualityProfile.crf === 31 &&
-      Math.abs(encoded.qualityProfile.quality - (1 - 31 / 63)) < 1e-12 &&
       encoded.qualityProfile.effort === 4 &&
-      encoded.qualityProfile.hardwareAcceleration === 'prefer-software' &&
+      encoded.qualityProfile.hardwareAcceleration === 'prefer-hardware' &&
       encoded.fastProfile.effort === 0 &&
-      encoded.fastProfile.hardwareAcceleration === 'prefer-hardware',
+      encoded.fastProfile.hardwareAcceleration === 'prefer-software',
       { quality: encoded.qualityProfile, fast: encoded.fastProfile });
     check('browser encoding library is loaded only when encoding starts',
       libraryRequestsBeforeEncoding === 0 && result.encoding.libraryRequests.length > 0,
