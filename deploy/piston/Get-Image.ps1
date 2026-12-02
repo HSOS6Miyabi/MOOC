@@ -114,11 +114,19 @@ function Invoke-Docker([string[]]$Arguments) {
     else {
         & docker @Arguments
     }
-    return $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) {
+        throw "Docker command failed with exit code $LASTEXITCODE."
+    }
 }
 
 function Test-Image {
-    return (Invoke-Docker @('image','inspect',$ImageName)) -eq 0
+    if ($IsWindows) {
+        & wsl.exe --distribution $Distribution --exec docker image inspect $ImageName *> $null
+    }
+    else {
+        & docker image inspect $ImageName *> $null
+    }
+    return $LASTEXITCODE -eq 0
 }
 
 function Restore-Image {
@@ -191,9 +199,7 @@ function Build-ImageFromCachedSource {
     }
     $Args += $SourceForDocker
 
-    if ((Invoke-Docker $Args) -ne 0) {
-        throw 'Piston Java 21 image build failed.'
-    }
+    Invoke-Docker $Args
 
     if (Test-Path -LiteralPath $BuildCache) { Remove-Item -LiteralPath $BuildCache -Recurse -Force }
     if (Test-Path -LiteralPath $BuildCacheNext) { Move-Item -LiteralPath $BuildCacheNext -Destination $BuildCache }
