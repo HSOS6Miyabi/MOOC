@@ -1,6 +1,6 @@
 param(
-    [string]$DatabaseUrl = 'postgres://smartcourse:smartcourse-local-development@127.0.0.1:15432/smartcourse',
-    [string]$ApiExecutable = 'target\assessment-test\debug\smartcourse.exe',
+    [string]$DatabaseUrl = $env:DATABASE_URL,
+    [string]$ApiExecutable = '',
     [int]$ApiPort = 18314,
     [int]$MockPort = 18315,
     [string]$AllowedOrigin = 'http://localhost:5173'
@@ -8,6 +8,20 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($DatabaseUrl)) {
+    $DatabaseUrl = 'postgres://smartcourse:smartcourse-local-development@127.0.0.1:15432/smartcourse'
+}
+if ([string]::IsNullOrWhiteSpace($ApiExecutable)) {
+    $ApiExecutable = if ($IsWindows) {
+        Join-Path $script:ProjectRoot 'target/assessment-test/debug/smartcourse.exe'
+    }
+    else {
+        Join-Path $script:ProjectRoot 'target/assessment-test/debug/smartcourse'
+    }
+}
+elseif (-not [System.IO.Path]::IsPathRooted($ApiExecutable)) {
+    $ApiExecutable = [System.IO.Path]::GetFullPath($ApiExecutable, $script:ProjectRoot)
+}
 $script:ApiRoot = "http://127.0.0.1:$ApiPort"
 $script:MockRoot = "http://127.0.0.1:$MockPort"
 $script:AllowedOrigin = $AllowedOrigin
