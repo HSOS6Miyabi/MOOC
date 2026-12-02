@@ -38,6 +38,13 @@ $envLines = @(
     'LDAP_DEPARTMENT_ATTRIBUTE=departmentNumber'
 )
 Set-Content -LiteralPath $envFile -Value $envLines -Encoding utf8
+$composeEnvironment = [ordered]@{}
+foreach ($line in $envLines) {
+    $parts = $line -split '=', 2
+    if ($parts.Count -eq 2) {
+        $composeEnvironment[$parts[0]] = $parts[1]
+    }
+}
 $overrideTemplate = Join-Path $PSScriptRoot 'compose.override.yaml'
 $override = Join-Path $runRoot 'compose.generated.yaml'
 $relativeStorage = "tests/.local/compose-deploy-validation/$runName/storage"
@@ -70,7 +77,19 @@ function Invoke-Docker([string[]]$DockerArgs) {
 
 function Invoke-Compose([string[]]$ComposeArgs) {
     $base = @('compose','--project-name',$project,'--env-file',$envRelative,'-f','compose.yaml','-f','compose.app.yaml','-f',$overrideRelative)
-    return Invoke-Docker ($base + $ComposeArgs)
+    $previous = @{}
+    try {
+        foreach ($name in $composeEnvironment.Keys) {
+            $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, [string]$composeEnvironment[$name], 'Process')
+        }
+        return Invoke-Docker ($base + $ComposeArgs)
+    }
+    finally {
+        foreach ($name in $composeEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
+    }
 }
 
 function Test-TcpPortInUse([int]$Port) {
