@@ -219,7 +219,7 @@ function Start-MockAndApi {
         $env:AI_MODEL_CONCURRENCY = '1'
         $env:ASSISTANT_MODEL_PRIORITY = '31'
         $env:ASSISTANT_CONCURRENCY = '2'
-        $env:ASSISTANT_RATE_LIMIT_PER_MINUTE = '3'
+        $env:ASSISTANT_RATE_LIMIT_PER_MINUTE = '6'
         $env:ASSISTANT_PROMPT_PREFIX = 'ASSISTANT_PROMPT_MARKER_2026'
         $env:RUST_LOG = 'warn'
         $script:ApiProcess = Start-TestProcess -FilePath $Executable -WorkingDirectory $script:ProjectRoot
@@ -504,13 +504,13 @@ COMMIT;
     $statsAfterReview = Get-MockStats
     Assert-True ($statsAfterReview.classifications -eq ($statsBeforeReview.classifications + 1) -and $statsAfterReview.generations -eq ($statsBeforeReview.generations + 1) -and $statsAfterReview.reviews -eq ($statsBeforeReview.reviews + 1)) 'unsafe model output passes through classifier, generator, and reviewer'
 
-    for ($index = 2; $index -le 3; $index++) {
+    for ($index = 2; $index -le 6; $index++) {
         $rateResponse = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = "Explain concept $index in one short sentence." }
         Assert-Status $rateResponse 200 "student sends permitted rate-limit question $index"
     }
     $statsBeforeRateLimit = Get-MockStats
     $rateLimited = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain one more concept.' }
-    Assert-Status $rateLimited 429 'configured per-user assistant request limit of three per minute is enforced'
+    Assert-Status $rateLimited 429 'configured per-user assistant request limit of six per minute is enforced'
     $statsAfterRateLimit = Get-MockStats
     Assert-True ($statsAfterRateLimit.classifications -eq $statsBeforeRateLimit.classifications -and $statsAfterRateLimit.generations -eq $statsBeforeRateLimit.generations -and $statsAfterRateLimit.reviews -eq $statsBeforeRateLimit.reviews) 'rate-limited request is not sent to the model'
 
