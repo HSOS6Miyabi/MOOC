@@ -7,7 +7,8 @@ const apiRoot = process.env.SMARTCOURSE_API_ROOT || 'http://127.0.0.1:18300/api/
 const origin = process.env.SMARTCOURSE_PUBLIC_ORIGIN || 'http://localhost:5173';
 const adminToken = process.env.SMARTCOURSE_ADMIN_TOKEN || 'smartcourse-development-admin-token-2026';
 const resultPath = process.env.SMARTCOURSE_DELIVERY_MEDIA_RESULT || '.local/delivery-media.json';
-const result = { apiRoot, origin, assertions: [] };
+const expectNvenc = process.env.SMARTCOURSE_EXPECT_NVENC || '';
+const result = { apiRoot, origin, expectNvenc, assertions: [] };
 
 function check(name, condition, details = null) {
   result.assertions.push({ name, passed: Boolean(condition), details });
@@ -83,6 +84,21 @@ async function main() {
       45000,
     );
     check('media worker advertises VP9 and ffprobe capabilities', workers.status === 200, workers.json);
+    const mediaWorker = workers.json?.workers?.find(worker =>
+      Array.isArray(worker.capabilities?.encoders) && worker.capabilities.encoders.includes('libvpx-vp9') &&
+      worker.capabilities?.probe === true
+    );
+    if (expectNvenc === 'absent') {
+      check('media worker does not advertise NVENC without an NVIDIA GPU',
+        !mediaWorker.capabilities.encoders.includes('h264_nvenc') &&
+        !mediaWorker.capabilities.encoders.includes('hevc_nvenc'),
+        mediaWorker.capabilities);
+    } else if (expectNvenc === 'present') {
+      check('media worker advertises NVENC on the configured NVIDIA host',
+        mediaWorker.capabilities.encoders.includes('h264_nvenc') ||
+        mediaWorker.capabilities.encoders.includes('hevc_nvenc'),
+        mediaWorker.capabilities);
+    }
 
     const form = new FormData();
     form.append('file', new Blob([fs.readFileSync(input)], { type: 'video/mp4' }), 'delivery-input.mp4');
