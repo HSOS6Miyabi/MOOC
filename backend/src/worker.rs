@@ -34,10 +34,18 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let media = role == "media" || role == "all";
     let java = role == "judge" || role == "all";
     let mut capability_checked = std::time::Instant::now();
-    let mut cleanup_checked =
-        std::time::Instant::now() - std::time::Duration::from_secs(61);
+    let mut cleanup_checked = std::time::Instant::now() - std::time::Duration::from_secs(61);
     let mut tasks = tokio::task::JoinSet::new();
-    tracing::info!(count, video_limit, document_limit, metadata_limit, judge_limit, quality_limit, similarity_limit, "worker started");
+    tracing::info!(
+        count,
+        video_limit,
+        document_limit,
+        metadata_limit,
+        judge_limit,
+        quality_limit,
+        similarity_limit,
+        "worker started"
+    );
     loop {
         if capability_checked.elapsed().as_secs() >= 15 {
             capabilities["java"] = json!(crate::judging::available(&app).await);
