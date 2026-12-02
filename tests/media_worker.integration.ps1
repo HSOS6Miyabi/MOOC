@@ -42,6 +42,18 @@ function ConvertTo-DockerPath {
     return ($output -join '').Trim()
 }
 
+function Test-DockerImage {
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ($IsWindows) {
+        & wsl.exe --distribution Ubuntu2 --exec docker image inspect $Name *> $null
+    }
+    else {
+        & docker image inspect $Name *> $null
+    }
+    return $LASTEXITCODE -eq 0
+}
+
 function Invoke-Api {
     param(
         [Parameter(Mandatory)][string]$Method,
@@ -239,7 +251,7 @@ function Test-OfficeConversion {
 }
 
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
-$runRoot = Join-Path $PSScriptRoot ".local\media-$runId"
+$runRoot = Join-Path $PSScriptRoot ".local/media-$runId"
 $fixtureDirectory = Join-Path $runRoot 'fixtures'
 $storageDirectory = Join-Path $runRoot 'storage'
 $downloadDirectory = Join-Path $runRoot 'downloads'
@@ -321,8 +333,9 @@ try {
         Write-Host 'INFO lifecycle-only run uses the test LibreOffice timeout wrapper.'
     }
 
-    $imageInspect = Invoke-Docker -DockerArgs @('image','inspect',$Image) -IgnoreFailure
-    if ($LASTEXITCODE -ne 0) { throw "Required test image is unavailable: $Image" }
+    if (-not (Test-DockerImage -Name $Image)) {
+        throw "Required test image is unavailable: $Image"
+    }
 
     $null = Invoke-Docker -DockerArgs @('network', 'create', $script:NetworkName)
     $null = Invoke-Docker -DockerArgs @(
