@@ -35,7 +35,12 @@ $envLines = @(
     'LDAP_DISPLAY_NAME_ATTRIBUTE=displayName',
     'LDAP_EMAIL_ATTRIBUTE=mail',
     'LDAP_STUDENT_NO_ATTRIBUTE=employeeNumber',
-    'LDAP_DEPARTMENT_ATTRIBUTE=departmentNumber'
+    'LDAP_DEPARTMENT_ATTRIBUTE=departmentNumber',
+    'WORKER_CONCURRENCY=3',
+    'DOCUMENT_TIMEOUT_SECONDS=121',
+    'FFMPEG_PATH=ffmpeg',
+    'FFPROBE_PATH=ffprobe',
+    'LIBREOFFICE_PATH=libreoffice'
 )
 Set-Content -LiteralPath $envFile -Value $envLines -Encoding utf8
 $overrideTemplate = Join-Path $PSScriptRoot 'compose.override.yaml'
@@ -176,10 +181,26 @@ try {
     }
     $report.checks.document_conversion = $docReady
 
-    $envNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD')
-    $envCheck = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
-    $report.checks.compose_env_present = @{}
-    foreach ($name in $envNames) { $report.checks.compose_env_present[$name] = [bool]($envCheck | Where-Object { $_ -like "$name=*" }) }
+    $apiEnvNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD')
+    $apiEnv = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
+    $apiEnvPresent = [ordered]@{}
+    foreach ($name in $apiEnvNames) { $apiEnvPresent[$name] = [bool]($apiEnv | Where-Object { $_ -like "$name=*" }) }
+
+    $workerEnvNames = @('WORKER_CONCURRENCY','DOCUMENT_TIMEOUT_SECONDS','FFMPEG_PATH','FFPROBE_PATH','LIBREOFFICE_PATH')
+    $workerEnv = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$workerInspect)
+    $workerEnvPresent = [ordered]@{}
+    foreach ($name in $workerEnvNames) { $workerEnvPresent[$name] = [bool]($workerEnv | Where-Object { $_ -like "$name=*" }) }
+
+    $report.compose_environment = [ordered]@{ api = $apiEnvPresent; worker = $workerEnvPresent }
+    $report.checks.api_compose_env_present = ($apiEnvPresent.Values -notcontains $false)
+    $report.checks.worker_compose_env_present = ($workerEnvPresent.Values -notcontains $false)
+    $report.checks.worker_compose_env_values = (
+        ($workerEnv | Where-Object { $_ -eq 'WORKER_CONCURRENCY=3' }).Count -eq 1 -and
+        ($workerEnv | Where-Object { $_ -eq 'DOCUMENT_TIMEOUT_SECONDS=121' }).Count -eq 1 -and
+        ($workerEnv | Where-Object { $_ -eq 'FFMPEG_PATH=ffmpeg' }).Count -eq 1 -and
+        ($workerEnv | Where-Object { $_ -eq 'FFPROBE_PATH=ffprobe' }).Count -eq 1 -and
+        ($workerEnv | Where-Object { $_ -eq 'LIBREOFFICE_PATH=libreoffice' }).Count -eq 1
+    )
 
     Invoke-Compose @('run','--name',"${project}-storage-check-volume",'--no-deps','storage-check-volume') | Out-File -LiteralPath (Join-Path $runRoot 'storage-check.log') -Encoding utf8
     $report.checks.named_volume_nonroot_write = $true
