@@ -34,6 +34,8 @@ fn media_type(name: &str) -> Option<&'static str> {
         "docx" => Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         "pptx" => Some("application/vnd.openxmlformats-officedocument.presentationml.presentation"),
         "xlsx" => Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        "txt" | "java" => Some("text/plain"),
+        "zip" => Some("application/zip"),
         _ => None,
     }
 }
@@ -224,10 +226,13 @@ async fn complete(
     } else {
         json!({})
     };
-    let state = if extension == "pdf" {
-        "ready"
-    } else {
+    let state = if matches!(
+        extension.as_str(),
+        "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
+    ) {
         "processing"
+    } else {
+        "ready"
     };
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(asset).bind(user.id).bind(name).bind(path).bind(mime).bind(total as i64).bind(state).bind(&metadata).execute(&mut *tx).await?;
     if state == "processing" {
