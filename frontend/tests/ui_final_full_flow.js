@@ -453,7 +453,14 @@ async (sourcePage) => {
   const restorePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
   await teacherRole.selectOption('teacher');
   const restoreResponse = await restorePromise;
-  check('administrator can promote and restore a synthetic teacher but cannot alter own role', selfRoleDisabled && promoteResponse.status() === 200 && restoreResponse.status() === 200 && await teacherRole.inputValue() === 'teacher', { selfRoleDisabled, promoteStatus: promoteResponse.status(), restoreStatus: restoreResponse.status(), finalTeacherRole: await teacherRole.inputValue() });
+  const teacherRoleLabel = `${config.users.teacher.displayName}的角色`;
+  await admin.waitForFunction(label => {
+    const select = Array.from(document.querySelectorAll('select')).find(element => element.getAttribute('aria-label') === label);
+    return select instanceof HTMLSelectElement && select.value === 'teacher';
+  }, teacherRoleLabel);
+  check('administrator can promote and restore a synthetic teacher but cannot alter own role',
+    selfRoleDisabled && promoteResponse.status() === 200 && restoreResponse.status() === 200 && await teacherRole.inputValue() === 'teacher',
+    { selfRoleDisabled, promoteStatus: promoteResponse.status(), restoreStatus: restoreResponse.status(), finalTeacherRole: await teacherRole.inputValue() });
   await admin.setViewportSize({ width: 390, height: 844 });
   await admin.waitForTimeout(300);
   result.viewports.adminMobile = await admin.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
