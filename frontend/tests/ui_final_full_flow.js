@@ -514,6 +514,14 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '创建作业、实验或考试' }).click();
   await teacher.getByLabel('标题').fill(homeworkName);
   await teacher.getByLabel('类型').selectOption('homework');
+  const homeworkDefaults = {
+    duration: await teacher.getByLabel('作答时长（分钟）').inputValue(),
+    attempts: await teacher.getByLabel('最多作答次数').inputValue(),
+    singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked()
+  };
+  check('new homework defaults to long-running multi-submit access without a single-session restriction',
+    homeworkDefaults.duration === '10080' && homeworkDefaults.attempts === '100' && !homeworkDefaults.singleSession,
+    homeworkDefaults);
   await teacher.getByLabel('题型').first().selectOption('open');
   await teacher.getByLabel('题目', { exact: true }).fill('Explain why explicit types help code review.');
   await teacher.getByLabel('分值').first().fill('2');
@@ -663,6 +671,14 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '创建作业、实验或考试' }).click();
   await teacher.getByLabel('标题').fill(examName);
   await teacher.getByLabel('类型').selectOption('exam');
+  const examDefaults = {
+    duration: await teacher.getByLabel('作答时长（分钟）').inputValue(),
+    attempts: await teacher.getByLabel('最多作答次数').inputValue(),
+    singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked()
+  };
+  check('switching to exam applies the one-attempt timed single-session defaults',
+    examDefaults.duration === '60' && examDefaults.attempts === '1' && examDefaults.singleSession,
+    examDefaults);
   await teacher.getByLabel('作答时长（分钟）').fill('30');
   await teacher.getByLabel('最多作答次数').fill('1');
   const examTimes = await teacher.evaluate(() => {
