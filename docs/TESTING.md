@@ -72,11 +72,14 @@ CI 已扩展为统一的 `Full validation` 汇总，只有下列全部任务成�
 - AI 助教上下文、质量审阅和相似度。
 - 浏览器 VP9、上传取消与续传、三角色动态完整 UI。
 - Piston Java 21、直接 UTF-8/JUnit、Java 异步判题、失败重试和端到端 UTF-8。
-- 生产 Compose、完整媒体 Worker、取消/超时/进程清理生命周期。
+- 生产 Compose、完整媒体 Worker、取消/超时/进程清理生命周期；无效 Office 文档必须在上传入口返回 400，Worker 故障通过合法上传后破坏隔离存储文件注入。
+- 部署环境样例和应用/同机判题/远程判题/TLS 代理 Compose 配置解析。
 - 备份恢复、200 名学生并发考试、API 18300/Vite 5173 交付媒体流程。
 - 无 GPU 托管 Runner 上的 NVENC 能力误报检查。
 
 动态 UI 流程已经加入三次内容修订、修订 1 恢复到编辑器、教学班关联设置持久化、动态 PDF 上传、PDF.js 1440px 与 390px 渲染、PDF 文本层、禁止原文件下载，以及 AI 面板连续开关。旧的固定日期/固定账号 UI 脚本已经删除。以上新增范围在最新主分支完整 CI 成功前仍按待测试记录。
+
+生产 Compose 回归已经确认随机生成的验证环境不会被 GitHub Actions 顶层环境变量覆盖。媒体集成已调整为同时验证上传结构校验和 Worker 故障恢复，日志产物只收集验证 JSON、容器日志、合成清单和下载结果，避免读取 LibreOffice 私有运行目录。部署配置已补齐环境样例和 Worker 参数，并加入 `docker compose config --quiet` 检查。上述改动在最新主分支 `Full validation` 成功前仍按待测试记录。
 
 真实 NVIDIA 编码使用 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。该工作流需要带 `self-hosted, linux, x64, nvidia` 标签的 Runner，实际检查 H.264 NVENC 和 HEVC NVENC；未在真实 GPU 上运行前不计为已验证。
 
