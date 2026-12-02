@@ -116,6 +116,48 @@ async (sourcePage) => {
   const markdownEditor = teacher.locator('.markdown-editor').last();
   check('Markdown editor exposes lossless WebP encoding for screenshot-style illustrations',
     await markdownEditor.getByRole('checkbox', { name: '插图使用无损 WebP' }).count() === 1);
+
+  const markdownImageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=';
+  const dispatchMarkdownImage = async (kind, name) => {
+    const uploadPromise = teacher.waitForResponse(response =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/assets' &&
+      response.ok()
+    );
+    await teacher.locator('[aria-label="editable markdown"]').evaluate((element, payload) => {
+      const raw = atob(payload.base64);
+      const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
+      const file = new File([bytes], payload.name, { type: 'image/png' });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      if (payload.kind === 'paste') {
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: transfer });
+        element.dispatchEvent(event);
+      } else {
+        const over = new Event('dragover', { bubbles: true, cancelable: true });
+        Object.defineProperty(over, 'dataTransfer', { value: transfer });
+        element.dispatchEvent(over);
+        const event = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: transfer });
+        element.dispatchEvent(event);
+      }
+    }, { kind, name, base64: markdownImageBase64 });
+    const response = await uploadPromise;
+    const payload = await response.json();
+    return { response, payload };
+  };
+  const pastedMarkdownImage = await dispatchMarkdownImage('paste', 'markdown-paste.png');
+  const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
+  await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
+  check('Markdown pasted and dropped images both use the unified WebP upload service',
+    pastedMarkdownImage.response.status() === 200 &&
+    droppedMarkdownImage.response.status() === 200 &&
+    pastedMarkdownImage.payload.media_type === 'image/webp' &&
+    droppedMarkdownImage.payload.media_type === 'image/webp' &&
+    await markdownEditor.locator('img').count() >= 2,
+    { pasted: pastedMarkdownImage.payload, dropped: droppedMarkdownImage.payload });
+
   await markdownEditor.getByRole('button', { name: '预览', exact: true }).click();
   await markdownEditor.locator('[aria-label="Markdown 预览"]').waitFor({ state: 'visible' });
   const previewText = await markdownEditor.locator('[aria-label="Markdown 预览"]').innerText();
