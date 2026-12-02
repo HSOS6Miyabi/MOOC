@@ -66,7 +66,7 @@ async fn enqueue(
     {
         return Err(bad("编程题不存在"));
     }
-    let rounds = body["rounds"].as_u64().unwrap_or(3);
+    let rounds = body["rounds"].as_u64().unwrap_or(1);
     if ![1, 3, 5].contains(&rounds) {
         return Err(bad("审阅轮次应为 1、3 或 5"));
     }
