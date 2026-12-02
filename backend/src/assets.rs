@@ -656,7 +656,7 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
 }
 #[cfg(test)]
 mod image_tests {
-    use super::animated_webp;
+    use super::{animated_webp, encode_image};
 
     fn riff_webp(chunk: &[u8; 4], payload: &[u8]) -> Vec<u8> {
         let padded = payload.len() + (payload.len() & 1);
@@ -684,5 +684,10 @@ mod image_tests {
     fn accepts_static_webp_container_shape() {
         assert!(!animated_webp(&riff_webp(b"VP8 ", &[0; 8])));
         assert!(!animated_webp(b"not a webp file"));
+    }
+
+    #[test]
+    fn rejects_invalid_image_bytes() {
+        assert!(encode_image(b"this is not an image", false).is_err());
     }
 }
