@@ -333,6 +333,7 @@ try {
     $script:TestClassId = [Guid]::NewGuid().ToString()
     $script:TestAssessmentId = [Guid]::NewGuid().ToString()
     $script:AttemptId = [Guid]::NewGuid().ToString()
+    $script:StaleRecoveryJobId = [Guid]::NewGuid().ToString()
     $script:TeacherSession = "teacher_$([Guid]::NewGuid().ToString('N'))"
     $script:StudentSession = "student_$([Guid]::NewGuid().ToString('N'))"
     $script:TeacherCookie = "smartcourse_session=$($script:TeacherSession)"
@@ -420,6 +421,17 @@ VALUES(
   'attempt_$suffix',
   now()
 );
+INSERT INTO jobs(id,kind,payload,status,tries,locked_at,heartbeat_at,lease_id)
+VALUES(
+  '$($script:StaleRecoveryJobId)'::uuid,
+  'video',
+  '{"options":{"encoder":"libvpx-vp9"}}'::jsonb,
+  'running',
+  1,
+  now()-interval '5 minutes',
+  now()-interval '5 minutes',
+  gen_random_uuid()
+);
 "@
     $null = Invoke-TestSql -Sql $fixtureSql
     $script:BeforeScore = Invoke-TestSql -Sql "SELECT score::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
@@ -434,6 +446,14 @@ VALUES(
         -Environment $workerEnvironment `
         -StdoutPath (Join-Path $script:TempDir 'worker.stdout.log') `
         -StderrPath (Join-Path $script:TempDir 'worker.stderr.log')
+
+    $recoveryDeadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $recoveryState = Invoke-TestSql -Sql "SELECT status||'|'||COALESCE(error,'')||'|'||COALESCE(lease_id::text,'') FROM jobs WHERE id='$($script:StaleRecoveryJobId)'::uuid;"
+        if ($recoveryState.StartsWith('queued|执行进程中断，等待重试|') -and $recoveryState.EndsWith('|')) { break }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $recoveryDeadline)
+    Assert-True ($recoveryState.StartsWith('queued|执行进程中断，等待重试|') -and $recoveryState.EndsWith('|')) 'worker restart requeues a task whose lease heartbeat expired'
 
     # One round: valid breakdown is returned, and the final score line is removed from the comment.
     Reset-Mock -Responses @(@{ content = "评语：代码结构清楚。`n45 38 12" })
