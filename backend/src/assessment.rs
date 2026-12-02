@@ -317,9 +317,7 @@ async fn normalize_question_attachments(
             .await?
             .ok_or(bad("题目附件不存在"))?;
         if row.get::<String, _>("state") != "ready"
-            || row
-                .get::<Option<DateTime<Utc>>, _>("recycle_at")
-                .is_some()
+            || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()
         {
             return Err(bad("题目附件尚未就绪"));
         }
@@ -841,12 +839,7 @@ fn question_attachment_allowed(questions: &Value, asset: Uuid) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|question| {
-            question["attachments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-        })
+        .flat_map(|question| question["attachments"].as_array().into_iter().flatten())
         .any(|attachment| attachment["id"].as_str() == Some(asset.as_str()))
 }
 
