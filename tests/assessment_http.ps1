@@ -134,6 +134,63 @@ function Upload-TestAsset {
     }
 }
 
+function Invoke-CodeZipImport {
+    param(
+        [Parameter(Mandatory)][string]$AttemptId,
+        [Parameter(Mandatory)][string]$QuestionId,
+        [Parameter(Mandatory)][string]$EntryName,
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Cookie
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    $stream = [System.IO.MemoryStream]::new()
+    try {
+        $archive = [System.IO.Compression.ZipArchive]::new(
+            $stream,
+            [System.IO.Compression.ZipArchiveMode]::Create,
+            $true
+        )
+        try {
+            $entry = $archive.CreateEntry($EntryName)
+            $writer = [System.IO.StreamWriter]::new(
+                $entry.Open(),
+                [System.Text.UTF8Encoding]::new($false)
+            )
+            try { $writer.Write($Source) }
+            finally { $writer.Dispose() }
+        }
+        finally { $archive.Dispose() }
+
+        $request = [System.Net.Http.HttpRequestMessage]::new(
+            [System.Net.Http.HttpMethod]::Post,
+            "$($script:ApiRoot)/attempts/$AttemptId/import-code?question_id=$([Uri]::EscapeDataString($QuestionId))"
+        )
+        $null = $request.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+        $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+        $multipart = [System.Net.Http.MultipartFormDataContent]::new()
+        $file = [System.Net.Http.ByteArrayContent]::new($stream.ToArray())
+        $multipart.Add($file, 'file', 'sources.zip')
+        $request.Content = $multipart
+        try {
+            $response = $script:HttpClient.SendAsync($request).GetAwaiter().GetResult()
+            try {
+                $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                return [pscustomobject]@{
+                    Status = [int]$response.StatusCode
+                    Body = $body
+                }
+            }
+            finally { $response.Dispose() }
+        }
+        finally {
+            $request.Dispose()
+            $multipart.Dispose()
+        }
+    }
+    finally { $stream.Dispose() }
+}
+
 function Assert-Status {
     param([pscustomobject]$Response, [int]$Expected, [string]$Label)
     if ($Response.Status -ne $Expected) {
@@ -640,6 +697,9 @@ COMMIT;
     foreach ($option in $privateAttempt.Json.questions[0].options) {
         Assert-True (@($option.Keys | Where-Object { $_ -notin @('id', 'text') }).Count -eq 0) 'student choice options expose only identifiers and text'
     }
+    $maliciousZip = Invoke-CodeZipImport -AttemptId $privateAttemptId -QuestionId 'private-java' -EntryName '../Evil.java' -Source 'public class Evil {}' -Cookie $studentACookie
+    Assert-True ($maliciousZip.Status -eq 400 -and $maliciousZip.Body.Contains('Java 文件路径无效')) 'Java ZIP import rejects parent-directory traversal entries'
+
     $privateAnswers = @{
         'private-choice' = 'private-choice-option-a'
         'private-java' = @{ files = @(@{ name = 'Main.java'; content = 'public class Main {}' }) }
