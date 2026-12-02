@@ -107,6 +107,18 @@ foreach ($entry in @(@{k='q-pass';v=$pass},@{k='q-partial';v=$partial},@{k='q-co
     }
 }
 $report.checks['judge_jobs_terminal_persisted'] = 'ok'
+$report.judge_timings = [ordered]@{}
+foreach ($entry in $judgeJobs.GetEnumerator()) {
+    $task = $entry.Value
+    if ([double]$task.queue_ms -lt 0 -or [double]$task.execution_ms -lt 0) {
+        throw "judge task $($entry.Key) did not report valid queue/execution timing"
+    }
+    $report.judge_timings[$entry.Key] = [ordered]@{
+        queue_ms = [double]$task.queue_ms
+        execution_ms = [double]$task.execution_ms
+    }
+}
+$report.checks['judge_queue_execution_timing'] = 'ok'
 
 $manual = Invoke-Api POST "/attempts/$attempt/grade" $adminCookie @{ grades = @{ 'q-partial' = @{ score=4; comment='manual correction' } } }
 Require-Status $manual 200 'manual_override'
