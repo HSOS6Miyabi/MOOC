@@ -404,6 +404,7 @@ async (sourcePage) => {
   const unlockPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
   await teacher.getByRole('button', { name: '解除安全考试' }).click();
   const unlockResponse = await unlockPromise;
+  await teacher.waitForFunction(() => document.body.innerText.includes('已解除'), null, { timeout: 10000 });
   check('teacher releases the secure exam through the UI', unlockResponse.status() === 200 && (await teacher.locator('body').innerText()).includes('已解除'), { status: unlockResponse.status() });
 
   await teacher.goto(origin);
