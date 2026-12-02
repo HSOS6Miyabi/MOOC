@@ -98,7 +98,10 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
         return Err(bad("题目分值无效"));
     }
     question["points"] = json!(points);
-    let difficulty = question["difficulty"].as_str().unwrap_or("medium").to_string();
+    let difficulty = question["difficulty"]
+        .as_str()
+        .unwrap_or("medium")
+        .to_string();
     if !["easy", "medium", "hard"].contains(&difficulty.as_str()) {
         return Err(bad("题目难度无效"));
     }
@@ -622,7 +625,9 @@ async fn start(
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            return Ok(Json(json!({"attempt_id":attempt,"resumed":true,"late":late})));
+            return Ok(Json(
+                json!({"attempt_id":attempt,"resumed":true,"late":late}),
+            ));
         }
         if config["single_session"].as_bool().unwrap_or(mode == "exam")
             && working.get::<String, _>("session_token") != session_token(&headers)
@@ -632,7 +637,9 @@ async fn start(
                 "已有其他登录会话正在作答，请联系教师恢复会话".into(),
             ));
         }
-        return Ok(Json(json!({"attempt_id":attempt,"resumed":true,"late":late})));
+        return Ok(Json(
+            json!({"attempt_id":attempt,"resumed":true,"late":late}),
+        ));
     }
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM attempts WHERE assessment_id=$1 AND user_id=$2")
@@ -1001,9 +1008,7 @@ async fn attempts(
         .is_ok();
     let config: Value = exam.get("config");
     let scores = manager
-        || (config["release_scores"]
-            .as_bool()
-            .unwrap_or(false)
+        || (config["release_scores"].as_bool().unwrap_or(false)
             && auth::restricted_exam(&app, user.id).await?.is_none());
     let closes = timestamp(&config, "closes_at")?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).fetch_all(&app.db).await?;
