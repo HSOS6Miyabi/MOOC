@@ -26,79 +26,92 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
   const {ALL_FORMATS,BlobSource,BufferTarget,Conversion,ConversionCanceledError,Input,Output,Quality,WebMOutputFormat,canEncodeAudio,canEncodeVideo}=media;
   const quality=new Quality({quantizer:profile.crf});
   const preferredSupported=await canEncodeVideo('vp9',{quality,hardwareAcceleration:profile.hardwareAcceleration});
-  const hardwareAcceleration=preferredSupported?profile.hardwareAcceleration:'no-preference';
-  if(!preferredSupported&&!await canEncodeVideo('vp9',{quality,hardwareAcceleration:'no-preference'})){
-    throw new Error('当前浏览器无法使用指定 VP9 质量参数，请使用服务器编码。');
-  }
-  if(!await canEncodeAudio('opus')){
-    throw new Error('当前浏览器无法编码 Opus 音频，请使用服务器编码。');
-  }
+  const fallbackSupported=profile.hardwareAcceleration==='no-preference'
+    ? preferredSupported
+    : await canEncodeVideo('vp9',{quality,hardwareAcceleration:'no-preference'});
+  if(!preferredSupported&&!fallbackSupported)throw new Error('当前浏览器无法使用指定 VP9 质量参数，请使用服务器编码。');
+  if(!await canEncodeAudio('opus'))throw new Error('当前浏览器无法编码 Opus 音频，请使用服务器编码。');
 
-  const input=new Input({formats:ALL_FORMATS,source:new BlobSource(file)});
-  const target=new BufferTarget();
-  const output=new Output({format:new WebMOutputFormat(),target});
-  let conversion:Awaited<ReturnType<typeof Conversion.init>>|null=null;
-  let timedOut=false;
-
-  const cancel=()=>{
-    if(conversion)void conversion.cancel();
-    else input.dispose();
-  };
-  signal.addEventListener('abort',cancel,{once:true});
-
-  try{
-    if(signal.aborted)throw new Error('编码已取消');
-    onProgress(0);
-    conversion=await Conversion.init({
-      input,
-      output,
-      tracks:'primary',
-      copy:false,
-      showWarnings:false,
-      video:{
-        codec:'vp9',
-        quality,
-        hardwareAcceleration,
-        forceTranscode:true
-      },
-      audio:{codec:'opus',forceTranscode:true}
-    });
-
-    if(signal.aborted)throw new Error('编码已取消');
-    if(!conversion.isValid)throw new Error('当前浏览器无法使用 VP9/Opus 完成转码，请使用服务器编码。');
-
-    conversion.onProgress=(progress)=>{
-      onProgress(Math.max(0,Math.min(99,progress*100)));
-      if(signal.aborted)void conversion?.cancel();
+  type Acceleration=BrowserVp9Profile['hardwareAcceleration'];
+  const runConversion=async(hardwareAcceleration:Acceleration):Promise<ArrayBuffer>=>{
+    const input=new Input({formats:ALL_FORMATS,source:new BlobSource(file)});
+    const target=new BufferTarget();
+    const output=new Output({format:new WebMOutputFormat(),target});
+    let conversion:Awaited<ReturnType<typeof Conversion.init>>|null=null;
+    let timedOut=false;
+    const cancel=()=>{
+      if(conversion)void conversion.cancel();
+      else input.dispose();
     };
-
-    let timeout:ReturnType<typeof setTimeout>|undefined;
+    signal.addEventListener('abort',cancel,{once:true});
     try{
-      const execute=conversion.execute();
-      const timeoutPromise=new Promise<never>((_,reject)=>{
-        timeout=setTimeout(()=>{
-          timedOut=true;
-          void conversion?.cancel();
-          reject(new Error('浏览器编码超过两小时，请使用服务器编码。'));
-        },7200000);
+      if(signal.aborted)throw new Error('编码已取消');
+      conversion=await Conversion.init({
+        input,
+        output,
+        tracks:'primary',
+        copy:false,
+        showWarnings:false,
+        video:{codec:'vp9',quality,hardwareAcceleration,forceTranscode:true},
+        audio:{codec:'opus',forceTranscode:true}
       });
-      await Promise.race([execute,timeoutPromise]);
-    }finally{
-      if(timeout!==undefined)clearTimeout(timeout);
-    }
+      if(signal.aborted)throw new Error('编码已取消');
+      if(!conversion.isValid)throw new Error('当前浏览器无法使用 VP9/Opus 完成转码，请使用服务器编码。');
+      conversion.onProgress=(progress)=>{
+        onProgress(Math.max(0,Math.min(99,progress*100)));
+        if(signal.aborted)void conversion?.cancel();
+      };
 
-    if(signal.aborted)throw new Error('编码已取消');
-    if(!target.buffer)throw new Error('浏览器编码没有生成输出文件。');
-    onProgress(100);
-    return new File([target.buffer],file.name.replace(/\.[^.]+$/,'')+'.webm',{type:'video/webm'});
+      let timeout:ReturnType<typeof setTimeout>|undefined;
+      try{
+        const execute=conversion.execute();
+        const timeoutPromise=new Promise<never>((_,reject)=>{
+          timeout=setTimeout(()=>{
+            timedOut=true;
+            void conversion?.cancel();
+            reject(new Error('浏览器编码超过两小时，请使用服务器编码。'));
+          },7200000);
+        });
+        await Promise.race([execute,timeoutPromise]);
+      }finally{
+        if(timeout!==undefined)clearTimeout(timeout);
+      }
+
+      if(signal.aborted)throw new Error('编码已取消');
+      if(timedOut)throw new Error('浏览器编码超过两小时，请使用服务器编码。');
+      if(!target.buffer)throw new Error('浏览器编码没有生成输出文件。');
+      return target.buffer;
+    }finally{
+      signal.removeEventListener('abort',cancel);
+      input.dispose();
+    }
+  };
+
+  onProgress(0);
+  const preferredAcceleration=preferredSupported?profile.hardwareAcceleration:'no-preference';
+  let buffer:ArrayBuffer;
+  try{
+    buffer=await runConversion(preferredAcceleration);
   }catch(error){
     if(signal.aborted||error instanceof ConversionCanceledError)throw new Error('编码已取消');
-    if(timedOut)throw new Error('浏览器编码超过两小时，请使用服务器编码。');
     const message=error instanceof Error?error.message:String(error);
-    if(message.startsWith('当前浏览器')||message.startsWith('浏览器编码'))throw error;
-    throw new Error(`浏览器 VP9 编码失败：${message}`);
-  }finally{
-    signal.removeEventListener('abort',cancel);
-    input.dispose();
+    const unsupported=/Unsupported configuration|NotSupportedError|not supported/i.test(message);
+    if(preferredAcceleration!=='no-preference'&&fallbackSupported&&unsupported){
+      onProgress(0);
+      try{
+        buffer=await runConversion('no-preference');
+      }catch(fallbackError){
+        if(signal.aborted||fallbackError instanceof ConversionCanceledError)throw new Error('编码已取消');
+        const fallbackMessage=fallbackError instanceof Error?fallbackError.message:String(fallbackError);
+        if(fallbackMessage.startsWith('当前浏览器')||fallbackMessage.startsWith('浏览器编码'))throw fallbackError;
+        throw new Error(`浏览器 VP9 编码失败：${fallbackMessage}`);
+      }
+    }else{
+      if(message.startsWith('当前浏览器')||message.startsWith('浏览器编码'))throw error;
+      throw new Error(`浏览器 VP9 编码失败：${message}`);
+    }
   }
+
+  onProgress(100);
+  return new File([buffer],file.name.replace(/\.[^.]+$/,'')+'.webm',{type:'video/webm'});
 }
