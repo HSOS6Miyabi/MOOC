@@ -372,6 +372,8 @@ try {
         AI_API_KEY = 'local-quality-test-key'
         QUALITY_PROMPT_PREFIX = 'QUALITY_PROMPT_MARKER_2026'
         QUALITY_MAX_CALLS_PER_JOB = '20'
+        QUALITY_MODEL_PRIORITY = '7'
+        AI_MODEL_CONCURRENCY = '1'
         STORAGE_PATH = (Join-Path $script:TempDir 'storage')
         PISTON_URL = $null
     }
@@ -471,6 +473,7 @@ VALUES(
     Assert-True ([string]$mockState.Json.calls[0].system_content -like '*QUALITY_PROMPT_MARKER_2026*') 'configured institution quality prompt is appended to the mandatory review prompt'
     $report = Get-LatestReport
     Assert-True ([int]$report.model_calls -eq 1 -and [int]$report.call_limit -eq 1) 'quality report records the effective model call budget and usage'
+    Assert-True ([int]$report.model_priority -eq 7) 'quality report records the configured model priority'
     Assert-Near -Actual ([double]$report.score) -Expected 95 -Label 'one-round total score'
     Assert-ScoreVector -Actual @($report.rounds[0].scores) -Expected @(45, 38, 12) -Label 'one-round breakdown'
     if ($report.rounds[0].comment -ne '评语：代码结构清楚。') {
