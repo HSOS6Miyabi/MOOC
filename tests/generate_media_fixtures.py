@@ -61,6 +61,7 @@ def make_xlsx(path: Path) -> None:
     experiment = workbook.create_sheet("实验数据")
     experiment["A1"] = "实验数据工作表"
     experiment["B1"] = 3.5
+    experiment["C1"] = "界" * 320
     experiment["A2"] = "第二行"
     workbook.save(path)
 
