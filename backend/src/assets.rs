@@ -501,6 +501,12 @@ fn xlsx_sheet_manifest<R: std::io::Read + std::io::Seek>(
         .collect())
 }
 
+const XLSX_PREVIEW_MAX_SHEETS: usize = 32;
+const XLSX_PREVIEW_MAX_ROWS: usize = 50;
+const XLSX_PREVIEW_MAX_COLUMNS: usize = 20;
+const XLSX_PREVIEW_MAX_CELL_CHARS: usize = 200;
+const XLSX_PREVIEW_MAX_TOTAL_CHARS: usize = 1_000_000;
+
 fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &str,
@@ -514,7 +520,7 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
     std::io::Read::read_to_string(&mut file, &mut xml)?;
     drop(file);
 
-    let mut rows = vec![Vec::<String>::new(); 50];
+    let mut rows = vec![Vec::<String>::new(); XLSX_PREVIEW_MAX_ROWS];
     let mut reader = quick_xml::Reader::from_str(&xml);
     reader.config_mut().trim_text(false);
     let mut position: Option<(usize, usize)> = None;
@@ -565,7 +571,9 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
                     in_inline_text = false;
                 } else if tag == b"c" || tag.ends_with(b":c") {
                     if let Some((row, column)) =
-                        position.filter(|(row, column)| *row < 50 && *column < 26)
+                        position.filter(|(row, column)| {
+                            *row < XLSX_PREVIEW_MAX_ROWS && *column < XLSX_PREVIEW_MAX_COLUMNS
+                        })
                     {
                         let value = match cell_type.as_str() {
                             "s" => raw_value
@@ -593,7 +601,8 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
                         if rows[row].len() <= column {
                             rows[row].resize(column + 1, String::new());
                         }
-                        rows[row][column] = value.chars().take(500).collect();
+                        rows[row][column] =
+                            value.chars().take(XLSX_PREVIEW_MAX_CELL_CHARS).collect();
                     }
                     position = None;
                 }
@@ -619,8 +628,18 @@ fn xlsx_metadata<R: std::io::Read + std::io::Seek>(
     let mut worksheets = Vec::new();
     let mut previews = Vec::new();
     let mut searchable = String::new();
-    for (name, path) in manifest.into_iter().take(100) {
+    let mut preview_chars = 0usize;
+    for (name, path) in manifest.into_iter().take(XLSX_PREVIEW_MAX_SHEETS) {
         let rows = xlsx_sheet_preview(archive, &path, &shared)?;
+        let sheet_chars = rows
+            .iter()
+            .flatten()
+            .map(|cell| cell.chars().count())
+            .sum::<usize>();
+        if preview_chars.saturating_add(sheet_chars) > XLSX_PREVIEW_MAX_TOTAL_CHARS {
+            break;
+        }
+        preview_chars += sheet_chars;
         for row in &rows {
             for cell in row {
                 if !cell.trim().is_empty() {
