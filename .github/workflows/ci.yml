@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: smartcourse-ci-${{ github.ref }}
+  group: smartcourse-validation-${{ github.ref }}
   cancel-in-progress: true
 
 env:
