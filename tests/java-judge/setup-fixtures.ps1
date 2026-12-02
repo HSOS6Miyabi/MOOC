@@ -1,3 +1,5 @@
+param([string]$DatabaseUrl = $env:DATABASE_URL)
+
 $ErrorActionPreference = 'Stop'
 $studentSession = $env:SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION
 $adminSession = $env:SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION
@@ -21,11 +23,11 @@ VALUES ('33333333-3333-4333-8333-333333333333','22222222-2222-4222-8222-22222222
 {"id":"q-partial","type":"java","prompt":"Return expected values","points":4,"entrypoint":"Solution","judge_mode":"junit","time_limit_ms":3000,"memory_limit_mb":512,"junit_classes":["HiddenPartial"],"junit":[{"name":"HiddenPartial.java","content":"import org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*; public class HiddenPartial { @Test void pass(){ assertEquals(42, Solution.answer()); } @Test void fail(){ assertEquals(99, Solution.answer()); } }"}]},
 {"id":"q-compile","type":"java","prompt":"Compile failure","points":2,"entrypoint":"Solution","judge_mode":"junit","time_limit_ms":3000,"memory_limit_mb":512,"junit_classes":["HiddenCompile"],"junit":[{"name":"HiddenCompile.java","content":"import org.junit.jupiter.api.Test; public class HiddenCompile { @Test void smoke(){ Solution.answer(); } }"}]}
 ]'::jsonb,true) ON CONFLICT(id) DO UPDATE SET questions=EXCLUDED.questions,published=true,config=EXCLUDED.config;
-DELETE FROM attempts WHERE assessment_id='33333333-3333-4333-8333-333333333333' AND user_id='11111111-1111-4111-8111-111111111111';
 DELETE FROM jobs WHERE payload->>'attempt_id' IN (SELECT id::text FROM attempts WHERE assessment_id='33333333-3333-4333-8333-333333333333');
+DELETE FROM attempts WHERE assessment_id='33333333-3333-4333-8333-333333333333' AND user_id='11111111-1111-4111-8111-111111111111';
 "@
-$dbPassword = $env:SMARTCOURSE_JAVA_ASYNC_DB_PASSWORD
-if ([string]::IsNullOrWhiteSpace($dbPassword)) { throw 'Set SMARTCOURSE_JAVA_ASYNC_DB_PASSWORD.' }
-$sql | & wsl.exe --distribution Ubuntu2 --exec docker exec -i smartcourse-java-async-e2e-pg psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+if ([string]::IsNullOrWhiteSpace($DatabaseUrl)) { throw 'Set DATABASE_URL or pass -DatabaseUrl.' }
+$psql = Get-Command psql -ErrorAction Stop
+$sql | & $psql.Source $DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
 if ($LASTEXITCODE -ne 0) { throw 'fixture SQL failed' }
 Write-Output "$studentId`n$classId`n$assessmentId"
