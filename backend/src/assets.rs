@@ -423,15 +423,30 @@ fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
     }))
 }
 
-async fn linked_access(app: &App, user: &auth::User, asset: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR i.subtitle_asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (NOT c.deleted AND c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()))))) OR EXISTS(SELECT 1 FROM item_revision_images r JOIN items i ON i.id=r.item_id JOIN collections c ON c.id=i.collection_id WHERE r.asset_id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active' AND (c.target_kind='class' OR EXISTS(SELECT 1 FROM items i JOIN collections k ON k.id=i.collection_id JOIN class_collections cc ON cc.collection_id=k.id WHERE i.id=c.item_id AND cc.class_id=c.class_id AND NOT i.deleted AND NOT k.deleted AND k.published AND (cc.open_at IS NULL OR cc.open_at<=now()))))")
+async fn linked_access(
+    app: &App,
+    user: &auth::User,
+    asset: Uuid,
+    require_download: bool,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND (i.asset_id=$1 OR i.subtitle_asset_id=$1 OR EXISTS(SELECT 1 FROM item_images x WHERE x.item_id=i.id AND x.asset_id=$1)) AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (NOT c.deleted AND c.published AND EXISTS(SELECT 1 FROM class_collections cc JOIN members m ON m.class_id=cc.class_id WHERE cc.collection_id=c.id AND m.user_id=$2 AND m.status='active' AND (cc.open_at IS NULL OR cc.open_at<=now()) AND (NOT $3 OR cc.allow_download))))) OR EXISTS(SELECT 1 FROM item_revision_images r JOIN items i ON i.id=r.item_id JOIN collections c ON c.id=i.collection_id WHERE r.asset_id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) OR EXISTS(SELECT 1 FROM comment_images x JOIN comments c ON c.id=x.comment_id JOIN members m ON m.class_id=c.class_id WHERE x.asset_id=$1 AND NOT c.deleted AND m.user_id=$2 AND m.status='active' AND (c.target_kind='class' OR EXISTS(SELECT 1 FROM items i JOIN collections k ON k.id=i.collection_id JOIN class_collections cc ON cc.collection_id=k.id WHERE i.id=c.item_id AND cc.class_id=c.class_id AND NOT i.deleted AND NOT k.deleted AND k.published AND (cc.open_at IS NULL OR cc.open_at<=now()))))")
         .bind(asset)
         .bind(user.id)
+        .bind(require_download)
         .fetch_one(&app.db)
         .await?)
 }
 
 pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
+    access_with_download(app, user, asset, false).await
+}
+
+async fn access_with_download(
+    app: &App,
+    user: &auth::User,
+    asset: Uuid,
+    require_download: bool,
+) -> Result<()> {
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(forbidden());
     }
@@ -449,7 +464,7 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
     {
         return Err(forbidden());
     }
-    if linked_access(app, user, asset).await? {
+    if linked_access(app, user, asset, require_download).await? {
         return Ok(());
     }
     let metadata: Value = row.get("metadata");
@@ -463,7 +478,9 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
                     .bind(source)
                     .fetch_optional(&app.db)
                     .await?;
-            if source_owner == Some(user.id) || linked_access(app, user, source).await? {
+            if source_owner == Some(user.id)
+                || linked_access(app, user, source, require_download).await?
+            {
                 return Ok(());
             }
         }
