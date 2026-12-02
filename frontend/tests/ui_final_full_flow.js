@@ -537,8 +537,8 @@ async (sourcePage) => {
   await javaQuestionEditor.getByLabel('分值').fill('5');
   await javaQuestionEditor.getByLabel('知识点（逗号分隔）').fill('Java, standard input');
   await javaQuestionEditor.getByLabel('入口类').fill('Main');
-  await javaQuestionEditor.getByLabel('标准输入').fill('7');
-  await javaQuestionEditor.getByLabel('预期输出').fill('14');
+  await javaQuestionEditor.getByRole('textbox', { name: '标准输入', exact: true }).fill('7');
+  await javaQuestionEditor.getByRole('textbox', { name: '预期输出', exact: true }).fill('14');
   await teacher.getByLabel('发布给学生').check();
   const homeworkFormValidity = await teacher.locator('form').evaluate(form => ({
     valid: form.checkValidity(),
