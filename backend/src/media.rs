@@ -1,5 +1,21 @@
 use serde::{Deserialize, Serialize};
 
+pub const X264_PRESETS: [&str; 9] = [
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+];
+
+pub fn valid_x264_preset(value: &str) -> bool {
+    X264_PRESETS.contains(&value)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Vp9Options {
     pub crf: u8,
@@ -36,9 +52,45 @@ impl Vp9Options {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct H264Options {
+    pub crf: u8,
+    pub preset: String,
+}
+impl Default for H264Options {
+    fn default() -> Self {
+        Self {
+            crf: 23,
+            preset: "medium".into(),
+        }
+    }
+}
+impl H264Options {
+    pub fn arguments(&self) -> anyhow::Result<Vec<String>> {
+        anyhow::ensure!(
+            self.crf <= 51 && valid_x264_preset(&self.preset),
+            "invalid H.264 settings"
+        );
+        Ok([
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-preset".to_string(),
+            self.preset.clone(),
+            "-crf".to_string(),
+            self.crf.to_string(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-movflags".to_string(),
+            "+faststart".to_string(),
+        ])
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Vp9Options;
+    use super::{H264Options, Vp9Options};
 
     #[test]
     fn defaults_use_expected_crf_and_effort_without_scale_or_frame_rate_args() {
@@ -60,5 +112,32 @@ mod tests {
         assert!(!arguments.iter().any(|arg| arg == "-r"));
         assert!(!arguments.iter().any(|arg| arg == "-vf"));
         assert!(!arguments.iter().any(|arg| arg.contains("scale")));
+    }
+
+    #[test]
+    fn h264_defaults_use_browser_compatible_video_and_audio_settings() {
+        let arguments = H264Options::default()
+            .arguments()
+            .expect("default H.264 options are valid");
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-c:v" && pair[1] == "libx264")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-pix_fmt" && pair[1] == "yuv420p")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-c:a" && pair[1] == "aac")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-movflags" && pair[1] == "+faststart")
+        );
     }
 }
