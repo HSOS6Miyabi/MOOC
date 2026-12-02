@@ -97,6 +97,11 @@ pub async fn document() -> Json<Value> {
             "post",
             "Assistant",
         ),
+        (
+            "/assistant/conversations/{id}/messages/stream",
+            "post",
+            "Assistant",
+        ),
     ] {
         let parameters: Vec<Value> = path
             .split('/')
