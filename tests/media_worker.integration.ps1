@@ -321,6 +321,17 @@ function Test-OfficeConversion {
         Assert-True ([string]$coursePreview.rows[0][0] -match '课程表格转换测试' -and [string]$coursePreview.rows[0][1] -eq '42' -and [string]$coursePreview.rows[1][0] -eq 'TRUE') 'XLSX course worksheet preview preserves string, numeric, and boolean values'
         Assert-True ([string]$experimentPreview.rows[0][0] -eq '实验数据工作表' -and [string]$experimentPreview.rows[0][1] -eq '3.5' -and [string]$experimentPreview.rows[1][0] -eq '第二行') 'XLSX second worksheet preview exposes its own rows'
         Assert-True ([string]$experimentPreview.rows[0][2] -eq ('界' * 200)) 'XLSX worksheet preview truncates oversized cells to the configured safe length'
+
+        $resumable = Upload-AssetResumable -Path $FixturePath -Session $script:Session
+        Assert-Status $resumable 200 'complete XLSX through resumable upload path'
+        Assert-True ($resumable.Json.state -eq 'processing' -and @($resumable.Json.metadata.worksheets) -contains '中文课程' -and @($resumable.Json.metadata.worksheets) -contains '实验数据') 'resumable XLSX completion preserves searchable worksheet metadata'
+        $resumableAssetId = [string]$resumable.Json.id
+        $resumableJobId = Get-JobIdForAsset -AssetId $resumableAssetId
+        $null = Wait-JobStatus -JobId $resumableJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
+        $resumableMetadata = Get-AssetMetadata -AssetId $resumableAssetId
+        $resumableExperiment = @($resumableMetadata.metadata.worksheet_previews | Where-Object { $_.name -eq '实验数据' })[0]
+        Assert-True ($resumableMetadata.state -eq 'ready' -and $resumableMetadata.preview_ready -eq $true) 'resumable XLSX reaches ready state with PDF preview'
+        Assert-True ([string]$resumableExperiment.rows[0][2] -eq ('界' * 200)) 'resumable XLSX retains bounded worksheet preview metadata after document conversion'
     }
 
     $preview = Invoke-Api -Method GET -Path "/assets/$assetId/preview" -Session $script:Session
