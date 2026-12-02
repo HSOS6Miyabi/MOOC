@@ -23,9 +23,12 @@ pub fn routes() -> Router<Arc<App>> {
             "/assets",
             post(upload).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
+        .route("/assets/recycle", get(recycle_bin))
         .route("/assets/{id}", get(download))
         .route("/assets/{id}/preview", get(preview))
         .route("/assets/{id}/metadata", get(metadata))
+        .route("/assets/{id}/restore", post(restore))
+        .route("/assets/{id}/original", post(link_original))
 }
 
 async fn upload(
@@ -132,6 +135,68 @@ async fn upload(
     Ok(Json(
         json!({"id":id,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),
     ))
+}
+
+async fn recycle_bin(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if !["teacher", "admin"].contains(&user.platform_role.as_str()) {
+        return Err(forbidden());
+    }
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'media_type',media_type,'size',size,'state',state,'recycle_at',recycle_at,'purge_after',purge_after) FROM assets WHERE recycle_at IS NOT NULL AND (owner_id=$1 OR $2) ORDER BY recycle_at DESC LIMIT 200")
+        .bind(user.id)
+        .bind(user.platform_role=="admin")
+        .fetch_all(&app.db)
+        .await?;
+    Ok(Json(json!({"items":rows})))
+}
+
+async fn restore(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let result=sqlx::query("UPDATE assets SET recycle_at=NULL,purge_after=NULL,metadata=metadata-'retention' WHERE id=$1 AND recycle_at IS NOT NULL AND (owner_id=$2 OR $3)")
+        .bind(id)
+        .bind(user.id)
+        .bind(user.platform_role=="admin")
+        .execute(&app.db)
+        .await?;
+    if result.rows_affected()==0 {
+        return Err(crate::domain::missing());
+    }
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn link_original(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user=auth::current(&app,&headers).await?;
+    let source=crate::domain::id(&body,"source_asset_id")?;
+    if source==id {
+        return Err(bad("原视频与优化视频不能是同一文件"));
+    }
+    let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets target JOIN assets source ON source.id=$2 WHERE target.id=$1 AND target.owner_id=$3 AND source.owner_id=$3 AND target.media_type LIKE 'video/%' AND source.media_type LIKE 'video/%' AND target.recycle_at IS NULL AND source.recycle_at IS NULL)")
+        .bind(id)
+        .bind(source)
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    if !allowed {
+        return Err(forbidden());
+    }
+    sqlx::query("UPDATE assets SET metadata=metadata||jsonb_build_object('original_asset_id',$2::text) WHERE id=$1")
+        .bind(id)
+        .bind(source)
+        .execute(&app.db)
+        .await?;
+    Ok(Json(json!({"ok":true,"original_asset_id":source})))
 }
 
 pub fn encode_image(bytes: &[u8], lossless: bool) -> anyhow::Result<(Vec<u8>, Value)> {
@@ -295,13 +360,16 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let row = sqlx::query("SELECT owner_id,metadata FROM assets WHERE id=$1")
+    let row = sqlx::query("SELECT owner_id,metadata,recycle_at FROM assets WHERE id=$1")
         .bind(asset)
         .fetch_optional(&app.db)
         .await?
         .ok_or(crate::domain::missing())?;
     if row.get::<Uuid, _>("owner_id") == user.id || user.platform_role == "admin" {
         return Ok(());
+    }
+    if row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("recycle_at").is_some() {
+        return Err(forbidden());
     }
     if linked_access(app, user, asset).await? {
         return Ok(());
@@ -322,6 +390,58 @@ pub async fn access(app: &App, user: &auth::User, asset: Uuid) -> Result<()> {
         }
     }
     Err(forbidden())
+}
+
+pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
+    let grace_hours = std::env::var("ORPHAN_ASSET_GRACE_HOURS")
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(24)
+        .clamp(1, 24 * 30);
+    let recycle_days = std::env::var("ASSET_RECYCLE_DAYS")
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(7)
+        .clamp(1, 90);
+    let referenced = r#"
+        EXISTS(SELECT 1 FROM items i WHERE i.asset_id=a.id OR i.subtitle_asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM item_images x WHERE x.asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.asset_id=a.id OR r.snapshot->>'asset_id'=a.id::text OR r.snapshot->>'subtitle_asset_id'=a.id::text)
+        OR EXISTS(SELECT 1 FROM item_revision_images r WHERE r.asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM comment_images x WHERE x.asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM uploads u WHERE u.asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
+        OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
+    "#;
+    sqlx::query(&format!(
+        "UPDATE assets a SET recycle_at=NULL,purge_after=NULL,metadata=metadata-'retention' WHERE recycle_at IS NOT NULL AND ({referenced})"
+    ))
+    .execute(&app.db)
+    .await?;
+    sqlx::query(&format!(
+        "UPDATE assets a SET recycle_at=now(),purge_after=now()+($2::text||' days')::interval,metadata=metadata||jsonb_build_object('retention','unlinked') WHERE recycle_at IS NULL AND created_at<now()-($1::text||' hours')::interval AND state<>'processing' AND NOT ({referenced})"
+    ))
+    .bind(grace_hours)
+    .bind(recycle_days)
+    .execute(&app.db)
+    .await?;
+    let rows=sqlx::query(&format!(
+        "DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path"
+    ))
+    .fetch_all(&app.db)
+    .await?;
+    for row in rows {
+        for path in [Some(row.get::<String,_>("path")),row.get::<Option<String>,_>("preview_path")] {
+            if let Some(path)=path {
+                if let Err(error)=tokio::fs::remove_file(app.storage.join(path)).await {
+                    if error.kind()!=std::io::ErrorKind::NotFound {
+                        tracing::warn!(error=?error,"failed to delete expired asset file");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn metadata(
