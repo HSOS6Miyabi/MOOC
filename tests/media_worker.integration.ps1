@@ -165,6 +165,34 @@ function Upload-Asset {
     return Invoke-Api -Method POST -Path '/assets' -Session $Session -Content $content
 }
 
+function Upload-AssetResumable {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Session
+    )
+
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $start = Invoke-Api -Method POST -Path '/uploads' -Session $Session -Body @{
+        name = [System.IO.Path]::GetFileName($Path)
+        size = $bytes.Length
+    }
+    Assert-Status $start 200 'create resumable upload session'
+    $uploadId = [string]$start.Json.id
+    $chunkSize = [int]$start.Json.chunk_size
+    $chunks = [int]$start.Json.chunks
+    for ($position = 0; $position -lt $chunks; $position++) {
+        $offset = $position * $chunkSize
+        $length = [Math]::Min($chunkSize, $bytes.Length - $offset)
+        $slice = [byte[]]::new($length)
+        [Array]::Copy($bytes, $offset, $slice, 0, $length)
+        $content = [System.Net.Http.ByteArrayContent]::new($slice)
+        $content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new('application/octet-stream')
+        $chunk = Invoke-Api -Method PUT -Path "/uploads/$uploadId/chunks/$position" -Session $Session -Content $content
+        Assert-Status $chunk 200 "upload resumable chunk $position"
+    }
+    return Invoke-Api -Method POST -Path "/uploads/$uploadId/complete" -Session $Session -Body @{}
+}
+
 function Get-JobIdForAsset {
     param([Parameter(Mandatory)][string]$AssetId)
 
