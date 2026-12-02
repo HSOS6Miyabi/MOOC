@@ -179,7 +179,13 @@ async fn execute(
     let cancelled = async {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let active=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')").bind(id).bind(lease).fetch_one(&app.db).await?;
+            let active = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+            )
+            .bind(id)
+            .bind(lease)
+            .fetch_one(&app.db)
+            .await?;
             if !active {
                 return Ok::<(), sqlx::Error>(());
             }
