@@ -192,3 +192,49 @@ fn unavailable() -> Error {
         "AI 服务暂不可用，请稍后重试".into(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelPermit, Waiter};
+    use std::collections::BinaryHeap;
+    use tokio::sync::{mpsc, oneshot};
+
+    fn waiter(priority: i32, sequence: u64) -> Waiter {
+        let (grant, _receiver) = oneshot::channel::<ModelPermit>();
+        Waiter {
+            priority,
+            sequence,
+            grant,
+        }
+    }
+
+    #[test]
+    fn priority_queue_prefers_higher_priority_then_fifo() {
+        let mut queue = BinaryHeap::new();
+        queue.push(waiter(10, 0));
+        queue.push(waiter(20, 1));
+        queue.push(waiter(20, 2));
+        queue.push(waiter(-5, 3));
+
+        let first = queue.pop().expect("first waiter");
+        let second = queue.pop().expect("second waiter");
+        let third = queue.pop().expect("third waiter");
+        let fourth = queue.pop().expect("fourth waiter");
+
+        assert_eq!((first.priority, first.sequence), (20, 1));
+        assert_eq!((second.priority, second.sequence), (20, 2));
+        assert_eq!((third.priority, third.sequence), (10, 0));
+        assert_eq!((fourth.priority, fourth.sequence), (-5, 3));
+    }
+
+    #[test]
+    fn model_permit_release_command_channel_is_constructible() {
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let permit = ModelPermit {
+            sender,
+            armed: false,
+        };
+        assert!(!permit.armed);
+    }
+}
+
