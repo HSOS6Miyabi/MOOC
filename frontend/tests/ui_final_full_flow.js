@@ -153,6 +153,23 @@ async (sourcePage) => {
     { restoredRevisionText });
   await teacher.getByRole('button', { name: '取消', exact: true }).click();
 
+  const localDraftText = `Local autosave draft ${suffix}: keep this only in the browser.`;
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  await teacher.locator('[aria-label="editable markdown"]').fill(localDraftText);
+  await teacher.waitForFunction(() => document.body.innerText.includes('草稿已自动保存至本机'), null, { timeout: 5000 });
+  await teacher.getByRole('button', { name: '取消', exact: true }).click();
+  teacher.once('dialog', dialog => { void dialog.accept(); });
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  const recoveredLocalDraft = await teacher.locator('[aria-label="editable markdown"]').evaluate(element =>
+    'value' in element ? element.value : element.innerText
+  );
+  check('course editor autosaves and restores an unsaved local draft',
+    recoveredLocalDraft.includes(localDraftText),
+    { recoveredLocalDraft });
+  await teacher.getByRole('button', { name: '放弃草稿' }).click();
+
   const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
   const publishResponse = await publishResponsePromise;
@@ -326,12 +343,26 @@ async (sourcePage) => {
     result.viewports.pdfMobile.documentWidth <= result.viewports.pdfMobile.viewport &&
     result.viewports.pdfMobile.canvases.every(canvas => canvas.right <= result.viewports.pdfMobile.viewport + 1),
     result.viewports.pdfMobile);
+  await student.getByRole('button', { name: '打开导航' }).click();
+  await student.locator('aside.mobile-open').waitFor({ state: 'visible' });
+  check('mobile navigation opens as a drawer without widening the page',
+    await student.locator('aside.mobile-open').isVisible() &&
+    (await student.evaluate(() => document.documentElement.scrollWidth)) <= 390);
+  await student.locator('.mobile-nav-close').click();
+  await student.waitForFunction(() => !document.querySelector('aside')?.classList.contains('mobile-open'));
   await student.getByText('查看本页文本', { exact: true }).click();
   const pdfBodyText = await student.locator('body').innerText();
   check('PDF.js exposes selectable page text and honors the disabled original-file download setting',
     pdfBodyText.includes('SmartCourse PDF.js Preview Check') &&
     await student.getByRole('link', { name: '查看原文件' }).count() === 0,
     { hasExpectedText: pdfBodyText.includes('SmartCourse PDF.js Preview Check') });
+  await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Preview Check');
+  await student.getByRole('button', { name: '搜索', exact: true }).click();
+  await student.locator('.pdf-search-results .text-button').first().waitFor({ state: 'visible', timeout: 10000 });
+  const searchResultText = await student.locator('.pdf-search-results').innerText();
+  check('PDF.js searches the full document asynchronously and exposes matching pages',
+    searchResultText.includes('SmartCourse PDF.js Preview Check') && searchResultText.includes('第 1 页'),
+    { searchResultText });
   await student.setViewportSize({ width: 1440, height: 900 });
 
   await student.getByRole('button', { name: resourceItemName }).click();
@@ -378,6 +409,18 @@ async (sourcePage) => {
   check('comment image preview opens the full-size overlay', await student.locator('.image-zoom img').isVisible());
   await student.getByRole('button', { name: '关闭图片' }).click();
   await student.locator('.image-zoom').waitFor({ state: 'detached' });
+  const deleteCommentPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && /\/api\/v1\/classes\/[^/]+\/comments\/[^/]+$/.test(new URL(response.url()).pathname));
+  await resourceCommentArticle.getByRole('button', { name: '删除' }).click();
+  const deleteCommentResponse = await deleteCommentPromise;
+  const deletedComment = student.locator('article.comment').filter({ hasText: '此评论已删除' }).first();
+  await deletedComment.waitFor({ state: 'visible' });
+  const restoreCommentPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && /\/api\/v1\/classes\/[^/]+\/comments\/[^/]+$/.test(new URL(response.url()).pathname));
+  await deletedComment.getByRole('button', { name: '恢复' }).click();
+  const restoreCommentResponse = await restoreCommentPromise;
+  await student.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
+  check('comment author can restore a deleted discussion item from the application recycle state',
+    deleteCommentResponse.status() === 200 && restoreCommentResponse.status() === 200,
+    { deleteStatus: deleteCommentResponse.status(), restoreStatus: restoreCommentResponse.status() });
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
@@ -403,7 +446,7 @@ async (sourcePage) => {
     { imageCount: await teacherResourceComment.locator('.image-preview').count() });
 
   await teacher.getByRole('tab', { name: '作业与考试' }).click();
-  await teacher.getByRole('button', { name: '创建作业或考试' }).click();
+  await teacher.getByRole('button', { name: '创建作业、实验或考试' }).click();
   await teacher.getByLabel('标题').fill(homeworkName);
   await teacher.getByLabel('类型').selectOption('homework');
   await teacher.getByLabel('题型').first().selectOption('open');
@@ -452,11 +495,24 @@ async (sourcePage) => {
   check('Java source persists when switching editor layouts', (await student.locator('.cm-content').innerText()).includes('System.out.println(scanner.nextInt() * 2)'));
 
   await student.getByRole('button', { name: '问 AI' }).click();
+  const aiWindowBox = await student.getByRole('region', { name: '问 AI' }).boundingBox();
+  check('AI tutoring uses the mobile full-screen conversation layout',
+    Boolean(aiWindowBox) && Math.abs((aiWindowBox?.width||0)-390) <= 2 && (aiWindowBox?.height||0) >= 800,
+    aiWindowBox);
+  await student.getByRole('button', { name: '附加报错或代码' }).click();
+  await student.getByLabel('报错信息').fill('Synthetic compiler error for attached-context verification.');
+  await student.getByLabel('我的代码').fill('class Main { public static void main(String[] args) {} }');
   await student.getByLabel('向 AI 提问').fill('Please give a hint for how to start the current Java homework without providing the full solution.');
+  const aiRequestPromise = student.waitForRequest(request => request.method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages$/.test(new URL(request.url()).pathname));
   const aiMessagePromise = student.waitForResponse(response => response.request().method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages$/.test(new URL(response.url()).pathname));
   await student.getByLabel('发送问题').click();
+  const aiRequest = await aiRequestPromise;
   const aiMessageResponse = await aiMessagePromise;
+  const aiPayload = aiRequest.postDataJSON();
   const aiMessage = await aiMessageResponse.json();
+  check('AI tutoring request carries learner-provided error and own-code context',
+    aiPayload?.context?.error?.includes('Synthetic compiler error') && aiPayload?.context?.code?.includes('class Main'),
+    aiPayload?.context);
   const aiContext = aiMessage.sources?.some(source => source.assessment_id === result.ids.homeworkId && source.title === homeworkName) || false;
   check('homework AI reply carries the current assessment context', aiMessageResponse.status() === 200 && aiContext, { status: aiMessageResponse.status(), sources: aiMessage.sources });
   await student.getByRole('button', { name: '关闭 AI' }).click();
@@ -528,7 +584,7 @@ async (sourcePage) => {
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '作业与考试' }).click();
-  await teacher.getByRole('button', { name: '创建作业或考试' }).click();
+  await teacher.getByRole('button', { name: '创建作业、实验或考试' }).click();
   await teacher.getByLabel('标题').fill(examName);
   await teacher.getByLabel('类型').selectOption('exam');
   await teacher.getByLabel('作答时长（分钟）').fill('30');
@@ -616,7 +672,7 @@ async (sourcePage) => {
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '学习与成绩统计' }).click();
-  await teacher.getByRole('tab', { name: '作业与考试统计' }).click();
+  await teacher.getByRole('tab', { name: '作业、实验与考试统计' }).click();
   await teacher.waitForFunction(() => document.querySelectorAll('canvas').length >= 4);
   const statsText = await teacher.locator('body').innerText();
   const chartCount = await teacher.locator('canvas').count();
