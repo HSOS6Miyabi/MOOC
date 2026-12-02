@@ -1,7 +1,8 @@
 param(
     [string]$Repository = 'HSOS6Miyabi/MOOC',
-    [string]$ReleaseTag = 'cache-ffmpeg-wasm-4519c1d3',
-    [string]$AssetName = 'smartcourse-ffmpeg-core-mt-4519c1d3.zip',
+    [string]$ReleaseTag = 'build-cache-ffmpeg-wasm-4519c1d',
+    [string]$AssetName = 'ffmpeg-core-mt-4519c1d.zip',
+    [string]$ChecksumName = 'SHA256SUMS.txt',
     [string]$OutputPath = 'frontend/vendor/ffmpeg-core-mt',
     [switch]$AllowBuildFallback,
     [int]$Jobs = 4
@@ -47,25 +48,34 @@ function Test-Runtime([string]$Root) {
     }
 }
 
-function Restore-Archive([string]$ArchivePath) {
-    $ChecksumPath = "$ArchivePath.sha256"
+function Restore-Archive([string]$ArchivePath, [string]$ChecksumPath) {
     if (-not (Test-Path -LiteralPath $ChecksumPath -PathType Leaf)) {
-        throw "Missing runtime checksum: $ChecksumPath"
+        throw "Missing runtime checksum list: $ChecksumPath"
     }
-    $Expected = ((Get-Content -LiteralPath $ChecksumPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+    $ChecksumLine = Get-Content -LiteralPath $ChecksumPath | Where-Object {
+        $_ -match "(^|\s)$([regex]::Escape($AssetName))$"
+    } | Select-Object -First 1
+    if (-not $ChecksumLine) {
+        throw "The checksum list does not contain $AssetName."
+    }
+    $Expected = (($ChecksumLine.Trim() -split '\s+')[0]).ToLowerInvariant()
     $Actual = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($Actual -ne $Expected) {
         throw "Browser runtime checksum mismatch. Expected $Expected, got $Actual."
     }
+
     $Stage = Join-Path $CacheRoot 'expanded'
     if (Test-Path -LiteralPath $Stage) {
         Remove-Item -LiteralPath $Stage -Recurse -Force
     }
     Expand-Archive -LiteralPath $ArchivePath -DestinationPath $Stage -Force
-    $Runtime = Join-Path $Stage 'ffmpeg-core-mt'
+
+    $Nested = Join-Path $Stage 'ffmpeg-core-mt'
+    $Runtime = if (Test-Path -LiteralPath $Nested -PathType Container) { $Nested } else { $Stage }
     if (-not (Test-Runtime $Runtime)) {
         throw 'Downloaded browser runtime failed validation.'
     }
+
     New-Item -ItemType Directory -Path $Output -Force | Out-Null
     foreach ($Name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ffmpeg-wasm')) {
         Copy-Item -LiteralPath (Join-Path $Runtime $Name) -Destination (Join-Path $Output $Name) -Force
@@ -83,20 +93,23 @@ if (Test-Runtime $Output) {
 
 New-Item -ItemType Directory -Path $CacheRoot -Force | Out-Null
 $Archive = Join-Path $CacheRoot $AssetName
-$Checksum = "$Archive.sha256"
+$Checksum = Join-Path $CacheRoot $ChecksumName
 
 if (-not (Test-Path -LiteralPath $Archive -PathType Leaf) -or -not (Test-Path -LiteralPath $Checksum -PathType Leaf)) {
     $Gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($Gh) {
-        & $Gh.Source release download $ReleaseTag --repo $Repository --pattern "$AssetName*" --dir $CacheRoot --clobber
-        if ($LASTEXITCODE -ne 0) {
+        & $Gh.Source release download $ReleaseTag --repo $Repository --pattern $AssetName --dir $CacheRoot --clobber
+        $ArchiveExit = $LASTEXITCODE
+        & $Gh.Source release download $ReleaseTag --repo $Repository --pattern $ChecksumName --dir $CacheRoot --clobber
+        $ChecksumExit = $LASTEXITCODE
+        if ($ArchiveExit -ne 0 -or $ChecksumExit -ne 0) {
             Remove-Item -LiteralPath $Archive,$Checksum -Force -ErrorAction SilentlyContinue
         }
     }
 }
 
 if ((Test-Path -LiteralPath $Archive -PathType Leaf) -and (Test-Path -LiteralPath $Checksum -PathType Leaf)) {
-    Restore-Archive $Archive
+    Restore-Archive $Archive $Checksum
     if (Test-Runtime $Output) {
         Write-Output $Output
         exit 0
