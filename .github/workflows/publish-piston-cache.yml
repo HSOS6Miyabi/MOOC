@@ -1,0 +1,70 @@
+name: Publish Piston Java 21 build cache
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-piston-java21-cache
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish pinned Piston Java 21 image cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish cache release once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_TAG: build-cache-piston-java21-v1
+          CACHE_ASSET: smartcourse-piston-java21-linux-amd64-v1.tar.zst
+          SOURCE_ASSET: smartcourse-piston-java21-source-v1.zip
+        run: |
+          set -euo pipefail
+          if gh release view "$CACHE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Piston cache release already exists."
+            exit 0
+          fi
+
+          mkdir -p .local/piston-release
+          docker pull eclipse-temurin:21-jdk
+          docker pull ghcr.io/engineer-man/piston:latest
+
+          JDK_DIGEST="$(docker image inspect eclipse-temurin:21-jdk --format '{{index .RepoDigests 0}}')"
+          PISTON_DIGEST="$(docker image inspect ghcr.io/engineer-man/piston:latest --format '{{index .RepoDigests 0}}')"
+
+          docker build -f deploy/piston/Dockerfile -t smartcourse-piston:local .
+          docker save --output .local/piston-release/smartcourse-piston-java21.tar smartcourse-piston:local
+
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y zstd
+          fi
+          zstd -T0 -10 -f .local/piston-release/smartcourse-piston-java21.tar -o ".local/piston-release/$CACHE_ASSET"
+          rm .local/piston-release/smartcourse-piston-java21.tar
+
+          zip -9 -q -r ".local/piston-release/$SOURCE_ASSET" deploy/piston compose.judge.yaml
+
+          IMAGE_ID="$(docker image inspect smartcourse-piston:local --format '{{.Id}}')"
+          cat > .local/piston-release/BUILD-METADATA.txt <<EOF
+          cache_tag=$CACHE_TAG
+          image=smartcourse-piston:local
+          image_id=$IMAGE_ID
+          jdk_base=$JDK_DIGEST
+          piston_base=$PISTON_DIGEST
+          java_runtime=21.0.0
+          junit=1.12.2
+          architecture=linux-amd64
+          source_commit=$GITHUB_SHA
+          EOF
+
+          (
+            cd .local/piston-release
+            sha256sum "$CACHE_ASSET" "$SOURCE_ASSET" BUILD-METADATA.txt > SHA256SUMS.txt
+          )
+
+          gh release create "$CACHE_TAG"             ".local/piston-release/$CACHE_ASSET"             ".local/piston-release/$SOURCE_ASSET"             ".local/piston-release/BUILD-METADATA.txt"             ".local/piston-release/SHA256SUMS.txt"             --repo "$GITHUB_REPOSITORY"             --target "$GITHUB_SHA"             --prerelease             --title "Build cache: Piston Java 21"             --notes "One-time SmartCourse CI cache for the Java 21/JUnit Piston runtime. Future CI runs load this verified image instead of rebuilding it."
