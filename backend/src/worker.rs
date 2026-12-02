@@ -14,6 +14,19 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(2)
         .clamp(1, 16);
+    let limit = |name: &str, default: usize| {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(default)
+            .clamp(1, 32) as i64
+    };
+    let video_limit = limit("VIDEO_CONCURRENCY", 1);
+    let document_limit = limit("DOCUMENT_CONCURRENCY", 1);
+    let metadata_limit = limit("MEDIA_METADATA_CONCURRENCY", 2);
+    let judge_limit = limit("JUDGE_CONCURRENCY", 4);
+    let quality_limit = limit("QUALITY_CONCURRENCY", 2);
+    let similarity_limit = limit("SIMILARITY_CONCURRENCY", 1);
     let worker = Uuid::new_v4().to_string();
     let mut capabilities = capabilities().await;
     capabilities["java"] = json!(crate::judging::available(&app).await);
@@ -23,7 +36,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut capability_checked = std::time::Instant::now();
     let mut cleanup_checked = std::time::Instant::now();
     let mut tasks = tokio::task::JoinSet::new();
-    tracing::info!(count, "worker started");
+    tracing::info!(count, video_limit, document_limit, metadata_limit, judge_limit, quality_limit, similarity_limit, "worker started");
     loop {
         if capability_checked.elapsed().as_secs() >= 15 {
             capabilities["java"] = json!(crate::judging::available(&app).await);
@@ -46,8 +59,23 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,lease_id=NULL,locked_at=NULL,available_at=now(),error='执行进程中断，等待重试',updated_at=now() WHERE status='running' AND COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds'").execute(&app.db).await?;
         while tasks.len() < count {
             let lease = Uuid::new_v4();
-            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND ((kind IN ('document','video','probe') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR $2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9')) AND (kind<>'document' OR $3) AND (kind<>'probe' OR $4) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
-    .bind(lease).bind(&capabilities["encoders"]).bind(capabilities["documents"].as_bool().unwrap_or(false)).bind(capabilities["probe"].as_bool().unwrap_or(false)).bind(media).bind(java).bind(capabilities["java"].as_bool().unwrap_or(false)).bind(crate::llm::configured()).fetch_optional(&app.db).await?;
+            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND ((kind IN ('document','video','probe') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
+    .bind(lease)
+    .bind(&capabilities["encoders"])
+    .bind(capabilities["documents"].as_bool().unwrap_or(false))
+    .bind(capabilities["probe"].as_bool().unwrap_or(false))
+    .bind(media)
+    .bind(java)
+    .bind(capabilities["java"].as_bool().unwrap_or(false))
+    .bind(crate::llm::configured())
+    .bind(video_limit)
+    .bind(document_limit)
+    .bind(metadata_limit)
+    .bind(judge_limit)
+    .bind(quality_limit)
+    .bind(similarity_limit)
+    .fetch_optional(&app.db)
+    .await?;
             let Some(row) = row else {
                 break;
             };
