@@ -507,11 +507,3 @@ jobs:
             .local/delivery-api.log
             .local/delivery-vite.log
             .local/media-worker.log
- >/dev/null
-      - name: Share browser runtime within this workflow
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-runtime
-          retention-days: 1
-          if-no-files-found: error
-          path: .local/restored-browser-runtime/
