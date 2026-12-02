@@ -615,11 +615,13 @@ async fn file_response(
     preview: bool,
     guard_user: Option<Uuid>,
 ) -> Result<Response> {
-    let row = sqlx::query("SELECT path,preview_path,media_type,size FROM assets WHERE id=$1 AND recycle_at IS NULL")
-        .bind(id)
-        .fetch_optional(&app.db)
-        .await?
-        .ok_or(crate::domain::missing())?;
+    let row = sqlx::query(
+        "SELECT path,preview_path,media_type,size FROM assets WHERE id=$1 AND recycle_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(crate::domain::missing())?;
     let (path, mime): (String, String) = if preview {
         if let Some(path) = row.get::<Option<String>, _>("preview_path") {
             (path, "application/pdf".into())
