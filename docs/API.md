@@ -29,7 +29,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 评分 | /attempts/{id}/grade、/attempts/{id}/regrade |
 | 安全考试 | /assessments/{id}/secure |
 | Java | /attempts/{id}/run、/attempts/{id}/import-code、/attempts/{id}/jobs/{job}、/attempts/{id}/jobs/{job}/events |
-| 质量与相似度 | /attempts/{id}/quality、/assessments/{id}/similarity |
+| 质量与相似度 | /attempts/{id}/quality、/attempts/{id}/quality/{report}/apply、/assessments/{id}/similarity |
 | AI | /assistant/options、/assistant/conversations、/assistant/conversations/{id}/messages |
 
 ## 创建作业或考试
@@ -75,4 +75,4 @@ VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。消息接口接收 content，回复包含 content 和 sources。对话只属于创建者。
 
-AI 代码质量审阅请求包含 question_id、rounds、dimensions 和 guidelines。每个维度有 name 与 max，满分合计为 100。报告独立保存，不修改作答成绩。质量报告与相似度结果仅教师可见。
+AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines，可选 max_calls。每个维度有 name 与 max，满分合计为 100；max_calls 必须不少于审阅轮次且不超过服务器 QUALITY_MAX_CALLS_PER_JOB。质量报告记录实际模型调用次数和额度，默认独立保存。教师可 POST /attempts/{id}/quality/{report}/apply 并提供 0 至 1 的 weight，将质量分按指定权重与功能判题分合并。相似度报告返回相似比例及双方相似代码行范围。质量报告与相似度结果仅教师可见。
