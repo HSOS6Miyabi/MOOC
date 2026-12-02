@@ -126,11 +126,22 @@ async fn upload(
         if extension == "vtt" {
             validate_webvtt(&bytes).map_err(|error| bad(&error.to_string()))?;
         }
-        let meta = office_metadata(&bytes, &extension).map_err(|error| bad(&error.to_string()))?;
-        (bytes, extension, media_type.into(), meta)
+        if matches!(extension.as_str(), "docx" | "pptx" | "xlsx") {
+            let document_extension = extension.clone();
+            let (data, meta) = tokio::task::spawn_blocking(move || {
+                validate_document(Cursor::new(&bytes), &document_extension)?;
+                let meta = office_metadata(&bytes, &document_extension)?;
+                Ok::<_, anyhow::Error>((bytes, meta))
+            })
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(|error| bad(&error.to_string()))?;
+            (data, extension, media_type.into(), meta)
+        } else {
+            (bytes, extension, media_type.into(), json!({}))
+        }
     };
     let id = Uuid::new_v4();
-    validate_document(Cursor::new(&data), &extension).map_err(|error| bad(&error.to_string()))?;
     let relative = format!("{id}.{extension}");
     tokio::fs::write(app.storage.join(&relative), &data).await?;
     let state = if matches!(
