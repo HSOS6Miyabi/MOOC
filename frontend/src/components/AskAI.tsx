@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X} from 'lucide-react';
-import {request} from '../lib/api';
+import {request,streamAssistant} from '../lib/api';
 import {ErrorMessage} from './ui';
 
 export default function AskAI({classId,itemId,assessmentId,userId}:{classId:string;itemId?:string;assessmentId?:string;userId:string}){
@@ -61,14 +61,25 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
     localStorage.setItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`,id!);
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
-   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount}]);
-   const answer=await request(`/assistant/conversations/${id}/messages`,'POST',{content,context});
+   const pendingId='pending-ai-'+crypto.randomUUID();
+   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount},{id:pendingId,role:'assistant',content:'',sources:[]}]);
+   await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
+    if(current!==generation.current)return;
+    if(event==='meta'){
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:data.id||pendingId,sources:data.sources||[]}:message));
+    }else if(event==='delta'){
+     const delta=String(data?.content||'');
+     setMessages(previous=>previous.map(message=>(message.id===pendingId||message.id===data?.id)?{...message,content:(message.content||'')+delta}:message));
+    }
+   });
    if(current===generation.current){
-    setMessages(previous=>[...previous,answer]);
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
    }
   }catch(e){
-   if(current===generation.current){setError((e as Error).message);setText(content);}
+   if(current===generation.current){
+    setMessages(previous=>previous.filter(message=>!String(message.id||'').startsWith('pending-ai-')||message.content));
+    setError((e as Error).message);setText(content);
+   }
   }finally{
    if(current===generation.current)setBusy(false);
   }
