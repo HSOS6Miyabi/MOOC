@@ -314,6 +314,37 @@ async fn validate_item(
     Ok((asset, subtitle))
 }
 
+async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
+    let kind: String = sqlx::query_scalar("SELECT kind FROM collections WHERE id=$1 AND NOT deleted")
+        .bind(collection)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(crate::domain::missing())?;
+    let raw = body["chapter"].as_str().unwrap_or("").trim();
+    if kind != "resource" {
+        if raw.chars().count() > 200 {
+            return Err(bad("章节名称过长"));
+        }
+        return Ok(raw.to_string());
+    }
+    let normalized = raw.replace('\\', "/");
+    let mut segments = Vec::new();
+    for segment in normalized.split('/').map(str::trim).filter(|part| !part.is_empty()) {
+        if segment == "." || segment == ".." {
+            return Err(bad("资料目录不能包含 . 或 .."));
+        }
+        if segment.chars().count() > 100 {
+            return Err(bad("资料目录名称过长"));
+        }
+        segments.push(segment);
+    }
+    let path = segments.join("/");
+    if path.chars().count() > 500 {
+        return Err(bad("资料目录路径过长"));
+    }
+    Ok(path)
+}
+
 async fn create_item(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -324,10 +355,11 @@ async fn create_item(
     manage(&app, &user, collection).await?;
     let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
+    let location = item_location(&app, collection, &body).await?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
- .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
+ .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
     for image in images {
         sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,content_revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(id).bind(image).execute(&mut *tx).await?;
@@ -366,9 +398,10 @@ async fn update_item(
     }
     let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
+    let location = item_location(&app, collection, &body).await?;
     let mut tx = app.db.begin().await?;
     let changed=sqlx::query("UPDATE items SET content_revision=content_revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR title IS DISTINCT FROM $6 OR description IS DISTINCT FROM $7 OR chapter IS DISTINCT FROM $8 OR position IS DISTINCT FROM $9 OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 OR kind IS DISTINCT FROM $12 OR deleted IS DISTINCT FROM COALESCE($13,deleted) THEN 1 ELSE 0 END,revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR kind IS DISTINCT FROM $12 OR (kind='content' AND body_markdown IS DISTINCT FROM $5) OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted) WHERE id=$1 AND collection_id=$2")
- .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(body["chapter"].as_str().unwrap_or("")).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
+ .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(&location).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
