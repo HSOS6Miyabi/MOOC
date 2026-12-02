@@ -135,6 +135,32 @@ fn tokens(source: &str) -> Vec<String> {
 fn shingles(tokens: &[String]) -> BTreeSet<String> {
     tokens.windows(7).map(|w| w.join(" ")).collect()
 }
+fn locations(source: &str, shared: &BTreeSet<String>) -> Vec<Value> {
+    let mut hits = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let line_shingles = shingles(&tokens(line));
+        if line_shingles.iter().any(|sequence| shared.contains(sequence)) {
+            hits.push(index + 1);
+        }
+    }
+    let mut ranges = Vec::new();
+    for line in hits {
+        if let Some(last) = ranges.last_mut() {
+            if last[1] + 1 == line {
+                last[1] = line;
+                continue;
+            }
+        }
+        ranges.push([line, line]);
+        if ranges.len() >= 12 {
+            break;
+        }
+    }
+    ranges
+        .into_iter()
+        .map(|range| json!({"start_line":range[0],"end_line":range[1]}))
+        .collect()
+}
 pub async fn execute(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let id = crate::domain::id(payload, "assessment_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let rows=sqlx::query("SELECT t.id,t.user_id,t.questions,t.answers,u.display_name,u.student_no FROM (SELECT DISTINCT ON(user_id) * FROM attempts WHERE assessment_id=$1 AND status<>'working' ORDER BY user_id,submitted_at DESC) t JOIN users u ON u.id=t.user_id").bind(id).fetch_all(&app.db).await?;
@@ -172,8 +198,63 @@ pub async fn execute(app: &App, payload: &Value) -> anyhow::Result<Value> {
         }
     }
     let threshold = payload["threshold"].as_f64().unwrap_or(0.75);
-    tokio::task::spawn_blocking(move||{
- let mut prepared=vec![];for mut entry in input{let source=tokens(entry["source"].as_str().unwrap());let boilerplate=shingles(&tokens(entry["starter"].as_str().unwrap()));let set=shingles(&source).difference(&boilerplate).cloned().collect::<BTreeSet<_>>();entry.as_object_mut().unwrap().remove("source");entry.as_object_mut().unwrap().remove("starter");if source.len()>=50&&set.len()>=12{prepared.push((entry,set));}}
- let mut pairs=vec![];for i in 0..prepared.len(){for j in i+1..prepared.len(){let (a,left)=&prepared[i];let (b,right)=&prepared[j];if a["question_id"]!=b["question_id"]||a["user_id"]==b["user_id"]{continue;}let intersection=left.intersection(right).count();let union=left.len()+right.len()-intersection;let similarity=intersection as f64/union.max(1) as f64;if similarity>=threshold{pairs.push(json!({"left":a,"right":b,"similarity":similarity,"shared_sequences":intersection}));}}}pairs.sort_by(|a,b|b["similarity"].as_f64().unwrap().total_cmp(&a["similarity"].as_f64().unwrap()));let total=pairs.len();pairs.truncate(1000);json!({"pairs":pairs,"total_pairs":total,"submissions":prepared.len(),"threshold":threshold,"method":"Java token 7-gram Jaccard, excluding starter sequences","interpretation":"相似度供教师结合题目与代码独立审阅"})
- }).await.map_err(Into::into)
+    tokio::task::spawn_blocking(move || {
+        let mut prepared = vec![];
+        for mut entry in input {
+            let source_text = entry["source"].as_str().unwrap().to_owned();
+            let source_tokens = tokens(&source_text);
+            let boilerplate = shingles(&tokens(entry["starter"].as_str().unwrap()));
+            let set = shingles(&source_tokens)
+                .difference(&boilerplate)
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            entry.as_object_mut().unwrap().remove("source");
+            entry.as_object_mut().unwrap().remove("starter");
+            if source_tokens.len() >= 50 && set.len() >= 12 {
+                prepared.push((entry, set, source_text));
+            }
+        }
+        let mut pairs = vec![];
+        for i in 0..prepared.len() {
+            for j in i + 1..prepared.len() {
+                let (a, left, left_source) = &prepared[i];
+                let (b, right, right_source) = &prepared[j];
+                if a["question_id"] != b["question_id"] || a["user_id"] == b["user_id"] {
+                    continue;
+                }
+                let shared = left.intersection(right).cloned().collect::<BTreeSet<_>>();
+                let intersection = shared.len();
+                let union = left.len() + right.len() - intersection;
+                let similarity = intersection as f64 / union.max(1) as f64;
+                if similarity >= threshold {
+                    pairs.push(json!({
+                        "left":a,
+                        "right":b,
+                        "similarity":similarity,
+                        "shared_sequences":intersection,
+                        "left_locations":locations(left_source,&shared),
+                        "right_locations":locations(right_source,&shared)
+                    }));
+                }
+            }
+        }
+        pairs.sort_by(|a, b| {
+            b["similarity"]
+                .as_f64()
+                .unwrap()
+                .total_cmp(&a["similarity"].as_f64().unwrap())
+        });
+        let total = pairs.len();
+        pairs.truncate(1000);
+        json!({
+            "pairs":pairs,
+            "total_pairs":total,
+            "submissions":prepared.len(),
+            "threshold":threshold,
+            "method":"Java token 7-gram Jaccard, excluding starter sequences",
+            "interpretation":"相似度和相似代码行位置供教师结合题目与代码独立审阅"
+        })
+    })
+    .await
+    .map_err(Into::into)
 }
