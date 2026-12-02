@@ -1,8 +1,10 @@
+param([string]$ApiRoot = 'http://127.0.0.1:18308/api/v1')
+
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $outDir = Join-Path $root 'tests/.local/java-async-e2e'
 $null = New-Item -ItemType Directory -Force -Path $outDir
-$api = 'http://127.0.0.1:18308/api/v1'
+$api = $ApiRoot.TrimEnd('/')
 $studentSession = $env:SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION
 $adminSession = $env:SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION
 if ([string]::IsNullOrWhiteSpace($studentSession) -or [string]::IsNullOrWhiteSpace($adminSession)) { throw 'Set SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION and SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION.' }
