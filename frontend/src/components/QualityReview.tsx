@@ -3,7 +3,7 @@ import {request} from '../lib/api';
 import {ErrorMessage} from './ui';
 
 export default function QualityReview({attemptId,questionId,onApplied}:{attemptId:string;questionId:string;onApplied?:()=>void|Promise<void>}){
- const [open,setOpen]=useState(false),[rounds,setRounds]=useState(3),[maxCalls,setMaxCalls]=useState(20),[guidelines,setGuidelines]=useState(''),[dimensions,setDimensions]=useState([{name:'代码正确性',max:45},{name:'代码逻辑',max:40},{name:'代码风格',max:15}]),[data,setData]=useState<any>({reports:[],jobs:[]}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[weight,setWeight]=useState(20);
+ const [open,setOpen]=useState(false),[rounds,setRounds]=useState(1),[maxCalls,setMaxCalls]=useState(20),[guidelines,setGuidelines]=useState(''),[dimensions,setDimensions]=useState([{name:'代码正确性',max:45},{name:'代码逻辑',max:40},{name:'代码风格',max:15}]),[data,setData]=useState<any>({reports:[],jobs:[]}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[weight,setWeight]=useState(20);
  async function load(){setData(await request(`/attempts/${attemptId}/quality`));}
  useEffect(()=>{if(!open)return;void load().catch(e=>setError(e.message));const timer=setInterval(()=>void load().catch(e=>setError(e.message)),5000);return()=>clearInterval(timer);},[open,attemptId]);
  const jobs=data.jobs.filter((j:any)=>j.question_id===questionId),reports=data.reports.filter((r:any)=>r.question_id===questionId);
