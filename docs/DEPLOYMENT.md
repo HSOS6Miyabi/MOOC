@@ -6,9 +6,19 @@ compose.yaml 定义 PostgreSQL，compose.app.yaml 定义 API 与媒体 Worker。
 
 本机 Windows 通过 wsl.exe --distribution Ubuntu2 --exec docker 调用 Docker。Linux 服务器直接使用 docker compose。模型、CAS、LDAP 及属性映射通过环境变量注入，完整说明见 CONFIGURATION.md。
 
+如需使用 Nginx 作为前置反向代理，在应用配置之外合并 `compose.nginx.yaml`：
+
+```bash
+docker compose -f compose.yaml -f compose.app.yaml -f compose.nginx.yaml up -d
+```
+
+Nginx 默认仅在本机 `18080` 提供入口，可通过 `NGINX_PORT` 修改。仓库中的 `deploy/nginx.conf` 关闭代理缓冲以兼容 SSE，并统一返回 COOP/COEP 与 nosniff 响应头。生产环境可在外层负载均衡器或 TLS 终止设备之后使用该配置。
+
 ## HTTPS
 
 在应用配置之外合并 compose.proxy.yaml，设置 SMARTCOURSE_DOMAIN 为域名，PUBLIC_URL 为对应 https 地址。Caddy 自动管理证书；caddy-data 和 caddy-config 使用持久卷。域名应指向服务器，并开放 TCP 80、TCP/UDP 443。
+
+`compose.proxy.yaml` 适用于需要由 Caddy 自动管理证书的部署；`compose.nginx.yaml` 适用于已有外部 TLS、机构网关或手工证书管理的部署。两种代理方案均应保持 `PUBLIC_URL` 与浏览器实际访问源一致。
 
 API 和开发服务器均返回 COOP/COEP 响应头。浏览器多线程编码需要 HTTPS 或本机安全来源，代理应保留这两个响应头。FFmpeg 9 浏览器运行时随前端部署，并在开始浏览器编码时按需下载。
 
@@ -27,6 +37,8 @@ compose.judge.yaml 构建带 Java 21/JUnit 的 Piston，compose.judge-worker.yam
 在独立判题服务器使用 deploy/compose.remote-judge.yaml，指定应用镜像、数据库地址和内部 Piston 地址。先将同版本应用镜像导入该服务器；数据库连接使用受保护的内部网络。该节点只执行 judge、java_run、quality 和 similarity 任务。
 
 Piston 运行容器使用其所需的 privileged 配置，应部署在独立判题节点，与身份服务及用户文件分开。任务执行的网络、进程、CPU、内存和时间限制由运行环境管理。
+
+判题节点分别使用 `JUDGE_CONCURRENCY`、`QUALITY_CONCURRENCY` 和 `SIMILARITY_CONCURRENCY` 控制 Java 判题、质量审阅和相似度任务并发。媒体节点分别使用 `VIDEO_CONCURRENCY`、`DOCUMENT_CONCURRENCY`、`MEDIA_METADATA_CONCURRENCY`，图片处理使用 `IMAGE_CONCURRENCY`。详细默认值见 CONFIGURATION.md。
 
 ## NVIDIA 编码
 
