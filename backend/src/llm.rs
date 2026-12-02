@@ -4,6 +4,127 @@ use crate::{
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use std::{
+    cmp::Ordering,
+    collections::BinaryHeap,
+    sync::OnceLock,
+};
+use tokio::sync::{mpsc, oneshot};
+
+enum GateCommand {
+    Acquire {
+        priority: i32,
+        grant: oneshot::Sender<ModelPermit>,
+    },
+    Release,
+}
+
+struct ModelPermit {
+    sender: mpsc::UnboundedSender<GateCommand>,
+    armed: bool,
+}
+
+impl ModelPermit {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ModelPermit {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.sender.send(GateCommand::Release);
+        }
+    }
+}
+
+struct Waiter {
+    priority: i32,
+    sequence: u64,
+    grant: oneshot::Sender<ModelPermit>,
+}
+
+impl PartialEq for Waiter {
+    fn eq(&self, other: &Self) -> bool {
+        self.priority == other.priority && self.sequence == other.sequence
+    }
+}
+impl Eq for Waiter {}
+impl PartialOrd for Waiter {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Waiter {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.priority
+            .cmp(&other.priority)
+            .then_with(|| other.sequence.cmp(&self.sequence))
+    }
+}
+
+static MODEL_GATE: OnceLock<mpsc::UnboundedSender<GateCommand>> = OnceLock::new();
+
+fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
+    MODEL_GATE
+        .get_or_init(|| {
+            let limit = std::env::var("AI_MODEL_CONCURRENCY")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(4)
+                .clamp(1, 32);
+            let (sender, mut receiver) = mpsc::unbounded_channel::<GateCommand>();
+            let scheduler_sender = sender.clone();
+            tokio::spawn(async move {
+                let mut active = 0usize;
+                let mut sequence = 0u64;
+                let mut waiting = BinaryHeap::<Waiter>::new();
+                while let Some(command) = receiver.recv().await {
+                    match command {
+                        GateCommand::Acquire { priority, grant } => {
+                            waiting.push(Waiter {
+                                priority,
+                                sequence,
+                                grant,
+                            });
+                            sequence = sequence.wrapping_add(1);
+                        }
+                        GateCommand::Release => {
+                            active = active.saturating_sub(1);
+                        }
+                    }
+                    while active < limit {
+                        let Some(waiter) = waiting.pop() else {
+                            break;
+                        };
+                        active += 1;
+                        let permit = ModelPermit {
+                            sender: scheduler_sender.clone(),
+                            armed: true,
+                        };
+                        if let Err(mut rejected) = waiter.grant.send(permit) {
+                            rejected.disarm();
+                            active = active.saturating_sub(1);
+                        }
+                    }
+                }
+            });
+            sender
+        })
+        .clone()
+}
+
+async fn model_permit(priority: i32) -> Result<ModelPermit> {
+    let sender = model_gate();
+    let (grant, receiver) = oneshot::channel();
+    sender
+        .send(GateCommand::Acquire {
+            priority: priority.clamp(-100, 100),
+            grant,
+        })
+        .map_err(|_| unavailable())?;
+    receiver.await.map_err(|_| unavailable())
+}
 
 pub fn configured() -> bool {
     std::env::var("AI_BASE_URL").is_ok_and(|v| !v.is_empty())
@@ -16,9 +137,21 @@ pub async fn complete(
     json_mode: bool,
     tokens: u32,
 ) -> Result<String> {
+    complete_with_priority(app, messages, json_mode, tokens, 0).await
+}
+
+pub async fn complete_with_priority(
+    app: &App,
+    messages: Vec<Value>,
+    json_mode: bool,
+    tokens: u32,
+    priority: i32,
+) -> Result<String> {
+    let _permit = model_permit(priority).await?;
     let base = std::env::var("AI_BASE_URL").map_err(|_| bad("尚未配置 AI 服务"))?;
     let model = std::env::var("AI_MODEL").map_err(|_| bad("尚未配置 AI 模型"))?;
-    let mut body = json!({"model":model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
+    let mut body =
+        json!({"model":model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
     if json_mode {
         body["response_format"] = json!({"type":"json_object"});
     }
@@ -48,9 +181,11 @@ pub async fn complete(
         .map(str::to_owned)
         .ok_or_else(unavailable)
 }
+
 pub fn object(text: &str) -> Result<Value> {
     serde_json::from_str(text.trim()).map_err(|_| unavailable())
 }
+
 fn unavailable() -> Error {
     Error(
         StatusCode::BAD_GATEWAY,
