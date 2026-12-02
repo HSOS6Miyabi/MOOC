@@ -279,53 +279,48 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
     let mut call_count = 0u64;
     let mut rounds = vec![];
     for _ in 0..payload["rounds"].as_u64().unwrap_or(1) {
-        let mut valid = None;
-        for _ in 0..2 {
+        anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
+        call_count += 1;
+        let first = llm::complete_with_priority(
+            app,
+            vec![
+                json!({"role":"system","content":system}),
+                json!({"role":"user","content":input}),
+            ],
+            true,
+            2600,
+            model_priority,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+        let structured = parse_structured(&first, dimensions);
+        let parsed_text = parse(&first, dimensions);
+        let mut scores = structured
+            .as_ref()
+            .map(|(_, scores)| scores.clone())
+            .or_else(|| parsed_text.clone());
+        if scores.is_none() {
             anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
             call_count += 1;
-            let first = llm::complete_with_priority(
-                app,
-                vec![
-                    json!({"role":"system","content":system}),
-                    json!({"role":"user","content":input}),
-                ],
-                true,
-                2600,
-                model_priority,
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!(e.1))?;
-            let structured = parse_structured(&first, dimensions);
-            let mut scores = structured
-                .as_ref()
-                .map(|(_, scores)| scores.clone())
-                .or_else(|| parse(&first, dimensions));
-            if scores.is_none() {
-                anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
-                call_count += 1;
-                let fixed=llm::complete_with_priority(app,vec![json!({"role":"system","content":system}),json!({"role":"user","content":input}),json!({"role":"assistant","content":first}),json!({"role":"user","content":"请仅输出一行评分，各维度分值使用空格分隔，数量和分值范围严格遵循评分维度。"})],false,200,model_priority).await.map_err(|e|anyhow::anyhow!(e.1))?;
-                scores = parse(&fixed, dimensions);
-            }
-            if let Some(scores) = scores {
-                let comment = if let Some((comment, _)) = structured {
-                    comment
-                } else if parse(&first, dimensions).is_some() {
-                    first
-                        .trim()
-                        .lines()
-                        .collect::<Vec<_>>()
-                        .split_last()
-                        .map(|(_, lines)| lines.join("\n"))
-                        .unwrap_or_default()
-                } else {
-                    first
-                };
-                let score = scores.iter().sum::<f64>();
-                valid = Some(json!({"comment":comment,"scores":scores,"score":score}));
-                break;
-            }
+            let fixed=llm::complete_with_priority(app,vec![json!({"role":"system","content":system}),json!({"role":"user","content":input}),json!({"role":"assistant","content":first}),json!({"role":"user","content":"请仅输出一行评分，各维度分值使用空格分隔，数量和分值范围严格遵循评分维度。"})],false,200,model_priority).await.map_err(|e|anyhow::anyhow!(e.1))?;
+            scores = parse(&fixed, dimensions);
         }
-        rounds.push(valid.ok_or_else(|| anyhow::anyhow!("模型评分格式无效"))?);
+        let scores = scores.ok_or_else(|| anyhow::anyhow!("模型评分格式无效"))?;
+        let comment = if let Some((comment, _)) = structured {
+            comment
+        } else if parsed_text.is_some() {
+            first
+                .trim()
+                .lines()
+                .collect::<Vec<_>>()
+                .split_last()
+                .map(|(_, lines)| lines.join("\n"))
+                .unwrap_or_default()
+        } else {
+            first
+        };
+        let score = scores.iter().sum::<f64>();
+        rounds.push(json!({"comment":comment,"scores":scores,"score":score}));
     }
     let mut sorted: Vec<f64> = rounds
         .iter()
