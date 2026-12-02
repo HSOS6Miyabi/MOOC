@@ -33,6 +33,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate PowerShell deployment scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in Get-ChildItem -LiteralPath 'deploy' -Recurse -Filter '*.ps1' -File) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $messages = $errors | ForEach-Object { "$($file.FullName): $($_.Message)" }
+              throw ($messages -join [Environment]::NewLine)
+            }
+          }
       - name: Cache FFmpeg Release archive
         uses: actions/cache@v4
         with:
@@ -51,6 +64,18 @@ jobs:
           foreach ($name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ffmpeg-wasm')) {
             if (-not (Test-Path -LiteralPath (Join-Path $target $name) -PathType Leaf)) {
               throw "Missing restored runtime file: $name"
+            }
+          }
+          $buildTarget = '.local/build-script-runtime'
+          if (Test-Path -LiteralPath $buildTarget) {
+            Remove-Item -LiteralPath $buildTarget -Recurse -Force
+          }
+          ./deploy/wasm/Build.ps1 -OutputPath $buildTarget
+          foreach ($name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ffmpeg-wasm')) {
+            $left = Join-Path $target $name
+            $right = Join-Path $buildTarget $name
+            if ((Get-FileHash -LiteralPath $left -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $right -Algorithm SHA256).Hash) {
+              throw "Build.ps1 restored a different runtime file: $name"
             }
           }
       - name: Validate pinned FFmpeg source Release asset
