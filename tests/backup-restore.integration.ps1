@@ -57,7 +57,12 @@ function Invoke-Docker {
         $Output = @(& docker @Arguments 2>&1)
     }
     if ($LASTEXITCODE -ne 0) {
-        throw "Docker command failed: docker $($Arguments -join ' ')"
+        $Details = (($Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine).Trim()
+        $Message = "Docker command failed: docker $($Arguments -join ' ')"
+        if (-not [string]::IsNullOrWhiteSpace($Details)) {
+            $Message += [Environment]::NewLine + $Details
+        }
+        throw $Message
     }
     return $Output
 }
@@ -215,21 +220,31 @@ try {
     ) | Out-Null
 
     $Ready = $false
-    for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
-        if ($IsWindows) {
-            & wsl.exe -d $Distribution --exec docker exec $ContainerName pg_isready -U $DatabaseUser -d postgres *> $null
+    for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
+        $PidOne = ''
+        try {
+            $PidOne = ((Invoke-Docker -Arguments @('exec', $ContainerName, 'cat', '/proc/1/comm')) -join '').Trim()
         }
-        else {
-            & docker exec $ContainerName pg_isready -U $DatabaseUser -d postgres *> $null
+        catch {
+            $PidOne = ''
         }
-        if ($LASTEXITCODE -eq 0) {
-            $Ready = $true
-            break
+        if ($PidOne -eq 'postgres') {
+            try {
+                $Probe = Invoke-Psql -Database 'postgres' -Sql 'SELECT 1'
+                if ($Probe -eq '1') {
+                    $Ready = $true
+                    break
+                }
+            }
+            catch {
+                # The official image may briefly stop its initialization server
+                # before exec'ing the final postgres process.
+            }
         }
-        Start-Sleep -Seconds 1
+        Start-Sleep -Milliseconds 500
     }
     if (-not $Ready) {
-        throw 'The isolated PostgreSQL container did not become ready.'
+        throw 'The isolated PostgreSQL container did not reach its final ready state.'
     }
 
     $PortBindings = ((Invoke-Docker -Arguments @('inspect', '--format', '{{json .HostConfig.PortBindings}}', $ContainerName)) -join '').Trim()
