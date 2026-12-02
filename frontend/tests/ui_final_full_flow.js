@@ -54,11 +54,14 @@ async (sourcePage) => {
   const className = `UI Replay Class ${suffix}`;
   const collectionName = `UI Replay Course ${suffix}`;
   const lessonName = `UI Replay Lesson ${suffix}`;
+  const resourceName = `UI Replay Resources ${suffix}`;
+  const resourceItemName = `UI Replay Resource Note ${suffix}`;
+  const resourceComment = `UI replay resource ${suffix}: this note is visible after joining the class.`;
   const homeworkName = `UI Replay Homework ${suffix}`;
   const examName = `UI Replay Secure Exam ${suffix}`;
   const studentComment = `UI replay ${suffix}: explicit types clarify intended values.`;
   const teacherReply = `UI replay ${suffix}: compare the same expression with a declared type.`;
-  result.fixtureNames = { className, collectionName, lessonName, homeworkName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
+  result.fixtureNames = { className, collectionName, lessonName, resourceName, resourceItemName, homeworkName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
 
   await teacher.waitForTimeout(250);
   await teacher.getByRole('button', { name: '创建教学班' }).click();
@@ -96,6 +99,32 @@ async (sourcePage) => {
   const publishResponse = await publishResponsePromise;
   check('teacher creates and publishes a Markdown lesson through the UI', collectionResponse.status() === 200 && itemResponse.status() === 200 && publishResponse.status() === 200, { collectionId: result.ids.collectionId, itemStatus: itemResponse.status(), publishStatus: publishResponse.status() });
 
+  await teacher.getByRole('button', { name: '返回内容库' }).click();
+  await teacher.getByRole('button', { name: '创建集合' }).click();
+  await teacher.getByLabel('名称').fill(resourceName);
+  await teacher.getByLabel('集合类型').selectOption('resource');
+  await teacher.getByLabel('介绍').fill('Synthetic resource collection for permission and discussion checks.');
+  const resourceCollectionPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/collections');
+  await teacher.getByRole('button', { name: '创建集合', exact: true }).last().click();
+  const resourceCollectionResponse = await resourceCollectionPromise;
+  result.ids.resourceCollectionId = (await resourceCollectionResponse.json()).id;
+  await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
+  await teacher.getByRole('button', { name: '添加内容' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  await teacher.getByLabel('标题').fill(resourceItemName);
+  await teacher.locator('[aria-label="editable markdown"]').fill('This resource note is used to verify resource discussion access.');
+  await teacher.getByLabel('最低阅读秒数').fill('0');
+  const resourceItemPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}/items`);
+  await teacher.getByRole('button', { name: '保存内容' }).click();
+  const resourceItemResponse = await resourceItemPromise;
+  result.ids.resourceItemId = (await resourceItemResponse.json()).id;
+  const resourcePublishPromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}`);
+  await teacher.getByRole('button', { name: '发布集合' }).click();
+  const resourcePublishResponse = await resourcePublishPromise;
+  check('teacher creates and publishes a resource collection through the UI',
+    resourceCollectionResponse.status() === 200 && resourceItemResponse.status() === 200 && resourcePublishResponse.status() === 200,
+    { collectionId: result.ids.resourceCollectionId, itemId: result.ids.resourceItemId });
+
   await teacher.getByRole('button', { name: '我的教学班' }).click();
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '课程与资料' }).click();
@@ -104,6 +133,11 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '关联', exact: true }).click();
   const associationResponse = await associationPromise;
   check('teacher associates the course collection with the class', associationResponse.status() === 200, { status: associationResponse.status() });
+  await teacher.locator('select').last().selectOption(result.ids.resourceCollectionId);
+  const resourceAssociationPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/collections`);
+  await teacher.getByRole('button', { name: '关联', exact: true }).click();
+  const resourceAssociationResponse = await resourceAssociationPromise;
+  check('teacher associates the resource collection with the class', resourceAssociationResponse.status() === 200, { status: resourceAssociationResponse.status() });
 
   await teacher.getByRole('tab', { name: '成员与入班' }).click();
   const expiry = await teacher.evaluate(() => {
@@ -118,6 +152,16 @@ async (sourcePage) => {
   const inviteResponse = await invitePromise;
   const invitePayload = await inviteResponse.json();
   check('teacher creates a one-use invite link through the UI', inviteResponse.status() === 200 && Boolean(invitePayload.url), { status: inviteResponse.status() });
+
+  const resourceBeforeJoin = await student.evaluate(async ({ classId, itemId }) => {
+    const response = await fetch(`/api/v1/classes/${classId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_kind: 'resource', item_id: itemId, body: 'must be rejected before joining' }),
+    });
+    return { status: response.status, body: await response.text() };
+  }, { classId: result.ids.classId, itemId: result.ids.resourceItemId });
+  check('student cannot post to a class resource before joining the class', resourceBeforeJoin.status === 403, resourceBeforeJoin);
 
   await student.goto(invitePayload.url);
   await student.waitForFunction(() => document.body.innerText.includes('已成功加入教学班'), null, { timeout: 10000 });
@@ -136,6 +180,16 @@ async (sourcePage) => {
   await student.waitForFunction(text => document.body.innerText.includes(text), studentComment);
   check('student joins from the invite, completes the lesson, and posts a comment', learningResponse.status() === 200 && commentResponse.status() === 200, { learningStatus: learningResponse.status(), commentStatus: commentResponse.status(), itemId: result.ids.itemId });
 
+  await student.getByRole('button', { name: '← 全部集合' }).click();
+  await student.getByRole('button', { name: new RegExp(resourceName) }).click();
+  await student.getByRole('button', { name: resourceItemName }).click();
+  await student.getByLabel('讨论内容').fill(resourceComment);
+  const resourceCommentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
+  await student.getByRole('button', { name: '发布讨论' }).click();
+  const resourceCommentResponse = await resourceCommentPromise;
+  await student.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
+  check('joined student can post to the associated resource discussion', resourceCommentResponse.status() === 200, { status: resourceCommentResponse.status(), itemId: result.ids.resourceItemId });
+
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '课程与资料' }).click();
@@ -149,6 +203,11 @@ async (sourcePage) => {
   const replyResponse = await replyPromise;
   await teacher.waitForFunction(text => document.body.innerText.includes(text), teacherReply);
   check('teacher replies in the student discussion thread', replyResponse.status() === 200 && (await teacher.locator('body').innerText()).includes(studentComment), { status: replyResponse.status() });
+  await teacher.getByRole('button', { name: '← 全部集合' }).click();
+  await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
+  await teacher.getByRole('button', { name: resourceItemName }).click();
+  await teacher.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
+  check('teacher can read the joined student resource discussion', (await teacher.locator('body').innerText()).includes(resourceComment));
 
   await teacher.getByRole('tab', { name: '作业与考试' }).click();
   await teacher.getByRole('button', { name: '创建作业或考试' }).click();
@@ -362,6 +421,25 @@ async (sourcePage) => {
   await teacher.setViewportSize({ width: 1440, height: 900 });
   result.viewports.teacherDesktop = await teacher.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
   check('assessment statistics fit a desktop viewport', result.viewports.teacherDesktop.documentWidth <= result.viewports.teacherDesktop.viewport, result.viewports.teacherDesktop);
+  const assessmentCsvPromise = teacher.waitForEvent('download');
+  await teacher.getByRole('button', { name: '导出 CSV', exact: true }).click();
+  const assessmentCsvDownload = await assessmentCsvPromise;
+  const assessmentCsvStream = await assessmentCsvDownload.createReadStream();
+  let assessmentCsv = '';
+  if (assessmentCsvStream) {
+    for await (const chunk of assessmentCsvStream) assessmentCsv += chunk.toString('utf8');
+  }
+  result.exports = {
+    assessmentCsv: {
+      name: assessmentCsvDownload.suggestedFilename(),
+      bytes: Buffer.byteLength(assessmentCsv),
+    },
+  };
+  check('assessment CSV contains the generated homework, secure exam, and student',
+    assessmentCsvDownload.suggestedFilename() === '作答统计.csv' &&
+    assessmentCsv.includes(homeworkName) && assessmentCsv.includes(examName) &&
+    assessmentCsv.includes(config.users.student.displayName),
+    result.exports.assessmentCsv);
 
   await admin.goto(origin);
   await admin.getByRole('button', { name: /用户与角色/ }).click();
