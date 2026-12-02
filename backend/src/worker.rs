@@ -196,7 +196,15 @@ async fn execute(
         }
         Err(error) => {
             tracing::warn!(%id,%error,"background processing failed");
-            sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,available_at=now()+interval '20 seconds',updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(error.to_string().chars().take(2000).collect::<String>()).execute(&app.db).await?;
+            let message = error.to_string();
+            let non_retryable = kind == "quality" && message.contains("模型评分格式无效");
+            sqlx::query("UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,available_at=CASE WHEN $4 THEN now() ELSE now()+interval '20 seconds' END,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'")
+                .bind(id)
+                .bind(lease)
+                .bind(message.chars().take(2000).collect::<String>())
+                .bind(non_retryable)
+                .execute(&app.db)
+                .await?;
             if kind == "judge" {
                 crate::judging::mark_failed(&app, id, lease, &payload).await?;
             }
