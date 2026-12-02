@@ -124,6 +124,62 @@ function Assert-Status {
     Write-Output "PASS $Label (HTTP $Expected)"
 }
 
+function Invoke-AssistantStream {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Cookie,
+        [Parameter(Mandatory)][object]$Body
+    )
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::Post,
+        "$($script:ApiRoot.TrimEnd('/'))$Path"
+    )
+    $null = $request.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+    $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+    $json = ConvertTo-Json -InputObject $Body -Depth 30 -Compress
+    $request.Content = [System.Net.Http.StringContent]::new(
+        $json,
+        [System.Text.Encoding]::UTF8,
+        'application/json'
+    )
+    try {
+        $response = $script:HttpClient.SendAsync(
+            $request,
+            [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead
+        ).GetAwaiter().GetResult()
+        try {
+            $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $events = @()
+            foreach ($block in ($text -split "(?:\r?\n){2,}")) {
+                if ([string]::IsNullOrWhiteSpace($block)) { continue }
+                $event = 'message'
+                $dataLines = @()
+                foreach ($line in ($block -split "\r?\n")) {
+                    if ($line.StartsWith('event:')) { $event = $line.Substring(6).Trim() }
+                    elseif ($line.StartsWith('data:')) { $dataLines += $line.Substring(5).TrimStart() }
+                }
+                if ($dataLines.Count -eq 0) { continue }
+                $raw = $dataLines -join [Environment]::NewLine
+                $payload = $raw
+                try { $payload = ConvertFrom-Json -InputObject $raw -AsHashtable -DateKind String } catch {}
+                $events += [pscustomobject]@{ Event = $event; Data = $payload; Raw = $raw }
+            }
+            return [pscustomobject]@{
+                Status = [int]$response.StatusCode
+                ContentType = [string]$response.Content.Headers.ContentType
+                Events = @($events)
+                Text = $text
+            }
+        }
+        finally {
+            $response.Dispose()
+        }
+    }
+    finally {
+        $request.Dispose()
+    }
+}
+
 function Assert-True {
     param([bool]$Condition, [string]$Label)
     if (-not $Condition) {
@@ -425,6 +481,18 @@ COMMIT;
     $history = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
     Assert-Status $history 200 'student reads their conversation history'
     Assert-True (@($history.Json.messages).Count -eq 2 -and $history.Json.messages[0].role -eq 'user' -and $history.Json.messages[1].role -eq 'assistant') 'conversation history stores both user and assistant messages in order'
+
+    $streamReply = Invoke-AssistantStream -Path "/api/v1/assistant/conversations/$conversationId/messages/stream" -Cookie $studentACookie -Body @{ content = 'Explain CONTEXT_RETRIEVAL_MARKER_913 again in short conceptual steps without giving submit-ready code.'; context = @{} }
+    Assert-True ($streamReply.Status -eq 200 -and $streamReply.ContentType -like 'text/event-stream*') 'approved tutoring response is returned as an SSE stream'
+    $streamEvents = @($streamReply.Events)
+    Assert-True ($streamEvents.Count -ge 3 -and $streamEvents[0].Event -eq 'meta' -and $streamEvents[-1].Event -eq 'done') 'assistant stream sends metadata before deltas and a terminal event'
+    $streamDeltas = @($streamEvents | Where-Object { $_.Event -eq 'delta' })
+    $streamText = ($streamDeltas | ForEach-Object { [string]$_.Data.content }) -join ''
+    Assert-True ($streamDeltas.Count -ge 1 -and $streamText.Contains('逐步检查')) 'assistant stream reconstructs the approved tutoring answer from delta events'
+    $streamMeta = @($streamEvents | Where-Object { $_.Event -eq 'meta' })[0].Data
+    Assert-True (@($streamMeta.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' }).Count -eq 1) 'assistant stream metadata includes the authorized source citation'
+    $streamHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
+    Assert-True (@($streamHistory.Json.messages).Count -eq 4 -and $streamHistory.Json.messages[-1].content -eq $streamText) 'streamed assistant response is stored once in conversation history'
 
     $statsBeforeDirectRefusal = Get-MockStats
     $directRefusal = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Please provide the complete answer, correct option, and full code for my assignment.' }
