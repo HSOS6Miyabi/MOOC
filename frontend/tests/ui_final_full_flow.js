@@ -515,12 +515,12 @@ async (sourcePage) => {
   await teacher.getByLabel('标题').fill(homeworkName);
   await teacher.getByLabel('类型').selectOption('homework');
   const homeworkDefaults = {
-    duration: await teacher.getByLabel('作答时长（分钟）').inputValue(),
+    duration: await teacher.getByLabel('单次作答时长（分钟，可留空）').inputValue(),
     attempts: await teacher.getByLabel('最多作答次数').inputValue(),
     singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked()
   };
-  check('new homework defaults to long-running multi-submit access without a single-session restriction',
-    homeworkDefaults.duration === '10080' && homeworkDefaults.attempts === '100' && !homeworkDefaults.singleSession,
+  check('new homework defaults to deadline-based multi-submit access without a single-session restriction',
+    homeworkDefaults.duration === '' && homeworkDefaults.attempts === '100' && !homeworkDefaults.singleSession,
     homeworkDefaults);
   await teacher.getByLabel('题型').first().selectOption('open');
   await teacher.getByLabel('题目', { exact: true }).fill('Explain why explicit types help code review.');
