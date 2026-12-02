@@ -79,7 +79,7 @@ $piston=Send-JsonBytes POST "$($PistonRoot.TrimEnd('/'))/api/v2/execute" '' $pis
 
 $encodingSource='public class Solution { public static void main(String[] a){ System.out.println("file.encoding="+System.getProperty("file.encoding")); System.out.println("native.encoding="+System.getProperty("native.encoding")); System.out.println("stdout.encoding="+System.getProperty("stdout.encoding")); } }'
 $encodingBody=@{language='java';version='21.0.0';files=@(@{name='student/Solution.java';content=$encodingSource});args=@('stdin','256','Solution');stdin='';compile_timeout=60000;compile_cpu_time=30000;compile_memory_limit=1073741824;run_timeout=5000;run_cpu_time=3000;run_memory_limit=536870912}
-$encoding=Send-JsonBytes POST 'http://127.0.0.1:18321/api/v2/execute' '' $encodingBody
+$encoding=Send-JsonBytes POST "$($PistonRoot.TrimEnd('/'))/api/v2/execute" '' $encodingBody
 [IO.File]::WriteAllBytes((Join-Path $outDir 'piston-encoding-response.raw'),$encoding.Bytes)
 
 $summary=[ordered]@{
