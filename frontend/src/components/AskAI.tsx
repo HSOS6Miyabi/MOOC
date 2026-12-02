@@ -66,10 +66,12 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
    await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
     if(current!==generation.current)return;
     if(event==='meta'){
-     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:data.id||pendingId,sources:data.sources||[]}:message));
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,server_id:data.id||null,sources:data.sources||[]}:message));
     }else if(event==='delta'){
      const delta=String(data?.content||'');
-     setMessages(previous=>previous.map(message=>(message.id===pendingId||message.id===data?.id)?{...message,content:(message.content||'')+delta}:message));
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,content:(message.content||'')+delta}:message));
+    }else if(event==='done'){
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:message.server_id||data?.id||pendingId,server_id:undefined}:message));
     }
    });
    if(current===generation.current){
