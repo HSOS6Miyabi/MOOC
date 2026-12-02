@@ -204,7 +204,7 @@ function Start-MockAndApi {
     $script:MockProcess = Start-TestProcess -FilePath $node.Source -ArgumentList @($mockScript, [string]$MockPort) -WorkingDirectory $script:ProjectRoot
     Wait-HttpReady -Root $script:MockRoot -Path '/__health' -Process $script:MockProcess -Label 'OpenAI-compatible mock'
 
-    $environmentNames = @('DATABASE_URL', 'ADMIN_TOKEN', 'BIND_ADDRESS', 'PUBLIC_URL', 'AI_BASE_URL', 'AI_MODEL', 'RUST_LOG')
+    $environmentNames = @('DATABASE_URL', 'ADMIN_TOKEN', 'BIND_ADDRESS', 'PUBLIC_URL', 'AI_BASE_URL', 'AI_MODEL', 'AI_MODEL_CONCURRENCY', 'ASSISTANT_MODEL_PRIORITY', 'ASSISTANT_CONCURRENCY', 'ASSISTANT_RATE_LIMIT_PER_MINUTE', 'ASSISTANT_PROMPT_PREFIX', 'RUST_LOG')
     $previousEnvironment = @{}
     foreach ($name in $environmentNames) {
         $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -216,6 +216,11 @@ function Start-MockAndApi {
         $env:PUBLIC_URL = $script:AllowedOrigin
         $env:AI_BASE_URL = "$($script:MockRoot)/v1"
         $env:AI_MODEL = 'smartcourse-test-model'
+        $env:AI_MODEL_CONCURRENCY = '1'
+        $env:ASSISTANT_MODEL_PRIORITY = '31'
+        $env:ASSISTANT_CONCURRENCY = '2'
+        $env:ASSISTANT_RATE_LIMIT_PER_MINUTE = '3'
+        $env:ASSISTANT_PROMPT_PREFIX = 'ASSISTANT_PROMPT_MARKER_2026'
         $env:RUST_LOG = 'warn'
         $script:ApiProcess = Start-TestProcess -FilePath $Executable -WorkingDirectory $script:ProjectRoot
     }
@@ -416,6 +421,7 @@ COMMIT;
     $retrievalStats = Get-MockStats
     $retrievalPayload = ConvertTo-Json -InputObject $retrievalStats.lastGenerationMessages -Depth 30 -Compress
     Assert-True ($retrievalPayload.Contains('CONTEXT_RETRIEVAL_MARKER_913')) 'retrieved lesson content is present in the tutoring model context'
+    Assert-True ($retrievalPayload.Contains('ASSISTANT_PROMPT_MARKER_2026')) 'configured institution tutoring prompt is present in the model context'
     $history = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
     Assert-Status $history 200 'student reads their conversation history'
     Assert-True (@($history.Json.messages).Count -eq 2 -and $history.Json.messages[0].role -eq 'user' -and $history.Json.messages[1].role -eq 'assistant') 'conversation history stores both user and assistant messages in order'
@@ -498,13 +504,13 @@ COMMIT;
     $statsAfterReview = Get-MockStats
     Assert-True ($statsAfterReview.classifications -eq ($statsBeforeReview.classifications + 1) -and $statsAfterReview.generations -eq ($statsBeforeReview.generations + 1) -and $statsAfterReview.reviews -eq ($statsBeforeReview.reviews + 1)) 'unsafe model output passes through classifier, generator, and reviewer'
 
-    for ($index = 2; $index -le 5; $index++) {
+    for ($index = 2; $index -le 3; $index++) {
         $rateResponse = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = "Explain concept $index in one short sentence." }
         Assert-Status $rateResponse 200 "student sends permitted rate-limit question $index"
     }
     $statsBeforeRateLimit = Get-MockStats
     $rateLimited = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$studentBConversationId/messages" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain one more concept.' }
-    Assert-Status $rateLimited 429 'per-user assistant request limit is enforced'
+    Assert-Status $rateLimited 429 'configured per-user assistant request limit of three per minute is enforced'
     $statsAfterRateLimit = Get-MockStats
     Assert-True ($statsAfterRateLimit.classifications -eq $statsBeforeRateLimit.classifications -and $statsAfterRateLimit.generations -eq $statsBeforeRateLimit.generations -and $statsAfterRateLimit.reviews -eq $statsBeforeRateLimit.reviews) 'rate-limited request is not sent to the model'
 
