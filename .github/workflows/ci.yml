@@ -150,6 +150,28 @@ jobs:
           if-no-files-found: error
           path: frontend/dist/
 
+
+  production-container-build:
+    name: Production container image
+    needs: browser-runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image with reusable Buildx cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          tags: smartcourse:ci
+          load: true
+          cache-from: type=gha,scope=smartcourse-production-image
+          cache-to: type=gha,mode=max,scope=smartcourse-production-image
+      - name: Verify production image runtime user and files
+        run: |
+          docker run --rm --entrypoint sh smartcourse:ci -c 'test "$(id -u)" = 10001 && test -x /usr/local/bin/smartcourse && test -f /app/frontend/dist/index.html'
+
+
   assistant-regression:
     name: AI tutoring and assessment context
     needs: build-and-unit
