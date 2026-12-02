@@ -117,11 +117,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     setStatus('正在上传视频');
     asset=await upload(file,false,setProgress,controller.signal);
    }else if(method==='browser'){
-    if(!sourceAsset){
-     setStatus('正在上传并保留原视频');
-     const original=await upload(file,false,setProgress,controller.signal);
-     setSourceAsset(original);
-    }
+    const original=await readySource(controller.signal);
     check(controller.signal);
     setStatus('正在加载并使用浏览器多线程编码');
     const {encodeVideo}=await import('../lib/browserEncoding');
@@ -129,6 +125,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     check(controller.signal);
     setStatus('正在上传优化版本');
     asset=await upload(encoded,false,setProgress,controller.signal);
+    await request(`/assets/${asset.id}/original`,'POST',{source_asset_id:original.id},controller.signal);
    }else{
     const source=await readySource(controller.signal);
     check(controller.signal);
