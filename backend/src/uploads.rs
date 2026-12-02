@@ -185,28 +185,51 @@ async fn complete(
     let mut total = 0;
     for (position, part) in parts.iter().enumerate() {
         if part.get::<i32, _>("position") != position as i32 {
+            drop(file);
+            let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
             return Err(bad("分片不完整"));
         }
         let mut input =
             tokio::fs::File::open(app.storage.join(part.get::<String, _>("path"))).await?;
         let copied = tokio::io::copy(&mut input, &mut file).await?;
         if copied != part.get::<i32, _>("size") as u64 {
+            drop(file);
+            let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
             return Err(bad("分片长度不匹配"));
         }
         total += copied;
     }
     file.flush().await?;
+    drop(file);
     if total != row.get::<i64, _>("size") as u64 {
+        let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
         return Err(bad("合并文件大小不匹配"));
     }
-    crate::assets::validate_document(std::fs::File::open(app.storage.join(&path))?, &extension)
-        .map_err(|error| bad(&error.to_string()))?;
+    let metadata = if matches!(extension.as_str(), "docx" | "pptx" | "xlsx") {
+        let full_path = app.storage.join(&path);
+        let document_extension = extension.clone();
+        match tokio::task::spawn_blocking(move || {
+            crate::assets::validate_document(std::fs::File::open(&full_path)?, &document_extension)?;
+            crate::assets::office_metadata(std::fs::File::open(&full_path)?, &document_extension)
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+        {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
+                return Err(bad(&error.to_string()));
+            }
+        }
+    } else {
+        json!({})
+    };
     let state = if extension == "pdf" {
         "ready"
     } else {
         "processing"
     };
-    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(asset).bind(user.id).bind(name).bind(path).bind(mime).bind(total as i64).bind(state).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(asset).bind(user.id).bind(name).bind(path).bind(mime).bind(total as i64).bind(state).bind(&metadata).execute(&mut *tx).await?;
     if state == "processing" {
         sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
             .bind(Uuid::new_v4())
@@ -242,7 +265,7 @@ async fn complete(
         }
     }
     Ok(Json(
-        json!({"id":asset,"url":format!("/api/v1/assets/{asset}"),"state":state,"media_type":mime,"size":total,"metadata":{}}),
+        json!({"id":asset,"url":format!("/api/v1/assets/{asset}"),"state":state,"media_type":mime,"size":total,"metadata":metadata}),
     ))
 }
 
