@@ -12,7 +12,7 @@
 | R06 | 课程正文与可选视频、文档 | 正文和可选媒体已实现，主要浏览器流程通过 | Markdown、视频及文档专项 |
 | R07 | 资料在线查看和管理 | 管理及 PDF.js 查看器已编写 | Office 转换和 PDF.js PC/手机查看通过 |
 | R08 | 班级、课程和资料讨论，楼层回复 | 班级及课程主要浏览器流程通过，资料与权限扩展检查待完成 | 已检查回复与两张图片评论 |
-| R09 | 编码器质量、编码努力程度及浏览器/远程选择 | 服务器编码通过；浏览器 VP9 尚未通过，正在构建自定义多线程核心 | tests/media_worker.integration.ps1 |
+| R09 | 编码器质量、编码努力程度及浏览器/远程选择 | 服务器编码通过；浏览器原生 VP9/Opus 已改用 WebCodecs 实现，待完整流程测试 | tests/media_worker.integration.ps1 与 frontend/tests/browser_media_e2e.cjs |
 | R10 | 学习进度、阅读时长及统计图表 | 事件、进度、续播、图表、筛选及导出已编写 | tests/learning_content_http.ps1 通过，图表已显示，完整自动化和导出内容复核进行中 |
 | R11 | 多班成员、入班链接、有效期、人数和审批 | 后端和邀请入班主要浏览器流程通过 | tests/classroom_identity_http.ps1 |
 | R12 | 作业考试、选择/填空/开放题/Java 判题 | 接口和界面已编写，后端、Java 异步执行及主要界面专项检查通过 | tests/assessment_http.ps1 与 tests/java-judge/；五题型、自动保存、刷新恢复及教师评分浏览器检查通过 |
