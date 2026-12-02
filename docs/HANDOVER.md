@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-主要业务代码已编写，基础构建、课堂和身份协议、考试 HTTP、主要管理与考试浏览器流程已检查。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md 中的阶段状态及待完成工作，再检查当前文件，避免覆盖期间发生的修改。
+当前仓库内业务实现、构建缓存、跨平台测试脚本和统一 CI 已完成。CI run #179（提交 029d6706aa33981a64109b1a33a9fd5cb927d531）的 12 个验证任务全部成功，最终 Full validation 成功。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md，再修改对应模块。
 
 测试脚本支持 Windows PowerShell 7 和 Linux PowerShell 7。CI 通过独立 PostgreSQL 服务、临时数据库、Docker 网络和合成用户运行各专项；共享 Rust 二进制与前端构建产物在同一次工作流中复用。开发入口默认使用 API 18300 和前端 5173，测试脚本按需使用独立端口。
 
@@ -18,9 +18,9 @@
 
 ## 验证要求
 
-各阶段验证对应业务行为。重点检查跨班权限、文件授权、Markdown 安全、WebP 转换、浏览器编码延迟加载、异步任务恢复、重复提交、安全考试全站限制及 AI 辅导范围。
+当前自动化范围已经在 CI run #179 完整执行：身份/课堂、共享内容、作业考试、AI、质量审阅、相似度、浏览器 VP9/上传/三角色动态 UI、Java 21/Piston、Java 异步/UTF-8、生产 Compose、媒体 Worker 生命周期、备份恢复、200 人容量和交付媒体全部成功。
 
-历史完整业务流程、200 名学生并发考试和备份恢复已经通过。当前主分支进一步把身份/课堂、共享内容、作业考试、质量审阅、相似度、Java 异步与 UTF-8、生产 Compose、媒体 Worker 生命周期、部署配置解析、动态 PDF.js 和完整 UI 全部纳入统一 CI；媒体故障注入在上传结构校验之后进行，避免绕过当前 Office 文件校验。这些新增或改写后的流程在最新 `Full validation` 成功前仍按待测试处理。真实 NVENC 使用独立的 NVIDIA 硬件工作流，机构 CAS/LDAP 使用部署环境进行最终接入检查。当前未完成项目与版本记录见 IMPLEMENTATION.md。
+目标部署环境仍需执行两项环境相关检查：使用真实 NVIDIA GPU 运行 `.github/workflows/nvenc-hardware.yml`，以及使用机构实际 CAS/LDAP 完成服务注册和属性映射确认。二者不需要修改当前业务实现。
 
 ## 构建缓存
 

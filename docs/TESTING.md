@@ -53,39 +53,20 @@
 
 ## 最新完整业务验证
 
-CI run #76（GitHub Actions 46914917824，提交 `ea1429af7046276b710f97e519539d8af614ee3b`）全部通过。该提交之后到业务状态更新时没有业务代码或业务测试脚本变化，仅修改 CI、构建缓存脚本和文档。
+CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）的 12 个任务全部成功，最终 `Full validation` 汇总成功。
 
-- 浏览器媒体：12 项断言全部通过。实际 MP4 经浏览器 FFmpeg 9.0.2 转为 VP9 + 48 kHz Vorbis，96×54、12 fps 保持一致；Chromium 可播放；编码取消、multipart 上传取消、分片取消后续传和按需加载全部通过。
-- 三角色完整 UI：37 项断言全部通过。覆盖教师、学生、管理员，课程与资料集、入班前权限拒绝、讨论、作业、Java 编辑、AI 作业上下文、人工评分、安全考试、统计图表、CSV 导出以及 390px/1440px 页面宽度；浏览器运行错误为 0，除预期的资料讨论 403 外没有异常写请求。
-- Java 21/Piston：10 个直接运行用例全部通过，真实 judge Worker 持久化 Java 任务通过。
-- 交付端口媒体：10 项断言全部通过。API 18300、Vite 5173、真实媒体 Worker、ffprobe 和 VP9 输出均正常。
-- AI 作业上下文：专项回归通过，未开始、未开放和未分配题目场景均由自动化检查。
-
-
-## 当前主分支验证范围
-
-CI 已扩展为统一的 `Full validation` 汇总，只有下列全部任务成功时才通过：
-
-- FFmpeg Release 运行时、固定源码、PowerShell/Python/Node 测试脚本语法检查。
-- Rust `cargo fmt --check`、`cargo check`、`cargo test`、应用构建及前端构建。
-- CAS/LDAP 模拟协议、教学班、共享内容、学习统计、作业考试和安全考试 HTTP 回归。
-- AI 助教上下文、质量审阅和相似度。
-- 浏览器 VP9、上传取消与续传、三角色动态完整 UI。
-- Piston Java 21、直接 UTF-8/JUnit、Java 异步判题、失败重试和端到端 UTF-8。
-- 生产 Compose、完整媒体 Worker、取消/超时/进程清理生命周期；无效 Office 文档必须在上传入口返回 400，Worker 故障通过合法上传后破坏隔离存储文件注入。
-- 部署环境样例和应用/同机判题/远程判题/TLS 代理 Compose 配置解析。
-- 备份恢复、200 名学生并发考试、API 18300/Vite 5173 交付媒体流程。
-- 无 GPU 托管 Runner 上的 NVENC 能力误报检查。
-
-动态 UI 流程已经加入三次内容修订、修订 1 恢复到编辑器、教学班关联设置持久化、动态 PDF 上传、PDF.js 1440px 与 390px 渲染、PDF 文本层、禁止原文件下载，以及 AI 面板连续开关。旧的固定日期/固定账号 UI 脚本已经删除。以上新增范围在最新主分支完整 CI 成功前仍按待测试记录。
-
-生产 Compose 回归已经确认随机生成的验证环境不会被 GitHub Actions 顶层环境变量覆盖。媒体集成同时验证上传结构校验和 Worker 故障恢复：无效 DOCX 在入口返回 400，合法 DOCX 上传后由一次性 root 容器仅在隔离测试存储中替换源文件，以验证 Worker 失败、进程清理和人工重试恢复。日志产物只收集验证 JSON、容器日志、合成清单和下载结果，避免读取 LibreOffice 私有运行目录。部署配置已补齐环境样例和 Worker 参数，并加入 `docker compose config --quiet` 检查。上述改动在最新主分支 `Full validation` 成功前仍按待测试记录。
-
-Markdown 双模式自动化按 MDXEditor 3.55.0 上游浏览器测试一致的 `radio` 语义定位 `Source mode` 和 `Rich text`，源码区使用 `.mdxeditor-source-editor .cm-content`，随后验证源码修改在富文本模式保留。该修订与多图 WebP、修订历史、教学班关联设置和 PDF.js 动态检查仍以最新完整浏览器流程结果为准。
-
-真实 NVIDIA 编码使用 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。该工作流需要带 `self-hosted, linux, x64, nvidia` 标签的 Runner，实际检查 H.264 NVENC 和 HEVC NVENC；未在真实 GPU 上运行前不计为已验证。
-
-
+- 浏览器媒体：12/12 断言通过。实际 MP4 在浏览器中转为 VP9 + 48 kHz Vorbis，尺寸和帧率保持；Chromium 播放、取消、multipart 取消、分片续传和按需加载通过。
+- 动态三角色 UI：49/49 断言通过，浏览器运行错误为 0，异常写请求为 0。覆盖课程与资料、动态 PDF.js、三次修订与旧版恢复、教学班关联设置、讨论、作业、Java 编辑、AI 上下文、人工评分、安全考试、统计 CSV、管理员角色及 390px/1440px 页面。
+- Piston Java 21：10/10 直接运行用例通过；Java 异步流程完成 start/save/run/submit、JUnit 全对/部分/编译失败、人工覆盖、重新评分和失败任务重试。
+- Java UTF-8：请求原始 UTF-8、数据库任务参数、Piston 直接输出、数据库任务结果和 API 最终返回均保持“固定中文-UTF8-测试”；直接 JUnit 中文输出通过。
+- 身份/课堂/学习/作业考试 HTTP：CAS/LDAP 模拟协议、课堂权限、共享内容、学习统计、作业考试和安全考试全部通过。
+- AI：助教上下文、质量审阅和相似度专项全部通过。
+- 生产 Compose：health、UID 10001、COOP/COEP、管理员登录、JSON 404、文件上传、DOCX 转 PDF、环境变量传递和非 root 命名卷写入全部通过。
+- 媒体 Worker：DOCX/PPTX/XLSX、透明 WebP、VP9、取消、超时、子进程清理和人工重试流程通过。
+- 备份恢复：空数据库恢复成功；SQL 行与文件一致；非空数据库和非空目录均正确拒绝。
+- 200 名学生并发考试：会话、开始、保存、提交均为 200/200 成功，HTTP/传输错误为 0，数据库 200 份答卷全部正确评分。本次 p95 分别为 288.26、183.09、150.55、161.11 毫秒。
+- 交付端口媒体：11/11 断言通过，API 18300、Vite 5173、真实媒体 Worker、VP9 输出和无 GPU 环境下的 NVENC 能力声明均正确。
+- FFmpeg/Piston Release 缓存、固定源码包、Cargo/pnpm/Playwright/Buildx 缓存和共享构建产物均在本次 CI 中实际使用并通过校验。
 
 ## 媒体服务已通过的检查
 
@@ -93,7 +74,7 @@ Markdown 双模式自动化按 MDXEditor 3.55.0 上游浏览器测试一致的 `
 
 更新镜像的定向生命周期检查也已通过：测试专用转换程序产生可观察的子进程，验证运行中取消、5 秒超时后三次失败、进程组清理，以及修复后手动重试成功。真实文档转换和故障注入分别验证。
 
-这些结果来自对应批次镜像，不覆盖之后新增的 Office 上传结构校验和 Docker 构建缓存优化；相关检查留待下一批。媒体测试脚本为 tests/media_worker.integration.ps1，临时日志保存在 tests/.local/，测试容器已停止。
+上述媒体范围已在 CI run #179 使用当前生产镜像重新执行并通过。媒体测试脚本为 tests/media_worker.integration.ps1，运行产物保存在 tests/.local/ 并由 CI 收集，测试容器和网络在结束时清理。
 
 ## 身份协议检查
 
@@ -141,11 +122,11 @@ tests/similarity_review.integration.ps1 通过阈值边界、学生访问限制�
 
 ## 继续验证
 
-当前待确认的是最新主分支完整 CI、真实 NVIDIA GPU 和机构实际 CAS/LDAP。普通托管 CI 的所有可自动化范围均已配置；任何新增或修改过的模块只有在对应完整流程成功后才能更新为已验证。
+普通托管 CI 的全部可自动化范围已在 run #179 通过。上线前仅需在目标环境执行真实 NVIDIA GPU 编码检查和机构实际 CAS/LDAP 接入检查。
 
 ## 最终 Playwright 全流程测试
 
-最终三角色 Playwright 流程已经在 CI run #76 通过，并与身份/课堂、内容学习、媒体、作业考试、Java、质量审阅、相似度、备份恢复和容量等专项测试共同构成当前业务验证集合。对应流程和受影响功能在修改后重新检查。
+最终三角色 Playwright 流程已经在 CI run #179 以动态数据重新执行并通过 49 项断言，并与身份/课堂、内容学习、媒体、作业考试、Java、质量审阅、相似度、备份恢复和容量等专项共同构成当前业务验证集合。后续修改对应模块时需重新执行相关完整流程。
 
 覆盖管理员、教师、学生三种角色，以及 PC 和手机尺寸，至少包括：
 
