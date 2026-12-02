@@ -6,6 +6,22 @@ import AskAI from '../components/AskAI';
 import QualityReview from '../components/QualityReview';
 import JudgeTaskStatus from '../components/JudgeTaskStatus';
 import ManualGrade from '../components/ManualGrade';
+
+function QuestionAttachments({attemptId,attachments}:{attemptId:string;attachments:any[]}){
+ if(!attachments?.length)return null;
+ return <div className="question-attachments" aria-label="题目附件">{attachments.map(attachment=>{
+  const url=`/api/v1/attempts/${attemptId}/assets/${attachment.id}`;
+  const preview=`${url}/preview`;
+  return <div className="question-attachment" key={attachment.id}>
+   {String(attachment.media_type||'').startsWith('image/')
+    ?<img src={url} alt={attachment.name||'题目图片'} loading="lazy"/>
+    :<span className="attachment-icon" aria-hidden="true">📎</span>}
+   <div><strong>{attachment.name||'题目附件'}</strong><small>{attachment.media_type||'文件'}</small></div>
+   <a className="text-button" href={attachment.preview_ready?preview:url} target="_blank" rel="noreferrer">{attachment.preview_ready?'预览':'打开'}</a>
+  </div>;
+ })}</div>;
+}
+
 export default function Attempt({id,onBack,secure=false,classId,userId}:{id:string;onBack?:()=>void;secure?:boolean;classId?:string;userId?:string}){
  const [data,setData]=useState<any>(null),[answers,setAnswers]=useState<any>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now()),[fullscreen,setFullscreen]=useState(!!document.fullscreenElement);
  const current=useRef<any>(null),draft=useRef<any>({}),dirty=useRef(false),saving=useRef<Promise<void>|null>(null),submitting=useRef(false),loadSequence=useRef(0);
@@ -21,7 +37,7 @@ export default function Attempt({id,onBack,secure=false,classId,userId}:{id:stri
  const working=data.status==='working'&&!data.can_manage,remaining=Math.max(0,Math.ceil((new Date(data.deadline).getTime()-now)/1000));
  return <><PageHeading eyebrow={secure?'SECURE EXAM':'ASSESSMENT'} title={data.title} description={working?`剩余 ${Math.floor(remaining/60)} 分 ${remaining%60} 秒`:data.status==='working'?'学生正在作答':'作答已提交'}>{!secure&&data.status!=='working'&&<button className="secondary" onClick={()=>void load().catch(e=>setError(e.message))}>刷新评分</button>}{onBack&&!secure&&<button className="secondary" onClick={async()=>{try{await save();onBack();}catch(e){setError((e as Error).message);}}}>返回列表</button>}</PageHeading><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}{working&&data.config.require_fullscreen&&!fullscreen&&<Panel><p>本次考试要求保持全屏，离开全屏会被记录。</p><button onClick={()=>void document.documentElement.requestFullscreen().catch(e=>setError(e.message))}>进入全屏</button></Panel>}
  {data.config.instructions&&<Panel><p className="preserve-lines">{data.config.instructions}</p></Panel>}
- {working&&data.config.require_fullscreen&&!fullscreen?<Panel><p>进入全屏后显示试题。</p></Panel>:secure&&!working?<Panel title="考试已提交"><p>请等待统一结束时间或教师解除安全考试模式。</p></Panel>:<>{data.questions.map((q:any,index:number)=><Panel key={q.id} title={`${index+1}. ${q.prompt}`}><p className="muted">{q.points} 分</p>{q.type==='single'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="radio" name={q.id} disabled={!working} checked={answers[q.id]===option.id} onChange={()=>change(q.id,option.id)}/><span>{option.id}. {option.text}</span></label>)}{q.type==='multiple'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="checkbox" disabled={!working} checked={(answers[q.id]||[]).includes(option.id)} onChange={e=>change(q.id,e.target.checked?[...(answers[q.id]||[]),option.id]:(answers[q.id]||[]).filter((v:string)=>v!==option.id))}/><span>{option.id}. {option.text}</span></label>)}{['fill','open'].includes(q.type)&&<textarea aria-label={`第 ${index+1} 题答案`} disabled={!working} rows={q.type==='open'?6:2} value={answers[q.id]||''} onChange={e=>change(q.id,e.target.value)}/>} {q.type==='java'&&<JavaAnswer attemptId={id} question={q} value={answers[q.id]} onChange={value=>change(q.id,value)} readOnly={!working}/>}
+ {working&&data.config.require_fullscreen&&!fullscreen?<Panel><p>进入全屏后显示试题。</p></Panel>:secure&&!working?<Panel title="考试已提交"><p>请等待统一结束时间或教师解除安全考试模式。</p></Panel>:<>{data.questions.map((q:any,index:number)=><Panel key={q.id} title={`${index+1}. ${q.prompt}`}><p className="muted">{q.points} 分</p><QuestionAttachments attemptId={id} attachments={q.attachments||[]}/>{q.type==='single'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="radio" name={q.id} disabled={!working} checked={answers[q.id]===option.id} onChange={()=>change(q.id,option.id)}/><span>{option.id}. {option.text}</span></label>)}{q.type==='multiple'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="checkbox" disabled={!working} checked={(answers[q.id]||[]).includes(option.id)} onChange={e=>change(q.id,e.target.checked?[...(answers[q.id]||[]),option.id]:(answers[q.id]||[]).filter((v:string)=>v!==option.id))}/><span>{option.id}. {option.text}</span></label>)}{['fill','open'].includes(q.type)&&<textarea aria-label={`第 ${index+1} 题答案`} disabled={!working} rows={q.type==='open'?6:2} value={answers[q.id]||''} onChange={e=>change(q.id,e.target.value)}/>} {q.type==='java'&&<JavaAnswer attemptId={id} question={q} value={answers[q.id]} onChange={value=>change(q.id,value)} readOnly={!working}/>}
  {data.can_manage&&data.status!=='working'&&q.type==='java'&&<QualityReview attemptId={id} questionId={q.id} onApplied={async()=>{await load();setNotice('质量审阅计分权重已保存。');}}/>}
  {data.can_manage&&data.grading[q.id]?.job_id&&<JudgeTaskStatus id={data.grading[q.id].job_id} onChange={()=>void load().catch(e=>setError(e.message))}/>}
  {data.status!=='working'&&q.answer!==undefined&&<div className="grade-feedback"><strong>参考答案：{Array.isArray(q.answer)?q.answer.join('、'):String(q.answer)}</strong>{q.explanation&&<p className="preserve-lines">{q.explanation}</p>}</div>}
