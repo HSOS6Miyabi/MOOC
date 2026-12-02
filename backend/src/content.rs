@@ -248,7 +248,7 @@ async fn validate_images(
                 .strip_prefix("/api/v1/assets/")
                 .and_then(|s| s.parse::<Uuid>().ok())
                 .ok_or(bad("正文图片必须先上传到本站"))?;
-            let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='image/webp' AND a.state='ready' AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4)))")
+            let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='image/webp' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4)))")
    .bind(id).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
             if !yes {
                 return Err(bad("正文图片不可用或没有使用权限"));
@@ -285,7 +285,7 @@ async fn validate_item(
         return Err(bad("只有视频课程可以配置字幕"));
     }
     if let Some(subtitle) = subtitle {
-        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='text/vtt' AND a.state='ready' AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND i.subtitle_asset_id=a.id) OR EXISTS(SELECT 1 FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$4 AND r.snapshot->>'subtitle_asset_id'=$1::text)))").bind(subtitle).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
+        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='text/vtt' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND i.subtitle_asset_id=a.id) OR EXISTS(SELECT 1 FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$4 AND r.snapshot->>'subtitle_asset_id'=$1::text)))").bind(subtitle).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
         if !yes {
             return Err(bad("字幕文件不可用或没有使用权限"));
         }
@@ -301,7 +301,7 @@ async fn validate_item(
         return Err(bad("请选择主要文件"));
     }
     if let Some(asset) = asset {
-        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND (i.asset_id=a.id OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.item_id=i.id AND r.asset_id=a.id)))) AND a.state='ready' AND ($5 IN ('file','content') OR ($5='video' AND a.media_type LIKE 'video/%') OR ($5='document' AND (a.media_type='application/pdf' OR a.media_type LIKE 'application/vnd.openxmlformats-officedocument.%'))))").bind(asset).bind(user.id).bind(user.platform_role=="admin").bind(collection).bind(kind).fetch_one(&app.db).await?;
+        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND (i.asset_id=a.id OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.item_id=i.id AND r.asset_id=a.id)))) AND a.state='ready' AND a.recycle_at IS NULL AND ($5 IN ('file','content') OR ($5='video' AND a.media_type LIKE 'video/%') OR ($5='document' AND (a.media_type='application/pdf' OR a.media_type LIKE 'application/vnd.openxmlformats-officedocument.%'))))").bind(asset).bind(user.id).bind(user.platform_role=="admin").bind(collection).bind(kind).fetch_one(&app.db).await?;
         if !yes {
             return Err(bad("文件尚未就绪或没有访问权限"));
         }
