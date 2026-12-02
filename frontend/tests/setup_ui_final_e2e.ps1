@@ -162,6 +162,7 @@ if ([string]::IsNullOrWhiteSpace($adminId)) {
 $suffix = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $teacherUser = "it-ui-e2e-teacher-$suffix"
 $studentUser = "it-ui-e2e-student-$suffix"
+$studentNo = "E2E$suffix"
 $teacherId = [guid]::NewGuid().ToString()
 $studentId = [guid]::NewGuid().ToString()
 $teacherSession = New-SessionToken
@@ -169,6 +170,7 @@ $studentSession = New-SessionToken
 $adminSession = New-SessionToken
 $teacherUserSql = ConvertTo-SqlLiteral $teacherUser
 $studentUserSql = ConvertTo-SqlLiteral $studentUser
+$studentNoSql = ConvertTo-SqlLiteral $studentNo
 $teacherNameSql = ConvertTo-SqlLiteral "UI E2E Teacher $suffix"
 $studentNameSql = ConvertTo-SqlLiteral "UI E2E Student $suffix"
 $teacherIdSql = ConvertTo-SqlLiteral $teacherId
@@ -178,9 +180,9 @@ $studentSessionSql = ConvertTo-SqlLiteral $studentSession
 $adminSessionSql = ConvertTo-SqlLiteral $adminSession
 $setupSql = @"
 BEGIN;
-INSERT INTO users(id,username,display_name,platform_role,external_id) VALUES
-($teacherIdSql,$teacherUserSql,$teacherNameSql,'teacher',$teacherUserSql),
-($studentIdSql,$studentUserSql,$studentNameSql,'student',$studentUserSql);
+INSERT INTO users(id,username,display_name,platform_role,external_id,student_no) VALUES
+($teacherIdSql,$teacherUserSql,$teacherNameSql,'teacher',$teacherUserSql,''),
+($studentIdSql,$studentUserSql,$studentNameSql,'student',$studentUserSql,$studentNoSql);
 INSERT INTO sessions(token,user_id,expires_at) VALUES
 ($teacherSessionSql,$teacherIdSql,now()+interval '8 hours'),
 ($studentSessionSql,$studentIdSql,now()+interval '8 hours'),
@@ -197,7 +199,7 @@ $config = [ordered]@{
     users = [ordered]@{
         admin = [ordered]@{ username = 'admin'; session = $adminSession }
         teacher = [ordered]@{ username = $teacherUser; displayName = "UI E2E Teacher $suffix"; session = $teacherSession }
-        student = [ordered]@{ username = $studentUser; displayName = "UI E2E Student $suffix"; session = $studentSession }
+        student = [ordered]@{ username = $studentUser; displayName = "UI E2E Student $suffix"; studentNo = $studentNo; session = $studentSession }
     }
 }
 $configDirectory = Split-Path -Parent $ConfigPath
