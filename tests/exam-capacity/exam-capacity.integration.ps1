@@ -380,6 +380,51 @@ function Get-StageSummary {
     }
 }
 
+function Measure-OrdinaryApiLatency {
+    param(
+        [Parameter(Mandatory)][string]$SessionToken,
+        [int]$Requests = 100
+    )
+
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(5)
+    $latencies = [System.Collections.Generic.List[double]]::new()
+    try {
+        for ($index = 0; $index -lt $Requests; $index++) {
+            $request = [System.Net.Http.HttpRequestMessage]::new(
+                [System.Net.Http.HttpMethod]::Get,
+                "$($script:ServerRoot)/api/v1/me"
+            )
+            $null = $request.Headers.TryAddWithoutValidation('Cookie', "smartcourse_session=$SessionToken")
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            try {
+                $response = $client.Send($request)
+                $timer.Stop()
+                if ([int]$response.StatusCode -ne 200) {
+                    throw "Ordinary API latency probe returned HTTP $([int]$response.StatusCode)."
+                }
+                $latencies.Add([Math]::Round($timer.Elapsed.TotalMilliseconds, 2))
+                $response.Dispose()
+            }
+            finally {
+                $request.Dispose()
+            }
+        }
+    }
+    finally {
+        $client.Dispose()
+        $handler.Dispose()
+    }
+    return [ordered]@{
+        requests = $Requests
+        p50_ms = Get-Percentile -Values $latencies.ToArray() -Percentile 0.50
+        p95_ms = Get-Percentile -Values $latencies.ToArray() -Percentile 0.95
+        max_ms = [Math]::Round(($latencies | Measure-Object -Maximum).Maximum, 2)
+    }
+}
+
 function Invoke-ConcurrentLoad {
     param([Parameter(Mandatory)][object]$Fixture)
 
@@ -595,8 +640,10 @@ FROM attempts
 WHERE assessment_id=$(ConvertTo-SqlLiteral $fixture.AssessmentId);
 "@
 $dbSummary = ConvertFrom-Json -InputObject $dbSummaryText -AsHashtable
+$ordinaryApi = Measure-OrdinaryApiLatency -SessionToken ([string]$fixture.Students[0].Token) -Requests 100
 
-$passed = $load.CompletedStudents -eq $script:StudentCount -and
+$passed = [double]$ordinaryApi.p95_ms -lt 500 -and
+    $load.CompletedStudents -eq $script:StudentCount -and
     [int]$dbSummary['attempt_count'] -eq $script:StudentCount -and
     [int]$dbSummary['graded_count'] -eq $script:StudentCount -and
     [int]$dbSummary['correct_score_count'] -eq $script:StudentCount -and
@@ -617,6 +664,7 @@ $summary = [ordered]@{
     completed_students = $load.CompletedStudents
     observed_students = $load.ObservedStudents
     stages = $stageSummary
+    ordinary_api = $ordinaryApi
     database = $dbSummary
     passed = $passed
 }
@@ -624,6 +672,7 @@ $summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $summaryPath -Enc
 
 Write-Output "Run: $($script:RunId)"
 Write-Output "Completed students: $($load.CompletedStudents)/$($script:StudentCount)"
+Write-Output ("Ordinary API /api/v1/me: p50={0}ms p95={1}ms max={2}ms target_p95<500ms" -f $ordinaryApi.p50_ms, $ordinaryApi.p95_ms, $ordinaryApi.max_ms)
 foreach ($stage in $stageSummary.Keys) {
     $s = $stageSummary[$stage]
     Write-Output ("{0}: p50={1}ms p95={2}ms max={3}ms success={4}/{5} http_errors={6} transport_errors={7} skipped={8}" -f $stage, $s.p50_ms, $s.p95_ms, $s.max_ms, $s.successful_requests, $s.expected_requests, $s.http_errors, $s.transport_errors, $s.skipped_requests)
@@ -633,5 +682,5 @@ Write-Output "Summary: $summaryPath"
 Write-Output "Results: $resultPath"
 
 if (-not $passed) {
-    throw 'Exam capacity validation did not meet the expected 200-student completion and scoring criteria.'
+    throw 'Capacity validation did not meet the 200-student completion, scoring, or ordinary API P95 target.'
 }
