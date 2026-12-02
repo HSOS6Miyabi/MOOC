@@ -23,6 +23,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/jobs/{id}/retry", post(retry))
         .route("/media/encoders", get(encoders))
         .route("/assets/{id}/encode", post(encode))
+        .route(
+            "/assets/{id}/compatibility",
+            get(compatibility_status).post(compatibility_request),
+        )
 }
 async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result<()> {
     let row = sqlx::query("SELECT owner_id,class_id,kind FROM jobs WHERE id=$1")
@@ -129,6 +133,116 @@ async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
         json!({"workers":rows,"browser":{"encoder":"libvpx-vp9","crf":24,"cpu_used":2,"multithread":true}}),
     ))
 }
+async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
+    let metadata:Value=sqlx::query_scalar("SELECT metadata FROM assets WHERE id=$1")
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    if let Some(asset) = metadata["compatibility_asset_id"]
+        .as_str()
+        .and_then(|value| value.parse::<Uuid>().ok())
+    {
+        if let Some(row) = sqlx::query("SELECT state FROM assets WHERE id=$1")
+            .bind(asset)
+            .fetch_optional(&app.db)
+            .await?
+        {
+            let state:String=row.get("state");
+            return Ok(json!({
+                "status":state,
+                "asset_id":asset,
+                "url":if state=="ready"{Some(format!("/api/v1/assets/{asset}"))}else{None::<String>}
+            }));
+        }
+    }
+    let job:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('status',status,'error',error) FROM jobs WHERE kind='video' AND payload->>'source_asset_id'=$1 AND payload#>>'{options,compatibility}'='true' ORDER BY created_at DESC LIMIT 1")
+        .bind(id.to_string())
+        .fetch_optional(&app.db)
+        .await?;
+    if let Some(job)=job {
+        if matches!(job["status"].as_str(),Some("queued")|Some("running")) {
+            return Ok(json!({"status":"processing"}));
+        }
+        if job["status"]=="failed" {
+            return Ok(json!({"status":"failed","error":job["error"]}));
+        }
+    }
+    Ok(json!({"status":"missing"}))
+}
+
+async fn compatibility_status(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user=auth::current(&app,&headers).await?;
+    crate::assets::access(&app,&user,id).await?;
+    Ok(Json(compatibility_value(&app,id).await?))
+}
+
+async fn compatibility_request(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user=auth::current(&app,&headers).await?;
+    crate::assets::access(&app,&user,id).await?;
+    let current=compatibility_value(&app,id).await?;
+    if matches!(current["status"].as_str(),Some("ready")|Some("processing")) {
+        return Ok(Json(current));
+    }
+    let available:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities->'encoders' ? 'libx264')")
+        .fetch_one(&app.db)
+        .await?;
+    if !available {
+        return Err(bad("目前没有可用的 H.264 CPU 编码服务"));
+    }
+    let mut tx=app.db.begin().await?;
+    let source=sqlx::query("SELECT owner_id,name,media_type,state,metadata FROM assets WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if source.get::<String,_>("state")!="ready" || !source.get::<String,_>("media_type").starts_with("video/") {
+        return Err(bad("源视频尚未就绪"));
+    }
+    let metadata:Value=source.get("metadata");
+    if let Some(existing)=metadata["compatibility_asset_id"].as_str().and_then(|value|value.parse::<Uuid>().ok()) {
+        let ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready')")
+            .bind(existing)
+            .fetch_one(&mut *tx)
+            .await?;
+        if ready {
+            return Ok(Json(json!({"status":"ready","asset_id":existing,"url":format!("/api/v1/assets/{existing}")})));
+        }
+    }
+    let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE kind='video' AND status IN ('queued','running') AND payload->>'source_asset_id'=$1 AND payload#>>'{options,compatibility}'='true')")
+        .bind(id.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    if active {
+        return Ok(Json(json!({"status":"processing"})));
+    }
+    let asset=Uuid::new_v4();
+    let job=Uuid::new_v4();
+    let options=json!({"encoder":"libx264","crf":23,"preset":"medium","compatibility":true});
+    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES($1,$2,$3,$4,'video/mp4','processing',$5)")
+        .bind(asset)
+        .bind(source.get::<Uuid,_>("owner_id"))
+        .bind(source.get::<String,_>("name"))
+        .bind(format!("{asset}.mp4"))
+        .bind(json!({"source_asset_id":id,"compatibility":true,"encoding":options}))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,'video',$2,$3)")
+        .bind(job)
+        .bind(json!({"source_asset_id":id,"asset_id":asset,"options":options}))
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"status":"processing","job_id":job,"asset_id":asset})))
+}
+
 async fn encode(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
