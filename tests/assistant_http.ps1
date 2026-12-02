@@ -181,7 +181,7 @@ function Start-TestProcess {
 function Start-MockAndApi {
     param([Parameter(Mandatory)][string]$Executable)
 
-    $occupied = @($ApiPort, $MockPort | Where-Object { Test-TcpPortInUse -Port $_ })
+    $occupied = @(@($ApiPort, $MockPort) | Where-Object { Test-TcpPortInUse -Port $_ })
     if ($occupied.Count -gt 0) {
         throw "Test ports are already in use: $($occupied -join ', ')."
     }
