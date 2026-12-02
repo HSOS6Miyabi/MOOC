@@ -13,9 +13,12 @@ use axum::{
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{io::Cursor, sync::{Arc, OnceLock}};
-use tokio::sync::Semaphore;
+use std::{
+    io::Cursor,
+    sync::{Arc, OnceLock},
+};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 fn image_semaphore() -> Arc<Semaphore> {
