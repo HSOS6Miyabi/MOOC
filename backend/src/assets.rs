@@ -413,23 +413,22 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
         OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
         OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
     "#;
-    sqlx::query(&format!(
+    let restore_sql=format!(
         "UPDATE assets a SET recycle_at=NULL,purge_after=NULL,metadata=metadata-'retention' WHERE recycle_at IS NOT NULL AND ({referenced})"
-    ))
-    .execute(&app.db)
-    .await?;
-    sqlx::query(&format!(
+    );
+    sqlx::query(&restore_sql).execute(&app.db).await?;
+    let recycle_sql=format!(
         "UPDATE assets a SET recycle_at=now(),purge_after=now()+($2::text||' days')::interval,metadata=metadata||jsonb_build_object('retention','unlinked') WHERE recycle_at IS NULL AND created_at<now()-($1::text||' hours')::interval AND state<>'processing' AND NOT ({referenced})"
-    ))
-    .bind(grace_hours)
-    .bind(recycle_days)
-    .execute(&app.db)
-    .await?;
-    let rows=sqlx::query(&format!(
+    );
+    sqlx::query(&recycle_sql)
+        .bind(grace_hours)
+        .bind(recycle_days)
+        .execute(&app.db)
+        .await?;
+    let purge_sql=format!(
         "DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path"
-    ))
-    .fetch_all(&app.db)
-    .await?;
+    );
+    let rows=sqlx::query(&purge_sql).fetch_all(&app.db).await?;
     for row in rows {
         for path in [Some(row.get::<String,_>("path")),row.get::<Option<String>,_>("preview_path")] {
             if let Some(path)=path {
