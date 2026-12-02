@@ -393,17 +393,23 @@ try {
     )
 
     $dbReady = $false
-    for ($attempt = 0; $attempt -lt 90; $attempt++) {
-        $readyOutput = Invoke-Docker -DockerArgs @(
-            'exec', $script:DbContainer, 'pg_isready', '-U', $script:DbUser, '-d', $script:DbName
+    for ($attempt = 0; $attempt -lt 120; $attempt++) {
+        $pidOne = Invoke-Docker -DockerArgs @(
+            'exec', $script:DbContainer, 'cat', '/proc/1/comm'
         ) -IgnoreFailure
-        if (($readyOutput -join ' ') -match 'accepting connections') {
-            $dbReady = $true
-            break
+        if (($pidOne -join '').Trim() -eq 'postgres') {
+            $readyOutput = Invoke-Docker -DockerArgs @(
+                'exec', $script:DbContainer, 'psql', '-U', $script:DbUser, '-d', $script:DbName,
+                '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1'
+            ) -IgnoreFailure
+            if (($readyOutput -join '').Trim() -eq '1') {
+                $dbReady = $true
+                break
+            }
         }
-        Start-Sleep -Seconds 1
+        Start-Sleep -Milliseconds 500
     }
-    Assert-True $dbReady 'isolated PostgreSQL test database accepts connections'
+    Assert-True $dbReady 'isolated PostgreSQL test database reaches its final ready state'
 
     $null = Invoke-Docker -DockerArgs @(
         'run', '-d', '--name', $script:ApiContainer, '--network', $script:NetworkName,
