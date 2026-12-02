@@ -1,0 +1,100 @@
+name: NVIDIA NVENC Hardware Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smartcourse-nvenc-hardware
+  cancel-in-progress: false
+
+env:
+  NVENC_RUN: sc-nvenc-${{ github.run_id }}-${{ github.run_attempt }}
+  ADMIN_TOKEN: smartcourse-nvenc-hardware-admin-token-2026
+
+jobs:
+  nvenc-hardware:
+    name: Real H.264 and HEVC NVENC
+    runs-on: [self-hosted, linux, x64, nvidia]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: docker/setup-buildx-action@v3
+      - name: Verify NVIDIA host runtime
+        run: |
+          set -euo pipefail
+          nvidia-smi
+          docker run --rm --gpus all nvidia/cuda:13.0.1-base-ubuntu24.04 nvidia-smi
+      - name: Build production image with reusable cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          tags: smartcourse:nvenc-test
+          load: true
+          cache-from: type=gha,scope=smartcourse-production-image
+          cache-to: type=gha,mode=max,scope=smartcourse-production-image
+      - name: Start isolated GPU validation services
+        run: |
+          set -euo pipefail
+          mkdir -p .local/nvenc-hardware
+          docker network create "$NVENC_RUN-network"
+          docker volume create "$NVENC_RUN-storage"
+          docker run --rm --user 0:0 -v "$NVENC_RUN-storage:/data" --entrypoint chown smartcourse:nvenc-test -R 10001:10001 /data
+          docker run -d --name "$NVENC_RUN-db" --network "$NVENC_RUN-network" --network-alias postgres \
+            -e POSTGRES_USER=smartcourse -e POSTGRES_PASSWORD=smartcourse-nvenc-test -e POSTGRES_DB=smartcourse postgres:17
+          for i in {1..60}; do
+            if docker exec "$NVENC_RUN-db" pg_isready -U smartcourse -d smartcourse >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$NVENC_RUN-db" pg_isready -U smartcourse -d smartcourse
+          docker run -d --name "$NVENC_RUN-api" --network "$NVENC_RUN-network" -p 127.0.0.1:18312:18300 \
+            -v "$NVENC_RUN-storage:/data" \
+            -e DATABASE_URL=postgres://smartcourse:smartcourse-nvenc-test@postgres:5432/smartcourse \
+            -e STORAGE_PATH=/data -e BIND_ADDRESS=0.0.0.0:18300 -e PUBLIC_URL=http://127.0.0.1:18312 \
+            -e ADMIN_TOKEN="$ADMIN_TOKEN" -e RUST_LOG=warn smartcourse:nvenc-test
+          docker run -d --name "$NVENC_RUN-worker" --network "$NVENC_RUN-network" --gpus all \
+            -v "$NVENC_RUN-storage:/data" \
+            -e DATABASE_URL=postgres://smartcourse:smartcourse-nvenc-test@postgres:5432/smartcourse \
+            -e STORAGE_PATH=/data -e WORKER_ROLE=media -e WORKER_CONCURRENCY=1 \
+            -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
+            -e RUST_LOG=warn smartcourse:nvenc-test worker
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:18312/api/v1/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18312/api/v1/health >/dev/null
+          docker run --rm --user 0:0 --entrypoint ffmpeg \
+            -v "$PWD/.local/nvenc-hardware:/work" smartcourse:nvenc-test \
+            -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=24 -t 2 \
+            -c:v mpeg4 -q:v 4 -pix_fmt yuv420p -an /work/input.mp4
+      - name: Run real NVENC integration
+        env:
+          SMARTCOURSE_API_ROOT: http://127.0.0.1:18312/api/v1
+          SMARTCOURSE_PUBLIC_ORIGIN: http://127.0.0.1:18312
+          SMARTCOURSE_ADMIN_TOKEN: smartcourse-nvenc-hardware-admin-token-2026
+          SMARTCOURSE_NVENC_INPUT: .local/nvenc-hardware/input.mp4
+          SMARTCOURSE_NVENC_RESULT: .local/nvenc-hardware/result.json
+        run: node tests/nvenc_hardware_ci.mjs
+      - name: Upload NVENC validation result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvenc-hardware-validation
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            .local/nvenc-hardware/
+      - name: Stop isolated GPU validation services
+        if: always()
+        run: |
+          docker logs "$NVENC_RUN-worker" >.local/nvenc-hardware/worker.log 2>&1 || true
+          docker logs "$NVENC_RUN-api" >.local/nvenc-hardware/api.log 2>&1 || true
+          docker rm -f "$NVENC_RUN-worker" "$NVENC_RUN-api" "$NVENC_RUN-db" 2>/dev/null || true
+          docker volume rm -f "$NVENC_RUN-storage" 2>/dev/null || true
+          docker network rm "$NVENC_RUN-network" 2>/dev/null || true
