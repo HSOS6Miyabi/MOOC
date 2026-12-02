@@ -551,6 +551,32 @@ VALUES(
     Assert-True ($tries -eq 1) 'format exhaustion performs one worker attempt'
     $null = Invoke-TestSql -Sql "UPDATE jobs SET status='failed' WHERE id='$finiteJobId'::uuid AND status='queued';"
 
+    # Model service failures use the persistent worker retry policy and stop after three attempts.
+    Reset-Mock -Responses @(
+        @{ status = 503; error = 'synthetic upstream failure 1' },
+        @{ status = 503; error = 'synthetic upstream failure 2' },
+        @{ status = 503; error = 'synthetic upstream failure 3' }
+    )
+    $created = New-QualityJob -Rounds 1 -MaxCalls 1
+    $networkJobId = [string]$created.Json.job_id
+    for ($expectedTry = 1; $expectedTry -le 3; $expectedTry++) {
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            $networkState = Invoke-TestSql -Sql "SELECT status||'|'||tries::text||'|'||COALESCE(error,'') FROM jobs WHERE id='$networkJobId'::uuid;"
+            $parts = $networkState.Split('|',3)
+            if ([int]$parts[1] -ge $expectedTry -and (($expectedTry -lt 3 -and $parts[0] -eq 'queued') -or ($expectedTry -eq 3 -and $parts[0] -eq 'failed'))) { break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($expectedTry -lt 3) {
+            Assert-True ($parts[0] -eq 'queued' -and [int]$parts[1] -eq $expectedTry) "model service failure $expectedTry is queued for a bounded retry"
+            $null = Invoke-TestSql -Sql "UPDATE jobs SET available_at=now() WHERE id='$networkJobId'::uuid AND status='queued';"
+        }
+        else {
+            Assert-True ($parts[0] -eq 'failed' -and [int]$parts[1] -eq 3) 'model service failure stops after the third worker attempt'
+        }
+    }
+    Assert-True (@((Get-MockState).Json.calls).Count -eq 3) 'network failure retry policy makes exactly three model requests'
+
     # Reports are teacher-only, and student requests do not create jobs.
     $teacherView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie
     Assert-True ($teacherView.Status -eq 200 -and @($teacherView.Json.reports).Count -ge 5) 'teacher can read completed reports'
