@@ -1,7 +1,7 @@
 param(
     [string]$Distribution = 'Ubuntu2',
     [int]$Jobs = 4,
-    [ValidateRange(1, 16)][int]$RuntimeThreads = 4,
+    [ValidateRange(1, 64)][int]$RuntimeThreads = 32,
     [string]$Revision = '580c7621d0f460bbc1e53487ad5abadb15ac4e58',
     [string]$OutputPath = 'frontend/vendor/ffmpeg-core-mt'
 )
@@ -71,5 +71,5 @@ foreach ($Name in @('ffmpeg-core.js', 'ffmpeg-core.wasm', 'ffmpeg-core.worker.js
     Copy-Item -LiteralPath $File -Destination (Join-Path $Output $Name) -Force
 }
 if (Test-Path -LiteralPath (Join-Path $Source 'LICENSE')) { Copy-Item -LiteralPath (Join-Path $Source 'LICENSE') -Destination (Join-Path $Output 'LICENSE.ffmpeg-wasm') -Force }
-@{upstream = 'https://github.com/ffmpegwasm/ffmpeg.wasm'; revision = $Revision; runtime = 'core-mt'; stack = '5MB'; pthread_stack = '5MB'; pool = $RuntimeThreads; logical_cores = $RuntimeThreads; cflags = $Flags; ldflags = $LinkFlags} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'build.json') -Encoding utf8
+@{upstream = 'https://github.com/ffmpegwasm/ffmpeg.wasm'; revision = $Revision; runtime = 'core-mt'; stack = '5MB'; pthread_stack = '5MB'; pool = $RuntimeThreads; cflags = $Flags; ldflags = $LinkFlags} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'build.json') -Encoding utf8
 Write-Output $Output
