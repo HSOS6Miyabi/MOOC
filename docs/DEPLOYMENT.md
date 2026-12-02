@@ -30,16 +30,18 @@ Piston 运行容器使用其所需的 privileged 配置，应部署在独立判�
 
 ## NVIDIA 编码
 
-在实际 NVIDIA 服务器安装驱动及 NVIDIA Container Toolkit，再合并 compose.gpu.yaml。Worker 仅在 GPU 可见且 FFmpeg 编码器可用时报告 NVENC。TITAN RTX 可使用 H.264/HEVC NVENC；VP9 由 CPU 编码。真实 GPU 检查结果单独记录。
+在实际 NVIDIA 服务器安装驱动及 NVIDIA Container Toolkit，再合并 compose.gpu.yaml。Worker 仅在 GPU 可见且 FFmpeg 编码器可用时报告 NVENC。TITAN RTX 可使用 H.264/HEVC NVENC；VP9 由 CPU 编码。
+
+仓库提供 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。配置带 `self-hosted`、`linux`、`x64`、`nvidia` 标签的 Runner 后，手动运行 **NVIDIA NVENC Hardware Validation**。该流程使用生产镜像启动隔离的 PostgreSQL、API 和 GPU 媒体 Worker，实际执行 H.264 NVENC 与 HEVC NVENC，检查能力上报、CQ、preset、输出编解码器、320×180 尺寸、24 fps 帧率及下载结果。普通托管 CI 同时检查无 NVIDIA GPU 时 Worker 不会错误上报 NVENC。
 
 ## 备份
 
-Windows PowerShell 使用 deploy/Backup.ps1。默认连接 Ubuntu2 内 smartcourse-postgres 容器，将 PostgreSQL 自定义格式备份、storage 副本及 manifest.json 保存到工作目录 .local/backups 的时间目录。可以用 Container、Database、DatabaseUser 和 StoragePath 参数指定独立环境。
+PowerShell 7 使用 `deploy/Backup.ps1`。Windows 默认通过 Ubuntu2 中的 Docker 访问 `smartcourse-postgres`，Linux 直接调用本机 Docker。脚本将 PostgreSQL 自定义格式备份、storage 副本及 `manifest.json` 保存到工作目录 `.local/backups` 的时间目录。可以用 `Distribution`、`Container`、`Database`、`DatabaseUser`、`StoragePath` 和 `BackupRoot` 指定环境。
 
 数据库备份使用一致性快照，随后复制文件。正常运行只增加媒体文件，不清理被引用文件时，可以在线备份；涉及文件迁移或清理时，应先停止应用写入。备份含学生资料和作答，应存放在受保护目录。
 
 ## 恢复
 
-先停止 API 和所有 Worker，准备空数据库及空的目标文件目录，再运行 deploy/Restore.ps1 -BackupPath 指定备份目录。脚本先复制文件，再用单个数据库事务恢复；目标数据库或目录非空时拒绝执行。恢复后使用同版本应用启动并检查登录、课程、文件预览和作答记录。
+先停止 API 和所有 Worker，准备空数据库及空的目标文件目录，再运行 `deploy/Restore.ps1 -BackupPath <备份目录>`。Windows 与 Linux 使用与备份脚本相同的 Docker 调用方式。脚本先复制文件，再用单个数据库事务恢复；目标数据库或目录非空时拒绝执行。恢复失败时会清理本次写入的目标文件。恢复后使用同版本应用启动并检查登录、课程、文件预览和作答记录。
 
 脚本不会覆盖已有数据库或文件。历史备份由管理人员按机构保留策略管理。
