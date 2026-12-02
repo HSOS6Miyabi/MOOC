@@ -586,11 +586,12 @@ async fn preview(
 }
 async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
-    let media_type: String = sqlx::query_scalar("SELECT media_type FROM assets WHERE id=$1 AND recycle_at IS NULL")
-        .bind(id)
-        .fetch_optional(&app.db)
-        .await?
-        .ok_or(crate::domain::missing())?;
+    let media_type: String =
+        sqlx::query_scalar("SELECT media_type FROM assets WHERE id=$1 AND recycle_at IS NULL")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(crate::domain::missing())?;
     let inline_media = media_type.starts_with("video/")
         || media_type.starts_with("audio/")
         || media_type.starts_with("image/")
