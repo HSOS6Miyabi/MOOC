@@ -233,3 +233,196 @@ jobs:
             .local/browser-media-e2e.json
             .local/media-api.log
             .local/media-vite.log
+
+  java-runtime-regression:
+    name: Real Java 21 runtime and judge worker
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - name: Install database client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Build Piston Java 21 runtime
+        run: |
+          mkdir -p .local
+          docker compose -f compose.judge.yaml up -d --build piston
+          for i in {1..180}; do
+            if curl -fsS http://127.0.0.1:18320/api/v2/runtimes | grep -q '"java"'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose -f compose.judge.yaml logs piston
+          exit 1
+      - name: Run direct Piston regression
+        shell: pwsh
+        run: |
+          ./tests/piston-java-runtime.integration.ps1 -BaseUrl 'http://127.0.0.1:18320' -OutputPath '.local/piston-java-runtime.json'
+      - name: Build API and judge worker
+        run: cargo build --workspace
+      - name: Start API and real judge worker
+        run: |
+          mkdir -p .local/storage-java
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18300 PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" RUST_LOG=warn target/debug/smartcourse >.local/java-api.log 2>&1 &
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null
+          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" WORKER_ROLE=judge WORKER_CONCURRENCY=1 PISTON_URL=http://127.0.0.1:18320 JAVA_RUNTIME_VERSION=21.0.0 RUST_LOG=warn target/debug/smartcourse worker >.local/judge-worker.log 2>&1 &
+          for i in {1..90}; do
+            READY=$(psql "$DATABASE_URL" -Atc "SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '30 seconds' AND capabilities->>'java'='true');")
+            if [ "$READY" = "t" ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/judge-worker.log || true
+          exit 1
+      - name: Execute a persisted Java task through the judge worker
+        run: |
+          JOB_ID=$(psql "$DATABASE_URL" -At <<'SQL'
+          INSERT INTO jobs(id,kind,payload,owner_id)
+          SELECT gen_random_uuid(),'java_run',
+            jsonb_build_object(
+              'files',jsonb_build_array(jsonb_build_object('name','Main.java','content','public class Main { public static void main(String[] args) throws Exception { int v=Integer.parseInt(new String(System.in.readAllBytes()).trim()); System.out.println(v*2); } }')),
+              'stdin','5',
+              'entrypoint','Main',
+              'time_limit_ms',3000,
+              'memory_limit_mb',128
+            ),
+            id
+          FROM users WHERE username='admin'
+          RETURNING id;
+          SQL
+          )
+          JOB_ID=$(echo "$JOB_ID" | tail -n 1 | tr -d '[:space:]')
+          test -n "$JOB_ID"
+          for i in {1..120}; do
+            STATUS=$(psql "$DATABASE_URL" -Atc "SELECT status FROM jobs WHERE id='$JOB_ID';")
+            if [ "$STATUS" = "completed" ]; then
+              break
+            fi
+            if [ "$STATUS" = "failed" ] || [ "$STATUS" = "cancelled" ]; then
+              psql "$DATABASE_URL" -x -c "SELECT status,error,result FROM jobs WHERE id='$JOB_ID';"
+              exit 1
+            fi
+            sleep 1
+          done
+          RESULT=$(psql "$DATABASE_URL" -Atc "SELECT result::text FROM jobs WHERE id='$JOB_ID';")
+          echo "$RESULT" | jq -e '.status == "completed" and .stdout == "10\n"'
+      - name: Upload Java runtime results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-runtime-regression
+          if-no-files-found: ignore
+          path: |
+            .local/piston-java-runtime.json
+            .local/java-api.log
+            .local/judge-worker.log
+      - name: Stop Piston
+        if: always()
+        run: docker compose -f compose.judge.yaml down --remove-orphans || true
+
+  delivery-media-regression:
+    name: Delivery ports and real media worker
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: Swatinem/rust-cache@v2
+      - name: Install media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Build application
+        run: |
+          cargo build --workspace
+          cd frontend
+          pnpm install --frozen-lockfile
+      - name: Start delivery API, Vite, and media worker
+        run: |
+          mkdir -p .local/storage-delivery
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18300 PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-delivery" RUST_LOG=warn target/debug/smartcourse >.local/delivery-api.log 2>&1 &
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null
+          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-delivery" WORKER_ROLE=media WORKER_CONCURRENCY=1 FFMPEG_PATH=ffmpeg FFPROBE_PATH=ffprobe RUST_LOG=warn target/debug/smartcourse worker >.local/media-worker.log 2>&1 &
+          (
+            cd frontend
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18300 pnpm dev -- --port 5173 --strictPort >../.local/delivery-vite.log 2>&1 &
+          )
+          for i in {1..90}; do
+            if curl -fsS http://localhost:5173/ >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/delivery-vite.log || true
+          exit 1
+      - name: Run real media worker regression
+        env:
+          SMARTCOURSE_API_ROOT: http://127.0.0.1:18300/api/v1
+          SMARTCOURSE_PUBLIC_ORIGIN: http://localhost:5173
+          SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
+          SMARTCOURSE_DELIVERY_MEDIA_RESULT: ${{ github.workspace }}/.local/delivery-media.json
+        run: node tests/delivery_media_ci.mjs
+      - name: Upload delivery media results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-media-regression
+          if-no-files-found: ignore
+          path: |
+            .local/delivery-media.json
+            .local/delivery-api.log
+            .local/delivery-vite.log
+            .local/media-worker.log
+
