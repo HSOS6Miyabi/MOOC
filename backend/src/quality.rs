@@ -92,18 +92,19 @@ async fn apply(
     if row.get::<String, _>("status") == "working" {
         return Err(bad("学生仍在作答"));
     }
-    let weight = body["weight"].as_f64().ok_or(bad("请输入质量审阅计分权重"))?;
+    let weight = body["weight"]
+        .as_f64()
+        .ok_or(bad("请输入质量审阅计分权重"))?;
     if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
         return Err(bad("质量审阅计分权重应在 0 至 1 之间"));
     }
-    let report_row = sqlx::query(
-        "SELECT question_id,report FROM quality_reports WHERE id=$1 AND attempt_id=$2",
-    )
-    .bind(report_id)
-    .bind(id)
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or(missing())?;
+    let report_row =
+        sqlx::query("SELECT question_id,report FROM quality_reports WHERE id=$1 AND attempt_id=$2")
+            .bind(report_id)
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(missing())?;
     let question_id: String = report_row.get("question_id");
     let report: Value = report_row.get("report");
     let quality_score = report["score"].as_f64().ok_or(bad("质量审阅分数无效"))?;
@@ -113,7 +114,11 @@ async fn apply(
     let questions: Value = row.get("questions");
     let question = questions
         .as_array()
-        .and_then(|items| items.iter().find(|q| q["id"] == question_id && q["type"] == "java"))
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|q| q["id"] == question_id && q["type"] == "java")
+        })
         .ok_or(bad("编程题不存在"))?;
     let max_score = question["points"].as_f64().ok_or(bad("题目分值无效"))?;
     let mut grading: Value = row.get("grading");
@@ -154,7 +159,9 @@ async fn apply(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Json(json!({"question_id":question_id,"score":combined,"functional_score":functional_score,"quality_score":quality_score,"weight":weight})))
+    Ok(Json(
+        json!({"question_id":question_id,"score":combined,"functional_score":functional_score,"quality_score":quality_score,"weight":weight}),
+    ))
 }
 
 fn validate(dimensions: &Value) -> Result<()> {
