@@ -596,10 +596,15 @@ jobs:
         run: docker compose -f compose.judge.yaml down --remove-orphans || true
 
   compose-deploy-regression:
-    name: Production Compose deployment
+    name: Production Compose and media worker
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: tests/requirements-media.txt
       - uses: docker/setup-buildx-action@v3
       - name: Build cached production image
         uses: docker/build-push-action@v6
@@ -613,13 +618,18 @@ jobs:
       - name: Run Compose deployment regression
         shell: pwsh
         run: ./tests/compose-deploy/compose-deploy.integration.ps1 -SkipBuild
-      - name: Upload Compose deployment results
+      - name: Run full media worker integration
+        shell: pwsh
+        run: ./tests/media_worker.integration.ps1 -ApiPort 18310 -Image 'smartcourse:local'
+      - name: Upload Compose and media worker results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: compose-deploy-regression
+          name: compose-media-regression
           if-no-files-found: ignore
-          path: tests/.local/compose-deploy-validation/
+          path: |
+            tests/.local/compose-deploy-validation/
+            tests/.local/media-*/
 
 
   backup-restore-regression:
