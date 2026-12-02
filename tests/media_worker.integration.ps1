@@ -643,6 +643,18 @@ try {
     Write-Host "PASS media Worker integration suite finished. Test data: $runRoot"
 }
 finally {
+    foreach ($entry in @(
+        @{ Name = $script:WorkerContainer; Path = (Join-Path $runRoot 'worker.log') },
+        @{ Name = $script:ApiContainer; Path = (Join-Path $runRoot 'api.log') },
+        @{ Name = $script:DbContainer; Path = (Join-Path $runRoot 'database.log') }
+    )) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$entry.Name)) {
+            $logOutput = Invoke-Docker -DockerArgs @('logs',[string]$entry.Name) -IgnoreFailure
+            if ($logOutput.Count -gt 0) {
+                $logOutput | Set-Content -LiteralPath ([string]$entry.Path) -Encoding utf8
+            }
+        }
+    }
     foreach ($containerName in @($script:WorkerContainer, $script:ApiContainer, $script:DbContainer)) {
         if (-not [string]::IsNullOrWhiteSpace($containerName)) {
             $null = Invoke-Docker -DockerArgs @('rm','--force', $containerName) -IgnoreFailure

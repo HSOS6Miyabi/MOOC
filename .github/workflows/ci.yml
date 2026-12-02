@@ -658,8 +658,13 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           path: |
-            tests/.local/compose-deploy-validation/
-            tests/.local/media-*/
+            tests/.local/compose-deploy-validation/*/validation.json
+            tests/.local/compose-deploy-validation/*/*.log
+            tests/.local/compose-deploy-validation/*/upload.headers
+            tests/.local/media-*/*.log
+            tests/.local/media-*/fixtures/manifest.json
+            tests/.local/media-*/downloads/*.pdf
+            tests/.local/media-*/downloads/*.webp
 
 
   backup-restore-regression:
