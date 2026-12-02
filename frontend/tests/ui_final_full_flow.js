@@ -100,7 +100,7 @@ async (sourcePage) => {
   await teacher.getByLabel('标题').fill(lessonName);
   await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
   const markdownSource = '# Synthetic lesson\n\nThis synthetic lesson explains why explicit types help reviewers understand a program.\n\n- Markdown source mode marker';
-  await teacher.getByRole('button', { name: 'Source', exact: true }).click();
+  await teacher.getByRole('button', { name: 'Source mode', exact: true }).click();
   const sourceEditor = teacher.locator('.mdxeditor-source-editor .cm-content');
   await sourceEditor.waitFor({ state: 'visible' });
   await sourceEditor.fill(markdownSource);
