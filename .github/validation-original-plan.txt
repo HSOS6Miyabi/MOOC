@@ -1,0 +1,3 @@
+SmartCourse original-plan validation snapshot
+master=3bfd2efb96310ee90ac142334cdf1c42d4088247
+purpose=pull_request full CI validation only
