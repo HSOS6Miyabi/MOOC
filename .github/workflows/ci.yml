@@ -310,6 +310,47 @@ jobs:
             /tmp/smartcourse-quality-*/*.log
             /tmp/smartcourse-similarity-*/*.log
 
+
+  review-regression:
+    name: Quality and similarity review
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SMARTCOURSE_TEST_ADMIN_DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Prepare review regression tools
+        run: |
+          chmod +x target/debug/smartcourse
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Run quality review regression
+        shell: pwsh
+        run: ./tests/quality_review.integration.ps1 -ApiPort 18306 -MockPort 18307 -BinaryPath 'target/debug/smartcourse' -AdminDatabaseUrl $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
+      - name: Run similarity review regression
+        shell: pwsh
+        run: ./tests/similarity_review.integration.ps1 -ApiPort 18308 -BinaryPath 'target/debug/smartcourse' -AdminDatabaseUrl $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
+
   browser-regression:
     name: Browser VP9, upload, and three-role full flow
     needs: [browser-runtime, build-and-unit]
