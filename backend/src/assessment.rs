@@ -784,10 +784,12 @@ async fn start(
             }
         }
     }
-    let minutes = config["duration_minutes"]
-        .as_i64()
-        .unwrap_or(if mode == "exam" { 60 } else { 10080 });
-    let mut deadline = now + Duration::minutes(minutes);
+    let configured_minutes = config["duration_minutes"].as_i64();
+    let mut deadline = if mode != "exam" && configured_minutes.is_none() {
+        effective_end.unwrap_or(now + Duration::minutes(10080))
+    } else {
+        now + Duration::minutes(configured_minutes.unwrap_or(if mode == "exam" { 60 } else { 10080 }))
+    };
     if let Some(end) = effective_end {
         deadline = deadline.min(end);
     }
