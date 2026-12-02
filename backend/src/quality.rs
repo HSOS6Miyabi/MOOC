@@ -278,7 +278,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
         .clamp(-100, 100);
     let mut call_count = 0u64;
     let mut rounds = vec![];
-    for _ in 0..payload["rounds"].as_u64().unwrap_or(3) {
+    for _ in 0..payload["rounds"].as_u64().unwrap_or(1) {
         let mut valid = None;
         for _ in 0..2 {
             anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
