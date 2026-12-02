@@ -177,6 +177,13 @@ $classId = [guid]::NewGuid().ToString()
 $assetId = [guid]::NewGuid().ToString()
 $imageAId = [guid]::NewGuid().ToString()
 $imageBId = [guid]::NewGuid().ToString()
+$downloadAssetId = [guid]::NewGuid().ToString()
+$downloadAssetFile = "download-permission-$suffix.txt"
+$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$storageRoot = Join-Path $projectRoot '.local/storage-core'
+$downloadAssetPath = Join-Path $storageRoot $downloadAssetFile
+New-Item -ItemType Directory -Force -Path $storageRoot | Out-Null
+[System.IO.File]::WriteAllText($downloadAssetPath, 'DOWNLOAD_PERMISSION_FIXTURE_2026', [System.Text.UTF8Encoding]::new($false))
 $teacherName = "it-learning-teacher-$suffix"
 $collaboratorName = "it-learning-collaborator-$suffix"
 $studentAName = "it-learning-student-a-$suffix"
@@ -189,7 +196,7 @@ $studentASession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString(
 $studentBSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 $outsiderSession = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 $userIds = @($teacherId, $collaboratorId, $studentAId, $studentBId, $outsiderId)
-$assetIds = @($assetId, $imageAId, $imageBId)
+$assetIds = @($assetId, $imageAId, $imageBId, $downloadAssetId)
 
 try {
     if ([string]::IsNullOrWhiteSpace($DatabaseUrl)) {
@@ -222,7 +229,8 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata)
 VALUES('$assetId','$teacherId','learning-fixture.mp4','learning-fixture-$suffix.mp4','video/mp4',1,'ready','{"duration":100}'::jsonb);
 INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES
 ('$imageAId','$teacherId','learning-fixture-a.webp','learning-fixture-a-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb),
-('$imageBId','$collaboratorId','learning-fixture-b.webp','learning-fixture-b-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb);
+('$imageBId','$collaboratorId','learning-fixture-b.webp','learning-fixture-b-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb),
+('$downloadAssetId','$teacherId','download-permission.txt','$downloadAssetFile','text/plain',32,'ready','{}'::jsonb);
 COMMIT;
 "@
     Invoke-DbSql -Sql $setupSql | Out-Null
@@ -253,6 +261,32 @@ COMMIT;
     Assert-True ($updatedCollection.name -eq "Learning Test Course $suffix" -and $updatedCollection.description -eq 'Synthetic learning collection updated from the read object' -and $updatedCollection.published -eq $true -and $updatedCollection.deleted -eq $false) 'full course update persists editable fields and retains its active state'
     $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $collectionLink 200 'teacher links the collection to the class'
+
+    $downloadItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
+        title = 'Download permission attachment'
+        kind = 'file'
+        asset_id = $downloadAssetId
+        body_markdown = ''
+        chapter = 'Unit 1'
+        position = 90
+        reading_seconds = 0
+        completion_ratio = 0.9
+    }
+    Assert-Status $downloadItem 200 'teacher creates a downloadable file item'
+    $disableDownload = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $false }
+    Assert-Status $disableDownload 200 'teacher disables original-file download for the class collection'
+    $studentFileMetadata = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
+    Assert-Status $studentFileMetadata 200 'student can still read file metadata when original download is disabled'
+    $studentFileBlocked = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $studentACookie
+    Assert-Status $studentFileBlocked 403 'student cannot bypass disabled download permission with the direct asset address'
+    $teacherFileAllowed = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $teacherCookie
+    Assert-Status $teacherFileAllowed 200 'asset owner can read the original file while student download is disabled'
+    Assert-True ($teacherFileAllowed.Text.Contains('DOWNLOAD_PERMISSION_FIXTURE_2026')) 'owner receives the expected original attachment'
+    $enableDownload = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
+    Assert-Status $enableDownload 200 'teacher re-enables original-file download'
+    $studentFileAllowed = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $studentACookie
+    Assert-Status $studentFileAllowed 200 'student can read the original file after download is enabled'
+    Assert-True ($studentFileAllowed.Text.Contains('DOWNLOAD_PERMISSION_FIXTURE_2026')) 'student receives the expected original attachment after permission is restored'
 
     $resourceCollection = Invoke-Api -Method POST -Path '/api/v1/collections' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ kind = 'resource'; name = "Learning Test Resources $suffix"; description = 'Synthetic hierarchical resources' }
     Assert-Status $resourceCollection 200 'teacher creates a resource collection'
@@ -645,6 +679,9 @@ SELECT concat_ws('|','remaining_test_collections',count(*)::text) FROM collectio
         catch {
             Write-Error $_
         }
+    }
+    if (Test-Path -LiteralPath $downloadAssetPath) {
+        Remove-Item -LiteralPath $downloadAssetPath -Force
     }
     $script:HttpClient.Dispose()
 }
