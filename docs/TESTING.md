@@ -10,14 +10,14 @@
 
 | 范围 | 当前自动化 |
 | --- | --- |
-| 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、公共组件 |
+| 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件 |
 | 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备 |
-| 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、课程插图无损 WebP、未完成名单 |
-| 讨论与图片 | 图片上传进度/重试、有损或无损 WebP、评论编辑、删除和恢复、权限检查 |
-| 媒体 | 浏览器 VP9、服务器 VP9、字幕、倍速、试编码、参数模板、H.264 兼容文件、分片恢复 |
-| 作业与考试 | 多次提交/迟交/成绩策略、五题型、学号名单导入、安全考试跨标签页和实时连接限制 |
-| Java 与任务 | Java 21/JUnit、SSE、失败重试、UTF-8、持久租约、Worker 过期租约恢复、分类并发限制 |
-| AI 与审阅 | 班级资料检索及出处、代做/多轮拼接/提示词注入限制、质量计分权重、相似代码行位置 |
+| 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP、未完成名单 |
+| 讨论与图片 | 图片上传进度/重试、有损或无损 WebP、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
+| 媒体 | 浏览器 VP9、服务器 VP9、字幕、倍速、试编码、参数模板、正式编码前后大小、H.264 兼容文件、分片恢复、浏览器输出音画时长差检查 |
+| 作业与考试 | 多次提交/迟交/成绩策略、五题型、学号名单导入、安全考试跨标签页，以及已建立 SSE 在限制生效后主动结束 |
+| Java 与任务 | Java 21/JUnit、SSE、失败重试、UTF-8、持久租约、Worker 过期租约恢复、分类并发限制、质量审阅积压队列顺序执行 |
+| AI 与审阅 | 班级资料检索及出处、助教提示词/额度配置、代做/多轮拼接/提示词注入限制；质量审阅结构化优先、文本兼容、单轮默认、提示词/调用额度/优先级、一次格式纠正、网络故障有限重试、计分权重；相似代码行位置 |
 | 部署与恢复 | Compose、Nginx 健康和 COOP/COEP、非 root 存储、备份恢复、200 人并发 |
 
 ## 历史完整验证
@@ -36,6 +36,7 @@ CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9f
 ## 当前完整验证需要覆盖的脚本
 
 - `tests/classroom_identity_http.ps1`
+- `tests/identity_sync_modes.ps1`
 - `tests/learning_content_http.ps1`
 - `tests/assessment_http.ps1`
 - `tests/assistant_http.ps1`
@@ -49,6 +50,7 @@ CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9f
 - `tests/exam-capacity/exam-capacity.integration.ps1`
 - `tests/delivery_media_ci.mjs`
 - `frontend/tests/ui_final_full_flow.js`
+- `frontend/tests/browser_media_e2e.cjs`
 - `frontend/tests/browser_compatibility.cjs`
 
 CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose 配置、前端冻结锁文件安装、浏览器 FFmpeg Release 运行时及固定源码包、Piston Release 镜像及固定源码包。
