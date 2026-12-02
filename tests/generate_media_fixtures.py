@@ -54,7 +54,14 @@ def make_xlsx(path: Path) -> None:
     sheet.title = "中文课程"
     sheet["A1"] = "XLSX中文字体标记：课程表格转换测试"
     sheet["A1"].font = Font(name=FONT_NAME, size=14)
+    sheet["B1"] = 42
+    sheet["A2"] = True
     sheet.column_dimensions["A"].width = 48
+
+    experiment = workbook.create_sheet("实验数据")
+    experiment["A1"] = "实验数据工作表"
+    experiment["B1"] = 3.5
+    experiment["A2"] = "第二行"
     workbook.save(path)
 
 
