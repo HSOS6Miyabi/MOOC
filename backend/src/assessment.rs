@@ -119,6 +119,34 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
     {
         return Err(bad("知识点数量或长度无效"));
     }
+    if question.get("attachments").is_none() || question["attachments"].is_null() {
+        question["attachments"] = json!([]);
+    }
+    let attachments = question["attachments"]
+        .as_array()
+        .ok_or(bad("题目附件格式无效"))?;
+    if attachments.len() > 8 {
+        return Err(bad("每道题最多添加 8 个附件"));
+    }
+    let mut attachment_ids = BTreeSet::new();
+    for attachment in attachments {
+        let id = attachment["id"]
+            .as_str()
+            .and_then(|value| value.parse::<Uuid>().ok())
+            .ok_or(bad("题目附件编号无效"))?;
+        if !attachment_ids.insert(id) {
+            return Err(bad("题目附件不能重复"));
+        }
+        if attachment["name"]
+            .as_str()
+            .is_some_and(|value| value.chars().count() > 255)
+            || attachment["media_type"]
+                .as_str()
+                .is_some_and(|value| value.chars().count() > 200)
+        {
+            return Err(bad("题目附件信息过长"));
+        }
+    }
     match crate::domain::text(question, "type") {
         "single" | "multiple" => {
             let options = question["options"]
@@ -261,6 +289,77 @@ pub fn validate_files(value: &Value) -> Result<()> {
     }
     if size > 2 * 1024 * 1024 {
         return Err(bad("代码总长度不能超过 2 MiB"));
+    }
+    Ok(())
+}
+
+async fn normalize_question_attachments(
+    app: &App,
+    user: &auth::User,
+    class: Uuid,
+    question: &mut Value,
+) -> Result<()> {
+    let count = question["attachments"].as_array().map_or(0, Vec::len);
+    for index in 0..count {
+        let asset = question["attachments"][index]["id"]
+            .as_str()
+            .and_then(|value| value.parse::<Uuid>().ok())
+            .ok_or(bad("题目附件编号无效"))?;
+        let row = sqlx::query("SELECT owner_id,name,media_type,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=$1")
+            .bind(asset)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or(bad("题目附件不存在"))?;
+        if row.get::<String, _>("state") != "ready"
+            || row
+                .get::<Option<DateTime<Utc>>, _>("recycle_at")
+                .is_some()
+        {
+            return Err(bad("题目附件尚未就绪"));
+        }
+        let owner: Uuid = row.get("owner_id");
+        if owner != user.id && user.platform_role != "admin" {
+            let reused: bool = sqlx::query_scalar(
+                "SELECT EXISTS(
+                    SELECT 1
+                    FROM assessments e
+                    CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
+                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
+                    WHERE e.class_id=$1 AND attachment->>'id'=$2
+                ) OR EXISTS(
+                    SELECT 1
+                    FROM question_bank b
+                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
+                    WHERE b.class_id=$1 AND attachment->>'id'=$2
+                )",
+            )
+            .bind(class)
+            .bind(asset.to_string())
+            .fetch_one(&app.db)
+            .await?;
+            if !reused {
+                return Err(forbidden());
+            }
+        }
+        question["attachments"][index] = json!({
+            "id": asset,
+            "name": row.get::<String, _>("name"),
+            "media_type": row.get::<String, _>("media_type"),
+            "preview_ready": row.get::<bool, _>("preview_ready")
+        });
+    }
+    Ok(())
+}
+
+async fn normalize_question_list_attachments(
+    app: &App,
+    user: &auth::User,
+    class: Uuid,
+    questions: &mut Value,
+) -> Result<()> {
+    let list = questions.as_array_mut().ok_or(bad("题目列表无效"))?;
+    for question in list {
+        normalize_question_attachments(app, user, class, question).await?;
     }
     Ok(())
 }
