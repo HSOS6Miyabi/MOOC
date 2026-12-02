@@ -51,12 +51,15 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const control=useRef<AbortController|null>(null);
  const job=useRef<string|null>(null);
  const localTrialUrl=useRef<string|null>(null);
+ const sourcePreviewUrl=useRef<string|null>(null);
+ const [sourcePreview,setSourcePreview]=useState('');
 
  useEffect(()=>{
   void request('/media/encoders').then(value=>setAvailable([...new Set<string>(value.workers.flatMap((w:any)=>w.capabilities.encoders||[]))])).catch(()=>{});
   return()=>{
    control.current?.abort();
    if(localTrialUrl.current)URL.revokeObjectURL(localTrialUrl.current);
+   if(sourcePreviewUrl.current)URL.revokeObjectURL(sourcePreviewUrl.current);
   };
  },[]);
 
@@ -66,6 +69,10 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  }
  function chooseFile(next:File|null){
   control.current?.abort();
+  if(sourcePreviewUrl.current){URL.revokeObjectURL(sourcePreviewUrl.current);sourcePreviewUrl.current=null;}
+  const preview=next?URL.createObjectURL(next):'';
+  sourcePreviewUrl.current=preview||null;
+  setSourcePreview(preview);
   setFile(next);
   setSourceAsset(null);
   setStatus('');
@@ -228,7 +235,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={saveTemplate}>保存参数模板</button><button type="button" className="secondary" disabled={busy||!file} onClick={()=>void trialEncode()}>试编码前 10 秒</button></div>
    <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器 CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
   </>}
-  {trial&&<div className="upload-box"><strong>试编码结果</strong><video className="course-video" controls playsInline src={trial.url}/><p className="muted">结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒</p></div>}
+  {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video className="course-video" controls playsInline preload="metadata" src={sourcePreview}/></figure><figure><figcaption>试编码结果</figcaption><video className="course-video" controls playsInline preload="metadata" src={trial.url}/></figure></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒。建议在相同时间点对照文字边缘、快速运动和细节区域。</p></div>}
   {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:''}</p>}
   <div className="actions"><button disabled={busy||!file} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
   {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
