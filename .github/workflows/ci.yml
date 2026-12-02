@@ -33,17 +33,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate PowerShell deployment scripts
+      - name: Validate PowerShell deployment and test scripts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($file in Get-ChildItem -LiteralPath 'deploy' -Recurse -Filter '*.ps1' -File) {
-            $tokens = $null
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
-            if ($errors.Count -gt 0) {
-              $messages = $errors | ForEach-Object { "$($file.FullName): $($_.Message)" }
-              throw ($messages -join [Environment]::NewLine)
+          foreach ($root in @('deploy','tests')) {
+            foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter '*.ps1' -File) {
+              $tokens = $null
+              $errors = $null
+              [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+              if ($errors.Count -gt 0) {
+                $messages = $errors | ForEach-Object { "$($file.FullName): $($_.Message)" }
+                throw ($messages -join [Environment]::NewLine)
+              }
             }
           }
       - name: Validate vendored browser runtime
@@ -507,6 +509,9 @@ jobs:
       - name: Run direct Piston regression
         shell: pwsh
         run: ./tests/piston-java-runtime.integration.ps1 -BaseUrl 'http://127.0.0.1:18320' -OutputPath '.local/piston-java-runtime.json'
+      - name: Run direct Piston UTF-8 and JUnit regression
+        shell: pwsh
+        run: ./tests/java-judge/piston-utf8-junit.ps1 -PistonRoot 'http://127.0.0.1:18320'
       - name: Start API and real judge worker
         run: |
           mkdir -p .local/storage-java
@@ -540,6 +545,11 @@ jobs:
           SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION: java-async-admin-session-ci
         shell: pwsh
         run: ./tests/java-judge/run-async-e2e.ps1 -ApiRoot 'http://127.0.0.1:18300/api/v1'
+      - name: Run Java UTF-8 path diagnostic
+        env:
+          SMARTCOURSE_JAVA_ASYNC_STUDENT_SESSION: java-async-student-session-ci
+        shell: pwsh
+        run: ./tests/java-judge/utf8-diagnostic.ps1 -ApiRoot 'http://127.0.0.1:18300/api/v1' -PistonRoot 'http://127.0.0.1:18320' -DatabaseUrl $env:DATABASE_URL
       - name: Run Java judge retry regression
         env:
           SMARTCOURSE_JAVA_ASYNC_ADMIN_SESSION: java-async-admin-session-ci
