@@ -36,6 +36,12 @@ $composeEnvironment = [ordered]@{
     LDAP_EMAIL_ATTRIBUTE = 'mail'
     LDAP_STUDENT_NO_ATTRIBUTE = 'employeeNumber'
     LDAP_DEPARTMENT_ATTRIBUTE = 'departmentNumber'
+    IDENTITY_SYNC_MODE = 'refresh'
+    IMAGE_CONCURRENCY = '2'
+    VIDEO_CONCURRENCY = '1'
+    DOCUMENT_CONCURRENCY = '1'
+    MEDIA_METADATA_CONCURRENCY = '2'
+    NGINX_PORT = '18319'
 }
 $envLines = @($composeEnvironment.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
 Set-Content -LiteralPath $envFile -Value $envLines -Encoding utf8
@@ -48,7 +54,7 @@ $overrideText = $overrideText.Replace('smartcourse-compose-validation-v2', $proj
 [System.IO.File]::WriteAllText($override, $overrideText, [System.Text.UTF8Encoding]::new($false))
 $overrideRelative = "tests/.local/compose-deploy-validation/$runName/compose.generated.yaml"
 $envRelative = "tests/.local/compose-deploy-validation/$runName/.env.runtime"
-$report = [ordered]@{ project = $project; api_port = 18309; postgres_port = 15436; checks = [ordered]@{} }
+$report = [ordered]@{ project = $project; api_port = 18309; nginx_port = 18319; postgres_port = 15436; checks = [ordered]@{} }
 $curlCommand = Get-Command curl.exe -ErrorAction SilentlyContinue
 if (-not $curlCommand) { $curlCommand = Get-Command curl -ErrorAction Stop }
 $script:Curl = $curlCommand.Source
@@ -70,7 +76,7 @@ function Invoke-Docker([string[]]$DockerArgs) {
 }
 
 function Invoke-Compose([string[]]$ComposeArgs) {
-    $base = @('compose','--project-name',$project,'--env-file',$envRelative,'-f','compose.yaml','-f','compose.app.yaml','-f',$overrideRelative)
+    $base = @('compose','--project-name',$project,'--env-file',$envRelative,'-f','compose.yaml','-f','compose.app.yaml','-f','compose.nginx.yaml','-f',$overrideRelative)
     $prior = @{}
     try {
         foreach ($entry in $composeEnvironment.GetEnumerator()) {
@@ -98,9 +104,10 @@ function Test-TcpPortInUse([int]$Port) {
 
 $report.checks.port_preflight = @(
     (Test-TcpPortInUse -Port 18309),
+    (Test-TcpPortInUse -Port 18319),
     (Test-TcpPortInUse -Port 15436)
 )
-if ($report.checks.port_preflight -contains $true) { throw 'Validation ports 18309 or 15436 are already in use.' }
+if ($report.checks.port_preflight -contains $true) { throw 'Validation ports 18309, 18319 or 15436 are already in use.' }
 
 Invoke-Compose @('config','--quiet') | Out-Null
 if ($SkipBuild) {
@@ -120,7 +127,7 @@ if ($BuildOnly) {
     exit 0
 }
 
-Invoke-Compose @('up','-d','postgres','storage-init','api','worker') | Out-File -LiteralPath (Join-Path $runRoot 'up.log') -Encoding utf8
+Invoke-Compose @('up','-d','postgres','storage-init','api','worker','nginx') | Out-File -LiteralPath (Join-Path $runRoot 'up.log') -Encoding utf8
 try {
     $ready = $false
     for ($i = 0; $i -lt 36; $i++) {
@@ -132,6 +139,19 @@ try {
     }
     if (-not $ready) { throw 'API health did not become ready.' }
     $report.checks.health = $true
+    $nginxReady = $false
+    for ($i = 0; $i -lt 24; $i++) {
+        try {
+            $nginxHealth = Invoke-WebRequest -Uri 'http://127.0.0.1:18319/api/v1/health' -TimeoutSec 3
+            if ($nginxHealth.StatusCode -eq 200) { $nginxReady = $true; break }
+        } catch { }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $nginxReady) { throw 'Nginx reverse proxy did not become ready.' }
+    $report.checks.nginx_health = $true
+    $nginxHeaders = Invoke-WebRequest -Uri 'http://127.0.0.1:18319/' -Method Head
+    $report.checks.nginx_coop = [bool]($nginxHeaders.Headers['Cross-Origin-Opener-Policy'] -contains 'same-origin')
+    $report.checks.nginx_coep = [bool]($nginxHeaders.Headers['Cross-Origin-Embedder-Policy'] -contains 'require-corp')
 
     $apiInspect = Invoke-Compose @('ps','-q','api') | Select-Object -Last 1
     $workerInspect = Invoke-Compose @('ps','-q','worker') | Select-Object -Last 1
@@ -189,7 +209,7 @@ try {
     }
     $report.checks.document_conversion = $docReady
 
-    $envNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD')
+    $envNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD','IDENTITY_SYNC_MODE','IMAGE_CONCURRENCY')
     $envCheck = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
     $report.checks.compose_env_present = @{}
     foreach ($name in $envNames) { $report.checks.compose_env_present[$name] = [bool]($envCheck | Where-Object { $_ -like "$name=*" }) }
@@ -199,7 +219,7 @@ try {
     $report.checks.completed = ($report.checks.Values -notcontains $false)
 }
 finally {
-    Invoke-Compose @('logs','--no-color','api','worker') | Out-File -LiteralPath (Join-Path $runRoot 'service.log') -Encoding utf8
+    Invoke-Compose @('logs','--no-color','api','worker','nginx') | Out-File -LiteralPath (Join-Path $runRoot 'service.log') -Encoding utf8
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $resultPath -Encoding utf8
     if (-not $KeepRunning) { Invoke-Compose @('down','--volumes','--remove-orphans') | Out-File -LiteralPath (Join-Path $runRoot 'down.log') -Encoding utf8 }
 }
