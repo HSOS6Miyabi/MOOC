@@ -6,6 +6,7 @@ services:
     image: smartcourse-piston:local
     privileged: true
     environment:
+      PISTON_DISABLE_NETWORKING: "true"
       PISTON_COMPILE_TIMEOUT: "60000"
       PISTON_COMPILE_CPU_TIME: "30000"
       PISTON_RUN_TIMEOUT: "32000"
