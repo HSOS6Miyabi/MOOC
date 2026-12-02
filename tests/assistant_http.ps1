@@ -19,7 +19,16 @@ $script:Seeded = $false
 
 function Invoke-DbSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "PostgreSQL command failed with exit code $exitCode."
@@ -136,19 +145,49 @@ function Wait-HttpReady {
     throw "$Label did not become ready within 10 seconds."
 }
 
+function Test-TcpPortInUse {
+    param([Parameter(Mandatory)][int]$Port)
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        return $task.Wait(250) -and $client.Connected
+    }
+    catch {
+        return $false
+    }
+    finally {
+        $client.Dispose()
+    }
+}
+
+function Start-TestProcess {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [Parameter(Mandatory)][string]$WorkingDirectory
+    )
+    $parameters = @{
+        FilePath = $FilePath
+        ArgumentList = $ArgumentList
+        WorkingDirectory = $WorkingDirectory
+        PassThru = $true
+    }
+    if ($IsWindows) {
+        $parameters.WindowStyle = 'Hidden'
+    }
+    return Start-Process @parameters
+}
+
 function Start-MockAndApi {
     param([Parameter(Mandatory)][string]$Executable)
 
-    $occupied = @(
-        Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-            Where-Object { $_.LocalPort -in @($ApiPort, $MockPort) }
-    )
+    $occupied = @($ApiPort, $MockPort | Where-Object { Test-TcpPortInUse -Port $_ })
     if ($occupied.Count -gt 0) {
-        throw "Test ports are already in use: $($occupied.LocalPort -join ', ')."
+        throw "Test ports are already in use: $($occupied -join ', ')."
     }
-    $node = Get-Command node.exe -ErrorAction Stop
+    $node = Get-Command node -ErrorAction Stop
     $mockScript = Join-Path $PSScriptRoot 'mock_openai_server.mjs'
-    $script:MockProcess = Start-Process -FilePath $node.Source -ArgumentList @($mockScript, [string]$MockPort) -WorkingDirectory $script:ProjectRoot -WindowStyle Hidden -PassThru
+    $script:MockProcess = Start-TestProcess -FilePath $node.Source -ArgumentList @($mockScript, [string]$MockPort) -WorkingDirectory $script:ProjectRoot
     Wait-HttpReady -Root $script:MockRoot -Path '/__health' -Process $script:MockProcess -Label 'OpenAI-compatible mock'
 
     $environmentNames = @('DATABASE_URL', 'ADMIN_TOKEN', 'BIND_ADDRESS', 'PUBLIC_URL', 'AI_BASE_URL', 'AI_MODEL', 'RUST_LOG')
@@ -164,7 +203,7 @@ function Start-MockAndApi {
         $env:AI_BASE_URL = "$($script:MockRoot)/v1"
         $env:AI_MODEL = 'smartcourse-test-model'
         $env:RUST_LOG = 'warn'
-        $script:ApiProcess = Start-Process -FilePath $Executable -WorkingDirectory $script:ProjectRoot -WindowStyle Hidden -PassThru
+        $script:ApiProcess = Start-TestProcess -FilePath $Executable -WorkingDirectory $script:ProjectRoot
     }
     finally {
         foreach ($name in $environmentNames) {
