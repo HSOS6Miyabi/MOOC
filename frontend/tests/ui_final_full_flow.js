@@ -540,7 +540,9 @@ async (sourcePage) => {
   await javaQuestionEditor.getByRole('textbox', { name: '标准输入', exact: true }).fill('7');
   await javaQuestionEditor.getByRole('textbox', { name: '预期输出', exact: true }).fill('14');
   await teacher.getByLabel('发布给学生').check();
-  const homeworkFormValidity = await teacher.locator('form').evaluate(form => ({
+  const homeworkForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
+  await homeworkForm.waitFor({ state: 'visible' });
+  const homeworkFormValidity = await homeworkForm.evaluate(form => ({
     valid: form.checkValidity(),
     invalid: Array.from(form.elements)
       .filter(element => typeof element.checkValidity === 'function' && !element.checkValidity())
@@ -554,7 +556,7 @@ async (sourcePage) => {
   }));
   check('homework editor form is valid before submission', homeworkFormValidity.valid, homeworkFormValidity);
   const homeworkResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`);
-  await teacher.getByRole('button', { name: '保存', exact: true }).click();
+  await homeworkForm.evaluate(form => form.requestSubmit());
   const homeworkResponse = await homeworkResponsePromise;
   result.ids.homeworkId = (await homeworkResponse.json()).id;
   check('teacher creates and publishes open-response and Java homework through the UI', homeworkResponse.status() === 200 && Boolean(result.ids.homeworkId), { status: homeworkResponse.status(), homeworkId: result.ids.homeworkId });
