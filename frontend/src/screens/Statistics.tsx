@@ -12,7 +12,7 @@ const axis=(labels:string[],values:number[],name:string)=>({
 });
 
 export default function Statistics({classId,manage}:{classId:string;manage:boolean}){
- const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[chapter,setChapter]=useState(''),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState('');
+ const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[chapter,setChapter]=useState(''),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
 
  async function load(){
   setError('');
@@ -39,6 +39,8 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
    return {...s,completed:progress.filter((p:any)=>p.completed).length,active_seconds:progress.reduce((n:number,p:any)=>n+p.active_seconds,0)};
   });
  },[learning,courses,search]);
+ const incompleteStudents=students.filter((item:any)=>courses.length>0&&item.completed<courses.length);
+ const displayedStudents=onlyIncomplete?incompleteStudents:students;
 
  const allAttempts=exams?.attempts||[];
  const summaryAttempts=allAttempts.filter((a:any)=>!selectedOnly||a.selected);
@@ -100,6 +102,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
     {tab==='learning'?<>
      <label>章节<select value={chapter} onChange={e=>{setChapter(e.target.value);setCourse('');}}><option value="">全部章节</option>{Array.from(new Set<string>(learning?.courses.map((c:any)=>c.chapter)||[])).map(value=><option key={value} value={value}>{value||'未分章节'}</option>)}</select></label>
      <label>课程<select value={course} onChange={e=>setCourse(e.target.value)}><option value="">全部课程</option>{learning?.courses.filter((c:any)=>!chapter||c.chapter===chapter).map((c:any)=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+     <label className="checkbox"><input type="checkbox" checked={onlyIncomplete} onChange={e=>setOnlyIncomplete(e.target.checked)}/>仅显示未完成学生</label>
     </>:<>
      <label>作业、实验或考试<select value={assessment} onChange={e=>setAssessment(e.target.value)}><option value="">全部</option>{assessmentChoices.map(a=><option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
      <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{learning?.students.map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
@@ -112,9 +115,9 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   </Panel>
 
   {tab==='learning'&&learning&&<>
-   <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{students.length}</strong><span>学生</span></div><div><strong>{students.reduce((n:number,s:any)=>n+s.completed,0)}</strong><span>已完成学习项</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
+   <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{students.length}</strong><span>学生</span></div><div><strong>{incompleteStudents.length}</strong><span>存在未完成项目的学生</span></div><div><strong>{students.reduce((n:number,s:any)=>n+s.completed,0)}</strong><span>已完成学习项</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
    <div className="chart-grid"><Panel title="课程完成人数"><Chart label="每项课程的完成人数" option={axis(courses.map((c:any)=>c.title),courses.map((c:any)=>c.completed),'完成人数')}/></Panel><Panel title="最近三十天学习活动"><Chart label="每日有效学习分钟" option={{grid:{left:50,right:20,bottom:50},xAxis:{type:'category',data:learning.daily.map((d:any)=>d.date)},yAxis:{type:'value',name:'分钟'},series:[{name:'有效学习分钟',type:'line',smooth:true,data:learning.daily.map((d:any)=>Math.round(d.active_seconds/60)),areaStyle:{color:'#dbeafe'},itemStyle:{color:'#2563eb'}}]}}/></Panel></div>
-   <Panel title="学生学习明细"><div className="section-actions"><span className="muted">按当前课程和学生筛选汇总</span><button className="secondary" onClick={()=>csv('学习统计',['姓名','学号','已完成','课程总数','有效分钟','最近活动'],students.map((s:any)=>[s.name,s.student_no,s.completed,courses.length,(s.active_seconds/60).toFixed(1),s.last_active]))}>导出 CSV</button></div><div className="table-scroll"><table><thead><tr><th>姓名</th><th>学号</th><th>完成情况</th><th>有效分钟</th><th>最近活动</th></tr></thead><tbody>{students.map((s:any)=><tr key={s.id}><td>{s.name}</td><td>{s.student_no}</td><td>{s.completed} / {courses.length}</td><td>{(s.active_seconds/60).toFixed(1)}</td><td>{s.last_active?new Date(s.last_active).toLocaleString():'尚未学习'}</td></tr>)}</tbody></table></div>{!students.length&&<Empty>暂无学习记录。</Empty>}</Panel>
+   <Panel title={onlyIncomplete?"未完成名单":"学生学习明细"}><div className="section-actions"><span className="muted">{onlyIncomplete?'当前筛选下仍有学习项目未完成的学生':'按当前课程和学生筛选汇总'}</span><button className="secondary" onClick={()=>csv(onlyIncomplete?'未完成名单':'学习统计',['姓名','学号','已完成','课程总数','有效分钟','最近活动'],displayedStudents.map((s:any)=>[s.name,s.student_no,s.completed,courses.length,(s.active_seconds/60).toFixed(1),s.last_active]))}>导出 CSV</button></div><div className="table-scroll"><table><thead><tr><th>姓名</th><th>学号</th><th>完成情况</th><th>有效分钟</th><th>最近活动</th></tr></thead><tbody>{displayedStudents.map((s:any)=><tr key={s.id}><td>{s.name}</td><td>{s.student_no}</td><td>{s.completed} / {courses.length}</td><td>{(s.active_seconds/60).toFixed(1)}</td><td>{s.last_active?new Date(s.last_active).toLocaleString():'尚未学习'}</td></tr>)}</tbody></table></div>{!displayedStudents.length&&<Empty>{onlyIncomplete?'当前筛选下没有未完成学生。':'暂无学习记录。'}</Empty>}</Panel>
   </>}
 
   {tab==='exams'&&exams&&<>
