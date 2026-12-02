@@ -44,3 +44,8 @@
 .question-attachment-editor .image-list img{width:52px;height:42px;object-fit:cover}
 .question-attachment-editor .image-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:640px){.question-attachment{grid-template-columns:56px minmax(0,1fr)}.question-attachment img,.question-attachment .attachment-icon{width:56px;height:48px}.question-attachment>a{grid-column:1/-1;justify-self:start}}
+
+.trial-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}
+.trial-comparison figure{margin:0}.trial-comparison figcaption{margin-bottom:6px;font-weight:600;color:#475569}
+.trial-comparison .course-video{width:100%;margin:0}
+@media(max-width:760px){.trial-comparison{grid-template-columns:1fr}}
