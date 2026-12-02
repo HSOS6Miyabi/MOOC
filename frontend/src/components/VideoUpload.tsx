@@ -1,13 +1,236 @@
 import {useEffect,useRef,useState} from 'react';
 import {request,upload,type Asset} from '../lib/api';
 import {ErrorMessage} from './ui';
+
+type EncodingTemplate={
+ name:string;
+ method:'server'|'browser';
+ encoder:string;
+ crf:number;
+ effort:number;
+ cq:number;
+ x264Preset:string;
+ nvencPreset:string;
+};
+type TrialResult={url:string;size:number;sourceSize:number;seconds:number;local:boolean};
+const templateStorageKey='smartcourse-video-encoding-templates';
+const x264Presets=['ultrafast','superfast','veryfast','faster','fast','medium','slow','slower','veryslow'];
+
+function loadTemplates():EncodingTemplate[]{
+ try{
+  const value=JSON.parse(localStorage.getItem(templateStorageKey)||'[]');
+  return Array.isArray(value)?value:[];
+ }catch{return [];}
+}
+function sizeLabel(value:number){
+ if(value>=1024*1024)return (value/1024/1024).toFixed(1)+' MiB';
+ if(value>=1024)return (value/1024).toFixed(1)+' KiB';
+ return value+' B';
+}
+
 export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>void;onBusy:(value:boolean)=>void}){
- const [optimize,setOptimize]=useState(true),[method,setMethod]=useState('server'),[encoder,setEncoder]=useState('libvpx-vp9'),[crf,setCrf]=useState(24),[effort,setEffort]=useState(2),[cq,setCq]=useState(20),[preset,setPreset]=useState('p6'),[available,setAvailable]=useState<string[]>([]),[file,setFile]=useState<File|null>(null),[status,setStatus]=useState(''),[progress,setProgress]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const control=useRef<AbortController|null>(null),job=useRef<string|null>(null);
- useEffect(()=>{void request('/media/encoders').then(value=>setAvailable([...new Set<string>(value.workers.flatMap((w:any)=>w.capabilities.encoders||[]))])).catch(()=>{});return()=>{control.current?.abort();};},[]);
+ const [optimize,setOptimize]=useState(true);
+ const [method,setMethod]=useState<'server'|'browser'>('server');
+ const [encoder,setEncoder]=useState('libvpx-vp9');
+ const [crf,setCrf]=useState(24);
+ const [effort,setEffort]=useState(2);
+ const [cq,setCq]=useState(20);
+ const [x264Preset,setX264Preset]=useState('medium');
+ const [nvencPreset,setNvencPreset]=useState('p6');
+ const [available,setAvailable]=useState<string[]>([]);
+ const [file,setFile]=useState<File|null>(null);
+ const [sourceAsset,setSourceAsset]=useState<Asset|null>(null);
+ const [status,setStatus]=useState('');
+ const [progress,setProgress]=useState(0);
+ const [error,setError]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [templates,setTemplates]=useState<EncodingTemplate[]>(loadTemplates);
+ const [templateName,setTemplateName]=useState('');
+ const [trial,setTrial]=useState<TrialResult|null>(null);
+ const control=useRef<AbortController|null>(null);
+ const job=useRef<string|null>(null);
+ const localTrialUrl=useRef<string|null>(null);
+
+ useEffect(()=>{
+  void request('/media/encoders').then(value=>setAvailable([...new Set<string>(value.workers.flatMap((w:any)=>w.capabilities.encoders||[]))])).catch(()=>{});
+  return()=>{
+   control.current?.abort();
+   if(localTrialUrl.current)URL.revokeObjectURL(localTrialUrl.current);
+  };
+ },[]);
+
+ function clearTrial(){
+  if(localTrialUrl.current){URL.revokeObjectURL(localTrialUrl.current);localTrialUrl.current=null;}
+  setTrial(null);
+ }
+ function chooseFile(next:File|null){
+  control.current?.abort();
+  setFile(next);
+  setSourceAsset(null);
+  setStatus('');
+  setProgress(0);
+  clearTrial();
+ }
  function check(signal:AbortSignal){if(signal.aborted)throw new Error('操作已取消');}
- async function wait(signal:AbortSignal){await new Promise(resolve=>setTimeout(resolve,1000));check(signal);}
- async function start(){if(!file)return;const controller=new AbortController();control.current=controller;setBusy(true);onBusy(true);setError('');setProgress(0);try{let source=file;if(optimize&&method==='browser'){setStatus('正在加载并使用浏览器多线程编码');const {encodeVideo}=await import('../lib/browserEncoding');source=await encodeVideo(file,crf,effort,setProgress,controller.signal);}check(controller.signal);setStatus('正在上传文件');let asset=await upload(source,false,setProgress,controller.signal);check(controller.signal);if(optimize&&method==='server'){setStatus('正在读取源视频信息');while(asset.state==='processing'){await wait(controller.signal);asset={...asset,...await request(`/assets/${asset.id}/metadata`)};}if(asset.state!=='ready')throw new Error('视频信息读取失败');const task=await request(`/assets/${asset.id}/encode`,'POST',{encoder,crf,cpu_used:effort,cq,preset});job.current=task.job_id;setStatus('服务器排队或编码中');while(true){await wait(controller.signal);const value=await request(`/jobs/${task.job_id}`);setProgress((value.progress||0)*100);if(value.status==='completed')break;if(['failed','cancelled'].includes(value.status))throw new Error(value.error||'服务器编码未完成');}asset={...asset,...await request(`/assets/${task.asset_id}/metadata`),id:task.asset_id};job.current=null;}check(controller.signal);onAsset(asset);setStatus('视频已上传');setProgress(100);}catch(e){setError(controller.signal.aborted?'操作已取消':(e as Error).message);}finally{if(controller.signal.aborted&&job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}setBusy(false);onBusy(false);control.current=null;}}
- async function cancel(){control.current?.abort();if(job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}}
- return <div className="video-upload"><ErrorMessage message={error}/><label>视频文件<input type="file" accept="video/*,.mkv,.webm,.mp4,.mov" disabled={busy} onChange={e=>setFile(e.target.files?.[0]||null)}/></label><label className="checkbox"><input type="checkbox" checked={optimize} disabled={busy} onChange={e=>setOptimize(e.target.checked)}/>优化视频编码</label>{optimize&&<><div className="form-grid"><label>编码位置<select value={method} disabled={busy} onChange={e=>{setMethod(e.target.value);if(e.target.value==='browser')setEncoder('libvpx-vp9');}}><option value="server">远程服务器</option><option value="browser">浏览器多线程</option></select></label><label>编码器<select value={encoder} disabled={busy||method==='browser'} onChange={e=>setEncoder(e.target.value)}><option value="libvpx-vp9">WebM / VP9</option>{available.includes('h264_nvenc')&&<option value="h264_nvenc">H.264 / NVIDIA</option>}{available.includes('hevc_nvenc')&&<option value="hevc_nvenc">HEVC / NVIDIA</option>}</select></label>{encoder==='libvpx-vp9'?<><label>CRF 质量参数<input type="number" min={0} max={63} disabled={busy} value={crf} onChange={e=>setCrf(Number(e.target.value))}/></label><label>编码速度与努力程度<select value={effort} disabled={busy} onChange={e=>setEffort(Number(e.target.value))}>{[0,1,2,3,4,5].map(value=><option key={value} value={value}>{value} · {value===0?'最慢，压缩努力程度最高':value===5?'最快':value===2?'推荐':'逐步提高速度'}</option>)}</select></label></>:<><label>CQ 质量参数<input type="number" min={0} max={51} disabled={busy} value={cq} onChange={e=>setCq(Number(e.target.value))}/></label><label>编码预设<select disabled={busy} value={preset} onChange={e=>setPreset(e.target.value)}>{[1,2,3,4,5,6,7].map(p=><option key={p} value={`p${p}`}>p{p} · {p===7?'更高压缩努力程度':p===1?'更快':'质量与速度平衡'}</option>)}</select></label></>}</div><p className="muted">保持原始分辨率和帧率，生成一个编码结果。CRF / CQ 越低，保留细节越多，文件通常越大。浏览器编码在开始时加载，较大视频建议使用服务器。</p></>}<div className="actions"><button disabled={busy||!file} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>{status&&<p role="status">{status} · {Math.round(progress)}%</p>}{busy&&<progress max={100} value={progress}/>}</div>;
+ async function wait(signal:AbortSignal){await new Promise(resolve=>setTimeout(resolve,750));check(signal);}
+ function options(sampleSeconds?:number){
+  const base:any={encoder};
+  if(encoder==='libvpx-vp9'){base.crf=crf;base.cpu_used=effort;}
+  else if(encoder==='libx264'){base.crf=Math.min(crf,51);base.preset=x264Preset;}
+  else {base.cq=cq;base.preset=nvencPreset;}
+  if(sampleSeconds)base.sample_seconds=sampleSeconds;
+  return base;
+ }
+ async function readySource(signal:AbortSignal){
+  if(!file)throw new Error('请选择视频文件。');
+  let asset=sourceAsset;
+  if(!asset){
+   setStatus('正在上传并保留原视频');
+   asset=await upload(file,false,setProgress,signal);
+  }
+  while(asset.state==='processing'){
+   setStatus('正在读取原视频信息');
+   await wait(signal);
+   asset={...asset,...await request<Asset>(`/assets/${asset.id}/metadata`,'GET',undefined,signal)};
+  }
+  if(asset.state!=='ready')throw new Error('视频信息读取失败');
+  setSourceAsset(asset);
+  return asset;
+ }
+ async function waitJob(id:string,signal:AbortSignal){
+  while(true){
+   await wait(signal);
+   const value=await request<any>(`/jobs/${id}`,'GET',undefined,signal);
+   setProgress((value.progress||0)*100);
+   if(value.status==='completed')return value;
+   if(['failed','cancelled'].includes(value.status))throw new Error(value.error||'服务器编码未完成');
+  }
+ }
+ async function start(){
+  if(!file)return;
+  const controller=new AbortController();
+  control.current=controller;
+  setBusy(true);onBusy(true);setError('');setProgress(0);
+  try{
+   let asset:Asset;
+   if(!optimize){
+    setStatus('正在上传视频');
+    asset=await upload(file,false,setProgress,controller.signal);
+   }else if(method==='browser'){
+    if(!sourceAsset){
+     setStatus('正在上传并保留原视频');
+     const original=await upload(file,false,setProgress,controller.signal);
+     setSourceAsset(original);
+    }
+    check(controller.signal);
+    setStatus('正在加载并使用浏览器多线程编码');
+    const {encodeVideo}=await import('../lib/browserEncoding');
+    const encoded=await encodeVideo(file,crf,effort,setProgress,controller.signal);
+    check(controller.signal);
+    setStatus('正在上传优化版本');
+    asset=await upload(encoded,false,setProgress,controller.signal);
+   }else{
+    const source=await readySource(controller.signal);
+    check(controller.signal);
+    const task=await request<any>(`/assets/${source.id}/encode`,'POST',options(),controller.signal);
+    job.current=task.job_id;
+    setStatus('服务器排队或编码中');
+    await waitJob(task.job_id,controller.signal);
+    asset={...await request<Asset>(`/assets/${task.asset_id}/metadata`,'GET',undefined,controller.signal),id:task.asset_id,url:`/api/v1/assets/${task.asset_id}`};
+    job.current=null;
+   }
+   check(controller.signal);
+   onAsset(asset);
+   setStatus('视频已上传');
+   setProgress(100);
+  }catch(e){
+   setError(controller.signal.aborted?'操作已取消':(e as Error).message);
+  }finally{
+   if(controller.signal.aborted&&job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}
+   setBusy(false);onBusy(false);control.current=null;
+  }
+ }
+ async function trialEncode(){
+  if(!file||!optimize)return;
+  const controller=new AbortController();
+  control.current=controller;
+  setBusy(true);onBusy(true);setError('');setProgress(0);clearTrial();
+  const started=performance.now();
+  try{
+   if(method==='browser'){
+    setStatus('正在试编码前 10 秒');
+    const {encodeVideo}=await import('../lib/browserEncoding');
+    const encoded=await encodeVideo(file,crf,effort,setProgress,controller.signal,undefined,10);
+    const url=URL.createObjectURL(encoded);
+    localTrialUrl.current=url;
+    setTrial({url,size:encoded.size,sourceSize:file.size,seconds:(performance.now()-started)/1000,local:true});
+   }else{
+    const source=await readySource(controller.signal);
+    const task=await request<any>(`/assets/${source.id}/encode`,'POST',options(10),controller.signal);
+    job.current=task.job_id;
+    setStatus('服务器正在试编码前 10 秒');
+    const result=await waitJob(task.job_id,controller.signal);
+    job.current=null;
+    setTrial({url:`/api/v1/assets/${task.asset_id}`,size:Number(result.result?.size||0),sourceSize:file.size,seconds:(performance.now()-started)/1000,local:false});
+   }
+   setStatus('试编码完成');
+   setProgress(100);
+  }catch(e){
+   setError(controller.signal.aborted?'操作已取消':(e as Error).message);
+  }finally{
+   if(controller.signal.aborted&&job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}
+   setBusy(false);onBusy(false);control.current=null;
+  }
+ }
+ async function cancel(){
+  control.current?.abort();
+  if(job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}
+ }
+ function saveTemplate(){
+  const name=templateName.trim();
+  if(!name){setError('请输入参数模板名称。');return;}
+  const next:EncodingTemplate={name,method,encoder,crf,effort,cq,x264Preset,nvencPreset};
+  const values=[...templates.filter(value=>value.name!==name),next].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+  localStorage.setItem(templateStorageKey,JSON.stringify(values));
+  setTemplates(values);setTemplateName('');setStatus('参数模板已保存');
+ }
+ function applyTemplate(name:string){
+  const value=templates.find(item=>item.name===name);
+  if(!value)return;
+  setMethod(value.method);setEncoder(value.method==='browser'?'libvpx-vp9':value.encoder);
+  setCrf(value.crf);setEffort(value.effort);setCq(value.cq);
+  setX264Preset(value.x264Preset||'medium');setNvencPreset(value.nvencPreset||'p6');
+ }
+
+ return <div className="video-upload">
+  <ErrorMessage message={error}/>
+  <label>视频文件<input type="file" accept="video/*,.mkv,.webm,.mp4,.mov" disabled={busy} onChange={e=>chooseFile(e.target.files?.[0]||null)}/></label>
+  <label className="checkbox"><input type="checkbox" checked={optimize} disabled={busy} onChange={e=>setOptimize(e.target.checked)}/>优化视频编码</label>
+  {optimize&&<>
+   <div className="form-grid">
+    <label>编码位置<select value={method} disabled={busy} onChange={e=>{const value=e.target.value as 'server'|'browser';setMethod(value);if(value==='browser')setEncoder('libvpx-vp9');}}><option value="server">远程服务器</option><option value="browser">浏览器多线程</option></select></label>
+    <label>编码器<select value={encoder} disabled={busy||method==='browser'} onChange={e=>{const value=e.target.value;setEncoder(value);if(value==='libx264')setCrf(Math.min(crf,51));}}><option value="libvpx-vp9">WebM / VP9</option>{available.includes('libx264')&&<option value="libx264">H.264 / CPU 兼容编码</option>}{available.includes('h264_nvenc')&&<option value="h264_nvenc">H.264 / NVIDIA</option>}{available.includes('hevc_nvenc')&&<option value="hevc_nvenc">HEVC / NVIDIA</option>}</select></label>
+    {encoder==='libvpx-vp9'?<>
+     <label>CRF 质量参数<input type="number" min={0} max={63} disabled={busy} value={crf} onChange={e=>setCrf(Number(e.target.value))}/></label>
+     <label>编码速度与努力程度<select value={effort} disabled={busy} onChange={e=>setEffort(Number(e.target.value))}>{[0,1,2,3,4,5].map(value=><option key={value} value={value}>{value} · {value===0?'压缩努力程度最高':value===5?'速度最快':value===2?'推荐':'平衡选项'}</option>)}</select></label>
+    </>:encoder==='libx264'?<>
+     <label>CRF 质量参数<input type="number" min={0} max={51} disabled={busy} value={Math.min(crf,51)} onChange={e=>setCrf(Number(e.target.value))}/></label>
+     <label>CPU 编码预设<select value={x264Preset} disabled={busy} onChange={e=>setX264Preset(e.target.value)}>{x264Presets.map(value=><option key={value} value={value}>{value}</option>)}</select></label>
+    </>:<>
+     <label>CQ 质量参数<input type="number" min={0} max={51} disabled={busy} value={cq} onChange={e=>setCq(Number(e.target.value))}/></label>
+     <label>NVENC 预设<select disabled={busy} value={nvencPreset} onChange={e=>setNvencPreset(e.target.value)}>{[1,2,3,4,5,6,7].map(p=><option key={p} value={`p${p}`}>p{p} · {p===7?'压缩努力程度较高':p===1?'速度较快':'质量与速度平衡'}</option>)}</select></label>
+    </>}
+   </div>
+   <div className="form-grid">
+    <label>参数模板<select value="" disabled={busy} onChange={e=>applyTemplate(e.target.value)}><option value="">选择已保存模板</option>{templates.map(value=><option key={value.name} value={value.name}>{value.name}</option>)}</select></label>
+    <label>保存当前参数<input value={templateName} disabled={busy} placeholder="模板名称" onChange={e=>setTemplateName(e.target.value)}/></label>
+   </div>
+   <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={saveTemplate}>保存参数模板</button><button type="button" className="secondary" disabled={busy||!file} onClick={()=>void trialEncode()}>试编码前 10 秒</button></div>
+   <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器 CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
+  </>}
+  {trial&&<div className="upload-box"><strong>试编码结果</strong><video className="course-video" controls playsInline src={trial.url}/><p className="muted">结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒</p></div>}
+  <div className="actions"><button disabled={busy||!file} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
+  {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
+  {busy&&<progress max={100} value={progress}/>}
+ </div>;
 }
