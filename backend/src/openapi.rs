@@ -35,6 +35,7 @@ pub async fn document() -> Json<Value> {
         ("/assets/{id}/metadata", "get", "Media"),
         ("/assets/{id}/preview", "get", "Media"),
         ("/assets/{id}/encode", "post", "Media"),
+        ("/assets/{id}/compatibility", "get post", "Media"),
         ("/media/encoders", "get", "Media"),
         ("/uploads", "post", "Media"),
         ("/uploads/{id}", "get", "Media"),
