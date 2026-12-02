@@ -21,6 +21,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let media = role == "media" || role == "all";
     let java = role == "judge" || role == "all";
     let mut capability_checked = std::time::Instant::now();
+    let mut cleanup_checked = std::time::Instant::now();
     let mut tasks = tokio::task::JoinSet::new();
     tracing::info!(count, "worker started");
     loop {
@@ -30,6 +31,15 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         }
         if let Err(error) = crate::assessment::submit_expired(&app).await {
             tracing::warn!(error=?error,"automatic submission deferred");
+        }
+        if media && cleanup_checked.elapsed().as_secs() >= 60 {
+            if let Err(error)=crate::uploads::cleanup_expired(&app).await {
+                tracing::warn!(error=?error,"expired upload cleanup deferred");
+            }
+            if let Err(error)=crate::assets::cleanup_retention(&app).await {
+                tracing::warn!(error=?error,"asset retention cleanup deferred");
+            }
+            cleanup_checked=std::time::Instant::now();
         }
         sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
    .bind(&worker).bind(&capabilities).execute(&app.db).await?;
