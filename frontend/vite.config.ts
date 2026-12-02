@@ -11,13 +11,13 @@ function validateRuntime(){
   validation=(async()=>{
     const manifest=JSON.parse(await readFile(new URL('build.json',runtimeRoot),'utf8'));
     const js=await readFile(new URL('ffmpeg-core.js',runtimeRoot),'utf8');
-    if(manifest.runtime!=='core-mt'||manifest.stack!=='5MB'||manifest.pthread_stack!=='5MB'||Number(manifest.pool)!==4||Number(manifest.logical_cores)!==4){
+    if(manifest.runtime!=='core-mt'||manifest.stack!=='5MB'||manifest.pthread_stack!=='5MB'||Number(manifest.pool)!==32){
       throw new Error('Invalid vendored ffmpeg-core-mt build metadata');
     }
     if(!String(manifest.ldflags||'').includes('PTHREAD_POOL_SIZE_STRICT=2')){
       throw new Error('Vendored ffmpeg-core-mt must use strict pthread pool allocation');
     }
-    if(!js.includes('pthreadPoolSize=4')||!js.includes('getNewWorker:function(){if(PThread.unusedWorkers.length==0){return}')){
+    if(!js.includes('pthreadPoolSize=32')||!js.includes('getNewWorker:function(){if(PThread.unusedWorkers.length==0){return}')){
       throw new Error('Vendored ffmpeg-core-mt runtime does not match the expected pthread build');
     }
   })();
