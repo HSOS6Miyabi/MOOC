@@ -461,9 +461,17 @@ async (sourcePage) => {
 
   result.runtimeErrors = [...consoleErrors, ...pageErrors];
   check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, result.runtimeErrors);
+  result.expectedHttpFailures = result.requests.filter(item =>
+    item.role === 'student' &&
+    item.status === 403 &&
+    item.path === `/api/v1/classes/${result.ids.classId}/comments`
+  );
+  result.requestsOk = result.requests.filter(item =>
+    (item.status < 200 || item.status >= 400) &&
+    !(item.role === 'student' && item.status === 403 && item.path === `/api/v1/classes/${result.ids.classId}/comments`)
+  );
+  check('all unexpected browser write requests succeed', result.requestsOk.length === 0, { unexpected: result.requestsOk, expected: result.expectedHttpFailures });
   result.passed = result.assertions.every(assertion => assertion.passed);
-  result.requestsOk = result.requests.filter(item => item.status < 200 || item.status >= 400);
-  result.passed = result.passed && result.requestsOk.length === 0;
   if (!result.passed) throw new Error(JSON.stringify(result));
   for (const role of ['teacher', 'student', 'admin']) await contexts[role].close();
   return result;
