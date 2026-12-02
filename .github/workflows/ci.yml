@@ -120,7 +120,7 @@ jobs:
           nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-ui" RUST_LOG=warn target/debug/smartcourse >.local/api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm dev -- --port 5174 --strictPort >../.local/vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/vite.log 2>&1 &
           )
           for i in {1..120}; do
             if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null && curl -fsS http://localhost:5174/ >/dev/null && curl -fsS http://127.0.0.1:18315/__health >/dev/null; then
@@ -205,7 +205,7 @@ jobs:
           nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-media" RUST_LOG=warn target/debug/smartcourse >.local/media-api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm dev -- --port 5174 --strictPort >../.local/media-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/media-vite.log 2>&1 &
           )
           for i in {1..120}; do
             if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null && curl -fsS http://localhost:5174/ >/dev/null; then
@@ -218,7 +218,7 @@ jobs:
           exit 1
       - name: Run browser media flow
         env:
-          SMARTCOURSE_PLAYWRIGHT_PACKAGE: /usr/local/lib/node_modules/playwright
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
           SMARTCOURSE_BROWSER_MEDIA_RESULT: ${{ github.workspace }}/.local/browser-media-e2e.json
@@ -397,7 +397,7 @@ jobs:
           nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-delivery" WORKER_ROLE=media WORKER_CONCURRENCY=1 FFMPEG_PATH=ffmpeg FFPROBE_PATH=ffprobe RUST_LOG=warn target/debug/smartcourse worker >.local/media-worker.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18300 pnpm dev -- --port 5173 --strictPort >../.local/delivery-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18300 pnpm exec vite --host 127.0.0.1 --port 5173 --strictPort >../.local/delivery-vite.log 2>&1 &
           )
           for i in {1..90}; do
             if curl -fsS http://localhost:5173/ >/dev/null; then
