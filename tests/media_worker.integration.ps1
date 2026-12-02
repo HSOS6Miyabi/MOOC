@@ -257,6 +257,13 @@ $storageDirectory = Join-Path $runRoot 'storage'
 $downloadDirectory = Join-Path $runRoot 'downloads'
 $venvDirectory = Join-Path $runRoot 'python-env'
 $null = New-Item -ItemType Directory -Force -Path $fixtureDirectory, $storageDirectory, $downloadDirectory
+if (-not $IsWindows) {
+    $chmod = Get-Command chmod -ErrorAction Stop
+    & $chmod.Source 'a+rwx' $fixtureDirectory $storageDirectory
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not make Linux media fixture directories writable by the container runtime user.'
+    }
+}
 
 $script:NetworkName = "sc-media-$runId"
 $script:DbContainer = "sc-media-db-$runId"
