@@ -1000,6 +1000,7 @@ DELETE FROM jobs WHERE class_id IN ('$classAId','$classBId') OR owner_id IN ('$t
 DELETE FROM audit_log WHERE class_id IN ('$classAId','$classBId');
 DELETE FROM question_bank WHERE class_id IN ('$classAId','$classBId');
 DELETE FROM assessments WHERE class_id IN ('$classAId','$classBId');
+DELETE FROM assets WHERE owner_id IN ('$teacherId','$studentAId','$studentBId','$outsideStudentId','$otherTeacherId');
 DELETE FROM progress WHERE class_id IN ('$classAId','$classBId');
 DELETE FROM learning_events WHERE class_id IN ('$classAId','$classBId');
 DELETE FROM members WHERE class_id IN ('$classAId','$classBId') OR user_id IN ('$teacherId','$studentAId','$studentBId','$outsideStudentId','$otherTeacherId');
