@@ -63,7 +63,7 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 ## 判题与静态审阅 Worker
 
-WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向内部 Piston 服务，JAVA_RUNTIME_VERSION 默认 21.0.0。Docker Compose 中使用 JUDGE_CONCURRENCY 设置并发，默认 4；运行环境配置见 JAVA_RUNTIME.md。
+WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，并可通过环境变量覆盖；Docker Compose 中使用 JUDGE_CONCURRENCY 设置并发，默认 4。运行环境配置见 JAVA_RUNTIME.md。
 
 质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。rounds 可选 1、3、5，默认 3。每轮最多两次有效格式尝试，每次可进行一次格式修正；后台任务最多执行三次。分项满分合计为 100，最终取各轮总分的中位数。代码文本上限 256 KiB，报告仅供教师读取，不自动写入作答成绩。
 
