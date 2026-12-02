@@ -253,6 +253,11 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
     );
     let input = json!({"question":question["prompt"],"files":source}).to_string();
     let max_calls = payload["max_calls"].as_u64().unwrap_or(20).clamp(1, 40);
+    let model_priority = std::env::var("QUALITY_MODEL_PRIORITY")
+        .ok()
+        .and_then(|value| value.parse::<i32>().ok())
+        .unwrap_or(10)
+        .clamp(-100, 100);
     let mut call_count = 0u64;
     let mut rounds = vec![];
     for _ in 0..payload["rounds"].as_u64().unwrap_or(3) {
@@ -260,7 +265,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
         for _ in 0..2 {
             anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
             call_count += 1;
-            let first = llm::complete(
+            let first = llm::complete_with_priority(
                 app,
                 vec![
                     json!({"role":"system","content":system}),
@@ -268,6 +273,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
                 ],
                 false,
                 2600,
+                model_priority,
             )
             .await
             .map_err(|e| anyhow::anyhow!(e.1))?;
@@ -275,7 +281,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
             if scores.is_none() {
                 anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
                 call_count += 1;
-                let fixed=llm::complete(app,vec![json!({"role":"system","content":system}),json!({"role":"user","content":input}),json!({"role":"assistant","content":first}),json!({"role":"user","content":"请仅输出一行评分，各维度分值使用空格分隔，数量和分值范围严格遵循评分维度。"})],false,200).await.map_err(|e|anyhow::anyhow!(e.1))?;
+                let fixed=llm::complete_with_priority(app,vec![json!({"role":"system","content":system}),json!({"role":"user","content":input}),json!({"role":"assistant","content":first}),json!({"role":"user","content":"请仅输出一行评分，各维度分值使用空格分隔，数量和分值范围严格遵循评分维度。"})],false,200,model_priority).await.map_err(|e|anyhow::anyhow!(e.1))?;
                 scores = parse(&fixed, dimensions);
             }
             if let Some(scores) = scores {
@@ -302,7 +308,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
         .map(|r| r["score"].as_f64().unwrap())
         .collect();
     sorted.sort_by(f64::total_cmp);
-    let report = json!({"score":sorted[sorted.len()/2],"dimensions":dimensions,"rounds":rounds,"model_calls":call_count,"call_limit":max_calls,"grading_effect":"teacher_reference"});
+    let report = json!({"score":sorted[sorted.len()/2],"dimensions":dimensions,"rounds":rounds,"model_calls":call_count,"call_limit":max_calls,"model_priority":model_priority,"grading_effect":"teacher_reference"});
     let mut tx = app.db.begin().await?;
     let active = sqlx::query("SELECT status,lease_id FROM jobs WHERE id=$1 FOR UPDATE")
         .bind(job)
