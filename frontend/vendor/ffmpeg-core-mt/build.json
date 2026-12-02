@@ -1,10 +1,15 @@
 {
-  "pthread_stack": "5MB",
-  "pool": 32,
-  "revision": "580c7621d0f460bbc1e53487ad5abadb15ac4e58",
-  "runtime": "core-mt",
-  "cflags": "-O3 -msimd128 -sUSE_PTHREADS -pthread",
   "upstream": "https://github.com/ffmpegwasm/ffmpeg.wasm",
-  "stack": "5MB",
-  "ldflags": "-O3 -msimd128 -sUSE_PTHREADS -pthread -sSTACK_SIZE=5MB -sDEFAULT_PTHREAD_STACK_SIZE=5MB -sPTHREAD_POOL_SIZE_STRICT=2"
+  "revision": "4519c1d31cebb89b683073306e6deb317e466595",
+  "runtime": "core-mt",
+  "emscripten": "6.0.10",
+  "ffmpeg": "9.0.2",
+  "libvpx": "1.17.0",
+  "pthread_pool": 64,
+  "pthread_stack": "2MB",
+  "initial_memory": "1GB",
+  "maximum_memory": "2GB",
+  "worker_file": false,
+  "source_artifact": 11028533452,
+  "source_artifact_sha256": "cc87b0eb593068aced08b3af2e419a23fec4cb68908f6b596c9539fed76e0b8f"
 }
