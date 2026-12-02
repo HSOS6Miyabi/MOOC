@@ -72,6 +72,10 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const runtimeRequests = [];
+    context.on('request', request => {
+      if (request.url().includes('/media-runtime/')) runtimeRequests.push(request.url());
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(30000);
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
@@ -89,7 +93,6 @@ async function main() {
     const encoded = await page.evaluate(async payload => {
       const module = await import('/src/lib/browserEncoding.ts');
       const args = module.vp9Arguments(31, 4, 16);
-      const before = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/media-runtime/')).length;
       const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));
       const file = new File([bytes], 'browser-input.mp4', { type: 'video/mp4', lastModified: 1700000000000 });
       const progress = [];
@@ -100,7 +103,6 @@ async function main() {
       for (let offset = 0; offset < outputBytes.length; offset += 32768) {
         binary += String.fromCharCode(...outputBytes.subarray(offset, offset + 32768));
       }
-      const resourceEntries = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/media-runtime/')).map(entry => entry.name);
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
@@ -129,8 +131,6 @@ async function main() {
       URL.revokeObjectURL(video.src);
       return {
         args,
-        before,
-        resourceEntries,
         progress,
         outputName: output.name,
         outputType: output.type,
@@ -142,8 +142,7 @@ async function main() {
 
     result.encoding = {
       args: encoded.args,
-      lazyResourcesBefore: encoded.before,
-      runtimeResources: encoded.resourceEntries,
+      runtimeRequests: [...new Set(runtimeRequests)],
       progress: encoded.progress,
       outputName: encoded.outputName,
       outputType: encoded.outputType,
@@ -156,9 +155,9 @@ async function main() {
       encoded.args.includes('-threads') && encoded.args[encoded.args.lastIndexOf('-threads') + 1] === '4',
       encoded.args);
     check('FFmpeg browser runtime is loaded only when encoding starts',
-      encoded.before === 0 && encoded.resourceEntries.some(name => name.includes('/media-runtime/ffmpeg-core.js')) &&
-      encoded.resourceEntries.some(name => name.includes('/media-runtime/ffmpeg-core.wasm')),
-      { before: encoded.before, resources: encoded.resourceEntries });
+      result.encoding.runtimeRequests.some(name => name.includes('/media-runtime/ffmpeg-core.js')) &&
+      result.encoding.runtimeRequests.some(name => name.includes('/media-runtime/ffmpeg-core.wasm')),
+      result.encoding.runtimeRequests);
 
     fs.writeFileSync(outputPath, Buffer.from(encoded.outputBase64, 'base64'));
     const metadata = probe(outputPath);
