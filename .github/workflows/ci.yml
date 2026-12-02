@@ -142,6 +142,13 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: target/debug/smartcourse
+      - name: Share built frontend within this workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          retention-days: 1
+          if-no-files-found: error
+          path: frontend/dist/
 
   assistant-regression:
     name: AI tutoring and assessment context
@@ -178,6 +185,81 @@ jobs:
       - name: Run AI tutoring regression
         shell: pwsh
         run: ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
+
+  core-http-regression:
+    name: Identity, classroom, learning, and assessment HTTP
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CAS_URL: http://127.0.0.1:18316
+      LDAP_URL: ldap://127.0.0.1:18317
+      LDAP_BASE_DN: dc=example,dc=test
+      LDAP_ALLOW_INSECURE: "true"
+      LDAP_CAS_ATTRIBUTE: mail
+      SMARTCOURSE_TEST_LDAP_USER: ci-ldap-user
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Prepare integration tools
+        run: |
+          chmod +x target/debug/smartcourse
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Start identity providers and API
+        run: |
+          mkdir -p .local/storage-core
+          nohup python3 tests/mock_identity_providers.py --cas-port 18316 --ldap-port 18317 --username "$SMARTCOURSE_TEST_LDAP_USER" >.local/identity-mock.log 2>&1 &
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18303 PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-core" CAS_URL="$CAS_URL" LDAP_URL="$LDAP_URL" LDAP_BASE_DN="$LDAP_BASE_DN" LDAP_ALLOW_INSECURE="$LDAP_ALLOW_INSECURE" LDAP_CAS_ATTRIBUTE="$LDAP_CAS_ATTRIBUTE" RUST_LOG=warn target/debug/smartcourse >.local/core-api.log 2>&1 &
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:18316/login >/dev/null && curl -fsS http://127.0.0.1:18303/api/v1/health >/dev/null && curl -fsS http://127.0.0.1:18303/ >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/identity-mock.log || true
+          cat .local/core-api.log || true
+          exit 1
+      - name: Run classroom and identity regression
+        shell: pwsh
+        run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
+      - name: Run learning and shared-content regression
+        shell: pwsh
+        run: ./tests/learning_content_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
+      - name: Run assessment and secure-exam regression
+        shell: pwsh
+        run: ./tests/assessment_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL -WorkerExecutable 'target/debug/smartcourse'
+      - name: Upload core HTTP logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-http-regression
+          if-no-files-found: ignore
+          path: |
+            .local/core-api.log
+            .local/identity-mock.log
 
   browser-regression:
     name: Browser VP9, upload, and three-role full flow
