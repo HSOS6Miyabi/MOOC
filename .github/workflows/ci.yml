@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Execute a persisted Java task through the judge worker
         run: |
-          JOB_ID=$(psql "$DATABASE_URL" -At <<'SQL'
+          JOB_ID=$(psql "$DATABASE_URL" -Atq <<'SQL'
           INSERT INTO jobs(id,kind,payload,owner_id)
           SELECT gen_random_uuid(),'java_run',
             jsonb_build_object(
