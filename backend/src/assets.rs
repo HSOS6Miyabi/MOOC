@@ -130,7 +130,7 @@ async fn upload(
             let document_extension = extension.clone();
             let (data, meta) = tokio::task::spawn_blocking(move || {
                 validate_document(Cursor::new(&bytes), &document_extension)?;
-                let meta = office_metadata(&bytes, &document_extension)?;
+                let meta = office_metadata(Cursor::new(&bytes), &document_extension)?;
                 Ok::<_, anyhow::Error>((bytes, meta))
             })
             .await
@@ -675,11 +675,14 @@ fn xlsx_metadata<R: std::io::Read + std::io::Seek>(
     }))
 }
 
-fn office_metadata(bytes: &[u8], extension: &str) -> anyhow::Result<Value> {
+pub fn office_metadata<R: std::io::Read + std::io::Seek>(
+    reader: R,
+    extension: &str,
+) -> anyhow::Result<Value> {
     if !matches!(extension, "docx" | "pptx" | "xlsx") {
         return Ok(json!({}));
     }
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut archive = zip::ZipArchive::new(reader)?;
     if extension == "xlsx" {
         return xlsx_metadata(&mut archive);
     }
