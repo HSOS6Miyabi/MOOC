@@ -17,7 +17,8 @@ async function main() {
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   const pw = loadPlaywright();
   const targets = [
-    { name: 'desktop-chromium', engine: 'chromium', options: { viewport: { width: 1440, height: 900 } } },
+    { name: 'desktop-chrome', engine: 'chromium', options: { viewport: { width: 1440, height: 900 } } },
+    { name: 'desktop-edge', engine: 'chromium', launch: { channel: 'msedge' }, options: { viewport: { width: 1440, height: 900 } } },
     { name: 'desktop-firefox', engine: 'firefox', options: { viewport: { width: 1440, height: 900 } } },
     { name: 'desktop-webkit', engine: 'webkit', options: { viewport: { width: 1440, height: 900 } } },
     { name: 'android-chrome', engine: 'chromium', options: pw.devices['Pixel 7'] || { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true } },
@@ -25,7 +26,7 @@ async function main() {
   ];
   const results = [];
   for (const target of targets) {
-    const browser = await pw[target.engine].launch({ headless: true });
+    const browser = await pw[target.engine].launch({ headless: true, ...(target.launch || {}) });
     const consoleErrors = [];
     const pageErrors = [];
     try {
