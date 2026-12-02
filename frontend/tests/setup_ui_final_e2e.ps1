@@ -3,6 +3,8 @@ param(
     [string]$PostgresContainer = '',
     [string]$Database = '',
     [string]$DatabaseUser = '',
+    [string]$DatabaseUrl = $env:DATABASE_URL,
+    [string]$Origin = 'http://localhost:5174',
     [switch]$Cleanup
 )
 
@@ -23,7 +25,16 @@ if ([string]::IsNullOrWhiteSpace($DatabaseUser)) {
 
 function Invoke-TestSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i $PostgresContainer psql -U $DatabaseUser -d $Database -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i $PostgresContainer psql -U $DatabaseUser -d $Database -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i $PostgresContainer psql -U $DatabaseUser -d $Database -v ON_ERROR_STOP=1 -A -t -q
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "PostgreSQL fixture command failed with exit code $exitCode."
@@ -145,7 +156,7 @@ COMMIT;
 "@
 Invoke-TestSql -Sql $setupSql | Out-Null
 $config = [ordered]@{
-    origin = 'http://localhost:5174'
+    origin = $Origin
     users = [ordered]@{
         admin = [ordered]@{ username = 'admin'; session = $adminSession }
         teacher = [ordered]@{ username = $teacherUser; displayName = "UI E2E Teacher $suffix"; session = $teacherSession }
