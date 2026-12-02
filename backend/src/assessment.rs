@@ -6,6 +6,7 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
+    response::Response,
     routing::{get, patch, post},
 };
 use chrono::{DateTime, Duration, Utc};
@@ -27,6 +28,11 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/assessments/{id}/attempts", get(attempts))
         .route("/assessments/{id}/secure", get(secure_get).post(secure_set))
         .route("/attempts/{id}", get(attempt_detail))
+        .route("/attempts/{id}/assets/{asset}", get(attempt_asset))
+        .route(
+            "/attempts/{id}/assets/{asset}/preview",
+            get(attempt_asset_preview),
+        )
         .route("/attempts/{id}/answers", patch(save))
         .route("/attempts/{id}/submit", post(submit))
         .route("/attempts/{id}/events", post(event))
@@ -827,6 +833,57 @@ async fn attempt_access(
         }
     }
     Ok(row)
+}
+
+fn question_attachment_allowed(questions: &Value, asset: Uuid) -> bool {
+    questions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|question| {
+            question["attachments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .any(|attachment| attachment["id"].as_str() == Some(asset.to_string().as_str()))
+}
+
+async fn attempt_asset_response(
+    app: Arc<App>,
+    headers: HeaderMap,
+    attempt: Uuid,
+    asset: Uuid,
+    preview: bool,
+) -> Result<Response> {
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &user, attempt, &headers, false).await?;
+    if auth::restricted_exam(&app, user.id).await?.is_some()
+        && row.get::<Uuid, _>("user_id") == user.id
+        && row.get::<String, _>("status") != "working"
+    {
+        return Err(forbidden());
+    }
+    if !question_attachment_allowed(&row.get::<Value, _>("questions"), asset) {
+        return Err(missing());
+    }
+    crate::assets::authorized_response(app, headers, asset, preview).await
+}
+
+async fn attempt_asset(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((attempt, asset)): Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    attempt_asset_response(app, headers, attempt, asset, false).await
+}
+
+async fn attempt_asset_preview(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((attempt, asset)): Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    attempt_asset_response(app, headers, attempt, asset, true).await
 }
 
 async fn attempt_detail(
