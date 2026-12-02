@@ -350,7 +350,7 @@ fn xml_reference(value: quick_xml::events::BytesRef<'_>) -> anyhow::Result<Strin
         "amp" => "&".to_string(),
         "lt" => "<".to_string(),
         "gt" => ">".to_string(),
-        "quot" => """.to_string(),
+        "quot" => "\"".to_string(),
         "apos" => "'".to_string(),
         _ => String::new(),
     })
