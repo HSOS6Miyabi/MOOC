@@ -522,19 +522,23 @@ async (sourcePage) => {
   check('new homework defaults to deadline-based multi-submit access without a single-session restriction',
     homeworkDefaults.duration === '' && homeworkDefaults.attempts === '100' && !homeworkDefaults.singleSession,
     homeworkDefaults);
-  await teacher.getByLabel('题型').first().selectOption('open');
-  await teacher.getByText('学生提交后，由教师评分。').waitFor({ state: 'visible' });
-  await teacher.getByLabel('题目', { exact: true }).first().fill('Explain why explicit types help code review.');
-  await teacher.getByLabel('分值').first().fill('2');
+  const questionEditors = teacher.locator('.question-editor');
+  const firstQuestionEditor = questionEditors.nth(0);
+  await firstQuestionEditor.getByLabel('题型').selectOption('open');
+  await firstQuestionEditor.getByText('学生提交后，由教师评分。').waitFor({ state: 'visible' });
+  await firstQuestionEditor.locator('textarea').first().fill('Explain why explicit types help code review.');
+  await firstQuestionEditor.getByLabel('分值').fill('2');
   await teacher.getByRole('button', { name: '添加题目' }).click();
-  await teacher.getByLabel('题型').nth(1).selectOption('java');
-  await teacher.getByLabel('入口类').waitFor({ state: 'visible' });
-  await teacher.getByLabel('题目', { exact: true }).nth(1).fill('Read an integer and print twice its value.');
-  await teacher.getByLabel('分值').nth(1).fill('5');
-  await teacher.getByLabel('知识点（逗号分隔）').nth(1).fill('Java, standard input');
-  await teacher.getByLabel('入口类').fill('Main');
-  await teacher.getByLabel('标准输入').fill('7');
-  await teacher.getByLabel('预期输出').fill('14');
+  await questionEditors.nth(1).waitFor({ state: 'visible' });
+  const javaQuestionEditor = questionEditors.nth(1);
+  await javaQuestionEditor.getByLabel('题型').selectOption('java');
+  await javaQuestionEditor.getByLabel('入口类').waitFor({ state: 'visible' });
+  await javaQuestionEditor.locator('textarea').first().fill('Read an integer and print twice its value.');
+  await javaQuestionEditor.getByLabel('分值').fill('5');
+  await javaQuestionEditor.getByLabel('知识点（逗号分隔）').fill('Java, standard input');
+  await javaQuestionEditor.getByLabel('入口类').fill('Main');
+  await javaQuestionEditor.getByLabel('标准输入').fill('7');
+  await javaQuestionEditor.getByLabel('预期输出').fill('14');
   await teacher.getByLabel('发布给学生').check();
   const homeworkFormValidity = await teacher.locator('form').evaluate(form => ({
     valid: form.checkValidity(),
