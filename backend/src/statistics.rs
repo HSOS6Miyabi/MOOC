@@ -37,5 +37,7 @@ async fn exams(
         .bind(filter.student_id)
         .fetch_all(&app.db)
         .await?;
-    Ok(Json(json!({"attempts":rows,"events":events,"assessments":assessments})))
+    Ok(Json(
+        json!({"attempts":rows,"events":events,"assessments":assessments}),
+    ))
 }
