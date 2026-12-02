@@ -188,8 +188,10 @@ function Restore-Image {
         & bash -lc 'zstd -d -c "$1" | docker load' _ $Archive
     }
 
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Image)) {
-        throw 'Unable to restore the Piston Java 21 image from the Release cache.'
+    $LoadExitCode = $LASTEXITCODE
+    $ImagePresent = Test-Image
+    if ($LoadExitCode -ne 0 -or -not $ImagePresent) {
+        throw "Unable to restore the Piston Java 21 image from the Release cache. docker load exit code: $LoadExitCode; image present: $ImagePresent."
     }
 
     Write-ReleaseImageMarker
