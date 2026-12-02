@@ -1,13 +1,13 @@
 # 实施台账
 
-更新时间：2026-12-02（Asia/Tokyo）。
+更新时间：2026-12-03（Asia/Tokyo）。
 
 ## 阶段进度
 
 | 阶段 | 内容 | 已通过的检查 | 当前状态 |
 | --- | --- | --- | --- |
 | 1 | 工程、统一界面、身份、角色、教学班 | Rust/前端构建、课堂接口、CAS/LDAP 模拟协议、主要管理界面 | 已提交 |
-| 2 | 共享集合、Markdown、WebP、讨论、Office 预览 | 集合权限、协作、修订恢复、删除恢复、正文双模式、图片及回复、三类 Office 转 PDF、PDF.js PC/手机查看 | 主要专项通过 |
+| 2 | 共享集合、Markdown、WebP、讨论、Office 预览 | 集合权限、协作、修订恢复、删除恢复、正文双模式、图片及回复、三类 Office 转 PDF、PDF.js PC/手机查看 | 历史专项已通过；修订历史恢复、教学班关联设置和动态 PDF.js 桌面/手机检查已并入最新完整 UI 流程，待最新主分支全流程测试 |
 | 3 | 视频、分片上传、编码、学习记录 | 服务器 VP9、尺寸和帧率、任务取消/超时/重试、有效学习及统计接口；浏览器 VP9、播放、取消、multipart 取消和分片续传 | 已验证；CI run #76 的浏览器媒体 12 项断言全部通过 |
 | 4 | 作业考试、Java 判题、安全考试 | 五题型、快照、会话、自动保存、评分、重新评分保留人工覆盖、真实 Java 队列、中文、JUnit、安全名单及解除 | 后端和主要浏览器专项通过，已提交 |
 | 5 | Rust AI 质量审阅、相似度、AI 助教 | 分项解析、格式修正、多轮中位数、独立报告、相似度、辅导限制及考试禁用 | 已验证；CI run #76 的 AI 上下文回归通过，既有质量审阅与相似度专项通过 |
@@ -42,12 +42,13 @@
 
 | 项目 | 当前工作 | 完成时需要确认的结果 |
 | --- | --- | --- |
-| 构建缓存脚本 | FFmpeg 固定 Release 恢复与源码校验已通过；Piston `Get-Image.ps1` 已加入固定资产 SHA-256、镜像 ID 标记和损坏标记自动恢复检查 | 待测试：最新主分支 CI 必须通过 Piston Release 镜像恢复、身份标记修复、源码包校验和 Java 21 实际运行 |
-| 跨平台集成回归 | 课堂/身份、学习/共享内容、作业考试、质量审阅、相似度、备份恢复脚本已改为 Windows/Linux 可运行；CI 已新增 core HTTP、analysis、backup/restore 作业 | 待测试：最新主分支 CI 中上述新增作业全部成功，且测试数据、容器和临时数据库清理成功 |
-| 生产容器构建 | CI 已新增带 Buildx 缓存的生产镜像构建，并检查 UID 10001、SmartCourse 可执行文件和前端产物 | 待测试：最新主分支 CI 的 Production container image 作业成功 |
-| 最终文档与提交状态 | 业务模块已按 run #76 更新为已验证；其后仅构建基础设施、测试脚本和文档发生变化 | 待测试：最新主分支 CI 全部通过后记录最终提交与运行编号 |
+| 最新主分支完整自动化 | 身份/课堂、学习/共享内容、作业考试、质量审阅、相似度、浏览器媒体、动态三角色 UI、Java 21/Piston、Java 异步与 UTF-8、生产 Compose、媒体 Worker 生命周期、备份恢复、200 人容量、交付端口均已纳入 CI；旧的固定数据 UI 脚本已删除 | 待测试：当前主分支的 `Full validation` 汇总任务成功，所有依赖任务均为 success |
+| 动态 UI 扩展 | 完整流程现已自行创建并清理课程、资料、修订、PDF、作业、考试和角色数据；新增三次修订与旧版恢复、教学班关联设置持久化、PDF.js 1440px/390px、原文件下载开关及 AI 面板重复开关 | 待测试：最新主分支 Browser VP9, upload, and three-role full flow 成功，浏览器运行错误为 0 |
+| Java UTF-8 复测 | 验证分支已确认 Java 异步判题、JUnit、人工覆盖和重新评分通过；UTF-8 诊断发现并修复第二个直接 Piston 请求残留固定端口的问题 | 待测试：最新主分支 Java 任务中 UTF-8 请求、数据库任务参数、Piston 输出、数据库结果和 API 返回全部一致 |
+| 生产 Compose 与媒体 | 已修复 Compose 回归脚本所有写请求缺少 Origin 的问题；生产镜像仅在同一 Runner 构建一次，并复用于 Compose、完整媒体和 Worker 生命周期检查 | 待测试：最新主分支 Production Compose and media worker 成功 |
+| NVIDIA NVENC 硬件 | 无 GPU 的托管 CI 已检查 Worker 不误报 NVENC；已新增 `tests/nvenc_hardware_ci.mjs` 和手动硬件工作流 `.github/workflows/nvenc-hardware.yml` | 待硬件测试：在带 `self-hosted, linux, x64, nvidia` 标签且可访问 NVIDIA Container Toolkit 的 Runner 上实际完成 H.264 NVENC 与 HEVC NVENC 编码 |
+| 机构身份服务 | CAS/LDAP 协议、身份归并和属性映射已通过本地协议模拟自动化 | 待部署环境测试：使用机构实际 CAS 注册和 LDAP 目录完成接入检查 |
 
-NVENC 的实际硬件检查需在提供 TITAN RTX 的服务器上进行；当前已实现能力检测、编码参数及 GPU 容器配置。
 
 ## 构建缓存
 
@@ -67,8 +68,6 @@ NVENC 的实际硬件检查需在提供 TITAN RTX 的服务器上进行；当前
 
 ## 环境与交接入口
 
-项目目录为 C:\Work-Station\CppProjects\SmartCourse。主 PostgreSQL 为 Ubuntu2 内 smartcourse-postgres，映射端口15432；真实 Java21 Piston 保留在本机18321。交付端口 http://localhost:5173 与 API 127.0.0.1:18300 已在 CI run #76 的真实媒体 Worker 流程中验证。
-
-当前测试分别使用18303、18314/18315与5174、媒体18310与5175等独立端口。源码和可重复脚本纳入版本管理，数据库、媒体、会话与测试结果保存在本机忽略目录，不包含生产凭据。
+所有脚本均以仓库根目录为工作目录。开发默认 API 为 127.0.0.1:18300、前端为 http://localhost:5173；各专项使用独立端口或 GitHub Actions PostgreSQL 服务，避免复用生产数据。源码和可重复脚本纳入版本管理，数据库、媒体、会话与测试结果保存在被忽略的 .local / tests/.local 目录，不包含生产凭据。
 
 需求逐项状态见 REQUIREMENTS.md；具体测试范围见 TESTING.md；启动参数见 CONFIGURATION.md；部署与恢复见 DEPLOYMENT.md；接口和交接入口见 API.md、HANDOVER.md。

@@ -1,6 +1,6 @@
 # 测试记录
 
-更新时间：2026-12-02。
+更新时间：2026-12-03。
 
 ## 已通过的基础检查
 
@@ -62,6 +62,26 @@ CI run #76（GitHub Actions 46914917824，提交 `ea1429af7046276b710f97e519539d
 - AI 作业上下文：专项回归通过，未开始、未开放和未分配题目场景均由自动化检查。
 
 
+## 当前主分支验证范围
+
+CI 已扩展为统一的 `Full validation` 汇总，只有下列全部任务成功时才通过：
+
+- FFmpeg Release 运行时、固定源码、PowerShell/Python/Node 测试脚本语法检查。
+- Rust `cargo fmt --check`、`cargo check`、`cargo test`、应用构建及前端构建。
+- CAS/LDAP 模拟协议、教学班、共享内容、学习统计、作业考试和安全考试 HTTP 回归。
+- AI 助教上下文、质量审阅和相似度。
+- 浏览器 VP9、上传取消与续传、三角色动态完整 UI。
+- Piston Java 21、直接 UTF-8/JUnit、Java 异步判题、失败重试和端到端 UTF-8。
+- 生产 Compose、完整媒体 Worker、取消/超时/进程清理生命周期。
+- 备份恢复、200 名学生并发考试、API 18300/Vite 5173 交付媒体流程。
+- 无 GPU 托管 Runner 上的 NVENC 能力误报检查。
+
+动态 UI 流程已经加入三次内容修订、修订 1 恢复到编辑器、教学班关联设置持久化、动态 PDF 上传、PDF.js 1440px 与 390px 渲染、PDF 文本层、禁止原文件下载，以及 AI 面板连续开关。旧的固定日期/固定账号 UI 脚本已经删除。以上新增范围在最新主分支完整 CI 成功前仍按待测试记录。
+
+真实 NVIDIA 编码使用 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。该工作流需要带 `self-hosted, linux, x64, nvidia` 标签的 Runner，实际检查 H.264 NVENC 和 HEVC NVENC；未在真实 GPU 上运行前不计为已验证。
+
+
+
 ## 媒体服务已通过的检查
 
 在独立 Docker 环境运行实际转换，已检查 DOCX、PPTX、XLSX 到 PDF，中文正文提取及 Noto CJK 字体嵌入，透明 WebP，源视频信息和 VP9 编码后的尺寸、帧率。运行中取消转换、子进程清理及手动重试也已通过首批检查。
@@ -116,7 +136,7 @@ tests/similarity_review.integration.ps1 通过阈值边界、学生访问限制�
 
 ## 继续验证
 
-业务模块的当前自动化已经完成。最新主分支后续新增的是 Release 构建缓存脚本和相关文档，仍需通过对应 CI 后再记录为最终构建状态。需要真实机构 CAS/LDAP 或实际 NVIDIA 硬件的检查继续在目标环境执行。
+当前待确认的是最新主分支完整 CI、真实 NVIDIA GPU 和机构实际 CAS/LDAP。普通托管 CI 的所有可自动化范围均已配置；任何新增或修改过的模块只有在对应完整流程成功后才能更新为已验证。
 
 ## 最终 Playwright 全流程测试
 

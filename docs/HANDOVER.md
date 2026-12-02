@@ -2,13 +2,13 @@
 
 ## 工作目录
 
-所有项目代码及文档位于 C:\Work-Station\CppProjects\SmartCourse。JavaExpLLM 原项目仅作为只读参考，目标系统使用 Rust 重写所需审阅能力。
+所有命令和脚本均以仓库根目录为基准。JavaExpLLM 原项目仅作为只读参考，目标系统使用 Rust 重写所需审阅能力。
 
 ## 当前状态
 
 主要业务代码已编写，基础构建、课堂和身份协议、考试 HTTP、主要管理与考试浏览器流程已检查。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md 中的阶段状态及待完成工作，再检查当前文件，避免覆盖期间发生的修改。
 
-测试使用分别配置的 API 和数据库：考试专项使用 18303，媒体专项使用独立 Docker 环境与 18310，AI 模拟检查使用 18314/18315，质量审阅使用 18306/18307，相似度专项同样默认使用 18306，应与质量专项顺序运行；前端开发使用 localhost:5173。各测试服务采用独立端口和合成数据。
+测试脚本支持 Windows PowerShell 7 和 Linux PowerShell 7。CI 通过独立 PostgreSQL 服务、临时数据库、Docker 网络和合成用户运行各专项；共享 Rust 二进制与前端构建产物在同一次工作流中复用。开发入口默认使用 API 18300 和前端 5173，测试脚本按需使用独立端口。
 
 ## 配置清单
 
@@ -20,13 +20,13 @@
 
 各阶段验证对应业务行为。重点检查跨班权限、文件授权、Markdown 安全、WebP 转换、浏览器编码延迟加载、异步任务恢复、重复提交、安全考试全站限制及 AI 辅导范围。
 
-Ubuntu2 完整容器部署、200 名学生并发考试及备份恢复已通过。浏览器 VP9、上传续传、AI 作业上下文和完整 UI 自动化仍按最新主分支 CI 结果确认；交付端口、真实 Java Worker 与媒体 Worker 已纳入自动化。实际 NVENC 硬件检查在提供 GPU 的服务器上进行。当前未完成项目与版本记录见 IMPLEMENTATION.md。
+历史完整业务流程、200 名学生并发考试和备份恢复已经通过。当前主分支进一步把身份/课堂、共享内容、作业考试、质量审阅、相似度、Java 异步与 UTF-8、生产 Compose、媒体 Worker 生命周期、动态 PDF.js 和完整 UI 全部纳入统一 CI；这些新增或改写后的流程在最新 `Full validation` 成功前仍按待测试处理。真实 NVENC 使用独立的 NVIDIA 硬件工作流，机构 CAS/LDAP 使用部署环境进行最终接入检查。当前未完成项目与版本记录见 IMPLEMENTATION.md。
 
 ## 构建缓存
 
 浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`，Piston Java 21/JUnit 镜像与对应源码保存在 Release `build-cache-piston-java21-v1`。日常 CI 不重新编译这两项；FFmpeg 使用 `deploy/wasm/Get-Runtime.ps1`，Piston 使用 `deploy/piston/Get-Image.ps1` 恢复。需要重新构建时分别显式使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`，两者都使用 Release 中固定的源码包。
 
-GitHub Actions 复用 Rust 编译缓存、pnpm 缓存、Playwright 浏览器缓存、Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制。排查 CI 时应先确认 Release 缓存和 SHA-256 校验，再决定是否执行显式重建。
+GitHub Actions 复用 Rust 编译缓存、pnpm 缓存、Playwright 浏览器缓存、Docker Buildx 缓存和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端 dist 和浏览器运行时。FFmpeg 与 Piston 的 Release 资产均进行 SHA-256 校验；生产应用镜像使用 Buildx 缓存，不为每次源码提交生成固定 Release。
 
 ## 提交方式
 
