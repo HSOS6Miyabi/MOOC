@@ -268,6 +268,17 @@ COMMIT;
     Assert-Status $classSettings 200 'teacher can change class settings'
     Assert-True ($classSettings.Json.name -eq "Integration Updated $suffix") 'class settings update is persisted'
 
+    $archiveClass = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "Integration Updated $suffix"; description = 'Updated by test'; archived = $true }
+    Assert-Status $archiveClass 200 'teacher archives a teaching class'
+    Assert-True ($archiveClass.Json.archived -eq $true) 'class archive flag is persisted'
+    $archivedDetail = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $teacherCookie
+    Assert-Status $archivedDetail 200 'archived class history remains readable'
+    $archivedMembers = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie
+    Assert-Status $archivedMembers 200 'archived class membership history remains readable'
+    Assert-True (@($archivedMembers.Json.items).Count -ge 1) 'archiving a class does not remove its member records'
+    $unarchiveClass = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "Integration Updated $suffix"; description = 'Updated by test'; archived = $false }
+    Assert-Status $unarchiveClass 200 'teacher can resume an archived teaching class'
+
     $members = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie
     Assert-Status $members 200 'teacher can list class members'
     $ownerDowngrade = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $teacherName; role = 'student'; status = 'active' }
