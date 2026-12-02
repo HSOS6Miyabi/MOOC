@@ -836,6 +836,7 @@ async fn attempt_access(
 }
 
 fn question_attachment_allowed(questions: &Value, asset: Uuid) -> bool {
+    let asset = asset.to_string();
     questions
         .as_array()
         .into_iter()
@@ -846,7 +847,7 @@ fn question_attachment_allowed(questions: &Value, asset: Uuid) -> bool {
                 .into_iter()
                 .flatten()
         })
-        .any(|attachment| attachment["id"].as_str() == Some(asset.to_string().as_str()))
+        .any(|attachment| attachment["id"].as_str() == Some(asset.as_str()))
 }
 
 async fn attempt_asset_response(
