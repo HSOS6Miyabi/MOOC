@@ -553,10 +553,30 @@ async fn preview(
 async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
     access(&app, &user, id).await?;
-    let row = sqlx::query("SELECT path,preview_path,media_type,size FROM assets WHERE id=$1")
+    file_response(app, headers, id, preview, Some(user.id)).await
+}
+
+pub async fn authorized_response(
+    app: Arc<App>,
+    headers: HeaderMap,
+    id: Uuid,
+    preview: bool,
+) -> Result<Response> {
+    file_response(app, headers, id, preview, None).await
+}
+
+async fn file_response(
+    app: Arc<App>,
+    headers: HeaderMap,
+    id: Uuid,
+    preview: bool,
+    guard_user: Option<Uuid>,
+) -> Result<Response> {
+    let row = sqlx::query("SELECT path,preview_path,media_type,size FROM assets WHERE id=$1 AND recycle_at IS NULL")
         .bind(id)
-        .fetch_one(&app.db)
-        .await?;
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(crate::domain::missing())?;
     let (path, mime): (String, String) = if preview {
         if let Some(path) = row.get::<Option<String>, _>("preview_path") {
             (path, "application/pdf".into())
@@ -615,25 +635,27 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
     file.seek(std::io::SeekFrom::Start(start)).await?;
     let reader = tokio_util::io::ReaderStream::new(file.take(length));
     let stream = futures_util::stream::try_unfold(
-        (reader, std::time::Instant::now(), app, user.id),
-        |(mut reader, mut checked, app, user)| async move {
-            if checked.elapsed().as_secs() >= 1 {
-                if auth::restricted_exam(&app, user)
-                    .await
-                    .map_err(|_| std::io::Error::other("access check failed"))?
-                    .is_some()
-                {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "exam access restriction",
-                    ));
+        (reader, std::time::Instant::now(), app, guard_user),
+        |(mut reader, mut checked, app, guard_user)| async move {
+            if let Some(user) = guard_user {
+                if checked.elapsed().as_secs() >= 1 {
+                    if auth::restricted_exam(&app, user)
+                        .await
+                        .map_err(|_| std::io::Error::other("access check failed"))?
+                        .is_some()
+                    {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "exam access restriction",
+                        ));
+                    }
+                    checked = std::time::Instant::now();
                 }
-                checked = std::time::Instant::now();
             }
             Ok(reader
                 .try_next()
                 .await?
-                .map(|bytes| (bytes, (reader, checked, app, user))))
+                .map(|bytes| (bytes, (reader, checked, app, guard_user))))
         },
     );
     let mut response = Response::builder()
