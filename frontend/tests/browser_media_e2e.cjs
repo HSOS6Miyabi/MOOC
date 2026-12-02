@@ -253,15 +253,14 @@ async function main() {
       });
       const multipartController = new AbortController();
       const originalFetch = globalThis.fetch.bind(globalThis);
+      const originalXhrOpen = XMLHttpRequest.prototype.open;
       let multipartRequestSeen = false;
-      globalThis.fetch = (input, init) => {
-        const url = typeof input === 'string' ? input : input.url;
-        const promise = originalFetch(input, init);
-        if (url.includes('/api/v1/assets')) {
+      XMLHttpRequest.prototype.open = function(method, url, ...args) {
+        if (String(url).includes('/api/v1/assets')) {
           multipartRequestSeen = true;
           setTimeout(() => multipartController.abort(), 0);
         }
-        return promise;
+        return originalXhrOpen.call(this, method, url, ...args);
       };
       let multipartCancelled = false;
       let multipartMessage = '';
@@ -271,7 +270,7 @@ async function main() {
         multipartCancelled = multipartController.signal.aborted;
         multipartMessage = String(error && error.message || error);
       } finally {
-        globalThis.fetch = originalFetch;
+        XMLHttpRequest.prototype.open = originalXhrOpen;
       }
 
       const chunkedFile = new File([new Uint8Array(20 * 1024 * 1024 + 1024)], 'resume-upload.mp4', {
