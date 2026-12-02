@@ -461,7 +461,7 @@ VALUES(
     Assert-True ($recoveryState.StartsWith('queued|执行进程中断，等待重试|') -and $recoveryState.EndsWith('|')) 'worker restart requeues a task whose lease heartbeat expired'
 
     # One round: valid breakdown is returned, and the final score line is removed from the comment.
-    Reset-Mock -Responses @(@{ content = "评语：代码结构清楚。`n45 38 12" })
+    Reset-Mock -Responses @(@{ content = '{"comment":"评语：代码结构清楚。","scores":[45,38,12]}' })
     $overBudget = New-QualityJob -Rounds 1 -MaxCalls 21
     Assert-True ($overBudget.Status -eq 400) 'quality review rejects a per-job model-call budget above the server cap'
     $created = New-QualityJob -Rounds 1 -MaxCalls 1
@@ -470,6 +470,7 @@ VALUES(
     $null = Wait-QualityJob -JobId $jobId -Statuses @('completed')
     $mockState = Get-MockState
     Assert-True (@($mockState.Json.calls).Count -eq 1) 'one-round review makes one initial completion request'
+    Assert-True ($mockState.Json.calls[0].structured_request -eq $true) 'initial quality review requests a structured JSON result'
     Assert-True ([string]$mockState.Json.calls[0].system_content -like '*QUALITY_PROMPT_MARKER_2026*') 'configured institution quality prompt is appended to the mandatory review prompt'
     $report = Get-LatestReport
     Assert-True ([int]$report.model_calls -eq 1 -and [int]$report.call_limit -eq 1) 'quality report records the effective model call budget and usage'
@@ -492,6 +493,7 @@ VALUES(
     $mockState = Get-MockState
     Assert-True (@($mockState.Json.calls).Count -eq 2) 'malformed final line receives exactly one format correction'
     Assert-True ((@($mockState.Json.calls[1].roles) -join ',') -eq 'system,user,assistant,user') 'format correction retains the prior assistant response'
+    Assert-True ($mockState.Json.calls[0].structured_request -eq $true -and $mockState.Json.calls[1].structured_request -eq $false) 'text compatibility path falls back from structured request to score-line correction'
     Assert-True ($mockState.Json.calls[1].repair_request -eq $true) 'format correction uses the dedicated score-only instruction'
     Assert-ScoreVector -Actual @((Get-LatestReport).rounds[0].scores) -Expected @(45, 40, 15) -Label 'strict final-line corrected breakdown'
 
