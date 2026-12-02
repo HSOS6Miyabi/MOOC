@@ -43,9 +43,9 @@
 | 项目 | 当前工作 | 完成时需要确认的结果 |
 | --- | --- | --- |
 | 最新主分支完整自动化 | 身份/课堂、学习/共享内容、作业考试、质量审阅、相似度、浏览器媒体、动态三角色 UI、Java 21/Piston、Java 异步与 UTF-8、生产 Compose、媒体 Worker 生命周期、备份恢复、200 人容量、交付端口均已纳入 CI；旧的固定数据 UI 脚本已删除 | 待测试：当前主分支的 `Full validation` 汇总任务成功，所有依赖任务均为 success |
-| 动态 UI 扩展 | 完整流程现已自行创建并清理课程、资料、修订、PDF、作业、考试和角色数据；新增三次修订与旧版恢复、教学班关联设置持久化、PDF.js 1440px/390px、原文件下载开关及 AI 面板重复开关 | 待测试：最新主分支 Browser VP9, upload, and three-role full flow 成功，浏览器运行错误为 0 |
+| 动态 UI 扩展 | 完整流程现已自行创建并清理课程、资料、修订、PDF、作业、考试和角色数据；覆盖 Markdown 源码/富文本切换、多图 WebP、三次修订与旧版恢复、教学班关联设置持久化、PDF.js 1440px/390px、原文件下载开关及 AI 面板重复开关 | 待测试：最新主分支 Browser VP9, upload, and three-role full flow 成功，浏览器运行错误为 0 |
 | Java UTF-8 复测 | 验证分支已确认 Java 异步判题、JUnit、人工覆盖和重新评分通过；UTF-8 诊断发现并修复第二个直接 Piston 请求残留固定端口的问题 | 待测试：最新主分支 Java 任务中 UTF-8 请求、数据库任务参数、Piston 输出、数据库结果和 API 返回全部一致 |
-| 生产 Compose 与媒体 | 已修复 Compose 测试环境变量优先级；无效 Office 文档在上传入口返回 400，Worker 故障注入改为合法上传后破坏隔离存储文件；媒体日志只收集合成验证结果和可读日志，不扫描 LibreOffice 运行目录 | 待测试：最新主分支 Production Compose and media worker 的 Compose、完整媒体、Worker 生命周期及产物上传全部成功 |
+| 生产 Compose 与媒体 | 已修复 Compose 测试环境变量优先级；无效 Office 文档在上传入口返回 400，Worker 故障注入改为合法上传后由隔离 Docker 容器修改测试存储文件；媒体日志只收集合成验证结果和可读日志，不扫描 LibreOffice 运行目录 | 待测试：最新主分支 Production Compose and media worker 的 Compose、完整媒体、Worker 生命周期及产物上传全部成功 |
 | 部署环境配置 | `.env.example` 已覆盖应用、媒体 Worker、CAS/LDAP、AI、Java 判题、TLS 和远程判题；Compose 已传递媒体工具路径、Java 运行版本及日志配置，CI 增加 Compose 配置解析检查 | 待测试：最新主分支 Build and unit tests 中部署配置检查成功，并由最终 `Full validation` 汇总确认 |
 | NVIDIA NVENC 硬件 | 无 GPU 的托管 CI 已检查 Worker 不误报 NVENC；已新增 `tests/nvenc_hardware_ci.mjs` 和手动硬件工作流 `.github/workflows/nvenc-hardware.yml` | 待硬件测试：在带 `self-hosted, linux, x64, nvidia` 标签且可访问 NVIDIA Container Toolkit 的 Runner 上实际完成 H.264 NVENC 与 HEVC NVENC 编码 |
 | 机构身份服务 | CAS/LDAP 协议、身份归并和属性映射已通过本地协议模拟自动化 | 待部署环境测试：使用机构实际 CAS 注册和 LDAP 目录完成接入检查 |
