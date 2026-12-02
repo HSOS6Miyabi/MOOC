@@ -10,6 +10,23 @@ export async function request<T=any>(path:string,method='GET',body?:unknown,sign
  if(!response.ok){if(response.status===423)window.dispatchEvent(new Event('access-mode-changed'));const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
+function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest(),data=new FormData();
+  data.append('lossless',String(lossless));data.append('file',file);
+  xhr.open('POST','/api/v1/assets');
+  xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded/event.total*100);};
+  xhr.onload=()=>{
+   let value:any={};try{value=JSON.parse(xhr.responseText||'{}');}catch{}
+   if(xhr.status>=200&&xhr.status<300){onProgress(100);resolve(value);}
+   else{if(xhr.status===423)window.dispatchEvent(new Event('access-mode-changed'));reject(new ApiError(value.error||`请求失败 (${xhr.status})`,xhr.status));}
+  };
+  xhr.onerror=()=>reject(new Error('上传连接中断，请重试。'));
+  xhr.onabort=()=>reject(new DOMException('操作已取消','AbortError'));
+  if(signal){if(signal.aborted){reject(new DOMException('操作已取消','AbortError'));return;}signal.addEventListener('abort',()=>xhr.abort(),{once:true});}
+  xhr.send(data);
+ });
+}
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
   const key='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);let state:any=null;
@@ -21,5 +38,6 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
   }
   const asset=await request<Asset>(`/uploads/${state.id}/complete`,'POST',{},signal);localStorage.removeItem(key);return asset;
  }
- const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);const asset=await request<Asset>('/assets','POST',data,signal);onProgress?.(100);return asset;
+ if(onProgress)return multipartUpload(file,lossless,onProgress,signal);
+ const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);return request<Asset>('/assets','POST',data,signal);
 }
