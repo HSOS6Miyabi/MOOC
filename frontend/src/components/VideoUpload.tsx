@@ -47,6 +47,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const [templates,setTemplates]=useState<EncodingTemplate[]>(loadTemplates);
  const [templateName,setTemplateName]=useState('');
  const [trial,setTrial]=useState<TrialResult|null>(null);
+ const [finalSize,setFinalSize]=useState<{source:number;output:number}|null>(null);
  const control=useRef<AbortController|null>(null);
  const job=useRef<string|null>(null);
  const localTrialUrl=useRef<string|null>(null);
@@ -70,6 +71,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   setStatus('');
   setProgress(0);
   clearTrial();
+  setFinalSize(null);
  }
  function check(signal:AbortSignal){if(signal.aborted)throw new Error('操作已取消');}
  async function wait(signal:AbortSignal){await new Promise(resolve=>setTimeout(resolve,750));check(signal);}
@@ -138,6 +140,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    }
    check(controller.signal);
    onAsset(asset);
+   setFinalSize({source:file.size,output:Number(asset.size||file.size)});
    setStatus('视频已上传');
    setProgress(100);
   }catch(e){
@@ -226,6 +229,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器 CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
   </>}
   {trial&&<div className="upload-box"><strong>试编码结果</strong><video className="course-video" controls playsInline src={trial.url}/><p className="muted">结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒</p></div>}
+  {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:''}</p>}
   <div className="actions"><button disabled={busy||!file} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
   {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
   {busy&&<progress max={100} value={progress}/>}
