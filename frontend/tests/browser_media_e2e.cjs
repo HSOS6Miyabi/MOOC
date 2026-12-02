@@ -45,9 +45,20 @@ function createInput(file) {
 function probe(file) {
   return JSON.parse(execFileSync('ffprobe', [
     '-v', 'error',
-    '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate',
+    '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,duration:stream_tags=DURATION:format=duration',
     '-of', 'json', file,
   ], { encoding: 'utf8' }));
+}
+function durationSeconds(stream, format) {
+  const direct = Number(stream?.duration);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const tag = stream?.tags?.DURATION;
+  if (typeof tag === 'string') {
+    const parts = tag.split(':').map(Number);
+    if (parts.length === 3 && parts.every(Number.isFinite)) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  const fallback = Number(format?.duration);
+  return Number.isFinite(fallback) ? fallback : NaN;
 }
 
 function rate(value) {
@@ -180,7 +191,7 @@ async function main() {
     const metadata = probe(outputPath);
     const videoStream = metadata.streams?.find(stream => stream.codec_type === 'video');
     const audioStream = metadata.streams?.find(stream => stream.codec_type === 'audio');
-    result.encoding.ffprobe = { video: videoStream, audio: audioStream };
+    result.encoding.ffprobe = { video: videoStream, audio: audioStream, format: metadata.format };
     check('browser output is VP9 with the source dimensions and frame rate',
       videoStream && videoStream.codec_name === 'vp9' && videoStream.width === 96 && videoStream.height === 54 &&
       Math.abs(rate(videoStream.r_frame_rate) - 12) < 0.01,
@@ -188,6 +199,12 @@ async function main() {
     check('browser output preserves audio as 48 kHz Vorbis',
       audioStream && audioStream.codec_name === 'vorbis' && audioStream.sample_rate === '48000',
       audioStream);
+    const videoDuration = durationSeconds(videoStream, metadata.format);
+    const audioDuration = durationSeconds(audioStream, metadata.format);
+    check('browser output keeps audio and video duration synchronized',
+      Number.isFinite(videoDuration) && Number.isFinite(audioDuration) &&
+      Math.abs(videoDuration - audioDuration) <= 0.15,
+      { videoDuration, audioDuration, format: metadata.format });
     check('Chromium can decode and play the encoded WebM output',
       encoded.playback.readyState >= 3 && encoded.playback.duration > 0 &&
       encoded.playback.width === 96 && encoded.playback.height === 54 && encoded.playback.playSucceeded,
