@@ -497,6 +497,27 @@ VALUES(
     Assert-True ([int]$report.model_calls -eq 1 -and [int]$report.call_limit -eq 1) 'quality report records the effective model call budget and usage'
     Assert-True ([int]$report.model_priority -eq 7) 'quality report records the configured model priority'
     Assert-Near -Actual ([double]$report.score) -Expected 95 -Label 'one-round total score'
+
+    # Omitting rounds uses the planned single-round default.
+    Reset-Mock -Responses @(@{ content = '{"comment":"默认单轮审阅。","scores":[45,40,15]}' })
+    $defaultBody = @{
+        question_id = 'q-java'
+        max_calls = 1
+        dimensions = @(
+            @{ name = '代码正确性'; max = 45 },
+            @{ name = '代码逻辑'; max = 40 },
+            @{ name = '代码风格'; max = 15 }
+        )
+        guidelines = '验证缺省审阅轮次。'
+    }
+    $defaultCreated = Invoke-Api -Method POST -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie -Body $defaultBody
+    Assert-True ($defaultCreated.Status -eq 200) 'quality review accepts a request without an explicit rounds value'
+    $defaultJobId = [string]$defaultCreated.Json.job_id
+    $null = Wait-QualityJob -JobId $defaultJobId -Statuses @('completed')
+    $defaultMockState = Get-MockState
+    Assert-True (@($defaultMockState.Json.calls).Count -eq 1) 'quality review defaults to one model completion when rounds is omitted'
+    $defaultReport = Get-LatestReport
+    Assert-True (@($defaultReport.rounds).Count -eq 1) 'default quality report contains one review round'
     Assert-ScoreVector -Actual @($report.rounds[0].scores) -Expected @(45, 38, 12) -Label 'one-round breakdown'
     if ($report.rounds[0].comment -ne '评语：代码结构清楚。') {
         throw 'Assertion failed: valid final score line is excluded from the teacher comment'
