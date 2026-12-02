@@ -444,7 +444,8 @@ VALUES(
 
     $workerEnvironment = @{} + $commonEnvironment
     $workerEnvironment['WORKER_ROLE'] = 'judge'
-    $workerEnvironment['WORKER_CONCURRENCY'] = '1'
+    $workerEnvironment['WORKER_CONCURRENCY'] = '2'
+    $workerEnvironment['QUALITY_CONCURRENCY'] = '1'
     $script:WorkerProcess = Start-ConfiguredProcess `
         -Name 'quality-test-worker' `
         -Arguments @('worker') `
@@ -459,6 +460,26 @@ VALUES(
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $recoveryDeadline)
     Assert-True ($recoveryState.StartsWith('queued|执行进程中断，等待重试|') -and $recoveryState.EndsWith('|')) 'worker restart requeues a task whose lease heartbeat expired'
+
+    # A category concurrency limit of one keeps excess quality jobs queued.
+    Reset-Mock -Responses @(
+        @{ content = '{"comment":"first queued review","scores":[45,40,15]}'; delay_ms = 2500 },
+        @{ content = '{"comment":"second queued review","scores":[45,40,15]}' }
+    )
+    $backlogFirst = New-QualityJob -Rounds 1 -MaxCalls 1
+    $backlogSecond = New-QualityJob -Rounds 1 -MaxCalls 1
+    $backlogFirstId = [string]$backlogFirst.Json.job_id
+    $backlogSecondId = [string]$backlogSecond.Json.job_id
+    $backlogDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $backlogState = Invoke-TestSql -Sql "SELECT count(*) FILTER (WHERE status='running')::text||'|'||count(*) FILTER (WHERE status='queued')::text FROM jobs WHERE id IN ('$backlogFirstId'::uuid,'$backlogSecondId'::uuid);"
+        if ($backlogState -eq '1|1') { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $backlogDeadline)
+    Assert-True ($backlogState -eq '1|1') 'quality queue keeps one excess task waiting when QUALITY_CONCURRENCY is one'
+    $null = Wait-QualityJob -JobId $backlogFirstId -Statuses @('completed')
+    $null = Wait-QualityJob -JobId $backlogSecondId -Statuses @('completed')
+    Assert-True (@((Get-MockState).Json.calls).Count -eq 2) 'queued quality tasks execute sequentially without being dropped'
 
     # One round: valid breakdown is returned, and the final score line is removed from the comment.
     Reset-Mock -Responses @(@{ content = '{"comment":"评语：代码结构清楚。","scores":[45,38,12]}' })
