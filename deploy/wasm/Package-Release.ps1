@@ -1,6 +1,6 @@
 param(
-    [string]$ReleaseTag = 'cache-ffmpeg-wasm-4519c1d3',
-    [string]$AssetName = 'smartcourse-ffmpeg-core-mt-4519c1d3.zip',
+    [string]$ReleaseTag = 'build-cache-ffmpeg-wasm-4519c1d',
+    [string]$AssetName = 'ffmpeg-core-mt-4519c1d.zip',
     [string]$RuntimePath = 'frontend/vendor/ffmpeg-core-mt',
     [string]$OutputPath = '.local/runtime-release'
 )
@@ -39,7 +39,7 @@ foreach ($Name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ff
 $Archive = Join-Path $Output $AssetName
 Compress-Archive -Path $BundleRoot -DestinationPath $Archive -CompressionLevel Optimal
 $Hash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
-"$Hash  $AssetName" | Set-Content -LiteralPath "$Archive.sha256" -Encoding ascii
+"$Hash  $AssetName" | Set-Content -LiteralPath (Join-Path $Output 'SHA256SUMS.txt') -Encoding ascii
 [ordered]@{
     release_tag = $ReleaseTag
     asset = $AssetName

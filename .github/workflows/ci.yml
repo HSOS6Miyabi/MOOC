@@ -17,17 +17,17 @@ env:
   DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
   ADMIN_TOKEN: smartcourse-development-admin-token-2026
   PLAYWRIGHT_VERSION: 1.65.2
+  PNPM_VERSION: 10
   FFMPEG_RUNTIME_RELEASE_TAG: build-cache-ffmpeg-wasm-4519c1d
   FFMPEG_RUNTIME_RELEASE_ASSET: ffmpeg-core-mt-4519c1d.zip
   FFMPEG_RUNTIME_RELEASE_SHA256: c0c6409048bfd910593801b8fd7ba975aa07663c0840bdba89135fc24289b8b4
-  PNPM_VERSION: 10
   PISTON_RUNTIME_RELEASE_TAG: build-cache-piston-java21-v1
   PISTON_RUNTIME_RELEASE_ASSET: smartcourse-piston-java21-linux-amd64-v1.tar.zst
   PISTON_RUNTIME_RELEASE_SHA256: a1a40906d22fbb6b336a95df6f461b39c1e1b56013c2c34160465552a0cfb156
 
 jobs:
-  browser-runtime-validation:
-    name: Validate modern browser FFmpeg runtime
+  browser-runtime:
+    name: Restore browser FFmpeg runtime
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,56 +35,33 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .local/build-cache/ffmpeg/${{ env.FFMPEG_RUNTIME_RELEASE_TAG }}
-          key: ffmpeg-release-${{ runner.os }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}
-      - name: Restore FFmpeg runtime from Release cache
+          key: ffmpeg-release-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}
+      - name: Restore and validate browser runtime
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $target = '.local/release-runtime-check'
-          if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-          ./deploy/wasm/Get-Runtime.ps1 -OutputPath $target
-          if (-not (Test-Path -LiteralPath (Join-Path $target 'ffmpeg-core.wasm') -PathType Leaf)) {
-            throw 'Release-backed FFmpeg restore did not produce the WebAssembly runtime.'
+          $target = '.local/restored-browser-runtime'
+          if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $target -Recurse -Force
           }
-      - name: Validate vendored FFmpeg 9 browser runtime
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = 'frontend/vendor/ffmpeg-core-mt'
-          $manifestPath = Join-Path $root 'build.json'
-          $jsPath = Join-Path $root 'ffmpeg-core.js'
-          $wasmPath = Join-Path $root 'ffmpeg-core.wasm'
-          $workerPath = Join-Path $root 'ffmpeg-core.worker.js'
-          foreach ($path in @($manifestPath, $jsPath, $wasmPath)) {
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-              throw "Missing browser FFmpeg runtime file: $path"
+          ./deploy/wasm/Get-Runtime.ps1 -OutputPath $target
+          foreach ($name in @('ffmpeg-core.js','ffmpeg-core.wasm','build.json','LICENSE.ffmpeg-wasm')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $target $name) -PathType Leaf)) {
+              throw "Missing restored runtime file: $name"
             }
           }
-          if (Test-Path -LiteralPath $workerPath) {
-            throw 'The verified modern browser runtime must not include ffmpeg-core.worker.js.'
-          }
-          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-          if (
-            [string]$manifest.revision -ne '4519c1d31cebb89b683073306e6deb317e466595' -or
-            [string]$manifest.runtime -ne 'core-mt' -or
-            [string]$manifest.emscripten -ne '6.0.10' -or
-            [string]$manifest.ffmpeg -ne '9.0.2' -or
-            [string]$manifest.libvpx -ne '1.17.0' -or
-            [bool]$manifest.worker_file
-          ) {
-            throw 'Vendored browser FFmpeg metadata does not match the verified runtime.'
-          }
-          if ((Get-Item -LiteralPath $wasmPath).Length -lt 1000000) {
-            throw 'Vendored browser FFmpeg WebAssembly file is unexpectedly small.'
-          }
-          $js = Get-Content -LiteralPath $jsPath -Raw
-          if (-not $js.Contains('mainScriptUrlOrBlob') -or -not $js.Contains('var pthreadPoolSize=64') -or $js.Contains('ffmpeg-core.worker.js')) {
-            throw 'Vendored browser FFmpeg JavaScript does not match the verified modern pthread runtime.'
-          }
+      - name: Share browser runtime within this workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-runtime
+          retention-days: 1
+          if-no-files-found: error
+          path: .local/restored-browser-runtime/
 
   build-and-unit:
     name: Build and unit tests
+    needs: browser-runtime
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,18 +78,31 @@ jobs:
         with:
           shared-key: smartcourse-ci
           cache-on-failure: true
-      - name: Rust checks
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - name: Rust checks and application build
         run: |
           cargo check --workspace
           cargo test --workspace
+          cargo build --workspace
       - name: Frontend build
         run: |
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
           pnpm build
+      - name: Share compiled application within this workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartcourse-debug
+          retention-days: 1
+          if-no-files-found: error
+          path: target/debug/smartcourse
 
   assistant-regression:
     name: AI tutoring and assessment context
+    needs: build-and-unit
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -130,27 +120,25 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
         with:
-          shared-key: smartcourse-ci
-          cache-on-failure: true
-      - name: Install PostgreSQL client
+          name: smartcourse-debug
+          path: target/debug
+      - name: Prepare application and database client
         run: |
+          chmod +x target/debug/smartcourse
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-      - name: Build API
-        run: cargo build --workspace
       - name: Run AI tutoring regression
         shell: pwsh
-        run: |
-          ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
+        run: ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
 
-  full-ui-regression:
-    name: Three-role full browser flow
+  browser-regression:
+    name: Browser VP9, upload, and three-role full flow
+    needs: [browser-runtime, build-and-unit]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -168,7 +156,6 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
@@ -177,10 +164,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: smartcourse-ci
-          cache-on-failure: true
       - name: Cache Playwright browser and package
         uses: actions/cache@v4
         with:
@@ -188,157 +171,85 @@ jobs:
             ~/.cache/ms-playwright
             .local/playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
-      - name: Install browser and database tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-          if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
-            npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
-          fi
-          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
-      - name: Build application
-        run: |
-          cargo build --workspace
-          cd frontend
-          pnpm install --frozen-lockfile --prefer-offline
-          pnpm build
-      - name: Start API, AI mock, and Vite
-        run: |
-          mkdir -p .local/storage-ui
-          nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
-          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-ui" RUST_LOG=warn target/debug/smartcourse >.local/api.log 2>&1 &
-          (
-            cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/vite.log 2>&1 &
-          )
-          for i in {1..120}; do
-            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null && curl -fsS http://localhost:5174/ >/dev/null && curl -fsS http://127.0.0.1:18315/__health >/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          cat .local/api.log || true
-          cat .local/vite.log || true
-          cat .local/ai-mock.log || true
-          exit 1
-      - name: Create isolated browser fixture
-        shell: pwsh
-        run: |
-          ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
-      - name: Run full browser flow
-        env:
-          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
-          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
-          SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
-        run: node frontend/tests/run_ui_final_full_flow.cjs
-      - name: Clean isolated browser fixture
-        if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path '.local/ui-final-e2e-session.json') {
-            ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Cleanup
-          }
-      - name: Upload browser flow results
-        if: always()
-        uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: full-ui-regression
-          if-no-files-found: ignore
-          path: |
-            .local/ui-final-full-flow-ci.json
-            .local/api.log
-            .local/vite.log
-            .local/ai-mock.log
-
-  browser-media-regression:
-    name: Browser VP9 and upload resume
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: smartcourse
-          POSTGRES_PASSWORD: smartcourse-local-development
-          POSTGRES_DB: smartcourse
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U smartcourse -d smartcourse"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: pnpm/action-setup@v4
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - uses: actions/download-artifact@v4
         with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: smartcourse-ci
-          cache-on-failure: true
-      - name: Cache Playwright browser and package
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            .local/playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
-      - name: Install media, browser, and database tools
+          name: smartcourse-debug
+          path: target/debug
+      - name: Install browser and test tools
         run: |
+          chmod +x target/debug/smartcourse
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql-client
           if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
             npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           fi
           ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
-      - name: Build application
-        run: |
-          cargo build --workspace
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
-      - name: Start API and Vite
+      - name: Start API, AI mock, and Vite
         run: |
-          mkdir -p .local/storage-media
-          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-media" RUST_LOG=warn target/debug/smartcourse >.local/media-api.log 2>&1 &
+          mkdir -p .local/storage-browser
+          nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
-            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/media-vite.log 2>&1 &
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
           )
           for i in {1..120}; do
-            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null && curl -fsS http://localhost:5174/ >/dev/null; then
+            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
+               curl -fsS http://localhost:5174/ >/dev/null &&
+               curl -fsS http://127.0.0.1:18315/__health >/dev/null; then
               exit 0
             fi
             sleep 1
           done
-          cat .local/media-api.log || true
-          cat .local/media-vite.log || true
+          cat .local/browser-api.log || true
+          cat .local/browser-vite.log || true
+          cat .local/ai-mock.log || true
           exit 1
-      - name: Run browser media flow
+      - name: Run browser VP9 and upload regression
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
           SMARTCOURSE_BROWSER_MEDIA_RESULT: ${{ github.workspace }}/.local/browser-media-e2e.json
         run: node frontend/tests/browser_media_e2e.cjs
-      - name: Upload browser media results
+      - name: Create isolated full-flow fixture
+        shell: pwsh
+        run: ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
+      - name: Run three-role full browser flow
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+        run: node frontend/tests/run_ui_final_full_flow.cjs
+      - name: Clean isolated full-flow fixture
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path '.local/ui-final-e2e-session.json') {
+            ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Cleanup
+          }
+      - name: Upload browser regression results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-media-regression
+          name: browser-regression
           if-no-files-found: ignore
           path: |
             .local/browser-media-e2e.json
-            .local/media-api.log
-            .local/media-vite.log
+            .local/ui-final-full-flow-ci.json
+            .local/browser-api.log
+            .local/browser-vite.log
+            .local/ai-mock.log
 
   java-runtime-regression:
     name: Real Java 21 runtime and judge worker
+    needs: build-and-unit
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -356,16 +267,13 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 22
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: smartcourse-ci
-          cache-on-failure: true
+          name: smartcourse-debug
+          path: target/debug
       - name: Install database client and image decompressor
         run: |
+          chmod +x target/debug/smartcourse
           sudo apt-get update
           sudo apt-get install -y postgresql-client zstd
       - name: Cache Piston Release image
@@ -405,7 +313,7 @@ jobs:
           echo "restored=true" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
         if: steps.piston-release.outputs.restored != 'true'
-      - name: Build cached Piston Java 21 runtime image
+      - name: Build Piston only when Release cache is unavailable
         if: steps.piston-release.outputs.restored != 'true'
         uses: docker/build-push-action@v6
         with:
@@ -429,10 +337,7 @@ jobs:
           exit 1
       - name: Run direct Piston regression
         shell: pwsh
-        run: |
-          ./tests/piston-java-runtime.integration.ps1 -BaseUrl 'http://127.0.0.1:18320' -OutputPath '.local/piston-java-runtime.json'
-      - name: Build API and judge worker
-        run: cargo build --workspace
+        run: ./tests/piston-java-runtime.integration.ps1 -BaseUrl 'http://127.0.0.1:18320' -OutputPath '.local/piston-java-runtime.json'
       - name: Start API and real judge worker
         run: |
           mkdir -p .local/storage-java
@@ -502,6 +407,7 @@ jobs:
 
   delivery-media-regression:
     name: Delivery ports and real media worker
+    needs: [browser-runtime, build-and-unit]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -519,7 +425,6 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ env.PNPM_VERSION }}
@@ -528,17 +433,19 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
         with:
-          shared-key: smartcourse-ci
-          cache-on-failure: true
-      - name: Install media tools
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartcourse-debug
+          path: target/debug
+      - name: Install media tools and frontend dependencies
         run: |
+          chmod +x target/debug/smartcourse
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-      - name: Build application
-        run: |
-          cargo build --workspace
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
       - name: Start delivery API, Vite, and media worker
@@ -563,7 +470,9 @@ jobs:
             fi
             sleep 1
           done
+          cat .local/delivery-api.log || true
           cat .local/delivery-vite.log || true
+          cat .local/media-worker.log || true
           exit 1
       - name: Run real media worker regression
         env:
@@ -583,4 +492,3 @@ jobs:
             .local/delivery-api.log
             .local/delivery-vite.log
             .local/media-worker.log
-

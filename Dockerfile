@@ -2,7 +2,7 @@ FROM node:22-bookworm-slim AS web
 WORKDIR /build/frontend
 RUN npm install --global pnpm@10
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=smartcourse-pnpm-store,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile --prefer-offline
 COPY frontend/ ./
 RUN pnpm build
 
