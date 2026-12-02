@@ -310,6 +310,23 @@ try {
     $storageDockerPath = ConvertTo-DockerPath -HostPath $storageDirectory
     $testsDockerPath = ConvertTo-DockerPath -HostPath $PSScriptRoot
 
+    function Copy-FixtureToStorage {
+        param(
+            [Parameter(Mandatory)][string]$FixtureFile,
+            [Parameter(Mandatory)][string]$DestinationFile
+        )
+
+        $null = Invoke-Docker -DockerArgs @(
+            'run', '--rm', '--user', '0:0',
+            '--volume', "${fixtureDockerPath}:/fixtures:ro",
+            '--volume', "${storageDockerPath}:/data",
+            '--entrypoint', 'cp',
+            $Image,
+            "/fixtures/$FixtureFile",
+            "/data/$DestinationFile"
+        )
+    }
+
     if ($WorkerLifecycleOnly) {
         $wrapperPath = Join-Path $storageDirectory 'libreoffice-wrapper'
         $rustc = Get-Command rustc -ErrorAction SilentlyContinue
@@ -576,8 +593,7 @@ try {
 
         Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
         Write-Host 'INFO cancellation retry uses the real LibreOffice binary.'
-        $activeDocumentPath = Join-Path $storageDirectory "$runningCancelAssetId.docx"
-        Copy-Item -LiteralPath (Join-Path $fixtureDirectory $manifest.docx.file) -Destination $activeDocumentPath -Force
+        Copy-FixtureToStorage -FixtureFile $manifest.docx.file -DestinationFile "$runningCancelAssetId.docx"
         $retryRunningCancel = Invoke-Api -Method POST -Path "/jobs/$runningCancelJobId/retry" -Session $script:Session
         Assert-Status $retryRunningCancel 200 'retry running task after cancellation'
         $activeCancelRecovered = Wait-JobStatus -JobId $runningCancelJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
@@ -603,10 +619,8 @@ try {
     Assert-Status $invalidUpload 200 'upload valid DOCX before Worker failure injection'
     $invalidAssetId = [string]$invalidUpload.Json.id
     $failedJobId = Get-JobIdForAsset -AssetId $invalidAssetId
-    $invalidAssetStoragePath = Join-Path $storageDirectory "$invalidAssetId.docx"
-
     if (-not $WorkerLifecycleOnly) {
-        Copy-Item -LiteralPath (Join-Path $fixtureDirectory $manifest.invalid_document.file) -Destination $invalidAssetStoragePath -Force
+        Copy-FixtureToStorage -FixtureFile $manifest.invalid_document.file -DestinationFile "$invalidAssetId.docx"
         $null = Invoke-Docker -DockerArgs @('start', $script:WorkerContainer)
         Write-Host 'INFO Worker failure check corrupts the isolated stored DOCX after upload validation.'
     }
@@ -621,8 +635,7 @@ try {
         Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
         Write-Host 'INFO failure retry uses the real LibreOffice binary.'
     }
-    $validDocumentPath = Join-Path $fixtureDirectory $manifest.docx.file
-    Copy-Item -LiteralPath $validDocumentPath -Destination $invalidAssetStoragePath -Force
+    Copy-FixtureToStorage -FixtureFile $manifest.docx.file -DestinationFile "$invalidAssetId.docx"
     $retryFailed = Invoke-Api -Method POST -Path "/jobs/$failedJobId/retry" -Session $script:Session
     Assert-Status $retryFailed 200 'retry failed media task'
     $retriedFailure = Wait-JobStatus -JobId $failedJobId -ExpectedStatus @('completed') -TimeoutSeconds 90
