@@ -411,10 +411,10 @@ VALUES(
   '$($script:AttemptId)'::uuid,
   '$($script:TestAssessmentId)'::uuid,
   '$($script:TestStudentId)'::uuid,
-  'submitted',
+  'graded',
   (SELECT questions FROM assessments WHERE id='$($script:TestAssessmentId)'::uuid),
   jsonb_build_object('q-java',jsonb_build_object('files',jsonb_build_array(jsonb_build_object('name','Main.java','content','public class Main { public static void main(String[] args) { System.out.println("OK"); } }')))),
-  '{"sentinel":"preserve"}'::jsonb,
+  '{"q-java":{"status":"graded","score":61.25,"max_score":100,"verdict":"accepted","details":{"fixture":true}}}'::jsonb,
   61.25,
   now()+interval '1 day',
   'attempt_$suffix',
@@ -560,8 +560,24 @@ VALUES(
     # AI quality review is independent of the stored attempt grade and grading details.
     $afterScore = Invoke-TestSql -Sql "SELECT score::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
     $afterGrading = Invoke-TestSql -Sql "SELECT grading::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;"
-    Assert-True ($afterScore -eq $script:BeforeScore) 'quality review leaves the attempt score unchanged'
-    Assert-True ($afterGrading -eq $script:BeforeGrading) 'quality review leaves judged grading data unchanged'
+    Assert-True ($afterScore -eq $script:BeforeScore) 'quality review leaves the attempt score unchanged until a teacher applies it'
+    Assert-True ($afterGrading -eq $script:BeforeGrading) 'quality review leaves judged grading data unchanged until a teacher applies it'
+
+    # A teacher can explicitly combine a completed quality report with the functional score.
+    $reportId = Invoke-TestSql -Sql "SELECT id::text FROM quality_reports WHERE attempt_id='$($script:AttemptId)'::uuid ORDER BY created_at DESC,id DESC LIMIT 1;"
+    $qualityScore = [double](Invoke-TestSql -Sql "SELECT (report->>'score')::text FROM quality_reports WHERE id='$reportId'::uuid;")
+    $apply = Invoke-Api -Method POST -Path "/attempts/$($script:AttemptId)/quality/$reportId/apply" -Cookie $script:TeacherCookie -Body @{ weight = 0.25 }
+    Assert-True ($apply.Status -eq 200) 'teacher can apply a completed quality report with an explicit weight'
+    $expectedCombined = [Math]::Round(61.25 * 0.75 + $qualityScore * 0.25, 4)
+    Assert-Near -Actual ([double]$apply.Json.score) -Expected $expectedCombined -Label 'quality weighting returns the expected combined score'
+    $storedCombined = [double](Invoke-TestSql -Sql "SELECT score::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;")
+    Assert-Near -Actual $storedCombined -Expected $expectedCombined -Label 'quality weighting updates the attempt score'
+    $storedWeight = [double](Invoke-TestSql -Sql "SELECT (grading->'q-java'->>'quality_weight')::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;")
+    $storedFunctional = [double](Invoke-TestSql -Sql "SELECT (grading->'q-java'->>'functional_score')::text FROM attempts WHERE id='$($script:AttemptId)'::uuid;")
+    Assert-Near -Actual $storedWeight -Expected 0.25 -Label 'quality weighting stores the teacher-selected weight'
+    Assert-Near -Actual $storedFunctional -Expected 61.25 -Label 'quality weighting preserves the functional score for later recalculation'
+    $studentApply = Invoke-Api -Method POST -Path "/attempts/$($script:AttemptId)/quality/$reportId/apply" -Cookie $script:StudentCookie -Body @{ weight = 0.5 }
+    Assert-True ($studentApply.Status -eq 403) 'student cannot apply a quality report to grading'
 
     Write-Output 'All quality review integration checks passed.'
 }
