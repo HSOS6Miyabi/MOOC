@@ -77,35 +77,47 @@ pub fn job_events(
     id: Uuid,
     guard_user: Option<Uuid>,
 ) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
-    let stream = stream::unfold((app, id, guard_user, false), |(app, id, guard_user, finished)| async move {
-        if finished {
-            return None;
-        }
-        if let Some(user) = guard_user {
-            if auth::restricted_exam(&app, user).await.ok().flatten().is_some() {
+    let stream = stream::unfold(
+        (app, id, guard_user, false),
+        |(app, id, guard_user, finished)| async move {
+            if finished {
+                return None;
+            }
+            if let Some(user) = guard_user {
+                if auth::restricted_exam(&app, user)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    return Some((
+                        Ok(Event::default()
+                            .event("error")
+                            .data("{\"error\":\"安全考试期间任务状态推送已停止\"}")),
+                        (app, id, guard_user, true),
+                    ));
+                }
+            }
+            let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_optional(&app.db).await.ok().flatten();
+            let Some(value) = value else {
                 return Some((
-                    Ok(Event::default().event("error").data("{\"error\":\"安全考试期间任务状态推送已停止\"}")),
+                    Ok(Event::default()
+                        .event("error")
+                        .data("{\"error\":\"任务状态不可用\"}")),
                     (app, id, guard_user, true),
                 ));
+            };
+            let finished = matches!(
+                value["status"].as_str(),
+                Some("completed") | Some("failed") | Some("cancelled")
+            );
+            let event = Event::default().event("job").data(value.to_string());
+            if !finished {
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
-        }
-        let value:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error,'tries',tries,'updated_at',updated_at) FROM jobs WHERE id=$1").bind(id).fetch_optional(&app.db).await.ok().flatten();
-        let Some(value) = value else {
-            return Some((
-                Ok(Event::default().event("error").data("{\"error\":\"任务状态不可用\"}")),
-                (app, id, guard_user, true),
-            ));
-        };
-        let finished = matches!(
-            value["status"].as_str(),
-            Some("completed") | Some("failed") | Some("cancelled")
-        );
-        let event = Event::default().event("job").data(value.to_string());
-        if !finished {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        Some((Ok(event), (app, id, guard_user, finished)))
-    });
+            Some((Ok(event), (app, id, guard_user, finished)))
+        },
+    );
     Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(10))
@@ -143,7 +155,7 @@ async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
     ))
 }
 async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
-    let metadata:Value=sqlx::query_scalar("SELECT metadata FROM assets WHERE id=$1")
+    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM assets WHERE id=$1")
         .bind(id)
         .fetch_one(&app.db)
         .await?;
@@ -156,7 +168,7 @@ async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
             .fetch_optional(&app.db)
             .await?
         {
-            let state:String=row.get("state");
+            let state: String = row.get("state");
             return Ok(json!({
                 "status":state,
                 "asset_id":asset,
@@ -168,11 +180,11 @@ async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
         .bind(id.to_string())
         .fetch_optional(&app.db)
         .await?;
-    if let Some(job)=job {
-        if matches!(job["status"].as_str(),Some("queued")|Some("running")) {
+    if let Some(job) = job {
+        if matches!(job["status"].as_str(), Some("queued") | Some("running")) {
             return Ok(json!({"status":"processing"}));
         }
-        if job["status"]=="failed" {
+        if job["status"] == "failed" {
             return Ok(json!({"status":"failed","error":job["error"]}));
         }
     }
@@ -184,9 +196,9 @@ async fn compatibility_status(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
-    let user=auth::current(&app,&headers).await?;
-    crate::assets::access(&app,&user,id).await?;
-    Ok(Json(compatibility_value(&app,id).await?))
+    let user = auth::current(&app, &headers).await?;
+    crate::assets::access(&app, &user, id).await?;
+    Ok(Json(compatibility_value(&app, id).await?))
 }
 
 async fn compatibility_request(
@@ -194,10 +206,13 @@ async fn compatibility_request(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
-    let user=auth::current(&app,&headers).await?;
-    crate::assets::access(&app,&user,id).await?;
-    let current=compatibility_value(&app,id).await?;
-    if matches!(current["status"].as_str(),Some("ready")|Some("processing")) {
+    let user = auth::current(&app, &headers).await?;
+    crate::assets::access(&app, &user, id).await?;
+    let current = compatibility_value(&app, id).await?;
+    if matches!(
+        current["status"].as_str(),
+        Some("ready") | Some("processing")
+    ) {
         return Ok(Json(current));
     }
     let available:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities->'encoders' ? 'libx264')")
@@ -206,22 +221,30 @@ async fn compatibility_request(
     if !available {
         return Err(bad("目前没有可用的 H.264 CPU 编码服务"));
     }
-    let mut tx=app.db.begin().await?;
+    let mut tx = app.db.begin().await?;
     let source=sqlx::query("SELECT owner_id,name,media_type,state,metadata FROM assets WHERE id=$1 AND recycle_at IS NULL FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    if source.get::<String,_>("state")!="ready" || !source.get::<String,_>("media_type").starts_with("video/") {
+    if source.get::<String, _>("state") != "ready"
+        || !source.get::<String, _>("media_type").starts_with("video/")
+    {
         return Err(bad("源视频尚未就绪"));
     }
-    let metadata:Value=source.get("metadata");
-    if let Some(existing)=metadata["compatibility_asset_id"].as_str().and_then(|value|value.parse::<Uuid>().ok()) {
-        let ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready')")
-            .bind(existing)
-            .fetch_one(&mut *tx)
-            .await?;
+    let metadata: Value = source.get("metadata");
+    if let Some(existing) = metadata["compatibility_asset_id"]
+        .as_str()
+        .and_then(|value| value.parse::<Uuid>().ok())
+    {
+        let ready: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready')")
+                .bind(existing)
+                .fetch_one(&mut *tx)
+                .await?;
         if ready {
-            return Ok(Json(json!({"status":"ready","asset_id":existing,"url":format!("/api/v1/assets/{existing}")})));
+            return Ok(Json(
+                json!({"status":"ready","asset_id":existing,"url":format!("/api/v1/assets/{existing}")}),
+            ));
         }
     }
     let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE kind='video' AND status IN ('queued','running') AND payload->>'source_asset_id'=$1 AND payload#>>'{options,compatibility}'='true')")
@@ -231,9 +254,9 @@ async fn compatibility_request(
     if active {
         return Ok(Json(json!({"status":"processing"})));
     }
-    let asset=Uuid::new_v4();
-    let job=Uuid::new_v4();
-    let options=json!({"encoder":"libx264","crf":23,"preset":"medium","compatibility":true});
+    let asset = Uuid::new_v4();
+    let job = Uuid::new_v4();
+    let options = json!({"encoder":"libx264","crf":23,"preset":"medium","compatibility":true});
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES($1,$2,$3,$4,'video/mp4','processing',$5)")
         .bind(asset)
         .bind(source.get::<Uuid,_>("owner_id"))
@@ -249,7 +272,9 @@ async fn compatibility_request(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Json(json!({"status":"processing","job_id":job,"asset_id":asset})))
+    Ok(Json(
+        json!({"status":"processing","job_id":job,"asset_id":asset}),
+    ))
 }
 
 async fn encode(
