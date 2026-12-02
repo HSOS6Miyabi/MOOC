@@ -10,7 +10,15 @@ compose.yaml 定义 PostgreSQL，compose.app.yaml 定义 API 与媒体 Worker。
 
 在应用配置之外合并 compose.proxy.yaml，设置 SMARTCOURSE_DOMAIN 为域名，PUBLIC_URL 为对应 https 地址。Caddy 自动管理证书；caddy-data 和 caddy-config 使用持久卷。域名应指向服务器，并开放 TCP 80、TCP/UDP 443。
 
-API 和开发服务器均返回 COOP/COEP 响应头。浏览器多线程编码需要 HTTPS 或本机安全来源。代理应保留这两个响应头。ffmpeg.wasm 的 JS、WASM 与 Worker 文件随前端部署，开始编码时才下载。
+API 和开发服务器均返回 COOP/COEP 响应头。浏览器多线程编码需要 HTTPS 或本机安全来源，代理应保留这两个响应头。FFmpeg 9 浏览器运行时随前端部署，并在开始浏览器编码时按需下载。
+
+## 构建缓存与固定源码
+
+浏览器 FFmpeg 运行时使用 Release `build-cache-ffmpeg-wasm-4519c1d`。该 Release 同时保存预编译的 `ffmpeg-core-mt-4519c1d.zip`、固定上游源码 `ffmpeg-wasm-source-4519c1d.zip` 和 SHA-256 清单。日常开发与 CI 使用 `deploy/wasm/Get-Runtime.ps1` 恢复运行时；`deploy/wasm/Build.ps1` 默认同样恢复预编译产物。只有明确执行 `deploy/wasm/Build.ps1 -Rebuild` 时才从固定源码包重新构建，并使用本地 Buildx 缓存目录复用中间层。
+
+Piston Java 21/JUnit 镜像使用 Release `build-cache-piston-java21-v1`。其中保存压缩镜像、对应源码、构建元数据和 SHA-256 清单。日常 CI 使用 `deploy/piston/Get-Image.ps1` 直接恢复 `smartcourse-piston:local`；明确执行 `deploy/piston/Get-Image.ps1 -Rebuild` 时才从 Release 中的源码包重新构建，并复用 Buildx 缓存。
+
+GitHub Actions 还复用 Cargo/Rust 编译缓存、pnpm 下载缓存、Playwright 浏览器缓存、Release 下载缓存，并在同一次工作流中共享已编译的 SmartCourse 二进制和浏览器运行时。Release 缓存属于内部构建依赖，不作为应用版本发布。
 
 ## 判题节点
 
