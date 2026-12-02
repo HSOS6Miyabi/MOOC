@@ -1,6 +1,7 @@
 param(
     [string]$Distribution = 'Ubuntu2',
     [int]$Jobs = 4,
+    [ValidateRange(1, 16)][int]$RuntimeThreads = 4,
     [string]$Revision = '580c7621d0f460bbc1e53487ad5abadb15ac4e58',
     [string]$OutputPath = 'frontend/vendor/ffmpeg-core-mt'
 )
@@ -35,6 +36,11 @@ if (-not (Test-Path -LiteralPath $Source)) {
     }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $Source 'Dockerfile') -PathType Leaf)) { throw 'FFmpeg source directory is incomplete.' }
+$WasmBuildScript = Join-Path $Source 'build/ffmpeg-wasm.sh'
+if (-not (Test-Path -LiteralPath $WasmBuildScript -PathType Leaf)) { throw 'FFmpeg WebAssembly build script is missing.' }
+$WasmBuildText = [IO.File]::ReadAllText($WasmBuildScript)
+$WasmBuildText = [regex]::Replace($WasmBuildText, '-sPTHREAD_POOL_SIZE=\d+', "-sPTHREAD_POOL_SIZE=$RuntimeThreads")
+[IO.File]::WriteAllText($WasmBuildScript, ($WasmBuildText -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
 $Dockerfile = Join-Path $Source 'Dockerfile'
 $DockerText = [IO.File]::ReadAllText($Dockerfile)
 $DockerText = [regex]::Replace($DockerText, '(?m)^#\s*syntax=docker/dockerfile-upstream:master-labs\s*\r?\n', '')
@@ -65,5 +71,5 @@ foreach ($Name in @('ffmpeg-core.js', 'ffmpeg-core.wasm', 'ffmpeg-core.worker.js
     Copy-Item -LiteralPath $File -Destination (Join-Path $Output $Name) -Force
 }
 if (Test-Path -LiteralPath (Join-Path $Source 'LICENSE')) { Copy-Item -LiteralPath (Join-Path $Source 'LICENSE') -Destination (Join-Path $Output 'LICENSE.ffmpeg-wasm') -Force }
-@{upstream = 'https://github.com/ffmpegwasm/ffmpeg.wasm'; revision = $Revision; runtime = 'core-mt'; stack = '5MB'; pthread_stack = '5MB'; pool = 32; logical_cores = 4; cflags = $Flags; ldflags = $LinkFlags} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'build.json') -Encoding utf8
+@{upstream = 'https://github.com/ffmpegwasm/ffmpeg.wasm'; revision = $Revision; runtime = 'core-mt'; stack = '5MB'; pthread_stack = '5MB'; pool = $RuntimeThreads; logical_cores = $RuntimeThreads; cflags = $Flags; ldflags = $LinkFlags} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Output 'build.json') -Encoding utf8
 Write-Output $Output
