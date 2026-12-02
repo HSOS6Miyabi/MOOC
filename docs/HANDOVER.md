@@ -2,43 +2,48 @@
 
 ## 工作目录
 
-所有命令和脚本均以仓库根目录为基准。JavaExpLLM 原项目仅作为只读参考，目标系统使用 Rust 重写所需审阅能力。
+所有命令和脚本均以仓库根目录为基准。JavaExpLLM 仅作为只读参考，代码质量审阅、相似度与模型调用均由当前 Rust 服务实现。
 
 ## 当前状态
 
-当前仓库内可自动化业务范围、构建缓存、跨平台测试脚本和统一 CI 已完成。CI run #179（提交 029d6706aa33981a64109b1a33a9fd5cb927d531）的 12 个验证任务全部成功，最终 Full validation 成功。机构实际 CAS/LDAP 与真实 NVIDIA NVENC 仍为目标环境待测试项目。先阅读 IMPLEMENTATION.md、REQUIREMENTS.md 和 TESTING.md，再修改对应模块。
+原始实施计划已经重新按阶段 6 到阶段 1 逆序审查，并补入发现的功能缺项和对应自动化。由于当前代码晚于最后一次完整成功验证 CI run #179，阶段 1 至阶段 6 当前均为“待测试（当前修改后）”。run #179 只作为提交 `029d6706aa33981a64109b1a33a9fd5cb927d531` 的历史验证记录。
 
-测试脚本支持 Windows PowerShell 7 和 Linux PowerShell 7。CI 通过独立 PostgreSQL 服务、临时数据库、Docker 网络和合成用户运行各专项；共享 Rust 二进制与前端构建产物在同一次工作流中复用。开发入口默认使用 API 18300 和前端 5173，测试脚本按需使用独立端口。
+本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn 风格组件、身份资料同步策略、资料分层目录、Markdown 独立预览与无损插图、讨论编辑与无损图片、视频倍速、安全考试学号名单导入与跨标签页同步、教师可配置质量审阅计分权重、相似代码行位置、AI 班级资料检索和提示词注入测试、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署和跨浏览器检查。
 
 ## 配置清单
 
-启动入口和各 Worker 的可配置项统一列在根目录 `.env.example`，包括数据库、存储、公开地址、管理员密钥、媒体工具路径、CAS/LDAP、AI、Piston/Java、TLS 和远程判题配置。后端开发端口为 18300。详细含义见 CONFIGURATION.md；HTTPS、独立判题节点、GPU 及备份恢复见 DEPLOYMENT.md。
+根目录 `.env.example` 是部署配置入口。除既有数据库、存储、公开地址、管理员密钥、媒体工具、CAS/LDAP、AI、Piston/Java、TLS 和远程判题配置外，当前还包括：
 
-部署前需要准备 CAS 地址及服务注册、LDAP 连接和属性映射、模型接口及密钥、判题服务地址、域名和 TLS 证书。真实值通过环境变量或受保护配置注入。
+- `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`。
+- `IMAGE_CONCURRENCY`、`VIDEO_CONCURRENCY`、`DOCUMENT_CONCURRENCY`、`MEDIA_METADATA_CONCURRENCY`。
+- `JUDGE_CONCURRENCY`、`QUALITY_CONCURRENCY`、`SIMILARITY_CONCURRENCY`。
+
+详细含义见 CONFIGURATION.md；Nginx/Caddy、独立判题节点、GPU、备份恢复见 DEPLOYMENT.md。
 
 ## 验证要求
 
-当前自动化范围已经在 CI run #179 完整执行：身份/课堂、共享内容、作业考试、AI、质量审阅、相似度、浏览器 VP9/上传/三角色动态 UI、Java 21/Piston、Java 异步/UTF-8、生产 Compose、媒体 Worker 生命周期、备份恢复、200 人容量和交付媒体全部成功。
+当前修改必须通过 `.github/workflows/ci.yml` 中的完整流程后，才能把相应模块从“待测试”改成“已验证”。当前验证集合包含基础构建、身份/课堂、内容学习、作业考试、AI、质量审阅、相似度、浏览器媒体、动态三角色 UI、跨浏览器兼容、Java 21/Piston、Java 异步/UTF-8、生产 Compose/Nginx、媒体 Worker、备份恢复、200 人容量和交付媒体。
 
-目标部署环境仍有两项“待测试”检查：使用真实 NVIDIA GPU 运行 `.github/workflows/nvenc-hardware.yml`，以及使用机构实际 CAS/LDAP 完成登录、身份归并和属性映射全流程。完成对应检查后再更新台账状态。
+目标部署环境仍有两项独立待测试工作：
+
+- 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
+- 机构实际 CAS/LDAP：完成真实服务注册、登录、统一身份、属性映射及所选同步策略检查。
 
 ## 构建缓存
 
-浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`，Piston Java 21/JUnit 镜像与对应源码保存在 Release `build-cache-piston-java21-v1`。日常 CI 不重新编译这两项；FFmpeg 使用 `deploy/wasm/Get-Runtime.ps1`，Piston 使用 `deploy/piston/Get-Image.ps1` 恢复。需要重新构建时分别显式使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`，两者都使用 Release 中固定的源码包。
+浏览器 FFmpeg 运行时与固定源码位于 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码位于 Release `build-cache-piston-java21-v1`。日常 CI 直接恢复这些固定产物。需要显式重建时分别使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`。
 
-GitHub Actions 复用 Rust 编译缓存、pnpm 缓存、Playwright 浏览器缓存、Docker Buildx 缓存和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端 dist 和浏览器运行时。FFmpeg 与 Piston 的 Release 资产均进行 SHA-256 校验；生产应用镜像使用 Buildx 缓存，不为每次源码提交生成固定 Release。
-
-## 提交方式
-
-阶段提交包含对应功能、数据库迁移、配置和可重复测试脚本。凭据、学生数据和运行产物不进入版本控制。
+GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端构建产物和浏览器运行时。
 
 ## 代码入口
 
-- backend/src/api.rs：接口组合、写请求来源及安全考试访问检查。
-- backend/src/content.rs：共享集合、课程、协作与修订。
-- backend/src/assessment.rs：题目、作答、提交、成绩和安全名单。
-- backend/src/judging.rs、quality.rs、similarity.rs：Java 执行、AI 静态代码审阅和相似度。
-- backend/src/assistant.rs、llm.rs：AI 助教和模型接口。
-- backend/src/worker.rs：任务领取、租约、心跳及执行。
-- frontend/src/screens：业务页面；frontend/src/components：共用界面和业务组件。
-- docs/API.md：接口示例；登录后 /api/v1/openapi.json：接口目录。
+- `backend/src/api.rs`：接口组合、写请求来源和安全考试访问限制。
+- `backend/src/content.rs`：共享集合、课程/资料、分层资料目录、修订。
+- `backend/src/assets.rs`、`media.rs`：上传、WebP、Office、视频处理及媒体任务。
+- `backend/src/assessment.rs`：题目、作答、提交、成绩和安全考试名单。
+- `backend/src/judging.rs`、`quality.rs`、`similarity.rs`：Java 执行、质量审阅、教师计分权重和相似位置。
+- `backend/src/assistant.rs`、`llm.rs`：AI 助教、资料检索与模型接口。
+- `backend/src/worker.rs`：任务领取、租约、心跳、恢复和分类并发控制。
+- `frontend/src/main.tsx`：React Router、TanStack Query 和应用入口。
+- `frontend/src/screens`、`frontend/src/components`：业务页面、公共组件和编辑器。
+- `docs/API.md`：接口示例；登录后 `/api/v1/openapi.json`：接口目录。
