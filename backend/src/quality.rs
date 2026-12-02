@@ -45,7 +45,9 @@ async fn reports(
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(20)
         .clamp(1, 40);
-    Ok(Json(json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap})))
+    Ok(Json(
+        json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap}),
+    ))
 }
 async fn enqueue(
     State(app): State<Arc<App>>,
