@@ -667,6 +667,7 @@ jobs:
           POSTGRES_PASSWORD: compose-render-password
           ADMIN_TOKEN: compose-render-admin-token-20261202
           DATABASE_URL: postgres://smartcourse:compose-render-password@postgres:5432/smartcourse
+          SMARTCOURSE_IMAGE: smartcourse:compose-render
           JAVA_RUNTIME_VERSION: 21.0.7
           RUST_LOG: compose-render=debug
         run: |
