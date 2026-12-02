@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+& (Join-Path $PSScriptRoot 'Get-Runtime.ps1') -OutputPath $RuntimePath -ValidateOnly | Out-Null
 $Runtime = [IO.Path]::GetFullPath($RuntimePath, $ProjectRoot)
 $Output = [IO.Path]::GetFullPath($OutputPath, $ProjectRoot)
 $Manifest = Get-Content -LiteralPath (Join-Path $Runtime 'build.json') -Raw | ConvertFrom-Json
