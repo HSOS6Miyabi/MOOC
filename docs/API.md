@@ -71,7 +71,7 @@ POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组�
 
 POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。完成后调用 /complete。
 
-VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。
+VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms 和 execution_ms，便于分别测量排队时间与执行时间。
 
 ## AI 与代码审阅
 
