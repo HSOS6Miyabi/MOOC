@@ -9,8 +9,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-$LocalRoot = Join-Path $ProjectRoot 'tests\.local\backup-restore-validation'
+$ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$LocalRoot = Join-Path $ProjectRoot 'tests/.local/backup-restore-validation'
 New-Item -ItemType Directory -Path $LocalRoot -Force | Out-Null
 
 $RunName = 'run-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -47,14 +47,17 @@ $Report = [ordered]@{
     }
 }
 
-function Invoke-WslDocker {
-    param(
-        [Parameter(Mandatory)][string[]]$Arguments
-    )
+function Invoke-Docker {
+    param([Parameter(Mandatory)][string[]]$Arguments)
 
-    $Output = @(& wsl.exe -d $Distribution --exec docker @Arguments 2>&1)
+    if ($IsWindows) {
+        $Output = @(& wsl.exe -d $Distribution --exec docker @Arguments 2>&1)
+    }
+    else {
+        $Output = @(& docker @Arguments 2>&1)
+    }
     if ($LASTEXITCODE -ne 0) {
-        throw "Docker command failed in WSL distribution '$Distribution'."
+        throw "Docker command failed: docker $($Arguments -join ' ')"
     }
     return $Output
 }
@@ -65,10 +68,12 @@ function Test-DockerObjectExists {
         [Parameter(Mandatory)][string]$Name
     )
 
-    if ($Type -eq 'container') {
-        & wsl.exe -d $Distribution --exec docker inspect $Name *> $null
-    } else {
-        & wsl.exe -d $Distribution --exec docker volume inspect $Name *> $null
+    $Arguments = if ($Type -eq 'container') { @('inspect',$Name) } else { @('volume','inspect',$Name) }
+    if ($IsWindows) {
+        & wsl.exe -d $Distribution --exec docker @Arguments *> $null
+    }
+    else {
+        & docker @Arguments *> $null
     }
     return ($LASTEXITCODE -eq 0)
 }
@@ -79,7 +84,7 @@ function Invoke-Psql {
         [Parameter(Mandatory)][string]$Sql
     )
 
-    $Output = @(Invoke-WslDocker -Arguments @(
+    $Output = @(Invoke-Docker -Arguments @(
             'exec', $ContainerName, 'psql', '-U', $DatabaseUser, '-d', $Database,
             '-v', 'ON_ERROR_STOP=1', '-Atc', $Sql
         ))
@@ -168,6 +173,8 @@ $VolumeName = $BaseVolume
 $ForbiddenContainers = @('smartcourse-postgres', 'smartcourse-piston-test', 'smartcourse-piston-test-limits')
 $ForbiddenVolumes = @('smartcourse-postgres-data')
 
+$CleanupErrors = [System.Collections.Generic.List[string]]::new()
+
 try {
     if ($BaseContainer -in $ForbiddenContainers -or $BaseVolume -in $ForbiddenVolumes) {
         throw 'The requested test name is reserved for an existing service.'
@@ -175,9 +182,15 @@ try {
     if (-not (Test-Path -LiteralPath $BackupScript -PathType Leaf) -or -not (Test-Path -LiteralPath $RestoreScript -PathType Leaf)) {
         throw 'The production backup and restore scripts are required.'
     }
-    if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
-        throw 'wsl.exe is required.'
+    if ($IsWindows) {
+        if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { throw 'wsl.exe is required on Windows.' }
+        & wsl.exe -d $Distribution --exec docker version *> $null
     }
+    else {
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'docker is required.' }
+        & docker version *> $null
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Docker is unavailable.' }
 
     $NameSuffix = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     if ((Test-DockerObjectExists -Type container -Name $ContainerName) -or (Test-DockerObjectExists -Type volume -Name $VolumeName)) {
@@ -192,7 +205,7 @@ try {
     $Report.volume = $VolumeName
 
     $DatabasePassword = [Guid]::NewGuid().ToString('N')
-    Invoke-WslDocker -Arguments @(
+    Invoke-Docker -Arguments @(
         'run', '--detach', '--name', $ContainerName,
         '--env', "POSTGRES_USER=$DatabaseUser",
         '--env', "POSTGRES_PASSWORD=$DatabasePassword",
@@ -203,7 +216,12 @@ try {
 
     $Ready = $false
     for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
-        & wsl.exe -d $Distribution --exec docker exec $ContainerName pg_isready -U $DatabaseUser -d postgres *> $null
+        if ($IsWindows) {
+            & wsl.exe -d $Distribution --exec docker exec $ContainerName pg_isready -U $DatabaseUser -d postgres *> $null
+        }
+        else {
+            & docker exec $ContainerName pg_isready -U $DatabaseUser -d postgres *> $null
+        }
         if ($LASTEXITCODE -eq 0) {
             $Ready = $true
             break
@@ -214,7 +232,7 @@ try {
         throw 'The isolated PostgreSQL container did not become ready.'
     }
 
-    $PortBindings = ((Invoke-WslDocker -Arguments @('inspect', '--format', '{{json .HostConfig.PortBindings}}', $ContainerName)) -join '').Trim()
+    $PortBindings = ((Invoke-Docker -Arguments @('inspect', '--format', '{{json .HostConfig.PortBindings}}', $ContainerName)) -join '').Trim()
     Assert-Equal -Expected '{}' -Actual $PortBindings -Message 'The test container must not expose a host port.'
     $Report.host_port_mapping = $PortBindings
 
@@ -271,7 +289,30 @@ try {
     $Report.error = $_.Exception.Message
     throw
 } finally {
+    try {
+        if (Test-DockerObjectExists -Type container -Name $ContainerName) {
+            $null = Invoke-Docker -Arguments @('rm','--force',$ContainerName)
+        }
+    }
+    catch {
+        $CleanupErrors.Add("container cleanup: $($_.Exception.Message)")
+    }
+    try {
+        if (Test-DockerObjectExists -Type volume -Name $VolumeName) {
+            $null = Invoke-Docker -Arguments @('volume','rm','--force',$VolumeName)
+        }
+    }
+    catch {
+        $CleanupErrors.Add("volume cleanup: $($_.Exception.Message)")
+    }
+    if ($CleanupErrors.Count -gt 0) {
+        $Report.status = 'failed'
+        $Report.cleanup_errors = @($CleanupErrors)
+    }
     $Report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ReportPath -Encoding utf8
+    if ($CleanupErrors.Count -gt 0) {
+        throw ($CleanupErrors -join '; ')
+    }
 }
 
 Write-Output $ReportPath
