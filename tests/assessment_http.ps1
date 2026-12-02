@@ -12,7 +12,12 @@ $script:AllowedOrigin = $AllowedOrigin
 $script:DatabaseUrl = $DatabaseUrl
 $script:ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:WorkerExecutable = if ([string]::IsNullOrWhiteSpace($WorkerExecutable)) {
-    Join-Path $script:ProjectRoot 'target\debug\smartcourse.exe'
+    if ($IsWindows) {
+        Join-Path $script:ProjectRoot 'target\debug\smartcourse.exe'
+    }
+    else {
+        Join-Path $script:ProjectRoot 'target/debug/smartcourse'
+    }
 }
 else {
     $WorkerExecutable
@@ -106,7 +111,16 @@ function Assert-True {
 
 function Invoke-DbSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "PostgreSQL command failed with exit code $exitCode."
@@ -177,7 +191,16 @@ function Ensure-TestWorker {
     $previousDatabaseUrl = [Environment]::GetEnvironmentVariable('DATABASE_URL', 'Process')
     try {
         $env:DATABASE_URL = $script:DatabaseUrl
-        $script:TemporaryWorker = Start-Process -FilePath $script:WorkerExecutable -ArgumentList 'worker' -WorkingDirectory $script:ProjectRoot -WindowStyle Hidden -PassThru
+        $parameters = @{
+            FilePath = $script:WorkerExecutable
+            ArgumentList = @('worker')
+            WorkingDirectory = $script:ProjectRoot
+            PassThru = $true
+        }
+        if ($IsWindows) {
+            $parameters.WindowStyle = 'Hidden'
+        }
+        $script:TemporaryWorker = Start-Process @parameters
     }
     finally {
         if ($null -eq $previousDatabaseUrl) {
