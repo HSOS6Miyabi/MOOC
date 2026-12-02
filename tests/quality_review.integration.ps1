@@ -1,13 +1,15 @@
 param(
     [int]$ApiPort = 18306,
     [int]$MockPort = 18307,
-    [string]$BinaryPath = ''
+    [string]$BinaryPath = '',
+    [string]$AdminDatabaseUrl = $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
 )
 
 $ErrorActionPreference = 'Stop'
 $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:Exe = if ([string]::IsNullOrWhiteSpace($BinaryPath)) {
-    Join-Path $script:Root 'target\debug\smartcourse.exe'
+    if ($IsWindows) { Join-Path $script:Root 'target\debug\smartcourse.exe' }
+    else { Join-Path $script:Root 'target/debug/smartcourse' }
 }
 else {
     (Resolve-Path -LiteralPath $BinaryPath).Path
@@ -24,6 +26,12 @@ $script:TestRoleCreated = $false
 $script:TestDbCreated = $false
 $script:TestFailed = $false
 $script:TempDir = $null
+$script:AdminDatabaseUrl = if ([string]::IsNullOrWhiteSpace($AdminDatabaseUrl)) {
+    'postgresql://smartcourse:smartcourse-local-development@127.0.0.1:15432/postgres'
+}
+else {
+    $AdminDatabaseUrl
+}
 
 function Assert-True {
     param([bool]$Condition, [string]$Label)
@@ -94,21 +102,33 @@ function Invoke-HttpJson {
 
 function Invoke-AdminSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
-    $exitCode = $LASTEXITCODE
-    if ($exitCode -ne 0) {
-        throw 'PostgreSQL admin operation failed.'
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:AdminDatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:AdminDatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
     }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d postgres -v ON_ERROR_STOP=1 -A -t -q
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL admin operation failed.' }
     return (($output -join [Environment]::NewLine).Trim())
 }
 
 function Invoke-TestSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
-    $exitCode = $LASTEXITCODE
-    if ($exitCode -ne 0) {
-        throw 'PostgreSQL test-fixture operation failed.'
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
     }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d $script:TestDbName -v ON_ERROR_STOP=1 -A -t -q
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL test-fixture operation failed.' }
     return (($output -join [Environment]::NewLine).Trim())
 }
 
@@ -128,20 +148,33 @@ function Start-ConfiguredProcess {
         foreach ($key in $Environment.Keys) {
             [Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], 'Process')
         }
-        return Start-Process `
-            -FilePath $script:Exe `
-            -ArgumentList $Arguments `
-            -WorkingDirectory (Join-Path $script:Root 'backend') `
-            -WindowStyle Hidden `
-            -PassThru `
-            -RedirectStandardOutput $StdoutPath `
-            -RedirectStandardError $StderrPath
+        $parameters = @{
+            FilePath = $script:Exe
+            ArgumentList = $Arguments
+            WorkingDirectory = (Join-Path $script:Root 'backend')
+            PassThru = $true
+            RedirectStandardOutput = $StdoutPath
+            RedirectStandardError = $StderrPath
+        }
+        if ($IsWindows) { $parameters.WindowStyle = 'Hidden' }
+        return Start-Process @parameters
     }
     finally {
         foreach ($key in $Environment.Keys) {
             [Environment]::SetEnvironmentVariable($key, $prior[$key], 'Process')
         }
     }
+}
+
+function Test-TcpPortInUse {
+    param([Parameter(Mandatory)][int]$Port)
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync('127.0.0.1', $Port)
+        return $task.Wait(250) -and $client.Connected
+    }
+    catch { return $false }
+    finally { $client.Dispose() }
 }
 
 function Wait-ForHttp {
@@ -286,8 +319,7 @@ try {
         throw 'The test-only local LLM mock is missing.'
     }
     foreach ($port in @($ApiPort, $MockPort)) {
-        $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
-        if ($listener) {
+        if (Test-TcpPortInUse -Port $port) {
             throw "A required local test port is already in use: $port"
         }
     }
@@ -305,7 +337,8 @@ try {
     $script:StudentSession = "student_$([Guid]::NewGuid().ToString('N'))"
     $script:TeacherCookie = "smartcourse_session=$($script:TeacherSession)"
     $script:StudentCookie = "smartcourse_session=$($script:StudentSession)"
-    $script:DatabaseUrl = "postgresql://$($script:TestRole):$($script:TestPassword)@127.0.0.1:15432/$($script:TestDbName)"
+    $adminUri = [Uri]$script:AdminDatabaseUrl
+    $script:DatabaseUrl = "postgresql://$($script:TestRole):$($script:TestPassword)@$($adminUri.Host):$($adminUri.Port)/$($script:TestDbName)"
 
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
     $script:TempDir = Join-Path $tempRoot "smartcourse-quality-$suffix"
@@ -316,19 +349,18 @@ try {
     $null = Invoke-AdminSql -Sql "CREATE DATABASE `"$($script:TestDbName)`" OWNER `"$($script:TestRole)`";"
     $script:TestDbCreated = $true
 
-    $pythonShim = (Get-Command python -ErrorAction Stop).Source
-    $python = (& $pythonShim -c 'import sys; print(sys.executable)').Trim()
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
-        throw 'The Python interpreter for the local mock could not be resolved.'
+    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pythonCommand) { $pythonCommand = Get-Command python3 -ErrorAction Stop }
+    $mockParameters = @{
+        FilePath = $pythonCommand.Source
+        ArgumentList = @($script:MockPath, '--port', [string]$MockPort)
+        WorkingDirectory = $script:Root
+        PassThru = $true
+        RedirectStandardOutput = (Join-Path $script:TempDir 'mock.stdout.log')
+        RedirectStandardError = (Join-Path $script:TempDir 'mock.stderr.log')
     }
-    $script:MockProcess = Start-Process `
-        -FilePath $python `
-        -ArgumentList @($script:MockPath, '--port', [string]$MockPort) `
-        -WorkingDirectory $script:Root `
-        -WindowStyle Hidden `
-        -PassThru `
-        -RedirectStandardOutput (Join-Path $script:TempDir 'mock.stdout.log') `
-        -RedirectStandardError (Join-Path $script:TempDir 'mock.stderr.log')
+    if ($IsWindows) { $mockParameters.WindowStyle = 'Hidden' }
+    $script:MockProcess = Start-Process @mockParameters
     Wait-ForHttp -Url "$($script:MockRoot)/__state"
 
     $commonEnvironment = @{
@@ -571,16 +603,21 @@ finally {
 
     if ($script:TempDir -and (Test-Path -LiteralPath $script:TempDir)) {
         $resolvedTemp = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $script:TempDir).Path)
-        $resolvedTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+        $resolvedTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
         $insideTemp = $resolvedTemp.StartsWith($resolvedTempRoot, [StringComparison]::OrdinalIgnoreCase)
         $hasExpectedPrefix = [IO.Path]::GetFileName($resolvedTemp).StartsWith('smartcourse-quality-', [StringComparison]::Ordinal)
         if ($insideTemp -and $hasExpectedPrefix) {
-            Add-Type -AssemblyName Microsoft.VisualBasic
-            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-                $resolvedTemp,
-                [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-            )
+            if ($IsWindows) {
+                Add-Type -AssemblyName Microsoft.VisualBasic
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
+                    $resolvedTemp,
+                    [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                    [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+                )
+            }
+            else {
+                Remove-Item -LiteralPath $resolvedTemp -Recurse -Force
+            }
         }
         else {
             $script:TestFailed = $true
