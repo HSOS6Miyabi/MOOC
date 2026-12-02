@@ -30,6 +30,30 @@ Piston Java 21/JUnit 镜像使用 Release `build-cache-piston-java21-v1`。其�
 
 GitHub Actions 还复用 Cargo/Rust 编译缓存、pnpm 下载缓存、Playwright 浏览器缓存、Release 下载缓存，并在同一次工作流中共享已编译的 SmartCourse 二进制和浏览器运行时。Release 缓存属于内部构建依赖，不作为应用版本发布。
 
+## 远程媒体节点
+
+需要把 FFmpeg 或 Office 转换放到独立服务器时，使用 `deploy/compose.remote-media.yaml`。远程节点连接与应用相同的 PostgreSQL，并把应用使用的媒体文件系统挂载到本机；`REMOTE_STORAGE_PATH` 指向该宿主机挂载点，容器内统一使用 `/data`。NFS、SMB/CIFS 或机构提供的共享文件系统均可使用，但应用节点与远程媒体节点必须看到相同的相对文件路径和文件内容。
+
+CPU/Office 节点启动示例：
+
+```bash
+DATABASE_URL='postgres://...' \
+REMOTE_STORAGE_PATH=/mnt/smartcourse-storage \
+SMARTCOURSE_IMAGE=smartcourse:local \
+docker compose -f deploy/compose.remote-media.yaml up -d
+```
+
+NVIDIA 编码节点在安装 NVIDIA Container Toolkit 后叠加 GPU 配置：
+
+```bash
+docker compose \
+  -f deploy/compose.remote-media.yaml \
+  -f deploy/compose.remote-media.gpu.yaml \
+  up -d
+```
+
+远程媒体 Worker 只领取 `document`、`video` 和 `probe` 任务。各任务仍使用数据库租约、心跳、取消和重试机制，并遵守 `VIDEO_CONCURRENCY`、`DOCUMENT_CONCURRENCY` 和 `MEDIA_METADATA_CONCURRENCY`。
+
 ## 判题节点
 
 compose.judge.yaml 构建带 Java 21/JUnit 的 Piston，compose.judge-worker.yaml 启动独立判题 Worker。与应用处于同一 Compose 网络时，将 PISTON_URL 设为 http://piston:2000。Piston 的 HTTP 端口只映射本机，不直接暴露到互联网。
