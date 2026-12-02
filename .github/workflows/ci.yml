@@ -194,6 +194,8 @@ jobs:
           sudo apt-get install -y ffmpeg postgresql-client
           npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Build updated browser runtime
+        run: bash deploy/wasm/build-linux.sh
       - name: Build application
         run: |
           cargo build --workspace
@@ -233,6 +235,11 @@ jobs:
             .local/browser-media-e2e.json
             .local/media-api.log
             .local/media-vite.log
+            frontend/vendor/ffmpeg-core-mt/build.json
+            frontend/vendor/ffmpeg-core-mt/ffmpeg-core.js
+            frontend/vendor/ffmpeg-core-mt/ffmpeg-core.wasm
+            frontend/vendor/ffmpeg-core-mt/ffmpeg-core.worker.js
+            frontend/vendor/ffmpeg-core-mt/LICENSE.ffmpeg-wasm
 
   java-runtime-regression:
     name: Real Java 21 runtime and judge worker
