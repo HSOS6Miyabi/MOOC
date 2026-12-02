@@ -606,7 +606,11 @@ pub async fn authorized_response(
     id: Uuid,
     preview: bool,
 ) -> Result<Response> {
-    file_response(app, headers, id, preview, None).await
+    let mut response = file_response(app, headers, id, preview, None).await?;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    Ok(response)
 }
 
 async fn file_response(
