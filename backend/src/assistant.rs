@@ -13,7 +13,10 @@ use axum::{
 use futures_util::{Stream, stream};
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{convert::Infallible, sync::{Arc, OnceLock}};
+use std::{
+    convert::Infallible,
+    sync::{Arc, OnceLock},
+};
 use uuid::Uuid;
 fn request_semaphore() -> Arc<tokio::sync::Semaphore> {
     static REQUESTS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
@@ -373,9 +376,9 @@ async fn stream_message(
     let content = value["content"].as_str().unwrap_or("").to_string();
     let mut events = Vec::new();
     events.push(
-        Event::default().event("meta").data(
-            json!({"id":message_id,"role":"assistant","sources":sources}).to_string(),
-        ),
+        Event::default()
+            .event("meta")
+            .data(json!({"id":message_id,"role":"assistant","sources":sources}).to_string()),
     );
     for segment in answer_segments(&content) {
         events.push(
