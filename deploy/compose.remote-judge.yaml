@@ -7,8 +7,9 @@ services:
       PISTON_URL: ${PISTON_URL:?Set PISTON_URL}
       WORKER_ROLE: judge
       WORKER_CONCURRENCY: ${JUDGE_CONCURRENCY:-4}
-      JAVA_RUNTIME_VERSION: "21.0.0"
+      JAVA_RUNTIME_VERSION: ${JAVA_RUNTIME_VERSION:-21.0.0}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_API_KEY: ${AI_API_KEY:-}
+      RUST_LOG: ${RUST_LOG:-smartcourse=info,tower_http=info}
     restart: unless-stopped
