@@ -595,6 +595,33 @@ jobs:
         if: always()
         run: docker compose -f compose.judge.yaml down --remove-orphans || true
 
+  compose-deploy-regression:
+    name: Production Compose deployment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build cached production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          tags: smartcourse:local
+          load: true
+          cache-from: type=gha,scope=smartcourse-production-image
+          cache-to: type=gha,mode=max,scope=smartcourse-production-image
+      - name: Run Compose deployment regression
+        shell: pwsh
+        run: ./tests/compose-deploy/compose-deploy.integration.ps1 -SkipBuild
+      - name: Upload Compose deployment results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-deploy-regression
+          if-no-files-found: ignore
+          path: tests/.local/compose-deploy-validation/
+
+
   backup-restore-regression:
     name: Backup and restore integration
     runs-on: ubuntu-latest
