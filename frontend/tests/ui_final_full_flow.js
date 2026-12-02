@@ -113,6 +113,15 @@ async (sourcePage) => {
   check('Markdown editor returns to rich-text mode with source changes preserved',
     richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
     { richTextAfterSource });
+  const markdownEditor = teacher.locator('.markdown-editor').last();
+  await markdownEditor.getByRole('button', { name: '预览', exact: true }).click();
+  await markdownEditor.locator('[aria-label="Markdown 预览"]').waitFor({ state: 'visible' });
+  const previewText = await markdownEditor.locator('[aria-label="Markdown 预览"]').innerText();
+  check('Markdown editor provides an independent preview mode',
+    previewText.includes('Markdown source mode marker') && previewText.includes('Synthetic lesson'),
+    { previewText });
+  await markdownEditor.getByRole('button', { name: '编辑', exact: true }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   await teacher.getByLabel('最低阅读秒数').fill('0');
   const itemResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}/items`);
   await teacher.getByRole('button', { name: '保存内容' }).click();
@@ -404,6 +413,18 @@ async (sourcePage) => {
   check('joined student can post a resource discussion with two image attachments',
     resourceCommentResponse.status() === 200 && await resourceCommentImages.count() === 2,
     { status: resourceCommentResponse.status(), imageCount: await resourceCommentImages.count(), itemId: result.ids.resourceItemId });
+  check('discussion composer exposes lossless WebP encoding for screenshot-style attachments',
+    await student.getByRole('checkbox', { name: '无损 WebP' }).count() === 1);
+  const editedResourceComment = resourceComment + ' Edited by the author.';
+  await resourceCommentArticle.getByRole('button', { name: '编辑' }).click();
+  await resourceCommentArticle.getByLabel('编辑评论内容').fill(editedResourceComment);
+  const editCommentPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && /\/api\/v1\/classes\/[^/]+\/comments\/[^/]+$/.test(new URL(response.url()).pathname));
+  await resourceCommentArticle.getByRole('button', { name: '保存修改' }).click();
+  const editCommentResponse = await editCommentPromise;
+  await student.waitForFunction(text => document.body.innerText.includes(text), editedResourceComment);
+  check('comment author can edit a discussion item while retaining its attachments',
+    editCommentResponse.status() === 200 && await resourceCommentArticle.locator('.image-preview').count() === 2,
+    { status: editCommentResponse.status(), imageCount: await resourceCommentArticle.locator('.image-preview').count() });
   await resourceCommentImages.first().click();
   await student.locator('.image-zoom').waitFor({ state: 'visible' });
   check('comment image preview opens the full-size overlay', await student.locator('.image-zoom img').isVisible());
@@ -417,7 +438,7 @@ async (sourcePage) => {
   const restoreCommentPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && /\/api\/v1\/classes\/[^/]+\/comments\/[^/]+$/.test(new URL(response.url()).pathname));
   await deletedComment.getByRole('button', { name: '恢复' }).click();
   const restoreCommentResponse = await restoreCommentPromise;
-  await student.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
+  await student.waitForFunction(text => document.body.innerText.includes(text), editedResourceComment);
   check('comment author can restore a deleted discussion item from the application recycle state',
     deleteCommentResponse.status() === 200 && restoreCommentResponse.status() === 200,
     { deleteStatus: deleteCommentResponse.status(), restoreStatus: restoreCommentResponse.status() });
@@ -438,10 +459,10 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '← 全部集合' }).click();
   await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
   await teacher.getByRole('button', { name: resourceItemName }).click();
-  await teacher.waitForFunction(text => document.body.innerText.includes(text), resourceComment);
-  const teacherResourceComment = teacher.locator('article.comment').filter({ hasText: resourceComment });
+  await teacher.waitForFunction(text => document.body.innerText.includes(text), editedResourceComment);
+  const teacherResourceComment = teacher.locator('article.comment').filter({ hasText: editedResourceComment });
   check('teacher can read the joined student resource discussion and both WebP attachments',
-    (await teacher.locator('body').innerText()).includes(resourceComment) &&
+    (await teacher.locator('body').innerText()).includes(editedResourceComment) &&
     await teacherResourceComment.locator('.image-preview').count() === 2,
     { imageCount: await teacherResourceComment.locator('.image-preview').count() });
 
