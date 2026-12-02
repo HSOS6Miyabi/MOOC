@@ -34,6 +34,21 @@ fn files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
     Ok(value.as_array().unwrap().iter().map(|file|json!({"name":format!("{prefix}/{}",file["name"].as_str().unwrap()),"content":file["content"].as_str().unwrap().trim_start_matches('\u{feff}')})).collect())
 }
 
+const MAX_JUDGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+fn decode_response(bytes: &[u8]) -> anyhow::Result<Value> {
+    anyhow::ensure!(
+        bytes.len() <= MAX_JUDGE_RESPONSE_BYTES,
+        "判题服务输出超过限制"
+    );
+    let value: Value = serde_json::from_slice(bytes)?;
+    anyhow::ensure!(
+        value.get("run").is_some() || value.get("compile").is_some(),
+        "判题服务响应格式无效"
+    );
+    Ok(value)
+}
+
 async fn execute(
     app: &App,
     source: Vec<Value>,
@@ -57,21 +72,14 @@ async fn execute(
         "判题服务响应错误：{}",
         response.status()
     );
-    const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
     anyhow::ensure!(
         !response
             .content_length()
-            .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64),
+            .is_some_and(|size| size > MAX_JUDGE_RESPONSE_BYTES as u64),
         "判题服务输出超过限制"
     );
     let bytes = response.bytes().await?;
-    anyhow::ensure!(bytes.len() <= MAX_RESPONSE_BYTES, "判题服务输出超过限制");
-    let value: Value = serde_json::from_slice(&bytes)?;
-    anyhow::ensure!(
-        value.get("run").is_some() || value.get("compile").is_some(),
-        "判题服务响应格式无效"
-    );
-    Ok(value)
+    decode_response(&bytes)
 }
 
 fn failure(result: &Value) -> Option<&'static str> {
@@ -303,3 +311,23 @@ pub async fn mark_failed(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> 
     tx.commit().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_response, MAX_JUDGE_RESPONSE_BYTES};
+
+    #[test]
+    fn judge_response_size_is_bounded_before_json_parsing() {
+        let oversized = vec![b' '; MAX_JUDGE_RESPONSE_BYTES + 1];
+        let error = decode_response(&oversized).expect_err("oversized judge output must fail");
+        assert!(error.to_string().contains("判题服务输出超过限制"));
+    }
+
+    #[test]
+    fn judge_response_requires_compile_or_run_object() {
+        let error = decode_response(br#"{"status":"ok"}"#)
+            .expect_err("unexpected judge response shape must fail");
+        assert!(error.to_string().contains("判题服务响应格式无效"));
+    }
+}
+
