@@ -3,6 +3,7 @@ param(
     [switch]$IdentityOnly,
     [string]$ServerRoot = 'http://127.0.0.1:18300',
     [string]$AllowedOrigin = 'http://localhost:5173',
+    [string]$DatabaseUrl = $env:DATABASE_URL,
     [string]$FallbackServerRoot = '',
     [switch]$SkipAdminLogin
 )
@@ -15,6 +16,7 @@ if ($ClassroomOnly -and $IdentityOnly) {
 $script:ServerRoot = $ServerRoot
 $script:ApiRoot = "$($script:ServerRoot)/api/v1"
 $script:AllowedOrigin = $AllowedOrigin
+$script:DatabaseUrl = $DatabaseUrl
 $script:HttpHandler = [System.Net.Http.HttpClientHandler]::new()
 $script:HttpHandler.AllowAutoRedirect = $false
 $script:HttpClient = [System.Net.Http.HttpClient]::new($script:HttpHandler)
@@ -96,7 +98,16 @@ function Assert-True {
 
 function Invoke-DbSql {
     param([Parameter(Mandatory)][string]$Sql)
-    $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    $psql = Get-Command psql -ErrorAction SilentlyContinue
+    if ($psql -and -not [string]::IsNullOrWhiteSpace($script:DatabaseUrl)) {
+        $output = $Sql | & $psql.Source $script:DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q
+    }
+    elseif ($IsWindows -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+        $output = $Sql | & wsl.exe -d Ubuntu2 -- docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    }
+    else {
+        $output = $Sql | & docker exec -i smartcourse-postgres psql -U smartcourse -d smartcourse -v ON_ERROR_STOP=1 -A -t -q
+    }
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         throw "PostgreSQL command failed with exit code $exitCode."
