@@ -1,5 +1,7 @@
+param([string]$BaseUrl = 'http://127.0.0.1:18320')
+
 $ErrorActionPreference='Stop'
-$root=(Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+$root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $outDir=Join-Path $root 'tests/.local/java-async-e2e'
 $null=New-Item -ItemType Directory -Force -Path $outDir
 $utf8=[System.Text.UTF8Encoding]::new($false,$true)
@@ -8,7 +10,7 @@ function Execute-Piston([object]$Body,[string]$Name) {
   $opts=[System.Text.Json.JsonSerializerOptions]::new(); $opts.Encoder=[System.Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
   $json=[System.Text.Json.JsonSerializer]::Serialize($Body,$opts); $bytes=$utf8.GetBytes($json)
   [IO.File]::WriteAllBytes((Join-Path $outDir "$Name-request.json"),$bytes)
-  $req=[System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post,'http://127.0.0.1:18321/api/v2/execute'); $req.Content=[System.Net.Http.ByteArrayContent]::new($bytes); $req.Content.Headers.ContentType=[System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
+  $req=[System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post,($BaseUrl.TrimEnd('/') + '/api/v2/execute')); $req.Content=[System.Net.Http.ByteArrayContent]::new($bytes); $req.Content.Headers.ContentType=[System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
   $resp=$http.SendAsync($req).GetAwaiter().GetResult(); $raw=$resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult(); [IO.File]::WriteAllBytes((Join-Path $outDir "$Name-response.raw"),$raw)
   [pscustomobject]@{Status=[int]$resp.StatusCode;Json=($utf8.GetString($raw)|ConvertFrom-Json -AsHashtable);RawText=$utf8.GetString($raw)}
 }
