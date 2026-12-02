@@ -19,6 +19,7 @@ foreach ($Digest in @($ImageSha256,$SourceSha256)) {
 
 $ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $CacheRoot = [IO.Path]::GetFullPath((Join-Path $ProjectRoot ".local/build-cache/piston/$ReleaseTag"))
+$ReleaseMarker = Join-Path $CacheRoot 'verified-release-image.json'
 
 function Resolve-GitHubToken {
     foreach ($Name in @('SMARTCOURSE_GITHUB_TOKEN','GH_TOKEN','GITHUB_TOKEN')) {
@@ -119,18 +120,56 @@ function Invoke-Docker([string[]]$Arguments) {
     }
 }
 
-function Test-Image {
+function Get-ImageId {
     if ($IsWindows) {
-        & wsl.exe --distribution $Distribution --exec docker image inspect $ImageName *> $null
+        $Value = & wsl.exe --distribution $Distribution --exec docker image inspect --format '{{.Id}}' $ImageName 2>$null
     }
     else {
-        & docker image inspect $ImageName *> $null
+        $Value = & docker image inspect --format '{{.Id}}' $ImageName 2>$null
     }
-    return $LASTEXITCODE -eq 0
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return (($Value -join [Environment]::NewLine).Trim())
+}
+
+function Test-Image {
+    return -not [string]::IsNullOrWhiteSpace((Get-ImageId))
+}
+
+function Test-VerifiedReleaseImage {
+    $ImageId = Get-ImageId
+    if ([string]::IsNullOrWhiteSpace($ImageId) -or -not (Test-Path -LiteralPath $ReleaseMarker -PathType Leaf)) {
+        return $false
+    }
+    try {
+        $Marker = Get-Content -LiteralPath $ReleaseMarker -Raw | ConvertFrom-Json
+        return [string]$Marker.release_tag -eq $ReleaseTag -and
+            [string]$Marker.asset -eq $ImageAsset -and
+            [string]$Marker.sha256 -eq $ImageSha256 -and
+            [string]$Marker.image_name -eq $ImageName -and
+            [string]$Marker.image_id -eq $ImageId
+    }
+    catch {
+        return $false
+    }
+}
+
+function Write-ReleaseImageMarker {
+    $ImageId = Get-ImageId
+    if ([string]::IsNullOrWhiteSpace($ImageId)) {
+        throw 'Unable to read the restored Piston image ID.'
+    }
+    New-Item -ItemType Directory -Path $CacheRoot -Force | Out-Null
+    [ordered]@{
+        release_tag = $ReleaseTag
+        asset = $ImageAsset
+        sha256 = $ImageSha256
+        image_name = $ImageName
+        image_id = $ImageId
+    } | ConvertTo-Json | Set-Content -LiteralPath $ReleaseMarker -Encoding utf8
 }
 
 function Restore-Image {
-    if (Test-Image) {
+    if (Test-VerifiedReleaseImage) {
         Write-Output $ImageName
         return
     }
@@ -151,6 +190,11 @@ function Restore-Image {
 
     if ($LASTEXITCODE -ne 0 -or -not (Test-Image)) {
         throw 'Unable to restore the Piston Java 21 image from the Release cache.'
+    }
+
+    Write-ReleaseImageMarker
+    if (-not (Test-VerifiedReleaseImage)) {
+        throw 'The restored Piston image identity does not match the pinned Release asset.'
     }
 
     Write-Output $ImageName
@@ -207,6 +251,7 @@ function Build-ImageFromCachedSource {
     if (-not (Test-Image)) {
         throw 'The rebuilt Piston Java 21 image is unavailable after Docker build.'
     }
+    Remove-Item -LiteralPath $ReleaseMarker -Force -ErrorAction SilentlyContinue
 
     Write-Output $ImageName
 }
