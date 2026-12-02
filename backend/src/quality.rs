@@ -309,7 +309,20 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
         if scores.is_none() {
             anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
             call_count += 1;
-            let fixed=llm::complete_with_priority(app,vec![json!({"role":"system","content":system}),json!({"role":"user","content":input}),json!({"role":"assistant","content":first}),json!({"role":"user","content":"请仅输出一行评分，各维度分值使用空格分隔，数量和分值范围严格遵循评分维度。"})],false,200,model_priority).await.map_err(|e|anyhow::anyhow!(e.1))?;
+            let fixed = llm::complete_with_priority(
+                app,
+                vec![
+                    json!({"role":"system","content":system}),
+                    json!({"role":"user","content":input}),
+                    json!({"role":"assistant","content":first}),
+                    json!({"role":"user","content":"请仅输出一行评分，各维度分值使用空格分隔，数量和分值范围严格遵循评分维度。"}),
+                ],
+                false,
+                200,
+                model_priority,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!(e.1))?;
             scores = parse(&fixed, dimensions);
         }
         let scores = scores.ok_or_else(|| anyhow::anyhow!("模型评分格式无效"))?;
