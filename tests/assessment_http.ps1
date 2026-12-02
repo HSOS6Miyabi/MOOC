@@ -419,6 +419,28 @@ COMMIT;
     $health = Invoke-Api -Method GET -Path '/api/v1/health'
     Assert-Status $health 200 'assessment service health'
 
+    $defaultHomeworkCloseTime = [DateTimeOffset]::UtcNow.AddHours(3)
+    $defaultHomeworkConfig = @{
+        closes_at = $defaultHomeworkCloseTime.ToString('O')
+        max_attempts = 100
+        single_session = $false
+    }
+    $defaultHomeworkBody = New-AssessmentBody -Title 'Default deadline homework' -Mode 'homework' -Config $defaultHomeworkConfig -Questions @(
+        (New-SingleQuestion -Id 'default-homework-choice' -Prompt 'Default deadline policy' -Answer 'default-homework-choice-correct')
+    )
+    $defaultHomeworkCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $defaultHomeworkBody
+    Assert-Status $defaultHomeworkCreate 200 'teacher creates homework without a per-attempt duration'
+    $defaultHomeworkId = [string]$defaultHomeworkCreate.Json.id
+    $defaultHomeworkStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$defaultHomeworkId/start" -Cookie $studentACookie -Origin $AllowedOrigin
+    Assert-Status $defaultHomeworkStart 200 'student starts homework that uses the assessment deadline'
+    $defaultHomeworkDeadline = [DateTimeOffset]::Parse([string]$defaultHomeworkStart.Json.deadline)
+    Assert-True ([Math]::Abs(($defaultHomeworkDeadline - $defaultHomeworkCloseTime).TotalSeconds) -lt 2) 'homework without a per-attempt duration inherits the configured assessment deadline'
+    $defaultHomeworkSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$($defaultHomeworkStart.Json.attempt_id)/submit" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{
+        version = 0
+        answers = @{ 'default-homework-choice' = 'default-homework-choice-correct' }
+    }
+    Assert-Status $defaultHomeworkSubmit 200 'student can submit the deadline-based homework attempt'
+
     $bankQuestion = New-SingleQuestion -Id 'bank-question' -Prompt 'Bank original prompt' -Answer 'bank-question-correct' -Points 2
     $bankQuestion['difficulty'] = 'hard'
     $bankQuestion['topics'] = @('Java', 'branching')
