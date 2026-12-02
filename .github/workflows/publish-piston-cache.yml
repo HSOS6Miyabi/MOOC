@@ -25,6 +25,10 @@ jobs:
           SOURCE_ASSET: smartcourse-piston-java21-source-v1.zip
         run: |
           set -euo pipefail
+          DUPLICATE_FFMPEG_TAG="cache-ffmpeg-wasm-4519c1d3"
+          if gh release view "$DUPLICATE_FFMPEG_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$DUPLICATE_FFMPEG_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          fi
           if gh release view "$CACHE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Piston cache release already exists."
             exit 0
