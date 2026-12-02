@@ -159,6 +159,7 @@ pub fn public_questions(questions: &Value, reveal: bool) -> Value {
                             "ignore_case",
                             "public_junit",
                             "public_junit_classes",
+                            "attachments",
                         ]
                         .contains(&key.as_str())
                     });
@@ -244,12 +245,14 @@ mod tests {
             "tests":[{"input":"private"}],
             "junit":"private junit",
             "dependencies":["private dependency"],
-            "prompt":"public prompt"
+            "prompt":"public prompt",
+            "attachments":[{"id":"00000000-0000-0000-0000-000000000001","name":"figure.webp","media_type":"image/webp","preview_ready":false}]
         }]);
 
         let public = public_questions(&questions, false);
         let item = &public[0];
         assert_eq!(item["prompt"], "public prompt");
+        assert_eq!(item["attachments"][0]["name"], "figure.webp");
         for key in ["answer", "explanation", "tests", "junit", "dependencies"] {
             assert!(item.get(key).is_none(), "{key} should be removed");
         }
