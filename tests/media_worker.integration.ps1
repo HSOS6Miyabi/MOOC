@@ -584,6 +584,9 @@ try {
         Assert-True ($activeCancelRecovered.tries -eq 1) 'cancelled task completes after retry with a valid source'
     }
 
+    $rejectedInvalidUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.invalid_document.file) -Session $script:Session
+    Assert-Status $rejectedInvalidUpload 400 'reject invalid synthetic DOCX during upload validation'
+
     if ($WorkerLifecycleOnly) {
         Set-Content -LiteralPath $modePath -Value 'timeout' -NoNewline -Encoding ascii
         Write-Host 'INFO automatic retry check uses the synthetic timeout mode.'
