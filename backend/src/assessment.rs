@@ -486,6 +486,7 @@ async fn bank_create(
     let id = Uuid::new_v4();
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
+    normalize_question_attachments(&app, &user, class, &mut spec).await?;
     sqlx::query("INSERT INTO question_bank(id,class_id,spec) VALUES($1,$2,$3)")
         .bind(id)
         .bind(class)
@@ -504,6 +505,7 @@ async fn bank_update(
     auth::class_access(&app, &user, class, true).await?;
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
+    normalize_question_attachments(&app, &user, class, &mut spec).await?;
     let result = sqlx::query("UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2")
         .bind(class)
         .bind(id)
@@ -601,6 +603,7 @@ async fn create(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
     exam_body(&mut body)?;
+    normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO assessments(id,class_id,title,mode,config,questions,published) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(id).bind(class).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
     Ok(Json(json!({"id":id})))
@@ -612,7 +615,8 @@ async fn update(
     Json(mut body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    exam_access(&app, &user, id, true).await?;
+    let exam = exam_access(&app, &user, id, true).await?;
+    let class: Uuid = exam.get("class_id");
     if body["deleted"] == true && body.get("title").is_some() {
         return Err(bad("请单独提交删除操作"));
     }
@@ -645,6 +649,7 @@ async fn update(
         return Ok(Json(json!({"ok":true})));
     }
     exam_body(&mut body)?;
+    normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
     sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
     Ok(Json(json!({"ok":true})))
 }
