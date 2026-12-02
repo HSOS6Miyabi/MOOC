@@ -105,8 +105,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-          npm install --global playwright@${PLAYWRIGHT_VERSION}
-          playwright install --with-deps chromium
+          npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
       - name: Build application
         run: |
           cargo build --workspace
@@ -138,7 +138,7 @@ jobs:
           ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
       - name: Run full browser flow
         env:
-          SMARTCOURSE_PLAYWRIGHT_PACKAGE: /usr/local/lib/node_modules/playwright
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
         run: node frontend/tests/run_ui_final_full_flow.cjs
@@ -192,8 +192,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql-client
-          npm install --global playwright@${PLAYWRIGHT_VERSION}
-          playwright install --with-deps chromium
+          npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
       - name: Build application
         run: |
           cargo build --workspace
