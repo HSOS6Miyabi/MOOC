@@ -34,7 +34,7 @@ function assert(condition, message, details) {
 function createInput(file) {
   execFileSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y',
-    '-f', 'lavfi', '-i', 'testsrc=size=96x54:rate=12',
+    '-f', 'lavfi', '-i', "color=c=white:size=96x54:rate=12,drawtext=text='SmartCourse':fontcolor=black:fontsize=13:x=12:y=20",
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
     '-t', '1', '-shortest',
     '-c:v', 'mpeg4', '-q:v', '5', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
@@ -64,6 +64,23 @@ function durationSeconds(stream, format) {
 function rate(value) {
   const parts = String(value || '').split('/').map(Number);
   return parts.length === 2 && parts[1] ? parts[0] / parts[1] : Number(value);
+}
+
+function textRegionVariance(file) {
+  const pixels = execFileSync('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error',
+    '-ss', '0.4', '-i', file,
+    '-frames:v', '1',
+    '-vf', 'crop=76:24:10:15,format=gray',
+    '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1',
+  ]);
+  if (!pixels.length) return 0;
+  let sum = 0;
+  for (const value of pixels) sum += value;
+  const mean = sum / pixels.length;
+  let squared = 0;
+  for (const value of pixels) squared += (value - mean) ** 2;
+  return squared / pixels.length;
 }
 
 async function main() {
@@ -192,10 +209,15 @@ async function main() {
     const videoStream = metadata.streams?.find(stream => stream.codec_type === 'video');
     const audioStream = metadata.streams?.find(stream => stream.codec_type === 'audio');
     result.encoding.ffprobe = { video: videoStream, audio: audioStream, format: metadata.format };
+    const textVariance = textRegionVariance(outputPath);
+    result.encoding.textRegionVariance = textVariance;
     check('browser output is VP9 with the source dimensions and frame rate',
       videoStream && videoStream.codec_name === 'vp9' && videoStream.width === 96 && videoStream.height === 54 &&
       Math.abs(rate(videoStream.r_frame_rate) - 12) < 0.01,
       videoStream);
+    check('browser output preserves visible high-contrast course text',
+      textVariance >= 250,
+      { textVariance });
     check('browser output preserves audio as 48 kHz Vorbis',
       audioStream && audioStream.codec_name === 'vorbis' && audioStream.sample_rate === '48000',
       audioStream);
