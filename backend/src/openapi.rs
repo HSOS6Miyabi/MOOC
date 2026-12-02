@@ -70,6 +70,8 @@ pub async fn document() -> Json<Value> {
         ("/assessments/{id}/attempts", "get", "Assessments"),
         ("/assessments/{id}/secure", "get post", "Assessments"),
         ("/attempts/{id}", "get", "Assessments"),
+        ("/attempts/{id}/assets/{asset}", "get", "Assessments"),
+        ("/attempts/{id}/assets/{asset}/preview", "get", "Assessments"),
         ("/attempts/{id}/answers", "patch", "Assessments"),
         ("/attempts/{id}/submit", "post", "Assessments"),
         ("/attempts/{id}/events", "post", "Assessments"),
