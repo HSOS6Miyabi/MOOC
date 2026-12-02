@@ -488,6 +488,23 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
         OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.asset_id=a.id OR r.snapshot->>'asset_id'=a.id::text OR r.snapshot->>'subtitle_asset_id'=a.id::text)
         OR EXISTS(SELECT 1 FROM item_revision_images r WHERE r.asset_id=a.id)
         OR EXISTS(SELECT 1 FROM comment_images x WHERE x.asset_id=a.id)
+        OR EXISTS(
+            SELECT 1 FROM assessments e
+            CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
+            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
+            WHERE attachment->>'id'=a.id::text
+        )
+        OR EXISTS(
+            SELECT 1 FROM attempts t
+            CROSS JOIN LATERAL jsonb_array_elements(t.questions) q
+            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
+            WHERE attachment->>'id'=a.id::text
+        )
+        OR EXISTS(
+            SELECT 1 FROM question_bank b
+            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
+            WHERE attachment->>'id'=a.id::text
+        )
         OR EXISTS(SELECT 1 FROM uploads u WHERE u.asset_id=a.id)
         OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
         OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
