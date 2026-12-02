@@ -93,6 +93,47 @@ function Invoke-Api {
     }
 }
 
+function Upload-TestAsset {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Text,
+        [Parameter(Mandatory)][string]$Cookie
+    )
+
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::Post,
+        "$($script:ApiRoot)/assets"
+    )
+    $null = $request.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+    $null = $request.Headers.TryAddWithoutValidation('Cookie', $Cookie)
+    $multipart = [System.Net.Http.MultipartFormDataContent]::new()
+    $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Text)
+    $file = [System.Net.Http.ByteArrayContent]::new($bytes)
+    $multipart.Add($file, 'file', $Name)
+    $request.Content = $multipart
+    try {
+        $response = $script:HttpClient.SendAsync($request).GetAwaiter().GetResult()
+        try {
+            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $payload = if ([string]::IsNullOrWhiteSpace($body)) { $null } else {
+                ConvertFrom-Json -InputObject $body -AsHashtable -DateKind String
+            }
+            return [pscustomobject]@{
+                Status = [int]$response.StatusCode
+                Json = $payload
+                Body = $body
+            }
+        }
+        finally {
+            $response.Dispose()
+        }
+    }
+    finally {
+        $request.Dispose()
+        $multipart.Dispose()
+    }
+}
+
 function Assert-Status {
     param([pscustomobject]$Response, [int]$Expected, [string]$Label)
     if ($Response.Status -ne $Expected) {
@@ -707,12 +748,24 @@ COMMIT;
     Assert-Status $studentAAttempts 200 'another student lists their attempts for the same class assessment'
     Assert-True (@($studentAAttempts.Json.items).Count -eq 0) 'student cannot inspect another students attempts'
 
+    $secureAttachmentUpload = Upload-TestAsset -Name 'secure-note.txt' -Text 'SECURE_ATTACHED_TEXT_2026' -Cookie $teacherCookie
+    Assert-Status $secureAttachmentUpload 200 'teacher uploads an attachment for the secure examination'
+    $secureAttachmentId = [string]$secureAttachmentUpload.Json.id
+    $unrelatedAttachmentUpload = Upload-TestAsset -Name 'unrelated-note.txt' -Text 'UNRELATED_ATTACHED_TEXT_2026' -Cookie $teacherCookie
+    Assert-Status $unrelatedAttachmentUpload 200 'teacher uploads an unrelated attachment for authorization testing'
+    $unrelatedAttachmentId = [string]$unrelatedAttachmentUpload.Json.id
+
     $secureQuestion = New-SingleQuestion -Id 'secure-choice' -Prompt 'Secure examination question' -Answer 'secure-choice-correct' -Points 3
+    $secureQuestion['attachments'] = @(@{ id = $secureAttachmentId; name = 'forged-name.bin'; media_type = 'application/octet-stream' })
     $secureConfig = @{ duration_minutes = 60; max_attempts = 1; single_session = $true; answer_release_at = [DateTimeOffset]::UtcNow.AddHours(3).ToString('O'); release_scores = $false }
     $secureBody = New-AssessmentBody -Title 'Secure roster examination' -Mode 'exam' -Config $secureConfig -Questions @($secureQuestion)
     $secureCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureBody
     Assert-Status $secureCreate 200 'teacher creates a secure examination'
     $secureId = [string]$secureCreate.Json.id
+    $secureTeacherDetail = Invoke-Api -Method GET -Path "/api/v1/assessments/$secureId" -Cookie $teacherCookie
+    Assert-Status $secureTeacherDetail 200 'teacher reads the secure examination with attachment metadata'
+    $canonicalAttachment = $secureTeacherDetail.Json.questions[0].attachments[0]
+    Assert-True ($canonicalAttachment.id -eq $secureAttachmentId -and $canonicalAttachment.name -eq 'secure-note.txt' -and $canonicalAttachment.media_type -eq 'text/plain') 'server replaces client-provided question attachment metadata with canonical asset metadata'
     $secureOtherBody = New-AssessmentBody -Title 'Overlapping secure examination' -Mode 'exam' -Config $secureConfig -Questions @((New-SingleQuestion -Id 'secure-other-q' -Prompt 'Second secure question' -Answer 'secure-other-q-correct'))
     $secureOtherCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureOtherBody
     Assert-Status $secureOtherCreate 200 'teacher creates a second secure examination for conflict testing'
@@ -777,11 +830,21 @@ COMMIT;
     $secureAttemptWorking = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId" -Cookie $studentACookie
     Assert-Status $secureAttemptWorking 200 'secure student can read their own working attempt'
     Assert-True (-not ($secureAttemptWorking.Json.questions[0].Keys -contains 'answer')) 'secure attempt hides correct answers while working'
+    Assert-True ($secureAttemptWorking.Json.questions[0].attachments[0].id -eq $secureAttachmentId) 'secure attempt snapshot includes the approved question attachment'
+    $genericSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/assets/$secureAttachmentId" -Cookie $studentACookie
+    Assert-Status $genericSecureAttachment 423 'secure exam blocks the generic asset address even for an exam attachment'
+    $scopedSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$secureAttachmentId" -Cookie $studentACookie
+    Assert-Status $scopedSecureAttachment 200 'secure student reads an attachment through the current attempt scope'
+    Assert-True ($scopedSecureAttachment.Body.Contains('SECURE_ATTACHED_TEXT_2026')) 'attempt-scoped attachment returns the expected file'
+    $unrelatedScopedAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$unrelatedAttachmentId" -Cookie $studentACookie
+    Assert-Status $unrelatedScopedAttachment 404 'attempt scope rejects an unrelated asset id'
     $secureSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/submit" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{ 'secure-choice' = 'secure-choice-correct' } }
     Assert-Status $secureSubmit 200 'secure student can submit their assigned attempt'
     $secureAttemptSubmitted = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId" -Cookie $studentACookie
     Assert-Status $secureAttemptSubmitted 200 'secure student can read their submitted attempt'
     Assert-True (@($secureAttemptSubmitted.Json.questions).Count -eq 0 -and @($secureAttemptSubmitted.Json.answers.Keys).Count -eq 0) 'secure submitted attempt hides questions and answers'
+    $submittedAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$secureAttachmentId" -Cookie $studentACookie
+    Assert-Status $submittedAttachment 403 'submitted secure attempt no longer serves question attachments before roster release'
     $secureStillLocked = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
     Assert-Status $secureStillLocked 423 'submission does not release the secure roster'
     $secureRelease = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ enabled = $false }
