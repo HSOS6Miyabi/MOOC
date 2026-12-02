@@ -1,0 +1,235 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: smartcourse-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
+  ADMIN_TOKEN: smartcourse-development-admin-token-2026
+  PLAYWRIGHT_VERSION: 1.65.2
+
+jobs:
+  build-and-unit:
+    name: Build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust checks
+        run: |
+          cargo check --workspace
+          cargo test --workspace
+      - name: Frontend build
+        run: |
+          cd frontend
+          pnpm install --frozen-lockfile
+          pnpm build
+
+  assistant-regression:
+    name: AI tutoring and assessment context
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Build API
+        run: cargo build --workspace
+      - name: Run AI tutoring regression
+        shell: pwsh
+        run: |
+          ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
+
+  full-ui-regression:
+    name: Three-role full browser flow
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: Swatinem/rust-cache@v2
+      - name: Install browser and database tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          npm install --global playwright@${PLAYWRIGHT_VERSION}
+          playwright install --with-deps chromium
+      - name: Build application
+        run: |
+          cargo build --workspace
+          cd frontend
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Start API, AI mock, and Vite
+        run: |
+          mkdir -p .local/storage-ui
+          nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-ui" RUST_LOG=warn target/debug/smartcourse >.local/api.log 2>&1 &
+          (
+            cd frontend
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm dev -- --port 5174 --strictPort >../.local/vite.log 2>&1 &
+          )
+          for i in {1..120}; do
+            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null && curl -fsS http://localhost:5174/ >/dev/null && curl -fsS http://127.0.0.1:18315/__health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/api.log || true
+          cat .local/vite.log || true
+          cat .local/ai-mock.log || true
+          exit 1
+      - name: Create isolated browser fixture
+        shell: pwsh
+        run: |
+          ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Origin 'http://localhost:5174'
+      - name: Run full browser flow
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: /usr/local/lib/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+        run: node frontend/tests/run_ui_final_full_flow.cjs
+      - name: Clean isolated browser fixture
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path '.local/ui-final-e2e-session.json') {
+            ./frontend/tests/setup_ui_final_e2e.ps1 -DatabaseUrl $env:DATABASE_URL -Cleanup
+          }
+      - name: Upload browser flow results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-ui-regression
+          if-no-files-found: ignore
+          path: |
+            .local/ui-final-full-flow-ci.json
+            .local/api.log
+            .local/vite.log
+            .local/ai-mock.log
+
+  browser-media-regression:
+    name: Browser VP9 and upload resume
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: Swatinem/rust-cache@v2
+      - name: Install media, browser, and database tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg postgresql-client
+          npm install --global playwright@${PLAYWRIGHT_VERSION}
+          playwright install --with-deps chromium
+      - name: Build application
+        run: |
+          cargo build --workspace
+          cd frontend
+          pnpm install --frozen-lockfile
+      - name: Start API and Vite
+        run: |
+          mkdir -p .local/storage-media
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-media" RUST_LOG=warn target/debug/smartcourse >.local/media-api.log 2>&1 &
+          (
+            cd frontend
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm dev -- --port 5174 --strictPort >../.local/media-vite.log 2>&1 &
+          )
+          for i in {1..120}; do
+            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null && curl -fsS http://localhost:5174/ >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/media-api.log || true
+          cat .local/media-vite.log || true
+          exit 1
+      - name: Run browser media flow
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: /usr/local/lib/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_ADMIN_TOKEN: smartcourse-development-admin-token-2026
+          SMARTCOURSE_BROWSER_MEDIA_RESULT: ${{ github.workspace }}/.local/browser-media-e2e.json
+        run: node frontend/tests/browser_media_e2e.cjs
+      - name: Upload browser media results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-media-regression
+          if-no-files-found: ignore
+          path: |
+            .local/browser-media-e2e.json
+            .local/media-api.log
+            .local/media-vite.log
