@@ -314,7 +314,7 @@ pub async fn mark_failed(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_response, MAX_JUDGE_RESPONSE_BYTES};
+    use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response};
 
     #[test]
     fn judge_response_size_is_bounded_before_json_parsing() {
@@ -330,4 +330,3 @@ mod tests {
         assert!(error.to_string().contains("判题服务响应格式无效"));
     }
 }
-
