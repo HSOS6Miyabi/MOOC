@@ -399,9 +399,7 @@ async fn stream_message(
             if permitted(&app, &user).await.is_err() {
                 return None;
             }
-            events
-                .next()
-                .map(|event| (Ok(event), (events, app, user)))
+            events.next().map(|event| (Ok(event), (events, app, user)))
         },
     );
     Ok(Sse::new(stream))
