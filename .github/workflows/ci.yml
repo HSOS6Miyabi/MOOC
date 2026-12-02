@@ -507,6 +507,9 @@ jobs:
       - name: Run direct Piston regression
         shell: pwsh
         run: ./tests/piston-java-runtime.integration.ps1 -BaseUrl 'http://127.0.0.1:18320' -OutputPath '.local/piston-java-runtime.json'
+      - name: Run Piston UTF-8 and JUnit regression
+        shell: pwsh
+        run: ./tests/java-judge/piston-utf8-junit.ps1 -PistonRoot 'http://127.0.0.1:18320'
       - name: Start API and real judge worker
         run: |
           mkdir -p .local/storage-java
