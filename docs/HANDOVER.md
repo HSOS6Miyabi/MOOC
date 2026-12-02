@@ -12,7 +12,7 @@
 
 ## 配置清单
 
-目前启动入口读取 DATABASE_URL、STORAGE_PATH、PUBLIC_URL、BIND_ADDRESS 和 ADMIN_TOKEN。参考 .env.example 配置，后端开发端口为 18300。CAS/LDAP、AI、判题与媒体配置见 CONFIGURATION.md；HTTPS、独立判题节点、GPU 及备份恢复见 DEPLOYMENT.md。
+启动入口和各 Worker 的可配置项统一列在根目录 `.env.example`，包括数据库、存储、公开地址、管理员密钥、媒体工具路径、CAS/LDAP、AI、Piston/Java、TLS 和远程判题配置。后端开发端口为 18300。详细含义见 CONFIGURATION.md；HTTPS、独立判题节点、GPU 及备份恢复见 DEPLOYMENT.md。
 
 部署前需要准备 CAS 地址及服务注册、LDAP 连接和属性映射、模型接口及密钥、判题服务地址、域名和 TLS 证书。真实值通过环境变量或受保护配置注入。
 
@@ -20,7 +20,7 @@
 
 各阶段验证对应业务行为。重点检查跨班权限、文件授权、Markdown 安全、WebP 转换、浏览器编码延迟加载、异步任务恢复、重复提交、安全考试全站限制及 AI 辅导范围。
 
-历史完整业务流程、200 名学生并发考试和备份恢复已经通过。当前主分支进一步把身份/课堂、共享内容、作业考试、质量审阅、相似度、Java 异步与 UTF-8、生产 Compose、媒体 Worker 生命周期、动态 PDF.js 和完整 UI 全部纳入统一 CI；这些新增或改写后的流程在最新 `Full validation` 成功前仍按待测试处理。真实 NVENC 使用独立的 NVIDIA 硬件工作流，机构 CAS/LDAP 使用部署环境进行最终接入检查。当前未完成项目与版本记录见 IMPLEMENTATION.md。
+历史完整业务流程、200 名学生并发考试和备份恢复已经通过。当前主分支进一步把身份/课堂、共享内容、作业考试、质量审阅、相似度、Java 异步与 UTF-8、生产 Compose、媒体 Worker 生命周期、部署配置解析、动态 PDF.js 和完整 UI 全部纳入统一 CI；媒体故障注入在上传结构校验之后进行，避免绕过当前 Office 文件校验。这些新增或改写后的流程在最新 `Full validation` 成功前仍按待测试处理。真实 NVENC 使用独立的 NVIDIA 硬件工作流，机构 CAS/LDAP 使用部署环境进行最终接入检查。当前未完成项目与版本记录见 IMPLEMENTATION.md。
 
 ## 构建缓存
 
