@@ -146,6 +146,23 @@ jobs:
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
           pnpm build
+      - name: Validate deployment configuration
+        env:
+          POSTGRES_PASSWORD: compose-config-validation-password
+          ADMIN_TOKEN: compose-config-validation-admin-token-2026
+          PUBLIC_URL: http://localhost:5173
+          DATABASE_URL: postgres://smartcourse:compose-config-validation-password@postgres:5432/smartcourse
+          SMARTCOURSE_DOMAIN: smartcourse.example.test
+          SMARTCOURSE_IMAGE: smartcourse:local
+        run: |
+          set -euo pipefail
+          for key in ADMIN_TOKEN DOCUMENT_TIMEOUT_SECONDS FFMPEG_PATH FFPROBE_PATH LIBREOFFICE_PATH CAS_URL LDAP_URL LDAP_ALLOW_INSECURE PISTON_URL JAVA_RUNTIME_VERSION JUDGE_CONCURRENCY SMARTCOURSE_DOMAIN SMARTCOURSE_IMAGE; do
+            grep -q "^$key=" .env.example
+          done
+          docker compose -f compose.yaml -f compose.app.yaml config --quiet
+          env -u PISTON_URL docker compose -f compose.yaml -f compose.app.yaml -f compose.judge.yaml -f compose.judge-worker.yaml config --quiet
+          PISTON_URL=http://piston:2000 docker compose -f deploy/compose.remote-judge.yaml config --quiet
+          docker compose -f compose.yaml -f compose.app.yaml -f compose.proxy.yaml config --quiet
       - name: Share compiled application within this workflow
         uses: actions/upload-artifact@v4
         with:
