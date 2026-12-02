@@ -290,6 +290,7 @@ function Test-OfficeConversion {
         Assert-True ($null -ne $coursePreview -and $null -ne $experimentPreview) 'XLSX metadata contains read-only previews for both worksheets'
         Assert-True ([string]$coursePreview.rows[0][0] -match '课程表格转换测试' -and [string]$coursePreview.rows[0][1] -eq '42' -and [string]$coursePreview.rows[1][0] -eq 'TRUE') 'XLSX course worksheet preview preserves string, numeric, and boolean values'
         Assert-True ([string]$experimentPreview.rows[0][0] -eq '实验数据工作表' -and [string]$experimentPreview.rows[0][1] -eq '3.5' -and [string]$experimentPreview.rows[1][0] -eq '第二行') 'XLSX second worksheet preview exposes its own rows'
+        Assert-True ([string]$experimentPreview.rows[0][2] -eq ('界' * 200)) 'XLSX worksheet preview truncates oversized cells to the configured safe length'
     }
 
     $preview = Invoke-Api -Method GET -Path "/assets/$assetId/preview" -Session $script:Session
