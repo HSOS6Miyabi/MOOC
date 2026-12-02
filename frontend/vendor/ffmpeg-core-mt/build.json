@@ -1,6 +1,6 @@
 {
   "pthread_stack": "5MB",
-  "pool": 32,
+  "pool": 4,
   "logical_cores": 4,
   "revision": "580c7621d0f460bbc1e53487ad5abadb15ac4e58",
   "runtime": "core-mt",
