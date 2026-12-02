@@ -66,12 +66,13 @@ async (sourcePage) => {
   const lessonName = `UI Replay Lesson ${suffix}`;
   const resourceName = `UI Replay Resources ${suffix}`;
   const resourceItemName = `UI Replay Resource Note ${suffix}`;
+  const pdfTitle = `UI Replay PDF ${suffix}`;
   const resourceComment = `UI replay resource ${suffix}: this note is visible after joining the class.`;
   const homeworkName = `UI Replay Homework ${suffix}`;
   const examName = `UI Replay Secure Exam ${suffix}`;
   const studentComment = `UI replay ${suffix}: explicit types clarify intended values.`;
   const teacherReply = `UI replay ${suffix}: compare the same expression with a declared type.`;
-  result.fixtureNames = { className, collectionName, lessonName, resourceName, resourceItemName, homeworkName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
+  result.fixtureNames = { className, collectionName, lessonName, resourceName, resourceItemName, pdfTitle, homeworkName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
 
   await teacher.waitForTimeout(250);
   await teacher.getByRole('button', { name: '创建教学班' }).click();
@@ -104,6 +105,40 @@ async (sourcePage) => {
   const itemResponse = await itemResponsePromise;
   result.ids.itemId = (await itemResponse.json()).id;
   await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
+
+  const lessonRow = () => teacher.locator('.content-row').filter({ hasText: lessonName });
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson is the second revision and still explains why explicit types help reviewers understand a program.');
+  const revisionTwoPromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}/items/${result.ids.itemId}`);
+  await teacher.getByRole('button', { name: '保存内容' }).click();
+  const revisionTwoResponse = await revisionTwoPromise;
+  await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
+
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson is the third revision and keeps the explicit-type review guidance.');
+  const revisionThreePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}/items/${result.ids.itemId}`);
+  await teacher.getByRole('button', { name: '保存内容' }).click();
+  const revisionThreeResponse = await revisionThreePromise;
+  await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
+
+  await lessonRow().getByRole('button', { name: '修订历史' }).click();
+  await teacher.waitForFunction(() => document.body.innerText.includes('修订 3 · 当前版本') && document.body.innerText.includes('修订 2') && document.body.innerText.includes('修订 1'));
+  const revisionHistoryText = await lessonRow().innerText();
+  check('revision history records all three lesson revisions',
+    revisionTwoResponse.status() === 200 && revisionThreeResponse.status() === 200 &&
+    revisionHistoryText.includes('修订 3 · 当前版本') && revisionHistoryText.includes('修订 2') && revisionHistoryText.includes('修订 1'),
+    { revisionHistoryText });
+  await lessonRow().getByText('修订 1', { exact: true }).click();
+  await lessonRow().locator('details[open]').getByRole('button', { name: '在编辑器中恢复此版本' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  const restoredRevisionText = await teacher.locator('[aria-label="editable markdown"]').evaluate(element =>
+    'value' in element ? element.value : element.innerText
+  );
+  check('revision one can be restored into the editor without overwriting the current revision',
+    restoredRevisionText.includes('This synthetic lesson explains why explicit types help reviewers understand a program.'),
+    { restoredRevisionText });
+  await teacher.getByRole('button', { name: '取消', exact: true }).click();
+
   const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
   const publishResponse = await publishResponsePromise;
@@ -128,6 +163,27 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '保存内容' }).click();
   const resourceItemResponse = await resourceItemPromise;
   result.ids.resourceItemId = (await resourceItemResponse.json()).id;
+
+  if (!config.pdfFixturePath) throw new Error('UI configuration is missing pdfFixturePath.');
+  await teacher.getByRole('button', { name: '添加内容' }).click();
+  await teacher.getByLabel('标题').fill(pdfTitle);
+  await teacher.getByLabel('主要内容').selectOption('document');
+  const pdfUploadPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets');
+  await teacher.locator('.upload-box input[type="file"]').setInputFiles(config.pdfFixturePath);
+  const pdfUploadResponse = await pdfUploadPromise;
+  const pdfUpload = await pdfUploadResponse.json();
+  result.ids.pdfAssetId = pdfUpload.id;
+  await teacher.locator('[aria-label="editable markdown"]').fill('Synthetic PDF document used for repeatable PDF.js rendering checks.');
+  await teacher.getByLabel('最低阅读秒数').fill('0');
+  const pdfItemPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}/items`);
+  await teacher.getByRole('button', { name: '保存内容' }).click();
+  const pdfItemResponse = await pdfItemPromise;
+  result.ids.pdfItemId = (await pdfItemResponse.json()).id;
+  check('teacher uploads a ready PDF and adds it to the resource collection',
+    pdfUploadResponse.status() === 200 && pdfUpload.media_type === 'application/pdf' && pdfUpload.state === 'ready' &&
+    pdfItemResponse.status() === 200 && Boolean(result.ids.pdfItemId),
+    { uploadStatus: pdfUploadResponse.status(), pdfUpload, itemStatus: pdfItemResponse.status() });
+
   const resourcePublishPromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
   const resourcePublishResponse = await resourcePublishPromise;
@@ -148,6 +204,32 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '关联', exact: true }).click();
   const resourceAssociationResponse = await resourceAssociationPromise;
   check('teacher associates the resource collection with the class', resourceAssociationResponse.status() === 200, { status: resourceAssociationResponse.status() });
+
+  await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
+  await teacher.getByRole('button', { name: '教学班关联设置' }).click();
+  const openAtValue = await teacher.evaluate(() => {
+    const d = new Date(Date.now() - 60 * 60 * 1000);
+    const p = value => String(value).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  });
+  await teacher.getByLabel('开放时间（留空立即开放）').fill(openAtValue);
+  await teacher.getByLabel('集合排序').fill('7');
+  const allowDownloadToggle = teacher.getByLabel('显示原文件下载入口');
+  if (await allowDownloadToggle.isChecked()) await allowDownloadToggle.uncheck();
+  const settingsSavePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/collections`);
+  await teacher.getByRole('button', { name: '保存关联设置' }).click();
+  const settingsSaveResponse = await settingsSavePromise;
+  await teacher.getByRole('button', { name: '← 全部集合' }).click();
+  await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
+  await teacher.getByRole('button', { name: '教学班关联设置' }).click();
+  const persistedOpenAt = await teacher.getByLabel('开放时间（留空立即开放）').inputValue();
+  const persistedPosition = await teacher.getByLabel('集合排序').inputValue();
+  const persistedAllowDownload = await teacher.getByLabel('显示原文件下载入口').isChecked();
+  check('class collection settings persist after reopening',
+    settingsSaveResponse.status() === 200 && persistedOpenAt === openAtValue && persistedPosition === '7' && !persistedAllowDownload,
+    { status: settingsSaveResponse.status(), openAtValue, persistedOpenAt, persistedPosition, persistedAllowDownload });
+  await teacher.getByRole('button', { name: '教学班关联设置' }).click();
+  await teacher.getByRole('button', { name: '← 全部集合' }).click();
 
   await teacher.getByRole('tab', { name: '成员与入班' }).click();
   const expiry = await teacher.evaluate(() => {
@@ -199,6 +281,45 @@ async (sourcePage) => {
 
   await student.getByRole('button', { name: '← 全部集合' }).click();
   await student.getByRole('button', { name: new RegExp(resourceName) }).click();
+
+  await student.getByRole('button', { name: pdfTitle }).click();
+  await student.locator('.pdf-viewer canvas').waitFor({ state: 'visible', timeout: 15000 });
+  await student.setViewportSize({ width: 1440, height: 900 });
+  await student.waitForTimeout(300);
+  result.viewports.pdfDesktop = await student.evaluate(() => ({
+    viewport: innerWidth,
+    documentWidth: document.documentElement.scrollWidth,
+    canvases: [...document.querySelectorAll('.pdf-viewer canvas')].map(canvas => {
+      const rect = canvas.getBoundingClientRect();
+      return { width: rect.width, right: rect.right };
+    })
+  }));
+  check('PDF.js renders the uploaded PDF on desktop without horizontal page overflow',
+    result.viewports.pdfDesktop.canvases.length > 0 && result.viewports.pdfDesktop.documentWidth <= result.viewports.pdfDesktop.viewport,
+    result.viewports.pdfDesktop);
+  await student.setViewportSize({ width: 390, height: 844 });
+  await student.waitForTimeout(350);
+  result.viewports.pdfMobile = await student.evaluate(() => ({
+    viewport: innerWidth,
+    documentWidth: document.documentElement.scrollWidth,
+    canvases: [...document.querySelectorAll('.pdf-viewer canvas')].map(canvas => {
+      const rect = canvas.getBoundingClientRect();
+      return { width: rect.width, right: rect.right };
+    })
+  }));
+  check('PDF.js canvas fits a 390px mobile viewport',
+    result.viewports.pdfMobile.canvases.length > 0 &&
+    result.viewports.pdfMobile.documentWidth <= result.viewports.pdfMobile.viewport &&
+    result.viewports.pdfMobile.canvases.every(canvas => canvas.right <= result.viewports.pdfMobile.viewport + 1),
+    result.viewports.pdfMobile);
+  await student.getByText('查看本页文本', { exact: true }).click();
+  const pdfBodyText = await student.locator('body').innerText();
+  check('PDF.js exposes selectable page text and honors the disabled original-file download setting',
+    pdfBodyText.includes('SmartCourse PDF.js Preview Check') &&
+    await student.getByRole('link', { name: '查看原文件' }).count() === 0,
+    { hasExpectedText: pdfBodyText.includes('SmartCourse PDF.js Preview Check') });
+  await student.setViewportSize({ width: 1440, height: 900 });
+
   await student.getByRole('button', { name: resourceItemName }).click();
   await student.getByLabel('讨论内容').fill(resourceComment);
   const resourceCommentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
