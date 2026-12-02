@@ -338,8 +338,22 @@ fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 fn xml_text(value: quick_xml::events::BytesText<'_>) -> anyhow::Result<String> {
-    let decoded = value.decode()?;
-    Ok(quick_xml::escape::unescape(&decoded)?.into_owned())
+    Ok(value.decode()?.into_owned())
+}
+
+fn xml_reference(value: quick_xml::events::BytesRef<'_>) -> anyhow::Result<String> {
+    if let Some(character) = value.resolve_char_ref()? {
+        return Ok(character.to_string());
+    }
+    let name = value.decode()?;
+    Ok(match name.as_ref() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => """.to_string(),
+        "apos" => "'".to_string(),
+        _ => String::new(),
+    })
 }
 
 fn xlsx_cell_position(reference: &str) -> Option<(usize, usize)> {
@@ -396,6 +410,9 @@ fn xlsx_shared_strings<R: std::io::Read + std::io::Seek>(
             }
             quick_xml::events::Event::Text(value) if in_item && in_text => {
                 current.push_str(&xml_text(value)?);
+            }
+            quick_xml::events::Event::GeneralRef(value) if in_item && in_text => {
+                current.push_str(&xml_reference(value)?);
             }
             quick_xml::events::Event::End(event) => {
                 let qname = event.name();
@@ -570,8 +587,14 @@ fn xlsx_sheet_preview<R: std::io::Read + std::io::Seek>(
             quick_xml::events::Event::Text(value) if in_value => {
                 raw_value.push_str(&xml_text(value)?);
             }
+            quick_xml::events::Event::GeneralRef(value) if in_value => {
+                raw_value.push_str(&xml_reference(value)?);
+            }
             quick_xml::events::Event::Text(value) if in_inline_text => {
                 inline_value.push_str(&xml_text(value)?);
+            }
+            quick_xml::events::Event::GeneralRef(value) if in_inline_text => {
+                inline_value.push_str(&xml_reference(value)?);
             }
             quick_xml::events::Event::End(event) => {
                 let qname = event.name();
@@ -733,6 +756,9 @@ pub fn office_metadata<R: std::io::Read + std::io::Seek>(
                     if text.len() > 80_000 {
                         break;
                     }
+                }
+                quick_xml::events::Event::GeneralRef(value) if in_text => {
+                    text.push_str(&xml_reference(value)?);
                 }
                 quick_xml::events::Event::End(event) => {
                     let qname = event.name();
@@ -1058,7 +1084,7 @@ async fn file_response(
 }
 #[cfg(test)]
 mod image_tests {
-    use super::{animated_webp, encode_image};
+    use super::{animated_webp, encode_image, xml_reference};
 
     fn riff_webp(chunk: &[u8; 4], payload: &[u8]) -> Vec<u8> {
         let padded = payload.len() + (payload.len() & 1);
@@ -1091,5 +1117,13 @@ mod image_tests {
     #[test]
     fn rejects_invalid_image_bytes() {
         assert!(encode_image(b"this is not an image", false).is_err());
+    }
+
+    #[test]
+    fn resolves_xml_character_references_used_by_xlsx() {
+        let reference = quick_xml::events::BytesRef::new("#20013");
+        assert_eq!(xml_reference(reference).unwrap(), "中");
+        let ampersand = quick_xml::events::BytesRef::new("amp");
+        assert_eq!(xml_reference(ampersand).unwrap(), "&");
     }
 }
