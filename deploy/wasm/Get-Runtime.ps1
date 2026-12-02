@@ -5,6 +5,7 @@ param(
     [string]$ChecksumName = 'SHA256SUMS.txt',
     [string]$OutputPath = 'frontend/vendor/ffmpeg-core-mt',
     [switch]$AllowBuildFallback,
+    [switch]$ValidateOnly,
     [int]$Jobs = 4
 )
 $ErrorActionPreference = 'Stop'
@@ -18,9 +19,11 @@ function Test-Runtime([string]$Root) {
     $ManifestPath = Join-Path $Root 'build.json'
     $JsPath = Join-Path $Root 'ffmpeg-core.js'
     $WasmPath = Join-Path $Root 'ffmpeg-core.wasm'
+    $LicensePath = Join-Path $Root 'LICENSE.ffmpeg-wasm'
     if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf) -or
         -not (Test-Path -LiteralPath $JsPath -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $WasmPath -PathType Leaf)) {
+        -not (Test-Path -LiteralPath $WasmPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $LicensePath -PathType Leaf)) {
         return $false
     }
     try {
@@ -31,6 +34,10 @@ function Test-Runtime([string]$Root) {
             [string]$Manifest.emscripten -ne '6.0.10' -or
             [string]$Manifest.ffmpeg -ne '9.0.2' -or
             [string]$Manifest.libvpx -ne '1.17.0' -or
+            [int]$Manifest.pthread_pool -ne 64 -or
+            [string]$Manifest.pthread_stack -ne '2MB' -or
+            [string]$Manifest.initial_memory -ne '1GB' -or
+            [string]$Manifest.maximum_memory -ne '2GB' -or
             [bool]$Manifest.worker_file
         ) {
             return $false
@@ -84,6 +91,14 @@ function Restore-Archive([string]$ArchivePath, [string]$ChecksumPath) {
     if (Test-Path -LiteralPath $LegacyWorker) {
         Remove-Item -LiteralPath $LegacyWorker -Force
     }
+}
+
+if ($ValidateOnly) {
+    if (-not (Test-Runtime $Output)) {
+        throw "Browser runtime validation failed: $Output"
+    }
+    Write-Output $Output
+    exit 0
 }
 
 if (Test-Runtime $Output) {
