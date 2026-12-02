@@ -49,3 +49,5 @@
 .trial-comparison figure{margin:0}.trial-comparison figcaption{margin-bottom:6px;font-weight:600;color:#475569}
 .trial-comparison .course-video{width:100%;margin:0}
 @media(max-width:760px){.trial-comparison{grid-template-columns:1fr}}
+
+.worksheet-preview{margin:12px 0 18px}.worksheet-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.worksheet-links .text-button.active{font-weight:700;text-decoration:underline}.worksheet-preview .table-scroll{max-height:340px;border:1px solid #e3e8ef;border-radius:10px}.worksheet-preview table{min-width:100%;border-collapse:collapse}.worksheet-preview td{padding:7px 9px;border:1px solid #edf0f4;white-space:pre-wrap;vertical-align:top;background:#fff}
