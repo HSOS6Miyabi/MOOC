@@ -1,0 +1,9 @@
+/target/
+/frontend/node_modules/
+/frontend/dist/
+/.env
+/.local/
+/storage/
+**/__pycache__/
+*.log
+*.tsbuildinfo

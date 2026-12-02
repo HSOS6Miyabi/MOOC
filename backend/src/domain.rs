@@ -1,0 +1,120 @@
+use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug)]
+pub struct Error(pub StatusCode, pub String);
+impl IntoResponse for Error { fn into_response(self) -> Response { (self.0, Json(json!({"error": self.1}))).into_response() } }
+impl From<sqlx::Error> for Error { fn from(e: sqlx::Error) -> Self { tracing::error!(error=%e, "database request failed"); Self(StatusCode::INTERNAL_SERVER_ERROR, "数据库操作失败".into()) } }
+impl From<anyhow::Error> for Error { fn from(e: anyhow::Error) -> Self { tracing::error!(error=%e, "request failed"); Self(StatusCode::INTERNAL_SERVER_ERROR, "操作失败，请查看服务日志".into()) } }
+impl From<std::io::Error> for Error { fn from(e: std::io::Error) -> Self { Self::from(anyhow::Error::from(e)) } }
+pub fn bad(message: &str) -> Error { Error(StatusCode::BAD_REQUEST, message.into()) }
+pub fn forbidden() -> Error { Error(StatusCode::FORBIDDEN, "没有访问权限".into()) }
+pub fn missing() -> Error { Error(StatusCode::NOT_FOUND, "记录不存在".into()) }
+pub fn id(v: &Value, key: &str) -> Result<Uuid> { v[key].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| bad(&format!("缺少有效的 {key}"))) }
+pub fn text<'a>(v: &'a Value, key: &str) -> &'a str { v[key].as_str().unwrap_or("") }
+pub fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> { let s = text(v,key).trim(); if s.is_empty() || s.len()>20000 { Err(bad(&format!("{key} 不能为空或过长"))) } else { Ok(s) } }
+
+pub fn merge_intervals(mut values: Vec<[f64;2]>, next: [f64;2]) -> Vec<[f64;2]> {
+    if next[0].is_finite() && next[1].is_finite() && next[0]>=0.0 && next[1]>next[0] { values.push(next); }
+    values.sort_by(|a,b| a[0].total_cmp(&b[0]));
+    let mut result: Vec<[f64;2]> = Vec::new();
+    for pair in values { if let Some(last) = result.last_mut() { if pair[0]<=last[1] { last[1]=last[1].max(pair[1]); continue; } } result.push(pair); }
+    result
+}
+
+pub fn objective_grade(question: &Value, answer: &Value) -> Option<f64> {
+    let points = question["points"].as_f64().unwrap_or(1.0);
+    let correct = &question["answer"];
+    let matched = match text(question,"type") {
+        "single" => answer.is_string() && answer == correct,
+        "multiple" => { let mut a: Vec<String> = answer.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(); let mut b: Vec<String> = correct.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(); a.sort(); a.dedup(); b.sort(); b.dedup(); !a.is_empty() && a==b },
+        "fill" => { let normalize = |s:&str| { let mut s = if question["trim"].as_bool().unwrap_or(true) { s.trim().to_owned() } else { s.into() }; if question["ignore_case"].as_bool().unwrap_or(false) { s=s.to_lowercase(); } s }; answer.as_str().is_some_and(|s| correct.as_array().into_iter().flatten().any(|x| x.as_str().is_some_and(|x| normalize(x)==normalize(s)))) },
+        _ => return None,
+    };
+    Some(if matched { points } else { 0.0 })
+}
+
+pub fn public_questions(questions: &Value, reveal: bool) -> Value {
+    if reveal { return questions.clone(); }
+    Value::Array(questions.as_array().into_iter().flatten().map(|q| { let mut q=q.clone(); if let Some(o)=q.as_object_mut() { for k in ["answer","explanation","tests","junit","dependencies"] { o.remove(k); } } q }).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{merge_intervals, objective_grade, public_questions};
+    use serde_json::json;
+
+    #[test]
+    fn merge_intervals_combines_overlapping_and_duplicate_ranges() {
+        let merged = merge_intervals(
+            vec![[0.0, 2.0], [1.0, 3.0], [4.0, 5.0], [0.0, 2.0]],
+            [3.0, 4.0],
+        );
+
+        assert_eq!(merged, vec![[0.0, 5.0]]);
+    }
+
+    #[test]
+    fn merge_intervals_ignores_invalid_new_ranges() {
+        let initial = vec![[1.0, 2.0]];
+        let invalid = [
+            [-1.0, 1.0],
+            [2.0, 2.0],
+            [3.0, 2.0],
+            [f64::NAN, 4.0],
+            [4.0, f64::INFINITY],
+        ];
+
+        for range in invalid {
+            assert_eq!(merge_intervals(initial.clone(), range), initial);
+        }
+    }
+
+    #[test]
+    fn objective_grade_scores_single_and_multiple_choice_answers() {
+        let single = json!({"type":"single", "answer":"B", "points":2.5});
+        assert_eq!(objective_grade(&single, &json!("B")), Some(2.5));
+        assert_eq!(objective_grade(&single, &json!("A")), Some(0.0));
+
+        let multiple = json!({"type":"multiple", "answer":["A", "C"], "points":3});
+        assert_eq!(objective_grade(&multiple, &json!(["C", "A", "A"])), Some(3.0));
+        assert_eq!(objective_grade(&multiple, &json!(["A"])), Some(0.0));
+    }
+
+    #[test]
+    fn objective_grade_scores_fill_answers_with_configured_normalization() {
+        let question = json!({
+            "type":"fill",
+            "answer":["Rust", "Cargo"],
+            "points":4,
+            "trim":true,
+            "ignore_case":true
+        });
+
+        assert_eq!(objective_grade(&question, &json!(" rust ")), Some(4.0));
+        assert_eq!(objective_grade(&question, &json!("Python")), Some(0.0));
+    }
+
+    #[test]
+    fn public_questions_removes_answer_and_test_data_when_hidden() {
+        let questions = json!([{
+            "id":"q1",
+            "answer":"secret",
+            "explanation":"private explanation",
+            "tests":[{"input":"private"}],
+            "junit":"private junit",
+            "dependencies":["private dependency"],
+            "prompt":"public prompt"
+        }]);
+
+        let public = public_questions(&questions, false);
+        let item = &public[0];
+        assert_eq!(item["prompt"], "public prompt");
+        for key in ["answer", "explanation", "tests", "junit", "dependencies"] {
+            assert!(item.get(key).is_none(), "{key} should be removed");
+        }
+        assert_eq!(public_questions(&questions, true), questions);
+    }
+}

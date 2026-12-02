@@ -1,0 +1,42 @@
+mod api;
+mod auth;
+mod domain;
+mod media;
+mod worker;
+
+use axum::{Json, Router, routing::get};
+use serde_json::json;
+use sqlx::postgres::PgPoolOptions;
+use std::{path::PathBuf, sync::Arc};
+use tower_http::{services::{ServeDir, ServeFile}, trace::TraceLayer};
+
+#[derive(Clone)]
+pub struct App {
+    pub db: sqlx::PgPool,
+    pub storage: PathBuf,
+    pub http: reqwest::Client,
+    pub public_url: String,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
+    let db = PgPoolOptions::new().max_connections(30).connect(&std::env::var("DATABASE_URL")?).await?;
+    sqlx::migrate!("./migrations").run(&db).await?;
+    let storage = PathBuf::from(std::env::var("STORAGE_PATH").unwrap_or("storage".into()));
+    tokio::fs::create_dir_all(&storage).await?;
+    let app = Arc::new(App { db, storage, http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build()?, public_url: std::env::var("PUBLIC_URL").unwrap_or("http://localhost:5173".into()) });
+    auth::bootstrap(&app).await?;
+    if std::env::args().any(|x| x == "worker") { return worker::run(app).await; }
+    let router = Router::new()
+        .route("/api/v1/health", get(|| async { Json(json!({"status":"ok"})) }))
+        .nest("/api/v1", api::routes(app.clone()))
+        .fallback_service(ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")))
+        .layer(TraceLayer::new_for_http());
+    let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:3000".into());
+    tracing::info!(%address, "SmartCourse is ready");
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    axum::serve(listener, router).await?;
+    Ok(())
+}
