@@ -25,6 +25,11 @@ $composeEnvironment = [ordered]@{
     AI_BASE_URL = 'http://compose-validation-ai.invalid/v1'
     AI_MODEL = 'compose-validation-model'
     AI_API_KEY = 'compose-validation-runtime-key'
+    AI_MODEL_CONCURRENCY = '3'
+    ASSISTANT_MODEL_PRIORITY = '23'
+    ASSISTANT_CONCURRENCY = '3'
+    ASSISTANT_RATE_LIMIT_PER_MINUTE = '7'
+    ASSISTANT_PROMPT_PREFIX = 'compose validation tutoring prompt'
     LDAP_URL = 'ldap://compose-validation-ldap.invalid:389'
     LDAP_BASE_DN = 'dc=compose-validation,dc=invalid'
     LDAP_BIND_DN = 'uid=compose-validation,dc=compose-validation,dc=invalid'
@@ -209,7 +214,7 @@ try {
     }
     $report.checks.document_conversion = $docReady
 
-    $envNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD','IDENTITY_SYNC_MODE','IMAGE_CONCURRENCY')
+    $envNames = @('AI_BASE_URL','AI_MODEL','AI_API_KEY','AI_MODEL_CONCURRENCY','ASSISTANT_MODEL_PRIORITY','ASSISTANT_CONCURRENCY','ASSISTANT_RATE_LIMIT_PER_MINUTE','ASSISTANT_PROMPT_PREFIX','LDAP_URL','LDAP_BASE_DN','LDAP_BIND_DN','LDAP_BIND_PASSWORD','IDENTITY_SYNC_MODE','IMAGE_CONCURRENCY')
     $envCheck = Invoke-Docker @('inspect','-f','{{range .Config.Env}}{{println .}}{{end}}',$apiInspect)
     $report.checks.compose_env_present = @{}
     foreach ($name in $envNames) { $report.checks.compose_env_present[$name] = [bool]($envCheck | Where-Object { $_ -like "$name=*" }) }
