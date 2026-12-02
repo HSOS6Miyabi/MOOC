@@ -4,11 +4,7 @@ use crate::{
 };
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use std::{
-    cmp::Ordering,
-    collections::BinaryHeap,
-    sync::OnceLock,
-};
+use std::{cmp::Ordering, collections::BinaryHeap, sync::OnceLock};
 use tokio::sync::{mpsc, oneshot};
 
 enum GateCommand {
@@ -150,8 +146,7 @@ pub async fn complete_with_priority(
     let _permit = model_permit(priority).await?;
     let base = std::env::var("AI_BASE_URL").map_err(|_| bad("尚未配置 AI 服务"))?;
     let model = std::env::var("AI_MODEL").map_err(|_| bad("尚未配置 AI 模型"))?;
-    let mut body =
-        json!({"model":model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
+    let mut body = json!({"model":model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
     if json_mode {
         body["response_format"] = json!({"type":"json_object"});
     }
@@ -237,4 +232,3 @@ mod tests {
         assert!(!permit.armed);
     }
 }
-
