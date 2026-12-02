@@ -568,18 +568,29 @@ async (sourcePage) => {
   await student.getByLabel('报错信息').fill('Synthetic compiler error for attached-context verification.');
   await student.getByLabel('我的代码').fill('class Main { public static void main(String[] args) {} }');
   await student.getByLabel('向 AI 提问').fill('Please give a hint for how to start the current Java homework without providing the full solution.');
-  const aiRequestPromise = student.waitForRequest(request => request.method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages$/.test(new URL(request.url()).pathname));
-  const aiMessagePromise = student.waitForResponse(response => response.request().method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages$/.test(new URL(response.url()).pathname));
+  const aiRequestPromise = student.waitForRequest(request => request.method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(request.url()).pathname));
+  const aiMessagePromise = student.waitForResponse(response => response.request().method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(response.url()).pathname));
   await student.getByLabel('发送问题').click();
   const aiRequest = await aiRequestPromise;
   const aiMessageResponse = await aiMessagePromise;
   const aiPayload = aiRequest.postDataJSON();
-  const aiMessage = await aiMessageResponse.json();
   check('AI tutoring request carries learner-provided error and own-code context',
     aiPayload?.context?.error?.includes('Synthetic compiler error') && aiPayload?.context?.code?.includes('class Main'),
     aiPayload?.context);
-  const aiContext = aiMessage.sources?.some(source => source.assessment_id === result.ids.homeworkId && source.title === homeworkName) || false;
-  check('homework AI reply carries the current assessment context', aiMessageResponse.status() === 200 && aiContext, { status: aiMessageResponse.status(), sources: aiMessage.sources });
+  await student.waitForFunction(title => {
+    const messages=[...document.querySelectorAll('.ai-message.assistant')];
+    const latest=messages[messages.length-1];
+    return Boolean(latest?.textContent?.includes('逐步检查') && latest?.textContent?.includes(title));
+  }, homeworkName, { timeout: 15000 });
+  const aiAssistantMessage = student.locator('.ai-message.assistant').last();
+  const aiAssistantText = await aiAssistantMessage.innerText();
+  const aiContentType = await aiMessageResponse.headerValue('content-type');
+  check('homework AI reply streams only the approved answer and current assessment citation',
+    aiMessageResponse.status() === 200 &&
+    String(aiContentType||'').startsWith('text/event-stream') &&
+    aiAssistantText.includes('逐步检查') &&
+    aiAssistantText.includes(homeworkName),
+    { status: aiMessageResponse.status(), contentType: aiContentType, text: aiAssistantText });
   await student.getByRole('button', { name: '关闭 AI' }).click();
   for (let cycle = 0; cycle < 2; cycle++) {
     await student.getByRole('button', { name: '问 AI' }).click();
