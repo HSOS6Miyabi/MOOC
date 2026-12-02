@@ -57,7 +57,16 @@ async fn execute(
         "判题服务响应错误：{}",
         response.status()
     );
-    let value: Value = response.json().await?;
+    const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+    anyhow::ensure!(
+        !response
+            .content_length()
+            .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64),
+        "判题服务输出超过限制"
+    );
+    let bytes = response.bytes().await?;
+    anyhow::ensure!(bytes.len() <= MAX_RESPONSE_BYTES, "判题服务输出超过限制");
+    let value: Value = serde_json::from_slice(&bytes)?;
     anyhow::ensure!(
         value.get("run").is_some() || value.get("compile").is_some(),
         "判题服务响应格式无效"
