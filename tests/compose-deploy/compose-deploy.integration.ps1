@@ -149,9 +149,9 @@ try {
     }
     if (-not $nginxReady) { throw 'Nginx reverse proxy did not become ready.' }
     $report.checks.nginx_health = $true
-    $nginxHeaders = Invoke-WebRequest -Uri 'http://127.0.0.1:18319/' -Method Head
-    $report.checks.nginx_coop = [bool]($nginxHeaders.Headers['Cross-Origin-Opener-Policy'] -contains 'same-origin')
-    $report.checks.nginx_coep = [bool]($nginxHeaders.Headers['Cross-Origin-Embedder-Policy'] -contains 'require-corp')
+    $nginxHeaders = Invoke-WebRequest -Uri 'http://127.0.0.1:18319/' -Method Get
+    $report.checks.nginx_coop = ([string]$nginxHeaders.Headers['Cross-Origin-Opener-Policy'] -eq 'same-origin')
+    $report.checks.nginx_coep = ([string]$nginxHeaders.Headers['Cross-Origin-Embedder-Policy'] -eq 'require-corp')
 
     $apiInspect = Invoke-Compose @('ps','-q','api') | Select-Object -Last 1
     $workerInspect = Invoke-Compose @('ps','-q','worker') | Select-Object -Last 1
