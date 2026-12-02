@@ -139,6 +139,13 @@ try {
     if (-not $ready) { throw 'API health did not become ready.' }
     $report.checks.health = $true
 
+    $apiAdminToken = (Invoke-Compose @('exec','-T','api','printenv','ADMIN_TOKEN') | Select-Object -Last 1).Trim()
+    $apiPublicUrl = (Invoke-Compose @('exec','-T','api','printenv','PUBLIC_URL') | Select-Object -Last 1).Trim()
+    $report.checks.admin_token_configured = ($apiAdminToken -eq $adminToken)
+    $report.checks.public_url_configured = ($apiPublicUrl -eq 'http://127.0.0.1:18309')
+    if (-not $report.checks.admin_token_configured) { throw 'API ADMIN_TOKEN does not match the validation environment.' }
+    if (-not $report.checks.public_url_configured) { throw 'API PUBLIC_URL does not match the validation origin.' }
+
     $apiInspect = Invoke-Compose @('ps','-q','api') | Select-Object -Last 1
     $workerInspect = Invoke-Compose @('ps','-q','worker') | Select-Object -Last 1
     $apiUidConfig = (Invoke-Docker @('inspect','-f','{{.Config.User}}',$apiInspect)).Trim()
