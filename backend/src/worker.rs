@@ -439,6 +439,13 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     .bind(metadata)
     .execute(&mut *tx)
     .await?;
+    if options["compatibility"].as_bool() == Some(true) {
+        sqlx::query("UPDATE assets SET metadata=metadata||jsonb_build_object('compatibility_asset_id',$2::text) WHERE id=$1")
+            .bind(source)
+            .bind(asset)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(
         json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":sample_seconds.is_none()&&size<(original_size as u64),"sample_seconds":sample_seconds,"encoding":options}),
