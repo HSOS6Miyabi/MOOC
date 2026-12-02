@@ -284,7 +284,12 @@ function Test-OfficeConversion {
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json -AsHashtable
     Assert-True ([string]$metadata.metadata.text -match [regex]::Escape([string]$manifest[$Kind].expected_text)) "$Kind upload metadata exposes searchable document text"
     if ($Kind -eq 'xlsx') {
-        Assert-True (@($metadata.metadata.worksheets) -contains '中文课程') 'XLSX upload metadata exposes the worksheet preview entry'
+        Assert-True (@($metadata.metadata.worksheets) -contains '中文课程' -and @($metadata.metadata.worksheets) -contains '实验数据') 'XLSX upload metadata exposes both worksheet preview entries'
+        $coursePreview = @($metadata.metadata.worksheet_previews | Where-Object { $_.name -eq '中文课程' })[0]
+        $experimentPreview = @($metadata.metadata.worksheet_previews | Where-Object { $_.name -eq '实验数据' })[0]
+        Assert-True ($null -ne $coursePreview -and $null -ne $experimentPreview) 'XLSX metadata contains read-only previews for both worksheets'
+        Assert-True ([string]$coursePreview.rows[0][0] -match '课程表格转换测试' -and [string]$coursePreview.rows[0][1] -eq '42' -and [string]$coursePreview.rows[1][0] -eq 'TRUE') 'XLSX course worksheet preview preserves string, numeric, and boolean values'
+        Assert-True ([string]$experimentPreview.rows[0][0] -eq '实验数据工作表' -and [string]$experimentPreview.rows[0][1] -eq '3.5' -and [string]$experimentPreview.rows[1][0] -eq '第二行') 'XLSX second worksheet preview exposes its own rows'
     }
 
     $preview = Invoke-Api -Method GET -Path "/assets/$assetId/preview" -Session $script:Session
