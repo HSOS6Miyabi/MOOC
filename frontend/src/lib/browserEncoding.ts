@@ -18,7 +18,7 @@ export function vp9Arguments(crf:number,effort:number,hardwareConcurrency:number
   ];
 }
 
-export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal):Promise<File>{
+export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal,onLog?:(message:string)=>void):Promise<File>{
   if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined')throw new Error('当前浏览器环境无法使用多线程编码，请使用服务器编码。');
   if(file.size>500*1024*1024)throw new Error('浏览器编码仅处理 500 MB 以内的视频，请对较大视频使用服务器编码。');
   const args=vp9Arguments(crf,effort,navigator.hardwareConcurrency||2);
@@ -32,6 +32,7 @@ export async function encodeVideo(file:File,crf:number,effort:number,onProgress:
     await bounded(ffmpeg.load({coreURL:'/media-runtime/ffmpeg-core.js',wasmURL:'/media-runtime/ffmpeg-core.wasm',workerURL:'/media-runtime/ffmpeg-core.worker.js'}),120000,'浏览器编码器加载超时，请检查连接或选择服务器编码。');
     if(signal.aborted)throw new Error('编码已取消');
     ffmpeg.on('progress',({progress})=>onProgress(Math.max(0,Math.min(99,progress*100))));
+    if(onLog)ffmpeg.on('log',({message})=>onLog(message));
     const name='input.'+(file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g,'')||'mp4');
     await ffmpeg.writeFile(name,new Uint8Array(await file.arrayBuffer()));
     const command=args.map(value=>value==='input'?name:value);
