@@ -1209,7 +1209,7 @@ async fn attempt_job_events(
     if !exists {
         return Err(missing());
     }
-    Ok(crate::tasks::job_events(app, job))
+    Ok(crate::tasks::job_events(app, job, None))
 }
 
 async fn secure_get(
