@@ -59,6 +59,8 @@ pub fn public_config(config: &Value) -> Value {
                 "score_policy",
                 "release_scores",
                 "answer_release_at",
+                "allow_late",
+                "late_until",
             ]
             .contains(&key.as_str())
         });
@@ -96,6 +98,24 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
         return Err(bad("题目分值无效"));
     }
     question["points"] = json!(points);
+    let difficulty = question["difficulty"].as_str().unwrap_or("medium").to_string();
+    if !["easy", "medium", "hard"].contains(&difficulty.as_str()) {
+        return Err(bad("题目难度无效"));
+    }
+    question["difficulty"] = json!(difficulty);
+    if question.get("topics").is_none() || question["topics"].is_null() {
+        question["topics"] = json!([]);
+    }
+    let topics = question["topics"].as_array().ok_or(bad("知识点格式无效"))?;
+    if topics.len() > 30
+        || topics.iter().any(|value| {
+            !value
+                .as_str()
+                .is_some_and(|topic| !topic.trim().is_empty() && topic.chars().count() <= 100)
+        })
+    {
+        return Err(bad("知识点数量或长度无效"));
+    }
     match crate::domain::text(question, "type") {
         "single" | "multiple" => {
             let options = question["options"]
@@ -251,6 +271,14 @@ fn validate_config(config: &Value, mode: &str) -> Result<()> {
     if opens.zip(closes).is_some_and(|(a, b)| a >= b) {
         return Err(bad("关闭时间必须晚于开放时间"));
     }
+    let late_until = timestamp(config, "late_until")?;
+    if config["allow_late"].as_bool().unwrap_or(false) {
+        let closes = closes.ok_or(bad("启用迟交时必须设置正常截止时间"))?;
+        let late_until = late_until.ok_or(bad("启用迟交时必须设置迟交截止时间"))?;
+        if late_until <= closes {
+            return Err(bad("迟交截止时间必须晚于正常截止时间"));
+        }
+    }
     timestamp(config, "answer_release_at")?;
     let minutes = config["duration_minutes"]
         .as_i64()
@@ -301,14 +329,48 @@ async fn exam_access(
     Ok(row)
 }
 
+#[derive(serde::Deserialize)]
+struct BankOptions {
+    #[serde(rename = "type")]
+    question_type: Option<String>,
+    topic: Option<String>,
+    difficulty: Option<String>,
+}
+
 async fn bank(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(options): Query<BankOptions>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'spec',spec) FROM question_bank WHERE class_id=$1 ORDER BY created_at DESC").bind(class).fetch_all(&app.db).await?;
+    if options
+        .difficulty
+        .as_deref()
+        .is_some_and(|value| !["easy", "medium", "hard"].contains(&value))
+    {
+        return Err(bad("题目难度筛选条件无效"));
+    }
+    if options
+        .question_type
+        .as_deref()
+        .is_some_and(|value| !["single", "multiple", "fill", "open", "java"].contains(&value))
+    {
+        return Err(bad("题型筛选条件无效"));
+    }
+    let topic = options
+        .topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'spec',spec) FROM question_bank WHERE class_id=$1 AND ($2::text IS NULL OR spec->>'type'=$2) AND ($3::text IS NULL OR spec->>'difficulty'=$3) AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(COALESCE(spec->'topics','[]'::jsonb)) topic WHERE topic=$4)) ORDER BY created_at DESC")
+        .bind(class)
+        .bind(options.question_type.as_deref())
+        .bind(options.difficulty.as_deref())
+        .bind(topic)
+        .fetch_all(&app.db)
+        .await?;
     Ok(Json(json!({"items":rows})))
 }
 async fn bank_create(
@@ -527,11 +589,19 @@ async fn start(
     let config: Value = exam.get("config");
     let mode: String = exam.get("mode");
     let now = Utc::now();
+    let closes = timestamp(&config, "closes_at")?;
+    let allow_late = config["allow_late"].as_bool().unwrap_or(false);
+    let effective_end = if allow_late {
+        timestamp(&config, "late_until")?.or(closes)
+    } else {
+        closes
+    };
     if timestamp(&config, "opens_at")?.is_some_and(|v| v > now)
-        || timestamp(&config, "closes_at")?.is_some_and(|v| v <= now)
+        || effective_end.is_some_and(|v| v <= now)
     {
         return Err(bad("当前不在作答时间内"));
     }
+    let late = closes.is_some_and(|v| v <= now);
     let mut tx = app.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
         .bind(user.id)
@@ -552,7 +622,7 @@ async fn start(
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            return Ok(Json(json!({"attempt_id":attempt,"resumed":true})));
+            return Ok(Json(json!({"attempt_id":attempt,"resumed":true,"late":late})));
         }
         if config["single_session"].as_bool().unwrap_or(mode == "exam")
             && working.get::<String, _>("session_token") != session_token(&headers)
@@ -562,7 +632,7 @@ async fn start(
                 "已有其他登录会话正在作答，请联系教师恢复会话".into(),
             ));
         }
-        return Ok(Json(json!({"attempt_id":attempt,"resumed":true})));
+        return Ok(Json(json!({"attempt_id":attempt,"resumed":true,"late":late})));
     }
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM attempts WHERE assessment_id=$1 AND user_id=$2")
@@ -603,8 +673,8 @@ async fn start(
         .as_i64()
         .unwrap_or(if mode == "exam" { 60 } else { 10080 });
     let mut deadline = now + Duration::minutes(minutes);
-    if let Some(close) = timestamp(&config, "closes_at")? {
-        deadline = deadline.min(close);
+    if let Some(end) = effective_end {
+        deadline = deadline.min(end);
     }
     let secure_end:Option<DateTime<Utc>>=sqlx::query_scalar("SELECT min(s.ends_at) FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=now() AND s.ends_at>now()").bind(id).bind(user.id).fetch_one(&mut *tx).await?;
     if let Some(end) = secure_end {
@@ -614,7 +684,7 @@ async fn start(
     sqlx::query("INSERT INTO attempts(id,assessment_id,user_id,questions,deadline,session_token,assessment_revision) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(attempt).bind(id).bind(user.id).bind(json!(questions)).bind(deadline).bind(session_token(&headers)).bind(exam.get::<i32,_>("revision")).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(
-        json!({"attempt_id":attempt,"deadline":deadline,"resumed":false}),
+        json!({"attempt_id":attempt,"deadline":deadline,"resumed":false,"late":late}),
     ))
 }
 
@@ -660,6 +730,13 @@ async fn attempt_detail(
         .is_ok();
     let config: Value = row.get("config");
     let status: String = row.get("status");
+    let late = if let Some(close) = timestamp(&config, "closes_at")? {
+        row.get::<Option<DateTime<Utc>>, _>("submitted_at")
+            .unwrap_or_else(Utc::now)
+            > close
+    } else {
+        false
+    };
     let secure = auth::restricted_exam(&app, user.id).await?.is_some();
     let scores = manager
         || (!secure && status != "working" && config["release_scores"].as_bool().unwrap_or(false));
@@ -693,7 +770,7 @@ async fn attempt_detail(
         Vec::new()
     };
     Ok(Json(
-        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{row.get::<Value,_>("grading")}else{json!({})},"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"can_manage":manager}),
+        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{row.get::<Value,_>("grading")}else{json!({})},"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
 }
 
@@ -922,12 +999,14 @@ async fn attempts(
     let manager = auth::class_access(&app, &user, exam.get("class_id"), true)
         .await
         .is_ok();
+    let config: Value = exam.get("config");
     let scores = manager
-        || (exam.get::<Value, _>("config")["release_scores"]
+        || (config["release_scores"]
             .as_bool()
             .unwrap_or(false)
             && auth::restricted_exam(&app, user.id).await?.is_none());
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).fetch_all(&app.db).await?;
+    let closes = timestamp(&config, "closes_at")?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 async fn manual_grade(
