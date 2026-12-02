@@ -6,7 +6,7 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| cargo check --workspace | 通过；最终新增功能仍需按后续批次复查 |
+| cargo check --workspace | CI run #179 通过 |
 | cargo test --workspace | 6 项通过，覆盖区间合并、客观题评分、隐藏答案和 VP9 参数 |
 | frontend 的 pnpm build | TypeScript 及 Vite 构建通过，包括 Markdown 编辑器与角色管理界面 |
 | Docker runtime 构建 | Rust release、前端、LibreOffice、FFmpeg 和 Noto CJK 镜像构建成功 |
@@ -20,7 +20,7 @@
 - Release `build-cache-piston-java21-v1` 保存 Piston Java 21/JUnit 镜像、固定源码、构建元数据和 SHA-256 清单。CI 优先恢复镜像，不在正常回归中重复构建。
 - 同一次 CI 中，Rust 应用二进制只构建一次，后续 AI、浏览器、Java 和媒体回归复用该产物；pnpm、Playwright、Cargo 和 Release 下载均使用缓存。
 
-构建缓存通过不表示业务模块完成。浏览器编码、上传、完整 UI 和交付服务仍以对应完整流程的实际测试结果更新状态。
+构建缓存与业务完整流程均在 CI run #179 通过；后续修改对应模块后继续按相同规则重新验证。
 
 ## 课堂 HTTP 与数据库检查
 
@@ -98,7 +98,7 @@ Java 运行包固定 UTF-8 文件与标准输入输出编码。中文在请求�
 
 可重复脚本位于 tests/exam-capacity/。使用独立 API 18304 和 PostgreSQL 15433，200 名学生同时执行会话验证、开始作答、保存及提交。四类请求各 200/200，HTTP 与传输错误均为 0，数据库中 200 份客观题答卷全部正确评分。
 
-本次环境下，各阶段 p95 延迟分别为 51.71、16.10、21.41、16.55 毫秒。该场景不执行 Java 编译任务；Java 资源限制与队列行为分别测试。结果位于 tests/.local/exam-capacity-validation。
+CI run #179 中，各阶段 p95 延迟分别为 288.26、183.09、150.55、161.11 毫秒。该场景不执行 Java 编译任务；Java 资源限制与队列行为由独立 Java/Piston 专项验证。结果位于 tests/.local/exam-capacity-validation。
 
 ## AI 助教
 
