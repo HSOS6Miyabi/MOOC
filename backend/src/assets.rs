@@ -219,16 +219,51 @@ async fn link_original(
     Ok(Json(json!({"ok":true,"original_asset_id":source})))
 }
 
+fn animated_webp(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return false;
+    }
+    let mut offset = 12usize;
+    while offset.checked_add(8).is_some_and(|end| end <= bytes.len()) {
+        let kind = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        if kind == b"ANIM" || kind == b"ANMF" {
+            return true;
+        }
+        let Some(next) = offset
+            .checked_add(8)
+            .and_then(|value| value.checked_add(size))
+            .and_then(|value| value.checked_add(size & 1))
+        else {
+            return false;
+        };
+        if next <= offset || next > bytes.len() {
+            return false;
+        }
+        offset = next;
+    }
+    false
+}
+
 pub fn encode_image(bytes: &[u8], lossless: bool) -> anyhow::Result<(Vec<u8>, Value)> {
     anyhow::ensure!(bytes.len() <= 20 * 1024 * 1024, "图片不能超过 20 MiB");
     let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let format = reader.format();
     anyhow::ensure!(
         matches!(
-            reader.format(),
+            format,
             Some(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)
         ),
         "图片实际格式不受支持"
     );
+    if format == Some(image::ImageFormat::WebP) {
+        anyhow::ensure!(!animated_webp(bytes), "暂不支持动画 WebP");
+    }
     let (width, height) = reader.into_dimensions()?;
     anyhow::ensure!(
         width > 0 && height > 0 && (width as u64) * (height as u64) <= 32_000_000,
@@ -616,3 +651,36 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
         .body(Body::from_stream(stream))
         .map_err(|_| bad("文件响应创建失败"))
 }
+#[cfg(test)]
+mod image_tests {
+    use super::animated_webp;
+
+    fn riff_webp(chunk: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let padded = payload.len() + (payload.len() & 1);
+        let riff_size = 4 + 8 + padded;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(riff_size as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WEBP");
+        bytes.extend_from_slice(chunk);
+        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(payload);
+        if payload.len() & 1 == 1 {
+            bytes.push(0);
+        }
+        bytes
+    }
+
+    #[test]
+    fn rejects_webp_animation_chunks() {
+        assert!(animated_webp(&riff_webp(b"ANIM", &[0; 6])));
+        assert!(animated_webp(&riff_webp(b"ANMF", &[0; 8])));
+    }
+
+    #[test]
+    fn accepts_static_webp_container_shape() {
+        assert!(!animated_webp(&riff_webp(b"VP8 ", &[0; 8])));
+        assert!(!animated_webp(b"not a webp file"));
+    }
+}
+
