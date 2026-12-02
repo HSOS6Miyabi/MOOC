@@ -18,25 +18,26 @@ $project = ('smartcourse-compose-validation-' + ($runName -replace '[^A-Za-z0-9_
 $envFile = Join-Path $runRoot '.env.runtime'
 $adminToken = 'compose-validation-admin-' + ([Guid]::NewGuid().ToString('N'))
 $dbPassword = 'compose-validation-db-' + ([Guid]::NewGuid().ToString('N'))
-$envLines = @(
-    "POSTGRES_PASSWORD=$dbPassword",
-    "ADMIN_TOKEN=$adminToken",
-    'PUBLIC_URL=http://127.0.0.1:18309',
-    'AI_BASE_URL=http://compose-validation-ai.invalid/v1',
-    'AI_MODEL=compose-validation-model',
-    'AI_API_KEY=compose-validation-runtime-key',
-    'LDAP_URL=ldap://compose-validation-ldap.invalid:389',
-    'LDAP_BASE_DN=dc=compose-validation,dc=invalid',
-    'LDAP_BIND_DN=uid=compose-validation,dc=compose-validation,dc=invalid',
-    'LDAP_BIND_PASSWORD=compose-validation-runtime-password',
-    'LDAP_USER_ATTRIBUTE=uid',
-    'LDAP_IDENTITY_ATTRIBUTE=uid',
-    'LDAP_CAS_ATTRIBUTE=uid',
-    'LDAP_DISPLAY_NAME_ATTRIBUTE=displayName',
-    'LDAP_EMAIL_ATTRIBUTE=mail',
-    'LDAP_STUDENT_NO_ATTRIBUTE=employeeNumber',
-    'LDAP_DEPARTMENT_ATTRIBUTE=departmentNumber'
-)
+$composeEnvironment = [ordered]@{
+    POSTGRES_PASSWORD = $dbPassword
+    ADMIN_TOKEN = $adminToken
+    PUBLIC_URL = 'http://127.0.0.1:18309'
+    AI_BASE_URL = 'http://compose-validation-ai.invalid/v1'
+    AI_MODEL = 'compose-validation-model'
+    AI_API_KEY = 'compose-validation-runtime-key'
+    LDAP_URL = 'ldap://compose-validation-ldap.invalid:389'
+    LDAP_BASE_DN = 'dc=compose-validation,dc=invalid'
+    LDAP_BIND_DN = 'uid=compose-validation,dc=compose-validation,dc=invalid'
+    LDAP_BIND_PASSWORD = 'compose-validation-runtime-password'
+    LDAP_USER_ATTRIBUTE = 'uid'
+    LDAP_IDENTITY_ATTRIBUTE = 'uid'
+    LDAP_CAS_ATTRIBUTE = 'uid'
+    LDAP_DISPLAY_NAME_ATTRIBUTE = 'displayName'
+    LDAP_EMAIL_ATTRIBUTE = 'mail'
+    LDAP_STUDENT_NO_ATTRIBUTE = 'employeeNumber'
+    LDAP_DEPARTMENT_ATTRIBUTE = 'departmentNumber'
+}
+$envLines = @($composeEnvironment.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
 Set-Content -LiteralPath $envFile -Value $envLines -Encoding utf8
 $overrideTemplate = Join-Path $PSScriptRoot 'compose.override.yaml'
 $override = Join-Path $runRoot 'compose.generated.yaml'
@@ -70,7 +71,19 @@ function Invoke-Docker([string[]]$DockerArgs) {
 
 function Invoke-Compose([string[]]$ComposeArgs) {
     $base = @('compose','--project-name',$project,'--env-file',$envRelative,'-f','compose.yaml','-f','compose.app.yaml','-f',$overrideRelative)
-    return Invoke-Docker ($base + $ComposeArgs)
+    $prior = @{}
+    try {
+        foreach ($entry in $composeEnvironment.GetEnumerator()) {
+            $prior[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key, 'Process')
+            [Environment]::SetEnvironmentVariable($entry.Key, [string]$entry.Value, 'Process')
+        }
+        return Invoke-Docker ($base + $ComposeArgs)
+    }
+    finally {
+        foreach ($entry in $composeEnvironment.GetEnumerator()) {
+            [Environment]::SetEnvironmentVariable($entry.Key, $prior[$entry.Key], 'Process')
+        }
+    }
 }
 
 function Test-TcpPortInUse([int]$Port) {
