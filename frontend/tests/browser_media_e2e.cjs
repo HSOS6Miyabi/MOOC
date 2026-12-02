@@ -150,10 +150,12 @@ async function main() {
       outputSize: encoded.outputSize,
       playback: encoded.playback,
     };
-    check('VP9 command applies CRF, effort and the four-thread browser limit',
+    check('VP9 command applies CRF, effort, row multithreading and bounded browser threads',
       encoded.args.includes('-crf') && encoded.args[encoded.args.indexOf('-crf') + 1] === '31' &&
       encoded.args.includes('-cpu-used') && encoded.args[encoded.args.indexOf('-cpu-used') + 1] === '4' &&
-      encoded.args.includes('-threads') && encoded.args[encoded.args.lastIndexOf('-threads') + 1] === '4',
+      encoded.args.includes('-row-mt') && encoded.args[encoded.args.indexOf('-row-mt') + 1] === '1' &&
+      encoded.args.includes('-threads') && encoded.args[encoded.args.lastIndexOf('-threads') + 1] === '2' &&
+      encoded.args.includes('libvorbis'),
       encoded.args);
     check('FFmpeg browser runtime is loaded only when encoding starts',
       runtimeBeforeEncoding === 0 &&
