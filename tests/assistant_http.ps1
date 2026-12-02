@@ -422,18 +422,27 @@ COMMIT;
     $homeworkAttempt = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/attempts/$homeworkAttemptId" -Cookie $studentCCookie
     Assert-Status $homeworkAttempt 200 'student reads their randomized homework snapshot'
     Assert-True (@($homeworkAttempt.Json.questions).Count -eq 1) 'randomized homework snapshot contains only the configured number of questions'
+    $assignedHomeworkId = [string]$homeworkAttempt.Json.questions[0].id
     $assignedHomeworkPrompt = [string]$homeworkAttempt.Json.questions[0].prompt
-    $allHomeworkPrompts = @('HOMEWORK_SAFE_PROMPT_515', 'JAVA_PROMPT_WITH_PRIVATE_TESTS_902', 'UNASSIGNED_HOMEWORK_PROMPT_238', 'UNASSIGNED_HOMEWORK_PROMPT_927')
-    Assert-True ($allHomeworkPrompts -contains $assignedHomeworkPrompt) 'homework snapshot selects one question from the configured pool'
+    $homeworkPromptMarkers = @{
+        'ai-homework-choice' = 'HOMEWORK_SAFE_PROMPT_515'
+        'ai-homework-java' = 'JAVA_PROMPT_WITH_PRIVATE_TESTS_902'
+        'ai-homework-unassigned-a' = 'UNASSIGNED_HOMEWORK_PROMPT_238'
+        'ai-homework-unassigned-b' = 'UNASSIGNED_HOMEWORK_PROMPT_927'
+    }
+    Assert-True ($homeworkPromptMarkers.ContainsKey($assignedHomeworkId)) 'homework snapshot selects one question from the configured pool'
+    $assignedHomeworkMarker = [string]$homeworkPromptMarkers[$assignedHomeworkId]
+    Assert-True ($assignedHomeworkPrompt.Contains($assignedHomeworkMarker)) 'homework snapshot preserves the selected question prompt'
 
     $homeworkContextReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$homeworkConversationId/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain how a learner can review the question requirements.' }
     Assert-Status $homeworkContextReply 200 'student asks a conceptual question with assigned homework context'
     Assert-True (@($homeworkContextReply.Json.sources | Where-Object { $_.assessment_id -eq $homeworkId -and $_.title -eq $homeworkTitle }).Count -eq 1) 'assistant response cites the linked homework'
     $homeworkMockStats = Get-MockStats
     $homeworkModelPayload = ConvertTo-Json -InputObject $homeworkMockStats.lastGenerationMessages -Depth 30 -Compress
-    Assert-True ($homeworkModelPayload.Contains($assignedHomeworkPrompt)) 'model receives the student-specific assigned homework question'
-    foreach ($prompt in $allHomeworkPrompts | Where-Object { $_ -ne $assignedHomeworkPrompt }) {
-        Assert-True (-not $homeworkModelPayload.Contains($prompt)) "model omits unassigned homework question $prompt"
+    Assert-True ($homeworkModelPayload.Contains($assignedHomeworkMarker)) 'model receives the student-specific assigned homework question'
+    foreach ($questionId in $homeworkPromptMarkers.Keys | Where-Object { $_ -ne $assignedHomeworkId }) {
+        $marker = [string]$homeworkPromptMarkers[$questionId]
+        Assert-True (-not $homeworkModelPayload.Contains($marker)) "model omits unassigned homework question $marker"
     }
     Assert-True (-not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_ANSWER_481') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_EXPLANATION_672') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_TEST_INPUT_952') -and -not $homeworkModelPayload.Contains('PRIVATE_HOMEWORK_TEST_EXPECTED_731')) 'model context omits answer keys, explanations, and hidden Java tests'
 
