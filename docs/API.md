@@ -25,6 +25,8 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 评论 | /classes/{id}/comments |
 | 学习记录 | /classes/{class}/items/{item}/learning、/classes/{class}/progress |
 | 统计 | /classes/{class}/statistics、/classes/{class}/assessment-statistics |
+
+学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
 | 题库和考试 | /classes/{class}/questions、/classes/{class}/assessments、/assessments/{id} |
 | 作答 | /assessments/{id}/start、/attempts/{id}/answers、/attempts/{id}/submit |
 | 评分 | /attempts/{id}/grade、/attempts/{id}/regrade |
@@ -80,4 +82,4 @@ GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
-AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines，可选 max_calls。每个维度有 name 与 max，满分合计为 100；max_calls 必须不少于审阅轮次且不超过服务器 QUALITY_MAX_CALLS_PER_JOB。质量报告记录实际模型调用次数和额度，默认独立保存。教师可 POST /attempts/{id}/quality/{report}/apply 并提供 0 至 1 的 weight，将质量分按指定权重与功能判题分合并。相似度报告返回相似比例及双方相似代码行范围。质量报告与相似度结果仅教师可见。
+AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines，可选 max_calls。每个维度有 name 与 max，满分合计为 100；max_calls 必须不少于审阅轮次且不超过服务器当前配置的调用上限。质量报告记录执行时的模型名称、模型接口地址、实际模型调用次数和额度，不保存 API 密钥，默认独立保存。教师可 POST /attempts/{id}/quality/{report}/apply 并提供 0 至 1 的 weight，将质量分按指定权重与功能判题分合并。相似度报告返回相似比例及双方相似代码行范围。质量报告与相似度结果仅教师可见。
