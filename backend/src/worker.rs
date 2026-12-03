@@ -204,7 +204,7 @@ async fn execute(
             tracing::warn!(%id,%error,"background processing failed");
             let message = error.to_string();
             let non_retryable = kind == "quality" && message.contains("模型评分格式无效");
-            sqlx::query("UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,available_at=CASE WHEN $4 THEN now() ELSE now()+interval '20 seconds' END,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'")
+            sqlx::query("UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,log=RIGHT(COALESCE(log,'')||E'\\nerror='||$3,16000),available_at=CASE WHEN $4 THEN now() ELSE now()+interval '20 seconds' END,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'")
                 .bind(id)
                 .bind(lease)
                 .bind(message.chars().take(2000).collect::<String>())
@@ -371,6 +371,18 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let sample_seconds = options["sample_seconds"]
         .as_u64()
         .filter(|value| (1..=60).contains(value));
+    let start_log = format!(
+        "video start encoder={encoder} sample_seconds={} options={options}",
+        sample_seconds
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "full".into())
+    );
+    sqlx::query("UPDATE jobs SET log=RIGHT(COALESCE(log,'')||E'\\n'||$3,16000),updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'")
+        .bind(id)
+        .bind(lease)
+        .bind(start_log)
+        .execute(&app.db)
+        .await?;
     let progress_duration = sample_seconds
         .map(|value| duration.min(value as f64))
         .unwrap_or(duration)
@@ -506,6 +518,12 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
             .execute(&mut *tx)
             .await?;
     }
+    sqlx::query("UPDATE jobs SET log=RIGHT(COALESCE(log,'')||E'\\n'||$3,16000) WHERE id=$1 AND lease_id=$2 AND status='running'")
+        .bind(id)
+        .bind(lease)
+        .bind(format!("video completed size={size}"))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(
         json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":sample_seconds.is_none()&&size<(original_size as u64),"sample_seconds":sample_seconds,"encoding":options}),
