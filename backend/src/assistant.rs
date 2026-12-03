@@ -217,7 +217,10 @@ fn source_citation(source: &Value, query: &str) -> Value {
     }
     let (section, excerpt) = matched.unwrap_or((first_section, first));
     let mut parts = Vec::new();
-    if let Some(collection) = source["collection_name"].as_str().filter(|value| !value.is_empty()) {
+    if let Some(collection) = source["collection_name"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+    {
         parts.push(collection.to_owned());
     }
     if let Some(chapter) = source["chapter"].as_str().filter(|value| !value.is_empty()) {
