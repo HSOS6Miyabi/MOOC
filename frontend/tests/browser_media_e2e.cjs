@@ -120,17 +120,23 @@ async function main() {
     }, adminToken);
     check('administrator login succeeds for browser media checks', login.status === 200, login);
 
-    const versionChoicePolicy = await page.evaluate(async () => {
-      const { needsTeacherVersionChoice } = await import('/src/components/VideoUpload.tsx');
+    const videoUploadPolicies = await page.evaluate(async () => {
+      const { needsTeacherVersionChoice, encodingParameterSummary } = await import('/src/components/VideoUpload.tsx');
       return {
         smaller: needsTeacherVersionChoice(1000, 900),
         equal: needsTeacherVersionChoice(1000, 1000),
         larger: needsTeacherVersionChoice(1000, 1200),
+        browserVp9: encodingParameterSummary('browser','libvpx-vp9',31,4,20,'medium','p6'),
+        serverNvenc: encodingParameterSummary('server','h264_nvenc',24,2,18,'medium','p7'),
       };
     });
     check('video upload asks the teacher to choose when encoding is not smaller',
-      versionChoicePolicy.smaller === false && versionChoicePolicy.equal === true && versionChoicePolicy.larger === true,
-      versionChoicePolicy);
+      videoUploadPolicies.smaller === false && videoUploadPolicies.equal === true && videoUploadPolicies.larger === true,
+      videoUploadPolicies);
+    check('trial encoding records the actual encoder and quality parameters',
+      videoUploadPolicies.browserVp9 === '浏览器 · WebM / VP9 · CRF 31 · cpu-used=4' &&
+      videoUploadPolicies.serverNvenc === '服务器 · H.264 / NVENC · CQ 18 · preset=p7',
+      videoUploadPolicies);
 
     const runtimeBeforeEncoding = runtimeRequests.length;
     const encoded = await page.evaluate(async payload => {
