@@ -35,6 +35,10 @@ export function encodingParameterSummary(method:'server'|'browser',encoder:strin
  if(encoder==='libx264')return `服务器 · H.264 / x264 · CRF ${Math.min(crf,51)} · preset=${x264Preset}`;
  return `服务器 · ${encoder==='h264_nvenc'?'H.264':'HEVC'} / NVENC · CQ ${cq} · preset=${nvencPreset}`;
 }
+export function synchronizedTrialTime(sourceTime:number,targetDuration:number){
+ if(!Number.isFinite(sourceTime)||!Number.isFinite(targetDuration)||sourceTime<0||targetDuration<=0)return null;
+ return Math.min(sourceTime,targetDuration);
+}
 
 export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>void;onBusy:(value:boolean)=>void}){
  const [optimize,setOptimize]=useState(true);
@@ -105,9 +109,9 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   return base;
  }
  function syncTrialPosition(source:HTMLVideoElement|null,target:HTMLVideoElement|null){
-  if(!source||!target||!Number.isFinite(source.currentTime)||!Number.isFinite(target.duration))return;
-  const next=Math.min(source.currentTime,target.duration||source.currentTime);
-  if(Math.abs(target.currentTime-next)>0.05)target.currentTime=next;
+  if(!source||!target)return;
+  const next=synchronizedTrialTime(source.currentTime,target.duration);
+  if(next!==null&&Math.abs(target.currentTime-next)>0.05)target.currentTime=next;
  }
  async function readySource(signal:AbortSignal){
   if(!file)throw new Error('请选择视频文件。');
