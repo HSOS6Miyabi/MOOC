@@ -209,6 +209,32 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
             if !java_identifier(entry) {
                 return Err(bad("Java 入口类名称无效"));
             }
+            if question.get("samples").is_none() || question["samples"].is_null() {
+                question["samples"] = json!([]);
+            }
+            let samples = question["samples"].as_array().ok_or(bad("公开样例格式无效"))?;
+            if samples.len() > 20
+                || samples.iter().any(|sample| {
+                    !sample["input"].is_string()
+                        || !sample["expected"].is_string()
+                        || sample["input"].as_str().unwrap().len() > 65536
+                        || sample["expected"].as_str().unwrap().len() > 65536
+                })
+            {
+                return Err(bad("公开样例数量、格式或长度无效"));
+            }
+            if question.get("dependencies").is_none() || question["dependencies"].is_null() {
+                question["dependencies"] = json!([]);
+            }
+            let dependencies = question["dependencies"]
+                .as_array()
+                .ok_or(bad("教师依赖源码格式无效"))?;
+            if dependencies.len() > 20 {
+                return Err(bad("教师依赖源码最多 20 份"));
+            }
+            if !dependencies.is_empty() {
+                validate_files(&question["dependencies"])?;
+            }
             if mode == "stdin" {
                 let tests = question["tests"]
                     .as_array()
@@ -1357,7 +1383,7 @@ async fn run(
         ));
     }
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"stdin":stdin,"entrypoint":question["entrypoint"].as_str().unwrap_or("Main"),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&app.db).await?;
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"stdin":stdin,"entrypoint":question["entrypoint"].as_str().unwrap_or("Main"),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&app.db).await?;
     Ok(Json(json!({"job_id":job})))
 }
 async fn attempt_job(
