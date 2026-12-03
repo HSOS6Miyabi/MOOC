@@ -1117,7 +1117,7 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '学习与成绩统计' }).click();
   await teacher.getByLabel('集合').selectOption(result.ids.collectionId);
-  await teacher.getByLabel('课程').selectOption(result.ids.itemId);
+  await teacher.getByLabel('课程', { exact: true }).selectOption(result.ids.itemId);
   await teacher.getByLabel('学生').selectOption({ label: `${config.users.student.displayName} ${config.users.student.studentNo}` });
   const learningDates = await teacher.evaluate(() => {
     const format = value => {
