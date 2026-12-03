@@ -646,6 +646,22 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '作答与安全模式' }).click();
   await teacher.getByRole('button', { name: '查看作答' }).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('Java stdin task') || document.body.innerText.includes('Read an integer and print twice its value.'));
+  const qualityReviewToggle = teacher.getByRole('button', { name: '代码质量审阅' });
+  await qualityReviewToggle.click();
+  const qualityPanel = teacher.locator('.quality-review');
+  await teacher.waitForFunction(() => document.querySelector('.quality-review')?.textContent?.includes('服务器上限 3 次'));
+  const qualityRounds = qualityPanel.getByLabel('审阅轮次');
+  const qualityBudget = qualityPanel.getByLabel('单任务模型调用额度');
+  check('quality review UI obeys the server model-call cap',
+    await qualityRounds.locator('option[value="5"]').isDisabled() &&
+    await qualityBudget.getAttribute('max') === '3' &&
+    Number(await qualityBudget.inputValue()) <= 3,
+    {
+      fiveRoundsDisabled: await qualityRounds.locator('option[value="5"]').isDisabled(),
+      maxCalls: await qualityBudget.inputValue(),
+      maxAttribute: await qualityBudget.getAttribute('max')
+    });
+  await teacher.getByRole('button', { name: '收起代码质量审阅' }).click();
   const scoreFields = teacher.getByLabel('评分');
   const feedbackFields = teacher.getByLabel('评语');
   await scoreFields.nth(0).fill('2');
