@@ -4,7 +4,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
 };
@@ -12,6 +12,12 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use std::sync::Arc;
 use uuid::Uuid;
+
+#[derive(serde::Deserialize, Default)]
+struct StatisticsFilters {
+    from: Option<chrono::DateTime<chrono::Utc>>,
+    until: Option<chrono::DateTime<chrono::Utc>>,
+}
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -142,6 +148,7 @@ async fn statistics(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(filters): Query<StatisticsFilters>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
@@ -150,12 +157,14 @@ async fn statistics(
  .bind(class).fetch_one(&app.db).await?;
     let students:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'name',u.display_name,'student_no',u.student_no,'completed',count(p.item_id) FILTER(WHERE p.completed),'active_seconds',COALESCE(sum(p.active_seconds),0),'last_active',max(p.updated_at)) FROM members m JOIN users u ON u.id=m.user_id LEFT JOIN progress p ON p.user_id=u.id AND p.class_id=m.class_id AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE i.id=p.item_id AND i.revision=p.revision AND NOT i.deleted AND NOT c.deleted AND c.published AND cc.class_id=m.class_id AND (cc.open_at IS NULL OR cc.open_at<=now())) WHERE m.class_id=$1 AND m.status='active' AND m.role='student' AND ($2 OR u.id=$3) GROUP BY u.id ORDER BY u.display_name")
  .bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
-    let courses:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'kind',i.kind,'chapter',i.chapter,'completed',count(p.user_id) FILTER(WHERE p.completed),'started',count(p.user_id),'active_seconds',COALESCE(sum(p.active_seconds),0)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN progress p ON p.item_id=i.id AND p.revision=i.revision AND p.class_id=cc.class_id AND ($2 OR p.user_id=$3) AND EXISTS(SELECT 1 FROM members m WHERE m.user_id=p.user_id AND m.class_id=p.class_id AND m.role='student' AND m.status='active') WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) GROUP BY i.id ORDER BY i.position,i.title")
+    let courses:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'kind',i.kind,'chapter',i.chapter,'collection_id',c.id,'collection_name',c.name,'completed',count(p.user_id) FILTER(WHERE p.completed),'started',count(p.user_id),'active_seconds',COALESCE(sum(p.active_seconds),0)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN progress p ON p.item_id=i.id AND p.revision=i.revision AND p.class_id=cc.class_id AND ($2 OR p.user_id=$3) AND EXISTS(SELECT 1 FROM members m WHERE m.user_id=p.user_id AND m.class_id=p.class_id AND m.role='student' AND m.status='active') WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) GROUP BY i.id,c.id,c.name ORDER BY cc.position,i.position,i.title")
  .bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
-    let daily:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('date',created_at::date,'active_seconds',sum(COALESCE((payload->>'active_seconds')::double precision,0)),'students',count(DISTINCT user_id)) FROM learning_events WHERE class_id=$1 AND ($2 OR user_id=$3) AND created_at>now()-interval '30 days' GROUP BY created_at::date ORDER BY created_at::date")
- .bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
+    let activity:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('user_id',le.user_id,'item_id',le.item_id,'active_seconds',sum(COALESCE((le.payload->>'active_seconds')::double precision,0)),'last_active',max(le.created_at)) FROM learning_events le JOIN items i ON i.id=le.item_id JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id AND cc.class_id=le.class_id JOIN members m ON m.class_id=le.class_id AND m.user_id=le.user_id WHERE le.class_id=$1 AND ($2 OR le.user_id=$3) AND m.role='student' AND m.status='active' AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($4::timestamptz IS NULL OR le.created_at>=$4) AND ($5::timestamptz IS NULL OR le.created_at<=$5) GROUP BY le.user_id,le.item_id")
+ .bind(class).bind(manage).bind(user.id).bind(filters.from).bind(filters.until).fetch_all(&app.db).await?;
+    let daily:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('date',le.created_at::date,'active_seconds',sum(COALESCE((le.payload->>'active_seconds')::double precision,0)),'students',count(DISTINCT le.user_id)) FROM learning_events le JOIN items i ON i.id=le.item_id JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id AND cc.class_id=le.class_id JOIN members m ON m.class_id=le.class_id AND m.user_id=le.user_id WHERE le.class_id=$1 AND ($2 OR le.user_id=$3) AND m.role='student' AND m.status='active' AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND le.created_at>=COALESCE($4::timestamptz,now()-interval '30 days') AND ($5::timestamptz IS NULL OR le.created_at<=$5) GROUP BY le.created_at::date ORDER BY le.created_at::date")
+ .bind(class).bind(manage).bind(user.id).bind(filters.from).bind(filters.until).fetch_all(&app.db).await?;
     let details:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(p) FROM progress p JOIN items i ON i.id=p.item_id AND i.revision=p.revision JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id AND cc.class_id=p.class_id JOIN members m ON m.class_id=p.class_id AND m.user_id=p.user_id WHERE p.class_id=$1 AND ($2 OR p.user_id=$3) AND m.status='active' AND m.role='student' AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now())").bind(class).bind(manage).bind(user.id).fetch_all(&app.db).await?;
     Ok(Json(
-        json!({"total_courses":total,"students":students,"courses":courses,"daily":daily,"details":details,"can_manage":manage}),
+        json!({"total_courses":total,"students":students,"courses":courses,"activity":activity,"daily":daily,"details":details,"can_manage":manage}),
     ))
 }
