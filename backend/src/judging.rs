@@ -34,6 +34,14 @@ fn files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
     Ok(value.as_array().unwrap().iter().map(|file|json!({"name":format!("{prefix}/{}",file["name"].as_str().unwrap()),"content":file["content"].as_str().unwrap().trim_start_matches('\u{feff}')})).collect())
 }
 
+fn optional_files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
+    if value.as_array().is_some_and(Vec::is_empty) || value.is_null() {
+        Ok(Vec::new())
+    } else {
+        files(value, prefix)
+    }
+}
+
 const MAX_JUDGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 fn decode_response(bytes: &[u8]) -> anyhow::Result<Value> {
@@ -103,7 +111,11 @@ fn failure(result: &Value) -> Option<&'static str> {
 }
 
 pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
-    let source = files(&payload["files"], "student")?;
+    let mut source = files(&payload["files"], "student")?;
+    source.extend(optional_files(
+        &payload["dependencies"],
+        "student/__smartcourse_dependencies",
+    )?);
     let entry = payload["entrypoint"].as_str().unwrap_or("Main");
     anyhow::ensure!(assessment::java_identifier(entry), "invalid entrypoint");
     let memory = payload["memory_limit_mb"].as_i64().unwrap_or(512);
@@ -145,7 +157,11 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .as_array()
         .and_then(|values| values.iter().find(|q| q["id"] == key))
         .ok_or_else(|| anyhow::anyhow!("question not found"))?;
-    let sources = files(&answers[key]["files"], "student")?;
+    let mut sources = files(&answers[key]["files"], "student")?;
+    sources.extend(optional_files(
+        &question["dependencies"],
+        "student/__smartcourse_dependencies",
+    )?);
     let time = question["time_limit_ms"].as_i64().unwrap_or(3000);
     let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
     let heap = (memory / 2).clamp(16, 1536).to_string();
