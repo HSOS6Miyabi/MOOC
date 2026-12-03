@@ -601,6 +601,8 @@ COMMIT;
     Assert-True ($snapshotResume.Json.resumed -eq $true -and $snapshotResume.Json.attempt_id -eq $snapshotAttemptId) 'resume keeps the same attempt and snapshot'
     $otherSessionStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$snapshotId/start" -Cookie $studentAAltCookie -Origin $AllowedOrigin
     Assert-Status $otherSessionStart 409 'single-session examination rejects a second login session'
+    $startConflictEvents = [int](Invoke-DbSql -Sql "SELECT count(*) FROM exam_events WHERE attempt_id='$snapshotAttemptId' AND kind='device_conflict' AND details->>'source'='assessment_start';")
+    Assert-True ($startConflictEvents -eq 1) 'second login session conflict is recorded on the server'
     $studentSessionReset = Invoke-Api -Method POST -Path "/api/v1/attempts/$snapshotAttemptId/reset-session" -Cookie $studentAAltCookie -Origin $AllowedOrigin
     Assert-Status $studentSessionReset 403 'student cannot reset an attempt session'
     $teacherSessionReset = Invoke-Api -Method POST -Path "/api/v1/attempts/$snapshotAttemptId/reset-session" -Cookie $teacherCookie -Origin $AllowedOrigin
@@ -610,6 +612,8 @@ COMMIT;
     Assert-True ($snapshotSessionTakeover.Json.resumed -eq $true -and $snapshotSessionTakeover.Json.attempt_id -eq $snapshotAttemptId) 'session reset preserves the existing attempt'
     $snapshotOldSessionDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$snapshotAttemptId" -Cookie $studentACookie
     Assert-Status $snapshotOldSessionDetail 409 'previous session loses edit access after session reset'
+    $accessConflictEvents = [int](Invoke-DbSql -Sql "SELECT count(*) FROM exam_events WHERE attempt_id='$snapshotAttemptId' AND kind='device_conflict' AND details->>'source'='attempt_access';")
+    Assert-True ($accessConflictEvents -eq 1) 'stale session access conflict is recorded on the server'
     $snapshotCookie = $studentAAltCookie
 
     $snapshotDetail1 = Invoke-Api -Method GET -Path "/api/v1/attempts/$snapshotAttemptId" -Cookie $snapshotCookie
@@ -687,6 +691,8 @@ COMMIT;
             entrypoint = 'Main'
             time_limit_ms = 3000
             memory_limit_mb = 512
+            samples = @(@{ input = 'PUBLIC_SAMPLE_INPUT_2026'; expected = 'PUBLIC_SAMPLE_OUTPUT_2026' })
+            dependencies = @(@{ name = 'TeacherDependency.java'; content = 'public class TeacherDependency { static int value(){ return 42; } }' })
             tests = @(@{ input = 'PRIVATE_TEST_INPUT_481'; expected = 'PRIVATE_TEST_EXPECTED_927'; weight = 1 })
         },
         @{ id = 'private-open'; type = 'open'; prompt = 'Private assessment open response'; points = 3 }
@@ -713,6 +719,9 @@ COMMIT;
     $privateAttemptConfigJson = ConvertTo-Json -InputObject $privateAttempt.Json.config -Depth 10 -Compress
     Assert-True (-not $privateAttemptConfigJson.Contains('PRIVATE_CONFIG_MARKER_733')) 'student attempt omits unapproved configuration fields'
     Assert-True (-not $privateVisibleJson.Contains('PRIVATE_ANSWER_NOTE_381') -and -not $privateVisibleJson.Contains('PRIVATE_TEST_INPUT_481') -and -not $privateVisibleJson.Contains('PRIVATE_TEST_EXPECTED_927') -and -not $privateVisibleJson.Contains('PRIVATE_OPTION_MARKER_222')) 'student attempt omits private explanations, hidden tests, and extra option fields'
+    $privateJavaVisible = @($privateAttempt.Json.questions | Where-Object { $_.id -eq 'private-java' })[0]
+    Assert-True (@($privateJavaVisible.samples).Count -eq 1 -and $privateJavaVisible.samples[0].input -eq 'PUBLIC_SAMPLE_INPUT_2026' -and $privateJavaVisible.samples[0].expected -eq 'PUBLIC_SAMPLE_OUTPUT_2026') 'student attempt exposes configured Java public samples'
+    Assert-True (-not ($privateJavaVisible.Keys -contains 'dependencies') -and -not $privateVisibleJson.Contains('TeacherDependency')) 'student attempt omits teacher dependency source'
     foreach ($question in $privateAttempt.Json.questions) {
         Assert-True (-not ($question.Keys -contains 'answer') -and -not ($question.Keys -contains 'tests') -and -not ($question.Keys -contains 'explanation')) "student view omits private fields for $($question.id)"
     }
@@ -732,6 +741,7 @@ COMMIT;
     $privateTeacherAttempt = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId" -Cookie $teacherCookie
     Assert-Status $privateTeacherAttempt 200 'teacher reads the submitted attempt and private grader data'
     Assert-True (@($privateTeacherAttempt.Json.questions | Where-Object { $_.id -eq 'private-java' })[0].tests[0].input -eq 'PRIVATE_TEST_INPUT_481') 'teacher can inspect hidden Java test data'
+    Assert-True (@($privateTeacherAttempt.Json.questions | Where-Object { $_.id -eq 'private-java' })[0].dependencies[0].name -eq 'TeacherDependency.java') 'teacher can inspect configured hidden Java dependencies'
     Assert-True ($privateTeacherAttempt.Json.config.private_marker -eq 'PRIVATE_CONFIG_MARKER_733') 'teacher attempt view retains its full configuration'
     $firstJudgeGeneration = Invoke-DbSql -Sql "SELECT payload->>'generation' FROM jobs WHERE kind='judge' AND payload->>'attempt_id'='$privateAttemptId' ORDER BY created_at;"
     Assert-True ($firstJudgeGeneration -eq '1') 'first asynchronous judging job uses generation one'
