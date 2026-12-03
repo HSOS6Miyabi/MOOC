@@ -151,6 +151,7 @@ pub fn public_questions(questions: &Value, reveal: bool) -> Value {
                             "starter_files",
                             "entrypoint",
                             "judge_mode",
+                            "exact_output",
                             "time_limit_ms",
                             "memory_limit_mb",
                             "topics",
@@ -244,7 +245,10 @@ mod tests {
             "explanation":"private explanation",
             "tests":[{"input":"private"}],
             "junit":"private junit",
+            "junit_classes":["HiddenTest"],
+            "junit_weights":{"HiddenTest":3},
             "dependencies":["private dependency"],
+            "exact_output":true,
             "prompt":"public prompt",
             "attachments":[{"id":"00000000-0000-0000-0000-000000000001","name":"figure.webp","media_type":"image/webp","preview_ready":false}]
         }]);
@@ -252,8 +256,17 @@ mod tests {
         let public = public_questions(&questions, false);
         let item = &public[0];
         assert_eq!(item["prompt"], "public prompt");
+        assert_eq!(item["exact_output"], true);
         assert_eq!(item["attachments"][0]["name"], "figure.webp");
-        for key in ["answer", "explanation", "tests", "junit", "dependencies"] {
+        for key in [
+            "answer",
+            "explanation",
+            "tests",
+            "junit",
+            "junit_classes",
+            "junit_weights",
+            "dependencies",
+        ] {
             assert!(item.get(key).is_none(), "{key} should be removed");
         }
         assert_eq!(public_questions(&questions, true), questions);
