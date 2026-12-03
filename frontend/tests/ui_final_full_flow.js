@@ -777,13 +777,40 @@ async (sourcePage) => {
   check('teacher imports and validates the secure-exam roster by student number',
     (await teacher.locator('label.checkbox').filter({ hasText: config.users.student.studentNo }).locator('input[type="checkbox"]').isChecked()),
     { studentNo: config.users.student.studentNo });
+
+  await student.goto(origin);
+  await student.getByRole('button', { name: new RegExp(className) }).click();
+  await student.getByRole('button', { name: '问 AI' }).click();
+  await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'visible' });
+  const delayedAssistantMarker = 'DELAY_ASSISTANT_STREAM_2026';
+  await student.getByLabel('向 AI 提问').fill(`${delayedAssistantMarker} Explain how to inspect a type mismatch without giving an assignment solution.`);
+  const delayedAssistantRequestPromise = student.waitForRequest(request =>
+    request.method() === 'POST' &&
+    /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(request.url()).pathname) &&
+    (request.postData() || '').includes(delayedAssistantMarker)
+  );
+  const delayedAssistantFailurePromise = student.waitForEvent('requestfailed', {
+    predicate: request =>
+      request.method() === 'POST' &&
+      /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(request.url()).pathname) &&
+      (request.postData() || '').includes(delayedAssistantMarker),
+    timeout: 15000
+  });
+  await student.getByLabel('发送问题').click();
+  await delayedAssistantRequestPromise;
+
   const secureResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/secure`);
   await teacher.getByRole('button', { name: '启用安全考试' }).click();
   const secureResponse = await secureResponsePromise;
   check('teacher enables a time-limited secure roster for the student', secureResponse.status() === 200, { status: secureResponse.status(), participant: config.users.student.username });
-
-  await student.goto(origin);
+  await student.evaluate(() => window.dispatchEvent(new Event('access-mode-changed')));
   await student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 });
+  const delayedAssistantFailure = await delayedAssistantFailurePromise;
+  check('secure-exam activation aborts an in-progress AI browser request and removes the assistant UI',
+    Boolean(delayedAssistantFailure.failure()) &&
+    await student.getByRole('region', { name: '问 AI' }).count() === 0,
+    { failure: delayedAssistantFailure.failure()?.errorText || null });
+
   const secureStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/start`);
   await student.getByRole('button', { name: '进入考试' }).click();
   const secureStartResponse = await secureStartPromise;

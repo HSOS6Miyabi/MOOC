@@ -16,7 +16,7 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
  const [showContext,setShowContext]=useState(false);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
- const generation=useRef(0),bottom=useRef<HTMLDivElement>(null);
+ const generation=useRef(0),bottom=useRef<HTMLDivElement>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
   const check=()=>void request('/assistant/options').then(value=>{setAvailable(value.available);setConfigured(value.configured);}).catch(()=>setAvailable(false));
@@ -24,7 +24,9 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
   const timer=setInterval(check,15000);
   return()=>clearInterval(timer);
  },[classId]);
+ useEffect(()=>()=>{generation.current++;streamController.current?.abort();streamController.current=null;},[]);
  useEffect(()=>{
+  streamController.current?.abort();streamController.current=null;
   generation.current++;
   setConversation(null);setMessages([]);setError('');setBusy(false);
   setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
@@ -50,6 +52,9 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
   if(!text.trim()||busy||!available)return;
   setBusy(true);setError('');
   const current=generation.current,content=text.trim();
+  const controller=new AbortController();
+  streamController.current?.abort();
+  streamController.current=controller;
   const context={selected_text:selectedText.trim(),error:errorText.trim(),code:codeText.trim()};
   setText('');
   try{
@@ -73,16 +78,18 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
     }else if(event==='done'){
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:message.server_id||data?.id||pendingId,server_id:undefined}:message));
     }
-   });
+   },controller.signal);
    if(current===generation.current){
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
    }
   }catch(e){
+   if((e as Error).name==='AbortError')return;
    if(current===generation.current){
     setMessages(previous=>previous.filter(message=>!String(message.id||'').startsWith('pending-ai-')||message.content));
     setError((e as Error).message);setText(content);
    }
   }finally{
+   if(streamController.current===controller)streamController.current=null;
    if(current===generation.current)setBusy(false);
   }
  }

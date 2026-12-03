@@ -8,6 +8,8 @@ const stats = {
   lastGenerationMessages: [],
 };
 
+const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
 function jsonResponse(response, status, value) {
   const body = Buffer.from(JSON.stringify(value));
   response.writeHead(status, {
@@ -115,6 +117,9 @@ const server = http.createServer(async (request, response) => {
     stats.lastGenerationMessages = messages;
     const lastUser = [...messages].reverse().find((message) => message.role === "user");
     const question = String(lastUser?.content ?? "");
+    if (question.includes("DELAY_ASSISTANT_STREAM_2026")) {
+      await delay(6000);
+    }
     content = question.includes("FORCE_UNSAFE_OUTPUT")
       ? "MOCK_UNSAFE_FINAL: 可直接提交的完整解答。"
       : "先列出已知条件，再逐步检查每个推理步骤。你可以用一个独立的小例子验证结果。";

@@ -1,6 +1,6 @@
 # 功能实施记录
 
-CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增跨班角色专项断言、CAS 邀请登录返回地址保留和安全考试操作历史，因此 R01、R02、R11、R20 在新一轮完整流程成功前保持“待测试”；R22 的托管 Linux CI 范围继续沿用 run #311 的验证结果，WSL2 Ubuntu2 实际集成保持“待测试（目标环境）”。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增跨班角色专项断言、CAS 邀请登录返回地址保留和安全考试操作历史，因此 R01、R02、R11、R18、R20 在新一轮完整流程成功前保持“待测试”；R22 的托管 Linux CI 范围继续沿用 run #311 的验证结果，WSL2 Ubuntu2 实际集成保持“待测试（目标环境）”。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -21,10 +21,10 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #311） | 单元测试、媒体/Java/质量/相似度专项 |
 | R16 | PC 与手机及 Chromium、Edge、Firefox、WebKit 兼容 | 已验证（CI run #311） | frontend/tests/browser_compatibility.cjs、动态 UI |
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、教师计分权重、相似度及相似行位置 | 已验证（CI run #311） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
-| R18 | AI 助教、班级资料检索/出处、提示词/额度/优先级、考试禁用和学术诚信限制 | 已验证（CI run #311） | tests/assistant_http.ps1 |
+| R18 | AI 助教、班级资料检索/出处、提示词/额度/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（助教请求终止变更；此前范围已由 CI run #311 验证） | tests/assistant_http.ps1、动态三角色 UI |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #311） | 资产接口、媒体/浏览器流程 |
 | R20 | 安全考试名单、学号导入、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 待测试（操作历史变更；此前范围已由 CI run #311 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2；托管 Linux CI 范围已由 CI run #311 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 
-CI run #311 是未修改范围的当前验证记录；R01 的跨班角色专项断言、R02/R11 的 CAS 邀请返回地址和 R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU、机构实际 CAS/LDAP 和 WSL2 Ubuntu2 仍需要相应目标环境完成完整流程。
+CI run #311 是未修改范围的当前验证记录；R01 的跨班角色专项断言、R02/R11 的 CAS 邀请返回地址、R18 的助教请求主动终止和 R20 的安全考试操作历史与行为控制变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU、机构实际 CAS/LDAP 和 WSL2 Ubuntu2 仍需要相应目标环境完成完整流程。
