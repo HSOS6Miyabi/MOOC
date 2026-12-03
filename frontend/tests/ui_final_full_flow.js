@@ -1150,6 +1150,26 @@ async (sourcePage) => {
 
   await admin.goto(origin);
   await admin.getByRole('button', { name: /用户与角色/ }).click();
+  await admin.getByLabel('兼容接口地址').fill('http://127.0.0.1:18315/v1');
+  await admin.getByLabel('模型名称').fill('ui-administrator-model');
+  const uiAiSecret = 'ui-server-only-ai-secret-2026';
+  await admin.getByLabel('API 密钥').fill(uiAiSecret);
+  await admin.getByLabel('请求超时（秒）').fill('41');
+  await admin.getByLabel('每名学生每分钟助教问题数').fill('8');
+  await admin.getByLabel('单次代码审阅模型调用上限').fill('11');
+  const aiSettingsPromise = admin.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/v1/admin/ai-settings');
+  await admin.getByRole('button', { name: '保存 AI 配置' }).click();
+  const aiSettingsResponse = await aiSettingsPromise;
+  const aiSettingsPayload = await aiSettingsResponse.json();
+  check('administrator configures server-side AI settings without receiving the API key',
+    aiSettingsResponse.status() === 200 &&
+    aiSettingsPayload.model === 'ui-administrator-model' &&
+    aiSettingsPayload.api_key_configured === true &&
+    aiSettingsPayload.timeout_seconds === 41 &&
+    aiSettingsPayload.assistant_rate_limit_per_minute === 8 &&
+    aiSettingsPayload.quality_max_calls_per_job === 11 &&
+    !JSON.stringify(aiSettingsPayload).includes(uiAiSecret),
+    { status: aiSettingsResponse.status(), payload: aiSettingsPayload });
   const selfRole = admin.getByLabel('系统管理员的角色');
   const teacherRole = admin.getByLabel(`${config.users.teacher.displayName}的角色`);
   const selfRoleDisabled = await selfRole.isDisabled();
