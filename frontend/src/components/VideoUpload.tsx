@@ -51,6 +51,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const [status,setStatus]=useState('');
  const [progress,setProgress]=useState(0);
  const [error,setError]=useState('');
+ const [taskLog,setTaskLog]=useState('');
  const [busy,setBusy]=useState(false);
  const [templates,setTemplates]=useState<EncodingTemplate[]>(loadTemplates);
  const [templateName,setTemplateName]=useState('');
@@ -88,6 +89,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   setSourceAsset(null);
   setStatus('');
   setProgress(0);
+  setTaskLog('');
   clearTrial();
   setFinalSize(null);
   setPendingChoice(null);
@@ -128,6 +130,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    await wait(signal);
    const value=await request<any>(`/jobs/${id}`,'GET',undefined,signal);
    setProgress((value.progress||0)*100);
+   setTaskLog(String(value.log||''));
    if(value.status==='completed')return value;
    if(['failed','cancelled'].includes(value.status))throw new Error(value.error||'服务器编码未完成');
   }
@@ -136,7 +139,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   if(!file)return;
   const controller=new AbortController();
   control.current=controller;
-  setBusy(true);onBusy(true);setError('');setProgress(0);
+  setBusy(true);onBusy(true);setError('');setProgress(0);setTaskLog('');
   try{
    let asset:Asset;
    let original:Asset|null=null;
@@ -266,6 +269,8 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
   <div className="actions"><button disabled={busy||!file||!!pendingChoice} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
   {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
+  {taskLog&&<details className="upload-box"><summary>服务器编码日志</summary><pre>{taskLog}</pre></details>}
+  {error&&<p className="error" role="alert">{error}</p>}
   {busy&&<progress max={100} value={progress}/>}
  </div>;
 }
