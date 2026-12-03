@@ -212,7 +212,9 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
             if question.get("samples").is_none() || question["samples"].is_null() {
                 question["samples"] = json!([]);
             }
-            let samples = question["samples"].as_array().ok_or(bad("公开样例格式无效"))?;
+            let samples = question["samples"]
+                .as_array()
+                .ok_or(bad("公开样例格式无效"))?;
             if samples.len() > 20
                 || samples.iter().any(|sample| {
                     !sample["input"].is_string()
