@@ -236,6 +236,12 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 validate_files(&question["dependencies"])?;
             }
             if mode == "stdin" {
+                if question.get("exact_output").is_some()
+                    && !question["exact_output"].is_null()
+                    && !question["exact_output"].is_boolean()
+                {
+                    return Err(bad("输出比较规则无效"));
+                }
                 let tests = question["tests"]
                     .as_array()
                     .ok_or(bad("编程题需要测试用例"))?;
