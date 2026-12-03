@@ -387,6 +387,7 @@ async (sourcePage) => {
   await student.getByRole('button', { name: new RegExp(resourceName) }).click();
 
   await student.getByRole('button', { name: pdfTitle }).click();
+  await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.getAttribute('max') === '2', null, { timeout: 15000 });
   await student.locator('.pdf-viewer canvas').waitFor({ state: 'visible', timeout: 15000 });
   await student.setViewportSize({ width: 1440, height: 900 });
   await student.waitForTimeout(300);
