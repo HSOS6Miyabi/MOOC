@@ -734,6 +734,7 @@ async (sourcePage) => {
   await teacher.getByLabel('选项 B').fill('4.2');
   await teacher.getByLabel('A 正确答案').check();
   await teacher.getByLabel('仅限一个登录会话作答').check();
+  await teacher.getByLabel('禁用复制粘贴').check();
   await teacher.getByLabel('要求全屏作答').check();
   await teacher.getByLabel('发布给学生').check();
   const examForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
@@ -787,10 +788,32 @@ async (sourcePage) => {
   await student.getByRole('button', { name: '进入考试' }).click();
   const secureStartResponse = await secureStartPromise;
   result.ids.secureAttemptId = (await secureStartResponse.json()).attempt_id;
+  const fullscreenEventPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
+    (response.request().postData() || '').includes('"fullscreen_enter"')
+  );
   await student.getByRole('button', { name: '进入全屏' }).click();
   await student.waitForFunction(() => document.fullscreenElement !== null && document.body.innerText.includes('Which value is an integer?'));
+  const fullscreenEventResponse = await fullscreenEventPromise;
   const fullscreen = await student.evaluate(() => document.fullscreenElement !== null);
-  check('student is restricted to the authorized exam and enters fullscreen', fullscreen && (await student.locator('body').innerText()).includes(examName), { fullscreen });
+  check('student is restricted to the authorized exam and enters fullscreen with an event record',
+    fullscreen && fullscreenEventResponse.status() === 200 && (await student.locator('body').innerText()).includes(examName),
+    { fullscreen, eventStatus: fullscreenEventResponse.status() });
+  const pasteEventPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
+    (response.request().postData() || '').includes('"paste_blocked"')
+  );
+  const pastePrevented = await student.evaluate(() => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  const pasteEventResponse = await pasteEventPromise;
+  check('exam copy-paste control blocks paste and records the behavior event',
+    pastePrevented && pasteEventResponse.status() === 200,
+    { pastePrevented, eventStatus: pasteEventResponse.status() });
   const examRadios = student.locator('input[type="radio"]');
   await examRadios.nth(0).check();
   const secureAnswerPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/answers`);

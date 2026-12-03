@@ -839,7 +839,7 @@ COMMIT;
 
     $secureQuestion = New-SingleQuestion -Id 'secure-choice' -Prompt 'Secure examination question' -Answer 'secure-choice-correct' -Points 3
     $secureQuestion['attachments'] = @(@{ id = $secureAttachmentId; name = 'forged-name.bin'; media_type = 'application/octet-stream' })
-    $secureConfig = @{ duration_minutes = 60; max_attempts = 1; single_session = $true; answer_release_at = [DateTimeOffset]::UtcNow.AddHours(3).ToString('O'); release_scores = $false }
+    $secureConfig = @{ duration_minutes = 60; max_attempts = 1; single_session = $true; disable_copy_paste = $true; require_fullscreen = $true; answer_release_at = [DateTimeOffset]::UtcNow.AddHours(3).ToString('O'); release_scores = $false }
     $secureBody = New-AssessmentBody -Title 'Secure roster examination' -Mode 'exam' -Config $secureConfig -Questions @($secureQuestion)
     $secureCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureBody
     Assert-Status $secureCreate 200 'teacher creates a secure examination'
@@ -947,6 +947,18 @@ COMMIT;
     Assert-Status $secureAttemptWorking 200 'secure student can read their own working attempt'
     Assert-True (-not ($secureAttemptWorking.Json.questions[0].Keys -contains 'answer')) 'secure attempt hides correct answers while working'
     Assert-True ($secureAttemptWorking.Json.questions[0].attachments[0].id -eq $secureAttachmentId) 'secure attempt snapshot includes the approved question attachment'
+    Assert-True ($secureAttemptWorking.Json.config.disable_copy_paste -eq $true -and $secureAttemptWorking.Json.config.require_fullscreen -eq $true) 'secure attempt exposes copy-paste and fullscreen behavior controls'
+    $behaviorKinds = @('visibility_hidden','visibility_visible','fullscreen_enter','fullscreen_exit','paste_blocked','copy_blocked','reconnected')
+    foreach ($behaviorKind in $behaviorKinds) {
+        $behaviorEvent = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/events" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ kind = $behaviorKind; details = @{ source = 'assessment-http'; marker = $behaviorKind } }
+        Assert-Status $behaviorEvent 200 "student records allowed examination behavior event $behaviorKind"
+    }
+    $invalidBehaviorEvent = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/events" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ kind = 'unsupported_client_event'; details = @{} }
+    Assert-Status $invalidBehaviorEvent 400 'examination behavior endpoint rejects an unrecognized event type'
+    $behaviorRows = Invoke-DbSql -Sql "SELECT string_agg(kind,',' ORDER BY kind) FROM exam_events WHERE attempt_id='$secureAttemptId';"
+    foreach ($behaviorKind in $behaviorKinds) {
+        Assert-True ($behaviorRows -match [regex]::Escape($behaviorKind)) "examination behavior event $behaviorKind persists in exam_events"
+    }
     $genericSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/assets/$secureAttachmentId" -Cookie $studentACookie
     Assert-Status $genericSecureAttachment 423 'secure exam blocks the generic asset address even for an exam attachment'
     $scopedSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$secureAttachmentId" -Cookie $studentACookie
