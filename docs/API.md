@@ -57,7 +57,7 @@ POST /classes/{class}/assessments 接收：
 }
 ```
 
-mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，运行公开样例和正式判题时与学生源码一起编译，但学生作答接口会移除该字段。标准输入输出模式的每个隐藏测试可设置 `weight`；`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
+mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，运行公开样例和正式判题时与学生源码一起编译，但学生作答接口会移除该字段。标准输入输出模式的每个隐藏测试可设置 `weight`；JUnit 模式可用 `junit_weights` 按测试类设置权重，未指定的测试类权重为 1。`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
 
 POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果；如果本次作答包含需要后台判定的 Java 题，响应中的 `jobs` 会直接返回题目编号与判题任务编号。重新判分接口同样返回本轮新建的判题任务编号。学生端响应不包含隐藏测试、教师依赖源码或未公布的标准答案。
 
