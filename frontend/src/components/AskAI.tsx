@@ -106,7 +106,7 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
      <small>{message.role==='user'?'我':'AI 助教'}</small>
      <p>{message.content}</p>
      {message.context_count>0&&<small className="muted">已附带 {message.context_count} 项上下文</small>}
-     {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any)=><span key={source.item_id||source.assessment_id}>{source.title}</span>)}</div>}
+     {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any)=><span key={source.item_id||source.assessment_id}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
     </div>)}
     {busy&&<p className="muted">正在思考…</p>}
     <div ref={bottom}/>
