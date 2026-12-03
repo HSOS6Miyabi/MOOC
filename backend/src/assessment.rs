@@ -740,6 +740,13 @@ async fn start(
         if config["single_session"].as_bool().unwrap_or(mode == "exam")
             && working.get::<String, _>("session_token") != session_token(&headers)
         {
+            sqlx::query("INSERT INTO exam_events(id,attempt_id,kind,details) VALUES($1,$2,'device_conflict',$3)")
+                .bind(Uuid::new_v4())
+                .bind(attempt)
+                .bind(json!({"source":"assessment_start"}))
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
             return Err(Error(
                 StatusCode::CONFLICT,
                 "已有其他登录会话正在作答，请联系教师恢复会话".into(),
@@ -830,6 +837,12 @@ async fn attempt_access(
             .unwrap_or(row.get::<String, _>("mode") == "exam")
             && row.get::<String, _>("session_token") != session_token(headers)
         {
+            sqlx::query("INSERT INTO exam_events(id,attempt_id,kind,details) VALUES($1,$2,'device_conflict',$3)")
+                .bind(Uuid::new_v4())
+                .bind(id)
+                .bind(json!({"source":"attempt_access"}))
+                .execute(&app.db)
+                .await?;
             return Err(Error(
                 StatusCode::CONFLICT,
                 "当前会话没有这次作答的编辑权限".into(),
