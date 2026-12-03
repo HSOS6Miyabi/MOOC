@@ -98,9 +98,13 @@ if ($teacherDetail.Status -ne 200 -or $teacherDetail.Json.status -ne 'graded') {
 $grading = $teacherDetail.Json.grading
 $pass = $grading.'q-pass'; $partial=$grading.'q-partial'; $compile=$grading.'q-compile'
 if ($pass.verdict -ne 'accepted' -or [double]$pass.score -ne 4) { throw "pass grading unexpected" }
-if ($partial.verdict -ne 'wrong_answer' -or [double]$partial.score -ne 2) { throw "partial grading unexpected" }
+if ($partial.verdict -ne 'wrong_answer' -or [double]$partial.score -ne 3) { throw "weighted partial grading unexpected" }
+$partialClasses = @($partial.details.classes)
+if ($partialClasses.Count -ne 2 -or [double]$partialClasses[0].weight -ne 3 -or [int]$partialClasses[0].passed -ne 1 -or [double]$partialClasses[1].weight -ne 1 -or [int]$partialClasses[1].passed -ne 0) {
+    throw "weighted JUnit class details unexpected: $($partial | ConvertTo-Json -Depth 20 -Compress)"
+}
 if ($compile.verdict -ne 'compile_error' -or [double]$compile.score -ne 0) { throw "compile grading unexpected" }
-$report.checks['junit_correct_partial_compile'] = 'ok'
+$report.checks['junit_weighted_partial_compile'] = 'ok'
 $report.grading = $grading
 $report.attempt_status_after_grade = $teacherDetail.Json.status
 
