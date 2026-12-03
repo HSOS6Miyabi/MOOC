@@ -6,6 +6,8 @@ const stats = {
   generations: 0,
   reviews: 0,
   lastGenerationMessages: [],
+  lastModel: "",
+  lastAuthorization: "",
 };
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -70,6 +72,8 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
+  stats.lastModel = String(body.model ?? "");
+  stats.lastAuthorization = String(request.headers.authorization ?? "");
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const systemText = messages
     .filter((message) => message.role === "system")
