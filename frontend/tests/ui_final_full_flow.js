@@ -718,7 +718,7 @@ async (sourcePage) => {
   check('student can load the desktop Java editor without page overflow', result.viewports.studentDesktop.documentWidth <= result.viewports.studentDesktop.viewport && result.viewports.studentDesktop.monaco, result.viewports.studentDesktop);
   await student.setViewportSize({ width: 390, height: 844 });
   await student.waitForFunction(() => Boolean(document.querySelector('.cm-content')));
-  check('Java source persists when switching editor layouts', (await student.locator('.cm-content').innerText()).includes('System.out.println(scanner.nextInt() * 2)'));
+  check('Java source persists when switching editor layouts', (await student.locator('.cm-content').innerText()).includes('TeacherMultiplier.twice(scanner.nextInt())'));
 
   await student.getByRole('button', { name: '问 AI' }).click();
   const aiWindowBox = await student.getByRole('region', { name: '问 AI' }).boundingBox();
