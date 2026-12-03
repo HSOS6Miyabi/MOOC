@@ -1,3 +1,4 @@
+import type {ApiRequestPath} from './openapi.generated';
 export type {ApiPath,ApiMethodMap,ApiMethod,ApiRuntimePath,ApiRequestPath,OpenApiSchemaName,ErrorResponse} from './openapi.generated';
 export type User={id:string;username:string;display_name:string;platform_role:string};
 export type Collection={id:string;name:string;kind:'course'|'resource';description:string;published:boolean;owner_id:string;deleted?:boolean;open_at?:string|null;position?:number;allow_download?:boolean};
@@ -11,14 +12,14 @@ export function notifyAccessModeChanged(){
  try{const channel=new BroadcastChannel('smartcourse-access-mode');channel.postMessage('changed');channel.close();}catch{}
 }
 
-export async function request<T=any>(path:string,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
+export async function request<T=any>(path:ApiRequestPath,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
  const form=body instanceof FormData;
  const response=await fetch('/api/v1'+path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
  if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
 export async function streamAssistant(
- path:string,
+ path:ApiRequestPath,
  body:unknown,
  onEvent:(event:string,data:any)=>void,
  signal?:AbortSignal
