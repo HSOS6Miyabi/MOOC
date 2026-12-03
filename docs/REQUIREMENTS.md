@@ -5,7 +5,7 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
 | R01 | 教学班创建、设置、成员、协作教师、同一账号跨班角色及班间隔离 | 待测试（新增跨班角色专项断言；此前范围已由 CI run #311 验证） | tests/classroom_identity_http.ps1、动态三角色 UI |
-| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址与 refresh/fill_missing/preserve 同步策略 | 待测试（CAS 邀请返回地址变更；此前范围已由 CI run #311 验证；机构实际 CAS/LDAP 待目标环境测试） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
+| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 待测试（托管环境新增回归等待完整流程；机构实际 CAS/LDAP 待目标环境测试） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
 | R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #311） | tests/learning_content_http.ps1、动态 UI |
 | R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #311） | tests/learning_content_http.ps1、动态 UI |
 | R05 | 视频播放、倍速、字幕、续播、Office/PDF/XLSX 翻页、缩放、搜索与工作表预览 | 待测试（新增两页 PDF.js 浏览器完整流程；此前范围已由 CI run #311 验证） | 媒体 Worker、浏览器媒体、动态 UI |

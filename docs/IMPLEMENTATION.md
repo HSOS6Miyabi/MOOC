@@ -40,6 +40,7 @@ CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记�
 - 身份资料同步增加 `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`，并新增三种模式分别启动 API 的 LDAP 登录回归。
 - 课堂专项明确覆盖同一账号在不同教学班分别作为教师和学生：平台教师在其学生身份教学班中可以读取课程，但不能管理成员或设置。
 - CAS 登录会把安全校验后的 `/join/{token}` 写入服务器保存的 CAS service，回调成功后返回原邀请地址；外部地址和其他返回目标均回退到首页。该变更已补充模拟 CAS 回归，等待新一轮完整流程验证。
+- 身份专项在 CAS 与 LDAP 映射到同一内部用户后临时启用同一安全考试策略，分别用两个登录会话验证一致的 `required_exam_id` 和 423 访问限制，直接覆盖两种登录方式下的安全考试限制。
 - 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；质量审阅专项增加队列积压、Worker 过期租约恢复和模型服务故障有限重试。
 - 增加 Nginx Compose 部署及健康、COOP/COEP 检查；浏览器兼容自动化扩展到桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应 Playwright 设备。
 - 增加 `tests/wsl2-integration.ps1` 和 `.github/workflows/wsl2-integration.yml`，在自托管 Windows Runner 的 Ubuntu2 中检查 WSL2、cgroup v2、Docker/Compose，并执行生产 Compose/Nginx、媒体 Worker、Worker 生命周期和备份恢复完整流程。完成实际目标环境运行前保持“待测试”。

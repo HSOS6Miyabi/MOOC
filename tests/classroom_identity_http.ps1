@@ -143,6 +143,8 @@ $applicantId = [guid]::NewGuid().ToString()
 $ldapId = [guid]::NewGuid().ToString()
 $classAId = [guid]::NewGuid().ToString()
 $classBId = [guid]::NewGuid().ToString()
+$identitySecureAssessmentId = [guid]::NewGuid().ToString()
+$identitySecurePolicyId = [guid]::NewGuid().ToString()
 $teacherName = "it-teacher-$suffix"
 $otherTeacherName = "it-other-teacher-$suffix"
 $studentName = "it-student-$suffix"
@@ -411,6 +413,35 @@ COMMIT;
         Assert-True ($casMe.Json.user.display_name -eq 'CAS Preferred Name') 'CAS profile values take precedence over LDAP values'
         Assert-True ($casMe.Json.user.email -eq 'cas-email@example.test') 'CAS email takes precedence over LDAP email'
         Assert-True ($casMe.Json.user.student_no -eq 'TEST-001' -and $casMe.Json.user.department -eq 'QA') 'LDAP fills profile fields omitted by CAS'
+
+        $identitySecureSql = @"
+BEGIN;
+INSERT INTO members(class_id,user_id,role,status)
+VALUES('$classAId','$ldapId','student','active')
+ON CONFLICT(class_id,user_id) DO UPDATE SET role='student',status='active';
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$identitySecureAssessmentId','$classAId','Identity-provider secure exam','exam','{"duration_minutes":30,"max_attempts":1}'::jsonb,'[{"id":"identity-secure-q","type":"single","prompt":"Identity secure question","points":1,"options":[{"id":"a","text":"A"},{"id":"b","text":"B"}],"answer":"a"}]'::jsonb,true);
+INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,enabled,created_by)
+VALUES('$identitySecurePolicyId','$identitySecureAssessmentId',now()-interval '1 minute',now()+interval '10 minutes',true,'$teacherId');
+INSERT INTO secure_exam_participants(policy_id,user_id)
+VALUES('$identitySecurePolicyId','$ldapId');
+COMMIT;
+"@
+        Invoke-DbSql -Sql $identitySecureSql | Out-Null
+        $ldapRestrictedMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$ldapSession"
+        Assert-Status $ldapRestrictedMe 200 'LDAP session reads secure-exam access mode'
+        $casRestrictedMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$casSession"
+        Assert-Status $casRestrictedMe 200 'CAS session reads secure-exam access mode'
+        Assert-True (
+            [string]$ldapRestrictedMe.Json.required_exam_id -eq $identitySecureAssessmentId -and
+            [string]$casRestrictedMe.Json.required_exam_id -eq $identitySecureAssessmentId
+        ) 'CAS and LDAP sessions for the same internal user receive the same required secure examination'
+        $ldapRestrictedClass = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie "smartcourse_session=$ldapSession"
+        Assert-Status $ldapRestrictedClass 423 'LDAP session receives the secure-exam class restriction'
+        $casRestrictedClass = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie "smartcourse_session=$casSession"
+        Assert-Status $casRestrictedClass 423 'CAS session receives the same secure-exam class restriction'
+        Invoke-DbSql -Sql "DELETE FROM secure_exam_participants WHERE policy_id='$identitySecurePolicyId'; DELETE FROM secure_exams WHERE id='$identitySecurePolicyId'; DELETE FROM assessments WHERE id='$identitySecureAssessmentId'; DELETE FROM members WHERE class_id='$classAId' AND user_id='$ldapId';" | Out-Null
+
         $casReplay = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casNonce&ticket=ST-$suffix" -Cookie "smartcourse_cas=$casNonce"
         Assert-Status $casReplay 403 'CAS flow cannot be replayed'
 
@@ -503,6 +534,9 @@ finally {
         $flowList = ConvertTo-SqlList -Values @($flowNonces)
         $cleanupSql = @"
 BEGIN;
+DELETE FROM secure_exam_participants WHERE policy_id='$identitySecurePolicyId';
+DELETE FROM secure_exams WHERE id='$identitySecurePolicyId';
+DELETE FROM assessments WHERE id='$identitySecureAssessmentId';
 DELETE FROM login_flows WHERE nonce IN ($flowList);
 DELETE FROM sessions WHERE token IN ($directSessionList,$createdCookieList)
   OR user_id IN (SELECT id FROM users WHERE username IN ($userList));
