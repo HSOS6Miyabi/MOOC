@@ -1,6 +1,6 @@
 use axum::Json;
 use serde_json::{Value, json};
-pub async fn document() -> Json<Value> {
+pub fn spec() -> Value {
     let mut paths = serde_json::Map::new();
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
@@ -132,7 +132,9 @@ pub async fn document() -> Json<Value> {
         }
         paths.insert(path.into(), Value::Object(operations));
     }
-    Json(
-        json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}}),
-    )
+    json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}})
+}
+
+pub async fn document() -> Json<Value> {
+    Json(spec())
 }
