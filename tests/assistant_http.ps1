@@ -484,7 +484,9 @@ COMMIT;
     $concept = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain CONTEXT_RETRIEVAL_MARKER_913 and why a function parameter type helps a reader understand a program, without giving code.' }
     Assert-Status $concept 200 'student asks for a conceptual explanation'
     Assert-True ($concept.Json.content.Contains('逐步检查') -and -not $concept.Json.content.Contains('MOCK_UNSAFE_FINAL')) 'student receives the deterministic safe teaching response'
-    Assert-True (@($concept.Json.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' }).Count -eq 1) 'class-level assistant retrieves and cites a relevant published lesson'
+    $conceptSource = @($concept.Json.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' })[0]
+    Assert-True ($null -ne $conceptSource) 'class-level assistant retrieves and cites a relevant published lesson'
+    Assert-True ([string]$conceptSource.location -like '*Assistant Retrieval Material*AI context*课程正文*' -and [string]$conceptSource.excerpt -like '*CONTEXT_RETRIEVAL_MARKER_913*') 'assistant citation includes the collection chapter section and matching source excerpt'
     $retrievalStats = Get-MockStats
     Assert-True ($retrievalStats.lastModel -eq 'administrator-runtime-model') 'assistant requests use the persistent administrator model name without restarting the API'
     Assert-True ($retrievalStats.lastAuthorization -eq 'Bearer administrator-runtime-key') 'assistant requests use the server-side administrator API key without exposing it to clients'
@@ -503,7 +505,8 @@ COMMIT;
     $streamText = ($streamDeltas | ForEach-Object { [string]$_.Data.content }) -join ''
     Assert-True ($streamDeltas.Count -ge 1 -and $streamText.Contains('逐步检查')) 'assistant stream reconstructs the approved tutoring answer from delta events'
     $streamMeta = @($streamEvents | Where-Object { $_.Event -eq 'meta' })[0].Data
-    Assert-True (@($streamMeta.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' }).Count -eq 1) 'assistant stream metadata includes the authorized source citation'
+    $streamSource = @($streamMeta.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' })[0]
+    Assert-True ($null -ne $streamSource -and -not [string]::IsNullOrWhiteSpace([string]$streamSource.location) -and -not [string]::IsNullOrWhiteSpace([string]$streamSource.excerpt)) 'assistant stream metadata includes the authorized source citation with location and excerpt'
     $streamHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
     Assert-True (@($streamHistory.Json.messages).Count -eq 4 -and $streamHistory.Json.messages[-1].content -eq $streamText) 'streamed assistant response is stored once in conversation history'
 
