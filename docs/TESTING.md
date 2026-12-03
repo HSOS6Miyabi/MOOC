@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-CI run #310（GitHub Actions 47025627440，提交 `cdd8512c5f1c1661fa6223c0ca141ce911571e9c`）已完成当前代码的完整自动化流程，12 个任务全部成功，最终 `Full validation` 成功。run #179 保留为早期历史验证记录。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）已完成当前代码的完整自动化流程，12 个任务全部成功，最终 `Full validation` 成功。run #179 保留为早期历史验证记录。
 
 本轮新增或改写后的自动化范围：
 
@@ -22,14 +22,17 @@ CI run #310（GitHub Actions 47025627440，提交 `cdd8512c5f1c1661fa6223c0ca141
 
 ## 当前完整验证
 
-CI run #310 的成功任务包括：
+CI run #311 的成功任务包括：
 
+- 浏览器媒体 15 项断言通过；动态三角色完整流程 66 项断言通过；桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应设备检查全部通过。
+- 200 名学生的登录、开始作答、保存、提交均为 200/200，HTTP/传输错误均为 0；普通 `/api/v1/me` P95 为 5.55 ms。开始作答、保存、提交场景 P95 分别为 316.30、340.47、326.50 ms。
+- 媒体任务排队/执行时间已记录：DOCX 156.023/1381.519 ms，PPTX 1408.772/994.870 ms，XLSX 1554.748/1081.675 ms。
 - 浏览器 FFmpeg 运行时恢复与固定源码检查。
 - Rust `cargo fmt/check/test/build`、前端冻结锁文件安装与 TypeScript/Vite/Tailwind 构建。
 - 生产 Compose、Nginx 配置、完整媒体 Worker 与 Worker 生命周期。
 - 身份、教学班、共享内容、学习、作业考试、安全考试及题目附件权限。
 - AI 助教、质量审阅与相似度分析。
-- 浏览器 VP9/上传、动态三角色完整流程，以及桌面与移动浏览器兼容检查。
+- 浏览器 VP9/上传、动态三角色完整流程、质量审阅调用额度边界，以及桌面与移动浏览器兼容检查。
 - Piston Java 21/JUnit、Java 异步判题、UTF-8 与重试流程。
 - 200 名学生并发考试、普通接口 P95 目标、交付端口与真实媒体 Worker。
 - 数据库与文件备份恢复。
