@@ -1,11 +1,11 @@
 # 功能实施记录
 
-CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增安全考试操作历史及其回归测试，因此 R20 在新一轮完整流程成功前保持“待测试”；其余托管 CI 范围继续沿用 run #311 的验证结果。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增 CAS 邀请登录返回地址保留和安全考试操作历史，因此 R02、R11、R20 在新一轮完整流程成功前保持“待测试”；其余托管 CI 范围继续沿用 run #311 的验证结果。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
 | R01 | 教学班创建、设置、成员、协作教师及班间隔离 | 已验证（CI run #311） | tests/classroom_identity_http.ps1、动态三角色 UI |
-| R02 | CAS、LDAP 登录、统一身份、属性映射与 refresh/fill_missing/preserve 同步策略 | 已验证（CI run #311；机构实际 CAS/LDAP 待目标环境测试） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
+| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址与 refresh/fill_missing/preserve 同步策略 | 待测试（CAS 邀请返回地址变更；此前范围已由 CI run #311 验证；机构实际 CAS/LDAP 待目标环境测试） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
 | R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #311） | tests/learning_content_http.ps1、动态 UI |
 | R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #311） | tests/learning_content_http.ps1、动态 UI |
 | R05 | 视频播放、倍速、字幕、续播、Office/PDF/XLSX 预览 | 已验证（CI run #311） | 媒体 Worker、浏览器媒体、动态 UI |
@@ -14,7 +14,7 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R08 | 班级、课程和资料讨论，楼层回复、编辑、图片、恢复 | 已验证（CI run #311） | 动态 UI |
 | R09 | 浏览器/服务器编码、编码参数、试编码、兼容文件 | 已验证（CI run #311；真实 NVIDIA NVENC 待目标环境测试） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
 | R10 | 学习进度、有效时长、完成条件、未完成名单与图表 | 已验证（CI run #311） | tests/learning_content_http.ps1、统计 UI |
-| R11 | 多班成员、邀请链接、有效期、人数限制与审批 | 已验证（CI run #311） | tests/classroom_identity_http.ps1、动态 UI |
+| R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 待测试（CAS 邀请返回地址变更；此前范围已由 CI run #311 验证） | tests/classroom_identity_http.ps1、动态 UI |
 | R12 | 作业考试、五题型、提交策略、Java 异步判题、SSE | 已验证（CI run #311） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
 | R13 | 考试多维统计、提交率、缺考、知识点、编程表现与导出 | 已验证（CI run #311） | 统计接口与动态 UI |
 | R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件与统一界面 | 已验证（CI run #311） | pnpm build、跨浏览器 UI |
@@ -27,4 +27,4 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、台账与交接 | 已验证（CI run #311） | Compose、备份恢复、200 人容量、Full validation |
 
-CI run #311 是未修改范围的当前验证记录；R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。
+CI run #311 是未修改范围的当前验证记录；R02/R11 的 CAS 邀请返回地址和 R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。

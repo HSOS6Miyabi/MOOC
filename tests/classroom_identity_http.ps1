@@ -406,6 +406,29 @@ COMMIT;
         $casReplay = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casNonce&ticket=ST-$suffix" -Cookie "smartcourse_cas=$casNonce"
         Assert-Status $casReplay 403 'CAS flow cannot be replayed'
 
+        $inviteReturnPath = "/join/$capacityToken"
+        $encodedInviteReturn = [Uri]::EscapeDataString($inviteReturnPath)
+        $casInviteStart = Invoke-Api -Method GET -Path "/api/v1/auth/cas?return_to=$encodedInviteReturn"
+        Assert-Status $casInviteStart 303 'CAS login from an invite link starts with a redirect'
+        $casInviteNonce = Get-CookieValue $casInviteStart 'smartcourse_cas'
+        $flowNonces.Add($casInviteNonce)
+        $casInviteCallback = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casInviteNonce&ticket=ST-invite-$suffix" -Cookie "smartcourse_cas=$casInviteNonce"
+        Assert-Status $casInviteCallback 303 'CAS invite flow validates the ticket and creates a session'
+        Assert-True ($casInviteCallback.Headers.Location -eq $inviteReturnPath) 'CAS invite flow returns to the original invite path'
+        $casInviteSession = Get-CookieValue $casInviteCallback 'smartcourse_session'
+        $createdSessionCookies.Add($casInviteSession)
+
+        $unsafeReturn = [Uri]::EscapeDataString('https://example.invalid/redirect')
+        $casUnsafeStart = Invoke-Api -Method GET -Path "/api/v1/auth/cas?return_to=$unsafeReturn"
+        Assert-Status $casUnsafeStart 303 'CAS rejects an external return target by falling back to the application root'
+        $casUnsafeNonce = Get-CookieValue $casUnsafeStart 'smartcourse_cas'
+        $flowNonces.Add($casUnsafeNonce)
+        $casUnsafeCallback = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casUnsafeNonce&ticket=ST-unsafe-$suffix" -Cookie "smartcourse_cas=$casUnsafeNonce"
+        Assert-Status $casUnsafeCallback 303 'CAS flow with an unsafe requested return target still authenticates normally'
+        Assert-True ($casUnsafeCallback.Headers.Location -eq '/') 'CAS callback never redirects to an external requested target'
+        $casUnsafeSession = Get-CookieValue $casUnsafeCallback 'smartcourse_session'
+        $createdSessionCookies.Add($casUnsafeSession)
+
         $adminCasStart = Invoke-Api -Method GET -Path '/api/v1/auth/cas'
         Assert-Status $adminCasStart 303 'CAS reserved-account test starts'
         $adminCasNonce = Get-CookieValue $adminCasStart 'smartcourse_cas'

@@ -248,13 +248,48 @@ async fn ldap_login(
     session(&app, user).await
 }
 
-async fn cas_start(State(app): State<Arc<App>>) -> Result<(HeaderMap, Redirect)> {
+#[derive(Deserialize, Default)]
+struct CasStart {
+    return_to: Option<String>,
+}
+
+fn cas_return_to(value: Option<&str>) -> String {
+    let Some(path) = value else {
+        return "/".into();
+    };
+    let Some(token) = path.strip_prefix("/join/") else {
+        return "/".into();
+    };
+    if token.is_empty()
+        || token.len() > 128
+        || !token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return "/".into();
+    }
+    path.into()
+}
+
+async fn cas_start(
+    State(app): State<Arc<App>>,
+    Query(query): Query<CasStart>,
+) -> Result<(HeaderMap, Redirect)> {
     let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
     let nonce = Uuid::new_v4().simple().to_string();
-    let service = format!(
-        "{}/api/v1/auth/cas/callback?state={nonce}",
+    let return_to = cas_return_to(query.return_to.as_deref());
+    let mut service_url = url::Url::parse(&format!(
+        "{}/api/v1/auth/cas/callback",
         app.public_url.trim_end_matches('/')
-    );
+    ))
+    .map_err(|_| bad("PUBLIC_URL 配置无效"))?;
+    service_url.query_pairs_mut().append_pair("state", &nonce);
+    if return_to != "/" {
+        service_url
+            .query_pairs_mut()
+            .append_pair("return_to", &return_to);
+    }
+    let service = service_url.to_string();
     sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at) VALUES($1,$2,now()+interval '5 minutes')").bind(&nonce).bind(&service).execute(&app.db).await?;
     let mut url = url::Url::parse(&format!("{}/login", base.trim_end_matches('/')))
         .map_err(|_| bad("CAS 地址无效"))?;
@@ -296,6 +331,14 @@ async fn cas_callback(
     .fetch_optional(&app.db)
     .await?;
     let service = service.ok_or(forbidden())?;
+    let return_to = url::Url::parse(&service)
+        .ok()
+        .and_then(|url| {
+            url.query_pairs()
+                .find(|(key, _)| key == "return_to")
+                .map(|(_, value)| cas_return_to(Some(value.as_ref())))
+        })
+        .unwrap_or_else(|| "/".into());
     let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
     let endpoint = std::env::var("CAS_VALIDATION_PATH").unwrap_or("p3/serviceValidate".into());
     let response = app
@@ -350,5 +393,5 @@ async fn cas_callback(
     }
     let user = upsert(&app, &username, attrs).await?;
     let (headers, _) = session(&app, user).await?;
-    Ok((headers, Redirect::to("/")))
+    Ok((headers, Redirect::to(&return_to)))
 }

@@ -4,13 +4,14 @@
 
 ## 当前状态
 
-CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化流程记录，12 个任务全部成功。当前新增安全考试操作历史及 HTTP/UI 回归，新一轮完整流程成功前该项保持“待测试”。run #179 保留为早期历史验证记录。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化流程记录，12 个任务全部成功。当前新增 CAS 邀请登录返回地址保留、安全返回目标校验，以及安全考试操作历史的 HTTP/UI 回归；新一轮完整流程成功前这些变更保持“待测试”。run #179 保留为早期历史验证记录。
 
 本轮新增或改写后的自动化范围：
 
 | 范围 | 当前自动化 |
 | --- | --- |
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件 |
+| 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增 CAS 登录后返回 `/join/{token}` 及外部返回地址拒绝回归，等待新一轮完整流程 |
 | 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备 |
 | 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP、未完成名单 |
 | 讨论与图片 | 图片上传进度/重试、有损或无损 WebP、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |

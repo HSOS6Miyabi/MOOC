@@ -1404,10 +1404,12 @@ async fn secure_set(
         .execute(&mut *tx)
         .await?;
     if body["enabled"].as_bool() == Some(false) {
-        let disabled:Vec<Uuid>=sqlx::query_scalar("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id")
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
+        let disabled: Vec<Uuid> = sqlx::query_scalar(
+            "UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
         sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_disabled',$4)")
             .bind(Uuid::new_v4())
             .bind(user.id)
@@ -1448,13 +1450,15 @@ async fn secure_set(
         }
         ids.insert(target);
     }
-    let replaced:Vec<Uuid>=sqlx::query_scalar("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id")
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let replaced: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     let policy = Uuid::new_v4();
     sqlx::query("INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by) VALUES($1,$2,$3,$4,$5)").bind(policy).bind(id).bind(start).bind(end).bind(user.id).execute(&mut *tx).await?;
-    let participant_ids:Vec<Uuid>=ids.into_iter().collect();
+    let participant_ids: Vec<Uuid> = ids.into_iter().collect();
     for target in &participant_ids {
         sqlx::query("INSERT INTO secure_exam_participants(policy_id,user_id) VALUES($1,$2)")
             .bind(policy)
