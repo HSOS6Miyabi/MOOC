@@ -279,7 +279,10 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 {
                     return Err(bad("JUnit 测试类无效"));
                 }
-                if let Some(weights) = question.get("junit_weights").filter(|value| !value.is_null()) {
+                if let Some(weights) = question
+                    .get("junit_weights")
+                    .filter(|value| !value.is_null())
+                {
                     let weights = weights.as_object().ok_or(bad("JUnit 测试权重格式无效"))?;
                     if weights.keys().any(|name| {
                         !classes
