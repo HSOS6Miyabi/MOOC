@@ -174,6 +174,7 @@ $studentAId = [guid]::NewGuid().ToString()
 $studentBId = [guid]::NewGuid().ToString()
 $outsiderId = [guid]::NewGuid().ToString()
 $classId = [guid]::NewGuid().ToString()
+$discussionClassId = [guid]::NewGuid().ToString()
 $assetId = [guid]::NewGuid().ToString()
 $imageAId = [guid]::NewGuid().ToString()
 $imageBId = [guid]::NewGuid().ToString()
@@ -220,11 +221,14 @@ INSERT INTO sessions(token,user_id,expires_at) VALUES
 ('$studentBSession','$studentBId',now()+interval '4 hours'),
 ('$outsiderSession','$outsiderId',now()+interval '4 hours');
 INSERT INTO classes(id,owner_id,name,description) VALUES
-('$classId','$teacherId','$className','Synthetic learning and statistics class');
+('$classId','$teacherId','$className','Synthetic learning and statistics class'),
+('$discussionClassId','$teacherId','Discussion Isolation Class $suffix','Synthetic second class for shared-course discussion isolation');
 INSERT INTO members(class_id,user_id,role,status) VALUES
 ('$classId','$teacherId','teacher','active'),
 ('$classId','$studentAId','student','active'),
-('$classId','$studentBId','student','active');
+('$classId','$studentBId','student','active'),
+('$discussionClassId','$teacherId','teacher','active'),
+('$discussionClassId','$studentBId','student','active');
 INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata)
 VALUES('$assetId','$teacherId','learning-fixture.mp4','learning-fixture-$suffix.mp4','video/mp4',1,'ready','{"duration":100}'::jsonb);
 INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES
@@ -261,6 +265,8 @@ COMMIT;
     Assert-True ($updatedCollection.name -eq "Learning Test Course $suffix" -and $updatedCollection.description -eq 'Synthetic learning collection updated from the read object' -and $updatedCollection.published -eq $true -and $updatedCollection.deleted -eq $false) 'full course update persists editable fields and retains its active state'
     $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $collectionLink 200 'teacher links the collection to the class'
+    $discussionCollectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
+    Assert-Status $discussionCollectionLink 200 'teacher links the same shared collection to the second class'
 
     $downloadItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Download permission attachment'
@@ -361,6 +367,28 @@ COMMIT;
     }
     Assert-Status $videoItem 200 'teacher creates a video item with an existing asset'
     $videoItemId = [string]$videoItem.Json.id
+
+    $classACommentBody = "Class A shared-course discussion $suffix"
+    $classBCommentBody = "Class B shared-course discussion $suffix"
+    $classAComment = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/comments" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ target_kind = 'course'; item_id = $videoItemId; body = $classACommentBody }
+    Assert-Status $classAComment 200 'student A posts a discussion to the shared course in class A'
+    $classACommentId = [string]$classAComment.Json.id
+    $classBComment = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/comments" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ target_kind = 'course'; item_id = $videoItemId; body = $classBCommentBody }
+    Assert-Status $classBComment 200 'student B posts a discussion to the same shared course in class B'
+    $classBCommentId = [string]$classBComment.Json.id
+
+    $classAComments = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/comments?target_kind=course&item_id=$videoItemId" -Cookie $studentACookie
+    Assert-Status $classAComments 200 'student A reads shared-course discussions in class A'
+    Assert-True (@($classAComments.Json.items | Where-Object { $_.id -eq $classACommentId -and $_.body -eq $classACommentBody }).Count -eq 1) 'class A discussion contains its own shared-course comment'
+    Assert-True (@($classAComments.Json.items | Where-Object { $_.id -eq $classBCommentId -or $_.body -eq $classBCommentBody }).Count -eq 0) 'class A discussion does not expose class B shared-course comments'
+
+    $classBComments = Invoke-Api -Method GET -Path "/api/v1/classes/$discussionClassId/comments?target_kind=course&item_id=$videoItemId" -Cookie $studentBCookie
+    Assert-Status $classBComments 200 'student B reads shared-course discussions in class B'
+    Assert-True (@($classBComments.Json.items | Where-Object { $_.id -eq $classBCommentId -and $_.body -eq $classBCommentBody }).Count -eq 1) 'class B discussion contains its own shared-course comment'
+    Assert-True (@($classBComments.Json.items | Where-Object { $_.id -eq $classACommentId -or $_.body -eq $classACommentBody }).Count -eq 0) 'class B discussion does not expose class A shared-course comments'
+
+    $crossClassReply = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/comments" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ target_kind = 'course'; item_id = $videoItemId; body = 'cross-class reply must be rejected'; parent_id = $classACommentId }
+    Assert-Status $crossClassReply 400 'a reply cannot reference a comment from the other class context'
     $readingItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Reading completion item'
         kind = 'content'
@@ -652,24 +680,24 @@ DELETE FROM attempts WHERE assessment_id IN (SELECT id FROM assessments WHERE cl
 DELETE FROM assessments WHERE class_id='$classId';
 DELETE FROM learning_events WHERE class_id='$classId' OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
 DELETE FROM progress WHERE class_id='$classId' OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
-DELETE FROM comments WHERE class_id='$classId';
+DELETE FROM comments WHERE class_id IN ('$classId','$discussionClassId');
 DELETE FROM audit_log WHERE class_id='$classId' OR actor_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
 DELETE FROM question_bank WHERE class_id='$classId';
 DELETE FROM item_images WHERE item_id IN (SELECT id FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId')));
 DELETE FROM item_revisions WHERE item_id IN (SELECT id FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId')));
 DELETE FROM items WHERE collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId'));
-DELETE FROM class_collections WHERE class_id='$classId';
+DELETE FROM class_collections WHERE class_id IN ('$classId','$discussionClassId');
 DELETE FROM collaborators WHERE user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId')
     OR collection_id IN (SELECT id FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId'));
 DELETE FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId');
 DELETE FROM assets WHERE id IN ('$assetId','$imageAId','$imageBId') OR owner_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
-DELETE FROM members WHERE class_id='$classId' OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
-DELETE FROM classes WHERE id='$classId';
+DELETE FROM members WHERE class_id IN ('$classId','$discussionClassId') OR user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
+DELETE FROM classes WHERE id IN ('$classId','$discussionClassId');
 DELETE FROM sessions WHERE user_id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
 DELETE FROM users WHERE id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
 COMMIT;
 SELECT concat_ws('|','remaining_test_users',count(*)::text) FROM users WHERE id IN ('$teacherId','$collaboratorId','$studentAId','$studentBId','$outsiderId');
-SELECT concat_ws('|','remaining_test_classes',count(*)::text) FROM classes WHERE id='$classId';
+SELECT concat_ws('|','remaining_test_classes',count(*)::text) FROM classes WHERE id IN ('$classId','$discussionClassId');
 SELECT concat_ws('|','remaining_test_collections',count(*)::text) FROM collections WHERE owner_id IN ('$teacherId','$collaboratorId');
 "@
         try {
