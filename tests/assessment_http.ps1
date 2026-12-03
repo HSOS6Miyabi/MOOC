@@ -848,6 +848,15 @@ COMMIT;
     Assert-Status $secureTeacherDetail 200 'teacher reads the secure examination with attachment metadata'
     $canonicalAttachment = $secureTeacherDetail.Json.questions[0].attachments[0]
     Assert-True ($canonicalAttachment.id -eq $secureAttachmentId -and $canonicalAttachment.name -eq 'secure-note.txt' -and $canonicalAttachment.media_type -eq 'text/plain') 'server replaces client-provided question attachment metadata with canonical asset metadata'
+    Invoke-DbSql -Sql "INSERT INTO members(class_id,user_id,role,status) VALUES('$classAId','$otherTeacherId','teacher','active');" | Out-Null
+    try {
+        $collaboratingTeacherAttachment = Invoke-Api -Method GET -Path "/api/v1/assets/$secureAttachmentId" -Cookie $otherTeacherCookie
+        Assert-Status $collaboratingTeacherAttachment 200 'another active teacher in the class can read an existing question attachment'
+        Assert-True ($collaboratingTeacherAttachment.Body.Contains('SECURE_ATTACHED_TEXT_2026')) 'collaborating teacher receives the expected question attachment'
+    }
+    finally {
+        Invoke-DbSql -Sql "DELETE FROM members WHERE class_id='$classAId' AND user_id='$otherTeacherId';" | Out-Null
+    }
     $secureOtherBody = New-AssessmentBody -Title 'Overlapping secure examination' -Mode 'exam' -Config $secureConfig -Questions @((New-SingleQuestion -Id 'secure-other-q' -Prompt 'Second secure question' -Answer 'secure-other-q-correct'))
     $secureOtherCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureOtherBody
     Assert-Status $secureOtherCreate 200 'teacher creates a second secure examination for conflict testing'
