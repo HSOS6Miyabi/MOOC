@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {LearningEvents} from '../src/lib/learningEvents.ts';
+
+function fixture(send) {
+  const events = [];
+  let id = 0;
+  const queue = new LearningEvents(3, async event => {
+    events.push(structuredClone(event));
+    await send?.(event, events.length);
+  }, () => `event-${++id}`);
+  return {queue, events};
+}
+
+test('confirmation waits for the current learning request and sends a new event', async () => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const {queue, events} = fixture(async (_, count) => { if (count === 1) await blocked; });
+  queue.addSeconds(15);
+  const first = queue.flush(0);
+  await Promise.resolve();
+  const confirmed = queue.flush(0, true);
+  await queue.flush(0);
+  assert.equal(events.length, 1);
+  release();
+  await Promise.all([first, confirmed]);
+  assert.deepEqual(events.map(event => [event.event_id, event.confirm, event.active_seconds]), [
+    ['event-1', false, 15], ['event-2', true, 0],
+  ]);
+});
+
+test('retry preserves the identifier and payload after a lost response', async () => {
+  const {queue, events} = fixture(async (_, count) => { if (count === 1) throw new Error('lost response'); });
+  queue.addSeconds(10);
+  queue.addRange(0, 10);
+  await assert.rejects(queue.flush(10), /lost response/);
+  queue.addSeconds(5);
+  queue.addRange(10, 15);
+  await queue.flush(15);
+  assert.deepEqual(events[1], events[0]);
+  assert.notEqual(events[2].event_id, events[0].event_id);
+  assert.equal(events[2].active_seconds, 5);
+  assert.deepEqual(events[2].ranges, [[10, 15]]);
+});
+
+test('a confirmation survives a failure while retrying an earlier event', async () => {
+  const {queue, events} = fixture(async (_, count) => { if (count < 3) throw new Error('offline'); });
+  await assert.rejects(queue.flush(0), /offline/);
+  await assert.rejects(queue.flush(0, true), /offline/);
+  await queue.flush(0);
+  assert.deepEqual(events.slice(0, 3).map(event => event.event_id), ['event-1', 'event-1', 'event-1']);
+  assert.equal(events[3].confirm, true);
+});
+
+test('a lost confirmation response is retried without creating another confirmation', async () => {
+  const {queue, events} = fixture(async (_, count) => { if (count === 1) throw new Error('lost response'); });
+  await assert.rejects(queue.flush(0, true), /lost response/);
+  await queue.flush(0, true);
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[0], events[1]);
+});
+
+test('activity and ranges remain bounded and cleanup saves the latest position', async () => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const {queue, events} = fixture(async (_, count) => { if (count === 1) await blocked; });
+  queue.addSeconds(60);
+  for (let i = 0; i < 40; i++) queue.addRange(i * 2, i * 2 + 1);
+  const first = queue.flush(1);
+  await Promise.resolve();
+  queue.addSeconds(4);
+  queue.addRange(100, 102);
+  const final = queue.flush(102, false, true);
+  release();
+  await Promise.all([first, final]);
+  assert.equal(events[0].active_seconds, 30);
+  assert.equal(events[0].ranges.length, 32);
+  assert.equal(events[1].last_position, 102);
+  assert.deepEqual(events[1].ranges, [[100, 102]]);
+});

@@ -1,6 +1,7 @@
 // Generated from /api/v1/openapi.json by scripts/generate-api-types.mjs. Do not edit.
 
 export type ApiPath =
+  | "/access-events"
   | "/admin/ai-settings"
   | "/admin/users"
   | "/assessments/{id}"
@@ -66,6 +67,7 @@ export type ApiPath =
   | "/collections/{id}/items"
   | "/collections/{id}/items/{item}"
   | "/collections/{id}/items/{item}/revisions"
+  | "/health"
   | "/jobs/{id}"
   | "/jobs/{id}/cancel"
   | "/jobs/{id}/events"
@@ -73,6 +75,7 @@ export type ApiPath =
   | "/join/{token}"
   | "/me"
   | "/media/encoders"
+  | "/openapi.json"
   | "/uploads"
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
@@ -80,6 +83,7 @@ export type ApiPath =
 ;
 
 export interface ApiMethodMap {
+  "/access-events": "GET";
   "/admin/ai-settings": "GET" | "PATCH";
   "/admin/users": "GET" | "POST";
   "/assessments/{id}": "GET" | "PATCH";
@@ -145,6 +149,7 @@ export interface ApiMethodMap {
   "/collections/{id}/items": "GET" | "POST";
   "/collections/{id}/items/{item}": "PATCH";
   "/collections/{id}/items/{item}/revisions": "GET";
+  "/health": "GET";
   "/jobs/{id}": "GET";
   "/jobs/{id}/cancel": "POST";
   "/jobs/{id}/events": "GET";
@@ -152,6 +157,7 @@ export interface ApiMethodMap {
   "/join/{token}": "POST";
   "/me": "GET";
   "/media/encoders": "GET";
+  "/openapi.json": "GET";
   "/uploads": "POST";
   "/uploads/{id}": "GET";
   "/uploads/{id}/chunks/{position}": "PUT";

@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+本轮待完整 CI 验证：`frontend/tests/learning_events.test.mjs` 检查学习请求串行提交、相同事件编号重试、确认完成及退出保存；HTTP 专项检查同一访问状态 SSE 连接在启用和解除安全考试时收到对应状态；浏览器完整流程检查两个标签页自动进入考试以及解除后自动恢复教学空间。
+
 CI run #358 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 91 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试；实体 Android Chrome、iOS Safari 仍待测试。
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。

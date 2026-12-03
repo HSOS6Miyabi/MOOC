@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 
 function loadPlaywright() {
   const configured = process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE;
@@ -43,6 +44,7 @@ function findChromiumExecutable() {
 }
 
 async function main() {
+  execFileSync(process.execPath, ['--experimental-strip-types', '--test', path.join(__dirname, 'learning_events.test.mjs')], { stdio: 'inherit' });
   const workspaceRoot = path.resolve(__dirname, '..', '..');
   const configPath = process.env.SMARTCOURSE_UI_CONFIG ||
     path.join(workspaceRoot, '.local', 'ui-final-e2e-session.json');

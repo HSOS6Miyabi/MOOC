@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,lazy,Suspense} from 'react';
 import {CheckCircle2,Clock,Download} from 'lucide-react';
 import {request,type Course} from '../lib/api';
 import {Panel,ErrorMessage} from './ui';
+import {LearningEvents} from '../lib/learningEvents';
 const PdfViewer=lazy(()=>import('./PdfViewer'));
 type Progress={completed:boolean;active_seconds:number;watched_ratio:number;last_position:number};
 export default function LearningContent({course,classId,allowDownload=true}:{course:Course;classId:string;allowDownload?:boolean}){
@@ -9,28 +10,54 @@ export default function LearningContent({course,classId,allowDownload=true}:{cou
  const [progress,setProgress]=useState<Progress>({completed:false,active_seconds:0,watched_ratio:0,last_position:0}),[error,setError]=useState(''),[media,setMedia]=useState<any>(null),[busy,setBusy]=useState(false);
  const [videoSrc,setVideoSrc]=useState(course.asset_id?`/api/v1/assets/${course.asset_id}`:''),[playbackError,setPlaybackError]=useState(false),[compatibility,setCompatibility]=useState<'idle'|'processing'|'failed'>('idle'),[playbackRate,setPlaybackRate]=useState(1);
  const [worksheet,setWorksheet]=useState<string|null>(null);
+ const [learningError,setLearningError]=useState('');
  useEffect(()=>{let disposed=false;setMedia(null);setWorksheet(null);setVideoSrc(course.asset_id?`/api/v1/assets/${course.asset_id}`:'');setPlaybackError(false);setCompatibility('idle');if(course.asset_id)void request(`/assets/${course.asset_id}/metadata`).then(value=>{if(!disposed){setMedia(value);const previews=value?.metadata?.worksheet_previews;setWorksheet(Array.isArray(previews)&&previews.length?String(previews[0].name):null);}}).catch(e=>{if(!disposed)setError(e.message);});return()=>{disposed=true;};},[course.asset_id]);
  useEffect(()=>{if(compatibility!=='processing'||!course.asset_id)return;let disposed=false;const poll=()=>void request(`/assets/${course.asset_id}/compatibility`).then(value=>{if(disposed)return;if(value.status==='ready'&&value.url){setVideoSrc(value.url);setPlaybackError(false);setCompatibility('idle');}else if(value.status==='failed'){setCompatibility('failed');setError(value.error||'兼容视频生成失败，请稍后重试。');}}).catch(e=>{if(!disposed){setCompatibility('failed');setError(e.message);}});poll();const timer=setInterval(poll,2000);return()=>{disposed=true;clearInterval(timer);};},[compatibility,course.asset_id]);
  useEffect(()=>{
-  let disposed=false,inFlight=false,seconds=0,lastTick=Date.now(),lastInteraction=Date.now(),lastPosition=0,lastVideoWall=Date.now();const ranges:[number,number][]=[];const element=video.current;
-  setError('');setProgress({completed:false,active_seconds:0,watched_ratio:0,last_position:0});
-  const interact=()=>{lastInteraction=Date.now();};const seek=()=>{if(video.current)lastPosition=video.current.currentTime;lastVideoWall=Date.now();};
-  const time=()=>{const element=video.current;if(!element)return;const now=Date.now(),position=element.currentTime;const length=position-lastPosition;if(!element.seeking&&!element.paused&&length>0&&length<=(now-lastVideoWall)/1000*element.playbackRate+1.5){const last=ranges[ranges.length-1];if(last&&Math.abs(last[1]-lastPosition)<0.1)last[1]=position;else if(ranges.length<32)ranges.push([lastPosition,position]);}lastPosition=position;lastVideoWall=now;};
-  const flush=async(confirm=false)=>{
-   if(inFlight)return;inFlight=true;const active=Math.min(30,seconds),segments=ranges.splice(0);seconds=0;
-   try{const value=await request<Progress>(`/classes/${classId}/items/${course.id}/learning`,'POST',{event_id:crypto.randomUUID(),revision:course.revision,active_seconds:active,ranges:segments,last_position:element?.currentTime||0,confirm});if(!disposed)setProgress(value);}
-   catch(e){seconds+=active;ranges.unshift(...segments);if(!disposed)setError((e as Error).message);}
-   finally{inFlight=false;}
+  let disposed=false,lastTick=Date.now(),lastInteraction=Date.now(),lastPosition=0,lastVideoWall=Date.now();
+  let resumePosition:number|null=null,restore:(()=>void)|null=null,initialized=false,loadingProgress=false;
+  const element=video.current;
+  setLearningError('');setProgress({completed:false,active_seconds:0,watched_ratio:0,last_position:0});
+  const path=`/classes/${classId}/items/${course.id}/learning` as const;
+  const events=new LearningEvents(course.revision,async event=>{
+   const value=await request<Progress>(path,'POST',event);
+   if(!disposed){setProgress(value);setLearningError('');}
+  });
+  const interact=()=>{lastInteraction=Date.now();};
+  const seek=()=>{if(element)lastPosition=element.currentTime;lastVideoWall=Date.now();};
+  const visible=()=>document.visibilityState==='visible'&&document.hasFocus();
+  const time=()=>{if(!element)return;const now=Date.now(),position=element.currentTime;const length=position-lastPosition;
+   if(visible()&&!element.seeking&&!element.paused&&length>0&&length<=(now-lastVideoWall)/1000*element.playbackRate+1.5)events.addRange(lastPosition,position);
+   lastPosition=position;lastVideoWall=now;
   };
-  submit.current=flush;
-  void request(`/classes/${classId}/progress`).then(data=>{if(disposed)return;const old=data.items.find((p:any)=>p.item_id===course.id&&p.revision===course.revision);if(old){setProgress(p=>({...p,...old}));if(video.current){const element=video.current;const restore=()=>{if(old.last_position>0&&old.last_position<element.duration)element.currentTime=old.last_position;seek();};if(element.readyState>0)restore();else element.addEventListener('loadedmetadata',restore,{once:true});}}return flush();}).catch(e=>{if(!disposed)setError(e.message);});
+  const flush=async(confirm=false,final=false)=>{
+   if(!initialized)return;
+   try{await events.flush(resumePosition??element?.currentTime??0,confirm,final);}
+   catch(e){if(!disposed)setLearningError((e as Error).message);}
+  };
+  const loadProgress=async()=>{
+   if(loadingProgress||disposed)return;loadingProgress=true;
+   try{
+    const data=await request(`/classes/${classId}/progress`);
+    if(disposed)return;
+    const old=data.items.find((p:any)=>p.item_id===course.id&&p.revision===course.revision);
+    if(old){setProgress(p=>({...p,...old}));if(element&&old.last_position>0){
+     resumePosition=old.last_position;
+     restore=()=>{if(disposed)return;if(old.last_position<element.duration)element.currentTime=old.last_position;resumePosition=null;seek();};
+     if(element.readyState>0)restore();else element.addEventListener('loadedmetadata',restore,{once:true});
+    }}
+    initialized=true;await flush();
+   }catch(e){if(!disposed)setLearningError((e as Error).message);}
+   finally{loadingProgress=false;}
+  };
+  submit.current=flush;void loadProgress();
   element?.addEventListener('timeupdate',time);element?.addEventListener('seeking',seek);element?.addEventListener('seeked',seek);element?.addEventListener('play',seek);
   for(const event of ['pointerdown','keydown','touchstart','scroll'])window.addEventListener(event,interact,{passive:true});
-  const ticking=setInterval(()=>{const now=Date.now(),delta=Math.min(3,(now-lastTick)/1000);lastTick=now;if(document.visibilityState==='visible'&&document.hasFocus()&&(course.kind==='video'?!!element&&!element.paused&&!element.seeking:now-lastInteraction<120000))seconds=Math.min(60,seconds+delta);},1000);
-  const saving=setInterval(()=>void flush(),15000);
-  return()=>{disposed=true;clearInterval(ticking);clearInterval(saving);element?.removeEventListener('timeupdate',time);element?.removeEventListener('seeking',seek);element?.removeEventListener('seeked',seek);element?.removeEventListener('play',seek);for(const event of ['pointerdown','keydown','touchstart','scroll'])window.removeEventListener(event,interact);void flush();element?.pause();};
+  const ticking=setInterval(()=>{const now=Date.now(),delta=Math.min(3,(now-lastTick)/1000);lastTick=now;if(visible()&&(course.kind==='video'?!!element&&!element.paused&&!element.seeking:now-lastInteraction<120000))events.addSeconds(delta);},1000);
+  const saving=setInterval(()=>{if(initialized)void flush();else void loadProgress();},15000);
+  return()=>{disposed=true;clearInterval(ticking);clearInterval(saving);element?.removeEventListener('timeupdate',time);element?.removeEventListener('seeking',seek);element?.removeEventListener('seeked',seek);element?.removeEventListener('play',seek);if(restore)element?.removeEventListener('loadedmetadata',restore);for(const event of ['pointerdown','keydown','touchstart','scroll'])window.removeEventListener(event,interact);void flush(false,true);element?.pause();};
  },[classId,course.id,course.revision]);
  async function requestCompatibility(){if(!course.asset_id)return;setError('');setCompatibility('processing');try{const value=await request(`/assets/${course.asset_id}/compatibility`,'POST',{});if(value.status==='ready'&&value.url){setVideoSrc(value.url);setPlaybackError(false);setCompatibility('idle');}}catch(e){setCompatibility('failed');setError((e as Error).message);}}
- return <Panel><p className="eyebrow">{course.chapter||'课程内容'}</p><h1>{course.title}</h1><ErrorMessage message={error}/>{course.asset_id&&course.kind==='video'&&<><video ref={video} className="course-video" controls playsInline src={videoSrc} onError={()=>setPlaybackError(true)} onLoadedMetadata={event=>{event.currentTarget.playbackRate=playbackRate;}}>{course.subtitle_asset_id&&<track kind="subtitles" srcLang="zh" label="课程字幕" src={`/api/v1/assets/${course.subtitle_asset_id}`} default/>}</video><div className="video-controls"><label>播放速度<select aria-label="播放速度" value={playbackRate} onChange={e=>{const rate=Number(e.target.value);setPlaybackRate(rate);if(video.current)video.current.playbackRate=rate;}}>{[0.5,0.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}</select></label><span className="muted">断点续播和有效观看区间会按实际播放位置计算。</span></div>{playbackError&&<div className="upload-box"><p>当前设备无法播放这个视频格式，可以生成同分辨率的 H.264/AAC 兼容版本。</p><button type="button" className="secondary" disabled={compatibility==='processing'} onClick={()=>void requestCompatibility()}>{compatibility==='processing'?'正在生成兼容版本…':compatibility==='failed'?'重新生成兼容版本':'生成兼容版本'}</button></div>}</>} {course.asset_id&&course.kind==='document'&&(media?.preview_ready?<>{Array.isArray(media?.metadata?.worksheet_previews)&&media.metadata.worksheet_previews.length>0&&<section className="worksheet-preview"><nav className="worksheet-links" aria-label="工作表预览入口"><strong>工作表预览</strong>{media.metadata.worksheet_previews.map((sheet:any)=><button type="button" className={worksheet===sheet.name?'text-button active':'text-button'} aria-pressed={worksheet===sheet.name} key={sheet.name} onClick={()=>setWorksheet(String(sheet.name))}>{sheet.name}</button>)}</nav>{media.metadata.worksheet_previews.filter((sheet:any)=>sheet.name===worksheet).map((sheet:any)=><div className="table-scroll" key={sheet.name} aria-label={`${sheet.name}工作表预览`}><table><tbody>{(sheet.rows||[]).map((row:any[],rowIndex:number)=><tr key={rowIndex}>{row.map((cell:any,columnIndex:number)=><td key={columnIndex}>{String(cell??'')}</td>)}</tr>)}</tbody></table>{(!sheet.rows||sheet.rows.length===0)&&<p className="muted">此工作表在预览范围内没有可显示的单元格。</p>}</div>)}</section>}<Suspense fallback={<p>正在加载文档查看器…</p>}><PdfViewer title={course.title} url={`/api/v1/assets/${course.asset_id}/preview`}/></Suspense></>:<div className="upload-box"><p className="muted">{media?.state==='failed'?'文档处理失败，请联系教师重新处理。':'正在准备文档预览…'}</p><button className="secondary" onClick={async()=>{try{setMedia(await request(`/assets/${course.asset_id}/metadata`));}catch(e){setError((e as Error).message);}}}>刷新状态</button></div>)}<div className="markdown-body" dangerouslySetInnerHTML={{__html:course.body_html}}/>{course.asset_id&&allowDownload&&<a className="text-button" href={`/api/v1/assets/${course.asset_id}`} target="_blank" rel="noopener noreferrer"><Download size={15}/>查看原文件</a>}
+ return <Panel><p className="eyebrow">{course.chapter||'课程内容'}</p><h1>{course.title}</h1><ErrorMessage message={error}/><ErrorMessage message={learningError}/>{course.asset_id&&course.kind==='video'&&<><video ref={video} className="course-video" controls playsInline src={videoSrc} onError={()=>setPlaybackError(true)} onLoadedMetadata={event=>{event.currentTarget.playbackRate=playbackRate;}}>{course.subtitle_asset_id&&<track kind="subtitles" srcLang="zh" label="课程字幕" src={`/api/v1/assets/${course.subtitle_asset_id}`} default/>}</video><div className="video-controls"><label>播放速度<select aria-label="播放速度" value={playbackRate} onChange={e=>{const rate=Number(e.target.value);setPlaybackRate(rate);if(video.current)video.current.playbackRate=rate;}}>{[0.5,0.75,1,1.25,1.5,1.75,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}</select></label><span className="muted">断点续播和有效观看区间会按实际播放位置计算。</span></div>{playbackError&&<div className="upload-box"><p>当前设备无法播放这个视频格式，可以生成同分辨率的 H.264/AAC 兼容版本。</p><button type="button" className="secondary" disabled={compatibility==='processing'} onClick={()=>void requestCompatibility()}>{compatibility==='processing'?'正在生成兼容版本…':compatibility==='failed'?'重新生成兼容版本':'生成兼容版本'}</button></div>}</>} {course.asset_id&&course.kind==='document'&&(media?.preview_ready?<>{Array.isArray(media?.metadata?.worksheet_previews)&&media.metadata.worksheet_previews.length>0&&<section className="worksheet-preview"><nav className="worksheet-links" aria-label="工作表预览入口"><strong>工作表预览</strong>{media.metadata.worksheet_previews.map((sheet:any)=><button type="button" className={worksheet===sheet.name?'text-button active':'text-button'} aria-pressed={worksheet===sheet.name} key={sheet.name} onClick={()=>setWorksheet(String(sheet.name))}>{sheet.name}</button>)}</nav>{media.metadata.worksheet_previews.filter((sheet:any)=>sheet.name===worksheet).map((sheet:any)=><div className="table-scroll" key={sheet.name} aria-label={`${sheet.name}工作表预览`}><table><tbody>{(sheet.rows||[]).map((row:any[],rowIndex:number)=><tr key={rowIndex}>{row.map((cell:any,columnIndex:number)=><td key={columnIndex}>{String(cell??'')}</td>)}</tr>)}</tbody></table>{(!sheet.rows||sheet.rows.length===0)&&<p className="muted">此工作表在预览范围内没有可显示的单元格。</p>}</div>)}</section>}<Suspense fallback={<p>正在加载文档查看器…</p>}><PdfViewer title={course.title} url={`/api/v1/assets/${course.asset_id}/preview`}/></Suspense></>:<div className="upload-box"><p className="muted">{media?.state==='failed'?'文档处理失败，请联系教师重新处理。':'正在准备文档预览…'}</p><button className="secondary" onClick={async()=>{try{setMedia(await request(`/assets/${course.asset_id}/metadata`));}catch(e){setError((e as Error).message);}}}>刷新状态</button></div>)}<div className="markdown-body" dangerouslySetInnerHTML={{__html:course.body_html}}/>{course.asset_id&&allowDownload&&<a className="text-button" href={`/api/v1/assets/${course.asset_id}`} target="_blank" rel="noopener noreferrer"><Download size={15}/>查看原文件</a>}
  <div className="learning-status"><span className={progress.completed?'complete':'muted'}>{progress.completed?<CheckCircle2 size={17}/>:<Clock size={17}/>} {progress.completed?'已完成':course.kind==='video'?`有效观看 ${Math.round((progress.watched_ratio||0)*100)}%`:`有效阅读 ${Math.floor(progress.active_seconds)} 秒 / ${course.reading_seconds} 秒`}</span>{course.kind!=='video'&&!progress.completed&&<button disabled={busy||progress.active_seconds<course.reading_seconds} onClick={async()=>{setBusy(true);await submit.current(true);setBusy(false);}}>确认完成</button>}</div></Panel>;
 }

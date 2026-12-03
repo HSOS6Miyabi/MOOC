@@ -1,4 +1,4 @@
-import React,{useEffect,useState,lazy,Suspense} from 'react';
+import React,{useEffect,useRef,useState,lazy,Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter,useLocation,useNavigate} from 'react-router';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
@@ -17,13 +17,45 @@ function App(){
  const [user,setUser]=useState<User|null>(null),[classes,setClasses]=useState<Class[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[token,setToken]=useState(''),[creating,setCreating]=useState(false),[name,setName]=useState(''),[description,setDescription]=useState(''),[exam,setExam]=useState<string|null>(null),[selected,setSelected]=useState<Class|null>(null),[view,setView]=useState('classes'),[notice,setNotice]=useState(''),[navOpen,setNavOpen]=useState(false);
  const [loginMode,setLoginMode]=useState<'admin'|'ldap'>('ldap'),[username,setUsername]=useState(''),[password,setPassword]=useState('');
  const location=useLocation(),navigate=useNavigate();
+ const refreshGeneration=useRef(0);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  const casLoginHref=casReturnTo?`/api/v1/auth/cas?return_to=${encodeURIComponent(casReturnTo)}`:'/api/v1/auth/cas';
  const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean}>('/auth/options'),staleTime:5*60_000,retry:1});
  const options=optionsQuery.data??{cas:false,ldap:false};
- async function refresh(initial=false){if(initial)setLoading(true);try{const me=await request('/me');setUser(me.user);setExam(me.required_exam_id);if(me.required_exam_id){setSelected(null);setView('classes');}else setClasses((await request('/classes')).items);}catch(error){if(error instanceof ApiError&&error.status===401)setUser(null);else setError((error as Error).message||'暂时无法连接服务，请稍后重试。');}finally{setLoading(false);}}
+ function enterRestrictedMode(id:string){setExam(id);setSelected(null);setView('classes');setCreating(false);setClasses([]);setNotice('');}
+ async function refresh(initial=false){
+  const generation=++refreshGeneration.current;if(initial)setLoading(true);
+  try{
+   const me=await request('/me');if(generation!==refreshGeneration.current)return;
+   setUser(me.user);setExam(me.required_exam_id);
+   if(me.required_exam_id)enterRestrictedMode(me.required_exam_id);
+   else{const data=await request('/classes');if(generation===refreshGeneration.current)setClasses(data.items);}
+  }catch(error){
+   if(generation!==refreshGeneration.current)return;
+   if(error instanceof ApiError&&error.status===401){setUser(null);setExam(null);setClasses([]);setSelected(null);setCreating(false);}
+   else setError((error as Error).message||'暂时无法连接服务，请稍后重试。');
+  }finally{if(generation===refreshGeneration.current)setLoading(false);}
+ }
  useEffect(()=>{void refresh(true);},[]);
- useEffect(()=>{if(!user)return;const change=()=>void refresh();const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};let channel:BroadcastChannel|null=null;try{channel=new BroadcastChannel('smartcourse-access-mode');channel.onmessage=change;}catch{}window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);const timer=setInterval(change,15000);return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);channel?.close();clearInterval(timer);};},[user?.id]);
+ useEffect(()=>{
+  if(!user)return;const change=()=>void refresh();
+  const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
+  let channel:BroadcastChannel|null=null;
+  try{channel=new BroadcastChannel('smartcourse-access-mode');channel.onmessage=change;}catch{}
+  let source:EventSource|null=null;
+  if(typeof EventSource!=='undefined'){
+   source=new EventSource('/api/v1/access-events');
+   source.addEventListener('access',event=>{
+    const state=JSON.parse((event as MessageEvent<string>).data);
+    if(typeof state.required_exam_id==='string'){enterRestrictedMode(state.required_exam_id);setError('');}
+    change();
+   });
+   source.addEventListener('session',()=>{source?.close();change();});
+  }
+  window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
+  const timer=setInterval(change,15000);
+  return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);source?.close();channel?.close();clearInterval(timer);};
+ },[user?.id]);
  useEffect(()=>{setNavOpen(false);},[exam,view,selected?.id]);
  useEffect(()=>{if(!user||exam)return;const match=location.pathname.match(/^\/join\/([a-zA-Z0-9-]+)$/);if(!match)return;void request(`/join/${match[1]}`,'POST',{}).then(data=>{setNotice(data.status==='pending'?'入班申请已提交，请等待教师审核。':'已成功加入教学班。');navigate('/',{replace:true});return refresh();}).catch(e=>setError(e.message));},[user?.id,exam,location.pathname,navigate]);
  async function login(e:React.FormEvent){e.preventDefault();setError('');try{if(loginMode==='ldap'&&options.ldap){await request('/auth/ldap','POST',{username,password});setPassword('');}else{await request('/auth/admin','POST',{token});setToken('');}await refresh(true);}catch(e){setError((e as Error).message);}}
@@ -34,7 +66,7 @@ function App(){
  return <div className="shell"><div className="mobile-topbar"><button className="icon" aria-label="打开导航" aria-expanded={navOpen} onClick={()=>setNavOpen(true)}><Menu size={22}/></button><span className="brand"><GraduationCap/> SmartCourse</span><span className="mobile-user">{user.display_name}</span></div>{navOpen&&<button className="mobile-nav-backdrop" aria-label="关闭导航" onClick={()=>setNavOpen(false)}/>}<aside className={navOpen?'mobile-open':''}><div className="mobile-nav-heading"><a className="brand" href="/"><GraduationCap/> SmartCourse</a><button className="icon mobile-nav-close" aria-label="关闭导航" onClick={()=>setNavOpen(false)}><X size={20}/></button></div><a className="brand desktop-brand" href="/"><GraduationCap/> SmartCourse</a><p className="nav-label">教学空间</p>{!exam&&<><button className={'nav '+(view==='classes'?'active':'')} onClick={()=>{setView('classes');setSelected(null);setNavOpen(false);void refresh();}}><BookOpen size={18}/> 我的教学班</button>{teacher&&<button className={'nav '+(view==='library'?'active':'')} onClick={()=>{setView('library');setSelected(null);setNavOpen(false);}}><LibraryBig size={18}/>共享内容库</button>}{user.platform_role==='admin'&&<button className={'nav '+(view==='admin'?'active':'')} onClick={()=>{setView('admin');setSelected(null);setNavOpen(false);}}><ShieldCheck size={18}/>用户与角色</button>}</>}<div className="profile"><span className="avatar">{user.display_name.slice(0,1)}</span><div>{user.display_name}<small>{user.platform_role==='admin'?'系统管理员':user.platform_role==='teacher'?'教师':'学生'}</small></div><button className="icon" aria-label="退出登录" onClick={async()=>{setNavOpen(false);await request('/auth/logout','POST',{});setSelected(null);setView('classes');await refresh();}}><LogOut size={18}/></button></div></aside><main className="workspace"><header><span>SmartCourse / {view==='library'?'共享内容库':'教学空间'}</span><span className="date">学习始于好奇</span></header><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  {exam?<Suspense fallback={<div className="center">正在加载考试…</div>}><SecureExam id={exam}/></Suspense>:<Suspense fallback={<div className="center">正在加载内容…</div>}>{view==='library'?<Library/>:view==='admin'?<AdminUsers currentUserId={user.id}/>:selected?<Classroom classroom={selected} userId={user.id} admin={user.platform_role==='admin'} onBack={()=>{setSelected(null);void refresh();}}/>:<><PageHeading eyebrow="YOUR CLASSROOMS" title="我的教学班" description="管理教学计划，连接每一次学习与实践。">{teacher&&<button onClick={()=>setCreating(true)}><Plus size={18}/>创建教学班</button>}</PageHeading><div className="summary"><div><strong>{classes.length}</strong><span>已加入的教学班</span></div><div><strong>{classes.filter(c=>!c.archived).length}</strong><span>正在开展</span></div></div><section className="grid">{classes.map((c,i)=><button key={c.id} className="class-card" onClick={()=>setSelected(c)}><div className={'cover cover-'+i%3}><BookOpen size={30}/><span>{c.archived?'已归档':'教学进行中'}</span></div><div className="card-body"><h2>{c.name}</h2><p>{c.description||'开启一段新的学习旅程。'}</p><span className="card-action">进入教学班 <ArrowRight size={16}/></span></div></button>)}</section>{classes.length===0&&<section className="empty panel"><BookOpen size={36}/><h2>{teacher?'建立你的第一个教学班':'加入你的教学班'}</h2><p className="muted">{teacher?'为独立的授课计划创建教学空间。':'通过教师提供的入班链接加入教学班。'}</p></section>}</>}</Suspense>}
  {!exam&&!selected&&<Suspense fallback={null}><AskAI key={user.id} classOptions={classes} userId={user.id}/></Suspense>}
- {creating&&<div className="overlay"><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><label>教学班介绍<textarea value={description} onChange={e=>setDescription(e.target.value)} rows={4}/></label><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" onClick={()=>setCreating(false)}>取消</button><button type="submit">创建教学班</button></div></form></div>}</main></div>;
+ {!exam&&creating&&<div className="overlay"><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><label>教学班介绍<textarea value={description} onChange={e=>setDescription(e.target.value)} rows={4}/></label><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" onClick={()=>setCreating(false)}>取消</button><button type="submit">创建教学班</button></div></form></div>}</main></div>;
 }
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }

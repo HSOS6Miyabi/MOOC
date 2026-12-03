@@ -943,8 +943,20 @@ COMMIT;
     $initialSse = Read-SseEvent -Reader $sseReader
     Assert-True ($initialSse.Event -eq 'job' -and $initialSse.Data.Contains($sseJobId)) 'pre-existing task SSE connection initially publishes its job state'
 
+    $accessRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/access-events")
+    $null = $accessRequest.Headers.TryAddWithoutValidation('Cookie', $studentACookie)
+    $accessResponse = $sseClient.SendAsync($accessRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    Assert-True ([int]$accessResponse.StatusCode -eq 200) 'student opens an authenticated access-mode stream'
+    $accessReader = [System.IO.StreamReader]::new($accessResponse.Content.ReadAsStream())
+    $initialAccess = Read-SseEvent -Reader $accessReader
+    $initialAccessValue = $initialAccess.Data | ConvertFrom-Json
+    Assert-True ($initialAccess.Event -eq 'access' -and $initialAccessValue.access_mode -eq 'normal' -and $null -eq $initialAccessValue.required_exam_id) 'access-mode stream sends the initial normal state'
+
     $secureFirstRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureRosterRequest
     Assert-Status $secureFirstRoster 200 'teacher creates a secure roster for an active class student'
+    $restrictedAccess = Read-SseEvent -Reader $accessReader
+    $restrictedAccessValue = $restrictedAccess.Data | ConvertFrom-Json
+    Assert-True ($restrictedAccess.Event -eq 'access' -and $restrictedAccessValue.access_mode -eq 'exam' -and $restrictedAccessValue.required_exam_id -eq $secureId) 'existing access-mode stream publishes the assigned examination on activation'
     $secureSse = $null
     $secureSseClosed = $false
     $bufferedJobEvents = 0
@@ -970,8 +982,6 @@ COMMIT;
     $sseReader.Dispose()
     $sseResponse.Dispose()
     $sseRequest.Dispose()
-    $sseClient.Dispose()
-    $sseHandler.Dispose()
     Invoke-DbSql -Sql "DELETE FROM jobs WHERE id='$sseJobId';" | Out-Null
     $secureSecondRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = $secureStarts; ends_at = $secureEnds; participants = @($studentAId, $studentBId) }
     Assert-Status $secureSecondRoster 200 'teacher replaces the secure roster with multiple participants'
@@ -1038,6 +1048,14 @@ COMMIT;
     Assert-Status $secureStillLocked 423 'submission does not release the secure roster'
     $secureRelease = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ enabled = $false }
     Assert-Status $secureRelease 200 'teacher releases all secure policies for the examination'
+    $releasedAccess = Read-SseEvent -Reader $accessReader
+    $releasedAccessValue = $releasedAccess.Data | ConvertFrom-Json
+    Assert-True ($releasedAccess.Event -eq 'access' -and $releasedAccessValue.access_mode -eq 'normal' -and $null -eq $releasedAccessValue.required_exam_id) 'existing access-mode stream publishes restoration of normal access'
+    $accessReader.Dispose()
+    $accessResponse.Dispose()
+    $accessRequest.Dispose()
+    $sseClient.Dispose()
+    $sseHandler.Dispose()
     $secureAfterRelease = Invoke-Api -Method GET -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie
     Assert-True (@($secureAfterRelease.Json.items | Where-Object { $_.enabled -eq $true }).Count -eq 0) 'release disables every secure policy for the examination'
     $secureDisableHistory = @($secureAfterRelease.Json.history | Where-Object { $_.action -eq 'secure_exam_disabled' })
