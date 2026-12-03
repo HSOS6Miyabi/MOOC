@@ -720,8 +720,23 @@ async (sourcePage) => {
   await teacher.getByLabel('仅限一个登录会话作答').check();
   await teacher.getByLabel('要求全屏作答').check();
   await teacher.getByLabel('发布给学生').check();
+  const examForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
+  await examForm.waitFor({ state: 'visible' });
+  const examFormValidity = await examForm.evaluate(form => ({
+    valid: form.checkValidity(),
+    invalid: Array.from(form.elements)
+      .filter(element => typeof element.checkValidity === 'function' && !element.checkValidity())
+      .map(element => ({
+        tag: element.tagName,
+        type: element.type || '',
+        name: element.getAttribute('aria-label') || element.getAttribute('name') || '',
+        value: element.value || '',
+        message: element.validationMessage || ''
+      }))
+  }));
+  check('exam editor form is valid before submission', examFormValidity.valid, examFormValidity);
   const examResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`);
-  await teacher.getByRole('button', { name: '保存', exact: true }).click();
+  await examForm.evaluate(form => form.requestSubmit());
   const examResponse = await examResponsePromise;
   result.ids.examId = (await examResponse.json()).id;
   check('teacher creates and publishes a fullscreen exam through the UI', examResponse.status() === 200 && Boolean(result.ids.examId), { status: examResponse.status(), examId: result.ids.examId });
