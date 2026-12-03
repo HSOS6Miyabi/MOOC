@@ -170,7 +170,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: frontend/dist
-          key: smartcourse-frontend-dist-v1-${{ runner.os }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}-${{ hashFiles('frontend/package.json', 'frontend/pnpm-lock.yaml', 'frontend/index.html', 'frontend/tsconfig.json', 'frontend/vite.config.ts', 'frontend/components.json', 'frontend/src/**', 'frontend/public/**') }}
+          key: smartcourse-frontend-dist-v1-${{ runner.os }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}-${{ hashFiles('frontend/package.json', 'frontend/pnpm-lock.yaml', 'frontend/index.html', 'frontend/encoding.html', 'frontend/tsconfig.json', 'frontend/vite.config.ts', 'frontend/components.json', 'frontend/src/**', 'frontend/public/**') }}
       - name: Rust format check
         run: cargo fmt --all -- --check
       - name: Restore cached backend binary
