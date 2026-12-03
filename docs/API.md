@@ -13,6 +13,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 范围 | 路径 |
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
+| 系统管理 | /admin/users、/admin/ai-settings |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |
 | 共享内容 | /collections、/collections/{id}/collaborators、/collections/{id}/items |
@@ -74,6 +75,8 @@ POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒�
 VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms、execution_ms 和受长度限制的 `log`，便于查看排队、执行时间和服务器编码过程。试编码界面固定展示本次实际使用的编码器和质量参数，并可把源视频与试编码结果同步到同一播放位置。前端比较源文件与优化结果大小；优化结果大小不小于源文件时，教师需明确选择最终使用原视频或优化版本，源视频始终保留。
 
 ## AI 与代码审阅
+
+GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除管理员保存的密钥。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
