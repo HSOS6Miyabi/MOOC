@@ -120,6 +120,22 @@ fn output_matches(actual: &str, expected: &str, exact: bool) -> bool {
     }
 }
 
+fn junit_summary(result: &Value) -> anyhow::Result<Value> {
+    let stdout = result["run"]["stdout"].as_str().unwrap_or("");
+    let receipt = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("SMARTCOURSE_JUNIT_RESULT "))
+        .ok_or_else(|| anyhow::anyhow!("JUnit 未返回有效结果"))?;
+    let summary: Value = serde_json::from_str(receipt)?;
+    let started = summary["started"].as_u64().unwrap_or(0);
+    let passed = summary["passed"].as_u64().unwrap_or(0);
+    anyhow::ensure!(
+        started > 0 && passed <= started,
+        "JUnit 没有执行可评分的测试"
+    );
+    Ok(summary)
+}
+
 pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let mut source = files(&payload["files"], "student")?;
     source.extend(optional_files(
@@ -177,44 +193,91 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let heap = (memory / 2).clamp(16, 1536).to_string();
     let max = question["points"].as_f64().unwrap_or(1.0);
     let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
-        let mut sources = sources;
-        sources.extend(files(&question["junit"], "tests")?);
-        let mut args = vec!["junit".into(), heap];
-        for name in question["junit_classes"]
+        let mut junit_sources = sources;
+        junit_sources.extend(files(&question["junit"], "tests")?);
+        let classes = question["junit_classes"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("missing JUnit classes"))?
-        {
-            let name = name
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("invalid JUnit class"))?;
-            anyhow::ensure!(assessment::java_identifier(name), "invalid test class");
-            args.push(name.into());
-        }
-        let result = execute(app, sources, args, "", time, memory).await?;
-        if let Some(status) = failure(&result) {
-            (0.0, status, json!({"status":status}))
+            .iter()
+            .map(|value| {
+                let name = value
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("invalid JUnit class"))?;
+                anyhow::ensure!(assessment::java_identifier(name), "invalid test class");
+                Ok(name)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let weights = question["junit_weights"]
+            .as_object()
+            .filter(|weights| !weights.is_empty());
+        if let Some(weights) = weights {
+            'weighted: {
+                let mut total = 0.0;
+                let mut passed = 0.0;
+                let mut results = Vec::new();
+                let mut verdict = "accepted";
+                for (index, name) in classes.iter().enumerate() {
+                    let weight = weights.get(*name).and_then(Value::as_f64).unwrap_or(1.0);
+                    total += weight;
+                    let result = execute(
+                        app,
+                        junit_sources.clone(),
+                        vec!["junit".into(), heap.clone(), (*name).into()],
+                        "",
+                        time,
+                        memory,
+                    )
+                    .await?;
+                    if let Some(status) = failure(&result) {
+                        break 'weighted (
+                            0.0,
+                            status,
+                            json!({"classes":results,"failed_index":index+1,"status":status}),
+                        );
+                    }
+                    let summary = junit_summary(&result)?;
+                    let started = summary["started"].as_u64().unwrap_or(0);
+                    let class_passed = summary["passed"].as_u64().unwrap_or(0);
+                    passed += weight * class_passed as f64 / started as f64;
+                    if class_passed != started {
+                        verdict = "wrong_answer";
+                    }
+                    results.push(json!({
+                        "index":index+1,
+                        "weight":weight,
+                        "started":started,
+                        "passed":class_passed
+                    }));
+                }
+                anyhow::ensure!(total > 0.0, "no JUnit weight");
+                (
+                    max * passed / total,
+                    verdict,
+                    json!({"classes":results}),
+                )
+            }
         } else {
-            let stdout = result["run"]["stdout"].as_str().unwrap_or("");
-            let receipt = stdout
-                .lines()
-                .find_map(|line| line.strip_prefix("SMARTCOURSE_JUNIT_RESULT "))
-                .ok_or_else(|| anyhow::anyhow!("JUnit 未返回有效结果"))?;
-            let summary: Value = serde_json::from_str(receipt)?;
-            let started = summary["started"].as_u64().unwrap_or(0);
-            let passed = summary["passed"].as_u64().unwrap_or(0);
-            anyhow::ensure!(
-                started > 0 && passed <= started,
-                "JUnit 没有执行可评分的测试"
-            );
-            (
-                max * passed as f64 / started as f64,
-                if passed == started {
-                    "accepted"
-                } else {
-                    "wrong_answer"
-                },
-                summary,
-            )
+            let mut args = vec!["junit".into(), heap];
+            for name in &classes {
+                args.push((*name).into());
+            }
+            let result = execute(app, junit_sources, args, "", time, memory).await?;
+            if let Some(status) = failure(&result) {
+                (0.0, status, json!({"status":status}))
+            } else {
+                let summary = junit_summary(&result)?;
+                let started = summary["started"].as_u64().unwrap_or(0);
+                let passed = summary["passed"].as_u64().unwrap_or(0);
+                (
+                    max * passed as f64 / started as f64,
+                    if passed == started {
+                        "accepted"
+                    } else {
+                        "wrong_answer"
+                    },
+                    summary,
+                )
+            }
         }
     } else {
         let tests = question["tests"]
