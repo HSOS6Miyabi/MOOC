@@ -132,7 +132,7 @@ async fn chunk(
             .fetch_optional(&mut *tx)
             .await?;
     let path = format!("upload-{id}-{}-{}.part", position, Uuid::new_v4());
-    tokio::fs::write(app.storage.join(&path), &data).await?;
+    app.storage.write(&path, &data).await?;
     sqlx::query("INSERT INTO upload_chunks(upload_id,position,path,size) VALUES($1,$2,$3,$4) ON CONFLICT(upload_id,position) DO UPDATE SET path=$3,size=$4").bind(id).bind(position).bind(&path).bind(data.len() as i32).execute(&mut *tx).await?;
     sqlx::query("UPDATE uploads SET updated_at=now() WHERE id=$1")
         .bind(id)
@@ -140,7 +140,7 @@ async fn chunk(
         .await?;
     tx.commit().await?;
     if let Some(previous) = previous.filter(|previous| previous != &path) {
-        if let Err(error) = tokio::fs::remove_file(app.storage.join(previous)).await {
+        if let Err(error) = app.storage.remove_file(previous).await {
             if error.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error=?error,"failed to remove replaced upload chunk");
             }
@@ -179,24 +179,19 @@ async fn complete(
     let mime = media_type(&name).ok_or(bad("文件格式无效"))?;
     let asset = Uuid::new_v4();
     let path = format!("{asset}.{extension}");
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(app.storage.join(&path))
-        .await?;
+    let mut file = app.storage.create_new(&path).await?;
     let mut total = 0;
     for (position, part) in parts.iter().enumerate() {
         if part.get::<i32, _>("position") != position as i32 {
             drop(file);
-            let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
+            let _ = app.storage.remove_file(&path).await;
             return Err(bad("分片不完整"));
         }
-        let mut input =
-            tokio::fs::File::open(app.storage.join(part.get::<String, _>("path"))).await?;
+        let mut input = app.storage.open(part.get::<String, _>("path")).await?;
         let copied = tokio::io::copy(&mut input, &mut file).await?;
         if copied != part.get::<i32, _>("size") as u64 {
             drop(file);
-            let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
+            let _ = app.storage.remove_file(&path).await;
             return Err(bad("分片长度不匹配"));
         }
         total += copied;
@@ -204,11 +199,11 @@ async fn complete(
     file.flush().await?;
     drop(file);
     if total != row.get::<i64, _>("size") as u64 {
-        let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
+        let _ = app.storage.remove_file(&path).await;
         return Err(bad("合并文件大小不匹配"));
     }
     let metadata = if matches!(extension.as_str(), "docx" | "pptx" | "xlsx") {
-        let full_path = app.storage.join(&path);
+        let full_path = app.storage.local_path(&path)?;
         let document_extension = extension.clone();
         match tokio::task::spawn_blocking(move || {
             crate::assets::validate_document(
@@ -222,7 +217,7 @@ async fn complete(
         {
             Ok(metadata) => metadata,
             Err(error) => {
-                let _ = tokio::fs::remove_file(app.storage.join(&path)).await;
+                let _ = app.storage.remove_file(&path).await;
                 return Err(bad(&error.to_string()));
             }
         }
@@ -266,7 +261,7 @@ async fn complete(
         .await?;
     tx.commit().await?;
     for path in part_paths {
-        if let Err(error) = tokio::fs::remove_file(app.storage.join(path)).await {
+        if let Err(error) = app.storage.remove_file(path).await {
             if error.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error=?error,"failed to remove completed upload chunk");
             }
@@ -298,7 +293,7 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         .await?;
     tx.commit().await?;
     for path in paths {
-        if let Err(error) = tokio::fs::remove_file(app.storage.join(path)).await {
+        if let Err(error) = app.storage.remove_file(path).await {
             if error.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(error=?error,"failed to remove expired upload chunk");
             }
