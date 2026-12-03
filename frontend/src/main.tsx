@@ -27,9 +27,11 @@ function App(){
   const generation=++refreshGeneration.current;if(initial)setLoading(true);
   try{
    const me=await request('/me');if(generation!==refreshGeneration.current)return;
-   setUser(me.user);setExam(me.required_exam_id);
-   if(me.required_exam_id)enterRestrictedMode(me.required_exam_id);
-   else{const data=await request('/classes');if(generation===refreshGeneration.current)setClasses(data.items);}
+   if(me.required_exam_id){setUser(me.user);enterRestrictedMode(me.required_exam_id);}
+   else{
+    const data=await request('/classes');if(generation!==refreshGeneration.current)return;
+    setUser(me.user);setClasses(data.items);setExam(null);
+   }
   }catch(error){
    if(generation!==refreshGeneration.current)return;
    if(error instanceof ApiError&&error.status===401){setUser(null);setExam(null);setClasses([]);setSelected(null);setCreating(false);}
