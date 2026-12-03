@@ -651,6 +651,14 @@ async (sourcePage) => {
   await javaQuestionEditor.getByLabel('入口类').fill('Main');
   await javaQuestionEditor.getByRole('textbox', { name: '标准输入', exact: true }).fill('7');
   await javaQuestionEditor.getByRole('textbox', { name: '预期输出', exact: true }).fill('14');
+  await javaQuestionEditor.getByRole('button', { name: '添加公开样例' }).click();
+  const publicSampleEditor = javaQuestionEditor.locator('fieldset').filter({ hasText: '公开样例 1' });
+  await publicSampleEditor.getByLabel('样例输入').fill('8');
+  await publicSampleEditor.getByLabel('预期输出').fill('16');
+  await javaQuestionEditor.getByRole('button', { name: '添加依赖源码' }).click();
+  const dependencyEditor = javaQuestionEditor.locator('fieldset').filter({ hasText: '依赖源码 1' });
+  await dependencyEditor.getByLabel('Java 文件名').fill('TeacherMultiplier.java');
+  await dependencyEditor.getByLabel('Java 源码').fill('public class TeacherMultiplier { public static int twice(int value) { return value * 2; } }');
   await teacher.getByLabel('发布给学生').check();
   const homeworkForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
   await homeworkForm.waitFor({ state: 'visible' });
@@ -685,9 +693,21 @@ async (sourcePage) => {
   await student.locator('.cm-content').waitFor({ state: 'visible' });
   const openAnswer = student.getByLabel('第 1 题答案');
   await openAnswer.fill('Explicit types make intent visible and help a reviewer catch mismatched values.');
-  const javaSource = 'import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        System.out.println(scanner.nextInt() * 2);\n    }\n}';
+  const javaSource = 'import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        System.out.println(TeacherMultiplier.twice(scanner.nextInt()));\n    }\n}';
   await student.waitForTimeout(300);
   await student.locator('.cm-content').fill(javaSource);
+  const publicSampleText = await student.locator('.public-samples').innerText();
+  const attemptProjection = await student.evaluate(async attemptId => {
+    const response = await fetch(`/api/v1/attempts/${attemptId}`);
+    return response.json();
+  }, result.ids.homeworkAttemptId);
+  const projectedJavaQuestion = attemptProjection.questions.find(question => question.type === 'java');
+  check('student sees configured Java public samples without teacher dependency source',
+    publicSampleText.includes('8') && publicSampleText.includes('16') &&
+    projectedJavaQuestion.samples?.[0]?.input === '8' &&
+    projectedJavaQuestion.samples?.[0]?.expected === '16' &&
+    !Object.prototype.hasOwnProperty.call(projectedJavaQuestion, 'dependencies'),
+    { publicSampleText, projectedJavaQuestion });
   await student.locator('textarea[placeholder="输入公开样例或自己的调试数据"]').fill('7');
   const studentMobile = await student.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, codeMirror: Boolean(document.querySelector('.cm-content')) }));
   result.viewports.studentMobile = studentMobile;
@@ -1045,6 +1065,19 @@ async (sourcePage) => {
   check('exam copy-paste control blocks paste and records the behavior event',
     pastePrevented && pasteEventResponse.status() === 200,
     { pastePrevented, eventStatus: pasteEventResponse.status() });
+  const reconnectEventPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
+    (response.request().postData() || '').includes('"reconnected"')
+  );
+  await student.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  const reconnectEventResponse = await reconnectEventPromise;
+  check('exam reconnect after an offline period is recorded automatically',
+    reconnectEventResponse.status() === 200,
+    { eventStatus: reconnectEventResponse.status() });
   const examRadios = student.locator('input[type="radio"]');
   await examRadios.nth(0).check();
   const secureAnswerPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/answers`);
