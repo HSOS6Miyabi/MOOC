@@ -191,6 +191,7 @@ fn source_citation(source: &Value, query: &str) -> Value {
     }
     let mut section = "课程正文";
     let mut first = String::new();
+    let mut first_section = "课程正文";
     let mut matched = None;
     for line in source["text"].as_str().unwrap_or("").lines() {
         let line = line.trim();
@@ -207,13 +208,14 @@ fn source_citation(source: &Value, query: &str) -> Value {
         }
         if first.is_empty() {
             first = line.chars().take(180).collect();
+            first_section = section;
         }
         if matches(line) {
             matched = Some((section, line.chars().take(180).collect::<String>()));
             break;
         }
     }
-    let (section, excerpt) = matched.unwrap_or((section, first));
+    let (section, excerpt) = matched.unwrap_or((first_section, first));
     let mut parts = Vec::new();
     if let Some(collection) = source["collection_name"].as_str().filter(|value| !value.is_empty()) {
         parts.push(collection.to_owned());
