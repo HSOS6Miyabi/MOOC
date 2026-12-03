@@ -201,7 +201,10 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
         }
         "open" => {}
         "java" => {
-            let mode = question["judge_mode"].as_str().unwrap_or("stdin").to_owned();
+            let mode = question["judge_mode"]
+                .as_str()
+                .unwrap_or("stdin")
+                .to_owned();
             if !["stdin", "junit"].contains(&mode) {
                 return Err(bad("编程题判题方式无效"));
             }
