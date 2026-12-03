@@ -77,13 +77,14 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   for(const q of attempt.questions||[]){
    const grade=attempt.grading?.[q.id];
    if(!grade||grade.status!=='graded')continue;
-   const current=questionStats.get(q.id)||{...q,count:0,rateTotal:0};
+   const current=questionStats.get(q.id)||{...q,count:0,rateTotal:0,accepted:0};
    current.count++;
    current.rateTotal+=(grade.score||0)/(grade.max_score||q.points||1)*100;
+   if(q.type==='java'&&grade.verdict==='accepted')current.accepted++;
    questionStats.set(q.id,current);
   }
  }
- const allQuestionRows=Array.from(questionStats.values()).map(q=>({...q,rate:q.rateTotal/q.count}));
+ const allQuestionRows=Array.from(questionStats.values()).map(q=>({...q,rate:q.rateTotal/q.count,passRate:q.type==='java'&&q.count?q.accepted/q.count*100:null}));
  const questionRows=allQuestionRows.filter(q=>!questionType||q.type===questionType);
  const topicStats=new Map<string,{count:number;weightedRate:number}>();
  for(const q of allQuestionRows){
@@ -160,7 +161,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
     <Panel title="考试行为记录"><Chart label="考试行为事件次数" option={axis(exams.events.map((e:any)=>({visibility_hidden:'切换至后台',visibility_visible:'返回页面',fullscreen_exit:'退出全屏',fullscreen_enter:'进入全屏',copy_blocked:'复制被阻止',paste_blocked:'粘贴被阻止',reconnected:'重新连接',device_conflict:'多会话冲突'} as any)[e.kind]||e.kind),exams.events.map((e:any)=>e.count),'次数')}/></Panel>
     <Panel title="题目平均得分率"><Chart label="每道题的平均得分率" option={axis(questionRows.map(q=>q.prompt),questionRows.map(q=>Math.round(q.rate*10)/10),'平均得分率 %')}/></Panel>
     <Panel title="知识点平均得分率"><Chart label="各知识点平均得分率" option={axis(topicRows.map(row=>row.topic),topicRows.map(row=>Math.round(row.rate*10)/10),'平均得分率 %')}/></Panel>
-    <Panel title="Java 编程题表现"><Chart label="Java 编程题平均得分率" option={axis(javaRows.map(row=>row.prompt),javaRows.map(row=>Math.round(row.rate*10)/10),'平均得分率 %')}/></Panel>
+    <Panel title="Java 编程题通过率"><Chart label="Java 编程题通过率" option={axis(javaRows.map(row=>row.prompt),javaRows.map(row=>Math.round(Number(row.passRate||0)*10)/10),'通过率 %')}/></Panel>
     <Panel title="用时与成绩"><Chart label="作答分钟与得分率散点图" option={{grid:{left:50,right:25,bottom:45},xAxis:{name:'分钟',type:'value'},yAxis:{name:'得分率 %',type:'value',max:100},tooltip:{trigger:'item'},series:[{type:'scatter',symbolSize:10,data:scored.map((a:any)=>[Math.round(a.duration_seconds/60*10)/10,Math.round(a.score/a.max_score*1000)/10]),itemStyle:{color:'#2563eb'}}]}}/></Panel>
    </div>
    <Panel title="活动汇总"><button className="secondary" onClick={()=>csv('活动统计',['活动','类型','预计提交','已提交','缺交或缺考','提交率','平均得分率','及格率'],assessmentRows.map(row=>[row.title,row.mode,row.expected_students,row.submitted,row.absent,row.submissionRate.toFixed(1),row.average?.toFixed(1)??'',row.passRate?.toFixed(1)??'']))}>导出活动 CSV</button><div className="table-scroll"><table><thead><tr><th>活动</th><th>预计提交</th><th>已提交</th><th>缺交或缺考</th><th>提交率</th><th>平均得分率</th><th>及格率</th></tr></thead><tbody>{assessmentRows.map(row=><tr key={row.id}><td>{row.title}</td><td>{row.expected_students}</td><td>{row.submitted}</td><td>{row.absent}</td><td>{row.submissionRate.toFixed(1)}%</td><td>{row.average===null?'—':row.average.toFixed(1)+'%'}</td><td>{row.passRate===null?'—':row.passRate.toFixed(1)+'%'}</td></tr>)}</tbody></table></div></Panel>
