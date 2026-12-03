@@ -120,7 +120,7 @@ async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result
     )
 }
 async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<Value> {
-    let row=sqlx::query("SELECT i.collection_id,i.title,i.body_markdown,i.asset_id,i.subtitle_asset_id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+    let row=sqlx::query("SELECT i.collection_id,c.name AS collection_name,i.title,i.chapter,i.body_markdown,i.asset_id,i.subtitle_asset_id FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     content::read(app, user, row.get("collection_id"), Some(class)).await?;
     let mut text = row.get::<String, _>("body_markdown");
     if let Some(asset) = row.get::<Option<Uuid>, _>("asset_id") {
@@ -152,8 +152,77 @@ async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result
         }
     }
     Ok(
-        json!({"id":item,"title":row.get::<String,_>("title"),"text":text.chars().take(40000).collect::<String>()}),
+        json!({"id":item,"title":row.get::<String,_>("title"),"collection_name":row.get::<String,_>("collection_name"),"chapter":row.get::<String,_>("chapter"),"text":text.chars().take(40000).collect::<String>()}),
     )
+}
+
+fn source_citation(source: &Value, query: &str) -> Value {
+    let terms: Vec<String> = query
+        .to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+        .filter(|term| term.chars().count() >= 2)
+        .map(str::to_owned)
+        .collect();
+    let matches = |value: &str| {
+        let lower = value.to_lowercase();
+        terms.is_empty() || terms.iter().any(|term| lower.contains(term))
+    };
+    if source["assessment_id"].is_string() {
+        let questions = source["questions"].as_array().cloned().unwrap_or_default();
+        let selected = questions
+            .iter()
+            .enumerate()
+            .find(|(_, question)| matches(question["prompt"].as_str().unwrap_or("")))
+            .or_else(|| questions.iter().enumerate().next());
+        let (location, excerpt) = selected
+            .map(|(index, question)| {
+                (
+                    format!("作业或实验 · 第 {} 题", index + 1),
+                    question["prompt"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(180)
+                        .collect::<String>(),
+                )
+            })
+            .unwrap_or_else(|| ("作业或实验".into(), String::new()));
+        return json!({"item_id":source["id"],"assessment_id":source["assessment_id"],"title":source["title"],"location":location,"excerpt":excerpt});
+    }
+    let mut section = "课程正文";
+    let mut first = String::new();
+    let mut matched = None;
+    for line in source["text"].as_str().unwrap_or("").lines() {
+        let line = line.trim();
+        if line == "[文档资料]" {
+            section = "文档";
+            continue;
+        }
+        if line == "[视频字幕]" {
+            section = "字幕";
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if first.is_empty() {
+            first = line.chars().take(180).collect();
+        }
+        if matches(line) {
+            matched = Some((section, line.chars().take(180).collect::<String>()));
+            break;
+        }
+    }
+    let (section, excerpt) = matched.unwrap_or((section, first));
+    let mut parts = Vec::new();
+    if let Some(collection) = source["collection_name"].as_str().filter(|value| !value.is_empty()) {
+        parts.push(collection.to_owned());
+    }
+    if let Some(chapter) = source["chapter"].as_str().filter(|value| !value.is_empty()) {
+        parts.push(chapter.to_owned());
+    }
+    parts.push(section.to_owned());
+    json!({"item_id":source["id"],"assessment_id":source["assessment_id"],"title":source["title"],"location":parts.join(" · "),"excerpt":excerpt})
 }
 fn relevance(query: &str, source: &Value) -> usize {
     let query = query.to_lowercase();
@@ -330,7 +399,7 @@ async fn message(
     let answer = result.unwrap_or_else(|_| "AI 服务暂不可用，请稍后重新提问。".into());
     let citations: Vec<Value> = sources
         .iter()
-        .map(|s| json!({"item_id":s["id"],"assessment_id":s["assessment_id"],"title":s["title"]}))
+        .map(|source| source_citation(source, text))
         .collect();
     let message_id = Uuid::new_v4();
     sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,sources) VALUES($1,$2,'assistant',$3,$4)").bind(message_id).bind(id).bind(&answer).bind(json!(citations)).execute(&app.db).await?;
