@@ -121,13 +121,16 @@ async function main() {
     check('administrator login succeeds for browser media checks', login.status === 200, login);
 
     const videoUploadPolicies = await page.evaluate(async () => {
-      const { needsTeacherVersionChoice, encodingParameterSummary } = await import('/src/components/VideoUpload.tsx');
+      const { needsTeacherVersionChoice, encodingParameterSummary, synchronizedTrialTime } = await import('/src/components/VideoUpload.tsx');
       return {
         smaller: needsTeacherVersionChoice(1000, 900),
         equal: needsTeacherVersionChoice(1000, 1000),
         larger: needsTeacherVersionChoice(1000, 1200),
         browserVp9: encodingParameterSummary('browser','libvpx-vp9',31,4,20,'medium','p6'),
         serverNvenc: encodingParameterSummary('server','h264_nvenc',24,2,18,'medium','p7'),
+        syncSame: synchronizedTrialTime(4, 10),
+        syncClamp: synchronizedTrialTime(12, 10),
+        syncUnavailable: synchronizedTrialTime(4, Number.NaN),
       };
     });
     check('video upload asks the teacher to choose when encoding is not smaller',
@@ -136,6 +139,11 @@ async function main() {
     check('trial encoding records the actual encoder and quality parameters',
       videoUploadPolicies.browserVp9 === '浏览器 · WebM / VP9 · CRF 31 · cpu-used=4' &&
       videoUploadPolicies.serverNvenc === '服务器 · H.264 / NVENC · CQ 18 · preset=p7',
+      videoUploadPolicies);
+    check('trial preview synchronization keeps both videos at the same valid time',
+      videoUploadPolicies.syncSame === 4 &&
+      videoUploadPolicies.syncClamp === 10 &&
+      videoUploadPolicies.syncUnavailable === null,
       videoUploadPolicies);
 
     const runtimeBeforeEncoding = runtimeRequests.length;
