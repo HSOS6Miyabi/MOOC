@@ -217,8 +217,9 @@ async (sourcePage) => {
   const restoredRevisionText = await teacher.locator('[aria-label="editable markdown"]').evaluate(element =>
     'value' in element ? element.value : element.innerText
   );
+  const normalizedRestoredRevisionText = restoredRevisionText.replace(/\s+/g, ' ').trim();
   check('revision one can be restored into the editor without overwriting the current revision',
-    restoredRevisionText.includes('This synthetic lesson explains why explicit types help reviewers understand a program.'),
+    normalizedRestoredRevisionText.includes('This synthetic lesson explains why explicit types help reviewers understand a program.'),
     { restoredRevisionText });
   await teacher.getByRole('button', { name: '取消', exact: true }).click();
 
