@@ -315,7 +315,7 @@ async fn message(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let conversation = access(&app, &user, id).await?;
-    if !llm::configured() {
+    if !llm::configured(&app).await {
         return Err(bad("尚未配置 AI 服务"));
     }
     let text = crate::domain::required(&body, "content")?;
