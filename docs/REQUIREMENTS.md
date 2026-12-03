@@ -1,6 +1,6 @@
 # 功能实施记录
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整自动化验证基准，12 个任务全部成功。当前分支新增了接口类型生成、Java 公开样例与教师隐藏依赖、考试重新连接与多会话冲突记录、AI 请求超时配置，以及视频编码版本选择；受本轮改动影响的需求在新一轮完整流程完成前保持“待测试”。R02 的机构实际 CAS/LDAP、R09 的真实 NVIDIA NVENC、R22 的 WSL2 Ubuntu2 继续按目标环境测试管理。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整自动化验证基准，12 个任务全部成功。当前分支新增了接口类型生成、Java 公开样例与教师隐藏依赖、输出比较规则和判题任务编号返回、考试重新连接与多会话冲突记录、AI 请求超时配置，以及视频试编码同步对照、实际参数、任务日志和版本选择；受本轮改动影响的需求在新一轮完整流程完成前保持“待测试”。R02 的机构实际 CAS/LDAP、R09 的真实 NVIDIA NVENC、R22 的 WSL2 Ubuntu2 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -12,10 +12,10 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 | R06 | Markdown 正文与可选视频/文档、纯正文课程 | 已验证（CI run #334） | 动态 UI、内容 HTTP |
 | R07 | 资料在线查看、目录组织、搜索与管理 | 已验证（CI run #334） | 内容 HTTP、PDF.js/Office 浏览器流程 |
 | R08 | 班级、课程和资料讨论，楼层回复、引用、编辑、图片、恢复及共享课程跨班讨论隔离 | 已验证（CI run #334） | tests/learning_content_http.ps1、动态 UI |
-| R09 | 浏览器/服务器编码、编码参数、试编码、编码结果版本选择、兼容文件 | 待测试（本轮版本选择改动与目标环境 NVIDIA NVENC 均待验证；旧托管范围已由 CI run #334 验证） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
+| R09 | 浏览器/服务器编码、编码参数、试编码同位置对照、实际参数、任务日志、编码结果版本选择、兼容文件 | 待测试（本轮媒体改动与目标环境 NVIDIA NVENC 均待验证；旧托管范围已由 CI run #334 验证） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
 | R10 | 学习进度、有效时长、完成条件、未完成名单与图表 | 已验证（CI run #334） | tests/learning_content_http.ps1、统计 UI |
 | R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 已验证（CI run #334） | tests/classroom_identity_http.ps1、动态 UI |
-| R12 | 作业考试、五题型、提交策略、Java 公开样例、教师隐藏依赖源码、Java 异步判题、SSE | 待测试（本轮 Java 改动尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
+| R12 | 作业考试、五题型、提交策略、Java 公开样例、教师隐藏依赖源码、测试权重、输出比较规则、提交/重新判分任务编号、Java 异步判题、SSE | 待测试（本轮 Java 改动尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
 | R13 | 考试多维统计、提交率、缺考、知识点、编程表现与导出 | 已验证（CI run #334） | 统计接口与动态 UI |
 | R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件、统一界面，以及 OpenAPI 生成的前端路径/方法类型 | 待测试（本轮类型生成改动尚未完成新一轮完整流程；旧界面范围已由 CI run #334 验证） | pnpm build、OpenAPI 类型同步检查、跨浏览器 UI |
 | R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #334） | 单元测试、媒体/Java/质量/相似度专项 |
