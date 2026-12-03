@@ -1183,7 +1183,7 @@ async (sourcePage) => {
   await admin.getByLabel('兼容接口地址').fill('http://127.0.0.1:18315/v1');
   await admin.getByLabel('模型名称').fill('ui-administrator-model');
   const uiAiSecret = 'ui-server-only-ai-secret-2026';
-  await admin.getByLabel('API 密钥').fill(uiAiSecret);
+  await admin.locator('label').filter({ hasText: /^API 密钥/ }).locator('input[type="password"]').fill(uiAiSecret);
   await admin.getByLabel('请求超时（秒）').fill('41');
   await admin.getByLabel('每名学生每分钟助教问题数').fill('8');
   await admin.getByLabel('单次代码审阅模型调用上限').fill('11');
