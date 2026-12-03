@@ -1,0 +1,34 @@
+name: WSL2 Ubuntu2 Integration Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wsl2-ubuntu2-validation
+  cancel-in-progress: false
+
+jobs:
+  wsl2-integration:
+    name: WSL2 Ubuntu2 full integration
+    runs-on: [self-hosted, Windows, X64, wsl2]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run production integration through Ubuntu2
+        shell: pwsh
+        run: ./tests/wsl2-integration.ps1 -Distribution Ubuntu2
+      - name: Upload WSL2 validation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wsl2-ubuntu2-integration
+          if-no-files-found: warn
+          include-hidden-files: true
+          path: |
+            tests/.local/wsl2-validation/
+            tests/.local/compose-deploy-validation/
+            tests/.local/media-*/
+            tests/.local/backup-restore-validation/

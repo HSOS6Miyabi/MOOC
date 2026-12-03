@@ -19,7 +19,7 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | 作业与考试 | 多次提交/迟交/成绩策略、五题型、学号名单导入、安全考试跨标签页、已建立 SSE 在限制生效后主动结束；新增启用/替换/解除操作历史及教师端历史展示，等待新一轮完整流程 |
 | Java 与任务 | Java 21/JUnit、SSE、失败重试、UTF-8、持久租约、Worker 过期租约恢复、分类并发限制、质量审阅积压队列顺序执行；Java 判题与媒体任务分别记录 queue_ms/execution_ms |
 | AI 与审阅 | 班级资料检索及出处、助教提示词/额度配置、代做/多轮拼接/提示词注入限制；质量审阅结构化优先、文本兼容、单轮默认、提示词/调用额度/优先级、一次格式纠正、网络故障有限重试、计分权重；相似代码行位置 |
-| 部署与恢复 | Compose、Nginx 健康和 COOP/COEP、非 root 存储、备份恢复、200 人并发 |
+| 部署与恢复 | Compose、Nginx 健康和 COOP/COEP、非 root 存储、备份恢复、200 人并发；新增 WSL2 Ubuntu2/cgroup v2 目标环境完整流程 |
 
 ## 当前完整验证
 
@@ -66,6 +66,7 @@ CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9f
 - `tests/media_worker.integration.ps1`
 - `tests/compose-deploy/compose-deploy.integration.ps1`
 - `tests/backup-restore.integration.ps1`
+- `tests/wsl2-integration.ps1`（目标环境）
 - `tests/exam-capacity/exam-capacity.integration.ps1`
 - `tests/delivery_media_ci.mjs`
 - `frontend/tests/ui_final_full_flow.js`
@@ -76,10 +77,11 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## 目标环境待测试
 
-普通托管 CI 无法完成以下两项，完成相应目标环境完整流程前必须保持“待测试”：
+普通托管 CI 无法完成以下三项，完成相应目标环境完整流程前必须保持“待测试”：
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - 机构 CAS/LDAP：使用真实 CAS 服务注册和 LDAP 目录检查登录、统一内部身份、属性映射以及 `IDENTITY_SYNC_MODE` 三种同步策略中实际采用的策略。
+- WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
 
 ## 构建缓存
 

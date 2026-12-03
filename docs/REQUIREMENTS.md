@@ -1,6 +1,6 @@
 # 功能实施记录
 
-CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增跨班角色专项断言、CAS 邀请登录返回地址保留和安全考试操作历史，因此 R01、R02、R11、R20 在新一轮完整流程成功前保持“待测试”；其余托管 CI 范围继续沿用 run #311 的验证结果。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增跨班角色专项断言、CAS 邀请登录返回地址保留和安全考试操作历史，因此 R01、R02、R11、R20 在新一轮完整流程成功前保持“待测试”；R22 的托管 Linux CI 范围继续沿用 run #311 的验证结果，WSL2 Ubuntu2 实际集成保持“待测试（目标环境）”。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -25,6 +25,6 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #311） | 资产接口、媒体/浏览器流程 |
 | R20 | 安全考试名单、学号导入、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 待测试（操作历史变更；此前范围已由 CI run #311 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
-| R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、台账与交接 | 已验证（CI run #311） | Compose、备份恢复、200 人容量、Full validation |
+| R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2；托管 Linux CI 范围已由 CI run #311 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 
-CI run #311 是未修改范围的当前验证记录；R01 的跨班角色专项断言、R02/R11 的 CAS 邀请返回地址和 R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。
+CI run #311 是未修改范围的当前验证记录；R01 的跨班角色专项断言、R02/R11 的 CAS 邀请返回地址和 R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU、机构实际 CAS/LDAP 和 WSL2 Ubuntu2 仍需要相应目标环境完成完整流程。

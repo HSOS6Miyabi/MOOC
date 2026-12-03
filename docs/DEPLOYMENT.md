@@ -14,6 +14,14 @@ docker compose -f compose.yaml -f compose.app.yaml -f compose.nginx.yaml up -d
 
 Nginx 默认仅在本机 `18080` 提供入口，可通过 `NGINX_PORT` 修改。仓库中的 `deploy/nginx.conf` 关闭代理缓冲以兼容 SSE，并统一返回 COOP/COEP 与 nosniff 响应头。生产环境可在外层负载均衡器或 TLS 终止设备之后使用该配置。
 
+## WSL2 Ubuntu2 集成验证
+
+Windows 集成环境使用名为 `Ubuntu2` 的 WSL2 发行版。仓库提供 `tests/wsl2-integration.ps1` 和 `.github/workflows/wsl2-integration.yml`。目标 Runner 需要使用 Windows，并配置 `self-hosted`、`Windows`、`X64`、`wsl2` 标签；Ubuntu2 内需要安装 Docker Engine 和 Docker Compose v2。
+
+该流程会先确认 Ubuntu2 的 WSL 版本为 2，检查 `/sys/fs/cgroup` 为 cgroup v2，并确认 Docker 同样使用 cgroup v2。随后通过 Windows PowerShell 调用 Ubuntu2 中的 Docker，依次执行生产 Compose/Nginx 部署、完整媒体 Worker、Worker 生命周期及备份恢复集成。验证结果保存在 `tests/.local/wsl2-validation/validation.json`，工作流同时上传各专项日志。
+
+普通托管 Linux CI 继续验证同一套 Compose、媒体和备份脚本，并检查 WSL2 PowerShell 脚本语法。WSL2 Ubuntu2 的环境状态只能由上述目标 Runner 的实际运行结果确认。
+
 ## HTTPS
 
 在应用配置之外合并 compose.proxy.yaml，设置 SMARTCOURSE_DOMAIN 为域名，PUBLIC_URL 为对应 https 地址。Caddy 自动管理证书；caddy-data 和 caddy-config 使用持久卷。域名应指向服务器，并开放 TCP 80、TCP/UDP 443。

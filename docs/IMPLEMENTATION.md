@@ -4,7 +4,7 @@
 
 ## 当前完整验证状态
 
-CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记录。当前代码新增同一账号跨教学班角色专项断言、CAS 邀请登录返回地址保留，以及安全考试启用、名单替换和手动解除的操作历史，并补充相应回归；新一轮完整流程完成前，阶段 1 和阶段 4 保持“待测试”。阶段 2、3、5、6 仍沿用 run #311 的验证结果。
+CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记录。当前代码新增同一账号跨教学班角色专项断言、CAS 邀请登录返回地址保留，以及安全考试启用、名单替换和手动解除的操作历史，并补充相应回归；新一轮完整流程完成前，阶段 1 和阶段 4 保持“待测试”。阶段 2、3、5 仍沿用 run #311 的验证结果；阶段 6 的托管 Linux CI 范围沿用 run #311，WSL2 Ubuntu2 实际集成环境保持“待测试（目标环境）”。
 
 | 阶段 | 当前实现范围 | 当前状态 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记�
 | 3 | 浏览器多线程 VP9、服务器 VP9/NVENC、试编码画面对照与参数模板、编码前后大小、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、远程媒体 Worker 部署、学习记录与完成条件 | 已验证（CI run #311）；真实 NVIDIA NVENC 另为目标环境待测试 |
 | 4 | 统一作业考试、题库、随机组卷、作业截止时间默认策略、多次提交/迟交/成绩策略、Java 21/JUnit、SSE 任务进度、题目附件、安全考试、学号名单导入、跨标签页与实时连接限制、启用/替换/解除操作历史 | 待测试（操作历史变更；此前范围已由 CI run #311 验证） |
 | 5 | Rust 质量审阅、结构化结果优先与文本兼容、单轮默认/多轮中位数、提示词/额度/优先级、教师可选计分权重、相似度及相似行位置、AI 助教资料检索/出处/额度/优先级与学术诚信限制 | 已验证（CI run #311） |
-| 6 | 学习与考试统计、未完成名单、提交率/缺考/知识点/Java 表现、CSV 导出、备份恢复、200 人并发、Nginx 部署、跨浏览器与移动设备检查、Worker 中断恢复 | 已验证（CI run #311） |
+| 6 | 学习与考试统计、未完成名单、提交率/缺考/知识点/Java 表现、CSV 导出、备份恢复、200 人并发、Nginx 部署、跨浏览器与移动设备检查、Worker 中断恢复、WSL2 Ubuntu2/cgroup v2 集成 | 待测试（目标环境 WSL2 Ubuntu2；托管 Linux CI 范围已由 CI run #311 验证） |
 
 ## 本轮按原始计划补齐的工作
 
@@ -40,6 +40,7 @@ CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记�
 - CAS 登录会把安全校验后的 `/join/{token}` 写入服务器保存的 CAS service，回调成功后返回原邀请地址；外部地址和其他返回目标均回退到首页。该变更已补充模拟 CAS 回归，等待新一轮完整流程验证。
 - 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；质量审阅专项增加队列积压、Worker 过期租约恢复和模型服务故障有限重试。
 - 增加 Nginx Compose 部署及健康、COOP/COEP 检查；浏览器兼容自动化扩展到桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应 Playwright 设备。
+- 增加 `tests/wsl2-integration.ps1` 和 `.github/workflows/wsl2-integration.yml`，在自托管 Windows Runner 的 Ubuntu2 中检查 WSL2、cgroup v2、Docker/Compose，并执行生产 Compose/Nginx、媒体 Worker、Worker 生命周期和备份恢复完整流程。完成实际目标环境运行前保持“待测试”。
 
 ## 历史完整验证
 
@@ -54,7 +55,7 @@ CI run #179（GitHub Actions 46934159308）在提交 `029d6706aa33981a64109b1a33
 - 200 名学生并发考试和交付媒体。
 - FFmpeg/Piston Release 构建缓存恢复及校验。
 
-CI run #311 是当前未修改范围的验证记录；阶段 1 的跨班角色专项断言与 CAS 邀请返回地址，以及阶段 4 的安全考试操作历史变更等待新一轮完整流程。run #179 保留为早期历史记录。
+CI run #311 是当前未修改范围的验证记录；阶段 1 的跨班角色专项断言与 CAS 邀请返回地址，以及阶段 4 的安全考试操作历史变更等待新一轮完整流程。阶段 6 的 WSL2 Ubuntu2 集成需要目标环境执行。run #179 保留为早期历史记录。
 
 ## 外部环境验证
 
@@ -62,6 +63,7 @@ CI run #311 是当前未修改范围的验证记录；阶段 1 的跨班角色�
 | --- | --- | --- |
 | NVIDIA NVENC | 待测试（目标环境） | 在带 `self-hosted, linux, x64, nvidia` 标签并配置 NVIDIA Container Toolkit 的 Runner 上执行 H.264 NVENC 与 HEVC NVENC 实际编码 |
 | 机构 CAS/LDAP | 待测试（目标环境） | 使用机构真实 CAS 服务注册与 LDAP 目录完成登录、统一身份、资料属性映射和同步策略检查 |
+| WSL2 Ubuntu2 | 待测试（目标环境） | 在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，检查 Ubuntu2、cgroup v2、Docker/Compose，并完成生产 Compose、媒体 Worker 和备份恢复流程 |
 
 ## 构建缓存
 
