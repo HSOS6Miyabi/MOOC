@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-当前代码包含晚于 CI run #179 的跨阶段修改，尚未在同一提交上完成全部自动化流程，因此当前阶段统一按“待测试（当前修改后）”处理。run #179 是修改前的历史完整验证记录。
+CI run #310（GitHub Actions 47025627440，提交 `cdd8512c5f1c1661fa6223c0ca141ce911571e9c`）已完成当前代码的完整自动化流程，12 个任务全部成功，最终 `Full validation` 成功。run #179 保留为早期历史验证记录。
 
 本轮新增或改写后的自动化范围：
 
@@ -20,6 +20,21 @@
 | AI 与审阅 | 班级资料检索及出处、助教提示词/额度配置、代做/多轮拼接/提示词注入限制；质量审阅结构化优先、文本兼容、单轮默认、提示词/调用额度/优先级、一次格式纠正、网络故障有限重试、计分权重；相似代码行位置 |
 | 部署与恢复 | Compose、Nginx 健康和 COOP/COEP、非 root 存储、备份恢复、200 人并发 |
 
+## 当前完整验证
+
+CI run #310 的成功任务包括：
+
+- 浏览器 FFmpeg 运行时恢复与固定源码检查。
+- Rust `cargo fmt/check/test/build`、前端冻结锁文件安装与 TypeScript/Vite/Tailwind 构建。
+- 生产 Compose、Nginx 配置、完整媒体 Worker 与 Worker 生命周期。
+- 身份、教学班、共享内容、学习、作业考试、安全考试及题目附件权限。
+- AI 助教、质量审阅与相似度分析。
+- 浏览器 VP9/上传、动态三角色完整流程，以及桌面与移动浏览器兼容检查。
+- Piston Java 21/JUnit、Java 异步判题、UTF-8 与重试流程。
+- 200 名学生并发考试、普通接口 P95 目标、交付端口与真实媒体 Worker。
+- 数据库与文件备份恢复。
+- 最终 `Full validation` 汇总。
+
 ## 历史完整验证
 
 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）的 12 个任务全部成功，最终 `Full validation` 成功。该运行包括：
@@ -33,7 +48,7 @@ CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9f
 - 200 名学生的会话、开始、保存、提交均为 200/200，HTTP/传输错误为 0；当次四阶段 p95 为 288.26、183.09、150.55、161.11 毫秒。
 - FFmpeg/Piston Release 缓存、Cargo/pnpm/Playwright/Buildx 缓存及共享构建产物。
 
-## 当前完整验证需要覆盖的脚本
+## 完整验证覆盖脚本
 
 - `tests/classroom_identity_http.ps1`
 - `tests/identity_sync_modes.ps1`
