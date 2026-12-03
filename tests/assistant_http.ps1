@@ -414,6 +414,14 @@ try {
             points = 1
         }
     ) -Depth 10 -Compress
+    $runtimeAiSettingsJson = ConvertTo-Json -InputObject @{
+        base_url = "$($script:MockRoot)/v1"
+        model = 'administrator-runtime-model'
+        api_key = 'administrator-runtime-key'
+        timeout_seconds = 23
+        assistant_rate_limit_per_minute = 6
+        quality_max_calls_per_job = 12
+    } -Depth 10 -Compress
     $setupSql = @"
 BEGIN;
 INSERT INTO users(id,username,display_name,platform_role) VALUES
@@ -447,6 +455,9 @@ INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
 VALUES('$homeworkId','$classId','$homeworkTitle','homework',$(ConvertTo-SqlLiteral $homeworkConfigJson)::jsonb,$(ConvertTo-SqlLiteral $homeworkQuestionsJson)::jsonb,true);
 INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
 VALUES('$futureHomeworkId','$classId','$futureHomeworkTitle','homework',$(ConvertTo-SqlLiteral $futureHomeworkConfigJson)::jsonb,$(ConvertTo-SqlLiteral $futureHomeworkQuestionsJson)::jsonb,true);
+INSERT INTO system_settings(key,value)
+VALUES('ai',$(ConvertTo-SqlLiteral $runtimeAiSettingsJson)::jsonb)
+ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now();
 COMMIT;
 "@
     Invoke-DbSql -Sql $setupSql | Out-Null
@@ -475,6 +486,8 @@ COMMIT;
     Assert-True ($concept.Json.content.Contains('逐步检查') -and -not $concept.Json.content.Contains('MOCK_UNSAFE_FINAL')) 'student receives the deterministic safe teaching response'
     Assert-True (@($concept.Json.sources | Where-Object { $_.item_id -eq $itemId -and $_.title -eq 'Retrieval Marker Lesson' }).Count -eq 1) 'class-level assistant retrieves and cites a relevant published lesson'
     $retrievalStats = Get-MockStats
+    Assert-True ($retrievalStats.lastModel -eq 'administrator-runtime-model') 'assistant requests use the persistent administrator model name without restarting the API'
+    Assert-True ($retrievalStats.lastAuthorization -eq 'Bearer administrator-runtime-key') 'assistant requests use the server-side administrator API key without exposing it to clients'
     $retrievalPayload = ConvertTo-Json -InputObject $retrievalStats.lastGenerationMessages -Depth 30 -Compress
     Assert-True ($retrievalPayload.Contains('CONTEXT_RETRIEVAL_MARKER_913')) 'retrieved lesson content is present in the tutoring model context'
     Assert-True ($retrievalPayload.Contains('ASSISTANT_PROMPT_MARKER_2026')) 'configured institution tutoring prompt is present in the model context'
