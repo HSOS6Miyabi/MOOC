@@ -1116,6 +1116,34 @@ async (sourcePage) => {
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '学习与成绩统计' }).click();
+  await teacher.getByLabel('集合').selectOption(result.ids.collectionId);
+  await teacher.getByLabel('课程').selectOption(result.ids.itemId);
+  await teacher.getByLabel('学生').selectOption({ label: `${config.users.student.displayName} ${config.users.student.studentNo}` });
+  const learningDates = await teacher.evaluate(() => {
+    const format = value => {
+      const d = new Date(value);
+      const pad = part => String(part).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    };
+    return { from: format(Date.now()-86400000), until: format(Date.now()+86400000) };
+  });
+  await teacher.getByLabel('学习活动开始日期').fill(learningDates.from);
+  const filteredLearningPromise = teacher.waitForResponse(response => {
+    if(response.request().method()!=='GET')return false;
+    const url=new URL(response.url());
+    return url.pathname===`/api/v1/classes/${result.ids.classId}/statistics` &&
+      url.searchParams.get('collection_id')===result.ids.collectionId &&
+      url.searchParams.get('item_id')===result.ids.itemId &&
+      url.searchParams.get('student_id')!==null &&
+      url.searchParams.has('from') && url.searchParams.has('until');
+  });
+  await teacher.getByLabel('学习活动结束日期').fill(learningDates.until);
+  const filteredLearningResponse = await filteredLearningPromise;
+  const filteredLearningPayload = await filteredLearningResponse.json();
+  check('teacher filters learning statistics by collection course student and time through the UI',
+    filteredLearningResponse.status()===200 &&
+    filteredLearningPayload.activity?.every(item=>item.item_id===result.ids.itemId),
+    { status: filteredLearningResponse.status(), activity: filteredLearningPayload.activity });
   await teacher.getByRole('tab', { name: '作业、实验与考试统计' }).click();
   await teacher.waitForFunction(() => document.querySelectorAll('canvas').length >= 4);
   const statsText = await teacher.locator('body').innerText();
