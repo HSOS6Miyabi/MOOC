@@ -262,9 +262,7 @@ fn cas_return_to(value: Option<&str>) -> String {
     };
     if token.is_empty()
         || token.len() > 128
-        || !token
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return "/".into();
     }
