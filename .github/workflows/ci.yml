@@ -119,6 +119,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - name: Compute Rust toolchain cache key
+        id: rust-toolchain-key
+        run: echo "digest=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v6
         with:
           version: ${{ env.PNPM_VERSION }}
@@ -127,7 +130,14 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Restore tested backend binary
+        id: backend-binary-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: smartcourse-tested-backend-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-toolchain-key.outputs.digest }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'backend/**') }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.backend-binary-cache.outputs.cache-hit != 'true'
         with:
           shared-key: smartcourse-ci
           cache-on-failure: true
@@ -135,17 +145,64 @@ jobs:
         with:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
-      - name: Rust checks and application build
-        run: |
-          cargo fmt --all -- --check
-          cargo check --workspace
-          cargo test --workspace
-          cargo build --workspace
-      - name: Frontend build
+      - name: Restore frontend dependency tree
+        id: frontend-deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: smartcourse-frontend-node-modules-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+      - name: Install frontend dependencies when cache is cold
+        if: steps.frontend-deps-cache.outputs.cache-hit != 'true'
         run: |
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
+      - name: Save frontend dependency tree
+        if: steps.frontend-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: frontend/node_modules
+          key: ${{ steps.frontend-deps-cache.outputs.cache-primary-key }}
+      - name: Restore built frontend
+        id: frontend-dist-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: frontend/dist
+          key: smartcourse-frontend-dist-v1-${{ runner.os }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}-${{ hashFiles('frontend/package.json', 'frontend/pnpm-lock.yaml', 'frontend/index.html', 'frontend/tsconfig.json', 'frontend/vite.config.ts', 'frontend/components.json', 'frontend/src/**', 'frontend/public/**') }}
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+      - name: Restore cached backend binary
+        if: steps.backend-binary-cache.outputs.cache-hit == 'true'
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Rust checks, unit tests, and application build
+        if: steps.backend-binary-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo check --workspace
+          cargo test --workspace
+          cargo build --workspace
+      - name: Save tested backend binary
+        if: steps.backend-binary-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .local/build-cache/backend
+          install -m 0755 target/debug/smartcourse .local/build-cache/backend/smartcourse
+      - name: Persist tested backend binary cache
+        if: steps.backend-binary-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ steps.backend-binary-cache.outputs.cache-primary-key }}
+      - name: Build frontend when source cache is cold
+        if: steps.frontend-dist-cache.outputs.cache-hit != 'true'
+        run: |
+          cd frontend
           pnpm build
+      - name: Persist built frontend cache
+        if: steps.frontend-dist-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: frontend/dist
+          key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
       - name: Validate deployment configuration
         env:
           POSTGRES_PASSWORD: compose-config-validation-password
@@ -378,6 +435,12 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Restore frontend dependency tree
+        id: browser-frontend-deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: smartcourse-frontend-node-modules-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
       - name: Cache Playwright browser and package
         uses: actions/cache@v6
         with:
@@ -402,6 +465,9 @@ jobs:
             npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           fi
           ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium firefox webkit msedge
+      - name: Install frontend dependencies when shared cache is unavailable
+        if: steps.browser-frontend-deps-cache.outputs.cache-hit != 'true'
+        run: |
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
       - name: Start API, AI mock, and Vite
@@ -659,7 +725,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -804,6 +869,12 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Restore frontend dependency tree
+        id: delivery-frontend-deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: smartcourse-frontend-node-modules-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
       - uses: actions/download-artifact@v7
         with:
           name: browser-runtime
@@ -812,11 +883,14 @@ jobs:
         with:
           name: smartcourse-debug
           path: target/debug
-      - name: Install media tools and frontend dependencies
+      - name: Install media tools
         run: |
           chmod +x target/debug/smartcourse
           sudo apt-get update
           sudo apt-get install -y ffmpeg
+      - name: Install frontend dependencies when shared cache is unavailable
+        if: steps.delivery-frontend-deps-cache.outputs.cache-hit != 'true'
+        run: |
           cd frontend
           pnpm install --frozen-lockfile --prefer-offline
       - name: Start delivery API, Vite, and media worker

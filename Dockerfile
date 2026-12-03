@@ -4,7 +4,10 @@ WORKDIR /build/frontend
 RUN npm install --global pnpm@10
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN --mount=type=cache,id=smartcourse-pnpm-store,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile --prefer-offline
-COPY frontend/ ./
+COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts frontend/components.json ./
+COPY frontend/src ./src
+COPY frontend/public ./public
+COPY frontend/vendor ./vendor
 RUN pnpm build
 
 FROM rust:1.92-bookworm AS rust

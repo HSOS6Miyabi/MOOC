@@ -25,6 +25,6 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #311） | 资产接口、媒体/浏览器流程 |
 | R20 | 安全考试名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 待测试（定时生效与操作历史变更；此前范围已由 CI run #311 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
-| R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2；托管 Linux CI 范围已由 CI run #311 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
+| R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（构建缓存变更及目标环境 WSL2 Ubuntu2；此前托管 Linux 范围已由 CI run #311 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 
 CI run #311 是未修改范围的当前验证记录；R01 的跨班角色专项断言、R02/R11 的 CAS 邀请返回地址、R05 的 PDF.js 翻页/缩放完整流程、R08 的共享课程跨班讨论隔离、R18 的助教请求主动终止和 R20 的安全考试操作历史与行为控制变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU、机构实际 CAS/LDAP 和 WSL2 Ubuntu2 仍需要相应目标环境完成完整流程。
