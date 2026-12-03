@@ -79,6 +79,14 @@ $report.checks['debug_stdout_stderr'] = 'ok'
 
 $submitted = Invoke-Api POST "/attempts/$attempt/submit" $studentCookie @{ version=1; answers=$answers }
 Require-Status $submitted 200 'submit_enqueue'
+$submittedJobs = @($submitted.Json.jobs)
+if ($submittedJobs.Count -ne 3) { throw "submit did not return all Java judge task ids: $($submitted.Text)" }
+$submittedQuestions = @($submittedJobs | ForEach-Object { [string]$_.question_id } | Sort-Object)
+if (($submittedQuestions -join ',') -ne 'q-compile,q-partial,q-pass' -or @($submittedJobs | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.job_id) }).Count -ne 0) {
+    throw "submit returned invalid Java judge task mapping: $($submitted.Text)"
+}
+$report.checks['submit_returns_judge_task_ids'] = 'ok'
+$report.submit_jobs = $submittedJobs
 $judgeJobs = @{}
 $until=(Get-Date).ToUniversalTime().AddSeconds(150)
 do {
@@ -131,6 +139,12 @@ $report.checks['manual_override_persisted'] = 'ok'
 
 $regrade = Invoke-Api POST "/attempts/$attempt/regrade" $adminCookie @{}
 Require-Status $regrade 200 'regrade_enqueue'
+$regradeJobs = @($regrade.Json.jobs)
+if ($regradeJobs.Count -ne 2 -or @($regradeJobs | ForEach-Object { [string]$_.question_id } | Sort-Object) -join ',' -ne 'q-compile,q-pass') {
+    throw "regrade returned unexpected judge task mapping: $($regrade.Text)"
+}
+$report.checks['regrade_returns_current_judge_task_ids'] = 'ok'
+$report.regrade_jobs = $regradeJobs
 $until=(Get-Date).ToUniversalTime().AddSeconds(150)
 do {
     $afterRegrade = Invoke-Api GET "/attempts/$attempt" $adminCookie
