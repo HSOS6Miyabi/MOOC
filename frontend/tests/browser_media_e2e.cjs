@@ -120,6 +120,18 @@ async function main() {
     }, adminToken);
     check('administrator login succeeds for browser media checks', login.status === 200, login);
 
+    const versionChoicePolicy = await page.evaluate(async () => {
+      const { needsTeacherVersionChoice } = await import('/src/components/VideoUpload.tsx');
+      return {
+        smaller: needsTeacherVersionChoice(1000, 900),
+        equal: needsTeacherVersionChoice(1000, 1000),
+        larger: needsTeacherVersionChoice(1000, 1200),
+      };
+    });
+    check('video upload asks the teacher to choose when encoding is not smaller',
+      versionChoicePolicy.smaller === false && versionChoicePolicy.equal === true && versionChoicePolicy.larger === true,
+      versionChoicePolicy);
+
     const runtimeBeforeEncoding = runtimeRequests.length;
     const encoded = await page.evaluate(async payload => {
       const module = await import('/src/lib/browserEncoding.ts');
