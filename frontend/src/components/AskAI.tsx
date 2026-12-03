@@ -3,7 +3,10 @@ import {MessageCircle,Send,X} from 'lucide-react';
 import {request,streamAssistant} from '../lib/api';
 import {ErrorMessage} from './ui';
 
-export default function AskAI({classId,itemId,assessmentId,userId}:{classId:string;itemId?:string;assessmentId?:string;userId:string}){
+type ClassOption={id:string;name:string};
+export default function AskAI({classId:fixedClassId,classOptions,itemId,assessmentId,userId}:{classId?:string;classOptions?:ClassOption[];itemId?:string;assessmentId?:string;userId:string}){
+ const [chosenClass,setChosenClass]=useState('');
+ const classId=fixedClassId??(classOptions?.some(option=>option.id===chosenClass)?chosenClass:classOptions?.length===1?classOptions[0].id:'');
  const [open,setOpen]=useState(false);
  const [available,setAvailable]=useState(false);
  const [configured,setConfigured]=useState(false);
@@ -16,6 +19,7 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
  const [showContext,setShowContext]=useState(false);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
+ const canAsk=available&&Boolean(classId);
  const generation=useRef(0),bottom=useRef<HTMLDivElement>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
@@ -28,8 +32,9 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
  useEffect(()=>{
   streamController.current?.abort();streamController.current=null;
   generation.current++;
-  setConversation(null);setMessages([]);setError('');setBusy(false);
+  setConversation(null);setMessages([]);setError('');setBusy(false);setText('');
   setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
+  if(!classId)return;
   const key=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
   const id=localStorage.getItem(key);
   if(id){
@@ -49,7 +54,7 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
   setError('');
  }
  async function send(){
-  if(!text.trim()||busy||!available)return;
+  if(!text.trim()||busy||!canAsk)return;
   setBusy(true);setError('');
   const current=generation.current,content=text.trim();
   const controller=new AbortController();
@@ -100,6 +105,7 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
     <div><strong>问 AI</strong><small>{itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导'}</small></div>
     <button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button>
    </div>
+   {classOptions&&<div style={{padding:'8px 16px'}}><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
    <div className="ai-messages" aria-live="polite">
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
@@ -113,21 +119,22 @@ export default function AskAI({classId,itemId,assessmentId,userId}:{classId:stri
    </div>
    <div className="ai-compose">
     <ErrorMessage message={error}/>
+    {!classId&&<p className="muted">{classOptions?.length?'请选择需要辅导的教学班。':'加入教学班后即可使用课程辅导。'}</p>}
     {!available&&<p className="muted">{configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
     <div className="section-actions">
-     <button type="button" className="text-button" disabled={!available||busy} onClick={captureSelection}>附带选中文本</button>
-     <button type="button" className="text-button" disabled={!available||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
+     <button type="button" className="text-button" disabled={!canAsk||busy} onClick={captureSelection}>附带选中文本</button>
+     <button type="button" className="text-button" disabled={!canAsk||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
     </div>
     {(showContext||selectedText)&&<div className="ai-context">
-     <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!available||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
-     <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!available||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
-     <label>我的代码<textarea rows={5} maxLength={30000} className="source-input" value={codeText} disabled={!available||busy} onChange={e=>setCodeText(e.target.value)} placeholder="只附带你希望助教分析的本人代码。"/></label>
+     <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!canAsk||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
+     <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!canAsk||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
+     <label>我的代码<textarea rows={5} maxLength={30000} className="source-input" value={codeText} disabled={!canAsk||busy} onChange={e=>setCodeText(e.target.value)} placeholder="只附带你希望助教分析的本人代码。"/></label>
     </div>}
     <form onSubmit={e=>{e.preventDefault();void send();}}>
-     <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!available||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
-     <button type="submit" aria-label="发送问题" disabled={!available||busy||!text.trim()}><Send size={17}/></button>
+     <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
+     <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()}><Send size={17}/></button>
     </form>
-    <button className="text-button" disabled={busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button>
+    <button className="text-button" disabled={!canAsk||busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button>
    </div>
   </section>}
   <button className="ai-toggle" onClick={()=>setOpen(!open)} aria-expanded={open}><MessageCircle size={21}/>问 AI</button>

@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+当前版本增加全站助教选择教学班并发起对话的浏览器测试；兼容专项改为在六种浏览器配置下执行三角色主要教学流程。两项待 CI 完整验证。CI run #351 的兼容专项仅检查教师首页与布局；模拟移动设备不替代实体 Android Chrome、iOS Safari 测试。
+
 CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整自动化验证基准，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
 
 本轮新增或改写后的自动化范围：
@@ -12,7 +14,7 @@ CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e1
 | --- | --- |
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件；后端导出 OpenAPI 后由 Node 脚本重新生成前端路径/方法类型，检查仓库文件一致性，并由 `request`/`streamAssistant` 在 TypeScript 构建时约束实际调用路径 |
 | 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
-| 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备 |
+| 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。扩展后的成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程待测试 |
 | 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
 | 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、有损或无损 WebP、透明通道、图片放大、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
 | 媒体 | 浏览器 VP9、服务器 VP9、字幕、倍速、试编码同位置对照与播放同步、实际编码参数、持久任务日志、失败后显式重试、参数模板、正式编码前后大小、编码结果不减小时的教师版本选择策略、H.264 兼容文件、分片恢复、浏览器输出音画时长差检查 |
@@ -67,7 +69,10 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## 目标环境待测试
 
-普通托管 CI 无法完成以下三项，完成相应目标环境完整流程前必须保持“待测试”：
+普通托管 CI 无法完成以下目标环境验证，完成相应完整流程前必须保持“待测试”：
+
+- 真实模型服务：使用配置好的模型接口验证助教与代码质量审阅的实际响应、引用、格式纠正、额度和学术诚信限制。
+- 实体手机：在 Android Chrome、iOS Safari 上验证主要教学流程，包含媒体播放与文件预览。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - 机构 CAS/LDAP：使用真实 CAS 服务注册和 LDAP 目录检查登录、统一内部身份、属性映射以及 `IDENTITY_SYNC_MODE` 三种同步策略中实际采用的策略。

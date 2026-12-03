@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -13,63 +14,158 @@ function loadPlaywright() {
 async function main() {
   const root = path.resolve(__dirname, '..', '..');
   const configPath = process.env.SMARTCOURSE_UI_CONFIG || path.join(root, '.local', 'ui-final-e2e-session.json');
+  const ciFlow = path.join(root, '.local', 'ui-final-full-flow-ci.json');
+  const flowPath = process.env.SMARTCOURSE_UI_RESULT || (fs.existsSync(ciFlow) ? ciFlow : path.join(__dirname, 'results', 'ui-final-full-flow-local.json'));
   const resultPath = process.env.SMARTCOURSE_COMPAT_RESULT || path.join(root, '.local', 'ui-browser-compatibility.json');
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const fixture = JSON.parse(fs.readFileSync(flowPath, 'utf8'));
+  assert.ok(fixture.passed && fixture.ids && fixture.fixtureNames, 'Run the three-role full flow successfully before browser compatibility testing.');
+  const names = fixture.fixtureNames;
+  const ids = fixture.ids;
   const pw = loadPlaywright();
   const targets = [
-    { name: 'desktop-chrome', engine: 'chromium', options: { viewport: { width: 1440, height: 900 } } },
+    { name: 'desktop-chromium', engine: 'chromium', options: { viewport: { width: 1440, height: 900 } } },
     { name: 'desktop-edge', engine: 'chromium', launch: { channel: 'msedge' }, options: { viewport: { width: 1440, height: 900 } } },
     { name: 'desktop-firefox', engine: 'firefox', options: { viewport: { width: 1440, height: 900 } } },
     { name: 'desktop-webkit', engine: 'webkit', options: { viewport: { width: 1440, height: 900 } } },
-    { name: 'android-chrome', engine: 'chromium', options: pw.devices['Pixel 7'] || { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true } },
-    { name: 'ios-safari', engine: 'webkit', options: pw.devices['iPhone 15'] || { viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true } },
+    { name: 'android-chrome-emulated', engine: 'chromium', mobile: true, options: pw.devices['Pixel 7'] || { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true } },
+    { name: 'ios-safari-emulated', engine: 'webkit', mobile: true, options: pw.devices['iPhone 15'] || { viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true } },
   ];
   const results = [];
   for (const target of targets) {
-    const browser = await pw[target.engine].launch({ headless: true, ...(target.launch || {}) });
+    const checks = [];
     const consoleErrors = [];
     const pageErrors = [];
-    try {
+    let browser;
+    async function layout(page, name) {
+      await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1, null, { timeout: 10000 });
+      const state = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
+      checks.push({ name, ...state });
+    }
+    async function rolePage(role) {
       const context = await browser.newContext(target.options);
       await context.addCookies([{
         name: 'smartcourse_session',
-        value: config.users.teacher.session,
-        domain: 'localhost',
-        path: '/',
+        value: config.users[role].session,
+        url: config.origin,
         httpOnly: true,
-        secure: false,
+        secure: new URL(config.origin).protocol === 'https:',
         sameSite: 'Lax'
       }]);
       const page = await context.newPage();
-      page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
-      page.on('pageerror', error => pageErrors.push(error.message));
-      await page.goto(config.origin, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await page.waitForFunction(async () => {
-        try {
-          const response = await fetch('/api/v1/me');
-          return response.ok && Boolean((await response.json()).user);
-        } catch { return false; }
-      }, null, { timeout: 15000 });
-      const state = await page.evaluate(async () => {
-        const me = await (await fetch('/api/v1/me')).json();
-        return {
-          role: me.user?.platform_role,
-          bodyText: document.body.innerText,
-          viewportWidth: innerWidth,
-          documentWidth: document.documentElement.scrollWidth,
-          shell: Boolean(document.querySelector('.shell')),
-        };
-      });
-      const passed = state.role === 'teacher' && state.shell &&
-        state.bodyText.includes('SmartCourse') &&
-        state.documentWidth <= state.viewportWidth + 1 &&
-        consoleErrors.length === 0 && pageErrors.length === 0;
-      results.push({ target: target.name, passed, state, consoleErrors, pageErrors });
-      await context.close();
+      page.setDefaultTimeout(20000);
+      page.on('console', message => { if (message.type() === 'error') consoleErrors.push(role + ': ' + message.text()); });
+      page.on('pageerror', error => pageErrors.push(role + ': ' + error.message));
+      await page.goto(config.origin, { waitUntil: 'domcontentloaded' });
+      await page.locator('.shell').waitFor({ state: 'visible' });
+      const identity = await page.evaluate(async () => (await (await fetch('/api/v1/me')).json()).user);
+      assert.equal(identity.platform_role, role);
+      await layout(page, role + ' home');
+      return page;
+    }
+    async function openClass(page) {
+      await page.locator('.class-card').filter({ hasText: names.className }).click();
+      await page.getByRole('heading', { name: names.className, exact: true }).waitFor({ state: 'visible' });
+    }
+    async function selectTab(page, name) {
+      await page.getByRole('tab', { name, exact: true }).click();
+    }
+    async function clickNav(page, name) {
+      if (target.mobile) await page.getByRole('button', { name: '打开导航' }).click();
+      await page.getByRole('button', { name }).click();
+    }
+    try {
+      browser = await pw[target.engine].launch({ headless: true, ...(target.launch || {}) });
+      const teacher = await rolePage('teacher');
+      await openClass(teacher);
+      await selectTab(teacher, '成员与入班');
+      await teacher.getByRole('cell', { name: config.users.student.displayName, exact: true }).waitFor({ state: 'visible' });
+      await layout(teacher, 'teacher roster');
+      await selectTab(teacher, '学习与成绩统计');
+      await selectTab(teacher, '作业、实验与考试统计');
+      await teacher.getByRole('cell', { name: names.homeworkName, exact: true }).first().waitFor({ state: 'visible' });
+      await teacher.locator('canvas').first().waitFor({ state: 'visible' });
+      await layout(teacher, 'teacher exam statistics');
+      await teacher.context().close();
+
+      const student = await rolePage('student');
+      await student.getByRole('button', { name: '问 AI' }).click();
+      const ai = student.getByRole('region', { name: '问 AI' });
+      await ai.getByLabel('辅导教学班').selectOption(ids.classId);
+      await ai.getByLabel('向 AI 提问').waitFor({ state: 'visible' });
+      assert.equal(await ai.getByLabel('辅导教学班').inputValue(), ids.classId);
+      await layout(student, 'student home tutoring');
+      await ai.getByRole('button', { name: '关闭 AI' }).click();
+      await openClass(student);
+      await student.locator('.class-card').filter({ hasText: names.collectionName }).click();
+      await student.getByRole('button', { name: names.lessonName, exact: true }).click();
+      await student.getByRole('heading', { name: names.lessonName, exact: true }).waitFor({ state: 'visible' });
+      await student.getByText('已完成', { exact: true }).waitFor({ state: 'visible' });
+      const comment = 'Browser compatibility discussion: ' + target.name + ' ' + Date.now();
+      await student.getByLabel('讨论内容').fill(comment);
+      const posted = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/classes/' + ids.classId + '/comments');
+      await student.getByRole('button', { name: '发布讨论' }).click();
+      assert.ok((await posted).ok(), 'Posting a lesson discussion must succeed.');
+      await student.locator('article.comment').filter({ hasText: comment }).waitFor({ state: 'visible' });
+      await layout(student, 'student lesson and discussion');
+      await student.getByRole('button', { name: '← 全部集合' }).click();
+      await student.locator('.class-card').filter({ hasText: names.resourceName }).click();
+      await student.getByRole('button', { name: names.pdfTitle, exact: true }).click();
+      await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.getAttribute('max') === '2', null, { timeout: 20000 });
+      await student.locator('.pdf-viewer canvas').waitFor({ state: 'visible' });
+      await student.getByRole('button', { name: '下一页' }).click();
+      assert.equal(await student.getByLabel('文档页码').inputValue(), '2');
+      await student.waitForFunction(() => Boolean(document.querySelector('.pdf-text p')?.textContent?.trim()), null, { timeout: 15000 });
+      await layout(student, 'student PDF preview');
+      await selectTab(student, '作业与考试');
+      const homework = student.locator('.panel').filter({ hasText: names.homeworkName });
+      await homework.getByRole('button', { name: '我的作答' }).click();
+      await student.getByRole('button', { name: '查看作答' }).first().click();
+      await student.locator(target.mobile ? '.cm-content' : '.monaco-editor').waitFor({ state: 'visible', timeout: 25000 });
+      await layout(student, 'student Java editor');
+      await student.goto(config.origin);
+      await openClass(student);
+      await selectTab(student, '作业与考试');
+      const lab = student.locator('.panel').filter({ hasText: names.labName });
+      const started = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assessments/' + ids.labId + '/start');
+      await lab.getByRole('button', { name: '开始或继续作答' }).click();
+      const startedResponse = await started;
+      assert.ok(startedResponse.ok());
+      const attemptId = (await startedResponse.json()).attempt_id;
+      assert.ok(attemptId);
+      const answer = 'Compatibility exercise on ' + target.name;
+      await student.getByLabel('第 1 题答案').fill(answer);
+      const saved = student.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/v1/attempts/' + attemptId + '/answers' && response.ok());
+      await student.getByRole('button', { name: '保存答案' }).click();
+      await saved;
+      await student.goto(config.origin);
+      await openClass(student);
+      await selectTab(student, '作业与考试');
+      await student.locator('.panel').filter({ hasText: names.labName }).getByRole('button', { name: '开始或继续作答' }).click();
+      const restored = student.getByLabel('第 1 题答案');
+      await restored.waitFor({ state: 'visible' });
+      assert.equal(await restored.inputValue(), answer);
+      student.once('dialog', dialog => dialog.accept());
+      const submitted = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/attempts/' + attemptId + '/submit');
+      await student.getByRole('button', { name: '提交作答' }).click();
+      assert.ok((await submitted).ok());
+      await student.getByText('作答已提交', { exact: true }).waitFor({ state: 'visible' });
+      await layout(student, 'student save, resume and submit');
+      await student.context().close();
+
+      const admin = await rolePage('admin');
+      await clickNav(admin, /用户与角色/);
+      await admin.getByRole('heading', { name: '系统管理', exact: true }).waitFor({ state: 'visible' });
+      await admin.getByLabel('模型名称').waitFor({ state: 'visible' });
+      await layout(admin, 'administrator settings');
+      await admin.context().close();
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(consoleErrors, []);
+      results.push({ target: target.name, passed: true, checks });
     } catch (error) {
-      results.push({ target: target.name, passed: false, error: error.stack || String(error), consoleErrors, pageErrors });
+      results.push({ target: target.name, passed: false, checks, error: error.stack || String(error), consoleErrors, pageErrors });
     } finally {
-      await browser.close();
+      if (browser) await browser.close();
     }
   }
   const report = { passed: results.every(result => result.passed), results };

@@ -368,6 +368,20 @@ async (sourcePage) => {
 
   await student.goto(invitePayload.url);
   await student.waitForFunction(() => document.body.innerText.includes('已成功加入教学班'), null, { timeout: 10000 });
+  await student.getByRole('button', { name: new RegExp(className) }).waitFor({state:'visible'});
+  await student.getByRole('button', { name: '问 AI' }).click();
+  const homeAi = student.getByRole('region', { name: '问 AI' });
+  await homeAi.getByLabel('辅导教学班').selectOption(result.ids.classId);
+  await homeAi.getByLabel('向 AI 提问').fill('Explain one concept from this teaching class without providing an assignment solution.');
+  const homeConversation = student.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/assistant/conversations');
+  const homeStream = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/messages/stream'));
+  await homeAi.getByLabel('发送问题').click();
+  const homePayload = (await homeConversation).postDataJSON();
+  const homeReply = await homeStream;
+  await homeAi.locator('.ai-message.assistant p').filter({hasText:/\S/}).first().waitFor({state:'visible',timeout:15000});
+  check('home AI entry creates a conversation in the selected teaching class',
+    homePayload.class_id === result.ids.classId && homePayload.item_id === null && homePayload.assessment_id === null && homeReply.ok());
+  await homeAi.getByRole('button', {name:'关闭 AI'}).click();
   await student.getByRole('button', { name: new RegExp(className) }).click();
   await student.getByRole('tab', { name: '课程与资料' }).click();
   await student.getByRole('button', { name: new RegExp(`进入课程集|${collectionName}`) }).click();
