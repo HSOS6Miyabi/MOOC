@@ -27,6 +27,9 @@ function sizeLabel(value:number){
  if(value>=1024)return (value/1024).toFixed(1)+' KiB';
  return value+' B';
 }
+export function needsTeacherVersionChoice(sourceSize:number,outputSize:number){
+ return Number.isFinite(sourceSize)&&Number.isFinite(outputSize)&&sourceSize>0&&outputSize>=sourceSize;
+}
 
 export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>void;onBusy:(value:boolean)=>void}){
  const [optimize,setOptimize]=useState(true);
@@ -151,7 +154,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    check(controller.signal);
    const outputSize=Number(asset.size||file.size);
    setFinalSize({source:file.size,output:outputSize});
-   if(optimize&&original&&outputSize>=file.size){
+   if(optimize&&original&&needsTeacherVersionChoice(file.size,outputSize)){
     setPendingChoice({source:original,output:asset});
     setStatus('编码结果不小于原文件，请选择最终版本');
    }else{
