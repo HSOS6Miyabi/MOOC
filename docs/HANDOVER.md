@@ -6,10 +6,9 @@
 
 ## 当前状态
 
-原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整验证记录。当前分支新增接口类型生成并用于前端请求路径检查、Java 公开样例与教师隐藏依赖、输出比较规则、判题任务编号返回、考试重新连接与多会话冲突记录、管理员持久 AI 模型配置与请求超时/额度，以及视频试编码同步对照、实际参数、任务日志、显式重试和版本选择；这些新增范围在新一轮完整流程完成前保持“待测试”。阶段 1 的机构实际 CAS/LDAP、阶段 3 的真实 NVIDIA NVENC、阶段 6 的 WSL2 Ubuntu2 仍保持“待测试（目标环境）”。
+原始实施计划已完成逐项复核。CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
 
-本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn/ui 公共组件、身份资料三种同步策略、同一账号跨班角色、CAS 邀请登录返回地址及 CAS/LDAP 两个会话的一致安全考试限制、资料分层目录、Markdown 独立预览/安全渲染/图片粘贴拖放/撤销重做、PDF.js 两页翻页/缩放/跨页搜索、静态 WebP 限制、讨论引用/编辑/跨班隔离、图片放大与失败重试、视频倍速和编码前后大小、安全考试学号名单导入/立即与定时生效/跨标签页同步/旧 SSE 终止及操作历史、质量审阅结构化结果/提示词/额度/优先级/计分权重、相似代码行位置、AI 课程/作业/实验上下文、班级资料检索/提示词/额度/优先级、提示词注入测试和安全考试切换时主动终止既有助教请求、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署、跨浏览器检查和 WSL2 Ubuntu2 目标环境验证入口。
-
+当前仅保留三项需要真实目标环境的验证：机构实际 CAS/LDAP、真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2。对应模块在实施台账和需求记录中继续标为“待测试（目标环境）”。
 ## 配置清单
 
 根目录 `.env.example` 是部署配置入口。除既有数据库、存储、公开地址、管理员密钥、媒体工具、CAS/LDAP、AI、Piston/Java、TLS 和远程判题配置外，当前还包括：
@@ -26,19 +25,18 @@
 
 ## 验证要求
 
-run #334 是上一轮托管环境完整验证记录。当前分支受本轮功能改动影响的范围必须由新的完整 CI 重新验证；在新运行成功前，实施台账与需求记录中的相关模块保持“待测试”。
+CI run #351 已完成当前托管环境能够执行的完整流程。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
 
 目标部署环境仍有三项独立待测试工作：
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
 - 机构实际 CAS/LDAP：完成真实服务注册、登录、统一身份、属性映射及所选同步策略检查。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
-
 ## 构建缓存
 
 浏览器 FFmpeg 运行时与固定源码位于 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码位于 Release `build-cache-piston-java21-v1`。日常 CI 直接恢复这些固定产物。需要显式重建时分别使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`。
 
-GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 已完成热缓存完整验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。
+GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 曾完成热缓存性能验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。CI run #351 继续复用源码哈希缓存、前端构建缓存及固定 Release 运行时，并完成全部业务完整流程。
 
 ## 代码入口
 
