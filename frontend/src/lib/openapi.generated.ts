@@ -1,6 +1,7 @@
 // Generated from /api/v1/openapi.json by scripts/generate-api-types.mjs. Do not edit.
 
 export type ApiPath =
+  | "/admin/ai-settings"
   | "/admin/users"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
@@ -79,6 +80,7 @@ export type ApiPath =
 ;
 
 export interface ApiMethodMap {
+  "/admin/ai-settings": "GET" | "PATCH";
   "/admin/users": "GET" | "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
