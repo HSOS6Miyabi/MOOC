@@ -113,6 +113,24 @@ async (sourcePage) => {
   check('Markdown editor returns to rich-text mode with source changes preserved',
     richTextAfterSource.includes('Markdown source mode marker') && richTextAfterSource.includes('Synthetic lesson'),
     { richTextAfterSource });
+  const richEditor = teacher.locator('[aria-label="editable markdown"]');
+  const undoRedoMarker = `Undo redo marker ${suffix}`;
+  await richEditor.click();
+  await richEditor.press('Control+End');
+  await richEditor.press('Enter');
+  await richEditor.type(undoRedoMarker);
+  await teacher.waitForFunction(marker => document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
+  const undoButton = teacher.locator('button[title^="Undo"]').first();
+  const redoButton = teacher.locator('button[title^="Redo"]').first();
+  await undoButton.waitFor({ state: 'visible' });
+  await undoButton.click();
+  await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
+  await redoButton.click();
+  await teacher.waitForFunction(marker => document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
+  check('Markdown editor undo and redo controls restore the same rich-text edit',
+    (await richEditor.innerText()).includes(undoRedoMarker));
+  await undoButton.click();
+  await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
   const markdownEditor = teacher.locator('.markdown-editor').last();
   check('Markdown editor exposes lossless WebP encoding for screenshot-style illustrations',
     await markdownEditor.getByRole('checkbox', { name: '插图使用无损 WebP' }).count() === 1);
@@ -537,7 +555,13 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '发布讨论' }).click();
   const replyResponse = await replyPromise;
   await teacher.waitForFunction(text => document.body.innerText.includes(text), teacherReply);
-  check('teacher replies in the student discussion thread', replyResponse.status() === 200 && (await teacher.locator('body').innerText()).includes(studentComment), { status: replyResponse.status() });
+  const teacherReplyArticle = teacher.locator('article.comment-reply').filter({ hasText: teacherReply });
+  const teacherReplyQuote = await teacherReplyArticle.locator('.comment-quote').innerText();
+  check('teacher reply displays the quoted student comment context',
+    replyResponse.status() === 200 &&
+    teacherReplyQuote.includes(config.users.student.displayName) &&
+    teacherReplyQuote.includes(studentComment.slice(0, 80)),
+    { status: replyResponse.status(), quote: teacherReplyQuote });
   await teacher.getByRole('button', { name: '← 全部集合' }).click();
   await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
   await teacher.getByRole('button', { name: resourceItemName }).click();
