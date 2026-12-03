@@ -62,7 +62,7 @@ POST /classes/{class}/assessments 接收：
 
 mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，运行公开样例和正式判题时与学生源码一起编译，但学生作答接口会移除该字段。标准输入输出模式的每个隐藏测试可设置 `weight`；JUnit 模式可用 `junit_weights` 按测试类设置权重，未指定的测试类权重为 1。`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
 
-POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果；如果本次作答包含需要后台判定的 Java 题，响应中的 `jobs` 会直接返回题目编号与判题任务编号。重新判分接口同样返回本轮新建的判题任务编号。学生端响应不包含隐藏测试、教师依赖源码或未公布的标准答案。
+POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果；如果本次作答包含需要后台判定的 Java 题，响应中的 `jobs` 会直接返回题目编号与判题任务编号。重新判分接口同样返回本轮新建的判题任务编号。学生端响应不包含隐藏测试、教师依赖源码或未公布的标准答案。学生可通过 `GET /attempts/{id}` 的 `judge_jobs` 获取正式判题任务编号，并使用 `GET /attempts/{id}/jobs/{job}` 查询进度或订阅对应 `/events` SSE。正式判题的学生视图仅返回任务编号、类型、状态和进度；教师通过通用任务接口管理任务。成绩继续遵循公布设置。
 
 题目可包含 attachments 数组。教师先通过文件接口上传题目图片或附件，保存试题时服务端重新读取并保存附件的真实文件名、媒体类型和预览状态。学生通过 /attempts/{id}/assets/{asset} 读取当前作答快照中的附件；只读文档预览使用 /attempts/{id}/assets/{asset}/preview。安全考试期间普通 /assets/{asset} 地址继续受限制，只有当前作答快照实际引用的附件可以通过作答范围接口读取。
 
@@ -74,7 +74,7 @@ POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组�
 
 POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。完成后调用 /complete。
 
-VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms、execution_ms 和受长度限制的 `log`，便于查看排队、执行时间和服务器编码过程。试编码界面固定展示本次实际使用的编码器和质量参数，并可把源视频与试编码结果同步到同一播放位置。前端比较源文件与优化结果大小；优化结果大小不小于源文件时，教师需明确选择最终使用原视频或优化版本，源视频始终保留。
+服务端编码器必须出现在当前有效 Worker 的能力列表中。VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms、execution_ms 和受长度限制的 `log`，便于查看排队、执行时间和服务器编码过程。试编码界面固定展示本次实际使用的编码器和质量参数，并可把源视频与试编码结果同步到同一播放位置。前端比较源文件与优化结果大小；优化结果大小不小于源文件时，教师需明确选择最终使用原视频或优化版本，源视频始终保留。
 
 ## AI 与代码审阅
 

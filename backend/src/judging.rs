@@ -347,7 +347,7 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     if !active {
         return Ok(json!({"cancelled":true}));
     }
-    grading[key] = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details});
+    grading[key] = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details,"job_id":job});
     assessment::update_grade(&mut tx, attempt, &grading)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;

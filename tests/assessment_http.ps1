@@ -738,6 +738,31 @@ COMMIT;
     }
     $privateSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$privateAttemptId/submit" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ version = 0; answers = $privateAnswers }
     Assert-Status $privateSubmit 200 'student submits the assessment with a Java response'
+    $privateJobId = [string]$privateSubmit.Json.jobs[0].job_id
+    Assert-True (-not [string]::IsNullOrWhiteSpace($privateJobId)) 'submission returns the official judging task ID'
+    $privateStudentProgress = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId" -Cookie $studentACookie
+    Assert-Status $privateStudentProgress 200 'student can retrieve their submitted attempt progress'
+    Assert-True ($privateStudentProgress.Json.judge_jobs[0].job_id -eq $privateJobId -and @($privateStudentProgress.Json.grading.Keys).Count -eq 0) 'student receives task IDs without unpublished grades'
+    $privateJobProgress = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId/jobs/$privateJobId" -Cookie $studentACookie
+    Assert-Status $privateJobProgress 200 'student reads official judging progress'
+    Assert-True ($privateJobProgress.Json.kind -eq 'judge' -and $privateJobProgress.Json.status -eq 'queued' -and -not $privateJobProgress.Json.Contains('result') -and -not $privateJobProgress.Json.Contains('error') -and -not $privateJobProgress.Json.Contains('log')) 'official student job status omits hidden results, errors and logs'
+    $privateJobForeign = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId/jobs/$privateJobId" -Cookie $studentBCookie
+    Assert-Status $privateJobForeign 403 'another student cannot access the official task'
+    $privateJobRaw = Invoke-Api -Method GET -Path "/api/v1/jobs/$privateJobId" -Cookie $studentACookie
+    Assert-Status $privateJobRaw 403 'student cannot access the unrestricted teacher task endpoint'
+    $judgeStreamClient = [System.Net.Http.HttpClient]::new()
+    $judgeStreamClient.Timeout = [TimeSpan]::FromSeconds(10)
+    $judgeStreamRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/attempts/$privateAttemptId/jobs/$privateJobId/events")
+    $null = $judgeStreamRequest.Headers.TryAddWithoutValidation('Cookie', $studentACookie)
+    $judgeStreamResponse = $judgeStreamClient.SendAsync($judgeStreamRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    Assert-True ([int]$judgeStreamResponse.StatusCode -eq 200) 'student can subscribe to official judging progress'
+    $judgeStreamReader = [System.IO.StreamReader]::new($judgeStreamResponse.Content.ReadAsStream())
+    $judgeEvent = Read-SseEvent -Reader $judgeStreamReader -TimeoutSeconds 4
+    Assert-True ($judgeEvent.Event -eq 'job' -and $judgeEvent.Data.Contains($privateJobId) -and -not $judgeEvent.Data.Contains('result') -and -not $judgeEvent.Data.Contains('log')) 'official SSE sends only authorized progress data'
+    $judgeStreamReader.Dispose()
+    $judgeStreamResponse.Dispose()
+    $judgeStreamRequest.Dispose()
+    $judgeStreamClient.Dispose()
     $privateTeacherAttempt = Invoke-Api -Method GET -Path "/api/v1/attempts/$privateAttemptId" -Cookie $teacherCookie
     Assert-Status $privateTeacherAttempt 200 'teacher reads the submitted attempt and private grader data'
     Assert-True (@($privateTeacherAttempt.Json.questions | Where-Object { $_.id -eq 'private-java' })[0].tests[0].input -eq 'PRIVATE_TEST_INPUT_481') 'teacher can inspect hidden Java test data'

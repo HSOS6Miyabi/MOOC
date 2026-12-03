@@ -327,6 +327,10 @@ async fn encode(
         if !(0..=63).contains(&crf) || !(0..=5).contains(&effort) {
             return Err(bad("VP9 编码参数无效"));
         }
+        let available:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities->'encoders' ? 'libvpx-vp9')").fetch_one(&app.db).await?;
+        if !available {
+            return Err(bad("目前没有可用的 VP9 CPU 编码服务"));
+        }
     } else if encoder == "libx264" {
         let crf = options["crf"].as_i64().unwrap_or(23);
         let preset = options["preset"].as_str().unwrap_or("medium");
