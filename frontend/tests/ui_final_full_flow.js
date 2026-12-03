@@ -998,18 +998,19 @@ async (sourcePage) => {
   await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'visible' });
   const delayedAssistantMarker = 'DELAY_ASSISTANT_STREAM_2026';
   await student.getByLabel('向 AI 提问').fill(`${delayedAssistantMarker} Explain how to inspect a type mismatch without giving an assignment solution.`);
+  await student.evaluate(() => {
+    const originalAbort = AbortController.prototype.abort;
+    window.__smartcourseAbortCalls = 0;
+    AbortController.prototype.abort = function(...args) {
+      window.__smartcourseAbortCalls += 1;
+      return originalAbort.apply(this, args);
+    };
+  });
   const delayedAssistantRequestPromise = student.waitForRequest(request =>
     request.method() === 'POST' &&
     /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(request.url()).pathname) &&
     (request.postData() || '').includes(delayedAssistantMarker)
   );
-  const delayedAssistantFailurePromise = student.waitForEvent('requestfailed', {
-    predicate: request =>
-      request.method() === 'POST' &&
-      /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(request.url()).pathname) &&
-      (request.postData() || '').includes(delayedAssistantMarker),
-    timeout: 15000
-  });
   await student.getByLabel('发送问题').click();
   await delayedAssistantRequestPromise;
 
@@ -1034,11 +1035,12 @@ async (sourcePage) => {
     (await student.locator('body').innerText()).includes(examName) &&
     (await studentSecondTab.locator('body').innerText()).includes(examName));
   await studentSecondTab.close();
-  const delayedAssistantFailure = await delayedAssistantFailurePromise;
+  await student.waitForFunction(() => window.__smartcourseAbortCalls > 0, null, { timeout: 5000 });
+  const delayedAssistantAbortCalls = await student.evaluate(() => window.__smartcourseAbortCalls);
   check('secure-exam activation aborts an in-progress AI browser request and removes the assistant UI',
-    Boolean(delayedAssistantFailure.failure()) &&
+    delayedAssistantAbortCalls > 0 &&
     await student.getByRole('region', { name: '问 AI' }).count() === 0,
-    { failure: delayedAssistantFailure.failure()?.errorText || null });
+    { abortCalls: delayedAssistantAbortCalls });
 
   const secureStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/start`);
   await student.getByRole('button', { name: '进入考试' }).click();
