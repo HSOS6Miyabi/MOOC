@@ -4,11 +4,11 @@
 
 ## 当前完整验证状态
 
-CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记录。当前代码新增 CAS 邀请登录返回地址保留，以及安全考试启用、名单替换和手动解除的操作历史，并补充相应回归；新一轮完整流程完成前，阶段 1 和阶段 4 保持“待测试”。阶段 2、3、5、6 仍沿用 run #311 的验证结果。
+CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记录。当前代码新增同一账号跨教学班角色专项断言、CAS 邀请登录返回地址保留，以及安全考试启用、名单替换和手动解除的操作历史，并补充相应回归；新一轮完整流程完成前，阶段 1 和阶段 4 保持“待测试”。阶段 2、3、5、6 仍沿用 run #311 的验证结果。
 
 | 阶段 | 当前实现范围 | 当前状态 |
 | --- | --- | --- |
-| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn/ui 源码组件与公共业务组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略、CAS 邀请登录返回地址；Docker Compose、Nginx/Caddy | 待测试（CAS 邀请返回地址变更；此前范围已由 CI run #311 验证）；机构实际 CAS/LDAP 另为目标环境待测试 |
+| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn/ui 源码组件与公共业务组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略、同一账号跨班角色、CAS 邀请登录返回地址；Docker Compose、Nginx/Caddy | 待测试（跨班角色专项断言与 CAS 邀请返回地址变更；此前范围已由 CI run #311 验证）；机构实际 CAS/LDAP 另为目标环境待测试 |
 | 2 | 共享课程集与资料集、分层资料目录、Markdown 可视化/源码/预览、自动保存与修订、WebP 有损/无损、讨论编辑/回复/附件/恢复、Office/PDF.js/XLSX 多工作表只读表格预览 | 已验证（CI run #311） |
 | 3 | 浏览器多线程 VP9、服务器 VP9/NVENC、试编码画面对照与参数模板、编码前后大小、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、远程媒体 Worker 部署、学习记录与完成条件 | 已验证（CI run #311）；真实 NVIDIA NVENC 另为目标环境待测试 |
 | 4 | 统一作业考试、题库、随机组卷、作业截止时间默认策略、多次提交/迟交/成绩策略、Java 21/JUnit、SSE 任务进度、题目附件、安全考试、学号名单导入、跨标签页与实时连接限制、启用/替换/解除操作历史 | 待测试（操作历史变更；此前范围已由 CI run #311 验证） |
@@ -36,6 +36,7 @@ CI run #311（GitHub Actions 47027820361）是本次修改前的完整验证记�
 - 视频增加显式倍速控件和正式编码前后大小显示；课程插图和讨论图片增加无损 WebP 选项，动画 WebP 明确拒绝；Markdown 增加独立预览、粘贴/拖放图片和安全渲染回归；评论作者可以编辑评论。
 - 资料集使用规范化目录路径组织内容，并拒绝 `.`、`..` 路径段；学习统计增加明确的未完成学生筛选与导出。
 - 身份资料同步增加 `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`，并新增三种模式分别启动 API 的 LDAP 登录回归。
+- 课堂专项明确覆盖同一账号在不同教学班分别作为教师和学生：平台教师在其学生身份教学班中可以读取课程，但不能管理成员或设置。
 - CAS 登录会把安全校验后的 `/join/{token}` 写入服务器保存的 CAS service，回调成功后返回原邀请地址；外部地址和其他返回目标均回退到首页。该变更已补充模拟 CAS 回归，等待新一轮完整流程验证。
 - 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；质量审阅专项增加队列积压、Worker 过期租约恢复和模型服务故障有限重试。
 - 增加 Nginx Compose 部署及健康、COOP/COEP 检查；浏览器兼容自动化扩展到桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应 Playwright 设备。
@@ -53,7 +54,7 @@ CI run #179（GitHub Actions 46934159308）在提交 `029d6706aa33981a64109b1a33
 - 200 名学生并发考试和交付媒体。
 - FFmpeg/Piston Release 构建缓存恢复及校验。
 
-CI run #311 是当前未修改范围的验证记录；阶段 1 的 CAS 邀请返回地址和阶段 4 的安全考试操作历史变更等待新一轮完整流程。run #179 保留为早期历史记录。
+CI run #311 是当前未修改范围的验证记录；阶段 1 的跨班角色专项断言与 CAS 邀请返回地址，以及阶段 4 的安全考试操作历史变更等待新一轮完整流程。run #179 保留为早期历史记录。
 
 ## 外部环境验证
 

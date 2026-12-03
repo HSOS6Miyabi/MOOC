@@ -1,10 +1,10 @@
 # 功能实施记录
 
-CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增 CAS 邀请登录返回地址保留和安全考试操作历史，因此 R02、R11、R20 在新一轮完整流程成功前保持“待测试”；其余托管 CI 范围继续沿用 run #311 的验证结果。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增跨班角色专项断言、CAS 邀请登录返回地址保留和安全考试操作历史，因此 R01、R02、R11、R20 在新一轮完整流程成功前保持“待测试”；其余托管 CI 范围继续沿用 run #311 的验证结果。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
-| R01 | 教学班创建、设置、成员、协作教师及班间隔离 | 已验证（CI run #311） | tests/classroom_identity_http.ps1、动态三角色 UI |
+| R01 | 教学班创建、设置、成员、协作教师、同一账号跨班角色及班间隔离 | 待测试（新增跨班角色专项断言；此前范围已由 CI run #311 验证） | tests/classroom_identity_http.ps1、动态三角色 UI |
 | R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址与 refresh/fill_missing/preserve 同步策略 | 待测试（CAS 邀请返回地址变更；此前范围已由 CI run #311 验证；机构实际 CAS/LDAP 待目标环境测试） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
 | R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #311） | tests/learning_content_http.ps1、动态 UI |
 | R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #311） | tests/learning_content_http.ps1、动态 UI |
@@ -27,4 +27,4 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、台账与交接 | 已验证（CI run #311） | Compose、备份恢复、200 人容量、Full validation |
 
-CI run #311 是未修改范围的当前验证记录；R02/R11 的 CAS 邀请返回地址和 R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。
+CI run #311 是未修改范围的当前验证记录；R01 的跨班角色专项断言、R02/R11 的 CAS 邀请返回地址和 R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。

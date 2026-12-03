@@ -195,6 +195,7 @@ INSERT INTO classes(id,owner_id,name,description) VALUES
 INSERT INTO members(class_id,user_id,role,status) VALUES
 ('$classAId','$teacherId','teacher','active'),
 ('$classBId','$otherTeacherId','teacher','active'),
+('$classBId','$teacherId','student','active'),
 ('$classAId','$studentId','student','active'),
 ('$classBId','$otherStudentId','student','active');
 COMMIT;
@@ -240,8 +241,15 @@ COMMIT;
 
     $teacherClasses = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $teacherCookie
     Assert-Status $teacherClasses 200 'teacher class list'
-    Assert-True (@($teacherClasses.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'teacher sees the owned class'
-    Assert-True (@($teacherClasses.Json.items | Where-Object id -eq $classBId).Count -eq 0) 'teacher does not see another teacher class'
+    Assert-True (@($teacherClasses.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'teacher sees the class where the account is a teacher'
+    Assert-True (@($teacherClasses.Json.items | Where-Object id -eq $classBId).Count -eq 1) 'the same account also sees a different class where it is a student'
+    $teacherStudentDetail = Invoke-Api -Method GET -Path "/api/v1/classes/$classBId" -Cookie $teacherCookie
+    Assert-Status $teacherStudentDetail 200 'teacher-platform account can read a class where its membership role is student'
+    Assert-True ($teacherStudentDetail.Json.my_role -eq 'student') 'class membership role remains student even when the platform role is teacher'
+    $teacherStudentMembers = Invoke-Api -Method GET -Path "/api/v1/classes/$classBId/members" -Cookie $teacherCookie
+    Assert-Status $teacherStudentMembers 403 'student membership cannot manage members even when the account has a teacher platform role'
+    $teacherStudentSettings = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classBId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = 'Cross Role Change' }
+    Assert-Status $teacherStudentSettings 403 'student membership cannot manage class settings even when the account has a teacher platform role'
 
     $studentClasses = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $studentCookie
     Assert-Status $studentClasses 200 'student class list'
