@@ -250,11 +250,7 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
                     }));
                 }
                 anyhow::ensure!(total > 0.0, "no JUnit weight");
-                (
-                    max * passed / total,
-                    verdict,
-                    json!({"classes":results}),
-                )
+                (max * passed / total, verdict, json!({"classes":results}))
             }
         } else {
             let mut args = vec!["junit".into(), heap];
