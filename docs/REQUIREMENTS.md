@@ -1,6 +1,6 @@
 # 功能实施记录
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）已完成当前托管环境完整自动化验证，12 个任务全部成功。R01、R03-R08、R10-R21 的托管范围均已验证；R02 的机构实际 CAS/LDAP、R09 的真实 NVIDIA NVENC、R22 的 WSL2 Ubuntu2 继续按目标环境测试管理。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整自动化验证基准，12 个任务全部成功。当前分支新增了接口类型生成、Java 公开样例与教师隐藏依赖、考试重新连接与多会话冲突记录、AI 请求超时配置，以及视频编码版本选择；受本轮改动影响的需求在新一轮完整流程完成前保持“待测试”。R02 的机构实际 CAS/LDAP、R09 的真实 NVIDIA NVENC、R22 的 WSL2 Ubuntu2 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -12,19 +12,19 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 | R06 | Markdown 正文与可选视频/文档、纯正文课程 | 已验证（CI run #334） | 动态 UI、内容 HTTP |
 | R07 | 资料在线查看、目录组织、搜索与管理 | 已验证（CI run #334） | 内容 HTTP、PDF.js/Office 浏览器流程 |
 | R08 | 班级、课程和资料讨论，楼层回复、引用、编辑、图片、恢复及共享课程跨班讨论隔离 | 已验证（CI run #334） | tests/learning_content_http.ps1、动态 UI |
-| R09 | 浏览器/服务器编码、编码参数、试编码、兼容文件 | 待测试（目标环境 NVIDIA NVENC；其余范围已由 CI run #334 验证） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
+| R09 | 浏览器/服务器编码、编码参数、试编码、编码结果版本选择、兼容文件 | 待测试（本轮版本选择改动与目标环境 NVIDIA NVENC 均待验证；旧托管范围已由 CI run #334 验证） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
 | R10 | 学习进度、有效时长、完成条件、未完成名单与图表 | 已验证（CI run #334） | tests/learning_content_http.ps1、统计 UI |
 | R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 已验证（CI run #334） | tests/classroom_identity_http.ps1、动态 UI |
-| R12 | 作业考试、五题型、提交策略、Java 异步判题、SSE | 已验证（CI run #334） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
+| R12 | 作业考试、五题型、提交策略、Java 公开样例、教师隐藏依赖源码、Java 异步判题、SSE | 待测试（本轮 Java 改动尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
 | R13 | 考试多维统计、提交率、缺考、知识点、编程表现与导出 | 已验证（CI run #334） | 统计接口与动态 UI |
-| R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件与统一界面 | 已验证（CI run #334） | pnpm build、跨浏览器 UI |
+| R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件、统一界面，以及 OpenAPI 生成的前端路径/方法类型 | 待测试（本轮类型生成改动尚未完成新一轮完整流程；旧界面范围已由 CI run #334 验证） | pnpm build、OpenAPI 类型同步检查、跨浏览器 UI |
 | R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #334） | 单元测试、媒体/Java/质量/相似度专项 |
 | R16 | PC 与手机及 Chromium、Edge、Firefox、WebKit 兼容 | 已验证（CI run #334） | frontend/tests/browser_compatibility.cjs、动态 UI |
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、教师计分权重、相似度及相似行位置 | 已验证（CI run #334） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
-| R18 | AI 助教、课程/作业/实验上下文、班级资料检索/出处、提示词/额度/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 已验证（CI run #334） | tests/assistant_http.ps1、动态三角色 UI |
+| R18 | AI 助教、课程/作业/实验上下文、班级资料检索/出处、提示词/额度/优先级/请求超时、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（本轮超时配置尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assistant_http.ps1、Rust 单元测试、动态三角色 UI |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #334） | 资产接口、媒体/浏览器流程 |
-| R20 | 安全考试名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 已验证（CI run #334） | tests/assessment_http.ps1、动态 UI |
+| R20 | 安全考试名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 待测试（本轮考试行为记录改动尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #334） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2；托管 Linux 与构建缓存范围已由 CI run #334 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 
-CI run #334 是当前托管环境验证基准。真实 NVIDIA GPU、机构实际 CAS/LDAP 和 WSL2 Ubuntu2 仍需要相应目标环境完成完整流程；CI run #311 与 run #179 保留为历史记录。
+CI run #334 是上一轮托管环境验证基准。当前分支受影响的 R09、R12、R14、R18、R20 在新一轮完整流程通过前保持“待测试”。真实 NVIDIA GPU、机构实际 CAS/LDAP 和 WSL2 Ubuntu2 仍需要相应目标环境完成完整流程；CI run #311 与 run #179 保留为历史记录。
