@@ -1,33 +1,33 @@
 # 功能实施记录
 
-CI run #358 已验证统一文件存储接口、独立浏览器编码工作页、全站助教入口、正式判题 SSE、服务器编码器能力及六种浏览器配置下的主要教学流程。
+CI run #361 已验证统一文件存储接口、独立浏览器编码工作页、全站助教入口、正式判题 SSE、服务器编码器能力及六种浏览器配置下的主要教学流程。
 
-CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。23 项需求中，14 项已通过当前实现范围的完整流程测试；R10、R14、R20 的本轮改动待完整 CI 验证，R02、R09、R16、R17、R18、R22 仍需相应目标环境测试。
+CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。23 项需求中，17 项已通过当前实现范围的完整流程测试；R02、R09、R16、R17、R18、R22 仍需相应目标环境测试。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
-| R01 | 教学班创建、设置、成员、协作教师、同一账号跨班角色及班间隔离 | 已验证（CI run #358） | tests/classroom_identity_http.ps1、动态三角色 UI |
-| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 待测试（目标环境机构实际 CAS/LDAP；托管模拟协议、统一身份与同步策略已由 CI run #358 验证） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
-| R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #358） | tests/learning_content_http.ps1、动态 UI |
-| R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #358） | tests/learning_content_http.ps1、动态 UI |
-| R05 | 视频播放、倍速、字幕、续播、Office/PDF/XLSX 翻页、缩放、搜索与工作表预览 | 已验证（CI run #358） | 媒体 Worker、浏览器媒体、动态 UI |
-| R06 | Markdown 正文与可选视频/文档、纯正文课程 | 已验证（CI run #358） | 动态 UI、内容 HTTP |
-| R07 | 资料在线查看、目录组织、搜索与管理 | 已验证（CI run #358） | 内容 HTTP、PDF.js/Office 浏览器流程 |
-| R08 | 班级、课程和资料讨论，楼层回复、引用、编辑、图片、恢复及共享课程跨班讨论隔离 | 已验证（CI run #358） | tests/learning_content_http.ps1、动态 UI |
-| R09 | 独立浏览器编码工作页、浏览器/服务器编码、编码参数、试编码同位置对照、实际参数、任务日志、编码结果版本选择、兼容文件 | 待测试（真实 NVIDIA H.264/HEVC NVENC；服务器编码器能力检查及托管媒体流程已由 CI run #358 验证） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
-| R10 | 学习事件串行提交、相同编号重试、断点位置保护、学习进度、有效时长、完成条件、参与人数、完成率、近期活跃度、未完成名单，以及按集合/课程/学生/时间筛选和导出 | 待测试（本轮完整 CI；此前范围已由 CI run #358 验证） | tests/learning_content_http.ps1、动态统计 UI |
-| R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 已验证（CI run #358） | tests/classroom_identity_http.ps1、动态 UI |
-| R12 | 作业考试、五题型、提交策略、Java 公开样例、教师隐藏依赖源码、测试权重、输出比较规则、提交/重新判分任务编号、Java 异步判题、SSE | 已验证（CI run #358） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
-| R13 | 考试多维统计、提交率、缺考、平均分、及格率、成绩分布、题目/知识点表现、Java 编程题通过率、学生/考试/时间筛选与导出 | 已验证（CI run #358） | 统计接口与动态 UI |
-| R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件、统一界面，以及 OpenAPI 生成的前端路径/方法类型 | 待测试（本轮完整 CI；此前范围已由 CI run #358 验证） | pnpm build、OpenAPI 类型同步检查、跨浏览器 UI |
-| R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #358） | 单元测试、媒体/Java/质量/相似度专项 |
-| R16 | PC 与手机及 Chromium、Edge、Firefox、WebKit 主要流程兼容；实体 Android Chrome、iOS Safari | 待测试（实体 Android Chrome、iOS Safari；六种 Playwright 浏览器配置主要流程已由 CI run #358 验证） | frontend/tests/browser_compatibility.cjs、动态 UI |
-| R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、实际模型信息留存、教师计分权重、相似度及相似行位置 | 待测试（真实模型服务；模拟模型回归见 CI run #358） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
-| R18 | 全站 AI 助教入口及教学班选择、课程/作业/实验上下文、班级资料检索以及集合/章节/正文/文档/字幕引用位置、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（真实模型服务；托管模拟模型与全站助教流程已由 CI run #358 验证） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI |
-| R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #358） | 资产接口、媒体/浏览器流程 |
-| R20 | 安全考试访问状态 SSE、名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 待测试（本轮完整 CI；此前范围已由 CI run #358 验证） | tests/assessment_http.ps1、动态 UI |
-| R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #358） | 动态 UI |
-| R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2/cgroup v2；托管 Linux、部署、备份恢复、容量和构建缓存范围已由 CI run #358 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
-| R23 | 统一文件存储接口、相对存储键校验、分片流式读写、媒体工具本地路径 | 已验证（CI run #358） | Rust 存储单元测试、上传、内容、媒体、回收、备份恢复集成 |
+| R01 | 教学班创建、设置、成员、协作教师、同一账号跨班角色及班间隔离 | 已验证（CI run #361） | tests/classroom_identity_http.ps1、动态三角色 UI |
+| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 待测试（目标环境机构实际 CAS/LDAP；托管模拟协议、统一身份与同步策略已由 CI run #361 验证） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
+| R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
+| R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
+| R05 | 视频播放、倍速、字幕、续播、Office/PDF/XLSX 翻页、缩放、搜索与工作表预览 | 已验证（CI run #361） | 媒体 Worker、浏览器媒体、动态 UI |
+| R06 | Markdown 正文与可选视频/文档、纯正文课程 | 已验证（CI run #361） | 动态 UI、内容 HTTP |
+| R07 | 资料在线查看、目录组织、搜索与管理 | 已验证（CI run #361） | 内容 HTTP、PDF.js/Office 浏览器流程 |
+| R08 | 班级、课程和资料讨论，楼层回复、引用、编辑、图片、恢复及共享课程跨班讨论隔离 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
+| R09 | 独立浏览器编码工作页、浏览器/服务器编码、编码参数、试编码同位置对照、实际参数、任务日志、编码结果版本选择、兼容文件 | 待测试（真实 NVIDIA H.264/HEVC NVENC；服务器编码器能力检查及托管媒体流程已由 CI run #361 验证） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
+| R10 | 学习事件串行提交、相同编号重试、断点位置保护、学习进度、有效时长、完成条件、参与人数、完成率、近期活跃度、未完成名单，以及按集合/课程/学生/时间筛选和导出 | 已验证（CI run #361） | frontend/tests/learning_events.test.mjs、tests/learning_content_http.ps1、动态统计 UI |
+| R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 已验证（CI run #361） | tests/classroom_identity_http.ps1、动态 UI |
+| R12 | 作业考试、五题型、提交策略、Java 公开样例、教师隐藏依赖源码、测试权重、输出比较规则、提交/重新判分任务编号、Java 异步判题、SSE | 已验证（CI run #361） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |
+| R13 | 考试多维统计、提交率、缺考、平均分、及格率、成绩分布、题目/知识点表现、Java 编程题通过率、学生/考试/时间筛选与导出 | 已验证（CI run #361） | 统计接口与动态 UI |
+| R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件、统一界面，以及 OpenAPI 生成的前端路径/方法类型 | 已验证（CI run #361） | pnpm build、OpenAPI 类型同步检查、跨浏览器 UI |
+| R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #361） | 单元测试、媒体/Java/质量/相似度专项 |
+| R16 | PC 与手机及 Chromium、Edge、Firefox、WebKit 主要流程兼容；实体 Android Chrome、iOS Safari | 待测试（实体 Android Chrome、iOS Safari；六种 Playwright 浏览器配置主要流程已由 CI run #361 验证） | frontend/tests/browser_compatibility.cjs、动态 UI |
+| R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、实际模型信息留存、教师计分权重、相似度及相似行位置 | 待测试（真实模型服务；模拟模型回归见 CI run #361） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
+| R18 | 全站 AI 助教入口及教学班选择、课程/作业/实验上下文、班级资料检索以及集合/章节/正文/文档/字幕引用位置、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（真实模型服务；托管模拟模型与全站助教流程已由 CI run #361 验证） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI |
+| R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #361） | 资产接口、媒体/浏览器流程 |
+| R20 | 安全考试访问状态 SSE、名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 已验证（CI run #361） | tests/assessment_http.ps1、200 人访问状态 SSE 容量测试、动态 UI |
+| R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #361） | 动态 UI |
+| R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2/cgroup v2；托管 Linux、部署、备份恢复、容量和构建缓存范围已由 CI run #361 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
+| R23 | 统一文件存储接口、相对存储键校验、分片流式读写、媒体工具本地路径 | 已验证（CI run #361） | Rust 存储单元测试、上传、内容、媒体、回收、备份恢复集成 |
 
-CI run #358 是当前托管环境验证记录。当前未完成验证的范围以各需求状态及目标环境检查为准。
+CI run #361 是当前托管环境验证记录。当前未完成验证的范围以各需求状态及目标环境检查为准。

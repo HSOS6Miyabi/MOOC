@@ -6,11 +6,11 @@
 
 ## 当前状态
 
-当前学习记录串行提交与重试、断点位置保护及安全考试访问状态 SSE 已实现，对应完整流程待本轮 CI 验证。目标环境验证要求保持不变。
+学习记录串行提交与重试、断点位置保护及安全考试访问状态 SSE 已通过 CI run #361 的单元、HTTP、浏览器和容量测试。200 个实时连接均收到启用与解除通知，200 名学生成功完成考试。
 
-CI run #358 已验证统一文件存储接口、独立浏览器编码工作页、全站 AI 助教入口和教学班选择、正式判题学生端 SSE、服务器编码器可用性以及六种浏览器配置下的三角色主要流程。
+CI run #361 已验证统一文件存储接口、独立浏览器编码工作页、全站 AI 助教入口和教学班选择、正式判题学生端 SSE、服务器编码器可用性以及六种浏览器配置下的三角色主要流程。
 
-原始实施计划已完成逐项复核。CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
+原始实施计划已完成逐项复核。CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
 
 目标环境待验证项目包括机构实际 CAS/LDAP、真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2、实际模型服务、实体 Android Chrome 和 iOS Safari。对应模块在实施台账和需求记录中继续标为“待测试（目标环境）”。
 
@@ -30,7 +30,7 @@ CI run #358 已验证统一文件存储接口、独立浏览器编码工作页�
 
 ## 验证要求
 
-CI run #358 已完成当前托管环境能够执行的完整流程。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
+CI run #361 已完成当前托管环境能够执行的完整流程。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
 
 目标部署环境仍有以下独立待测试工作：
 
@@ -45,11 +45,11 @@ CI run #358 已完成当前托管环境能够执行的完整流程。后续代�
 
 浏览器 FFmpeg 运行时与固定源码位于 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码位于 Release `build-cache-piston-java21-v1`。日常 CI 直接恢复这些固定产物。需要显式重建时分别使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`。
 
-GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 曾完成热缓存性能验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。CI run #358 继续复用源码哈希缓存、前端构建缓存及固定 Release 运行时，并完成全部业务完整流程。
+GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 曾完成热缓存性能验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。CI run #361 继续复用源码哈希缓存、前端构建缓存及固定 Release 运行时，并完成全部业务完整流程。
 
 ## 代码入口
 
-- `backend/src/api.rs`：接口组合、写请求来源和安全考试访问限制。
+- `backend/src/api.rs`、`backend/src/auth.rs`：接口组合、写请求来源、安全考试访问限制及访问状态 SSE。
 - `backend/src/content.rs`：共享集合、课程/资料、分层资料目录、修订。
 - `backend/src/storage.rs`：统一文件存储接口、相对存储键校验及媒体工具本地路径解析。
 - `backend/src/assets.rs`、`media.rs`：上传、WebP、Office、视频处理及媒体任务。
@@ -58,7 +58,8 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `backend/src/assistant.rs`、`llm.rs`、`settings.rs`：AI 助教、带位置的资料引用、模型接口与管理员持久模型配置。
 - `backend/src/worker.rs`：任务领取、租约、心跳、恢复和分类并发控制。
 - `backend/src/learning.rs`、`frontend/src/screens/Statistics.tsx`：学习记录、参与/完成统计及集合、课程、学生和时间筛选。
-- `frontend/src/main.tsx`：React Router、TanStack Query 和应用入口。
+- `frontend/src/main.tsx`：React Router、TanStack Query、应用入口及安全考试状态同步。
+- `frontend/src/lib/learningEvents.ts`、`frontend/src/components/LearningContent.tsx`：学习事件提交队列、重试、有效学习记录及播放进度恢复。
 - `frontend/encoding.html`、`frontend/src/encoding-workspace.ts`、`frontend/src/lib/browserEncodingClient.ts`：独立浏览器视频编码工作页与消息通信。
 - `frontend/src/screens`、`frontend/src/components`：业务页面、公共组件和编辑器。
 - `docs/API.md`：接口示例；登录后 `/api/v1/openapi.json`：接口目录。

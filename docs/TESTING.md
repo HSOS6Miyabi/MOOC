@@ -4,11 +4,11 @@
 
 ## 当前状态
 
-本轮待完整 CI 验证：`frontend/tests/learning_events.test.mjs` 检查学习请求串行提交、相同事件编号重试、确认完成及退出保存；HTTP 专项检查同一访问状态 SSE 连接在启用和解除安全考试时收到对应状态；浏览器完整流程检查两个标签页自动进入考试以及解除后自动恢复教学空间；容量专项保持 200 个访问状态 SSE 连接，验证全部会话收到启用与解除通知，并在连接期间完成并发考试和普通接口延迟检查。
+CI run #361 已验证：`frontend/tests/learning_events.test.mjs` 检查学习请求串行提交、相同事件编号重试、确认完成及退出保存；HTTP 专项检查同一访问状态 SSE 连接在启用和解除安全考试时收到对应状态；浏览器完整流程检查两个标签页自动进入考试以及解除后自动恢复教学空间；容量专项保持 200 个访问状态 SSE 连接，验证全部会话收到启用与解除通知，并在连接期间完成并发考试和普通接口延迟检查。
 
-CI run #358 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 91 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试；实体 Android Chrome、iOS Safari 仍待测试。
+CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试；实体 Android Chrome、iOS Safari 仍待测试。
 
-CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
+CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
 
 本轮新增或改写后的自动化范围：
 
@@ -16,7 +16,7 @@ CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a
 | --- | --- |
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件；后端导出 OpenAPI 后由 Node 脚本重新生成前端路径/方法类型，检查仓库文件一致性，并由 `request`/`streamAssistant` 在 TypeScript 构建时约束实际调用路径 |
 | 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
-| 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程均已由 CI run #358 验证 |
+| 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程均已由 CI run #361 验证 |
 | 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
 | 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、有损或无损 WebP、透明通道、图片放大、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
 | 媒体 | 独立浏览器编码工作页的延迟创建、消息传递、真实 VP9 编码和完成/取消后的资源释放，服务器可用编码器检测，浏览器 VP9、服务器 VP9、字幕、倍速、试编码同位置对照与播放同步、实际编码参数、持久任务日志、失败后显式重试、参数模板、正式编码前后大小、编码结果不减小时的教师版本选择策略、H.264 兼容文件、分片恢复、浏览器输出音画时长差检查 |
@@ -28,7 +28,7 @@ CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a
 
 ## 当前完整验证
 
-CI run #358 的全部任务成功。200 名学生集中登录、开始考试、保存和提交均成功（200/200），HTTP 错误和传输错误均为 0。普通 `/api/v1/me` P95 为 5.44 ms，集中登录 P95 为 521.44 ms，开始考试 321.36 ms，保存 288.01 ms，提交 278.26 ms。普通接口及作答操作的 P95 达到 500 ms 目标；集中登录的 P95 高于 500 ms。
+CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建立，并全部收到安全考试启用和解除通知。200 名学生集中登录、开始考试、保存和提交均成功（200/200），HTTP 错误和传输错误均为 0。在保持实时连接的情况下，普通 `/api/v1/me` P95 为 2.84 ms，集中登录 P95 为 149.95 ms，开始考试 81.15 ms，保存 85.46 ms，提交 104.44 ms。上述各项请求的 P95 均低于 500 ms。
 
 - `Build and unit tests`：Rust 格式检查、已测试后端二进制、OpenAPI 前端类型一致性、前端构建缓存和部署配置检查成功。
 - `Identity, classroom, learning, and assessment HTTP`：CAS/LDAP 模拟协议、统一身份、教学班权限、共享内容、内容回收、学习统计筛选、作业考试和安全考试完整回归成功。
@@ -36,7 +36,7 @@ CI run #358 的全部任务成功。200 名学生集中登录、开始考试、�
 - `Quality review and similarity analysis`：结构化/文本审阅、调用额度、模型信息留存、重试、相似度及相似行位置成功。
 - `Real Java 21 runtime and judge worker`：Piston Java 21、JUnit、UTF-8、异步判题、加权测试和重试成功。
 - `Browser VP9, upload, and three-role full flow`：浏览器 VP9/上传、动态三角色完整流程、PDF.js、统计筛选、管理员 AI 配置、安全考试切换，以及桌面 Chromium、Microsoft Edge、Firefox、WebKit 和 Android Chrome、iOS Safari 对应设备检查成功。
-- `200-student exam capacity`：200 人考试容量流程和接口性能目标检查成功。
+- `200-student exam capacity`：200 个访问状态 SSE 连接、安全考试启用与解除、200 人集中登录与作答、提交及接口性能目标检查成功。
 - `Delivery ports and real media worker`：交付端口和真实媒体 Worker 回归成功。
 - `Production Compose and media worker`：生产镜像、Compose/Nginx、完整媒体 Worker 和 Worker 生命周期检查成功。
 - `Backup and restore integration`：数据库与文件备份恢复成功。
@@ -45,7 +45,9 @@ CI run #358 的全部任务成功。200 名学生集中登录、开始考试、�
 
 ## 历史完整验证
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #358 为准。
+CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
+
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #361 为准。
 
 ## 完整验证覆盖脚本
 
@@ -64,6 +66,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 - `tests/wsl2-integration.ps1`（目标环境）
 - `tests/exam-capacity/exam-capacity.integration.ps1`
 - `tests/delivery_media_ci.mjs`
+- `frontend/tests/learning_events.test.mjs`
 - `frontend/tests/ui_final_full_flow.js`
 - `frontend/tests/browser_media_e2e.cjs`
 - `frontend/tests/browser_compatibility.cjs`
