@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整验证记录。当前新增同一账号跨教学班角色专项断言、CAS 邀请登录返回地址保留，以及安全考试启用、名单替换和手动解除操作历史及对应回归，因此阶段 1、阶段 2、阶段 4 和阶段 5 在新一轮完整流程成功前保持“待测试”。阶段 6 的托管 Linux CI 范围继续沿用 run #311，WSL2 Ubuntu2 实际集成保持“待测试（目标环境）”；其余阶段继续沿用 run #311 的验证结果。
+原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）已完成当前托管环境完整验证，12 个任务全部成功，最终 `Full validation` 成功。阶段 2、4、5 已验证；阶段 1 的机构实际 CAS/LDAP、阶段 3 的真实 NVIDIA NVENC、阶段 6 的 WSL2 Ubuntu2 仍保持“待测试（目标环境）”。
 
 本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn/ui 公共组件、身份资料三种同步策略、同一账号跨班角色、CAS 邀请登录返回地址及 CAS/LDAP 两个会话的一致安全考试限制、资料分层目录、Markdown 独立预览/安全渲染/图片粘贴拖放/撤销重做、PDF.js 两页翻页/缩放/跨页搜索、静态 WebP 限制、讨论引用/编辑/跨班隔离、图片放大与失败重试、视频倍速和编码前后大小、安全考试学号名单导入/立即与定时生效/跨标签页同步/旧 SSE 终止及操作历史、质量审阅结构化结果/提示词/额度/优先级/计分权重、相似代码行位置、AI 课程/作业/实验上下文、班级资料检索/提示词/额度/优先级、提示词注入测试和安全考试切换时主动终止既有助教请求、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署、跨浏览器检查和 WSL2 Ubuntu2 目标环境验证入口。
 
@@ -25,7 +25,7 @@
 
 ## 验证要求
 
-run #311 是当前未修改范围的验证记录。验证集合包含基础构建、身份/课堂、内容学习、作业考试、AI、质量审阅、相似度、浏览器媒体、动态三角色 UI、质量审阅调用额度边界、跨浏览器兼容、Java 21/Piston、Java 异步/UTF-8、生产 Compose/Nginx、媒体 Worker、备份恢复、200 人容量和交付媒体。跨班角色专项断言、CAS 邀请返回地址、PDF.js/编辑器/讨论完整流程、安全考试操作历史与行为控制、助教请求主动终止变更需要新的完整流程成功后才能标记为已验证。
+run #334 是当前托管环境验证基准。验证集合包含基础构建、身份/课堂、内容学习、作业考试、AI、质量审阅、相似度、浏览器媒体、动态三角色 UI、跨浏览器兼容、Java 21/Piston、Java 异步/UTF-8、生产 Compose/Nginx、媒体 Worker、备份恢复、200 人容量和交付媒体；本轮新增的跨班角色、CAS 邀请返回、PDF.js/编辑器/讨论、安全考试操作历史与行为控制、助教请求终止和构建缓存均已通过。
 
 目标部署环境仍有三项独立待测试工作：
 
@@ -37,7 +37,7 @@ run #311 是当前未修改范围的验证记录。验证集合包含基础构�
 
 浏览器 FFmpeg 运行时与固定源码位于 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码位于 Release `build-cache-piston-java21-v1`。日常 CI 直接恢复这些固定产物。需要显式重建时分别使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`。
 
-GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端构建产物和浏览器运行时。新增按 Rust 源码与工具链哈希复用已测试后端二进制、按前端源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。CI run #331 已完成冷缓存写入；后续热缓存运行确认 Rust/前端构建步骤均跳过。跨任务的后端与前端构建产物已改为直接从精确缓存键恢复，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载；新的完整流程仍待验证。
+GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 已完成热缓存完整验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。
 
 ## 代码入口
 
