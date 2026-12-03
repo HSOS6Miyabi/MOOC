@@ -46,7 +46,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
    const progress=(learning.details||[]).filter((p:any)=>p.user_id===s.id&&ids.has(p.item_id));
    const activity=(learning.activity||[]).filter((a:any)=>a.user_id===s.id&&ids.has(a.item_id));
    const lastActive=activity.reduce((latest:string|null,a:any)=>!latest||String(a.last_active)>latest?String(a.last_active):latest,null);
-   return {...s,completed:progress.filter((p:any)=>p.completed).length,active_seconds:activity.reduce((n:number,a:any)=>n+Number(a.active_seconds||0),0),last_active:lastActive};
+   return {...s,started:progress.length,completed:progress.filter((p:any)=>p.completed).length,active_seconds:activity.reduce((n:number,a:any)=>n+Number(a.active_seconds||0),0),last_active:lastActive};
   });
  },[learning,courses,search,student]);
  const courseStats=useMemo(()=>{
@@ -59,6 +59,9 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   });
  },[learning,courses,students]);
  const incompleteStudents=students.filter((item:any)=>courses.length>0&&item.completed<courses.length);
+ const participatingStudents=students.filter((item:any)=>item.started>0||item.active_seconds>0);
+ const completionSlots=students.length*courses.length;
+ const completionRate=completionSlots?students.reduce((sum:number,item:any)=>sum+item.completed,0)/completionSlots*100:0;
  const displayedStudents=onlyIncomplete?incompleteStudents:students;
 
  const allAttempts=exams?.attempts||[];
@@ -138,7 +141,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   </Panel>
 
   {tab==='learning'&&learning&&<>
-   <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{students.length}</strong><span>学生</span></div><div><strong>{incompleteStudents.length}</strong><span>存在未完成项目的学生</span></div><div><strong>{students.reduce((n:number,s:any)=>n+s.completed,0)}</strong><span>已完成学习项</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
+   <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{participatingStudents.length}</strong><span>参与人数</span></div><div><strong>{completionRate.toFixed(1)}</strong><span>完成率 %</span></div><div><strong>{incompleteStudents.length}</strong><span>未完成学生</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
    <div className="chart-grid"><Panel title="课程完成人数"><Chart label="每项课程的完成人数" option={axis(courseStats.map((c:any)=>c.title),courseStats.map((c:any)=>c.completed),'完成人数')}/></Panel><Panel title={from||until?"筛选时间内学习活动":"最近三十天学习活动"}><Chart label="每日有效学习分钟" option={{grid:{left:50,right:20,bottom:50},xAxis:{type:'category',data:learning.daily.map((d:any)=>d.date)},yAxis:{type:'value',name:'分钟'},series:[{name:'有效学习分钟',type:'line',smooth:true,data:learning.daily.map((d:any)=>Math.round(d.active_seconds/60)),areaStyle:{color:'#dbeafe'},itemStyle:{color:'#2563eb'}}]}}/></Panel></div>
    <Panel title={onlyIncomplete?"未完成名单":"学生学习明细"}><div className="section-actions"><span className="muted">{onlyIncomplete?'当前筛选下仍有学习项目未完成的学生':'按当前课程和学生筛选汇总'}</span><button className="secondary" onClick={()=>csv(onlyIncomplete?'未完成名单':'学习统计',['姓名','学号','已完成','课程总数','有效分钟','最近活动'],displayedStudents.map((s:any)=>[s.name,s.student_no,s.completed,courses.length,(s.active_seconds/60).toFixed(1),s.last_active]))}>导出 CSV</button></div><div className="table-scroll"><table><thead><tr><th>姓名</th><th>学号</th><th>完成情况</th><th>有效分钟</th><th>最近活动</th></tr></thead><tbody>{displayedStudents.map((s:any)=><tr key={s.id}><td>{s.name}</td><td>{s.student_no}</td><td>{s.completed} / {courses.length}</td><td>{(s.active_seconds/60).toFixed(1)}</td><td>{s.last_active?new Date(s.last_active).toLocaleString():'尚未学习'}</td></tr>)}</tbody></table></div>{!displayedStudents.length&&<Empty>{onlyIncomplete?'当前筛选下没有未完成学生。':'暂无学习记录。'}</Empty>}</Panel>
   </>}
