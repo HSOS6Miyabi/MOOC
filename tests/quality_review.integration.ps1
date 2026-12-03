@@ -496,6 +496,8 @@ VALUES(
     $report = Get-LatestReport
     Assert-True ([int]$report.model_calls -eq 1 -and [int]$report.call_limit -eq 1) 'quality report records the effective model call budget and usage'
     Assert-True ([int]$report.model_priority -eq 7) 'quality report records the configured model priority'
+    Assert-True ($report.model -eq 'quality-test-model' -and $report.model_endpoint -eq "$($script:MockRoot)/v1") 'quality report records the model name and endpoint used for review'
+    Assert-True (-not (($report | ConvertTo-Json -Depth 20 -Compress).Contains('local-quality-test-key'))) 'quality report never stores the model API key'
     Assert-Near -Actual ([double]$report.score) -Expected 95 -Label 'one-round total score'
 
     # Omitting rounds uses the planned single-round default.
