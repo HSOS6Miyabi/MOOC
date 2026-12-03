@@ -38,7 +38,24 @@ async function main() {
     const pageErrors = [];
     let browser;
     async function layout(page, name) {
-      await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1, null, { timeout: 10000 });
+      try {
+        await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth + 1, null, { timeout: 10000 });
+      } catch {
+        const state = await page.evaluate(() => ({
+          viewport: innerWidth,
+          documentWidth: document.documentElement.scrollWidth,
+          overflowing: Array.from(document.querySelectorAll('body *')).filter(element => {
+            const rect = element.getBoundingClientRect();
+            return rect.width > 0 && (rect.right > innerWidth + 1 || rect.left < -1) &&
+              !element.closest('.table-scroll,.tabs,.course-list,.monaco-editor');
+          }).slice(0, 30).map(element => {
+            const rect = element.getBoundingClientRect();
+            return { tag: element.tagName, className: element.getAttribute('class'), left: rect.left, right: rect.right, width: rect.width, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth };
+          })
+        }));
+        checks.push({ name, ...state });
+        throw new Error(name + ': horizontal document overflow: ' + JSON.stringify(state));
+      }
       const state = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
       checks.push({ name, ...state });
     }
@@ -115,7 +132,7 @@ async function main() {
       await student.locator('.pdf-viewer canvas').waitFor({ state: 'visible' });
       await student.getByRole('button', { name: '下一页' }).click();
       assert.equal(await student.getByLabel('文档页码').inputValue(), '2');
-      await student.waitForFunction(() => Boolean(document.querySelector('.pdf-text p')?.textContent?.trim()), null, { timeout: 15000 });
+      await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'), null, { timeout: 15000 });
       await layout(student, 'student PDF preview');
       await selectTab(student, '作业与考试');
       const homework = student.locator('.panel').filter({ hasText: names.homeworkName });

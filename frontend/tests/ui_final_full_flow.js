@@ -784,11 +784,24 @@ async (sourcePage) => {
   await student.getByRole('button', { name: '保存答案' }).click();
   await student.waitForFunction(() => document.body.innerText.includes('已自动保存'));
   const submissionPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`);
+  const judgeStreamPromise = student.waitForResponse(response => response.request().method() === 'GET' &&
+    new URL(response.url()).pathname.startsWith(`/api/v1/attempts/${result.ids.homeworkAttemptId}/jobs/`) &&
+    new URL(response.url()).pathname.endsWith('/events'));
   student.once('dialog', dialog => { void dialog.accept(); });
   await student.getByRole('button', { name: '提交作答' }).click();
   const submissionResponse = await submissionPromise;
   await student.waitForFunction(() => document.body.innerText.includes('作答已提交'));
   check('student autosaves and submits open-response plus Java answers', submissionResponse.status() === 200, { status: submissionResponse.status(), attemptId: result.ids.homeworkAttemptId });
+  const submittedJobs = (await submissionResponse.json()).jobs;
+  const judgeStream = await judgeStreamPromise;
+  const judgeStatus = student.locator('.judge-task').getByRole('status');
+  await student.waitForFunction(() => Array.from(document.querySelectorAll('.judge-task [role="status"]')).some(element =>
+    /自动判题：(排队中|执行中|已完成|执行失败)/.test(element.textContent || '')));
+  check('student follows formal judging through authorized SSE without teacher controls',
+    Array.isArray(submittedJobs) && submittedJobs.some(job => judgeStream.url().includes('/jobs/' + job.job_id + '/events')) &&
+    judgeStream.ok() && (judgeStream.headers()['content-type'] || '').includes('text/event-stream') &&
+    (await student.locator('.judge-task').getByRole('button', { name: /重试判题|取消判题任务/ }).count()) === 0,
+    { streamStatus: judgeStream.status(), taskStatus: await judgeStatus.first().textContent() });
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
