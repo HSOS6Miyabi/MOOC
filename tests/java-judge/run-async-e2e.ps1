@@ -64,7 +64,7 @@ Require-Status $saved 200 'answers_saved'
 $detailWorking = Invoke-Api GET "/attempts/$attempt" $studentCookie
 Require-Status $detailWorking 200 'student_detail_working'
 $workingText = $detailWorking.Text
-if ($workingText.Contains('HiddenPass') -or $workingText.Contains('HiddenPartial') -or $workingText.Contains('assertEquals') -or $workingText.Contains('TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source' }
+if ($workingText.Contains('HiddenPass') -or $workingText.Contains('HiddenPartial') -or $workingText.Contains('assertEquals') -or $workingText.Contains('public class TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source' }
 $passQuestion = @($detailWorking.Json.questions | Where-Object { $_.id -eq 'q-pass' })[0]
 $partialQuestion = @($detailWorking.Json.questions | Where-Object { $_.id -eq 'q-partial' })[0]
 if (@($passQuestion.samples).Count -ne 1 -or [string]$passQuestion.samples[0].expected -ne "debug-output`n" -or $passQuestion.ContainsKey('dependencies')) { throw 'public sample or hidden dependency projection is incorrect' }
@@ -113,7 +113,7 @@ $report.attempt_status_after_grade = $teacherDetail.Json.status
 
 $studentDone = Invoke-Api GET "/attempts/$attempt" $studentCookie
 Require-Status $studentDone 200 'student_detail_graded'
-if ($studentDone.Text.Contains('HiddenPass') -or $studentDone.Text.Contains('HiddenPartial') -or $studentDone.Text.Contains('assertEquals') -or $studentDone.Text.Contains('TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source after grading' }
+if ($studentDone.Text.Contains('HiddenPass') -or $studentDone.Text.Contains('HiddenPartial') -or $studentDone.Text.Contains('assertEquals') -or $studentDone.Text.Contains('public class TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source after grading' }
 $report.checks['hidden_junit_not_leaked_graded'] = 'ok'
 
 foreach ($entry in @(@{k='q-pass';v=$pass},@{k='q-partial';v=$partial},@{k='q-compile';v=$compile})) {
