@@ -31,13 +31,6 @@ fn request_semaphore() -> Arc<tokio::sync::Semaphore> {
         })
         .clone()
 }
-fn assistant_rate_limit() -> i64 {
-    std::env::var("ASSISTANT_RATE_LIMIT_PER_MINUTE")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(5)
-        .clamp(1, 120)
-}
 fn assistant_priority() -> i32 {
     std::env::var("ASSISTANT_MODEL_PRIORITY")
         .ok()
@@ -70,8 +63,9 @@ async fn permitted(app: &App, user: &auth::User) -> Result<()> {
 async fn options(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let allowed = permitted(&app, &user).await.is_ok();
+    let configured = llm::configured(&app).await;
     Ok(Json(
-        json!({"configured":llm::configured(),"available":allowed&&llm::configured()}),
+        json!({"configured":configured,"available":allowed&&configured}),
     ))
 }
 async fn create(
@@ -287,7 +281,10 @@ async fn message(
         .execute(&mut *tx)
         .await?;
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id WHERE c.user_id=$1 AND m.role='user' AND m.created_at>now()-interval '1 minute'").bind(user.id).fetch_one(&mut *tx).await?;
-    if count >= assistant_rate_limit() {
+    let assistant_rate_limit = crate::settings::ai_runtime(&app)
+        .await?
+        .assistant_rate_limit_per_minute;
+    if count >= assistant_rate_limit {
         return Err(crate::domain::Error(
             StatusCode::TOO_MANY_REQUESTS,
             "请稍后继续提问".into(),
