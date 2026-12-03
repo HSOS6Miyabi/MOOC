@@ -205,7 +205,7 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 .as_str()
                 .unwrap_or("stdin")
                 .to_owned();
-            if !["stdin", "junit"].contains(&mode) {
+            if !matches!(mode.as_str(), "stdin" | "junit") {
                 return Err(bad("编程题判题方式无效"));
             }
             let entry = question["entrypoint"].as_str().unwrap_or("Main");
