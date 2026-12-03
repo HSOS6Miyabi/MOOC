@@ -52,7 +52,7 @@ Require-Status $me 200 'student_session'
 $start = Invoke-Api POST "/assessments/$assessment/start" $studentCookie @{}
 Require-Status $start 200 'attempt_start'
 $attempt = [string]$start.Json.attempt_id
-$sourceGood = 'public class Solution { static int answer(){ return 42; } public static void main(String[] args){ System.out.println("debug-output"); } }'
+$sourceGood = 'public class Solution { static int answer(){ return TeacherSupport.answer(); } public static void main(String[] args){ System.out.println("debug-output"); } }'
 $sourceCompileBad = 'public class Solution { static int answer(){ return ; } }'
 $answers = @{
     'q-pass' = @{ files = @(@{ name='Solution.java'; content=$sourceGood }) }
@@ -64,7 +64,10 @@ Require-Status $saved 200 'answers_saved'
 $detailWorking = Invoke-Api GET "/attempts/$attempt" $studentCookie
 Require-Status $detailWorking 200 'student_detail_working'
 $workingText = $detailWorking.Text
-if ($workingText.Contains('HiddenPass') -or $workingText.Contains('HiddenPartial') -or $workingText.Contains('assertEquals')) { throw 'student detail leaked hidden JUnit source' }
+if ($workingText.Contains('HiddenPass') -or $workingText.Contains('HiddenPartial') -or $workingText.Contains('assertEquals') -or $workingText.Contains('TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source' }
+$passQuestion = @($detailWorking.Json.questions | Where-Object { $_.id -eq 'q-pass' })[0]
+if (@($passQuestion.samples).Count -ne 1 -or [string]$passQuestion.samples[0].expected -ne "debug-output`n" -or $passQuestion.ContainsKey('dependencies')) { throw 'public sample or hidden dependency projection is incorrect' }
+$report.checks['public_sample_visible_dependency_hidden_working'] = 'ok'
 $report.checks['hidden_junit_not_leaked_working'] = 'ok'
 
 $debug = Invoke-Api POST "/attempts/$attempt/run" $studentCookie @{ question_id='q-pass'; files=@(@{name='Solution.java';content=$sourceGood}); stdin='' }
@@ -95,7 +98,7 @@ $report.attempt_status_after_grade = $teacherDetail.Json.status
 
 $studentDone = Invoke-Api GET "/attempts/$attempt" $studentCookie
 Require-Status $studentDone 200 'student_detail_graded'
-if ($studentDone.Text.Contains('HiddenPass') -or $studentDone.Text.Contains('HiddenPartial') -or $studentDone.Text.Contains('assertEquals')) { throw 'student detail leaked hidden JUnit after grading' }
+if ($studentDone.Text.Contains('HiddenPass') -or $studentDone.Text.Contains('HiddenPartial') -or $studentDone.Text.Contains('assertEquals') -or $studentDone.Text.Contains('TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source after grading' }
 $report.checks['hidden_junit_not_leaked_graded'] = 'ok'
 
 foreach ($entry in @(@{k='q-pass';v=$pass},@{k='q-partial';v=$partial},@{k='q-compile';v=$compile})) {
