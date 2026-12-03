@@ -76,7 +76,8 @@ mod tests {
 
     #[tokio::test]
     async fn local_storage_supports_streaming_nested_previews_and_safe_keys() -> io::Result<()> {
-        let root = std::env::temp_dir().join(format!("smartcourse-storage-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("smartcourse-storage-{}", uuid::Uuid::new_v4()));
         let storage = FileStorage::new(root.clone()).await?;
         for key in ["", ".", "..", "../outside", "preview/../../outside"] {
             assert_eq!(
@@ -111,7 +112,11 @@ mod tests {
         assert_eq!(data, b"preview");
         storage.remove_file("document/preview.pdf").await?;
         assert_eq!(
-            storage.open("document/preview.pdf").await.unwrap_err().kind(),
+            storage
+                .open("document/preview.pdf")
+                .await
+                .unwrap_err()
+                .kind(),
             ErrorKind::NotFound
         );
         fs::remove_dir_all(root).await?;
