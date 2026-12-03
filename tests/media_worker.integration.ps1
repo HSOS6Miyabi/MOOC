@@ -666,6 +666,7 @@ WEBVTT
     Assert-True ([string]$trialEvent.id -eq $trialJobId -and $trialEvent.status -in @('queued','running','completed')) 'SSE emits the current background job status'
     $trialJob = Wait-JobStatus -JobId $trialJobId -ExpectedStatus @('completed') -TimeoutSeconds 120
     Assert-True ([int]$trialJob.result.sample_seconds -eq 2) 'trial encode result records the requested sample duration'
+    Assert-True ([string]$trialJob.log -match 'video start encoder=libvpx-vp9' -and [string]$trialJob.log -match 'sample_seconds=2' -and [string]$trialJob.log -match 'video completed size=') 'video task status persists bounded encoding logs'
     $trialMetadata = Get-AssetMetadata -AssetId ([string]$trial.Json.asset_id)
     Assert-True ([double]$trialMetadata.metadata.duration -gt 1.0 -and [double]$trialMetadata.metadata.duration -lt 3.5) 'trial encode output contains only the requested short segment'
 
