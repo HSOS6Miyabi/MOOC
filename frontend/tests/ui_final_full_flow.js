@@ -16,6 +16,7 @@ async (sourcePage) => {
   const pageErrors = [];
   const expectedRuntimeErrors = [];
   let expectingStudentPermissionDenial = false;
+  let expectingStudentUploadConnectionReset = false;
 
   for (const role of ['teacher', 'student', 'admin']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -39,6 +40,8 @@ async (sourcePage) => {
       if (message.type() !== 'error') return;
       const text = `${role}: ${message.text()}`;
       if (role === 'student' && expectingStudentPermissionDenial && message.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') {
+        expectedRuntimeErrors.push(text);
+      } else if (role === 'student' && expectingStudentUploadConnectionReset && message.text() === 'Failed to load resource: net::ERR_CONNECTION_RESET') {
         expectedRuntimeErrors.push(text);
       } else {
         consoleErrors.push(text);
@@ -491,12 +494,15 @@ async (sourcePage) => {
     await route.continue();
   };
   await student.route('**/api/v1/assets', interruptImageUpload);
+  expectingStudentUploadConnectionReset = true;
   await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(retryImagePayload);
   const retryPendingImage = student.locator('.pending-image').filter({ hasText: retryImagePayload.name });
   await retryPendingImage.waitFor({ state: 'visible' });
   check('discussion image upload exposes progress while the request is pending',
     await retryPendingImage.locator('progress').isVisible());
   await retryPendingImage.getByRole('button', { name: '重试' }).waitFor({ state: 'visible', timeout: 10000 });
+  await student.waitForTimeout(100);
+  expectingStudentUploadConnectionReset = false;
   check('discussion image upload exposes retry after a connection failure',
     (await retryPendingImage.innerText()).includes('上传连接中断，请重试'));
   await student.unroute('**/api/v1/assets', interruptImageUpload);
