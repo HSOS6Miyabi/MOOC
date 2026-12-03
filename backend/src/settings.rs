@@ -10,6 +10,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
+use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub struct AiRuntimeConfig {
@@ -104,22 +105,13 @@ async fn read(
 ) -> Result<Json<Value>> {
     require_admin(&app, &headers).await?;
     let runtime = ai_runtime(&app).await?;
-    let stored = stored(&app).await?;
     Ok(Json(json!({
         "base_url": runtime.base_url,
         "model": runtime.model,
         "api_key_configured": runtime.api_key.is_some(),
         "timeout_seconds": runtime.timeout_seconds,
         "assistant_rate_limit_per_minute": runtime.assistant_rate_limit_per_minute,
-        "quality_max_calls_per_job": runtime.quality_max_calls_per_job,
-        "overrides": {
-            "base_url": stored["base_url"].as_str().is_some_and(|value| !value.trim().is_empty()),
-            "model": stored["model"].as_str().is_some_and(|value| !value.trim().is_empty()),
-            "api_key": stored["api_key"].as_str().is_some_and(|value| !value.is_empty()),
-            "timeout_seconds": stored["timeout_seconds"].is_number(),
-            "assistant_rate_limit_per_minute": stored["assistant_rate_limit_per_minute"].is_number(),
-            "quality_max_calls_per_job": stored["quality_max_calls_per_job"].is_number()
-        }
+        "quality_max_calls_per_job": runtime.quality_max_calls_per_job
     })))
 }
 
@@ -183,8 +175,9 @@ async fn update(
     .await?;
     sqlx::query(
         "INSERT INTO audit_log(id,actor_id,action,details)
-         VALUES(gen_random_uuid(),$1,'admin_ai_settings_updated',$2)",
+         VALUES($1,$2,'admin_ai_settings_updated',$3)",
     )
+    .bind(Uuid::new_v4())
     .bind(user.id)
     .bind(json!({
         "base_url_changed": body.get("base_url").is_some(),
