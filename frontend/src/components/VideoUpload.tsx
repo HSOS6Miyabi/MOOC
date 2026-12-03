@@ -12,7 +12,7 @@ type EncodingTemplate={
  x264Preset:string;
  nvencPreset:string;
 };
-type TrialResult={url:string;size:number;sourceSize:number;seconds:number;local:boolean};
+type TrialResult={url:string;size:number;sourceSize:number;seconds:number;local:boolean;parameters:string};
 const templateStorageKey='smartcourse-video-encoding-templates';
 const x264Presets=['ultrafast','superfast','veryfast','faster','fast','medium','slow','slower','veryslow'];
 
@@ -29,6 +29,11 @@ function sizeLabel(value:number){
 }
 export function needsTeacherVersionChoice(sourceSize:number,outputSize:number){
  return Number.isFinite(sourceSize)&&Number.isFinite(outputSize)&&sourceSize>0&&outputSize>=sourceSize;
+}
+export function encodingParameterSummary(method:'server'|'browser',encoder:string,crf:number,effort:number,cq:number,x264Preset:string,nvencPreset:string){
+ if(encoder==='libvpx-vp9')return `${method==='browser'?'浏览器':'服务器'} · WebM / VP9 · CRF ${crf} · cpu-used=${effort}`;
+ if(encoder==='libx264')return `服务器 · H.264 / x264 · CRF ${Math.min(crf,51)} · preset=${x264Preset}`;
+ return `服务器 · ${encoder==='h264_nvenc'?'H.264':'HEVC'} / NVENC · CQ ${cq} · preset=${nvencPreset}`;
 }
 
 export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>void;onBusy:(value:boolean)=>void}){
@@ -56,6 +61,8 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const job=useRef<string|null>(null);
  const localTrialUrl=useRef<string|null>(null);
  const sourcePreviewUrl=useRef<string|null>(null);
+ const trialSourceVideo=useRef<HTMLVideoElement|null>(null);
+ const trialOutputVideo=useRef<HTMLVideoElement|null>(null);
  const [sourcePreview,setSourcePreview]=useState('');
 
  useEffect(()=>{
@@ -94,6 +101,11 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   else {base.cq=cq;base.preset=nvencPreset;}
   if(sampleSeconds)base.sample_seconds=sampleSeconds;
   return base;
+ }
+ function syncTrialPosition(source:HTMLVideoElement|null,target:HTMLVideoElement|null){
+  if(!source||!target||!Number.isFinite(source.currentTime)||!Number.isFinite(target.duration))return;
+  const next=Math.min(source.currentTime,target.duration||source.currentTime);
+  if(Math.abs(target.currentTime-next)>0.05)target.currentTime=next;
  }
  async function readySource(signal:AbortSignal){
   if(!file)throw new Error('请选择视频文件。');
@@ -176,6 +188,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   control.current=controller;
   setBusy(true);onBusy(true);setError('');setProgress(0);clearTrial();
   const started=performance.now();
+  const parameters=encodingParameterSummary(method,encoder,crf,effort,cq,x264Preset,nvencPreset);
   try{
    if(method==='browser'){
     setStatus('正在试编码前 10 秒');
@@ -183,7 +196,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     const encoded=await encodeVideo(file,crf,effort,setProgress,controller.signal,undefined,10);
     const url=URL.createObjectURL(encoded);
     localTrialUrl.current=url;
-    setTrial({url,size:encoded.size,sourceSize:file.size,seconds:(performance.now()-started)/1000,local:true});
+    setTrial({url,size:encoded.size,sourceSize:file.size,seconds:(performance.now()-started)/1000,local:true,parameters});
    }else{
     const source=await readySource(controller.signal);
     const task=await request<any>(`/assets/${source.id}/encode`,'POST',options(10),controller.signal);
@@ -191,7 +204,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     setStatus('服务器正在试编码前 10 秒');
     const result=await waitJob(task.job_id,controller.signal);
     job.current=null;
-    setTrial({url:`/api/v1/assets/${task.asset_id}`,size:Number(result.result?.size||0),sourceSize:file.size,seconds:(performance.now()-started)/1000,local:false});
+    setTrial({url:`/api/v1/assets/${task.asset_id}`,size:Number(result.result?.size||0),sourceSize:file.size,seconds:(performance.now()-started)/1000,local:false,parameters});
    }
    setStatus('试编码完成');
    setProgress(100);
@@ -248,7 +261,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={saveTemplate}>保存参数模板</button><button type="button" className="secondary" disabled={busy||!file} onClick={()=>void trialEncode()}>试编码前 10 秒</button></div>
    <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器 CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
   </>}
-  {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video className="course-video" controls playsInline preload="metadata" src={sourcePreview}/></figure><figure><figcaption>试编码结果</figcaption><video className="course-video" controls playsInline preload="metadata" src={trial.url}/></figure></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒。建议在相同时间点对照文字边缘、快速运动和细节区域。</p></div>}
+  {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video ref={trialSourceVideo} className="course-video" controls playsInline preload="metadata" src={sourcePreview} onSeeked={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}/></figure><figure><figcaption>试编码结果</figcaption><video ref={trialOutputVideo} className="course-video" controls playsInline preload="metadata" src={trial.url} onSeeked={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)}/></figure></div><div className="actions"><button type="button" className="secondary" onClick={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}>同步到源视频位置</button></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒 · 实际参数：{trial.parameters}。拖动任一预览后，另一段视频会同步到同一时间点。</p></div>}
   {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:finalSize.output>finalSize.source?` · 增加 ${((finalSize.output/finalSize.source-1)*100).toFixed(1)}%`:' · 大小相同'}</p>}
   {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
   <div className="actions"><button disabled={busy||!file||!!pendingChoice} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
