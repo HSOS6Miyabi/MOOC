@@ -231,7 +231,7 @@ async fn probe(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .bind(asset)
         .fetch_one(&app.db)
         .await?;
-    let metadata = video_metadata(&app.storage.join(path)).await?;
+    let metadata = video_metadata(&app.storage.local_path(path)?).await?;
     sqlx::query("UPDATE assets SET metadata=metadata||$2,state='ready' WHERE id=$1")
         .bind(asset)
         .bind(&metadata)
@@ -278,9 +278,10 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .bind(asset)
         .fetch_one(&app.db)
         .await?;
-    let root = tokio::fs::canonicalize(&app.storage).await?;
-    let work = root.join(format!("document-{id}-{lease}"));
-    tokio::fs::create_dir_all(&work).await?;
+    let work = app
+        .storage
+        .create_dir(format!("document-{id}-{lease}"))
+        .await?;
     let profile = work.join("profile");
     let profile = url::Url::from_directory_path(&profile)
         .map_err(|_| anyhow::anyhow!("invalid conversion directory"))?;
@@ -298,7 +299,7 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
             "--outdir",
         ])
         .arg(&work)
-        .arg(root.join(&path))
+        .arg(app.storage.local_path(&path)?)
         .stdin(Stdio::null())
         .kill_on_drop(true);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -328,10 +329,9 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| anyhow::anyhow!("invalid source path"))?;
-    let generated = work.join(format!("{stem}.pdf"));
-    let metadata = tokio::fs::metadata(&generated).await?;
-    anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
     let relative = format!("document-{id}-{lease}/{stem}.pdf");
+    let metadata = app.storage.metadata(&relative).await?;
+    anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
     let mut tx = app.db.begin().await?;
     let active: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
@@ -365,7 +365,6 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     .bind(source)
     .fetch_one(&app.db)
     .await?;
-    let root = tokio::fs::canonicalize(&app.storage).await?;
     let options = &payload["options"];
     let encoder = options["encoder"].as_str().unwrap_or("libvpx-vp9");
     let sample_seconds = options["sample_seconds"]
@@ -392,7 +391,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(root.join(path))
+        .arg(app.storage.local_path(path)?)
         .args(["-map", "0:v:0", "-map", "0:a:0?"]);
     if webm {
         let arguments = crate::media::Vp9Options {
@@ -442,7 +441,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     }
     command
         .args(["-progress", "pipe:1", "-nostats"])
-        .arg(root.join(&output))
+        .arg(app.storage.local_path(&output)?)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -490,7 +489,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     group.disarm();
     let errors = error_task.await.unwrap_or_default();
     anyhow::ensure!(status.success(), "视频编码失败：{errors}");
-    let size = tokio::fs::metadata(root.join(&output)).await?.len();
+    let size = app.storage.metadata(&output).await?.len();
     anyhow::ensure!(size > 0, "编码结果为空");
     let mut tx = app.db.begin().await?;
     let active: bool = sqlx::query_scalar(
@@ -501,7 +500,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     .fetch_one(&mut *tx)
     .await?;
     anyhow::ensure!(active, "任务已取消");
-    let metadata = video_metadata(&root.join(&output)).await?;
+    let metadata = video_metadata(&app.storage.local_path(&output)?).await?;
     sqlx::query(
         "UPDATE assets SET state='ready',path=$2,size=$3,metadata=metadata||$4 WHERE id=$1",
     )

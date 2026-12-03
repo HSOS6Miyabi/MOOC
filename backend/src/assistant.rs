@@ -145,7 +145,7 @@ async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result
         .fetch_optional(&app.db)
         .await?;
         if let Some(path) = path {
-            if let Ok(captions) = tokio::fs::read_to_string(app.storage.join(path)).await {
+            if let Ok(captions) = app.storage.read_to_string(path).await {
                 text.push_str("\n\n[视频字幕]\n");
                 text.push_str(&captions);
             }

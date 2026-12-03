@@ -143,7 +143,7 @@ async fn upload(
     };
     let id = Uuid::new_v4();
     let relative = format!("{id}.{extension}");
-    tokio::fs::write(app.storage.join(&relative), &data).await?;
+    app.storage.write(&relative, &data).await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
@@ -1000,7 +1000,7 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
             row.get::<Option<String>, _>("preview_path"),
         ] {
             if let Some(path) = path {
-                if let Err(error) = tokio::fs::remove_file(app.storage.join(path)).await {
+                if let Err(error) = app.storage.remove_file(path).await {
                     if error.kind() != std::io::ErrorKind::NotFound {
                         tracing::warn!(error=?error,"failed to delete expired asset file");
                     }
@@ -1090,7 +1090,7 @@ async fn file_response(
     } else {
         (row.get("path"), row.get("media_type"))
     };
-    let mut file = tokio::fs::File::open(app.storage.join(path)).await?;
+    let mut file = app.storage.open(path).await?;
     let size = file.metadata().await?.len();
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (start, end, partial) = if let Some(range) = range {

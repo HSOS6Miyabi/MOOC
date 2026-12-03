@@ -18,6 +18,7 @@ mod quality;
 mod settings;
 mod similarity;
 mod statistics;
+mod storage;
 mod tasks;
 mod uploads;
 mod worker;
@@ -34,7 +35,7 @@ use tower_http::{
 #[derive(Clone)]
 pub struct App {
     pub db: sqlx::PgPool,
-    pub storage: PathBuf,
+    pub storage: storage::FileStorage,
     pub http: reqwest::Client,
     pub public_url: String,
 }
@@ -56,7 +57,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     sqlx::migrate!("./migrations").run(&db).await?;
     let storage = PathBuf::from(std::env::var("STORAGE_PATH").unwrap_or("storage".into()));
-    tokio::fs::create_dir_all(&storage).await?;
+    let storage = storage::FileStorage::new(storage).await?;
     let app = Arc::new(App {
         db,
         storage,

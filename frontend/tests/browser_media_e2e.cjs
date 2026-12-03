@@ -103,8 +103,10 @@ async function main() {
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const runtimeRequests = [];
+    const workspaceRequests = [];
     context.on('request', request => {
       if (request.url().includes('/media-runtime/')) runtimeRequests.push(request.url());
+      if (new URL(request.url()).pathname === '/encoding.html') workspaceRequests.push(request.url());
     });
     const page = await context.newPage();
     page.setDefaultTimeout(30000);
@@ -151,9 +153,11 @@ async function main() {
       videoUploadPolicies);
 
     const runtimeBeforeEncoding = runtimeRequests.length;
+    const workspaceBeforeEncoding = workspaceRequests.length;
     const encoded = await page.evaluate(async payload => {
-      const module = await import('/src/lib/browserEncoding.ts');
-      const args = module.vp9Arguments(31, 4, 16);
+      const { vp9Arguments } = await import('/src/lib/browserEncoding.ts');
+      const { encodeVideoInWorkspace } = await import('/src/lib/browserEncodingClient.ts');
+      const args = vp9Arguments(31, 4, 16);
       const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));
       const file = new File([bytes], 'browser-input.mp4', { type: 'video/mp4', lastModified: 1700000000000 });
       const progress = [];
@@ -161,7 +165,7 @@ async function main() {
       const controller = new AbortController();
       let output;
       try {
-        output = await module.encodeVideo(file, 31, 4, value => progress.push(value), controller.signal, message => logs.push(message));
+        output = await encodeVideoInWorkspace(file, 31, 4, value => progress.push(value), controller.signal, message => logs.push(message));
       } catch (error) {
         return { args, progress, logs: logs.slice(-80), error: String(error && error.message || error) };
       }
@@ -233,6 +237,10 @@ async function main() {
       result.encoding.runtimeRequests.some(name => name.includes('/media-runtime/ffmpeg-core.js')) &&
       result.encoding.runtimeRequests.some(name => name.includes('/media-runtime/ffmpeg-core.wasm')),
       { before: runtimeBeforeEncoding, requests: result.encoding.runtimeRequests });
+    check('encoding uses a dedicated document only after the teacher starts encoding, then releases it',
+      workspaceBeforeEncoding === 0 && workspaceRequests.length === 1 &&
+      await page.locator('iframe[data-smartcourse-encoding]').count() === 0,
+      { before: workspaceBeforeEncoding, workspaceRequests });
 
     fs.writeFileSync(outputPath, Buffer.from(encoded.outputBase64, 'base64'));
     const metadata = probe(outputPath);
@@ -263,17 +271,18 @@ async function main() {
       encoded.playback);
 
     const cancelledEncoding = await page.evaluate(async payload => {
-      const { encodeVideo } = await import('/src/lib/browserEncoding.ts');
+      const { encodeVideoInWorkspace } = await import('/src/lib/browserEncodingClient.ts');
       const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));
       const file = new File([bytes], 'cancel-input.mp4', { type: 'video/mp4' });
       const controller = new AbortController();
-      const work = encodeVideo(file, 31, 4, () => {}, controller.signal)
+      const work = encodeVideoInWorkspace(file, 31, 4, () => {}, controller.signal)
         .then(() => ({ cancelled: false, message: '' }))
         .catch(error => ({ cancelled: true, message: String(error && error.message || error) }));
       setTimeout(() => controller.abort(), 0);
       return work;
     }, inputBase64);
-    check('browser VP9 encoding can be cancelled', cancelledEncoding.cancelled && cancelledEncoding.message.includes('取消'), cancelledEncoding);
+    check('browser VP9 encoding can be cancelled', cancelledEncoding.cancelled && cancelledEncoding.message.includes('取消') &&
+      await page.locator('iframe[data-smartcourse-encoding]').count() === 0, cancelledEncoding);
 
     const uploadChecks = await page.evaluate(async () => {
       const { upload } = await import('/src/lib/api.ts');
