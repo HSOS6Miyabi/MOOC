@@ -69,10 +69,11 @@ async (sourcePage) => {
   const pdfTitle = `UI Replay PDF ${suffix}`;
   const resourceComment = `UI replay resource ${suffix}: this note is visible after joining the class.`;
   const homeworkName = `UI Replay Homework ${suffix}`;
+  const labName = `UI Replay Lab ${suffix}`;
   const examName = `UI Replay Secure Exam ${suffix}`;
   const studentComment = `UI replay ${suffix}: explicit types clarify intended values.`;
   const teacherReply = `UI replay ${suffix}: compare the same expression with a declared type.`;
-  result.fixtureNames = { className, collectionName, lessonName, resourceName, resourceItemName, pdfTitle, homeworkName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
+  result.fixtureNames = { className, collectionName, lessonName, resourceName, resourceItemName, pdfTitle, homeworkName, labName, examName, teacher: config.users.teacher.username, student: config.users.student.username };
 
   await teacher.waitForTimeout(250);
   await teacher.getByRole('button', { name: '创建教学班' }).click();
@@ -805,6 +806,72 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '刷新评分' }).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('总分：7'), null, { timeout: 10000 });
   check('refreshing the grading page retains the total score of seven', (await teacher.locator('body').innerText()).includes('总分：7'));
+
+  await teacher.goto(origin);
+  await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', { name: '作业与考试' }).click();
+  await teacher.getByRole('button', { name: '创建作业、实验或考试' }).click();
+  await teacher.getByLabel('标题').fill(labName);
+  await teacher.getByLabel('类型').selectOption('lab');
+  const labQuestionEditor = teacher.locator('.question-editor').first();
+  await labQuestionEditor.getByLabel('题型').selectOption('open');
+  await labQuestionEditor.locator('textarea').first().fill('Describe one debugging observation from this laboratory exercise.');
+  await labQuestionEditor.getByLabel('分值').fill('1');
+  await teacher.getByLabel('发布给学生').check();
+  const labForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
+  const labResponsePromise = teacher.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`
+  );
+  await labForm.evaluate(form => form.requestSubmit());
+  const labResponse = await labResponsePromise;
+  result.ids.labId = (await labResponse.json()).id;
+  check('teacher creates and publishes a laboratory assessment through the UI',
+    labResponse.status() === 200 && Boolean(result.ids.labId),
+    { status: labResponse.status(), labId: result.ids.labId });
+
+  await student.goto(origin);
+  await student.getByRole('button', { name: new RegExp(className) }).click();
+  await student.getByRole('tab', { name: '作业与考试' }).click();
+  await student.waitForFunction(title => document.body.innerText.includes(title), labName);
+  const labPanel = student.locator('.panel').filter({ hasText: labName });
+  const labStartPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.labId}/start`
+  );
+  await labPanel.getByRole('button', { name: '开始或继续作答' }).click();
+  const labStartResponse = await labStartPromise;
+  result.ids.labAttemptId = (await labStartResponse.json()).attempt_id;
+  await student.getByRole('button', { name: '问 AI' }).click();
+  const labAiRegion = student.getByRole('region', { name: '问 AI' });
+  await labAiRegion.waitFor({ state: 'visible' });
+  check('laboratory attempt exposes the AI tutoring entry',
+    (await labAiRegion.innerText()).includes('当前作业或实验辅导'));
+  await student.getByLabel('向 AI 提问').fill('Give a conceptual debugging hint for this laboratory without providing a submit-ready answer.');
+  const labConversationPromise = student.waitForRequest(request =>
+    request.method() === 'POST' &&
+    new URL(request.url()).pathname === '/api/v1/assistant/conversations'
+  );
+  const labStreamPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(response.url()).pathname)
+  );
+  await student.getByLabel('发送问题').click();
+  const labConversationRequest = await labConversationPromise;
+  const labConversationPayload = labConversationRequest.postDataJSON();
+  const labStreamResponse = await labStreamPromise;
+  await student.waitForFunction(title => {
+    const messages = [...document.querySelectorAll('.ai-message.assistant')];
+    return Boolean(messages[messages.length - 1]?.textContent?.includes(title));
+  }, labName, { timeout: 15000 });
+  check('laboratory AI conversation is bound to the current laboratory assessment',
+    labConversationPayload?.assessment_id === result.ids.labId &&
+    labStreamResponse.status() === 200 &&
+    (await labAiRegion.innerText()).includes(labName),
+    { payload: labConversationPayload, status: labStreamResponse.status() });
+  await student.getByRole('button', { name: '关闭 AI' }).click();
+  await student.getByRole('button', { name: '返回列表' }).click();
+  await student.waitForFunction(title => document.body.innerText.includes(title), labName);
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
