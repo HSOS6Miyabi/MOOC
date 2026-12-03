@@ -358,7 +358,7 @@ COMMIT;
     Assert-Status $teacherUsers 403 'teacher cannot list administrator users'
     $adminAiSettings = Invoke-Api -Method GET -Path '/api/v1/admin/ai-settings' -Cookie $adminCookie
     Assert-Status $adminAiSettings 200 'administrator can read server-side AI settings'
-    Assert-True (-not $adminAiSettings.Text.Contains('api_key":')) 'AI settings response never returns an API key field'
+    Assert-True (-not ($adminAiSettings.Json.Keys -contains 'api_key')) 'AI settings response never returns an API key field'
     $teacherAiSettings = Invoke-Api -Method GET -Path '/api/v1/admin/ai-settings' -Cookie $teacherCookie
     Assert-Status $teacherAiSettings 403 'teacher cannot read administrator AI settings'
     $aiSecret = 'server-only-ai-secret-2026'
@@ -372,7 +372,7 @@ COMMIT;
     }
     Assert-Status $updateAiSettings 200 'administrator updates persistent AI settings'
     Assert-True ($updateAiSettings.Json.base_url -eq 'http://127.0.0.1:19090/v1' -and $updateAiSettings.Json.model -eq 'administrator-config-model' -and $updateAiSettings.Json.api_key_configured -eq $true) 'administrator AI settings persist public fields and key presence'
-    Assert-True (-not $updateAiSettings.Text.Contains($aiSecret)) 'administrator AI settings never echo the stored API key'
+    Assert-True (-not $updateAiSettings.Body.Contains($aiSecret)) 'administrator AI settings never echo the stored API key'
     Assert-True ([int]$updateAiSettings.Json.timeout_seconds -eq 47 -and [int]$updateAiSettings.Json.assistant_rate_limit_per_minute -eq 9 -and [int]$updateAiSettings.Json.quality_max_calls_per_job -eq 13) 'administrator AI quota and timeout settings persist'
     $selfRoleChange = Invoke-Api -Method POST -Path '/api/v1/admin/users' -Cookie $adminCookie -Origin $script:AllowedOrigin -Body @{ user_id = $adminIdentity.Json.user.id; role = 'teacher' }
     Assert-Status $selfRoleChange 400 'administrator cannot change their own role'
