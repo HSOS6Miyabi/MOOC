@@ -1,14 +1,14 @@
 # 测试记录
 
-当前版本正式判题的学生端 SSE、成绩公布前的任务信息隔离及服务器编码器可用性检查已实现，待完整流程测试。
+正式判题的学生端 SSE、成绩公布前的任务信息隔离、全站 AI 助教、服务器编码器可用性及六种浏览器配置的主要教学流程已通过 CI run #355 完整测试。
 
 更新时间：2026-12-03。
 
 ## 当前状态
 
-当前版本增加全站助教选择教学班并发起对话的浏览器测试；兼容专项改为在六种浏览器配置下执行三角色主要教学流程。两项待 CI 完整验证。CI run #351 的兼容专项仅检查教师首页与布局；模拟移动设备不替代实体 Android Chrome、iOS Safari 测试。
+CI run #355 的浏览器媒体专项通过 19 项断言，动态三角色流程通过 91 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。实体 Android Chrome、iOS Safari 仍待测试。统一文件存储接口和独立编码工作页的专项流程待测试。
 
-CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整自动化验证基准，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
+CI run #355（GitHub Actions 47144899823，提交 `602bd77972d4b1d802ab774d03416b793c0a40c8`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
 
 本轮新增或改写后的自动化范围：
 
@@ -16,7 +16,7 @@ CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e1
 | --- | --- |
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件；后端导出 OpenAPI 后由 Node 脚本重新生成前端路径/方法类型，检查仓库文件一致性，并由 `request`/`streamAssistant` 在 TypeScript 构建时约束实际调用路径 |
 | 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
-| 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。扩展后的成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程待测试 |
+| 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程均已由 CI run #355 验证 |
 | 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
 | 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、有损或无损 WebP、透明通道、图片放大、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
 | 媒体 | 浏览器 VP9、服务器 VP9、字幕、倍速、试编码同位置对照与播放同步、实际编码参数、持久任务日志、失败后显式重试、参数模板、正式编码前后大小、编码结果不减小时的教师版本选择策略、H.264 兼容文件、分片恢复、浏览器输出音画时长差检查 |
@@ -27,7 +27,7 @@ CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e1
 
 ## 当前完整验证
 
-CI run #351 的全部任务成功：
+CI run #355 的全部任务成功。200 名学生集中登录、开始考试、保存和提交均成功（200/200），普通 `/api/v1/me` P95 为 6.49 ms，集中登录 P95 为 609.07 ms，开始考试 423.59 ms，保存 320.12 ms，提交 360.62 ms：
 
 - `Build and unit tests`：Rust 格式检查、已测试后端二进制、OpenAPI 前端类型一致性、前端构建缓存和部署配置检查成功。
 - `Identity, classroom, learning, and assessment HTTP`：CAS/LDAP 模拟协议、统一身份、教学班权限、共享内容、内容回收、学习统计筛选、作业考试和安全考试完整回归成功。
@@ -44,7 +44,7 @@ CI run #351 的全部任务成功：
 
 ## 历史完整验证
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #351 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #355 为准。
 
 ## 完整验证覆盖脚本
 

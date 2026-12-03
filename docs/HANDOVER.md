@@ -1,6 +1,6 @@
 # 交接说明
 
-当前版本正式判题的学生端 SSE、成绩公布前的任务信息隔离及服务器编码器可用性检查已实现，待完整流程测试。
+正式判题的学生端 SSE、成绩公布前的任务信息隔离、全站 AI 助教、服务器编码器可用性及六种浏览器配置的主要教学流程已通过 CI run #355 完整测试。
 
 ## 工作目录
 
@@ -8,9 +8,9 @@
 
 ## 当前状态
 
-当前版本新增全站 AI 助教入口和教学班选择，扩展六种浏览器配置下的三角色主要教学流程。当前前端、AI 助教和浏览器兼容性待测试；CI run #351 是此前版本的完整验证记录。
+CI run #355 已验证全站 AI 助教入口和教学班选择、正式判题学生端 SSE、服务器编码器可用性以及六种浏览器配置下的三角色主要流程。统一文件存储接口（PR #35）和独立编码工作页（PR #36）已提交，待完整流程测试。
 
-原始实施计划已完成逐项复核。CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
+原始实施计划已完成逐项复核。CI run #355（GitHub Actions 47144899823，提交 `602bd77972d4b1d802ab774d03416b793c0a40c8`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
 
 目标环境待验证项目包括机构实际 CAS/LDAP、真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2、实际模型服务、实体 Android Chrome 和 iOS Safari。对应模块在实施台账和需求记录中继续标为“待测试（目标环境）”。
 
@@ -30,7 +30,7 @@
 
 ## 验证要求
 
-CI run #351 已完成当前托管环境能够执行的完整流程。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
+CI run #355 已完成当前托管环境能够执行的完整流程。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
 
 目标部署环境仍有以下独立待测试工作：
 
@@ -45,7 +45,7 @@ CI run #351 已完成当前托管环境能够执行的完整流程。后续代�
 
 浏览器 FFmpeg 运行时与固定源码位于 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码位于 Release `build-cache-piston-java21-v1`。日常 CI 直接恢复这些固定产物。需要显式重建时分别使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`。
 
-GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 曾完成热缓存性能验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。CI run #351 继续复用源码哈希缓存、前端构建缓存及固定 Release 运行时，并完成全部业务完整流程。
+GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存。后端使用 Rust 源码与工具链哈希复用已测试二进制，前端按源码哈希复用 `dist`、按锁文件复用 `node_modules`；生产 Docker 构建不再把 `frontend/tests` 纳入前端构建层。下游任务从精确缓存键恢复后端/前端成品，取消大体积 `smartcourse-debug` 与 `frontend-dist` artifact 上传/下载。CI run #334 曾完成热缓存性能验证：构建任务约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。CI run #355 继续复用源码哈希缓存、前端构建缓存及固定 Release 运行时，并完成全部业务完整流程。
 
 ## 代码入口
 
