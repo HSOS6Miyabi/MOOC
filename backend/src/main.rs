@@ -44,6 +44,10 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
+    if std::env::args().nth(1).as_deref() == Some("openapi") {
+        println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
+        return Ok(());
+    }
     let db = PgPoolOptions::new()
         .max_connections(30)
         .acquire_timeout(std::time::Duration::from_secs(10))
