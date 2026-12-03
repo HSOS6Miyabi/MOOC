@@ -649,6 +649,9 @@ async (sourcePage) => {
   await javaQuestionEditor.getByLabel('分值').fill('5');
   await javaQuestionEditor.getByLabel('知识点（逗号分隔）').fill('Java, standard input');
   await javaQuestionEditor.getByLabel('入口类').fill('Main');
+  await javaQuestionEditor.getByLabel('输出比较规则').selectOption('exact');
+  check('teacher can configure strict Java output comparison through the UI',
+    await javaQuestionEditor.getByLabel('输出比较规则').inputValue() === 'exact');
   await javaQuestionEditor.getByRole('textbox', { name: '标准输入', exact: true }).fill('7');
   await javaQuestionEditor.getByRole('textbox', { name: '预期输出', exact: true }).fill('14');
   await javaQuestionEditor.getByRole('button', { name: '添加公开样例' }).click();
@@ -706,6 +709,7 @@ async (sourcePage) => {
     publicSampleText.includes('8') && publicSampleText.includes('16') &&
     projectedJavaQuestion.samples?.[0]?.input === '8' &&
     projectedJavaQuestion.samples?.[0]?.expected === '16' &&
+    projectedJavaQuestion.exact_output === true &&
     !Object.prototype.hasOwnProperty.call(projectedJavaQuestion, 'dependencies'),
     { publicSampleText, projectedJavaQuestion });
   await student.locator('textarea[placeholder="输入公开样例或自己的调试数据"]').fill('7');
