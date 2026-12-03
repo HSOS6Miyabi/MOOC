@@ -425,6 +425,97 @@ function Measure-OrdinaryApiLatency {
     }
 }
 
+function Assert-AccessState {
+    param(
+        [Parameter(Mandatory)][System.IO.StreamReader]$Reader,
+        [AllowNull()][string]$ExpectedExam
+    )
+
+    $source = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(10))
+    try {
+        $eventName = ''
+        $data = ''
+        while ($true) {
+            $line = $Reader.ReadLineAsync($source.Token).AsTask().GetAwaiter().GetResult()
+            if ($null -eq $line) { throw 'Access-mode stream closed unexpectedly.' }
+            if ($line.Length -eq 0) {
+                if ($eventName -or $data) { break }
+                continue
+            }
+            if ($line.StartsWith('event:')) { $eventName = $line.Substring(6).Trim(); continue }
+            if ($line.StartsWith('data:')) { $data = $line.Substring(5).Trim(); continue }
+        }
+        if ($eventName -ne 'access') { throw "Unexpected access-mode stream event: $eventName" }
+        $state = ConvertFrom-Json -InputObject $data
+        if ([string]::IsNullOrEmpty($ExpectedExam)) {
+            if ($state.access_mode -ne 'normal' -or $null -ne $state.required_exam_id) {
+                throw 'Access-mode stream did not report normal access.'
+            }
+        }
+        elseif ($state.access_mode -ne 'exam' -or $state.required_exam_id -ne $ExpectedExam) {
+            throw 'Access-mode stream did not report the assigned examination.'
+        }
+    }
+    finally {
+        $source.Dispose()
+    }
+}
+
+function Close-AccessStreams {
+    param([Parameter(Mandatory)][object]$Streams)
+    foreach ($entry in $Streams.Entries) {
+        if ($null -ne $entry.Reader) { $entry.Reader.Dispose() }
+        if ($null -ne $entry.Response) { $entry.Response.Dispose() }
+        $entry.Request.Dispose()
+    }
+    $Streams.Client.Dispose()
+    $Streams.Handler.Dispose()
+}
+
+function Open-AccessStreams {
+    param([Parameter(Mandatory)][object[]]$Students)
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseCookies = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(30)
+    $streams = [pscustomobject]@{
+        Handler = $handler
+        Client = $client
+        Entries = [System.Collections.Generic.List[object]]::new()
+    }
+    try {
+        foreach ($student in $Students) {
+            $request = [System.Net.Http.HttpRequestMessage]::new(
+                [System.Net.Http.HttpMethod]::Get,
+                "$($script:ServerRoot)/api/v1/access-events"
+            )
+            $null = $request.Headers.TryAddWithoutValidation('Cookie', "smartcourse_session=$($student.Token)")
+            $entry = [pscustomobject]@{
+                Request = $request
+                Pending = $null
+                Response = $null
+                Reader = $null
+            }
+            $streams.Entries.Add($entry)
+            $entry.Pending = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead)
+        }
+        foreach ($entry in $streams.Entries) {
+            $entry.Response = $entry.Pending.GetAwaiter().GetResult()
+            if ([int]$entry.Response.StatusCode -ne 200) {
+                throw "Access-mode stream returned HTTP $([int]$entry.Response.StatusCode)."
+            }
+            $entry.Reader = [System.IO.StreamReader]::new($entry.Response.Content.ReadAsStream())
+            Assert-AccessState -Reader $entry.Reader -ExpectedExam $null
+        }
+        return $streams
+    }
+    catch {
+        Close-AccessStreams -Streams $streams
+        throw
+    }
+}
+
 function Invoke-ConcurrentLoad {
     param([Parameter(Mandatory)][object]$Fixture)
 
@@ -622,7 +713,39 @@ if ($seededStudents -ne $script:StudentCount) {
     throw "Expected $($script:StudentCount) seeded students, found $seededStudents."
 }
 
-$load = Invoke-ConcurrentLoad -Fixture $fixture
+$accessStreams = Open-AccessStreams -Students $fixture.Students
+$streamStats = [ordered]@{
+    connected = $accessStreams.Entries.Count
+    activated = 0
+    released = 0
+}
+$policyId = [guid]::NewGuid().ToString()
+try {
+    Invoke-DbSql -Sql @"
+BEGIN;
+INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by)
+VALUES($(ConvertTo-SqlLiteral $policyId),$(ConvertTo-SqlLiteral $fixture.AssessmentId),now()-interval '1 minute',now()+interval '30 minutes',$(ConvertTo-SqlLiteral $fixture.TeacherId));
+INSERT INTO secure_exam_participants(policy_id,user_id)
+SELECT $(ConvertTo-SqlLiteral $policyId),user_id FROM members
+WHERE class_id=$(ConvertTo-SqlLiteral $fixture.ClassId) AND role='student' AND status='active';
+COMMIT;
+"@ | Out-Null
+    foreach ($entry in $accessStreams.Entries) {
+        Assert-AccessState -Reader $entry.Reader -ExpectedExam $fixture.AssessmentId
+        $streamStats.activated++
+    }
+    $load = Invoke-ConcurrentLoad -Fixture $fixture
+    Invoke-DbSql -Sql "UPDATE secure_exams SET enabled=false WHERE id=$(ConvertTo-SqlLiteral $policyId);" | Out-Null
+    foreach ($entry in $accessStreams.Entries) {
+        Assert-AccessState -Reader $entry.Reader -ExpectedExam $null
+        $streamStats.released++
+    }
+    $ordinaryApi = Measure-OrdinaryApiLatency -SessionToken ([string]$fixture.Students[0].Token) -Requests 100
+}
+finally {
+    Close-AccessStreams -Streams $accessStreams
+}
+
 $records = @($load.Records)
 $stageSummary = [ordered]@{}
 foreach ($stage in @('login-session', 'start-assessment', 'save-answers', 'submit-assessment')) {
@@ -640,9 +763,10 @@ FROM attempts
 WHERE assessment_id=$(ConvertTo-SqlLiteral $fixture.AssessmentId);
 "@
 $dbSummary = ConvertFrom-Json -InputObject $dbSummaryText -AsHashtable
-$ordinaryApi = Measure-OrdinaryApiLatency -SessionToken ([string]$fixture.Students[0].Token) -Requests 100
-
 $passed = [double]$ordinaryApi.p95_ms -lt 500 -and
+    $streamStats.connected -eq $script:StudentCount -and
+    $streamStats.activated -eq $script:StudentCount -and
+    $streamStats.released -eq $script:StudentCount -and
     $load.CompletedStudents -eq $script:StudentCount -and
     [int]$dbSummary['attempt_count'] -eq $script:StudentCount -and
     [int]$dbSummary['graded_count'] -eq $script:StudentCount -and
@@ -665,6 +789,7 @@ $summary = [ordered]@{
     observed_students = $load.ObservedStudents
     stages = $stageSummary
     ordinary_api = $ordinaryApi
+    access_streams = $streamStats
     database = $dbSummary
     passed = $passed
 }
@@ -672,6 +797,7 @@ $summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $summaryPath -Enc
 
 Write-Output "Run: $($script:RunId)"
 Write-Output "Completed students: $($load.CompletedStudents)/$($script:StudentCount)"
+Write-Output "Access-mode SSE: connected=$($streamStats.connected) activated=$($streamStats.activated) released=$($streamStats.released)"
 Write-Output ("Ordinary API /api/v1/me: p50={0}ms p95={1}ms max={2}ms target_p95<500ms" -f $ordinaryApi.p50_ms, $ordinaryApi.p95_ms, $ordinaryApi.max_ms)
 foreach ($stage in $stageSummary.Keys) {
     $s = $stageSummary[$stage]
@@ -682,5 +808,5 @@ Write-Output "Summary: $summaryPath"
 Write-Output "Results: $resultPath"
 
 if (-not $passed) {
-    throw 'Capacity validation did not meet the 200-student completion, scoring, or ordinary API P95 target.'
+    throw 'Capacity validation did not meet the 200-student completion, access-mode notification, scoring, or ordinary API P95 target.'
 }
