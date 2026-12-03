@@ -48,6 +48,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const [templateName,setTemplateName]=useState('');
  const [trial,setTrial]=useState<TrialResult|null>(null);
  const [finalSize,setFinalSize]=useState<{source:number;output:number}|null>(null);
+ const [pendingChoice,setPendingChoice]=useState<{source:Asset;output:Asset}|null>(null);
  const control=useRef<AbortController|null>(null);
  const job=useRef<string|null>(null);
  const localTrialUrl=useRef<string|null>(null);
@@ -79,6 +80,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   setProgress(0);
   clearTrial();
   setFinalSize(null);
+  setPendingChoice(null);
  }
  function check(signal:AbortSignal){if(signal.aborted)throw new Error('操作已取消');}
  async function wait(signal:AbortSignal){await new Promise(resolve=>setTimeout(resolve,750));check(signal);}
@@ -122,11 +124,12 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   setBusy(true);onBusy(true);setError('');setProgress(0);
   try{
    let asset:Asset;
+   let original:Asset|null=null;
    if(!optimize){
     setStatus('正在上传视频');
     asset=await upload(file,false,setProgress,controller.signal);
    }else if(method==='browser'){
-    const original=await readySource(controller.signal);
+    original=await readySource(controller.signal);
     check(controller.signal);
     setStatus('正在加载并使用浏览器多线程编码');
     const {encodeVideo}=await import('../lib/browserEncoding');
@@ -136,9 +139,9 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     asset=await upload(encoded,false,setProgress,controller.signal);
     await request(`/assets/${asset.id}/original`,'POST',{source_asset_id:original.id},controller.signal);
    }else{
-    const source=await readySource(controller.signal);
+    original=await readySource(controller.signal);
     check(controller.signal);
-    const task=await request<any>(`/assets/${source.id}/encode`,'POST',options(),controller.signal);
+    const task=await request<any>(`/assets/${original.id}/encode`,'POST',options(),controller.signal);
     job.current=task.job_id;
     setStatus('服务器排队或编码中');
     await waitJob(task.job_id,controller.signal);
@@ -146,9 +149,16 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     job.current=null;
    }
    check(controller.signal);
-   onAsset(asset);
-   setFinalSize({source:file.size,output:Number(asset.size||file.size)});
-   setStatus('视频已上传');
+   const outputSize=Number(asset.size||file.size);
+   setFinalSize({source:file.size,output:outputSize});
+   if(optimize&&original&&outputSize>=file.size){
+    setPendingChoice({source:original,output:asset});
+    setStatus('编码结果不小于原文件，请选择最终版本');
+   }else{
+    setPendingChoice(null);
+    onAsset(asset);
+    setStatus('视频已上传');
+   }
    setProgress(100);
   }catch(e){
    setError(controller.signal.aborted?'操作已取消':(e as Error).message);
@@ -236,8 +246,9 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器 CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
   </>}
   {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video className="course-video" controls playsInline preload="metadata" src={sourcePreview}/></figure><figure><figcaption>试编码结果</figcaption><video className="course-video" controls playsInline preload="metadata" src={trial.url}/></figure></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒。建议在相同时间点对照文字边缘、快速运动和细节区域。</p></div>}
-  {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:''}</p>}
-  <div className="actions"><button disabled={busy||!file} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
+  {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:finalSize.output>finalSize.source?` · 增加 ${((finalSize.output/finalSize.source-1)*100).toFixed(1)}%`:' · 大小相同'}</p>}
+  {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
+  <div className="actions"><button disabled={busy||!file||!!pendingChoice} onClick={()=>void start()} type="button">{busy?'处理中…':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
   {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
   {busy&&<progress max={100} value={progress}/>}
  </div>;
