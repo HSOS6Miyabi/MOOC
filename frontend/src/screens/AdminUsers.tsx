@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type FormEvent} from 'react';
 import {request,type User} from '../lib/api';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
 
@@ -29,7 +29,7 @@ export default function AdminUsers({currentUserId}:{currentUserId:string}){
    setNotice(`${user.display_name} 的角色已更新。`);
   }catch(e){setError((e as Error).message);}finally{setSavingUser('');}
  }
- async function saveAi(e:React.FormEvent){
+ async function saveAi(e:FormEvent){
   e.preventDefault();if(!ai)return;
   setSavingAi(true);setError('');setNotice('');
   try{
