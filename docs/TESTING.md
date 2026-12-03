@@ -4,54 +4,41 @@
 
 ## 当前状态
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整自动化流程基准，12 个任务全部成功。当前分支新增 OpenAPI 前端类型同步、Java 公开样例与教师隐藏依赖、输出比较规则与判题任务编号返回、考试重新连接与多会话冲突记录、AI 请求超时配置，以及视频试编码同步对照、实际参数、任务日志和版本选择；这些新增范围在新一轮完整流程完成前均按“待测试”管理。run #311 与 run #179 保留为历史验证记录。
-
+CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整自动化验证基准，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
 本轮新增或改写后的自动化范围：
 
 | 范围 | 当前自动化 |
 | --- | --- |
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件；后端导出 OpenAPI 后由 Node 脚本重新生成前端路径/方法类型，检查仓库文件一致性，并由 `request`/`streamAssistant` 在 TypeScript 构建时约束实际调用路径 |
-| 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归，等待新一轮完整流程 |
+| 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
 | 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备 |
 | 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
 | 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、有损或无损 WebP、透明通道、图片放大、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
 | 媒体 | 浏览器 VP9、服务器 VP9、字幕、倍速、试编码同位置对照与播放同步、实际编码参数、持久任务日志、失败后显式重试、参数模板、正式编码前后大小、编码结果不减小时的教师版本选择策略、H.264 兼容文件、分片恢复、浏览器输出音画时长差检查 |
-| 作业与考试 | 多次提交/迟交/成绩策略、五题型、学号名单导入、安全考试立即/定时生效、两个真实浏览器标签页同步、已建立 SSE 在限制生效后主动结束；复制粘贴/全屏行为事件白名单与浏览器阻止操作；浏览器离线后恢复联网自动记录 `reconnected`，服务端单会话冲突记录 `device_conflict`；启用/替换/解除操作历史及教师端展示；本轮新增行为等待新一轮完整流程 |
+| 作业与考试 | 多次提交/迟交/成绩策略、五题型、学号名单导入、安全考试立即/定时生效、两个真实浏览器标签页同步、已建立 SSE 在限制生效后主动结束；复制粘贴/全屏行为事件白名单与浏览器阻止操作；浏览器离线后恢复联网自动记录 `reconnected`，服务端单会话冲突记录 `device_conflict`；启用/替换/解除操作历史及教师端展示 |
 | Java 与任务 | Java 21/JUnit、公开样例、教师隐藏依赖源码、标准输入输出用例权重与 JUnit 测试类权重、可配置输出比较规则、提交/重新判分任务编号、学生运行与正式判题共用依赖编译、学生接口隐藏依赖和隐藏测试、SSE、失败重试、UTF-8、持久租约、Worker 过期租约恢复、分类并发限制、质量审阅积压队列顺序执行；Java 判题与媒体任务分别记录 queue_ms/execution_ms |
 | AI 与审阅 | 课程、作业与实验上下文、班级资料检索及集合/章节/正文/文档/字幕引用位置与命中片段、管理员持久模型地址/模型名/服务器端密钥/请求超时/助教额度/审阅额度配置，读取接口不回显密钥且运行时无需重启；代做/多轮拼接/提示词注入限制；模型生成后与 SSE 分段前重新检查考试状态，浏览器在安全考试切换时主动取消既有助教请求；质量审阅结构化优先、文本兼容、单轮默认、提示词/调用额度/优先级、实际模型名称与接口留存且不保存密钥、一次格式纠正、网络故障有限重试、计分权重；相似代码行位置 |
 | 部署与恢复 | Compose、Nginx 健康和 COOP/COEP、非 root 存储、备份恢复、200 人并发；新增 WSL2 Ubuntu2/cgroup v2 目标环境完整流程 |
 
 ## 当前完整验证
 
-CI run #334 的成功任务包括：
+CI run #351 的全部任务成功：
 
-- 浏览器媒体 15 项断言通过；动态三角色完整流程 83 项断言通过；桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应设备检查全部通过。
-- 200 名学生的登录、开始作答、保存、提交均为 200/200，HTTP/传输错误均为 0；普通 `/api/v1/me` P95 为 6.17 ms。其余四个并发阶段 P95 分别为 748.39、326.27、339.90、345.36 ms。
-- 媒体任务排队/执行时间已记录：DOCX 156.023/1381.519 ms，PPTX 1408.772/994.870 ms，XLSX 1554.748/1081.675 ms。
-- 浏览器 FFmpeg 运行时恢复与固定源码检查。
-- Rust `cargo fmt/check/test/build`、前端冻结锁文件安装与 TypeScript/Vite/Tailwind 构建。
-- 生产 Compose、Nginx 配置、完整媒体 Worker 与 Worker 生命周期。
-- 身份、教学班、共享内容、学习、作业考试、安全考试及题目附件权限。
-- AI 助教、质量审阅与相似度分析。
-- 浏览器 VP9/上传、动态三角色完整流程、质量审阅调用额度边界，以及桌面与移动浏览器兼容检查。
-- Piston Java 21/JUnit、Java 异步判题、UTF-8 与重试流程。
-- 200 名学生并发考试、普通接口 P95 目标、交付端口与真实媒体 Worker。
-- 数据库与文件备份恢复。
-- 最终 `Full validation` 汇总。
-
+- `Build and unit tests`：Rust 格式检查、已测试后端二进制、OpenAPI 前端类型一致性、前端构建缓存和部署配置检查成功。
+- `Identity, classroom, learning, and assessment HTTP`：CAS/LDAP 模拟协议、统一身份、教学班权限、共享内容、内容回收、学习统计筛选、作业考试和安全考试完整回归成功。
+- `AI tutoring and assessment context`：课程/作业/实验上下文、资料引用位置、管理员模型配置运行时生效、考试禁用和学术诚信限制成功。
+- `Quality review and similarity analysis`：结构化/文本审阅、调用额度、模型信息留存、重试、相似度及相似行位置成功。
+- `Real Java 21 runtime and judge worker`：Piston Java 21、JUnit、UTF-8、异步判题、加权测试和重试成功。
+- `Browser VP9, upload, and three-role full flow`：浏览器 VP9/上传、动态三角色完整流程、PDF.js、统计筛选、管理员 AI 配置、安全考试切换，以及桌面 Chromium、Microsoft Edge、Firefox、WebKit 和 Android Chrome、iOS Safari 对应设备检查成功。
+- `200-student exam capacity`：200 人考试容量流程和接口性能目标检查成功。
+- `Delivery ports and real media worker`：交付端口和真实媒体 Worker 回归成功。
+- `Production Compose and media worker`：生产镜像、Compose/Nginx、完整媒体 Worker 和 Worker 生命周期检查成功。
+- `Backup and restore integration`：数据库与文件备份恢复成功。
+- `Restore browser FFmpeg runtime`：固定浏览器 FFmpeg 多线程运行时及源码缓存恢复成功。
+- 最终 `Full validation` 成功。
 ## 历史完整验证
 
-CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）的 12 个任务全部成功，最终 `Full validation` 成功。该运行包括：
-
-- `cargo check --workspace`、`cargo test --workspace`、前端 TypeScript/Vite 构建和生产镜像构建。
-- CAS/LDAP 模拟协议、课堂权限、共享内容、学习统计、作业考试和安全考试。
-- 浏览器媒体 12/12；动态三角色 UI 49/49，浏览器运行错误和异常写请求均为 0。
-- Piston Java 21 10/10；Java 异步流程、JUnit、UTF-8、失败重试和人工覆盖。
-- AI 助教、质量审阅和相似度。
-- 生产 Compose、媒体 Worker 生命周期、备份恢复。
-- 200 名学生的会话、开始、保存、提交均为 200/200，HTTP/传输错误为 0；当次四阶段 p95 为 288.26、183.09、150.55、161.11 毫秒。
-- FFmpeg/Piston Release 缓存、Cargo/pnpm/Playwright/Buildx 缓存及共享构建产物。
-
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #351 为准。
 ## 完整验证覆盖脚本
 
 - `tests/classroom_identity_http.ps1`
@@ -85,4 +72,4 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## 构建缓存
 
-浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存。三层源码哈希缓存已经由 run #334 完整验证：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动命中缓存时会跳过 Rust 检查/单元测试/编译、pnpm 安装和前端构建；下游任务直接按精确缓存键恢复构建产物，取消约 49 MB 的后端 artifact 上传与重复下载。run #334 的 `Build and unit tests` 约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。缓存不替代业务完整流程测试。
+浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存。三层源码哈希缓存已由 run #334 完成性能验证，并在 run #351 中继续复用：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动命中缓存时会跳过 Rust 检查/单元测试/编译、pnpm 安装和前端构建；下游任务直接按精确缓存键恢复构建产物，取消约 49 MB 的后端 artifact 上传与重复下载。run #334 的 `Build and unit tests` 约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。run #351 继续使用这些缓存，同时执行了全部业务完整流程；缓存本身不替代业务测试。
