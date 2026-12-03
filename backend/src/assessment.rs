@@ -279,6 +279,27 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 {
                     return Err(bad("JUnit 测试类无效"));
                 }
+                if let Some(weights) = question.get("junit_weights").filter(|value| !value.is_null()) {
+                    let weights = weights.as_object().ok_or(bad("JUnit 测试权重格式无效"))?;
+                    if weights.keys().any(|name| {
+                        !classes
+                            .iter()
+                            .any(|class| class.as_str() == Some(name.as_str()))
+                    }) {
+                        return Err(bad("JUnit 测试权重包含未知测试类"));
+                    }
+                    for class in classes {
+                        let Some(name) = class.as_str() else {
+                            continue;
+                        };
+                        if let Some(weight) = weights.get(name) {
+                            let weight = weight.as_f64().ok_or(bad("JUnit 测试权重无效"))?;
+                            if !weight.is_finite() || weight <= 0.0 || weight > 1000.0 {
+                                return Err(bad("JUnit 测试权重无效"));
+                            }
+                        }
+                    }
+                }
             }
             let time = question["time_limit_ms"].as_i64().unwrap_or(3000);
             let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
