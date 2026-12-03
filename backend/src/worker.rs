@@ -76,7 +76,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     .bind(media)
     .bind(java)
     .bind(capabilities["java"].as_bool().unwrap_or(false))
-    .bind(crate::llm::configured())
+    .bind(crate::llm::configured(&app).await)
     .bind(video_limit)
     .bind(document_limit)
     .bind(metadata_limit)
