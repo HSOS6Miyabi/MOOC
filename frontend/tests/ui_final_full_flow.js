@@ -887,6 +887,17 @@ async (sourcePage) => {
 
   await student.goto(origin);
   await student.getByRole('button', { name: new RegExp(className) }).click();
+  const studentSecondTab = await contexts.student.newPage();
+  await studentSecondTab.goto(origin);
+  await studentSecondTab.waitForFunction(async () => {
+    try { return (await (await fetch('/api/v1/me')).json()).user !== undefined; }
+    catch { return false; }
+  }, null, { timeout: 10000 });
+  await studentSecondTab.getByRole('button', { name: new RegExp(className) }).click();
+  await studentSecondTab.getByRole('tab', { name: '课程与资料' }).waitFor({ state: 'visible' });
+  check('student can keep the same class open in a second authenticated tab before secure-exam activation',
+    await studentSecondTab.getByRole('tab', { name: '课程与资料' }).isVisible());
+
   await student.getByRole('button', { name: '问 AI' }).click();
   await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'visible' });
   const delayedAssistantMarker = 'DELAY_ASSISTANT_STREAM_2026';
@@ -910,8 +921,23 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '启用安全考试' }).click();
   const secureResponse = await secureResponsePromise;
   check('teacher enables a time-limited secure roster for the student', secureResponse.status() === 200, { status: secureResponse.status(), participant: config.users.student.username });
-  await student.evaluate(() => window.dispatchEvent(new Event('access-mode-changed')));
-  await student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 });
+  await student.evaluate(() => {
+    window.dispatchEvent(new Event('access-mode-changed'));
+    localStorage.setItem('smartcourse-access-mode-changed', String(Date.now()));
+    try {
+      const channel = new BroadcastChannel('smartcourse-access-mode');
+      channel.postMessage('changed');
+      channel.close();
+    } catch {}
+  });
+  await Promise.all([
+    student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 }),
+    studentSecondTab.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 })
+  ]);
+  check('secure-exam access-mode change synchronizes all authenticated student tabs',
+    (await student.locator('body').innerText()).includes(examName) &&
+    (await studentSecondTab.locator('body').innerText()).includes(examName));
+  await studentSecondTab.close();
   const delayedAssistantFailure = await delayedAssistantFailurePromise;
   check('secure-exam activation aborts an in-progress AI browser request and removes the assistant UI',
     Boolean(delayedAssistantFailure.failure()) &&
