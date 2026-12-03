@@ -5,6 +5,7 @@
 ## 当前状态
 
 CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整自动化验证基准，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
+
 本轮新增或改写后的自动化范围：
 
 | 范围 | 当前自动化 |
@@ -36,9 +37,11 @@ CI run #351 的全部任务成功：
 - `Backup and restore integration`：数据库与文件备份恢复成功。
 - `Restore browser FFmpeg runtime`：固定浏览器 FFmpeg 多线程运行时及源码缓存恢复成功。
 - 最终 `Full validation` 成功。
+
 ## 历史完整验证
 
 CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #351 为准。
+
 ## 完整验证覆盖脚本
 
 - `tests/classroom_identity_http.ps1`
