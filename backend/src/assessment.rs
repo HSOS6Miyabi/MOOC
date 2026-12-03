@@ -6,13 +6,17 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::Response,
+    response::{
+        Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, patch, post},
 };
 use chrono::{DateTime, Duration, Utc};
+use futures_util::stream;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -1001,6 +1005,21 @@ async fn attempt_detail(
             }
         }
     }
+    let grading: Value = row.get("grading");
+    let judge_jobs = if !secure && status != "working" {
+        grading
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(question, grade)| {
+                grade["job_id"]
+                    .as_str()
+                    .map(|job| json!({"question_id":question,"job_id":job}))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let events = if manager {
         sqlx::query_scalar::<_, Value>(
             "SELECT to_jsonb(e) FROM exam_events e WHERE attempt_id=$1 ORDER BY created_at",
@@ -1012,7 +1031,7 @@ async fn attempt_detail(
         Vec::new()
     };
     Ok(Json(
-        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{row.get::<Value,_>("grading")}else{json!({})},"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
+        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
 }
 
@@ -1449,18 +1468,25 @@ async fn run(
     sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"stdin":stdin,"entrypoint":question["entrypoint"].as_str().unwrap_or("Main"),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&app.db).await?;
     Ok(Json(json!({"job_id":job})))
 }
+async fn attempt_job_state(app: &App, headers: &HeaderMap, id: Uuid, job: Uuid) -> Result<Value> {
+    let user = auth::current(app, headers).await?;
+    let row = attempt_access(app, &user, id, headers, false).await?;
+    if row.get::<String, _>("status") != "working"
+        && auth::restricted_exam(app, user.id).await?.is_some()
+    {
+        return Err(forbidden());
+    }
+    // A formal judging task can expose its lifecycle but not hidden results, logs or errors.
+    let result:Option<Value>=sqlx::query_scalar("SELECT CASE WHEN kind='judge' THEN jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress) ELSE jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error) END FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind IN ('java_run','judge')").bind(job).bind(id.to_string()).fetch_optional(&app.db).await?;
+    result.ok_or(missing())
+}
+
 async fn attempt_job(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path((id, job)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>> {
-    let user = auth::current(&app, &headers).await?;
-    let row = attempt_access(&app, &user, id, &headers, false).await?;
-    if row.get::<Uuid, _>("user_id") != user.id {
-        auth::class_access(&app, &user, row.get("class_id"), true).await?;
-    }
-    let result:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'progress',progress,'result',result,'error',error) FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind='java_run'").bind(job).bind(id.to_string()).fetch_optional(&app.db).await?;
-    Ok(Json(result.ok_or(missing())?))
+    Ok(Json(attempt_job_state(&app, &headers, id, job).await?))
 }
 
 async fn attempt_job_events(
@@ -1468,16 +1494,42 @@ async fn attempt_job_events(
     headers: HeaderMap,
     Path((id, job)): Path<(Uuid, Uuid)>,
 ) -> Result<impl axum::response::IntoResponse> {
-    let user = auth::current(&app, &headers).await?;
-    let row = attempt_access(&app, &user, id, &headers, false).await?;
-    if row.get::<Uuid, _>("user_id") != user.id {
-        auth::class_access(&app, &user, row.get("class_id"), true).await?;
-    }
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind='java_run')").bind(job).bind(id.to_string()).fetch_one(&app.db).await?;
-    if !exists {
-        return Err(missing());
-    }
-    Ok(crate::tasks::job_events(app, job, None))
+    attempt_job_state(&app, &headers, id, job).await?;
+    let stream = stream::unfold(
+        (app, headers, id, job, false),
+        |(app, headers, id, job, finished)| async move {
+            if finished {
+                return None;
+            }
+            match attempt_job_state(&app, &headers, id, job).await {
+                Ok(value) => {
+                    let finished = matches!(
+                        value["status"].as_str(),
+                        Some("completed") | Some("failed") | Some("cancelled")
+                    );
+                    let event = Event::default().event("job").data(value.to_string());
+                    if !finished {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    }
+                    Some((
+                        Ok::<_, Infallible>(event),
+                        (app, headers, id, job, finished),
+                    ))
+                }
+                Err(_) => Some((
+                    Ok(Event::default()
+                        .event("error")
+                        .data(json!({"error":"任务状态不可用"}).to_string())),
+                    (app, headers, id, job, true),
+                )),
+            }
+        },
+    );
+    Ok(Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(std::time::Duration::from_secs(10))
+            .text("keep-alive"),
+    ))
 }
 
 async fn secure_get(

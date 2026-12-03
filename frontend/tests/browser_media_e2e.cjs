@@ -121,8 +121,11 @@ async function main() {
     check('administrator login succeeds for browser media checks', login.status === 200, login);
 
     const videoUploadPolicies = await page.evaluate(async () => {
-      const { needsTeacherVersionChoice, encodingParameterSummary, synchronizedTrialTime } = await import('/src/components/VideoUpload.tsx');
+      const { needsTeacherVersionChoice, encodingParameterSummary, synchronizedTrialTime, availableEncoderOptions } = await import('/src/components/VideoUpload.tsx');
       return {
+        noServer: availableEncoderOptions('server',[]),
+        onlyNvenc: availableEncoderOptions('server',[{capabilities:{encoders:['h264_nvenc','unknown','h264_nvenc']}}]),
+        browserOnly: availableEncoderOptions('browser',[]),
         smaller: needsTeacherVersionChoice(1000, 900),
         equal: needsTeacherVersionChoice(1000, 1000),
         larger: needsTeacherVersionChoice(1000, 1200),
@@ -133,6 +136,7 @@ async function main() {
         syncUnavailable: synchronizedTrialTime(4, Number.NaN),
       };
     });
+    check('encoding options reflect reported worker capabilities', videoUploadPolicies.noServer.length === 0 && JSON.stringify(videoUploadPolicies.onlyNvenc) === '["h264_nvenc"]' && JSON.stringify(videoUploadPolicies.browserOnly) === '["libvpx-vp9"]', videoUploadPolicies);
     check('video upload asks the teacher to choose when encoding is not smaller',
       videoUploadPolicies.smaller === false && videoUploadPolicies.equal === true && videoUploadPolicies.larger === true,
       videoUploadPolicies);

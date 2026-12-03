@@ -14,6 +14,11 @@ type EncodingTemplate={
 };
 type TrialResult={url:string;size:number;sourceSize:number;seconds:number;local:boolean;parameters:string};
 const templateStorageKey='smartcourse-video-encoding-templates';
+const encoderLabels:Record<string,string>={'libvpx-vp9':'WebM / VP9','libx264':'H.264 / CPU 兼容编码','h264_nvenc':'H.264 / NVIDIA','hevc_nvenc':'HEVC / NVIDIA'};
+export function availableEncoderOptions(method:'server'|'browser',workers:any[]):string[]{
+ if(method==='browser')return ['libvpx-vp9'];
+ return [...new Set<string>(workers.flatMap(worker=>Array.isArray(worker.capabilities?.encoders)?worker.capabilities.encoders:[]))].filter(encoder=>Object.hasOwn(encoderLabels,encoder));
+}
 const x264Presets=['ultrafast','superfast','veryfast','faster','fast','medium','slow','slower','veryslow'];
 
 function loadTemplates():EncodingTemplate[]{
@@ -50,6 +55,8 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const [x264Preset,setX264Preset]=useState('medium');
  const [nvencPreset,setNvencPreset]=useState('p6');
  const [available,setAvailable]=useState<string[]>([]);
+ const [capabilityState,setCapabilityState]=useState<'loading'|'ready'|'error'>('loading');
+ const encoderAvailable=method==='browser'||available.includes(encoder);
  const [file,setFile]=useState<File|null>(null);
  const [sourceAsset,setSourceAsset]=useState<Asset|null>(null);
  const [status,setStatus]=useState('');
@@ -71,8 +78,12 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  const [sourcePreview,setSourcePreview]=useState('');
 
  useEffect(()=>{
-  void request('/media/encoders').then(value=>setAvailable([...new Set<string>(value.workers.flatMap((w:any)=>w.capabilities.encoders||[]))])).catch(()=>{});
+  let active=true;
+  const refresh=()=>void request('/media/encoders').then(value=>{if(active){setAvailable(availableEncoderOptions('server',value.workers||[]));setCapabilityState('ready');}}).catch(()=>{if(active){setAvailable([]);setCapabilityState('error');}});
+  refresh();
+  const timer=setInterval(refresh,30000);
   return()=>{
+   active=false;clearInterval(timer);
    control.current?.abort();
    if(localTrialUrl.current)URL.revokeObjectURL(localTrialUrl.current);
    if(sourcePreviewUrl.current)URL.revokeObjectURL(sourcePreviewUrl.current);
@@ -140,7 +151,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   }
  }
  async function start(){
-  if(!file)return;
+  if(!file||optimize&&!encoderAvailable)return;
   const controller=new AbortController();
   control.current=controller;
   setBusy(true);onBusy(true);setError('');setProgress(0);setTaskLog('');
@@ -191,7 +202,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   }
  }
  async function trialEncode(){
-  if(!file||!optimize)return;
+  if(!file||!optimize||!encoderAvailable)return;
   const controller=new AbortController();
   control.current=controller;
   setBusy(true);onBusy(true);setError('');setProgress(0);clearTrial();
@@ -250,8 +261,8 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   {optimize&&<>
    <div className="form-grid">
     <label>编码位置<select value={method} disabled={busy} onChange={e=>{const value=e.target.value as 'server'|'browser';setMethod(value);if(value==='browser')setEncoder('libvpx-vp9');}}><option value="server">远程服务器</option><option value="browser">浏览器多线程</option></select></label>
-    <label>编码器<select value={encoder} disabled={busy||method==='browser'} onChange={e=>{const value=e.target.value;setEncoder(value);if(value==='libx264')setCrf(Math.min(crf,51));}}><option value="libvpx-vp9">WebM / VP9</option>{available.includes('libx264')&&<option value="libx264">H.264 / CPU 兼容编码</option>}{available.includes('h264_nvenc')&&<option value="h264_nvenc">H.264 / NVIDIA</option>}{available.includes('hevc_nvenc')&&<option value="hevc_nvenc">HEVC / NVIDIA</option>}</select></label>
-    {encoder==='libvpx-vp9'?<>
+    <label>编码器<select value={encoderAvailable?encoder:''} disabled={busy||method==='browser'||!available.length} onChange={e=>{const value=e.target.value;setEncoder(value);if(value==='libx264')setCrf(Math.min(crf,51));}}>{!encoderAvailable&&<option value="" disabled>{capabilityState==='loading'?'正在检测服务器编码能力':'请选择可用编码器'}</option>}{(method==='browser'?['libvpx-vp9']:available).map(value=><option key={value} value={value}>{encoderLabels[value]}</option>)}</select></label>
+    {!encoderAvailable?<p className="muted">{capabilityState==='loading'?'正在检测服务器编码能力。':capabilityState==='error'?'暂时无法查询服务器编码能力，请重试或选择浏览器编码。':available.length?'当前编码器不可用，请选择其他编码器。':'当前没有可用的服务器编码服务，请选择浏览器编码或直接上传原视频。'}</p>:encoder==='libvpx-vp9'?<>
      <label>CRF 质量参数<input type="number" min={0} max={63} disabled={busy} value={crf} onChange={e=>setCrf(Number(e.target.value))}/></label>
      <label>编码速度与努力程度<select value={effort} disabled={busy} onChange={e=>setEffort(Number(e.target.value))}>{[0,1,2,3,4,5].map(value=><option key={value} value={value}>{value} · {value===0?'压缩努力程度最高':value===5?'速度最快':value===2?'推荐':'平衡选项'}</option>)}</select></label>
     </>:encoder==='libx264'?<>
@@ -266,13 +277,13 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     <label>参数模板<select value="" disabled={busy} onChange={e=>applyTemplate(e.target.value)}><option value="">选择已保存模板</option>{templates.map(value=><option key={value.name} value={value.name}>{value.name}</option>)}</select></label>
     <label>保存当前参数<input value={templateName} disabled={busy} placeholder="模板名称" onChange={e=>setTemplateName(e.target.value)}/></label>
    </div>
-   <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={saveTemplate}>保存参数模板</button><button type="button" className="secondary" disabled={busy||!file} onClick={()=>void trialEncode()}>试编码前 10 秒</button></div>
+   <div className="actions"><button type="button" className="secondary" disabled={busy||!encoderAvailable} onClick={saveTemplate}>保存参数模板</button><button type="button" className="secondary" disabled={busy||!file||!encoderAvailable} onClick={()=>void trialEncode()}>试编码前 10 秒</button></div>
    <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器 CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
   </>}
   {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video ref={trialSourceVideo} className="course-video" controls playsInline preload="metadata" src={sourcePreview} onTimeUpdate={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)} onSeeked={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}/></figure><figure><figcaption>试编码结果</figcaption><video ref={trialOutputVideo} className="course-video" controls playsInline preload="metadata" src={trial.url} onTimeUpdate={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)} onSeeked={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)}/></figure></div><div className="actions"><button type="button" className="secondary" onClick={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}>同步到源视频位置</button></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒 · 实际参数：{trial.parameters}。拖动任一预览后，另一段视频会同步到同一时间点。</p></div>}
   {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:finalSize.output>finalSize.source?` · 增加 ${((finalSize.output/finalSize.source-1)*100).toFixed(1)}%`:' · 大小相同'}</p>}
   {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
-  <div className="actions"><button disabled={busy||!file||!!pendingChoice} onClick={()=>void start()} type="button">{busy?'处理中…':error?'重试视频处理':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
+  <div className="actions"><button disabled={busy||!file||!!pendingChoice||(optimize&&!encoderAvailable)} onClick={()=>void start()} type="button">{busy?'处理中…':error?'重试视频处理':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
   {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
   {taskLog&&<details className="upload-box"><summary>服务器编码日志</summary><pre>{taskLog}</pre></details>}
   {error&&<p className="error" role="alert">{error}</p>}
