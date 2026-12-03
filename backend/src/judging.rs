@@ -110,6 +110,16 @@ fn failure(result: &Value) -> Option<&'static str> {
     None
 }
 
+fn output_matches(actual: &str, expected: &str, exact: bool) -> bool {
+    let actual = actual.replace("\r\n", "\n");
+    let expected = expected.replace("\r\n", "\n");
+    if exact {
+        actual == expected
+    } else {
+        actual.split_whitespace().eq(expected.split_whitespace())
+    }
+}
+
 pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let mut source = files(&payload["files"], "student")?;
     source.extend(optional_files(
@@ -233,20 +243,15 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
             let state = if let Some(error) = failure(&result) {
                 error
             } else {
-                let actual = result["run"]["stdout"]
-                    .as_str()
-                    .unwrap_or("")
-                    .replace("\r\n", "\n");
-                let expected = test["expected"]
-                    .as_str()
-                    .unwrap_or("")
-                    .replace("\r\n", "\n");
-                let equal = if question["exact_output"].as_bool().unwrap_or(false) {
-                    actual == expected
+                if output_matches(
+                    result["run"]["stdout"].as_str().unwrap_or(""),
+                    test["expected"].as_str().unwrap_or(""),
+                    question["exact_output"].as_bool().unwrap_or(false),
+                ) {
+                    "accepted"
                 } else {
-                    actual.split_whitespace().eq(expected.split_whitespace())
-                };
-                if equal { "accepted" } else { "wrong_answer" }
+                    "wrong_answer"
+                }
             };
             if state == "accepted" {
                 passed += weight;
@@ -330,7 +335,15 @@ pub async fn mark_failed(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response};
+    use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response, output_matches};
+
+    #[test]
+    fn output_comparison_supports_whitespace_and_exact_modes() {
+        assert!(output_matches("42\n", "42", false));
+        assert!(output_matches("a  b\n", "a\tb", false));
+        assert!(!output_matches("42\n", "42", true));
+        assert!(output_matches("42\r\n", "42\n", true));
+    }
 
     #[test]
     fn judge_response_size_is_bounded_before_json_parsing() {
