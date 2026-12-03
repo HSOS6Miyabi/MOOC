@@ -812,6 +812,14 @@ async (sourcePage) => {
   const unlockResponse = await unlockPromise;
   await teacher.waitForFunction(() => document.body.innerText.includes('已解除'), null, { timeout: 10000 });
   check('teacher releases the secure exam through the UI', unlockResponse.status() === 200 && (await teacher.locator('body').innerText()).includes('已解除'), { status: unlockResponse.status() });
+  const secureHistoryTable = teacher.getByRole('table', { name: '安全考试操作历史' });
+  await secureHistoryTable.waitFor({ state: 'visible' });
+  const secureHistoryText = await secureHistoryTable.innerText();
+  check('secure-exam operation history shows enable and release actions with the acting teacher',
+    secureHistoryText.includes('启用安全考试') &&
+    secureHistoryText.includes('解除安全考试') &&
+    secureHistoryText.includes(config.users.teacher.displayName),
+    { secureHistoryText });
 
   await teacher.goto(origin);
   await teacher.getByRole('button', { name: new RegExp(className) }).click();

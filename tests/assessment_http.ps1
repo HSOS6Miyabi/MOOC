@@ -920,6 +920,11 @@ COMMIT;
     Assert-True (@($secureRoster.Json.items | Where-Object { $_.enabled -eq $true }).Count -eq 1) 'only the current secure roster remains enabled'
     $activeSecurePolicy = @($secureRoster.Json.items | Where-Object { $_.enabled -eq $true })[0]
     Assert-True (@($activeSecurePolicy.participants).Count -eq 2) 'secure roster contains both selected students'
+    $secureEnableHistory = @($secureRoster.Json.history | Where-Object { $_.action -eq 'secure_exam_enabled' })
+    Assert-True ($secureEnableHistory.Count -eq 2) 'secure policy response records each enable or replacement operation'
+    $latestSecureEnable = $secureEnableHistory[0]
+    Assert-True ($latestSecureEnable.actor_id -eq $teacherId -and -not [string]::IsNullOrWhiteSpace([string]$latestSecureEnable.created_at)) 'secure enable history records the acting teacher and operation time'
+    Assert-True (@($latestSecureEnable.details.participants).Count -eq 2 -and @($latestSecureEnable.details.replaced_policy_ids).Count -eq 1) 'secure enable history records the selected roster and replaced policy'
     $secureDatabaseEnd = Invoke-DbSql -Sql "SELECT ends_at::text FROM secure_exams WHERE assessment_id='$secureId' AND enabled ORDER BY starts_at DESC LIMIT 1;"
     $secureDatabaseEndTime = [DateTimeOffset]::Parse($secureDatabaseEnd)
     Assert-True ([Math]::Abs(($secureDatabaseEndTime - $secureEndsTime).TotalSeconds) -lt 0.001) 'secure roster persists the requested UTC end time'
@@ -963,6 +968,13 @@ COMMIT;
     Assert-Status $secureRelease 200 'teacher releases all secure policies for the examination'
     $secureAfterRelease = Invoke-Api -Method GET -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie
     Assert-True (@($secureAfterRelease.Json.items | Where-Object { $_.enabled -eq $true }).Count -eq 0) 'release disables every secure policy for the examination'
+    $secureDisableHistory = @($secureAfterRelease.Json.history | Where-Object { $_.action -eq 'secure_exam_disabled' })
+    Assert-True ($secureDisableHistory.Count -eq 1) 'secure policy response records the manual release operation'
+    $secureReleaseAudit = $secureDisableHistory[0]
+    Assert-True ($secureReleaseAudit.actor_id -eq $teacherId -and -not [string]::IsNullOrWhiteSpace([string]$secureReleaseAudit.created_at)) 'secure release history records the acting teacher and operation time'
+    Assert-True ($secureReleaseAudit.details.reason -eq 'manual' -and @($secureReleaseAudit.details.policy_ids).Count -eq 1) 'secure release history records the disabled policy'
+    $secureAuditActions = Invoke-DbSql -Sql "SELECT string_agg(action,',' ORDER BY created_at) FROM audit_log WHERE class_id='$classAId' AND details->>'assessment_id'='$secureId' AND action LIKE 'secure_exam_%';"
+    Assert-True ($secureAuditActions -match 'secure_exam_enabled' -and $secureAuditActions -match 'secure_exam_disabled') 'secure exam enable and release operations persist in audit_log'
     foreach ($cookie in @($studentACookie, $studentBCookie)) {
         $releasedClass = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $cookie
         Assert-Status $releasedClass 200 'all secure roster students regain class access after release'

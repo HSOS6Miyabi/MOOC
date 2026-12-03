@@ -1384,9 +1384,11 @@ async fn secure_get(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    exam_access(&app, &user, id, true).await?;
+    let exam = exam_access(&app, &user, id, true).await?;
+    let class: Uuid = exam.get("class_id");
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('participants',COALESCE((SELECT jsonb_agg(user_id) FROM secure_exam_participants WHERE policy_id=s.id),'[]'::jsonb)) FROM secure_exams s WHERE assessment_id=$1 ORDER BY starts_at DESC").bind(id).fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let history:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',l.id,'action',l.action,'actor_id',l.actor_id,'actor_name',COALESCE(u.display_name,u.username,''),'details',l.details,'created_at',l.created_at) FROM audit_log l LEFT JOIN users u ON u.id=l.actor_id WHERE l.class_id=$1 AND l.action IN ('secure_exam_enabled','secure_exam_disabled') AND l.details->>'assessment_id'=$2 ORDER BY l.created_at DESC").bind(class).bind(id.to_string()).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows,"history":history})))
 }
 async fn secure_set(
     State(app): State<Arc<App>>,
@@ -1396,17 +1398,25 @@ async fn secure_set(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let exam = exam_access(&app, &user, id, true).await?;
+    let class: Uuid = exam.get("class_id");
     let mut tx = app.db.begin().await?;
     sqlx::query("LOCK TABLE secure_exams IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     if body["enabled"].as_bool() == Some(false) {
-        sqlx::query("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1")
+        let disabled:Vec<Uuid>=sqlx::query_scalar("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id")
             .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_disabled',$4)")
+            .bind(Uuid::new_v4())
+            .bind(user.id)
+            .bind(class)
+            .bind(json!({"assessment_id":id,"policy_ids":disabled,"reason":"manual"}))
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        return Ok(Json(json!({"ok":true})));
+        return Ok(Json(json!({"ok":true,"disabled":disabled.len()})));
     }
     if exam.get::<String, _>("mode") != "exam" || !exam.get::<bool, _>("published") {
         return Err(bad("只能为已发布的考试启用安全模式"));
@@ -1422,7 +1432,6 @@ async fn secure_set(
     if participants.is_empty() || participants.len() > 10000 {
         return Err(bad("考试名单数量无效"));
     }
-    let class: Uuid = exam.get("class_id");
     let mut ids = BTreeSet::new();
     for participant in participants {
         let target = participant
@@ -1439,20 +1448,27 @@ async fn secure_set(
         }
         ids.insert(target);
     }
-    sqlx::query("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1")
+    let replaced:Vec<Uuid>=sqlx::query_scalar("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id")
         .bind(id)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
     let policy = Uuid::new_v4();
     sqlx::query("INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by) VALUES($1,$2,$3,$4,$5)").bind(policy).bind(id).bind(start).bind(end).bind(user.id).execute(&mut *tx).await?;
-    for target in ids {
+    let participant_ids:Vec<Uuid>=ids.into_iter().collect();
+    for target in &participant_ids {
         sqlx::query("INSERT INTO secure_exam_participants(policy_id,user_id) VALUES($1,$2)")
             .bind(policy)
-            .bind(target)
+            .bind(*target)
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_enabled',$4)").bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"assessment_id":id,"policy_id":policy,"starts_at":start,"ends_at":end})).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_enabled',$4)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(class)
+        .bind(json!({"assessment_id":id,"policy_id":policy,"starts_at":start,"ends_at":end,"participants":participant_ids,"replaced_policy_ids":replaced}))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":policy})))
 }

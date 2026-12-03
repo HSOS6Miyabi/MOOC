@@ -1,6 +1,6 @@
 # 功能实施记录
 
-CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）已完成当前代码的完整自动化验证。R01 至 R22 在托管 CI 可覆盖的范围内均已验证；真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
+CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f825a30d6ab4e5`）是本次修改前的完整自动化验证记录。当前新增安全考试操作历史及其回归测试，因此 R20 在新一轮完整流程成功前保持“待测试”；其余托管 CI 范围继续沿用 run #311 的验证结果。真实机构 CAS/LDAP 与真实 NVIDIA NVENC 继续按目标环境测试管理。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、教师计分权重、相似度及相似行位置 | 已验证（CI run #311） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
 | R18 | AI 助教、班级资料检索/出处、提示词/额度/优先级、考试禁用和学术诚信限制 | 已验证（CI run #311） | tests/assistant_http.ps1 |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #311） | 资产接口、媒体/浏览器流程 |
-| R20 | 安全考试名单、学号导入、跨标签页和既有实时连接终止 | 已验证（CI run #311） | tests/assessment_http.ps1、动态 UI |
+| R20 | 安全考试名单、学号导入、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 待测试（操作历史变更；此前范围已由 CI run #311 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、台账与交接 | 已验证（CI run #311） | Compose、备份恢复、200 人容量、Full validation |
 
-CI run #311 是当前托管 CI 验证基准；历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。
+CI run #311 是未修改范围的当前验证记录；R20 的安全考试操作历史变更等待新一轮完整流程。历史 CI run #179 保留为早期记录。真实 NVIDIA GPU 和机构实际 CAS/LDAP 仍需要目标部署环境完成完整流程。
