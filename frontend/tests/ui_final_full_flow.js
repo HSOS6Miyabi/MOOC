@@ -1170,6 +1170,13 @@ async (sourcePage) => {
     aiSettingsPayload.quality_max_calls_per_job === 11 &&
     !JSON.stringify(aiSettingsPayload).includes(uiAiSecret),
     { status: aiSettingsResponse.status(), payload: aiSettingsPayload });
+  const qualityCapAfterAdminUpdate = await admin.evaluate(async attemptId => {
+    const response = await fetch(`/api/v1/attempts/${attemptId}/quality`);
+    return { status: response.status, body: await response.json() };
+  }, result.ids.homeworkAttemptId);
+  check('administrator review quota applies immediately to the code review API',
+    qualityCapAfterAdminUpdate.status === 200 && qualityCapAfterAdminUpdate.body.max_calls_cap === 11,
+    qualityCapAfterAdminUpdate);
   const selfRole = admin.getByLabel('系统管理员的角色');
   const teacherRole = admin.getByLabel(`${config.users.teacher.displayName}的角色`);
   const selfRoleDisabled = await selfRole.isDisabled();
