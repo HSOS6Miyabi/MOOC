@@ -21,7 +21,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 | R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #334） | 单元测试、媒体/Java/质量/相似度专项 |
 | R16 | PC 与手机及 Chromium、Edge、Firefox、WebKit 兼容 | 已验证（CI run #334） | frontend/tests/browser_compatibility.cjs、动态 UI |
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、实际模型信息留存、教师计分权重、相似度及相似行位置 | 待测试（本轮模型信息留存尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
-| R18 | AI 助教、课程/作业/实验上下文、班级资料检索/出处、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（本轮管理员 AI 配置尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI |
+| R18 | AI 助教、课程/作业/实验上下文、班级资料检索以及集合/章节/正文/文档/字幕引用位置、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（本轮管理员 AI 配置与引用位置尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #334） | 资产接口、媒体/浏览器流程 |
 | R20 | 安全考试名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 待测试（本轮考试行为记录改动尚未完成新一轮完整流程；旧范围已由 CI run #334 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #334） | 动态 UI |
