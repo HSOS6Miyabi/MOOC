@@ -1,6 +1,6 @@
 # 接口说明
 
-API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.json 获取路径、方法、认证及错误响应目录。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
+API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.json 获取路径、方法、认证及错误响应目录。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
 
 ## 权限与访问状态
 
@@ -57,7 +57,7 @@ POST /classes/{class}/assessments 接收：
 }
 ```
 
-mode 为 homework 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。详细输入约束由 backend/src/assessment.rs 校验。
+mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，运行公开样例和正式判题时与学生源码一起编译，但学生作答接口会移除该字段。详细输入约束由 backend/src/assessment.rs 校验。
 
 POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果。学生端响应不包含隐藏测试或未公布的标准答案。
 
@@ -71,7 +71,7 @@ POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组�
 
 POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。完成后调用 /complete。
 
-VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms 和 execution_ms，便于分别测量排队时间与执行时间。
+VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms 和 execution_ms，便于分别测量排队时间与执行时间。前端比较源文件与优化结果大小；优化结果大小不小于源文件时，教师需明确选择最终使用原视频或优化版本，源视频始终保留。
 
 ## AI 与代码审阅
 
