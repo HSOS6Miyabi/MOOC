@@ -122,9 +122,10 @@ async fn model_permit(priority: i32) -> Result<ModelPermit> {
     receiver.await.map_err(|_| unavailable())
 }
 
-pub fn configured() -> bool {
-    std::env::var("AI_BASE_URL").is_ok_and(|v| !v.is_empty())
-        && std::env::var("AI_MODEL").is_ok_and(|v| !v.is_empty())
+pub async fn configured(app: &App) -> bool {
+    crate::settings::ai_runtime(app)
+        .await
+        .is_ok_and(|config| config.configured())
 }
 
 fn timeout_seconds_from(value: Option<&str>) -> u64 {
@@ -132,10 +133,6 @@ fn timeout_seconds_from(value: Option<&str>) -> u64 {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(90)
         .clamp(1, 600)
-}
-
-fn timeout_seconds() -> u64 {
-    timeout_seconds_from(std::env::var("AI_TIMEOUT_SECONDS").ok().as_deref())
 }
 
 pub async fn complete(
@@ -155,18 +152,26 @@ pub async fn complete_with_priority(
     priority: i32,
 ) -> Result<String> {
     let _permit = model_permit(priority).await?;
-    let base = std::env::var("AI_BASE_URL").map_err(|_| bad("尚未配置 AI 服务"))?;
-    let model = std::env::var("AI_MODEL").map_err(|_| bad("尚未配置 AI 模型"))?;
-    let mut body = json!({"model":model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
+    let config = crate::settings::ai_runtime(app).await?;
+    if config.base_url.trim().is_empty() {
+        return Err(bad("尚未配置 AI 服务"));
+    }
+    if config.model.trim().is_empty() {
+        return Err(bad("尚未配置 AI 模型"));
+    }
+    let mut body = json!({"model":config.model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
     if json_mode {
         body["response_format"] = json!({"type":"json_object"});
     }
     let mut request = app
         .http
-        .post(format!("{}/chat/completions", base.trim_end_matches('/')))
-        .timeout(std::time::Duration::from_secs(timeout_seconds()))
+        .post(format!(
+            "{}/chat/completions",
+            config.base_url.trim_end_matches('/')
+        ))
+        .timeout(std::time::Duration::from_secs(config.timeout_seconds))
         .json(&body);
-    if let Ok(key) = std::env::var("AI_API_KEY") {
+    if let Some(key) = config.api_key {
         request = request.bearer_auth(key);
     }
     let response = request.send().await.map_err(|_| unavailable())?;
