@@ -10,6 +10,9 @@ pub fn spec() -> Value {
         ("/auth/cas/callback", "get", "Identity"),
         ("/auth/logout", "post", "Identity"),
         ("/me", "get", "Identity"),
+        ("/access-events", "get", "Identity"),
+        ("/health", "get", "Service"),
+        ("/openapi.json", "get", "Service"),
         ("/classes", "get post", "Classrooms"),
         ("/classes/{id}", "get", "Classrooms"),
         ("/classes/{id}/settings", "patch", "Classrooms"),
@@ -112,8 +115,14 @@ pub fn spec() -> Value {
         let mut operations = serde_json::Map::new();
         for method in methods.split_whitespace() {
             let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam restriction"},"429":{"description":"Request limit reached"}}});
-            if path.starts_with("/auth/") {
+            if path.starts_with("/auth/") || path == "/health" {
                 operation["security"] = json!([]);
+            }
+            if path == "/access-events" {
+                operation["responses"]["200"] = json!({
+                    "description": "Current access mode and subsequent changes; a session event indicates expiry",
+                    "content": {"text/event-stream": {"schema": {"type": "string"}}}
+                });
             }
             if ["post", "patch", "put"].contains(&method) {
                 let mime = if path == "/assets" || path.ends_with("/import-code") {

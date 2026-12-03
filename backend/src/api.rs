@@ -6,10 +6,12 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode},
+    response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
+use futures_util::{Stream, stream};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub fn routes(app: Arc<App>) -> Router {
@@ -17,6 +19,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/auth/admin", post(login))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
+        .route("/access-events", get(access_events))
         .route("/openapi.json", get(crate::openapi::document))
         .route("/classes", get(classes).post(create_class))
         .route("/classes/{id}", get(class_detail))
@@ -144,6 +147,48 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
     Ok(Json(
         json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam}),
     ))
+}
+
+async fn access_events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+    let updates = stream::unfold(
+        (app, headers, None::<Option<Uuid>>, false),
+        |(app, headers, previous, finished)| async move {
+            if finished {
+                return None;
+            }
+            loop {
+                if previous.is_some() {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+                match auth::session_exam(&app, &headers).await {
+                    Ok(exam) if previous == Some(exam) => continue,
+                    Ok(exam) => {
+                        let event = Event::default().event("access").data(
+                            json!({
+                                "access_mode": if exam.is_some() { "exam" } else { "normal" },
+                                "required_exam_id": exam,
+                            })
+                            .to_string(),
+                        );
+                        return Some((Ok(event), (app, headers, Some(exam), false)));
+                    }
+                    Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+                        let event = Event::default().event("session").data("{}");
+                        return Some((Ok(event), (app, headers, previous, true)));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        },
+    );
+    Sse::new(updates).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(10))
+            .text("keep-alive"),
+    )
 }
 
 async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {

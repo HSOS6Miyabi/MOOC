@@ -1045,20 +1045,11 @@ async (sourcePage) => {
   await teacher.getByRole('button', { name: '启用安全考试' }).click();
   const secureResponse = await secureResponsePromise;
   check('teacher enables a time-limited secure roster for the student', secureResponse.status() === 200, { status: secureResponse.status(), participant: config.users.student.username });
-  await student.evaluate(() => {
-    window.dispatchEvent(new Event('access-mode-changed'));
-    localStorage.setItem('smartcourse-access-mode-changed', String(Date.now()));
-    try {
-      const channel = new BroadcastChannel('smartcourse-access-mode');
-      channel.postMessage('changed');
-      channel.close();
-    } catch {}
-  });
   await Promise.all([
     student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 }),
     studentSecondTab.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 })
   ]);
-  check('secure-exam access-mode change synchronizes all authenticated student tabs',
+  check('secure-exam access-mode notification synchronizes all authenticated student tabs without manual refresh',
     (await student.locator('body').innerText()).includes(examName) &&
     (await studentSecondTab.locator('body').innerText()).includes(examName));
   await studentSecondTab.close();
@@ -1133,6 +1124,10 @@ async (sourcePage) => {
   const unlockResponse = await unlockPromise;
   await teacher.waitForFunction(() => document.body.innerText.includes('已解除'), null, { timeout: 10000 });
   check('teacher releases the secure exam through the UI', unlockResponse.status() === 200 && (await teacher.locator('body').innerText()).includes('已解除'), { status: unlockResponse.status() });
+  const restoredClass = student.getByRole('button', { name: new RegExp(className) });
+  await restoredClass.waitFor({ state: 'visible', timeout: 10000 });
+  check('student automatically returns to ordinary classroom access after secure-exam release',
+    await student.getByRole('heading', { name: '我的教学班', exact: true }).isVisible() && await restoredClass.isVisible());
   const secureHistoryTable = teacher.getByRole('table', { name: '安全考试操作历史' });
   await secureHistoryTable.waitFor({ state: 'visible' });
   const secureHistoryText = await secureHistoryTable.innerText();
