@@ -8,7 +8,7 @@ type PendingImage={id:string;file:File;progress:number;uploading:boolean;error:s
 
 export default function Discussion({classId,itemId,kind='class',userId,manage=false}:{classId:string;itemId?:string;kind?:'class'|'course'|'resource';userId:string;manage?:boolean}){
  const [comments,setComments]=useState<Comment[]>([]),[body,setBody]=useState(''),[images,setImages]=useState<Asset[]>([]),[pending,setPending]=useState<PendingImage[]>([]),[reply,setReply]=useState<Comment|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[zoom,setZoom]=useState<string|null>(null),[lossless,setLossless]=useState(false),[editing,setEditing]=useState<Comment|null>(null),[editBody,setEditBody]=useState('');
- const path=`/classes/${classId}/comments`;
+ const path=`/classes/${classId}/comments` as const;
  const uploading=pending.some(item=>item.uploading);
 
  async function load(start=0){
