@@ -1192,8 +1192,22 @@ async fn submit(
         }
         finalize(&mut tx, id).await?;
     }
+    let grading: Value = sqlx::query_scalar("SELECT grading FROM attempts WHERE id=$1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let jobs = grading
+        .as_object()
+        .into_iter()
+        .flat_map(|entries| entries.iter())
+        .filter_map(|(question_id, grade)| {
+            grade["job_id"]
+                .as_str()
+                .map(|job_id| json!({"question_id":question_id,"job_id":job_id}))
+        })
+        .collect::<Vec<_>>();
     tx.commit().await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(Json(json!({"ok":true,"jobs":jobs})))
 }
 
 async fn attempts(
@@ -1311,8 +1325,22 @@ async fn regrade(
         return Err(bad("学生仍在作答"));
     }
     grade_submission(&mut tx, &row, true).await?;
+    let grading: Value = sqlx::query_scalar("SELECT grading FROM attempts WHERE id=$1")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let jobs = grading
+        .as_object()
+        .into_iter()
+        .flat_map(|entries| entries.iter())
+        .filter_map(|(question_id, grade)| {
+            grade["job_id"]
+                .as_str()
+                .map(|job_id| json!({"question_id":question_id,"job_id":job_id}))
+        })
+        .collect::<Vec<_>>();
     tx.commit().await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(Json(json!({"ok":true,"jobs":jobs})))
 }
 async fn event(
     State(app): State<Arc<App>>,
