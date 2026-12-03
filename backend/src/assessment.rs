@@ -1468,12 +1468,7 @@ async fn run(
     sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"stdin":stdin,"entrypoint":question["entrypoint"].as_str().unwrap_or("Main"),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&app.db).await?;
     Ok(Json(json!({"job_id":job})))
 }
-async fn attempt_job_state(
-    app: &App,
-    headers: &HeaderMap,
-    id: Uuid,
-    job: Uuid,
-) -> Result<Value> {
+async fn attempt_job_state(app: &App, headers: &HeaderMap, id: Uuid, job: Uuid) -> Result<Value> {
     let user = auth::current(app, headers).await?;
     let row = attempt_access(app, &user, id, headers, false).await?;
     if row.get::<String, _>("status") != "working"
