@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）已完成当前托管环境完整验证，12 个任务全部成功，最终 `Full validation` 成功。阶段 2、4、5 已验证；阶段 1 的机构实际 CAS/LDAP、阶段 3 的真实 NVIDIA NVENC、阶段 6 的 WSL2 Ubuntu2 仍保持“待测试（目标环境）”。
+原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整验证记录。当前分支新增接口类型生成、Java 公开样例与教师隐藏依赖、输出比较规则、判题任务编号返回、考试重新连接与多会话冲突记录、AI 请求超时，以及视频试编码同步对照、实际参数、任务日志和版本选择；这些新增范围在新一轮完整流程完成前保持“待测试”。阶段 1 的机构实际 CAS/LDAP、阶段 3 的真实 NVIDIA NVENC、阶段 6 的 WSL2 Ubuntu2 仍保持“待测试（目标环境）”。
 
 本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn/ui 公共组件、身份资料三种同步策略、同一账号跨班角色、CAS 邀请登录返回地址及 CAS/LDAP 两个会话的一致安全考试限制、资料分层目录、Markdown 独立预览/安全渲染/图片粘贴拖放/撤销重做、PDF.js 两页翻页/缩放/跨页搜索、静态 WebP 限制、讨论引用/编辑/跨班隔离、图片放大与失败重试、视频倍速和编码前后大小、安全考试学号名单导入/立即与定时生效/跨标签页同步/旧 SSE 终止及操作历史、质量审阅结构化结果/提示词/额度/优先级/计分权重、相似代码行位置、AI 课程/作业/实验上下文、班级资料检索/提示词/额度/优先级、提示词注入测试和安全考试切换时主动终止既有助教请求、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署、跨浏览器检查和 WSL2 Ubuntu2 目标环境验证入口。
 
@@ -17,7 +17,7 @@
 - `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`。
 - `IMAGE_CONCURRENCY`、`VIDEO_CONCURRENCY`、`DOCUMENT_CONCURRENCY`、`MEDIA_METADATA_CONCURRENCY`。
 - `JUDGE_CONCURRENCY`、`QUALITY_CONCURRENCY`、`SIMILARITY_CONCURRENCY`。
-- `AI_MODEL_CONCURRENCY`、`ASSISTANT_MODEL_PRIORITY`、`QUALITY_MODEL_PRIORITY`。
+- `AI_MODEL_CONCURRENCY`、`AI_TIMEOUT_SECONDS`、`ASSISTANT_MODEL_PRIORITY`、`QUALITY_MODEL_PRIORITY`。
 - `ASSISTANT_CONCURRENCY`、`ASSISTANT_RATE_LIMIT_PER_MINUTE`、`ASSISTANT_PROMPT_PREFIX`。
 - `QUALITY_PROMPT_PREFIX`、`QUALITY_MAX_CALLS_PER_JOB`、`NGINX_PORT`。
 
@@ -25,7 +25,7 @@
 
 ## 验证要求
 
-run #334 是当前托管环境验证基准。验证集合包含基础构建、身份/课堂、内容学习、作业考试、AI、质量审阅、相似度、浏览器媒体、动态三角色 UI、跨浏览器兼容、Java 21/Piston、Java 异步/UTF-8、生产 Compose/Nginx、媒体 Worker、备份恢复、200 人容量和交付媒体；本轮新增的跨班角色、CAS 邀请返回、PDF.js/编辑器/讨论、安全考试操作历史与行为控制、助教请求终止和构建缓存均已通过。
+run #334 是上一轮托管环境完整验证记录。当前分支受本轮功能改动影响的范围必须由新的完整 CI 重新验证；在新运行成功前，实施台账与需求记录中的相关模块保持“待测试”。
 
 目标部署环境仍有三项独立待测试工作：
 
