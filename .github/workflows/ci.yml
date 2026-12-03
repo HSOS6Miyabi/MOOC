@@ -116,6 +116,9 @@ jobs:
     name: Build and unit tests
     needs: browser-runtime
     runs-on: ubuntu-latest
+    outputs:
+      backend-cache-key: ${{ steps.backend-binary-cache.outputs.cache-primary-key }}
+      frontend-dist-cache-key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -223,24 +226,6 @@ jobs:
           DATABASE_URL=postgres://smartcourse:test@postgres:5432/smartcourse REMOTE_STORAGE_PATH=/srv/smartcourse-storage docker compose -f deploy/compose.remote-media.yaml -f deploy/compose.remote-media.gpu.yaml config --quiet
           NGINX_PORT=18080 docker compose -f compose.yaml -f compose.app.yaml -f compose.nginx.yaml config --quiet
           docker compose -f compose.yaml -f compose.app.yaml -f compose.proxy.yaml config --quiet
-      - name: Share compiled application within this workflow
-        uses: actions/upload-artifact@v6
-        with:
-          name: smartcourse-debug
-          retention-days: 1
-          if-no-files-found: error
-          include-hidden-files: true
-          path: target/debug/smartcourse
-      - name: Share built frontend within this workflow
-        uses: actions/upload-artifact@v6
-        with:
-          name: frontend-dist
-          retention-days: 1
-          if-no-files-found: error
-          include-hidden-files: true
-          path: frontend/dist/
-
-
   assistant-regression:
     name: AI tutoring and assessment context
     needs: build-and-unit
@@ -264,10 +249,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Prepare application and database client
         run: |
           chmod +x target/debug/smartcourse
@@ -304,14 +295,22 @@ jobs:
       SMARTCOURSE_TEST_LDAP_USER: ci-ldap-user
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
-      - uses: actions/download-artifact@v7
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Restore built frontend
+        uses: actions/cache/restore@v6
         with:
-          name: frontend-dist
           path: frontend/dist
+          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
+          fail-on-cache-miss: true
       - name: Prepare integration tools
         run: |
           chmod +x target/debug/smartcourse
@@ -378,10 +377,16 @@ jobs:
       SMARTCOURSE_TEST_ADMIN_DATABASE_URL: postgresql://smartcourse:smartcourse-local-development@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Prepare analysis test tools
         run: |
           chmod +x target/debug/smartcourse
@@ -452,10 +457,16 @@ jobs:
         with:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Install browser and test tools
         run: |
           chmod +x target/debug/smartcourse
@@ -555,10 +566,16 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Install database client and image decompressor
         run: |
           chmod +x target/debug/smartcourse
@@ -807,10 +824,16 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Prepare capacity test API
         run: |
           chmod +x target/debug/smartcourse
@@ -879,10 +902,16 @@ jobs:
         with:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
-      - uses: actions/download-artifact@v7
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
         with:
-          name: smartcourse-debug
-          path: target/debug
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
       - name: Install media tools
         run: |
           chmod +x target/debug/smartcourse

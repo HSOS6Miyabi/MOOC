@@ -73,7 +73,7 @@ CI run #311 是当前未修改范围的验证记录；阶段 1 的跨班角色�
 
 - 浏览器 FFmpeg 运行时及固定上游源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`。
 - Piston Java 21/JUnit 镜像及固定源码保存在 Release `build-cache-piston-java21-v1`。
-- CI 使用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端构建产物和浏览器运行时。新增按 Rust 源码与工具链哈希缓存已通过单元测试的后端二进制，按前端源码哈希缓存 `dist`，并按锁文件缓存 `node_modules`；测试或文档改动不再重复执行无关编译。生产 Docker 前端阶段只复制实际参与 Vite 构建的文件，前端测试文件不会使生产镜像构建缓存失效。CI run #331 的冷启动阶段已成功写入三层新缓存，热缓存完整流程仍为待测试。
+- CI 使用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下载缓存，并在同一次工作流中共享 SmartCourse 二进制、前端构建产物和浏览器运行时。新增按 Rust 源码与工具链哈希缓存已通过单元测试的后端二进制，按前端源码哈希缓存 `dist`，并按锁文件缓存 `node_modules`；测试或文档改动不再重复执行无关编译。生产 Docker 前端阶段只复制实际参与 Vite 构建的文件，前端测试文件不会使生产镜像构建缓存失效。CI run #331 的冷启动阶段已成功写入三层新缓存。热缓存验证确认 Rust 编译、单元测试、前端依赖安装和前端构建均可跳过；随后暴露出 49 MB 后端 artifact 上传的网络失败，因此改为由下游任务直接恢复同一后端/前端成品缓存，完整流程仍为待测试。
 - 业务模块的状态只依据对应完整流程测试结果，不依据缓存是否可用。
 
 ## 文档入口

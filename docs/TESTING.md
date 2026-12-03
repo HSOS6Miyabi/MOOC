@@ -85,4 +85,4 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## 构建缓存
 
-浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存，并在同一工作流内共享应用二进制、前端构建产物和浏览器运行时。新增三层源码哈希缓存：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动应直接命中这些缓存。CI run #331 的冷启动已成功保存三层缓存；下一次同源码哈希运行用于验证热缓存命中。新的完整 CI 成功前构建缓存仍保持待测试；缓存可用不能替代业务完整流程测试。
+浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存，并在同一工作流内共享应用二进制、前端构建产物和浏览器运行时。新增三层源码哈希缓存：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动应直接命中这些缓存。CI run #331 的冷启动已成功保存三层缓存；热缓存运行已确认后端编译/单元测试、前端依赖安装和前端构建全部跳过。原有 49 MB 后端 artifact 上传在网络最终确认时失败，现已取消后端/前端构建产物 artifact，所有下游任务改为按 build job 输出的精确缓存键恢复成品。新的完整 CI 成功前构建缓存仍保持待测试；缓存可用不能替代业务完整流程测试。
