@@ -66,8 +66,11 @@ Require-Status $detailWorking 200 'student_detail_working'
 $workingText = $detailWorking.Text
 if ($workingText.Contains('HiddenPass') -or $workingText.Contains('HiddenPartial') -or $workingText.Contains('assertEquals') -or $workingText.Contains('TeacherSupport')) { throw 'student detail leaked hidden JUnit or teacher dependency source' }
 $passQuestion = @($detailWorking.Json.questions | Where-Object { $_.id -eq 'q-pass' })[0]
+$partialQuestion = @($detailWorking.Json.questions | Where-Object { $_.id -eq 'q-partial' })[0]
 if (@($passQuestion.samples).Count -ne 1 -or [string]$passQuestion.samples[0].expected -ne "debug-output`n" -or $passQuestion.ContainsKey('dependencies')) { throw 'public sample or hidden dependency projection is incorrect' }
+if ($partialQuestion.ContainsKey('junit_classes') -or $partialQuestion.ContainsKey('junit_weights') -or $partialQuestion.ContainsKey('junit')) { throw 'student detail leaked hidden JUnit class or weight metadata' }
 $report.checks['public_sample_visible_dependency_hidden_working'] = 'ok'
+$report.checks['junit_weight_metadata_hidden_working'] = 'ok'
 $report.checks['hidden_junit_not_leaked_working'] = 'ok'
 
 $debug = Invoke-Api POST "/attempts/$attempt/run" $studentCookie @{ question_id='q-pass'; files=@(@{name='Solution.java';content=$sourceGood}); stdin='' }
