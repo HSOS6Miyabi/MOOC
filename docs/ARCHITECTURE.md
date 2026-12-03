@@ -22,7 +22,7 @@ CAS 与 LDAP 归并到同一内部身份。稳定身份字段和属性映射均�
 
 图片经过统一上传接口检查实际格式、大小和像素数，Rust 解码后重新编码为 WebP。默认质量参数为 85，可为文字截图和图表选择无损 WebP；首版仅接受 JPEG、PNG 和静态 WebP，动画 WebP 会被拒绝。正文和评论只保存本站稳定资源引用，资源访问继续执行教学班和安全考试权限检查。
 
-视频支持浏览器多线程 ffmpeg.wasm 和服务器 FFmpeg。默认保留源分辨率、帧率及宽高比；VP9 使用 CRF/`cpu-used`，NVIDIA 节点支持 H.264/HEVC NVENC CQ/preset。教师可试编码并保存参数模板。上传支持分片恢复和进度，播放支持倍速、字幕、断点续播和 HTTP Range；设备无法播放主文件时可按需生成同分辨率 H.264/AAC 兼容文件。
+视频支持浏览器多线程 ffmpeg.wasm 和服务器 FFmpeg。浏览器编码在独立的 `encoding.html` 工作页执行；教师启动编码后才创建该页面，使用同源消息通道传递视频、编码参数和进度。编码完成、失败或取消后移除工作页并释放 Worker 与 WebAssembly 内存。默认保留源分辨率、帧率及宽高比；VP9 使用 CRF/`cpu-used`，NVIDIA 节点支持 H.264/HEVC NVENC CQ/preset。教师可试编码并保存参数模板。上传支持分片恢复和进度，播放支持倍速、字幕、断点续播和 HTTP Range；设备无法播放主文件时可按需生成同分辨率 H.264/AAC 兼容文件。
 
 Office 文档通过隔离的 LibreOffice 转换为 PDF，并使用 PDF.js 展示、翻页、缩放和搜索。XLSX 额外提供工作表入口。
 

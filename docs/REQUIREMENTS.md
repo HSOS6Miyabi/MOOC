@@ -16,7 +16,7 @@ CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e1
 | R06 | Markdown 正文与可选视频/文档、纯正文课程 | 已验证（CI run #351） | 动态 UI、内容 HTTP |
 | R07 | 资料在线查看、目录组织、搜索与管理 | 已验证（CI run #351） | 内容 HTTP、PDF.js/Office 浏览器流程 |
 | R08 | 班级、课程和资料讨论，楼层回复、引用、编辑、图片、恢复及共享课程跨班讨论隔离 | 已验证（CI run #351） | tests/learning_content_http.ps1、动态 UI |
-| R09 | 浏览器/服务器编码、编码参数、试编码同位置对照、实际参数、任务日志、编码结果版本选择、兼容文件 | 待测试（当前服务器编码器可用性检查及真实 NVIDIA H.264/HEVC NVENC；此前托管范围见 CI run #351） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
+| R09 | 独立浏览器编码工作页、浏览器/服务器编码、编码参数、试编码同位置对照、实际参数、任务日志、编码结果版本选择、兼容文件 | 待测试（独立浏览器编码工作页、服务器编码器可用性检查及真实 NVIDIA H.264/HEVC NVENC；此前托管范围见 CI run #351） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
 | R10 | 学习进度、有效时长、完成条件、参与人数、完成率、近期活跃度、未完成名单，以及按集合/课程/学生/时间筛选和导出 | 已验证（CI run #351） | tests/learning_content_http.ps1、动态统计 UI |
 | R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 已验证（CI run #351） | tests/classroom_identity_http.ps1、动态 UI |
 | R12 | 作业考试、五题型、提交策略、Java 公开样例、教师隐藏依赖源码、测试权重、输出比较规则、提交/重新判分任务编号、Java 异步判题、SSE | 待测试（正式判题学生端 SSE；此前流程见 CI run #351） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |

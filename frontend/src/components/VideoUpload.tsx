@@ -165,8 +165,8 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     original=await readySource(controller.signal);
     check(controller.signal);
     setStatus('正在加载并使用浏览器多线程编码');
-    const {encodeVideo}=await import('../lib/browserEncoding');
-    const encoded=await encodeVideo(file,crf,effort,setProgress,controller.signal);
+    const {encodeVideoInWorkspace}=await import('../lib/browserEncodingClient');
+    const encoded=await encodeVideoInWorkspace(file,crf,effort,setProgress,controller.signal);
     check(controller.signal);
     setStatus('正在上传优化版本');
     asset=await upload(encoded,false,setProgress,controller.signal);
@@ -211,8 +211,8 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   try{
    if(method==='browser'){
     setStatus('正在试编码前 10 秒');
-    const {encodeVideo}=await import('../lib/browserEncoding');
-    const encoded=await encodeVideo(file,crf,effort,setProgress,controller.signal,undefined,10);
+    const {encodeVideoInWorkspace}=await import('../lib/browserEncodingClient');
+    const encoded=await encodeVideoInWorkspace(file,crf,effort,setProgress,controller.signal,undefined,10);
     const url=URL.createObjectURL(encoded);
     localTrialUrl.current=url;
     setTrial({url,size:encoded.size,sourceSize:file.size,seconds:(performance.now()-started)/1000,local:true,parameters});
