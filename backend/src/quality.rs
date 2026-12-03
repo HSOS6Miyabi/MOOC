@@ -261,6 +261,9 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
     );
     let dimensions = &payload["dimensions"];
     validate(dimensions).map_err(|e| anyhow::anyhow!(e.1))?;
+    let model_config = crate::settings::ai_runtime(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
     let prompt_prefix = std::env::var("QUALITY_PROMPT_PREFIX").unwrap_or_default();
     anyhow::ensure!(
         prompt_prefix.chars().count() <= 4000,
@@ -343,7 +346,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
         .map(|r| r["score"].as_f64().unwrap())
         .collect();
     sorted.sort_by(f64::total_cmp);
-    let report = json!({"score":sorted[sorted.len()/2],"dimensions":dimensions,"rounds":rounds,"model_calls":call_count,"call_limit":max_calls,"model_priority":model_priority,"grading_effect":"teacher_reference"});
+    let report = json!({"score":sorted[sorted.len()/2],"dimensions":dimensions,"rounds":rounds,"model":model_config.model,"model_endpoint":model_config.base_url,"model_calls":call_count,"call_limit":max_calls,"model_priority":model_priority,"grading_effect":"teacher_reference"});
     let mut tx = app.db.begin().await?;
     let active = sqlx::query("SELECT status,lease_id FROM jobs WHERE id=$1 FOR UPDATE")
         .bind(job)
