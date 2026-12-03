@@ -127,6 +127,17 @@ pub fn configured() -> bool {
         && std::env::var("AI_MODEL").is_ok_and(|v| !v.is_empty())
 }
 
+fn timeout_seconds_from(value: Option<&str>) -> u64 {
+    value
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(90)
+        .clamp(1, 600)
+}
+
+fn timeout_seconds() -> u64 {
+    timeout_seconds_from(std::env::var("AI_TIMEOUT_SECONDS").ok().as_deref())
+}
+
 pub async fn complete(
     app: &App,
     messages: Vec<Value>,
@@ -153,7 +164,7 @@ pub async fn complete_with_priority(
     let mut request = app
         .http
         .post(format!("{}/chat/completions", base.trim_end_matches('/')))
-        .timeout(std::time::Duration::from_secs(90))
+        .timeout(std::time::Duration::from_secs(timeout_seconds()))
         .json(&body);
     if let Ok(key) = std::env::var("AI_API_KEY") {
         request = request.bearer_auth(key);
@@ -190,7 +201,7 @@ fn unavailable() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelPermit, Waiter};
+    use super::{ModelPermit, Waiter, timeout_seconds_from};
     use std::collections::BinaryHeap;
     use tokio::sync::{mpsc, oneshot};
 
@@ -220,6 +231,15 @@ mod tests {
         assert_eq!((second.priority, second.sequence), (20, 2));
         assert_eq!((third.priority, third.sequence), (10, 0));
         assert_eq!((fourth.priority, fourth.sequence), (-5, 3));
+    }
+
+    #[test]
+    fn model_timeout_is_configurable_and_bounded() {
+        assert_eq!(timeout_seconds_from(None), 90);
+        assert_eq!(timeout_seconds_from(Some("45")), 45);
+        assert_eq!(timeout_seconds_from(Some("0")), 1);
+        assert_eq!(timeout_seconds_from(Some("900")), 600);
+        assert_eq!(timeout_seconds_from(Some("invalid")), 90);
     }
 
     #[test]
