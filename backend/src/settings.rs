@@ -2,12 +2,7 @@ use crate::{
     App, auth,
     domain::{Result, bad, forbidden},
 };
-use axum::{
-    Json, Router,
-    extract::State,
-    http::HeaderMap,
-    routing::get,
-};
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::get};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -49,12 +44,12 @@ fn env_i64(name: &str, fallback: i64, min: i64, max: i64) -> i64 {
 }
 
 async fn stored(app: &App) -> Result<Value> {
-    Ok(sqlx::query_scalar::<_, Value>(
-        "SELECT value FROM system_settings WHERE key='ai'",
+    Ok(
+        sqlx::query_scalar::<_, Value>("SELECT value FROM system_settings WHERE key='ai'")
+            .fetch_optional(&app.db)
+            .await?
+            .unwrap_or_else(|| json!({})),
     )
-    .fetch_optional(&app.db)
-    .await?
-    .unwrap_or_else(|| json!({})))
 }
 
 pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
@@ -64,14 +59,22 @@ pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
             .as_str()
             .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
-            .or_else(|| std::env::var(env).ok().filter(|value| !value.trim().is_empty()))
+            .or_else(|| {
+                std::env::var(env)
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+            })
             .unwrap_or_default()
     };
     let api_key = value["api_key"]
         .as_str()
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .or_else(|| std::env::var("AI_API_KEY").ok().filter(|value| !value.is_empty()));
+        .or_else(|| {
+            std::env::var("AI_API_KEY")
+                .ok()
+                .filter(|value| !value.is_empty())
+        });
     Ok(AiRuntimeConfig {
         base_url: string("base_url", "AI_BASE_URL"),
         model: string("model", "AI_MODEL"),
@@ -99,10 +102,7 @@ async fn require_admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     Ok(user)
 }
 
-async fn read(
-    State(app): State<Arc<App>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>> {
+async fn read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     require_admin(&app, &headers).await?;
     let runtime = ai_runtime(&app).await?;
     Ok(Json(json!({
