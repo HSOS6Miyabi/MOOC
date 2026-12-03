@@ -60,6 +60,7 @@ const JOB_STATUS_SQL: &str = "SELECT jsonb_build_object(
     'progress',progress,
     'result',result,
     'error',error,
+    'log',log,
     'tries',tries,
     'created_at',created_at,
     'started_at',locked_at,
