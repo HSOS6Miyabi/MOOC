@@ -140,7 +140,8 @@ $report.checks['manual_override_persisted'] = 'ok'
 $regrade = Invoke-Api POST "/attempts/$attempt/regrade" $adminCookie @{}
 Require-Status $regrade 200 'regrade_enqueue'
 $regradeJobs = @($regrade.Json.jobs)
-if ($regradeJobs.Count -ne 2 -or @($regradeJobs | ForEach-Object { [string]$_.question_id } | Sort-Object) -join ',' -ne 'q-compile,q-pass') {
+$regradeQuestions = @($regradeJobs | ForEach-Object { [string]$_.question_id } | Sort-Object)
+if ($regradeJobs.Count -ne 2 -or ($regradeQuestions -join ',') -ne 'q-compile,q-pass') {
     throw "regrade returned unexpected judge task mapping: $($regrade.Text)"
 }
 $report.checks['regrade_returns_current_judge_task_ids'] = 'ok'
