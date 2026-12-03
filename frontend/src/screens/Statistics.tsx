@@ -37,7 +37,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  }
  useEffect(()=>{void load();},[classId,tab,collection,course,assessment,student,from,until]);
 
- const collections=useMemo(()=>Array.from(new Map<string,string>((learning?.courses||[]).map((c:any)=>[String(c.collection_id),String(c.collection_name)])).entries()).map(([id,name])=>({id,name})),[learning]);
+ const collections=useMemo(()=>Array.from(new Map<string,string>((learning?.courses||[]).map((c:any)=>[String(c.collection_id),String(c.collection_name)] as [string,string])).entries()).map(([id,name])=>({id,name})),[learning]);
  const courses=useMemo(()=>learning?.courses.filter((c:any)=>(!collection||c.collection_id===collection)&&(!chapter||c.chapter===chapter)&&(!course||c.id===course))||[],[learning,collection,chapter,course]);
  const students=useMemo(()=>{
   if(!learning)return [];
@@ -45,7 +45,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   return learning.students.filter((s:any)=>(!student||s.id===student)&&(s.name+' '+s.student_no).toLowerCase().includes(search.toLowerCase())).map((s:any)=>{
    const progress=(learning.details||[]).filter((p:any)=>p.user_id===s.id&&ids.has(p.item_id));
    const activity=(learning.activity||[]).filter((a:any)=>a.user_id===s.id&&ids.has(a.item_id));
-   const lastActive=activity.map((a:any)=>a.last_active).filter(Boolean).sort().at(-1)||null;
+   const lastActive=activity.reduce((latest:string|null,a:any)=>!latest||String(a.last_active)>latest?String(a.last_active):latest,null);
    return {...s,completed:progress.filter((p:any)=>p.completed).length,active_seconds:activity.reduce((n:number,a:any)=>n+Number(a.active_seconds||0),0),last_active:lastActive};
   });
  },[learning,courses,search,student]);
