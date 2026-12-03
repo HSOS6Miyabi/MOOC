@@ -23,7 +23,7 @@ CI run #311（GitHub Actions 47027820361，提交 `211ea0a13b79ba3b1aecf200a0f82
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、教师计分权重、相似度及相似行位置 | 已验证（CI run #311） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
 | R18 | AI 助教、班级资料检索/出处、提示词/额度/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（助教请求终止变更；此前范围已由 CI run #311 验证） | tests/assistant_http.ps1、动态三角色 UI |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #311） | 资产接口、媒体/浏览器流程 |
-| R20 | 安全考试名单、学号导入、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 待测试（操作历史变更；此前范围已由 CI run #311 验证） | tests/assessment_http.ps1、动态 UI |
+| R20 | 安全考试名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止，以及启用/替换/解除操作历史 | 待测试（定时生效与操作历史变更；此前范围已由 CI run #311 验证） | tests/assessment_http.ps1、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #311） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2；托管 Linux CI 范围已由 CI run #311 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 

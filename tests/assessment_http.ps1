@@ -858,9 +858,34 @@ COMMIT;
         Invoke-DbSql -Sql "DELETE FROM members WHERE class_id='$classAId' AND user_id='$otherTeacherId';" | Out-Null
     }
     $secureOtherBody = New-AssessmentBody -Title 'Overlapping secure examination' -Mode 'exam' -Config $secureConfig -Questions @((New-SingleQuestion -Id 'secure-other-q' -Prompt 'Second secure question' -Answer 'secure-other-q-correct'))
-    $secureOtherCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $secureOtherBody
-    Assert-Status $secureOtherCreate 200 'teacher creates a second secure examination for conflict testing'
+    $secureOtherCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $secureOtherBody
+    Assert-Status $secureOtherCreate 200 'teacher creates a second secure examination for conflict and scheduling tests'
     $secureOtherId = [string]$secureOtherCreate.Json.id
+
+    $scheduledStartTime = [DateTimeOffset]::UtcNow.AddSeconds(5)
+    $scheduledEndTime = [DateTimeOffset]::UtcNow.AddMinutes(10)
+    $scheduledSecure = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = $scheduledStartTime.ToString('O'); ends_at = $scheduledEndTime.ToString('O'); participants = @($studentBId) }
+    Assert-Status $scheduledSecure 200 'teacher schedules a secure exam to activate in the near future'
+    $scheduledBeforeStart = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-Status $scheduledBeforeStart 200 'scheduled secure-exam student reads identity before activation'
+    Assert-True ($null -eq $scheduledBeforeStart.Json.required_exam_id) 'scheduled secure exam does not restrict the student before its start time'
+    $scheduledClassBeforeStart = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
+    Assert-Status $scheduledClassBeforeStart 200 'scheduled secure exam leaves ordinary class access available before activation'
+    $scheduledDeadline = [DateTimeOffset]::UtcNow.AddSeconds(12)
+    $scheduledActivated = $false
+    do {
+        Start-Sleep -Milliseconds 500
+        $scheduledState = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+        $scheduledActivated = $scheduledState.Status -eq 200 -and [string]$scheduledState.Json.required_exam_id -eq $secureOtherId
+    } while (-not $scheduledActivated -and [DateTimeOffset]::UtcNow -lt $scheduledDeadline)
+    Assert-True $scheduledActivated 'scheduled secure exam automatically becomes active at its configured start time'
+    $scheduledClassLocked = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
+    Assert-Status $scheduledClassLocked 423 'scheduled secure exam restricts ordinary class access after activation'
+    $scheduledRelease = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ enabled = $false }
+    Assert-Status $scheduledRelease 200 'teacher releases the scheduled secure exam after activation'
+    $scheduledClassRestored = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
+    Assert-Status $scheduledClassRestored 200 'student class access returns after the scheduled secure exam is released'
+
     $secureStarts = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('O')
     $secureEndsTime = [DateTimeOffset]::UtcNow.AddMinutes(30)
     $secureEnds = $secureEndsTime.ToString('O')
