@@ -525,6 +525,17 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $teacherLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $teacherCookie
     Assert-Status $teacherLearningStatistics 200 'teacher reads class learning statistics'
     Assert-True ($teacherLearningStatistics.Json.can_manage -eq $true -and @($teacherLearningStatistics.Json.students).Count -eq 2) 'teacher statistics include all active students'
+    $courseWithCollection = @($teacherLearningStatistics.Json.courses | Where-Object { $_.id -eq $videoItemId })[0]
+    Assert-True ($courseWithCollection.collection_id -eq $collectionId -and -not [string]::IsNullOrWhiteSpace([string]$courseWithCollection.collection_name)) 'learning statistics expose collection identity for collection filtering'
+    $activityFrom = [Uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddHours(-1).ToString('O'))
+    $activityUntil = [Uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddHours(1).ToString('O'))
+    $filteredLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?collection_id=$collectionId&item_id=$videoItemId&student_id=$studentAId&from=$activityFrom&until=$activityUntil" -Cookie $teacherCookie
+    Assert-Status $filteredLearningStatistics 200 'teacher filters learning activity by collection course student and time'
+    Assert-True (@($filteredLearningStatistics.Json.activity).Count -eq 1 -and $filteredLearningStatistics.Json.activity[0].user_id -eq $studentAId -and $filteredLearningStatistics.Json.activity[0].item_id -eq $videoItemId) 'learning activity filter returns only the selected student and course'
+    $futureFrom = [Uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddDays(1).ToString('O'))
+    $futureLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?collection_id=$collectionId&student_id=$studentAId&from=$futureFrom" -Cookie $teacherCookie
+    Assert-Status $futureLearningStatistics 200 'teacher applies a future learning activity time filter'
+    Assert-True (@($futureLearningStatistics.Json.activity).Count -eq 0 -and @($futureLearningStatistics.Json.daily).Count -eq 0) 'learning activity time filter excludes events outside the selected period'
     $outsiderLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $outsiderCookie
     Assert-Status $outsiderLearningStatistics 403 'student outside the class cannot read class learning statistics'
 
