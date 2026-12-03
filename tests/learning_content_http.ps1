@@ -311,6 +311,20 @@ COMMIT;
     Assert-Status $resourceItems 200 'teacher reads hierarchical resource items'
     $storedResource = @($resourceItems.Json.items | Where-Object { $_.id -eq $resourceItem.Json.id })[0]
     Assert-True ($storedResource.chapter -eq '实验/第一周/附件') 'resource directory path is normalized before storage'
+    $resourceItemId = [string]$resourceItem.Json.id
+    $deleteResourceItem = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ deleted = $true }
+    Assert-Status $deleteResourceItem 200 'teacher moves a resource item to the application recycle state'
+    $activeResourceItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
+    Assert-Status $activeResourceItems 200 'teacher rereads active resource items after deletion'
+    Assert-True (@($activeResourceItems.Json.items | Where-Object { $_.id -eq $resourceItemId }).Count -eq 0) 'deleted resource item is hidden from the active list'
+    $recycledResourceItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items?include_deleted=true" -Cookie $teacherCookie
+    Assert-Status $recycledResourceItems 200 'teacher reads resource items including the application recycle state'
+    Assert-True (@($recycledResourceItems.Json.items | Where-Object { $_.id -eq $resourceItemId -and $_.deleted -eq $true }).Count -eq 1) 'deleted resource item remains available for restoration'
+    $restoreResourceItem = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ deleted = $false }
+    Assert-Status $restoreResourceItem 200 'teacher restores a resource item from the application recycle state'
+    $restoredResourceItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
+    Assert-Status $restoredResourceItems 200 'teacher rereads active resource items after restoration'
+    Assert-True (@($restoredResourceItems.Json.items | Where-Object { $_.id -eq $resourceItemId -and $_.deleted -eq $false }).Count -eq 1) 'restored resource item returns to the active list'
     $invalidResource = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Invalid resource directory'
         kind = 'content'
