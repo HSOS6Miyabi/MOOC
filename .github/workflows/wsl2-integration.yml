@@ -16,13 +16,13 @@ jobs:
     runs-on: [self-hosted, Windows, X64, wsl2]
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Run production integration through Ubuntu2
         shell: pwsh
         run: ./tests/wsl2-integration.ps1 -Distribution Ubuntu2
       - name: Upload WSL2 validation results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: wsl2-ubuntu2-integration
           if-no-files-found: warn

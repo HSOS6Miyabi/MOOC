@@ -16,7 +16,7 @@ Nginx 默认仅在本机 `18080` 提供入口，可通过 `NGINX_PORT` 修改。
 
 ## WSL2 Ubuntu2 集成验证
 
-Windows 集成环境使用名为 `Ubuntu2` 的 WSL2 发行版。仓库提供 `tests/wsl2-integration.ps1` 和 `.github/workflows/wsl2-integration.yml`。目标 Runner 需要使用 Windows，并配置 `self-hosted`、`Windows`、`X64`、`wsl2` 标签；Ubuntu2 内需要安装 Docker Engine 和 Docker Compose v2。
+Windows 集成环境使用名为 `Ubuntu2` 的 WSL2 发行版。仓库提供 `tests/wsl2-integration.ps1` 和 `.github/workflows/wsl2-integration.yml`。目标 Runner 需要使用 Windows，并配置 `self-hosted`、`Windows`、`X64`、`wsl2` 标签；Ubuntu2 内需要安装 Docker Engine 和 Docker Compose v2。GitHub Actions Runner 版本需为 2.327.1 或更高，以运行基于 Node.js 24 的官方 Action。
 
 该流程会先确认 Ubuntu2 的 WSL 版本为 2，检查 `/sys/fs/cgroup` 为 cgroup v2，并确认 Docker 同样使用 cgroup v2。随后通过 Windows PowerShell 调用 Ubuntu2 中的 Docker，依次执行生产 Compose/Nginx 部署、完整媒体 Worker、Worker 生命周期及备份恢复集成。验证结果保存在 `tests/.local/wsl2-validation/validation.json`，工作流同时上传各专项日志。
 
@@ -76,7 +76,7 @@ Piston 运行容器使用其所需的 privileged 配置，应部署在独立判�
 
 在实际 NVIDIA 服务器安装驱动及 NVIDIA Container Toolkit，再合并 compose.gpu.yaml。Worker 仅在 GPU 可见且 FFmpeg 编码器可用时报告 NVENC。TITAN RTX 可使用 H.264/HEVC NVENC；VP9 由 CPU 编码。
 
-仓库提供 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。配置带 `self-hosted`、`linux`、`x64`、`nvidia` 标签的 Runner 后，手动运行 **NVIDIA NVENC Hardware Validation**。该流程使用生产镜像启动隔离的 PostgreSQL、API 和 GPU 媒体 Worker，实际执行 H.264 NVENC 与 HEVC NVENC，检查能力上报、CQ、preset、输出编解码器、320×180 尺寸、24 fps 帧率及下载结果。普通托管 CI 同时检查无 NVIDIA GPU 时 Worker 不会错误上报 NVENC。
+仓库提供 `.github/workflows/nvenc-hardware.yml` 和 `tests/nvenc_hardware_ci.mjs`。配置带 `self-hosted`、`linux`、`x64`、`nvidia` 标签的 Runner 后，手动运行 **NVIDIA NVENC Hardware Validation**。 自托管 GitHub Actions Runner 版本需为 2.327.1 或更高，以运行基于 Node.js 24 的官方 Action。该流程使用生产镜像启动隔离的 PostgreSQL、API 和 GPU 媒体 Worker，实际执行 H.264 NVENC 与 HEVC NVENC，检查能力上报、CQ、preset、输出编解码器、320×180 尺寸、24 fps 帧率及下载结果。普通托管 CI 同时检查无 NVIDIA GPU 时 Worker 不会错误上报 NVENC。
 
 ## 备份
 

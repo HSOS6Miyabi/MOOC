@@ -20,8 +20,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, nvidia]
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: docker/setup-buildx-action@v3
@@ -89,7 +89,7 @@ jobs:
           docker network rm "$NVENC_RUN-network" 2>/dev/null || true
       - name: Upload NVENC validation result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: nvenc-hardware-validation
           include-hidden-files: true

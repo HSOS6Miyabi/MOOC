@@ -32,7 +32,7 @@ jobs:
     name: Restore browser FFmpeg runtime
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Validate PowerShell deployment and test scripts
         shell: pwsh
         run: |
@@ -59,7 +59,7 @@ jobs:
         shell: pwsh
         run: ./deploy/wasm/Get-Runtime.ps1 -OutputPath 'frontend/vendor/ffmpeg-core-mt' -ValidateOnly
       - name: Cache FFmpeg Release archive
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .local/build-cache/ffmpeg/${{ env.FFMPEG_RUNTIME_RELEASE_TAG }}
           key: ffmpeg-release-${{ runner.os }}-${{ runner.arch }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}
@@ -104,7 +104,7 @@ jobs:
           echo "$FFMPEG_SOURCE_RELEASE_SHA256  $archive" | sha256sum -c -
           unzip -l "$archive" | grep -F 'Dockerfile' >/dev/null
       - name: Share browser runtime within this workflow
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: browser-runtime
           retention-days: 1
@@ -117,12 +117,12 @@ jobs:
     needs: browser-runtime
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -131,7 +131,7 @@ jobs:
         with:
           shared-key: smartcourse-ci
           cache-on-failure: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
@@ -167,7 +167,7 @@ jobs:
           NGINX_PORT=18080 docker compose -f compose.yaml -f compose.app.yaml -f compose.nginx.yaml config --quiet
           docker compose -f compose.yaml -f compose.app.yaml -f compose.proxy.yaml config --quiet
       - name: Share compiled application within this workflow
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: smartcourse-debug
           retention-days: 1
@@ -175,7 +175,7 @@ jobs:
           include-hidden-files: true
           path: target/debug/smartcourse
       - name: Share built frontend within this workflow
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: frontend-dist
           retention-days: 1
@@ -203,11 +203,11 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
@@ -246,12 +246,12 @@ jobs:
       LDAP_CAS_ATTRIBUTE: mail
       SMARTCOURSE_TEST_LDAP_USER: ci-ldap-user
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
@@ -290,7 +290,7 @@ jobs:
         run: ./tests/assessment_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL -WorkerExecutable 'target/debug/smartcourse'
       - name: Upload core HTTP logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: core-http-regression
           if-no-files-found: ignore
@@ -320,8 +320,8 @@ jobs:
     env:
       SMARTCOURSE_TEST_ADMIN_DATABASE_URL: postgresql://smartcourse:smartcourse-local-development@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
@@ -340,7 +340,7 @@ jobs:
         run: ./tests/similarity_review.integration.ps1 -BinaryPath 'target/debug/smartcourse' -AdminDatabaseUrl $env:SMARTCOURSE_TEST_ADMIN_DATABASE_URL
       - name: Upload analysis logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: analysis-regression
           if-no-files-found: ignore
@@ -369,27 +369,27 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
         with:
           version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Cache Playwright browser and package
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/ms-playwright
             .local/playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
@@ -456,7 +456,7 @@ jobs:
           }
       - name: Upload browser regression results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: browser-regression
           if-no-files-found: ignore
@@ -488,8 +488,8 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
@@ -499,7 +499,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client zstd
       - name: Cache Piston Release image
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .local/build-cache/piston/${{ env.PISTON_RUNTIME_RELEASE_TAG }}
           key: piston-release-${{ runner.os }}-${{ runner.arch }}-${{ env.PISTON_RUNTIME_RELEASE_SHA256 }}
@@ -640,7 +640,7 @@ jobs:
           echo "$RESULT" | jq -e '.status == "completed" and .stdout == "10\n"'
       - name: Upload Java runtime results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: java-runtime-regression
           if-no-files-found: ignore
@@ -658,7 +658,7 @@ jobs:
     name: Production Compose and media worker
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -689,7 +689,7 @@ jobs:
         run: ./tests/media_worker.integration.ps1 -ApiPort 18311 -Image 'smartcourse:local' -WorkerLifecycleOnly
       - name: Upload Compose and media worker results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: compose-media-regression
           if-no-files-found: ignore
@@ -708,13 +708,13 @@ jobs:
     name: Backup and restore integration
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Run isolated backup and restore regression
         shell: pwsh
         run: ./tests/backup-restore.integration.ps1 -Image 'postgres:17-alpine'
       - name: Upload backup and restore results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: backup-restore-regression
           if-no-files-found: ignore
@@ -741,8 +741,8 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
@@ -766,7 +766,7 @@ jobs:
         run: ./tests/exam-capacity/exam-capacity.integration.ps1 -ServerRoot 'http://127.0.0.1:18304' -AllowedOrigin 'http://127.0.0.1:18304' -DatabaseUrl $env:DATABASE_URL -ThrottleLimit 200
       - name: Upload capacity results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: exam-capacity-regression
           if-no-files-found: ignore
@@ -795,20 +795,20 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
         with:
           version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: browser-runtime
           path: frontend/vendor/ffmpeg-core-mt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: smartcourse-debug
           path: target/debug
@@ -855,7 +855,7 @@ jobs:
         run: node tests/delivery_media_ci.mjs
       - name: Upload delivery media results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: delivery-media-regression
           if-no-files-found: ignore
