@@ -9,6 +9,7 @@
 原始实施计划已完成逐项复核。CI run #351（GitHub Actions 47119675663，提交 `a76f69f8f56025de118d28197d2e184cd6497414`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
 
 当前仅保留三项需要真实目标环境的验证：机构实际 CAS/LDAP、真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2。对应模块在实施台账和需求记录中继续标为“待测试（目标环境）”。
+
 ## 配置清单
 
 根目录 `.env.example` 是部署配置入口。除既有数据库、存储、公开地址、管理员密钥、媒体工具、CAS/LDAP、AI、Piston/Java、TLS 和远程判题配置外，当前还包括：
@@ -32,6 +33,7 @@ CI run #351 已完成当前托管环境能够执行的完整流程。后续代�
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
 - 机构实际 CAS/LDAP：完成真实服务注册、登录、统一身份、属性映射及所选同步策略检查。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
+
 ## 构建缓存
 
 浏览器 FFmpeg 运行时与固定源码位于 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码位于 Release `build-cache-piston-java21-v1`。日常 CI 直接恢复这些固定产物。需要显式重建时分别使用 `deploy/wasm/Build.ps1 -Rebuild` 和 `deploy/piston/Get-Image.ps1 -Rebuild`。
