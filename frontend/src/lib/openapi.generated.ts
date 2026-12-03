@@ -1,0 +1,164 @@
+// Generated from /api/v1/openapi.json by scripts/generate-api-types.mjs. Do not edit.
+
+export type ApiPath =
+  | "/admin/users"
+  | "/assessments/{id}"
+  | "/assessments/{id}/attempts"
+  | "/assessments/{id}/secure"
+  | "/assessments/{id}/similarity"
+  | "/assessments/{id}/start"
+  | "/assets"
+  | "/assets/{id}"
+  | "/assets/{id}/compatibility"
+  | "/assets/{id}/encode"
+  | "/assets/{id}/metadata"
+  | "/assets/{id}/original"
+  | "/assets/{id}/preview"
+  | "/assets/{id}/restore"
+  | "/assets/recycle"
+  | "/assistant/conversations"
+  | "/assistant/conversations/{id}"
+  | "/assistant/conversations/{id}/messages"
+  | "/assistant/conversations/{id}/messages/stream"
+  | "/assistant/options"
+  | "/attempts/{id}"
+  | "/attempts/{id}/answers"
+  | "/attempts/{id}/assets/{asset}"
+  | "/attempts/{id}/assets/{asset}/preview"
+  | "/attempts/{id}/events"
+  | "/attempts/{id}/grade"
+  | "/attempts/{id}/import-code"
+  | "/attempts/{id}/jobs/{job}"
+  | "/attempts/{id}/jobs/{job}/events"
+  | "/attempts/{id}/quality"
+  | "/attempts/{id}/quality/{report}/apply"
+  | "/attempts/{id}/regrade"
+  | "/attempts/{id}/reset-session"
+  | "/attempts/{id}/run"
+  | "/attempts/{id}/submit"
+  | "/auth/admin"
+  | "/auth/cas"
+  | "/auth/cas/callback"
+  | "/auth/ldap"
+  | "/auth/logout"
+  | "/auth/options"
+  | "/classes"
+  | "/classes/{class}/assessment-statistics"
+  | "/classes/{class}/assessments"
+  | "/classes/{class}/items/{item}/learning"
+  | "/classes/{class}/progress"
+  | "/classes/{class}/questions"
+  | "/classes/{class}/questions/{id}"
+  | "/classes/{class}/statistics"
+  | "/classes/{id}"
+  | "/classes/{id}/collections"
+  | "/classes/{id}/collections/{collection}"
+  | "/classes/{id}/comments"
+  | "/classes/{id}/comments/{comment}"
+  | "/classes/{id}/invites"
+  | "/classes/{id}/invites/{token}"
+  | "/classes/{id}/members"
+  | "/classes/{id}/settings"
+  | "/collections"
+  | "/collections/{id}"
+  | "/collections/{id}/collaborators"
+  | "/collections/{id}/items"
+  | "/collections/{id}/items/{item}"
+  | "/collections/{id}/items/{item}/revisions"
+  | "/jobs/{id}"
+  | "/jobs/{id}/cancel"
+  | "/jobs/{id}/events"
+  | "/jobs/{id}/retry"
+  | "/join/{token}"
+  | "/me"
+  | "/media/encoders"
+  | "/uploads"
+  | "/uploads/{id}"
+  | "/uploads/{id}/chunks/{position}"
+  | "/uploads/{id}/complete"
+;
+
+export interface ApiMethodMap {
+  "/admin/users": "GET" | "POST";
+  "/assessments/{id}": "GET" | "PATCH";
+  "/assessments/{id}/attempts": "GET";
+  "/assessments/{id}/secure": "GET" | "POST";
+  "/assessments/{id}/similarity": "GET" | "POST";
+  "/assessments/{id}/start": "POST";
+  "/assets": "POST";
+  "/assets/{id}": "GET";
+  "/assets/{id}/compatibility": "GET" | "POST";
+  "/assets/{id}/encode": "POST";
+  "/assets/{id}/metadata": "GET";
+  "/assets/{id}/original": "POST";
+  "/assets/{id}/preview": "GET";
+  "/assets/{id}/restore": "POST";
+  "/assets/recycle": "GET";
+  "/assistant/conversations": "POST";
+  "/assistant/conversations/{id}": "GET";
+  "/assistant/conversations/{id}/messages": "POST";
+  "/assistant/conversations/{id}/messages/stream": "POST";
+  "/assistant/options": "GET";
+  "/attempts/{id}": "GET";
+  "/attempts/{id}/answers": "PATCH";
+  "/attempts/{id}/assets/{asset}": "GET";
+  "/attempts/{id}/assets/{asset}/preview": "GET";
+  "/attempts/{id}/events": "POST";
+  "/attempts/{id}/grade": "POST";
+  "/attempts/{id}/import-code": "POST";
+  "/attempts/{id}/jobs/{job}": "GET";
+  "/attempts/{id}/jobs/{job}/events": "GET";
+  "/attempts/{id}/quality": "GET" | "POST";
+  "/attempts/{id}/quality/{report}/apply": "POST";
+  "/attempts/{id}/regrade": "POST";
+  "/attempts/{id}/reset-session": "POST";
+  "/attempts/{id}/run": "POST";
+  "/attempts/{id}/submit": "POST";
+  "/auth/admin": "POST";
+  "/auth/cas": "GET";
+  "/auth/cas/callback": "GET";
+  "/auth/ldap": "POST";
+  "/auth/logout": "POST";
+  "/auth/options": "GET";
+  "/classes": "GET" | "POST";
+  "/classes/{class}/assessment-statistics": "GET";
+  "/classes/{class}/assessments": "GET" | "POST";
+  "/classes/{class}/items/{item}/learning": "POST";
+  "/classes/{class}/progress": "GET";
+  "/classes/{class}/questions": "GET" | "POST";
+  "/classes/{class}/questions/{id}": "PATCH" | "DELETE";
+  "/classes/{class}/statistics": "GET";
+  "/classes/{id}": "GET";
+  "/classes/{id}/collections": "GET" | "POST";
+  "/classes/{id}/collections/{collection}": "DELETE";
+  "/classes/{id}/comments": "GET" | "POST";
+  "/classes/{id}/comments/{comment}": "PATCH";
+  "/classes/{id}/invites": "GET" | "POST";
+  "/classes/{id}/invites/{token}": "PATCH";
+  "/classes/{id}/members": "GET" | "POST";
+  "/classes/{id}/settings": "PATCH";
+  "/collections": "GET" | "POST";
+  "/collections/{id}": "PATCH";
+  "/collections/{id}/collaborators": "GET" | "POST";
+  "/collections/{id}/items": "GET" | "POST";
+  "/collections/{id}/items/{item}": "PATCH";
+  "/collections/{id}/items/{item}/revisions": "GET";
+  "/jobs/{id}": "GET";
+  "/jobs/{id}/cancel": "POST";
+  "/jobs/{id}/events": "GET";
+  "/jobs/{id}/retry": "POST";
+  "/join/{token}": "POST";
+  "/me": "GET";
+  "/media/encoders": "GET";
+  "/uploads": "POST";
+  "/uploads/{id}": "GET";
+  "/uploads/{id}/chunks/{position}": "PUT";
+  "/uploads/{id}/complete": "POST";
+}
+
+export type ApiMethod<P extends ApiPath> = ApiMethodMap[P];
+export type ApiRuntimePath<P extends string = ApiPath> =
+  P extends `${infer Head}{${string}}${infer Tail}` ? `${Head}${string}${ApiRuntimePath<Tail>}` : P;
+export type ApiRequestPath = ApiRuntimePath | `${ApiRuntimePath}?${string}`;
+export type OpenApiSchemaName = "Error";
+export interface ErrorResponse { error: string }
