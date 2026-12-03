@@ -475,6 +475,51 @@ async (sourcePage) => {
   await student.setViewportSize({ width: 1440, height: 900 });
 
   await student.getByRole('button', { name: resourceItemName }).click();
+  const retryImagePayload = {
+    name: 'ui-comment-retry.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=', 'base64')
+  };
+  let interruptNextImageUpload = true;
+  const interruptImageUpload = async route => {
+    const request = route.request();
+    if (interruptNextImageUpload && request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/assets') {
+      interruptNextImageUpload = false;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      await route.abort('connectionreset');
+      return;
+    }
+    await route.continue();
+  };
+  await student.route('**/api/v1/assets', interruptImageUpload);
+  await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(retryImagePayload);
+  const retryPendingImage = student.locator('.pending-image').filter({ hasText: retryImagePayload.name });
+  await retryPendingImage.waitFor({ state: 'visible' });
+  check('discussion image upload exposes progress while the request is pending',
+    await retryPendingImage.locator('progress').isVisible());
+  await retryPendingImage.getByRole('button', { name: '重试' }).waitFor({ state: 'visible', timeout: 10000 });
+  check('discussion image upload exposes retry after a connection failure',
+    (await retryPendingImage.innerText()).includes('上传连接中断，请重试'));
+  await student.unroute('**/api/v1/assets', interruptImageUpload);
+  const retryUploadResponsePromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === '/api/v1/assets' &&
+    response.ok()
+  );
+  await retryPendingImage.getByRole('button', { name: '重试' }).click();
+  const retryUploadResponse = await retryUploadResponsePromise;
+  const retryUploadPayload = await retryUploadResponse.json();
+  await retryPendingImage.waitFor({ state: 'detached' });
+  const retriedReadyImage = student.locator('img[alt="待发布图片"]');
+  await retriedReadyImage.waitFor({ state: 'visible' });
+  check('discussion image retry succeeds after the connection is restored',
+    retryUploadResponse.status() === 200 &&
+    retryUploadPayload.media_type === 'image/webp' &&
+    retryUploadPayload.state === 'ready',
+    { status: retryUploadResponse.status(), retryUploadPayload });
+  await student.getByRole('button', { name: '移除图片' }).last().click();
+  await retriedReadyImage.waitFor({ state: 'detached' });
+
   const pngPayloads = [
     { name: 'ui-comment-alpha.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=', 'base64') },
     { name: 'ui-comment-beta.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAE0lEQVR4nGNgAIL/DP8bgCQEAAA43gl4M/k1dwAAAABJRU5ErkJggg==', 'base64') }
