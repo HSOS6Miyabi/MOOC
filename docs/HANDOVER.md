@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整验证记录。当前分支新增接口类型生成并用于前端请求路径检查、Java 公开样例与教师隐藏依赖、输出比较规则、判题任务编号返回、考试重新连接与多会话冲突记录、AI 请求超时，以及视频试编码同步对照、实际参数、任务日志、显式重试和版本选择；这些新增范围在新一轮完整流程完成前保持“待测试”。阶段 1 的机构实际 CAS/LDAP、阶段 3 的真实 NVIDIA NVENC、阶段 6 的 WSL2 Ubuntu2 仍保持“待测试（目标环境）”。
+原始实施计划已经重新按阶段 6 到阶段 1 逆序审查。CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）是上一轮托管环境完整验证记录。当前分支新增接口类型生成并用于前端请求路径检查、Java 公开样例与教师隐藏依赖、输出比较规则、判题任务编号返回、考试重新连接与多会话冲突记录、管理员持久 AI 模型配置与请求超时/额度，以及视频试编码同步对照、实际参数、任务日志、显式重试和版本选择；这些新增范围在新一轮完整流程完成前保持“待测试”。阶段 1 的机构实际 CAS/LDAP、阶段 3 的真实 NVIDIA NVENC、阶段 6 的 WSL2 Ubuntu2 仍保持“待测试（目标环境）”。
 
 本轮主要新增范围包括 React Router/TanStack Query/Tailwind/shadcn/ui 公共组件、身份资料三种同步策略、同一账号跨班角色、CAS 邀请登录返回地址及 CAS/LDAP 两个会话的一致安全考试限制、资料分层目录、Markdown 独立预览/安全渲染/图片粘贴拖放/撤销重做、PDF.js 两页翻页/缩放/跨页搜索、静态 WebP 限制、讨论引用/编辑/跨班隔离、图片放大与失败重试、视频倍速和编码前后大小、安全考试学号名单导入/立即与定时生效/跨标签页同步/旧 SSE 终止及操作历史、质量审阅结构化结果/提示词/额度/优先级/计分权重、相似代码行位置、AI 课程/作业/实验上下文、班级资料检索/提示词/额度/优先级、提示词注入测试和安全考试切换时主动终止既有助教请求、未完成学习名单、分类并发限制、Worker 租约恢复、Nginx 部署、跨浏览器检查和 WSL2 Ubuntu2 目标环境验证入口。
 
@@ -18,6 +18,7 @@
 - `IMAGE_CONCURRENCY`、`VIDEO_CONCURRENCY`、`DOCUMENT_CONCURRENCY`、`MEDIA_METADATA_CONCURRENCY`。
 - `JUDGE_CONCURRENCY`、`QUALITY_CONCURRENCY`、`SIMILARITY_CONCURRENCY`。
 - `AI_MODEL_CONCURRENCY`、`AI_TIMEOUT_SECONDS`、`ASSISTANT_MODEL_PRIORITY`、`QUALITY_MODEL_PRIORITY`。
+- 模型地址、模型名、API 密钥、AI 请求超时、助教每分钟额度和代码审阅单任务调用额度可由系统管理员在页面中持久配置；对应环境变量作为初始值与回退值。
 - `ASSISTANT_CONCURRENCY`、`ASSISTANT_RATE_LIMIT_PER_MINUTE`、`ASSISTANT_PROMPT_PREFIX`。
 - `QUALITY_PROMPT_PREFIX`、`QUALITY_MAX_CALLS_PER_JOB`、`NGINX_PORT`。
 
@@ -46,7 +47,7 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `backend/src/assets.rs`、`media.rs`：上传、WebP、Office、视频处理及媒体任务。
 - `backend/src/assessment.rs`：题目、作答、提交、成绩和安全考试名单。
 - `backend/src/judging.rs`、`quality.rs`、`similarity.rs`：Java 执行、质量审阅、教师计分权重和相似位置。
-- `backend/src/assistant.rs`、`llm.rs`：AI 助教、资料检索与模型接口。
+- `backend/src/assistant.rs`、`llm.rs`、`settings.rs`：AI 助教、资料检索、模型接口与管理员持久模型配置。
 - `backend/src/worker.rs`：任务领取、租约、心跳、恢复和分类并发控制。
 - `frontend/src/main.tsx`：React Router、TanStack Query 和应用入口。
 - `frontend/src/screens`、`frontend/src/components`：业务页面、公共组件和编辑器。
