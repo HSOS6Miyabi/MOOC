@@ -159,7 +159,8 @@ pub async fn complete_with_priority(
     if config.model.trim().is_empty() {
         return Err(bad("尚未配置 AI 模型"));
     }
-    let mut body = json!({"model":config.model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
+    let mut body =
+        json!({"model":config.model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
     if json_mode {
         body["response_format"] = json!({"type":"json_object"});
     }
