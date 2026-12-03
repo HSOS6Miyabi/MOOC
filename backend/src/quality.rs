@@ -40,11 +40,9 @@ async fn reports(
     .fetch_all(&app.db)
     .await?;
     let jobs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'error',error,'progress',progress,'question_id',payload->'question_id') FROM jobs WHERE kind='quality' AND payload->>'attempt_id'=$1 ORDER BY created_at DESC LIMIT 50").bind(id.to_string()).fetch_all(&app.db).await?;
-    let max_calls_cap = std::env::var("QUALITY_MAX_CALLS_PER_JOB")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(20)
-        .clamp(1, 40);
+    let max_calls_cap = crate::settings::ai_runtime(&app)
+        .await?
+        .quality_max_calls_per_job;
     Ok(Json(
         json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap}),
     ))
@@ -60,7 +58,7 @@ async fn enqueue(
     if row.get::<String, _>("status") == "working" {
         return Err(bad("请在学生提交后审阅代码"));
     }
-    if !llm::configured() {
+    if !llm::configured(&app).await {
         return Err(bad("尚未配置 AI 服务"));
     }
     let question = crate::domain::required(&body, "question_id")?;
@@ -77,11 +75,9 @@ async fn enqueue(
     if ![1, 3, 5].contains(&rounds) {
         return Err(bad("审阅轮次应为 1、3 或 5"));
     }
-    let call_cap = std::env::var("QUALITY_MAX_CALLS_PER_JOB")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(20)
-        .clamp(1, 40);
+    let call_cap = crate::settings::ai_runtime(&app)
+        .await?
+        .quality_max_calls_per_job;
     let max_calls = body["max_calls"].as_u64().unwrap_or(call_cap);
     if max_calls < rounds || max_calls > call_cap {
         return Err(bad("模型调用额度必须不少于审阅轮次且不超过服务器上限"));
