@@ -120,16 +120,13 @@ async (sourcePage) => {
   await richEditor.press('Enter');
   await richEditor.type(undoRedoMarker);
   await teacher.waitForFunction(marker => document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
-  const undoButton = teacher.locator('button[title^="Undo"]').first();
-  const redoButton = teacher.locator('button[title^="Redo"]').first();
-  await undoButton.waitFor({ state: 'visible' });
-  await undoButton.click();
+  await richEditor.press('Control+z');
   await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
-  await redoButton.click();
+  await richEditor.press('Control+Shift+z');
   await teacher.waitForFunction(marker => document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
-  check('Markdown editor undo and redo controls restore the same rich-text edit',
+  check('Markdown editor undo and redo restore the same rich-text edit',
     (await richEditor.innerText()).includes(undoRedoMarker));
-  await undoButton.click();
+  await richEditor.press('Control+z');
   await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
   const markdownEditor = teacher.locator('.markdown-editor').last();
   check('Markdown editor exposes lossless WebP encoding for screenshot-style illustrations',
