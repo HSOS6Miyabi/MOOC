@@ -1,5 +1,14 @@
-use crate::{App, auth, domain::{Result, bad, forbidden, missing}, llm};
-use axum::{Json, Router, extract::{Path, Query, State}, http::HeaderMap, routing::{get, post}};
+use crate::{
+    App, auth,
+    domain::{Result, bad, forbidden, missing},
+    llm,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{get, post},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -7,22 +16,24 @@ use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
-        .route("/admin/overview",get(overview))
-        .route("/admin/directory",get(directory))
-        .route("/admin/classrooms",get(classrooms))
-        .route("/admin/jobs",get(jobs))
-        .route("/admin/audit",get(audit))
-        .route("/admin/users/{user}/revoke-sessions",post(revoke))
-        .route("/admin/ai-test",post(test_ai))
+        .route("/admin/overview", get(overview))
+        .route("/admin/directory", get(directory))
+        .route("/admin/classrooms", get(classrooms))
+        .route("/admin/jobs", get(jobs))
+        .route("/admin/audit", get(audit))
+        .route("/admin/users/{user}/revoke-sessions", post(revoke))
+        .route("/admin/ai-test", post(test_ai))
 }
 
 async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
-    let user = auth::current(app,headers).await?;
-    if user.platform_role!="admin" { return Err(forbidden()); }
+    let user = auth::current(app, headers).await?;
+    if user.platform_role != "admin" {
+        return Err(forbidden());
+    }
     Ok(user)
 }
 
-#[derive(Deserialize,Default)]
+#[derive(Deserialize, Default)]
 struct Filters {
     search: Option<String>,
     filter: Option<String>,
@@ -30,66 +41,121 @@ struct Filters {
 }
 
 impl Filters {
-    fn values(&self) -> (String,String,i64) {
-        (self.search.as_deref().unwrap_or("").chars().take(200).collect(),self.filter.as_deref().unwrap_or("").chars().take(80).collect(),(self.page.unwrap_or(1).clamp(1,100000)-1)*50)
+    fn values(&self) -> (String, String, i64) {
+        (
+            self.search
+                .as_deref()
+                .unwrap_or("")
+                .chars()
+                .take(200)
+                .collect(),
+            self.filter
+                .as_deref()
+                .unwrap_or("")
+                .chars()
+                .take(80)
+                .collect(),
+            (self.page.unwrap_or(1).clamp(1, 100000) - 1) * 50,
+        )
     }
 }
 
 async fn overview(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
+    admin(&app, &headers).await?;
     let counts: Value = sqlx::query_scalar("SELECT jsonb_build_object('users',(SELECT count(*) FROM users),'teachers',(SELECT count(*) FROM users WHERE platform_role='teacher'),'students',(SELECT count(*) FROM users WHERE platform_role='student'),'admins',(SELECT count(*) FROM users WHERE platform_role='admin'),'classes',(SELECT count(*) FROM classes),'active_classes',(SELECT count(*) FROM classes WHERE NOT archived),'collections',(SELECT count(*) FROM collections WHERE NOT deleted),'assets',(SELECT count(*) FROM assets WHERE recycle_at IS NULL),'asset_bytes',(SELECT COALESCE(sum(size),0) FROM assets WHERE recycle_at IS NULL),'active_sessions',(SELECT count(*) FROM sessions WHERE expires_at>now()),'queued_jobs',(SELECT count(*) FROM jobs WHERE status='queued'),'running_jobs',(SELECT count(*) FROM jobs WHERE status='running'),'failed_jobs',(SELECT count(*) FROM jobs WHERE status='failed'))").fetch_one(&app.db).await?;
     let states: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('kind',kind,'status',status,'count',count(*)) FROM jobs GROUP BY kind,status ORDER BY kind,status").fetch_all(&app.db).await?;
-    let configured = |key: &str| std::env::var(key).is_ok_and(|v|!v.trim().is_empty());
-    Ok(Json(json!({"counts":counts,"jobs":states,"services":{"database":true,"ai_configured":llm::configured(&app).await,"cas_configured":configured("CAS_URL"),"ldap_configured":configured("LDAP_URL"),"public_url":app.public_url,"identity_sync_mode":std::env::var("IDENTITY_SYNC_MODE").unwrap_or_else(|_|"refresh".into())}})))
+    let configured = |key: &str| std::env::var(key).is_ok_and(|v| !v.trim().is_empty());
+    Ok(Json(
+        json!({"counts":counts,"jobs":states,"services":{"database":true,"ai_configured":llm::configured(&app).await,"cas_configured":configured("CAS_URL"),"ldap_configured":configured("LDAP_URL"),"public_url":app.public_url,"identity_sync_mode":std::env::var("IDENTITY_SYNC_MODE").unwrap_or_else(|_|"refresh".into())}}),
+    ))
 }
 
-async fn directory(State(app): State<Arc<App>>, headers: HeaderMap, Query(filters): Query<Filters>) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
-    let (search,filter,offset)=filters.values();
+async fn directory(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(filters): Query<Filters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let (search, filter, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM users WHERE ($2='' OR platform_role=$2) AND strpos(lower(username||' '||display_name||' '||department||' '||student_no),lower($1))>0").bind(&search).bind(&filter).fetch_one(&app.db).await?;
     let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'department',u.department,'student_no',u.student_no,'platform_role',u.platform_role,'sessions',(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>now())) FROM users u WHERE ($2='' OR u.platform_role=$2) AND strpos(lower(u.username||' '||u.display_name||' '||u.department||' '||u.student_no),lower($1))>0 ORDER BY u.username,u.id LIMIT 50 OFFSET $3").bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
-async fn classrooms(State(app): State<Arc<App>>, headers: HeaderMap, Query(filters): Query<Filters>) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
-    let (search,filter,offset)=filters.values();
+async fn classrooms(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(filters): Query<Filters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let (search, filter, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM classes c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.archived=($2='archived')) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0").bind(&search).bind(&filter).fetch_one(&app.db).await?;
     let items: Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'students',(SELECT count(*) FROM members m WHERE m.class_id=c.id AND m.role='student' AND m.status='active')) FROM classes c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.archived=($2='archived')) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0 ORDER BY c.created_at DESC,c.id LIMIT 50 OFFSET $3").bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
-async fn jobs(State(app): State<Arc<App>>, headers: HeaderMap, Query(filters): Query<Filters>) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
-    let (search,filter,offset)=filters.values();
+async fn jobs(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(filters): Query<Filters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let (search, filter, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0").bind(&search).bind(&filter).fetch_one(&app.db).await?;
     let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 ORDER BY updated_at DESC,id LIMIT 50 OFFSET $3").bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
-async fn audit(State(app): State<Arc<App>>, headers: HeaderMap, Query(filters): Query<Filters>) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
-    let (search,_,offset)=filters.values();
+async fn audit(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(filters): Query<Filters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let (search, _, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0").bind(&search).fetch_one(&app.db).await?;
     let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action IN ('admin_role_updated','admin_sessions_revoked','teaching_draft_applied') THEN a.details ELSE '{}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 ORDER BY a.created_at DESC,a.id LIMIT 50 OFFSET $2").bind(search).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
-async fn revoke(State(app): State<Arc<App>>, headers: HeaderMap, Path(target): Path<Uuid>) -> Result<Json<Value>> {
-    let user=admin(&app,&headers).await?;
-    if target==user.id { return Err(bad("请使用退出登录结束当前会话")); }
-    let mut tx=app.db.begin().await?;
-    let found: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)").bind(target).fetch_one(&mut *tx).await?;
-    if !found { return Err(missing()); }
-    let count=sqlx::query("DELETE FROM sessions WHERE user_id=$1").bind(target).execute(&mut *tx).await?.rows_affected();
+async fn revoke(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(target): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = admin(&app, &headers).await?;
+    if target == user.id {
+        return Err(bad("请使用退出登录结束当前会话"));
+    }
+    let mut tx = app.db.begin().await?;
+    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)")
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !found {
+        return Err(missing());
+    }
+    let count = sqlx::query("DELETE FROM sessions WHERE user_id=$1")
+        .bind(target)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_sessions_revoked',$3)").bind(Uuid::new_v4()).bind(user.id).bind(json!({"user_id":target,"sessions":count})).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"revoked":count})))
 }
 
 async fn test_ai(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
-    let start=std::time::Instant::now();
-    llm::complete(&app,vec![json!({"role":"user","content":"Respond with OK."})],false,16).await?;
-    Ok(Json(json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()})))
+    admin(&app, &headers).await?;
+    let start = std::time::Instant::now();
+    llm::complete(
+        &app,
+        vec![json!({"role":"user","content":"Respond with OK."})],
+        false,
+        16,
+    )
+    .await?;
+    Ok(Json(
+        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()}),
+    ))
 }

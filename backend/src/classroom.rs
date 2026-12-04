@@ -241,9 +241,14 @@ async fn update_role(
     if result.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
-    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_role_updated',$3)")
-        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"user_id":target,"from":old_role,"to":role}))
-        .execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_role_updated',$3)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user.id)
+    .bind(json!({"user_id":target,"from":old_role,"to":role}))
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
