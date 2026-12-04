@@ -10,7 +10,7 @@
 - 本轮最终记录 139 个页面状态和 251 张截图，页面整体宽度检查全部通过。
 - 补充测试包括机构账号登录与失败提示、管理员入口、小尺寸窗口弹窗、成员与邀请、题库和题目编辑、真实 Office 文件转换与工作表切换、服务器及浏览器 VP9 试编码、视频播放与字幕、代码质量审阅、相似度报告、个人学习统计和移动端 AI 助教。检查使用实际应用、数据库、后台任务及测试身份和模型服务。
 - 窗口调整后等待响应式布局与图表尺寸更新，再检查页面宽度和关键操作按钮的位置。
-- CAS/LDAP 实际服务器、真实模型、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。
+- 真实模型、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。
 
 ## 当前状态
 
@@ -18,14 +18,14 @@ CI run #361 已验证：`frontend/tests/learning_events.test.mjs` 检查学习�
 
 CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试。
 
-CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是教学功能完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。CAS/LDAP 实际服务器、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
+CI run #372（GitHub Actions 47354677270，提交 `bc480ff67c0ceea45966d2f07ba6ce44a36c1ed1`）是教学功能完整自动化验证记录，12 个业务及构建测试任务和最终 `Full validation` 均成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。真实模型服务、NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
 
 本轮新增或改写后的自动化范围：
 
 | 范围 | 当前自动化 |
 | --- | --- |
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件；后端导出 OpenAPI 后由 Node 脚本重新生成前端路径/方法类型，检查仓库文件一致性，并由 `request`/`streamAssistant` 在 TypeScript 构建时约束实际调用路径 |
-| 身份与入班 | CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
+| 身份与入班 | Apereo CAS 和 OpenLDAP 实际服务、CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
 | 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程均已由 CI run #361 验证 |
 | 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
 | 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、有损或无损 WebP、透明通道、图片放大、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
@@ -38,9 +38,12 @@ CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c
 
 ## 当前完整验证
 
+[CI run #372](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270) 的 13 项任务全部成功。真实认证专项通过 40 项检查；媒体专项通过 20 项断言，三角色流程通过 92 项断言，六种浏览器配置及补充界面检查均通过。200 个访问状态 SSE 连接均成功建立并收到启用和解除通知，200 名学生全部完成考试。普通接口 P95 为 1.75 ms，集中登录 91.65 ms，开始考试 64.79 ms，保存答案 67.76 ms，提交作答 71.18 ms，HTTP 和传输错误均为 0。[本轮界面报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/artifacts/15851577112)。
+
 CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建立，并全部收到安全考试启用和解除通知。200 名学生集中登录、开始考试、保存和提交均成功（200/200），HTTP 错误和传输错误均为 0。在保持实时连接的情况下，普通 `/api/v1/me` P95 为 2.84 ms，集中登录 P95 为 149.95 ms，开始考试 81.15 ms，保存 85.46 ms，提交 104.44 ms。上述各项请求的 P95 均低于 500 ms。
 
 - `Build and unit tests`：Rust 格式检查、已测试后端二进制、OpenAPI 前端类型一致性、前端构建缓存和部署配置检查成功。
+- `Real Apereo CAS and OpenLDAP`：实际认证服务器的 40 项检查全部通过（CI run #372）。
 - `Identity, classroom, learning, and assessment HTTP`：CAS/LDAP 模拟协议、统一身份、教学班权限、共享内容、内容回收、学习统计筛选、作业考试和安全考试完整回归成功。
 - `AI tutoring and assessment context`：课程/作业/实验上下文、资料引用位置、管理员模型配置运行时生效、考试禁用和学术诚信限制成功。
 - `Quality review and similarity analysis`：结构化/文本审阅、调用额度、模型信息留存、重试、相似度及相似行位置成功。
@@ -57,12 +60,13 @@ CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建�
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #361 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #372 为准。
 
 ## 完整验证覆盖脚本
 
 - `tests/classroom_identity_http.ps1`
 - `tests/identity_sync_modes.ps1`
+- `tests/real_identity_integration.py`（Apereo CAS 7.3.8.3、OpenLDAP 2.6.10；OpenLDAP 测试镜像定义为 `tests/real-identity/OpenLDAP.Dockerfile`）
 - `tests/learning_content_http.ps1`
 - `tests/assessment_http.ps1`
 - `tests/assistant_http.ps1`
@@ -83,6 +87,12 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 
 CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose 配置、前端冻结锁文件安装、浏览器 FFmpeg Release 运行时及固定源码包、Piston Release 镜像及固定源码包。
 
+## CAS/LDAP 认证验收
+
+[CI run #372 的 Real Apereo CAS and OpenLDAP 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/job/145116788923)通过全部 40 项检查。专项使用 Apereo CAS 7.3.8.3 官方容器、基于 Debian 13 构建的 OpenLDAP 2.6.10 非 root 容器，以及独立 PostgreSQL 17 数据库。认证服务端口仅绑定测试主机回环地址，CAS 使用 HTTP，LDAP 使用本地明文 LDAP 测试连接。CAS 静态测试账号与 LDAP 目录账号具有不同登录标识，通过 LDAP 资料查询统一至相同的内部用户。
+
+验证范围包括 CAS 2.0/3.0 真实服务票据、密码错误及票据重放拒绝、LDAP 服务账号查询和用户绑定、账号归并与属性映射、三种身份同步策略、邀请入班、安全考试访问限制和应急管理员。CI 的原有模拟协议与身份接口回归同时保留。测试脚本负责启动、检查和清理独立认证服务，并归档服务日志及结果 JSON。[认证报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/artifacts/15852261178)。R02 已验证。
+
 ## 移动端验收
 
 [CI run #370](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47261135234) 的 12 项任务全部成功。Playwright 六种浏览器配置均通过主要教学流程，移动端使用 Pixel 7（412×915，Chromium）和 iPhone 15（393×852，WebKit），分别通过 11 项流程和布局检查。按项目验收要求，R16 已验证。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47261135234/artifacts/15806747434)。
@@ -94,12 +104,12 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 - 真实模型服务：使用配置好的模型接口验证助教与代码质量审阅的实际响应、引用、格式纠正、额度和学术诚信限制。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
-- CAS/LDAP：使用独立 CAS 实际服务器和 LDAP 目录检查登录、统一内部身份、属性映射以及 `IDENTITY_SYNC_MODE` 三种同步策略。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
 
 ## 构建缓存
 
 浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存。三层源码哈希缓存已由 run #334 完成性能验证，并在 run #351 中继续复用：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动命中缓存时会跳过 Rust 检查/单元测试/编译、pnpm 安装和前端构建；下游任务直接按精确缓存键恢复构建产物，取消约 49 MB 的后端 artifact 上传与重复下载。run #334 的 `Build and unit tests` 约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。run #351 继续使用这些缓存，同时执行了全部业务完整流程；缓存本身不替代业务测试。
+
 
 ## Dify 与智慧学情专项
 

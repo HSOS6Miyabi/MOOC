@@ -167,6 +167,7 @@ def run():
     saved = call(dify, teacher, "PATCH", cfg)
     assert saved["mode"] == "chat" and "app-key" not in json.dumps(saved)
     assert call(dify + "/test", teacher, "POST", {"query": "循环"})["ok"]
+    cid = conversation()
     reply = ask(cid, "请解释另一个循环概念")
     assert state["chat"] == 2 and "终止条件" in reply["content"]
     assert any(s["title"] == "应用讲义" for s in reply["sources"])

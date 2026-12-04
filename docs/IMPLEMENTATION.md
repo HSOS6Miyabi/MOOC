@@ -10,20 +10,22 @@
 
 ## 当前完整验证状态
 
+[CI run #372](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270) 的全部 13 项任务成功，包括独立真实 CAS/LDAP 认证专项、六种浏览器配置复测及最终 `Full validation`。当前 23 项需求中，19 项已通过验收，4 项待测试。
+
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
-统一文件存储接口、独立浏览器编码工作页、全站 AI 助教及教学班选择器、学生正式判题 SSE、服务器可用编码器检查、六种浏览器配置的主要教学流程均已通过 CI run #361。真实模型服务、CAS/LDAP 实际服务器、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。Android Chrome 和 iOS Safari 移动设备配置已通过 CI run #370，符合移动端验收要求。
+统一文件存储接口、独立浏览器编码工作页、全站 AI 助教及教学班选择器、学生正式判题 SSE、服务器可用编码器检查、六种浏览器配置的主要教学流程均已通过 CI run #361。真实模型服务、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。CAS/LDAP 已通过 [CI run #372 的真实认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/job/145116788923)，Apereo CAS 7.3.8.3 与 OpenLDAP 2.6.10 的 40 项检查全部成功。Android Chrome 和 iOS Safari 移动设备配置已通过 CI run #370。
 
-CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。本轮新增的 OpenAPI 前端类型约束、Java 公开样例与教师隐藏依赖、JUnit 测试类权重、输出比较规则、判题任务编号、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率以及代码审阅模型信息均已纳入该完整流程。CAS/LDAP 实际服务器、真实 NVIDIA NVENC 和 WSL2 Ubuntu2/cgroup v2 仍需完成相应测试，因此继续按“待测试（目标环境）”管理。
+CI run #372（GitHub Actions 47354677270，提交 `bc480ff67c0ceea45966d2f07ba6ce44a36c1ed1`）是当前托管 Linux 完整验证记录，12 个业务及构建测试任务和最终 `Full validation` 均成功。本轮新增的 OpenAPI 前端类型约束、Java 公开样例与教师隐藏依赖、JUnit 测试类权重、输出比较规则、判题任务编号、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率以及代码审阅模型信息均已纳入该完整流程。真实模型服务、NVIDIA NVENC 和 WSL2 Ubuntu2/cgroup v2 仍需完成相应测试，因此继续按“待测试（目标环境）”管理。
 
 | 阶段 | 当前实现范围 | 当前状态 |
 | --- | --- | --- |
-| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn/ui 源码组件与公共业务组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略、同一账号跨班角色、CAS 邀请登录返回地址；Docker Compose、Nginx/Caddy | 待测试（独立 CAS/LDAP 实际服务器；模拟协议回归已由 CI run #361 验证） |
-| 2 | 统一文件存储接口、共享课程集与资料集、分层资料目录、Markdown 可视化/源码/预览/撤销重做、自动保存与修订、WebP 有损/无损、讨论引用/编辑/回复/附件/恢复/跨班隔离、Office/PDF.js 翻页/缩放/搜索、XLSX 多工作表只读表格预览 | 已验证（CI run #361） |
-| 3 | 独立浏览器编码工作页、浏览器多线程 VP9、服务器 VP9/NVENC、试编码同位置画面对照、实际参数与参数模板、编码任务日志、编码前后大小与版本选择、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、远程媒体 Worker 部署、学习记录与完成条件 | 待测试（目标环境真实 NVIDIA H.264/HEVC NVENC；学习记录、浏览器编码、CPU 编码及能力检测已由 CI run #361 验证） |
-| 4 | 统一作业考试、题库、随机组卷、作业截止时间默认策略、多次提交/迟交/成绩策略、Java 21/JUnit、公开样例、教师隐藏依赖源码、测试权重与输出比较规则、提交/重新判分任务编号、SSE 任务进度、题目附件、安全考试访问状态 SSE、重新连接与多会话冲突记录、学号名单导入、跨标签页与实时连接限制、启用/替换/解除操作历史 | 已验证（CI run #361） |
-| 5 | Rust 质量审阅、结构化结果优先与文本兼容、单轮默认/多轮中位数、提示词/额度/优先级、实际模型信息留存、教师可选计分权重、相似度及相似行位置、AI 助教资料检索与集合/章节/正文/文档/字幕引用位置、额度/优先级/请求超时、管理员持久模型配置、状态切换时主动终止助教请求与学术诚信限制 | 待测试（真实模型服务；托管模拟模型和全站助教流程已由 CI run #361 验证） |
-| 6 | 学习统计参与人数/完成率/有效时长/活跃度/未完成名单及集合/课程/学生/时间筛选，考试提交率/缺考/平均分/及格率/成绩分布/题目/知识点/Java 通过率及筛选，CSV 导出、备份恢复、200 人并发、Nginx 部署、跨浏览器与移动设备检查、Worker 中断恢复、源码哈希构建缓存、WSL2 Ubuntu2/cgroup v2 集成 | 待测试（WSL2 Ubuntu2/cgroup v2；托管 Linux、部署、备份恢复、容量及六种浏览器配置的主要教学流程已验证，移动端验收见 CI run #370） |
+| 1 | React + TypeScript + Vite、React Router、TanStack Query、Tailwind CSS、shadcn/ui 源码组件与公共业务组件；Rust/Axum/Tokio/SQLx/PostgreSQL；CAS/LDAP、本地管理员、身份同步策略、同一账号跨班角色、CAS 邀请登录返回地址；Docker Compose、Nginx/Caddy | 已验证（CI run #372，独立 Apereo CAS 和 OpenLDAP 实际服务集成及原有身份接口回归均通过） |
+| 2 | 统一文件存储接口、共享课程集与资料集、分层资料目录、Markdown 可视化/源码/预览/撤销重做、自动保存与修订、WebP 有损/无损、讨论引用/编辑/回复/附件/恢复/跨班隔离、Office/PDF.js 翻页/缩放/搜索、XLSX 多工作表只读表格预览 | 已验证（CI run #372） |
+| 3 | 独立浏览器编码工作页、浏览器多线程 VP9、服务器 VP9/NVENC、试编码同位置画面对照、实际参数与参数模板、编码任务日志、编码前后大小与版本选择、字幕、倍速/续播、分片恢复、上传进度、H.264 兼容文件、远程媒体 Worker 部署、学习记录与完成条件 | 待测试（目标环境真实 NVIDIA H.264/HEVC NVENC；学习记录、浏览器编码、CPU 编码及能力检测已由 CI run #372 验证） |
+| 4 | 统一作业考试、题库、随机组卷、作业截止时间默认策略、多次提交/迟交/成绩策略、Java 21/JUnit、公开样例、教师隐藏依赖源码、测试权重与输出比较规则、提交/重新判分任务编号、SSE 任务进度、题目附件、安全考试访问状态 SSE、重新连接与多会话冲突记录、学号名单导入、跨标签页与实时连接限制、启用/替换/解除操作历史 | 已验证（CI run #372） |
+| 5 | Rust 质量审阅、结构化结果优先与文本兼容、单轮默认/多轮中位数、提示词/额度/优先级、实际模型信息留存、教师可选计分权重、相似度及相似行位置、AI 助教资料检索与集合/章节/正文/文档/字幕引用位置、额度/优先级/请求超时、管理员持久模型配置、状态切换时主动终止助教请求与学术诚信限制 | 待测试（真实模型服务；托管模拟模型和全站助教流程已由 CI run #372 验证） |
+| 6 | 学习统计参与人数/完成率/有效时长/活跃度/未完成名单及集合/课程/学生/时间筛选，考试提交率/缺考/平均分/及格率/成绩分布/题目/知识点/Java 通过率及筛选，CSV 导出、备份恢复、200 人并发、Nginx 部署、跨浏览器与移动设备检查、Worker 中断恢复、源码哈希构建缓存、WSL2 Ubuntu2/cgroup v2 集成 | 待测试（WSL2 Ubuntu2/cgroup v2；托管 Linux、部署、备份恢复、容量及六种浏览器配置的主要教学流程已验证，移动端验收见 CI run #372） |
 
 ## 已按原始计划实现的工作
 
@@ -71,7 +73,7 @@ CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c
 - 资料集使用规范化目录路径组织内容，并拒绝 `.`、`..` 路径段；学习统计增加明确的未完成学生筛选与导出。
 - 身份资料同步增加 `IDENTITY_SYNC_MODE=refresh|fill_missing|preserve`，并新增三种模式分别启动 API 的 LDAP 登录回归。
 - 课堂专项明确覆盖同一账号在不同教学班分别作为教师和学生：平台教师在其学生身份教学班中可以读取课程，但不能管理成员或设置。
-- CAS 登录会把安全校验后的 `/join/{token}` 写入服务器保存的 CAS service，回调成功后返回原邀请地址；外部地址和其他返回目标均回退到首页。该变更的模拟 CAS 回归已由 CI run #361 验证；独立 CAS 服务器的集成测试纳入认证验收。
+- CAS 登录会把安全校验后的 `/join/{token}` 写入服务器保存的 CAS service，回调成功后返回原邀请地址；外部地址和其他返回目标均回退到首页。模拟协议回归与独立 Apereo CAS 服务的实际邀请登录流程均已通过。
 - 身份专项在 CAS 与 LDAP 映射到同一内部用户后临时启用同一安全考试策略，分别用两个登录会话验证一致的 `required_exam_id` 和 423 访问限制，直接覆盖两种登录方式下的安全考试限制。
 - 图片、视频、文档、媒体信息、Java 判题、质量审阅和相似度任务分别限制并发；质量审阅专项增加队列积压、Worker 过期租约恢复和模型服务故障有限重试。
 - 增加 Nginx Compose 部署及健康、COOP/COEP 检查；浏览器兼容自动化扩展到桌面 Chromium、Microsoft Edge、Firefox、WebKit，以及 Android Chrome、iOS Safari 对应 Playwright 设备。
@@ -81,14 +83,14 @@ CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）曾作为上一轮托管环境完整验证记录，12 个任务全部成功。CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）也完成了当时范围内的 12 个任务及最终 `Full validation`。当前状态统一以 CI run #361 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）曾作为上一轮托管环境完整验证记录，12 个任务全部成功。CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）也完成了当时范围内的 12 个任务及最终 `Full validation`。当前状态统一以 CI run #372 为准。
 
 ## 外部环境验证
 
 | 项目 | 当前状态 | 目标环境完整流程 |
 | --- | --- | --- |
 | NVIDIA NVENC | 待测试（目标环境） | 在带 `self-hosted, linux, x64, nvidia` 标签并配置 NVIDIA Container Toolkit 的 Runner 上执行 H.264 NVENC 与 HEVC NVENC 实际编码 |
-| CAS/LDAP 实际服务器 | 待测试 | 使用独立 CAS 服务器与 LDAP 目录完成登录、统一身份、资料属性映射和同步策略检查 |
+| CAS/LDAP 实际服务器 | 已验证（CI run #372） | Apereo CAS 7.3.8.3、OpenLDAP 2.6.10；真实票据、LDAP 绑定、统一身份、属性映射、三种同步策略、邀请和考试限制；[40 项检查报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/artifacts/15852261178) |
 | 真实模型服务 | 待测试（目标环境） | 在配置好的模型服务上验证助教与代码质量审阅，包括格式纠正、额度和学术诚信限制 |
 | 移动端浏览器 | 已验证（CI run #370） | Playwright Pixel 7（412×915，Chromium）及 iPhone 15（393×852，WebKit）的主要教学流程与布局检查 |
 | WSL2 Ubuntu2 | 待测试（目标环境） | 在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，检查 Ubuntu2、cgroup v2、Docker/Compose，并完成生产 Compose、媒体 Worker 和备份恢复流程 |
@@ -103,6 +105,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 ## 文档入口
 
 需求逐项状态见 REQUIREMENTS.md；测试范围见 TESTING.md；配置见 CONFIGURATION.md；部署与恢复见 DEPLOYMENT.md；接口与交接入口见 API.md、HANDOVER.md。
+
 
 ## Dify 教学班接入
 

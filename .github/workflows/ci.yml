@@ -172,7 +172,7 @@ jobs:
           path: frontend/dist
           key: smartcourse-frontend-dist-v1-${{ runner.os }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}-${{ hashFiles('frontend/package.json', 'frontend/pnpm-lock.yaml', 'frontend/index.html', 'frontend/encoding.html', 'frontend/tsconfig.json', 'frontend/vite.config.ts', 'frontend/components.json', 'frontend/src/**', 'frontend/public/**') }}
       - name: Rust format check
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all -- --check || { cargo fmt --all; git diff --no-color -- backend/src; exit 1; }
       - name: Restore cached backend binary
         if: steps.backend-binary-cache.outputs.cache-hit == 'true'
         run: |
@@ -1004,6 +1004,54 @@ jobs:
             .local/delivery-vite.log
             .local/media-worker.log
 
+  real-identity-regression:
+    name: Real Apereo CAS and OpenLDAP
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Install OpenLDAP and integration tools
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y ldap-utils postgresql-client
+      - name: Run real authentication integration
+        run: python3 -u tests/real_identity_integration.py
+      - name: Upload identity test report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: real-identity-regression
+          if-no-files-found: warn
+          path: |
+            .local/real-identity/result.json
+            .local/real-identity/*.log
+          include-hidden-files: true
+
   full-validation:
     name: Full validation
     if: always()
@@ -1012,6 +1060,7 @@ jobs:
       - build-and-unit
       - assistant-regression
       - core-http-regression
+      - real-identity-regression
       - analysis-regression
       - browser-regression
       - java-runtime-regression
