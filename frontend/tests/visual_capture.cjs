@@ -29,9 +29,15 @@ function createCapture(group) {
     });
     const base = path.join(directory, key);
     const options = { type: 'jpeg', quality: 86, animations: 'disabled', timeout: 20000 };
-    await page.screenshot({ ...options, path: base + '.jpg', fullPage: true });
     if (state.documentHeight > state.viewport.height + 50 || state.dialogs.length) {
       await page.screenshot({ ...options, path: base + '-viewport.jpg' });
+    }
+    await page.evaluate(() => window.scrollTo(0,0));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    try {
+      await page.screenshot({ ...options, path: base + '.jpg', fullPage: true });
+    } finally {
+      await page.evaluate(y => window.scrollTo(0,y),state.scrollY);
     }
     fs.writeFileSync(base + '.json', JSON.stringify(state, null, 2) + '\n');
     console.log('[visual] ' + group + '/' + key + ' ' + state.viewport.width + 'x' + state.viewport.height + ' document=' + state.documentWidth + 'x' + state.documentHeight);
