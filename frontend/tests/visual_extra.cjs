@@ -52,12 +52,32 @@ async function main(){
   await target.waitFor({state:'visible',timeout:30000});
   return {engine,target};
  }
- async function fillSource(page,code,value){
+ async function focusSource(page,code){
   const {engine,target}=await waitSource(code);
+  if(engine==='codemirror')await target.focus();
+  else{await target.click();await code.locator('.monaco-editor textarea.inputarea').focus();}
+ }
+ async function fillSource(page,code,value){
+  await page.evaluate(value=>navigator.clipboard.writeText(value),value);
+  await focusSource(page,code);
+  await page.keyboard.press('Control+A');
   const start=performance.now();
-  if(engine==='codemirror')await target.fill(value);
-  else{await target.click();await code.locator('.monaco-editor textarea.inputarea').focus();await page.keyboard.press('Control+A');await page.keyboard.insertText(value);}
+  await page.keyboard.press('Control+V');
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   return Math.round(performance.now()-start);
+ }
+ async function readSource(page,code){
+  await focusSource(page,code);
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+C');
+  return page.evaluate(()=>navigator.clipboard.readText());
+ }
+ async function saveQuestion(page){
+  const response=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/questions'));
+  await page.getByRole('button',{name:'保存到教学班题库'}).click();
+  const result=await response;
+  assert.ok(result.ok(),'Question API accepts Java source');
+  return (await result.json()).spec;
  }
  async function hit(locator){
   await locator.scrollIntoViewIfNeeded();
@@ -142,10 +162,9 @@ async function main(){
   check('desktop loads Monaco without requesting the mobile editor module',editorPerformance.desktopResources.some(entry=>entry.name.includes('DesktopCodeEditor'))&&!editorPerformance.desktopResources.some(entry=>entry.name.includes('MobileCodeEditor')));
   const junitSource='import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest {\n'+Array.from({length:1200},(_,i)=>'    // Performance verification line '+(i+1)).join('\n')+'\n    @Test void example() { assertEquals(2, 1 + 1); }\n}';
   editorPerformance.sourceCharacters=junitSource.length;
-  editorPerformance.desktopLongSourceEditMs=await fillSource(teacher,source,junitSource);
-  await teacher.keyboard.press('Control+Home');
-  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="junit"] .view-lines')?.textContent?.includes('public class MainTest'),null,{timeout:10000});
-  check('desktop editor accepts a long Java source document',(await source.locator('.monaco-editor .view-lines').innerText()).includes('public class MainTest'));
+  editorPerformance.desktopLongSourcePasteMs=await fillSource(teacher,source,junitSource);
+  check('desktop accepts the full long Java source through a clipboard paste',await readSource(teacher,source)===junitSource);
+  check('desktop long source is accepted and stored by the question API',(await saveQuestion(teacher)).junit[0].content===junitSource);
   const switches=performance.now();
   for(let i=1;i<12;i++)await junit.getByRole('button',{name:'添加 JUnit 文件'}).click();
   await waitSource(source);
@@ -155,25 +174,22 @@ async function main(){
   await junit.getByRole('button',{name:'MainTest.java',exact:true}).click();
   await waitSource(source);
   editorPerformance.desktopFileSwitchMs=Math.round(performance.now()-switchStart);
-  await teacher.keyboard.press('Control+Home');
-  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="junit"] .view-lines')?.textContent?.includes('MainTest'),null,{timeout:10000});
-  check('switching files restores the original Java source',(await source.locator('.monaco-editor .view-lines').innerText()).includes('MainTest'));
+  check('switching files restores the complete original Java source',await readSource(teacher,source)===junitSource);
+  const twelve=await saveQuestion(teacher);
+  check('all twelve source files are stored by the question API',twelve.junit.length===12&&twelve.junit[0].content===junitSource&&twelve.junit[11].name==='MainTest12.java');
   await teacher.setViewportSize({width:390,height:844});
   await source.locator('.cm-content').waitFor({state:'visible',timeout:30000});
   const mobileSource='import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest { @Test void example() { assertEquals(4, 2 + 2); } }';
+  check('mobile opens the complete long Java source',await readSource(teacher,source)===junitSource);
   editorPerformance.mobileSourceEditMs=await fillSource(teacher,source,mobileSource);
-  check('mobile uses one editable CodeMirror instance',await question.locator('.cm-content').count()===1&&await question.locator('.monaco-editor').count()===0&&(await source.locator('.cm-content').innerText()).includes('assertEquals(4'));
+  check('mobile uses one editable CodeMirror instance',await question.locator('.cm-content').count()===1&&await question.locator('.monaco-editor').count()===0&&await readSource(teacher,source)===mobileSource);
   editorPerformance.mobileResources=await sourceResources(teacher);
   check('mobile module is requested only after switching to mobile',editorPerformance.mobileResources.some(entry=>entry.name.includes('MobileCodeEditor')));
   await teacher.setViewportSize({width:1440,height:900});
   await source.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
-  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="junit"] .view-lines')?.textContent?.includes('assertEquals(4'),null,{timeout:10000});
-  check('desktop and mobile edits share the same source state',(await source.locator('.monaco-editor .view-lines').innerText()).includes('assertEquals(4'));
-  const bankRequest=teacher.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/questions'));
-  const bankResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/questions'));
-  await teacher.getByRole('button',{name:'保存到教学班题库'}).click();
-  const saved=(await bankRequest).postDataJSON();
-  check('all twelve source files including mobile edits are saved through the real question API',(await bankResponse).ok()&&saved.junit.length===12&&saved.junit[0].content===mobileSource&&saved.junit[11].name==='MainTest12.java');
+  check('desktop and mobile edits share the same complete source state',await readSource(teacher,source)===mobileSource);
+  const saved=await saveQuestion(teacher);
+  check('all twelve source files including mobile edits are saved through the real question API',saved.junit.length===12&&saved.junit[0].content===mobileSource&&saved.junit[11].name==='MainTest12.java');
   await snap(teacher,'09-junit-editor',source);
   await teacher.locator('.editor-actions').getByRole('button',{name:'取消'}).click();
   await teacher.context().close();
