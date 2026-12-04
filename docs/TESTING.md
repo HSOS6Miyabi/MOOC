@@ -138,3 +138,7 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 ## 教师工作台、建设指标与系统管理
 
 `tests/teaching_workspace.integration.mjs` 及 `frontend/tests/ui_final_full_flow.js` 的联合业务验证已通过 CI run #398，包括五种草稿工具、题库与课程发布、权限、建设指标计算、管理员操作及移动端布局。
+
+## 课程助教、使用统计与多主体评价专项
+
+`frontend/tests/course_assistant_evaluation.cjs` 在实际 API、PostgreSQL、Vite、Chromium 和模拟模型服务中创建独立教学班，验证助教设置、课程引用、附加上下文、历史会话、权限隔离、提问统计、暂停状态，以及三名学生的自评互评、教师评价、权重计算和成绩公布。截图与布局记录归档在 `ui-visual-audit/course-assistant-evaluation`，包含桌面 1440×900 和移动端 393×852 页面。测试所用课程、用户及模型回复均为合成数据。部署方的实际 Dify 连接仍需使用其服务完成验证。

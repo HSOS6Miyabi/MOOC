@@ -6,7 +6,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 29 项需求中，25 项通过验收，R09、R22、R27、R28 共 4 项待测试。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
+当前 32 项需求中，25 项通过验收，R09、R22、R27、R28、R30、R31、R32 共 7 项待测试。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -41,3 +41,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R29 | 自动预警、规则配置、响应时限、教师干预、学生通知确认及效果比较 | 已验证（CI run #398） | 预警完整流程 HTTP、单元、浏览器 |
 
 CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
+
+| R30 | 课程专属 AI 助教：教学班配置、课程上下文、Dify 接入、会话历史和学术诚信控制 | 已实现，专项测试待完成 | frontend/tests/course_assistant_evaluation.cjs、tests/assistant_http.ps1、tests/dify_insights_http.py |
+| R31 | 助教使用统计：时段、每日趋势、人数、会话数、结果分类、上下文及成员统计、CSV | 已实现，专项测试待完成 | frontend/tests/course_assistant_evaluation.cjs |
+| R32 | 多主体评价：教师评价、学生自评、匿名互评、智能评测、权重、评价标准、成绩公布与导出 | 已实现，专项测试待完成 | Rust evaluation 单元测试、frontend/tests/course_assistant_evaluation.cjs |

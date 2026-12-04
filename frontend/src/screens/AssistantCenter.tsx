@@ -15,10 +15,10 @@ export default function AssistantCenter({classId}:{classId:string}){
   try{
    const [usage,config]=await Promise.all([request<Usage>(`${base}/assistant-usage?days=${days}`,'GET',undefined,signal),request<Settings>(`${base}/assistant`,'GET',undefined,signal)]);
    if(signal?.aborted)return;
-   setData(usage);setSaved(config);setSettings(previous=>previous&&tab==='settings'?previous:config);
+   setData(usage);setSaved(config);setSettings(config);
   }catch(e){if(!signal?.aborted)setError((e as Error).message);}
   finally{if(!signal?.aborted)setLoading(false);}
- },[base,days,tab]);
+ },[base,days]);
  useEffect(()=>{const controller=new AbortController();void refresh(controller.signal);return()=>controller.abort();},[refresh]);
  const dirty=!!settings&&!!saved&&['name','welcome','instructions','enabled'].some(k=>settings[k as keyof Settings]!==saved[k as keyof Settings]);
  const members=useMemo(()=>data?.members.filter(m=>m.display_name.toLowerCase().includes(filter.toLowerCase()))||[],[data,filter]);

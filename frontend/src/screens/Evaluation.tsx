@@ -77,7 +77,7 @@ function Activity({assessment,manage}:{assessment:Assessment;manage:boolean}){
  const state=data.policy.state;
  const weights=data.policy.weights;
  const own=data.items.find(i=>i.kind==='self'),peer=data.items.filter(i=>i.kind==='peer');
- const complete=data.items.filter(item=>item.result?.final_score!=null).length;
+ const complete=data.items.filter(item=>item.result?.final_score!=null&&item.result.missing.length===0).length;
  return <div className="evaluation-activity"><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  <Panel><div className="section-actions"><div><span className="pill">{statusLabel[state]}</span><h3>{assessment.title}</h3></div><button className="secondary" disabled={busy||loading||dirty} onClick={()=>void load()}><RefreshCw size={16}/>刷新</button></div>{state==='unavailable'?<Empty>教师尚未开放多主体评价。</Empty>:<p className="muted">综合成绩独立于原作业评分。各主体按百分制评分，按教师设定的权重计算。</p>}</Panel>
  {manage&&state==='draft'&&<Panel title="评价设置"><form onSubmit={e=>{e.preventDefault();void save();}}><fieldset className="course-feature-fieldset" disabled={busy}>

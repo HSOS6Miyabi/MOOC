@@ -515,6 +515,12 @@ jobs:
           cat .local/browser-vite.log || true
           cat .local/ai-mock.log || true
           exit 1
+      - name: Verify course assistant and multi-source evaluation
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/course_assistant_evaluation.cjs
       - name: Run browser VP9 and upload regression
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
