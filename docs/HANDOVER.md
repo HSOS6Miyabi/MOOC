@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；人工逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。实际机构 Dify 服务仍需 R27 的目标环境测试。
+[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；使用视觉模型逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。实际机构 Dify 服务仍需 R27 的目标环境测试。
 
 学习记录串行提交与重试、断点位置保护及安全考试访问状态 SSE 已通过 CI run #361 的单元、HTTP、浏览器和容量测试。200 个实时连接均收到启用与解除通知，200 名学生成功完成考试。
 

@@ -6,7 +6,7 @@
 
 HTTP 回归覆盖会话隔离、搜索与重命名、历史分页及删除、考试限制、问答草稿权限、批量导入事务、发布、资料停用及 Dify 联合检索。浏览器专项使用教师与学生实际登录会话、真实 API 和 PostgreSQL，生成问答编辑、发布、导入、资料清单、检索结果、历史列表、重命名、恢复及删除等桌面和移动端截图（29–31 系列）。实际机构 Dify 服务验证仍见独立目标环境测试。
 
-[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；人工逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。实际机构 Dify 服务仍需 R27 的目标环境测试。
+[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；使用视觉模型逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。实际机构 Dify 服务仍需 R27 的目标环境测试。
 
 ## 界面截图与交互验证
 
