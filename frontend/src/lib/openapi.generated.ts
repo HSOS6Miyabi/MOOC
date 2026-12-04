@@ -13,6 +13,9 @@ export type ApiPath =
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
+  | "/assessments/{id}/evaluation"
+  | "/assessments/{id}/evaluation/{target}"
+  | "/assessments/{id}/evaluation/reviews"
   | "/assessments/{id}/secure"
   | "/assessments/{id}/similarity"
   | "/assessments/{id}/start"
@@ -54,6 +57,9 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
+  | "/classes/{class}/assistant"
+  | "/classes/{class}/assistant-conversations"
+  | "/classes/{class}/assistant-usage"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
@@ -121,6 +127,9 @@ export interface ApiMethodMap {
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
+  "/assessments/{id}/evaluation": "GET" | "POST" | "PATCH";
+  "/assessments/{id}/evaluation/{target}": "GET";
+  "/assessments/{id}/evaluation/reviews": "POST";
   "/assessments/{id}/secure": "GET" | "POST";
   "/assessments/{id}/similarity": "GET" | "POST";
   "/assessments/{id}/start": "POST";
@@ -162,6 +171,9 @@ export interface ApiMethodMap {
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
+  "/classes/{class}/assistant": "GET" | "PATCH";
+  "/classes/{class}/assistant-conversations": "GET";
+  "/classes/{class}/assistant-usage": "GET";
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";

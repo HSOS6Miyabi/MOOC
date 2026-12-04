@@ -1,12 +1,10 @@
 ALTER TABLE ai_conversations ADD COLUMN title text NOT NULL DEFAULT '';
 ALTER TABLE ai_conversations ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
 ALTER TABLE ai_conversations ADD COLUMN deleted_at timestamptz;
-ALTER TABLE ai_messages ADD COLUMN context_count integer NOT NULL DEFAULT 0;
 UPDATE ai_conversations c SET
  title=COALESCE((SELECT left(m.content,120) FROM ai_messages m WHERE m.conversation_id=c.id AND m.role='user' ORDER BY m.created_at,m.id LIMIT 1),''),
  updated_at=COALESCE((SELECT max(m.created_at) FROM ai_messages m WHERE m.conversation_id=c.id),c.created_at);
 CREATE INDEX ai_conversation_owner_history ON ai_conversations(user_id,class_id,updated_at DESC,id DESC) WHERE deleted_at IS NULL;
-CREATE INDEX ai_message_conversation_history ON ai_messages(conversation_id,created_at DESC,id DESC);
 CREATE TABLE class_faq (
  id uuid PRIMARY KEY,
  class_id uuid NOT NULL REFERENCES classes(id) ON DELETE CASCADE,

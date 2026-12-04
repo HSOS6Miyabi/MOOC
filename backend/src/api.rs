@@ -33,6 +33,8 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::learning::routes())
         .merge(crate::assessment::routes())
         .merge(crate::assistant::routes())
+        .merge(crate::assistant_management::routes())
+        .merge(crate::evaluation::routes())
         .merge(crate::dify::routes())
         .merge(crate::knowledge::routes())
         .merge(crate::insights::routes())

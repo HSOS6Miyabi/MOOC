@@ -12,6 +12,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [open,setOpen]=useState(false);
  const [available,setAvailable]=useState(false);
  const [configured,setConfigured]=useState(false);
+ const [enabled,setEnabled]=useState(true),[assistantName,setAssistantName]=useState('课程 AI 助教'),[welcome,setWelcome]=useState('');
  const [historyAvailable,setHistoryAvailable]=useState(false),[showHistory,setShowHistory]=useState(false),[conversationTitle,setConversationTitle]=useState(''),[conversationContext,setConversationContext]=useState(''),[hasMore,setHasMore]=useState(false),[historyLoading,setHistoryLoading]=useState(false),[olderLoading,setOlderLoading]=useState(false);
  const storageKey=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
  const [conversation,setConversation]=useState<string|null>(null);
@@ -28,14 +29,16 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
 
  useEffect(()=>{
   let active=true;
-  const check=()=>void request('/assistant/options').then(value=>{
+  setAvailable(false);setHistoryAvailable(false);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');
+  const check=()=>void request(classId?`/classes/${classId}/assistant`:'/assistant/options').then(value=>{
    if(!active)return;
-   setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);
+   setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
    if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
   }).catch(()=>{if(active){setAvailable(false);setHistoryAvailable(false);}});
   check();
   const timer=setInterval(check,15000);
-  return()=>{active=false;clearInterval(timer);};
+  window.addEventListener('course-assistant-settings-changed',check);
+  return()=>{active=false;clearInterval(timer);window.removeEventListener('course-assistant-settings-changed',check);};
  },[classId]);
  useEffect(()=>()=>{generation.current++;streamController.current?.abort();streamController.current=null;},[]);
  useEffect(()=>{
@@ -112,7 +115,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
    const pendingId='pending-ai-'+crypto.randomUUID();
-   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount},{id:pendingId,role:'assistant',content:'',sources:[]}]);
+   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,role:'assistant',content:'',sources:[]}]);
    await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
     if(current!==generation.current)return;
     if(event==='meta'){
@@ -146,7 +149,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  return <div className={`ai-widget${open?' ai-open':''}`}>
   {open&&<section className="ai-window" aria-label="问 AI">
    <div className="ai-heading">
-    <div className="ai-heading-title"><strong>问 AI</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
+    <div className="ai-heading-title"><strong>{assistantName}</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
     <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div>
    </div>
    {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
@@ -154,11 +157,12 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    <div className="ai-messages" ref={messageList} aria-live="polite">
     {historyLoading&&<p className="muted" role="status">正在恢复会话…</p>}
     {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
+    {welcome&&<p className="ai-welcome">{welcome}</p>}
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
      <small>{message.role==='user'?'我':'AI 助教'}</small>
      <p>{message.content}</p>
-     {message.context_count>0&&<small className="muted">已附带 {message.context_count} 项上下文</small>}
+     {message.context_count>0&&<><small className="muted">已附带 {message.context_count} 项上下文</small>{message.context&&[message.context.selected_text,message.context.error,message.context.code].some(Boolean)&&<details className="ai-history-context"><summary>查看附加内容</summary>{([["selected_text","选中文本"],["error","报错"],["code","代码"]] as const).map(([key,label])=>message.context[key]&&<div key={key}><small>{label}</small><pre>{message.context[key]}</pre></div>)}</details>}</>}
      {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,sourceIndex:number)=><span key={(source.source_id||source.faq_id||source.item_id||source.assessment_id||'source')+'-'+sourceIndex}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
     </div>)}
     {busy&&<p className="muted">正在思考…</p>}
@@ -167,7 +171,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    <div className="ai-compose">
     <ErrorMessage message={error}/>
     {!classId&&<p className="muted">{classOptions?.length?'请选择需要辅导的教学班。':'加入教学班后即可使用课程辅导。'}</p>}
-    {!available&&<p className="muted">{configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
+    {classId&&!available&&<p className="muted">{!enabled?'教师已暂停本教学班的 AI 助教。':configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
     <div className="section-actions">
      <button type="button" className="text-button" disabled={!canAsk||busy} onClick={captureSelection}>附带选中文本</button>
      <button type="button" className="text-button" disabled={!canAsk||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
