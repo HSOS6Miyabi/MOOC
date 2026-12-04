@@ -19,9 +19,9 @@ function createCapture(group) {
         const r = element.getBoundingClientRect();
         return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) };
       };
-      const dialogs = Array.from(document.querySelectorAll('.dialog,[role="dialog"],.ai-window')).filter(visible).map(element => ({...rect(element), scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, overflowY: getComputedStyle(element).overflowY}));
+      const dialogs = Array.from(document.querySelectorAll('dialog[open],[role="dialog"],.ai-window')).filter(visible).map(element => ({...rect(element), scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, overflowY: getComputedStyle(element).overflowY}));
       const overflowing = Array.from(document.querySelectorAll('main *')).filter(element => {
-        if (!visible(element) || element.closest('.table-scroll,.tabs,.course-list,.monaco-editor,.cm-editor,.pdf-viewer,.markdown-editor,.ai-window,[role="dialog"]')) return false;
+        if (!visible(element) || element.closest('.table-scroll,.tabs,.course-list,.monaco-editor,.cm-editor,.pdf-viewer,.markdown-editor,.ai-window,dialog,[role="dialog"]')) return false;
         const r = element.getBoundingClientRect();
         return r.left < -2 || r.right > innerWidth + 2;
       }).slice(0, 30).map(element => ({ tag: element.tagName, className: String(element.className?.baseVal || element.className || '').slice(0, 100), ...rect(element) }));

@@ -616,6 +616,7 @@ async (sourcePage, capture = async () => {}) => {
     { status: editCommentResponse.status(), imageCount: await resourceCommentArticle.locator('.image-preview').count() });
   await resourceCommentImages.first().click();
   await student.locator('.image-zoom').waitFor({ state: 'visible' });
+  await student.locator('.image-zoom img').evaluate(img => img.decode());
   await capture(student, '25-image-preview');
   check('comment image preview opens the full-size overlay', await student.locator('.image-zoom img').isVisible());
   await student.getByRole('button', { name: '关闭图片' }).click();
@@ -720,6 +721,7 @@ async (sourcePage, capture = async () => {}) => {
         message: element.validationMessage || ''
       }))
   }));
+  await teacher.locator('.question-editor').last().scrollIntoViewIfNeeded();
   await capture(teacher, '29-java-question-editor');
   check('homework editor form is valid before submission', homeworkFormValidity.valid, homeworkFormValidity);
   const homeworkResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/assessments`);
@@ -760,11 +762,13 @@ async (sourcePage, capture = async () => {}) => {
   await student.locator('textarea[placeholder="输入公开样例或自己的调试数据"]').fill('7');
   const studentMobile = await student.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, codeMirror: Boolean(document.querySelector('.cm-content')) }));
   result.viewports.studentMobile = studentMobile;
+  await student.locator('.cm-content').first().scrollIntoViewIfNeeded();
   await capture(student, '31-mobile-java');
   check('student can edit Java source on a mobile viewport', studentMobile.documentWidth <= studentMobile.viewport && studentMobile.codeMirror, studentMobile);
   await student.setViewportSize({ width: 1440, height: 900 });
   await student.waitForFunction(() => Boolean(document.querySelector('.monaco-editor')), null, { timeout: 10000 });
   result.viewports.studentDesktop = await student.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, monaco: Boolean(document.querySelector('.monaco-editor')) }));
+  await student.locator('.monaco-editor').first().scrollIntoViewIfNeeded();
   await capture(student, '32-desktop-java');
   check('student can load the desktop Java editor without page overflow', result.viewports.studentDesktop.documentWidth <= result.viewports.studentDesktop.viewport && result.viewports.studentDesktop.monaco, result.viewports.studentDesktop);
   await student.setViewportSize({ width: 390, height: 844 });
@@ -1293,6 +1297,7 @@ async (sourcePage, capture = async () => {}) => {
     const select = Array.from(document.querySelectorAll('select')).find(element => element.getAttribute('aria-label') === label);
     return select instanceof HTMLSelectElement && select.value === 'teacher';
   }, teacherRoleLabel);
+  await teacherRole.scrollIntoViewIfNeeded();
   await capture(admin, '51-user-roles');
   check('administrator can promote and restore a synthetic teacher but cannot alter own role',
     selfRoleDisabled && promoteResponse.status() === 200 && restoreResponse.status() === 200 && await teacherRole.inputValue() === 'teacher',

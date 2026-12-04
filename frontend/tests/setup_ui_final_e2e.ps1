@@ -92,6 +92,10 @@ DELETE FROM secure_exams WHERE assessment_id IN (
     SELECT e.id FROM assessments e JOIN classes c ON c.id=e.class_id
     WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
 );
+DELETE FROM quality_reports WHERE attempt_id IN (
+    SELECT a.id FROM attempts a JOIN assessments e ON e.id=a.assessment_id
+    JOIN classes c ON c.id=e.class_id WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)
+);
 DELETE FROM attempts WHERE assessment_id IN (
     SELECT e.id FROM assessments e JOIN classes c ON c.id=e.class_id
     WHERE c.owner_id=(SELECT id FROM users WHERE username=$teacher)

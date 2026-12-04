@@ -531,6 +531,16 @@ jobs:
           SMARTCOURSE_COMPAT_RESULT: ${{ github.workspace }}/.local/ui-browser-compatibility.json
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/browser_compatibility.cjs
+      - name: Start media and review worker for visual audit
+        run: |
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model WORKER_ROLE=all RUST_LOG=warn target/debug/smartcourse worker >.local/browser-worker.log 2>&1 &
+      - name: Verify remaining feature screens and interaction geometry
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/visual_extra.cjs
       - name: Upload visual audit screenshots
         if: always()
         uses: actions/upload-artifact@v6
@@ -559,6 +569,7 @@ jobs:
             .local/ui-browser-compatibility.json
             .local/browser-api.log
             .local/browser-vite.log
+            .local/browser-worker.log
             .local/ai-mock.log
 
   java-runtime-regression:
