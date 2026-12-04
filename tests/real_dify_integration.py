@@ -81,14 +81,30 @@ class Console:
         check("official Dify console initialized and authenticated", result.get("result") == "success" and any(c.name == "access_token" for c in self.cookies))
 
     def install_provider(self):
-        marketplace = request("https://marketplace.dify.ai/api/v1/plugins/batch", "POST",
-                              {"plugin_ids": ["langgenius/ollama"]}, {"X-Dify-Version": DIFY_VERSION})
-        plugin = next(p for p in marketplace["data"]["plugins"] if p["plugin_id"] == "langgenius/ollama")
-        package = plugin["latest_package_identifier"]
-        assert package.startswith("langgenius/ollama:") and "@" in package
+        package_path = pathlib.Path(".local/ollama.signed.difypkg")
+        boundary = "mooc-" + secrets.token_hex(16)
+        data = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"pkg\"; filename=\"ollama.difypkg\"\r\n"
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode() + package_path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        csrf = next(c.value for c in self.cookies if c.name == "csrf_token")
+        req = urllib.request.Request(DIFY + "/console/api/workspaces/current/plugin/upload/pkg",
+            data=data, method="POST", headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "X-CSRF-Token": csrf, "Origin": DIFY, "Referer": DIFY + "/",
+            })
+        try:
+            with self.opener.open(req, timeout=180) as response:
+                uploaded = json.load(response)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Dify plugin upload returned HTTP {exc.code}: {exc.read().decode(errors='replace')[:1000]}") from exc
+        package = uploaded["unique_identifier"]
+        assert package.startswith("langgenius/ollama:") and "@" in package, uploaded
+        check("Dify verifies the locally signed official provider package", uploaded["manifest"]["verified"] is True)
         REPORT["plugin_package"] = package
-        print("Installing official model provider:", package, flush=True)
-        self.call("/workspaces/current/plugin/install/marketplace", "POST", {"plugin_unique_identifiers": [package]})
+        REPORT["plugin_source_commit"] = (OUT / "ollama-plugin-source-commit.txt").read_text().strip()
+        print("Installing signed model provider:", package, flush=True)
+        self.call("/workspaces/current/plugin/install/pkg", "POST", {"plugin_unique_identifiers": [package]})
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             try:

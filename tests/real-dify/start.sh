@@ -3,8 +3,35 @@ set -euo pipefail
 
 workspace="$(cd "$(dirname "$0")/../.." && pwd)"
 export DIFY_MODEL_DIR="$workspace/.local/ollama-models"
+export DIFY_PLUGIN_SIGNING_KEY="$workspace/.local/dify-plugin-signing.public.pem"
 mkdir -p "$DIFY_MODEL_DIR" "$workspace/.local/real-dify"
 cd "$workspace"
+
+# Build the official provider from a pinned public source revision. The ephemeral
+# Dify instance trusts only the corresponding locally generated public key.
+plugin_revision=a99084b0a442facee1ca1ace0a1c24558d5d5c82
+git init -q .local/dify-official-plugins
+git -C .local/dify-official-plugins remote add origin https://github.com/langgenius/dify-official-plugins.git
+git -C .local/dify-official-plugins sparse-checkout init --cone
+git -C .local/dify-official-plugins sparse-checkout set models/ollama
+git -C .local/dify-official-plugins fetch --depth 1 --filter=blob:none origin "$plugin_revision"
+git -C .local/dify-official-plugins checkout --detach FETCH_HEAD
+test "$(git -C .local/dify-official-plugins rev-parse HEAD)" = "$plugin_revision"
+printf '%s\n' "$plugin_revision" > .local/real-dify/ollama-plugin-source-commit.txt
+curl --fail --location --retry 3 --output .local/dify-plugin-cli \
+    https://github.com/langgenius/dify-plugin-daemon/releases/download/0.6.1/dify-plugin-linux-amd64
+echo "a8495a4392e377737e7166e1f7afb0b40bc8cc5fa4d44eaa65c08e60c679d7d5  .local/dify-plugin-cli" | sha256sum --check
+chmod +x .local/dify-plugin-cli
+.local/dify-plugin-cli plugin package .local/dify-official-plugins/models/ollama --output_path .local/ollama.difypkg
+(
+    umask 077
+    .local/dify-plugin-cli signature generate --filename .local/dify-plugin-signing
+    .local/dify-plugin-cli signature sign .local/ollama.difypkg --private_key .local/dify-plugin-signing.private.pem --authorized_category community
+)
+.local/dify-plugin-cli signature verify .local/ollama.signed.difypkg --public_key "$DIFY_PLUGIN_SIGNING_KEY"
+chmod 644 "$DIFY_PLUGIN_SIGNING_KEY"
+rm -f .local/dify-plugin-signing.private.pem
+sha256sum .local/ollama.signed.difypkg > .local/real-dify/ollama-plugin-sha256.txt
 
 git clone --depth 1 --branch "$DIFY_TEST_VERSION" https://github.com/langgenius/dify.git .local/dify
 git -C .local/dify rev-parse HEAD > .local/real-dify/dify-source-commit.txt

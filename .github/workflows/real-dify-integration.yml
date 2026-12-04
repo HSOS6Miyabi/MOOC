@@ -39,7 +39,7 @@ jobs:
       DIFY_TEST_VERSION: '1.14.2'
       DIFY_TEST_URL: http://127.0.0.1:18080
       AI_BASE_URL: http://127.0.0.1:11435/v1
-      AI_MODEL: qwen2.5:7b-instruct-q4_K_M
+      AI_MODEL: qwen2.5:3b-instruct-q4_K_M
       DIFY_EMBEDDING_MODEL: nomic-embed-text:latest
       AI_API_KEY: ollama
     steps:
@@ -71,12 +71,21 @@ jobs:
           python3 -m py_compile tests/real_dify_integration.py
           bash -n tests/real-dify/start.sh
       - name: Restore actual inference model weights
+        id: weights
         uses: actions/cache/restore@v6
         with:
           path: .local/ollama-models
-          key: ollama-qwen2.5-7b-instruct-q4-k-m-845dbda0ea48-v1
+          key: real-dify-ollama-qwen2.5-3b-instruct-q4km-nomic-v1
       - name: Deploy official Dify and actual Ollama models
         run: bash tests/real-dify/start.sh
+      - name: Save actual inference weights for subsequent runs
+        if: steps.weights.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .local/ollama-models
+      - uses: actions/cache/save@v6
+        if: steps.weights.outputs.cache-hit != 'true'
+        with:
+          path: .local/ollama-models
+          key: ${{ steps.weights.outputs.cache-primary-key }}
       - name: Run actual Dify end-to-end regression
         run: python3 -u tests/real_dify_integration.py target/debug/smartcourse
       - name: Collect deployment diagnostics and remove test stack
@@ -85,6 +94,7 @@ jobs:
           mkdir -p .local/real-dify
           if [ -f .local/dify/docker/docker-compose.yaml ]; then
             export DIFY_MODEL_DIR="$GITHUB_WORKSPACE/.local/ollama-models"
+            export DIFY_PLUGIN_SIGNING_KEY="$GITHUB_WORKSPACE/.local/dify-plugin-signing.public.pem"
             cd .local/dify/docker
             docker compose -p smartcourse-dify-test -f docker-compose.yaml -f "$GITHUB_WORKSPACE/tests/real-dify/compose.override.yaml" ps > "$GITHUB_WORKSPACE/.local/real-dify/containers.txt" 2>&1 || true
             docker compose -p smartcourse-dify-test -f docker-compose.yaml -f "$GITHUB_WORKSPACE/tests/real-dify/compose.override.yaml" logs --no-color api worker plugin_daemon ollama > "$GITHUB_WORKSPACE/.local/real-dify/dify.log" 2>&1 || true
