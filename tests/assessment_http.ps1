@@ -692,6 +692,7 @@ COMMIT;
             time_limit_ms = 3000
             memory_limit_mb = 512
             samples = @(@{ input = 'PUBLIC_SAMPLE_INPUT_2026'; expected = 'PUBLIC_SAMPLE_OUTPUT_2026' })
+            starter_files = @(@{ name = 'Main.java'; content = 'public class Main { /* PUBLIC_STARTER_2026 */ }' })
             dependencies = @(@{ name = 'TeacherDependency.java'; content = 'public class TeacherDependency { static int value(){ return 42; } }' })
             tests = @(@{ input = 'PRIVATE_TEST_INPUT_481'; expected = 'PRIVATE_TEST_EXPECTED_927'; weight = 1 })
         },
@@ -699,6 +700,10 @@ COMMIT;
     )
     $privateConfig = @{ duration_minutes = 20; max_attempts = 1; single_session = $false; answer_release_at = [DateTimeOffset]::UtcNow.AddHours(2).ToString('O'); release_scores = $false; private_marker = 'PRIVATE_CONFIG_MARKER_733' }
     $privateBody = New-AssessmentBody -Title 'Private grader data examination' -Mode 'homework' -Config $privateConfig -Questions $privateQuestions
+    $invalidStarterBody = ConvertFrom-Json -AsHashtable -InputObject (ConvertTo-Json -InputObject $privateBody -Depth 40)
+    $invalidStarterBody.questions[1].starter_files = @(@{ name = '../Escape.java'; content = 'class Escape {}' })
+    $invalidStarter = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $invalidStarterBody
+    Assert-Status $invalidStarter 400 'teacher starter source rejects invalid file paths'
     $privateCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $privateBody
     Assert-Status $privateCreate 200 'teacher creates an assessment with hidden answer and grader data'
     $privateId = [string]$privateCreate.Json.id
@@ -721,6 +726,7 @@ COMMIT;
     Assert-True (-not $privateVisibleJson.Contains('PRIVATE_ANSWER_NOTE_381') -and -not $privateVisibleJson.Contains('PRIVATE_TEST_INPUT_481') -and -not $privateVisibleJson.Contains('PRIVATE_TEST_EXPECTED_927') -and -not $privateVisibleJson.Contains('PRIVATE_OPTION_MARKER_222')) 'student attempt omits private explanations, hidden tests, and extra option fields'
     $privateJavaVisible = @($privateAttempt.Json.questions | Where-Object { $_.id -eq 'private-java' })[0]
     Assert-True (@($privateJavaVisible.samples).Count -eq 1 -and $privateJavaVisible.samples[0].input -eq 'PUBLIC_SAMPLE_INPUT_2026' -and $privateJavaVisible.samples[0].expected -eq 'PUBLIC_SAMPLE_OUTPUT_2026') 'student attempt exposes configured Java public samples'
+    Assert-True (@($privateJavaVisible.starter_files).Count -eq 1 -and $privateJavaVisible.starter_files[0].name -eq 'Main.java' -and $privateJavaVisible.starter_files[0].content.Contains('PUBLIC_STARTER_2026')) 'student attempt exposes teacher-configured starter source'
     Assert-True (-not ($privateJavaVisible.Keys -contains 'dependencies') -and -not $privateVisibleJson.Contains('TeacherDependency')) 'student attempt omits teacher dependency source'
     foreach ($question in $privateAttempt.Json.questions) {
         Assert-True (-not ($question.Keys -contains 'answer') -and -not ($question.Keys -contains 'tests') -and -not ($question.Keys -contains 'explanation')) "student view omits private fields for $($question.id)"

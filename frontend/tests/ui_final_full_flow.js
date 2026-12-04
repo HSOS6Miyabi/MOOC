@@ -761,6 +761,19 @@ async (sourcePage, capture = async () => {}) => {
   const javaSource = 'import java.util.Scanner;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        System.out.println(TeacherMultiplier.twice(scanner.nextInt()));\n    }\n}';
   await student.waitForTimeout(300);
   await student.locator('.cm-content').fill(javaSource);
+  const studentWorkspace=student.locator('.java-answer .java-file-workspace');
+  await studentWorkspace.getByLabel('新文件名').fill('Helper.java');
+  await studentWorkspace.getByRole('button',{name:'添加文件',exact:true}).click();
+  await studentWorkspace.locator('.cm-content').fill('class Helper { static int value() { return 2; } }');
+  check('student multi-file workspace initializes only the selected editor',await studentWorkspace.locator('.shared-code-editor').count()===1&&await studentWorkspace.locator('.cm-content').count()===1);
+  await studentWorkspace.getByRole('button',{name:'Main.java',exact:true}).click();
+  await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
+  check('student source remains intact after switching files',(await studentWorkspace.locator('.cm-content').innerText()).includes('TeacherMultiplier.twice'));
+  await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).click();
+  await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
+  check('student second Java file retains its independent content',(await studentWorkspace.locator('.cm-content').innerText()).includes('class Helper'));
+  await studentWorkspace.getByRole('button',{name:'Main.java',exact:true}).click();
+  await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
   const publicSampleText = await student.locator('.public-samples').innerText();
   const attemptProjection = await student.evaluate(async attemptId => {
     const response = await fetch(`/api/v1/attempts/${attemptId}`);

@@ -143,6 +143,10 @@ async function main() {
       await student.getByRole('button', { name: '查看作答' }).first().click();
       await student.locator('.java-answer .shared-code-editor').scrollIntoViewIfNeeded();
       await student.locator(target.mobile ? '.cm-content' : '.monaco-editor').waitFor({ state: 'visible', timeout: 25000 });
+      const studentCode=student.locator('.java-answer .shared-code-editor');
+      assert.equal(await studentCode.getAttribute('data-code-editor-engine'),target.mobile?'codemirror':'monaco');
+      if(target.mobile)assert.equal(await studentCode.locator('.cm-content').getAttribute('contenteditable'),'false');
+      else assert.ok(await studentCode.locator('.monaco-editor').count()===1);
       await layout(student, 'student Java editor');
       await student.goto(config.origin);
       await openClass(student);

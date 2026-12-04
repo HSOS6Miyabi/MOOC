@@ -15,7 +15,7 @@ async function main(){
  const browser=await chromium.launch({headless:true});
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-visual-'));
  const video=path.join(root,'教学示例.mp4');
- const results=[], failures=[];
+ const results=[], failures=[], editorPerformance={};
  const check=(name,value)=>{assert.ok(value,name);results.push(name);};
  async function rolePage(role){
   const context=await browser.newContext({viewport:{width:1440,height:900},permissions:['clipboard-read','clipboard-write']});
@@ -40,6 +40,23 @@ async function main(){
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
   await page.setViewportSize({width:1440,height:900});
+ }
+ async function sourceResources(page){
+  return page.evaluate(()=>performance.getEntriesByType('resource').filter(entry=>/\/(?:DesktopCodeEditor|MobileCodeEditor)(?:[.-]|$)/.test(new URL(entry.name).pathname)).map(entry=>({name:new URL(entry.name).pathname,transferBytes:entry.transferSize,encodedBytes:entry.encodedBodySize,durationMs:Math.round(entry.duration)})));
+ }
+ async function waitSource(code){
+  await code.scrollIntoViewIfNeeded();
+  const engine=await code.getAttribute('data-code-editor-engine');
+  const target=code.locator(engine==='codemirror'?'.cm-content':'.monaco-editor .view-lines');
+  await target.waitFor({state:'visible',timeout:30000});
+  return {engine,target};
+ }
+ async function fillSource(page,code,value){
+  const {engine,target}=await waitSource(code);
+  const start=performance.now();
+  if(engine==='codemirror')await target.fill(value);
+  else{await target.click();await page.keyboard.press('Control+A');await page.keyboard.insertText(value);}
+  return Math.round(performance.now()-start);
  }
  async function hit(locator){
   await locator.scrollIntoViewIfNeeded();
@@ -109,14 +126,51 @@ async function main(){
   await question.locator('textarea[aria-label="题目"]').fill('填写循环语句的关键字。');
   await question.getByLabel('可接受答案（每行一个）').fill('for\nwhile');
   await snap(teacher,'08-fill-question',question.getByLabel('可接受答案（每行一个）'));
+  check('ordinary teacher screens do not request either dedicated code editor module',(await sourceResources(teacher)).length===0);
   await question.getByLabel('题型').selectOption('java');
   await question.getByLabel('判题方式').selectOption('junit');
+  check('empty Java question does not instantiate or request a code editor',await question.locator('.shared-code-editor').count()===0&&(await sourceResources(teacher)).length===0);
   await question.getByLabel('测试类名（每行一个）').fill('MainTest');
+  const opened=performance.now();
   await question.getByRole('button',{name:'添加 JUnit 文件'}).click();
   const junit=question.locator('[data-source-kind="junit"]');
-  await junit.locator('.shared-code-editor').scrollIntoViewIfNeeded();
-  await junit.locator('.monaco-editor').waitFor({timeout:30000});
-  await snap(teacher,'09-junit-editor',junit.locator('.shared-code-editor'));
+  const source=junit.locator('.shared-code-editor');
+  await waitSource(source);
+  editorPerformance.desktopFirstEditorMs=Math.round(performance.now()-opened);
+  editorPerformance.desktopResources=await sourceResources(teacher);
+  check('desktop loads Monaco without requesting the mobile editor module',editorPerformance.desktopResources.some(entry=>entry.name.includes('DesktopCodeEditor'))&&!editorPerformance.desktopResources.some(entry=>entry.name.includes('MobileCodeEditor')));
+  const junitSource='import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest {\n'+Array.from({length:1200},(_,i)=>'    // Performance verification line '+(i+1)).join('\n')+'\n    @Test void example() { assertEquals(2, 1 + 1); }\n}';
+  editorPerformance.sourceCharacters=junitSource.length;
+  editorPerformance.desktopLongSourceEditMs=await fillSource(teacher,source,junitSource);
+  await teacher.keyboard.press('Control+Home');
+  check('desktop editor accepts a long Java source document',(await source.locator('.monaco-editor .view-lines').innerText()).includes('public class MainTest'));
+  const switches=performance.now();
+  for(let i=1;i<12;i++)await junit.getByRole('button',{name:'添加 JUnit 文件'}).click();
+  await waitSource(source);
+  editorPerformance.addElevenFilesMs=Math.round(performance.now()-switches);
+  check('twelve Java files share one editor instance',await junit.locator('.code-tabs>div').count()===12&&await question.locator('.monaco-editor').count()===1&&await question.locator('.shared-code-editor').count()===1);
+  const switchStart=performance.now();
+  await junit.getByRole('button',{name:'MainTest.java',exact:true}).click();
+  await waitSource(source);
+  editorPerformance.desktopFileSwitchMs=Math.round(performance.now()-switchStart);
+  await teacher.keyboard.press('Control+Home');
+  check('switching files restores the original Java source',(await source.locator('.monaco-editor .view-lines').innerText()).includes('MainTest'));
+  await teacher.setViewportSize({width:390,height:844});
+  await source.locator('.cm-content').waitFor({state:'visible',timeout:30000});
+  const mobileSource='import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest { @Test void example() { assertEquals(4, 2 + 2); } }';
+  editorPerformance.mobileLongSourceEditMs=await fillSource(teacher,source,mobileSource);
+  check('mobile uses one editable CodeMirror instance',await question.locator('.cm-content').count()===1&&await question.locator('.monaco-editor').count()===0&&(await source.locator('.cm-content').innerText()).includes('assertEquals(4'));
+  editorPerformance.mobileResources=await sourceResources(teacher);
+  check('mobile module is requested only after switching to mobile',editorPerformance.mobileResources.some(entry=>entry.name.includes('MobileCodeEditor')));
+  await teacher.setViewportSize({width:1440,height:900});
+  await source.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  check('desktop and mobile edits share the same source state',(await source.locator('.monaco-editor .view-lines').innerText()).includes('assertEquals(4'));
+  const bankRequest=teacher.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/questions'));
+  const bankResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/questions'));
+  await teacher.getByRole('button',{name:'保存到教学班题库'}).click();
+  const saved=(await bankRequest).postDataJSON();
+  check('all twelve source files including mobile edits are saved through the real question API',(await bankResponse).ok()&&saved.junit.length===12&&saved.junit[0].content===mobileSource&&saved.junit[11].name==='MainTest12.java');
+  await snap(teacher,'09-junit-editor',source);
   await teacher.locator('.editor-actions').getByRole('button',{name:'取消'}).click();
   await teacher.context().close();
   });
@@ -238,7 +292,7 @@ async function main(){
   await snap(student,'20-ai-context',student.getByLabel('向 AI 提问'));
   await student.context().close();
   });
-  console.log(JSON.stringify({passed:failures.length===0,checks:results.length,results,failures},null,2));
+  console.log(JSON.stringify({passed:failures.length===0,checks:results.length,results,editorPerformance,failures},null,2));
   assert.equal(failures.length,0,'All visual audit sections must pass');
  }finally{await browser.close();fs.rmSync(root,{recursive:true,force:true});}
 }
