@@ -91,7 +91,7 @@
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）曾作为上一轮托管环境完整验证记录，12 个任务全部成功。CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）也完成了当时范围内的 12 个任务及最终 `Full validation`。当前状态统一以 CI run #387 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）曾作为上一轮托管环境完整验证记录，12 个任务全部成功。CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）也完成了当时范围内的 12 个任务及最终 `Full validation`。当前状态以 CI run #398、真实模型专项及 REQUIREMENTS.md 为准。
 
 ## 外部环境验证
 
