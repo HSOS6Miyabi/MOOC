@@ -80,8 +80,14 @@ async function main(){
   return (await result.json()).spec;
  }
  async function hit(locator){
-  await locator.scrollIntoViewIfNeeded();
-  return locator.evaluate(el=>{const r=el.getBoundingClientRect();const top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!top&&el.contains(top);});
+  await locator.waitFor({state:'visible'});
+  await locator.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+  await locator.click({trial:true,timeout:5000});
+  return locator.evaluate(el=>{
+   const r=el.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+   const table=el.closest('.insight-table');
+   return r.left>=0&&r.right<=innerWidth+1&&(!table||Math.abs(table.scrollLeft)<1)&&!!top&&el.contains(top);
+  });
  }
  async function dialogCheck(page,name,action){
   await page.setViewportSize({width:360,height:480});
@@ -344,6 +350,7 @@ async function main(){
    await student.getByLabel('向 AI 提问').fill('循环如何判断终止条件？');
    await student.getByRole('button',{name:'发送问题'}).click();
    await student.locator('.ai-message.assistant').getByText('Dify 应用讲义',{exact:true}).last().waitFor();
+   await student.locator('.ai-message.assistant').getByText('先检查循环的终止条件。',{exact:true}).last().waitFor({state:'visible'});
    check('student receives Dify chat answer and citations',await student.locator('.ai-message.assistant').getByText('先检查循环的终止条件。',{exact:true}).last().isVisible());
    await snap(student,'23c-dify-assistant',student.locator('.ai-window'));
    await student.getByRole('button',{name:'关闭 AI'}).click();
