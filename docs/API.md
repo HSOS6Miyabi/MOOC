@@ -95,3 +95,21 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 ## 教师工作台与智慧学情
 
 教师工作台的草稿生成、读取、修改、删除及审核应用接口仅对具备教学班管理权限的用户开放。保存和应用草稿时检查版本；发布课程资源时验证目标集合及资源引用。教学建设指标按教学班保存。Dify 配置读取不返回 API Key，测试接口使用已经保存的配置。学情接口按角色返回相应范围的数据；学生仅可读取本人画像及发给本人的通知。实际方法及路径以 OpenAPI 规范为准。
+
+## 助教历史、问答库和课程资料检索
+
+| 方法 | 路径 | 参数与权限 |
+| --- | --- | --- |
+| GET | /assistant/conversations?class_id={class}&q=&offset=0 | 本人会话；标题及消息搜索；每页 30 条 |
+| GET | /assistant/conversations/{id}?offset=0 | 本人会话；最近 50 条消息，按时间正序返回；has_more 指示更早消息 |
+| PATCH | /assistant/conversations/{id} | title，1–120 字 |
+| DELETE | /assistant/conversations/{id} | 删除本人会话，清除消息正文和引用，保留请求计数 |
+| GET | /classes/{class}/faq?q=&offset=0 | 学生仅可读取已发布问答；教师可读取草稿；每页 50 条 |
+| POST | /classes/{class}/faq | 教师；question、answer、keywords、published |
+| PATCH / DELETE | /classes/{class}/faq/{id} | 教师；修改完整问答或删除 |
+| POST | /classes/{class}/faq/import | 教师；items 为 1–100 条问答，事务导入为草稿 |
+| GET | /classes/{class}/knowledge?q=&offset=0 | 开放资料清单；教师可查看已停用项 |
+| PATCH | /classes/{class}/knowledge/items/{item} | 教师；included 为布尔值，控制自动检索 |
+| POST | /classes/{class}/knowledge/search | query 为 1–250 字；返回 items 与 dify_status（disabled、ok、unavailable、chat） |
+
+普通考试与安全考试期间均禁止访问这些接口。学生仅能检索所属教学班已发布且开放的资料和已发布问答。Dataset 模式可直接检索外部资料；Chat 模式通过助教进行问答。题库私有答案和测试数据不作为自动检索资料。

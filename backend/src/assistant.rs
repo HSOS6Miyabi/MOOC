@@ -456,14 +456,21 @@ async fn message(
     if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
         sources.push(homework(&app, &user, conversation.get("class_id"), assessment).await?);
     }
-    let local = crate::knowledge::local_search(&app, &user, conversation.get("class_id"), text, 4).await?;
+    let local =
+        crate::knowledge::local_search(&app, &user, conversation.get("class_id"), text, 4)
+            .await?;
     for source in &local {
         if !sources.iter().any(|existing| existing["id"] == source["id"]) {
             sources.push(source.clone());
         }
     }
-    if json!(sources).to_string().len() > 100000 {
-        return Err(bad("当前资料过长，请选择具体课程提问"));
+    while sources.len() > 1 && json!(sources).to_string().len() > 100000 {
+        sources.pop();
+    }
+    if let Some(source) = sources.first_mut() {
+        if let Some(material) = source["text"].as_str() {
+            source["text"] = json!(material.chars().take(24000).collect::<String>());
+        }
     }
     let class: Uuid = conversation.get("class_id");
     let result = tutor(&app, &previous, text, &context, &sources, class, id).await;
@@ -474,7 +481,12 @@ async fn message(
     if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
         homework(&app, &user, conversation.get("class_id"), assessment).await?;
     }
-    crate::knowledge::verify_sources(&app, class, &local).await?;
+    let retrieved: Vec<Value> = sources
+        .iter()
+        .filter(|source| source["source_id"].is_string())
+        .cloned()
+        .collect();
+    crate::knowledge::verify_sources(&app, class, &retrieved).await?;
     let (answer, external) =
         result.unwrap_or_else(|_| ("AI 服务暂不可用，请稍后重新提问。".into(), vec![]));
     let mut citations: Vec<Value> = sources
@@ -482,6 +494,9 @@ async fn message(
         .map(|source| source_citation(source, text))
         .collect();
     citations.extend(external);
+    if answer == REFUSAL {
+        citations.clear();
+    }
     let message_id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query("SELECT id FROM ai_conversations WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")

@@ -35,7 +35,7 @@ export default function CourseKnowledge({classId,manage,onOpenItem}:{classId:str
  useEffect(()=>()=>{searchGeneration.current++;},[]);
  function changeSection(value:string){
   if(busy)return;
-  if(draft&&!window.confirm('问答有未保存的内容，是否放弃？'))return;
+  if((draft||importOpen&&importText.trim())&&!window.confirm('问答有未保存的内容，是否放弃？'))return;
   setSection(value);setDraft(null);setEditing(null);setImportOpen(false);setFilter('');setApplied('');setOffset(0);setError('');setNotice('');
  }
  function begin(item?:Faq){

@@ -71,3 +71,9 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `backend/src/dify.rs`、`insights.rs`：教学班 Dify 接入、学情计算与预警干预。
 - `backend/src/teaching.rs`、`construction.rs`、`administration.rs`：教师工作台、课程建设指标与系统管理。
 - `tests/real_model_integration.py`：独立实际模型服务集成测试。
+
+## 助教历史会话与课程知识库
+
+数据库迁移：`20261205011200_assistant_knowledge.sql`。历史会话列表与管理使用 `/assistant/conversations`，课程知识库页面位于教学班的“课程知识库”标签。现有 Dify 连接设置继续使用同一教学班配置。问答应由教师审核发布，实际课程的至少 20 条高频问答需要根据课程内容建设。
+
+新增 API、实现及验证入口见 API 文档、功能实施记录及测试记录。

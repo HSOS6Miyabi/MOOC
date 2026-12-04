@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X,History} from 'lucide-react';
-import {request,streamAssistant} from '../lib/api';
+import {request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 import CodeEditor from './CodeEditor';
 import ConversationHistory from './ConversationHistory';
@@ -49,7 +49,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   if(id){
    const current=generation.current;
    setHistoryLoading(true);
-   void request('/assistant/conversations/'+id).then(value=>{
+   void request(('/assistant/conversations/'+id) as ApiRequestPath).then(value=>{
     if(current===generation.current){setConversation(value.id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);}
    }).catch(()=>{if(current===generation.current)try{localStorage.removeItem(storageKey);}catch{}}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
   }
@@ -67,7 +67,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  }
  async function openConversation(id:string){
   const current=++generation.current;
-  const value=await request('/assistant/conversations/'+id);
+  const value=await request(('/assistant/conversations/'+id) as ApiRequestPath);
   if(current!==generation.current)return;
   setConversation(id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);setError('');setText('');setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);setShowHistory(false);
   try{if((value.item_id||null)===(itemId||null)&&(value.assessment_id||null)===(assessmentId||null))localStorage.setItem(storageKey,id);else localStorage.removeItem(storageKey);}catch{}
@@ -76,7 +76,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   if(!conversation||olderLoading||busy)return;
   const current=generation.current;
   setOlderLoading(true);setError('');
-  try{const value=await request('/assistant/conversations/'+conversation+'?offset='+messages.length);
+  try{const value=await request(('/assistant/conversations/'+conversation+'?offset='+messages.length) as ApiRequestPath);
    if(current!==generation.current)return;
    if(messageList.current)keepScroll.current=messageList.current.scrollHeight-messageList.current.scrollTop;
    setMessages(previous=>[...value.messages.filter((message:any)=>!previous.some(existing=>existing.id===message.id)),...previous]);setHasMore(!!value.has_more);
@@ -100,9 +100,9 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   streamController.current=controller;
   const context={selected_text:selectedText.trim(),error:errorText.trim(),code:codeText.trim()};
   let completed=false;
+  let id=conversation;
   setText('');
   try{
-   let id=conversation;
    if(!id){
     id=(await request('/assistant/conversations','POST',{class_id:classId,item_id:itemId||null,assessment_id:assessmentId||null})).id;
     if(current!==generation.current)return;
@@ -128,13 +128,14 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    if(!completed&&current===generation.current)throw new Error('回复连接已中断，请重新打开历史会话查看处理结果。');
    if(current===generation.current){
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
+    if(id){const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}
    }
   }catch(e){
    if((e as Error).name==='AbortError')return;
    if(current===generation.current){
     setMessages(previous=>previous.filter(message=>!String(message.id||'').startsWith('pending-ai-')||message.content));
     setError((e as Error).message);setText(content);
-    if(conversation){void request('/assistant/conversations/'+conversation).then(value=>{if(current===generation.current){setMessages(value.messages);setHasMore(!!value.has_more);}}).catch(()=>{});}
+    if(id){const failedId=id;try{const value=await request(('/assistant/conversations/'+failedId) as ApiRequestPath);if(current===generation.current){setMessages(value.messages);setHasMore(!!value.has_more);}}catch{}}
    }
   }finally{
    if(streamController.current===controller)streamController.current=null;

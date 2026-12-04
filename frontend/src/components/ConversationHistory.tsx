@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {MessageSquare,Plus,Search,Pencil,Trash2,Check,X,ArrowLeft} from 'lucide-react';
-import {request} from '../lib/api';
+import {request,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 
 export type ConversationSummary={id:string;title:string;context_title:string;item_id:string|null;assessment_id:string|null;updated_at:string};
@@ -10,7 +10,7 @@ export default function ConversationHistory({classId,selected,onSelect,onNew,onB
  useEffect(()=>{
   const current=++generation.current,controller=new AbortController();
   setLoading(true);setError('');
-  void request<{items:ConversationSummary[];has_more:boolean}>('/assistant/conversations?class_id='+encodeURIComponent(classId)+'&q='+encodeURIComponent(applied)+'&offset='+offset,'GET',undefined,controller.signal).then(value=>{
+  void request<{items:ConversationSummary[];has_more:boolean}>(('/assistant/conversations?class_id='+encodeURIComponent(classId)+'&q='+encodeURIComponent(applied)+'&offset='+offset) as ApiRequestPath,'GET',undefined,controller.signal).then(value=>{
    if(current!==generation.current)return;
    setItems(value.items);setMore(value.has_more);
    if(offset>0&&value.items.length===0)setOffset(Math.max(0,offset-30));
@@ -24,13 +24,13 @@ export default function ConversationHistory({classId,selected,onSelect,onNew,onB
  async function rename(id:string){
   if(!title.trim()||busy)return;
   setBusy(id);setError('');
-  try{const value=await request<{title:string}>('/assistant/conversations/'+id,'PATCH',{title:title.trim()});onRename(id,value.title);setEditing('');setVersion(v=>v+1);}
+  try{const value=await request<{title:string}>(('/assistant/conversations/'+id) as ApiRequestPath,'PATCH',{title:title.trim()});onRename(id,value.title);setEditing('');setVersion(v=>v+1);}
   catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  async function remove(id:string){
   if(busy||!window.confirm('确定删除此会话？会话消息和引用将被清除，无法恢复。'))return;
   setBusy(id);setError('');
-  try{await request('/assistant/conversations/'+id,'DELETE');onDelete(id);setEditing('');setVersion(v=>v+1);}
+  try{await request(('/assistant/conversations/'+id) as ApiRequestPath,'DELETE');onDelete(id);setEditing('');setVersion(v=>v+1);}
   catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  return <div className="ai-history" aria-label="历史会话管理">

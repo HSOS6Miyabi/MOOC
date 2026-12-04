@@ -609,6 +609,12 @@ COMMIT;
     Assert-Status $examConversation 400 'student cannot create an assistant conversation during an examination'
     $examHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
     Assert-Status $examHistory 400 'student cannot read assistant history during an examination'
+    $examList = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations?class_id=$classId" -Cookie $studentACookie
+    Assert-Status $examList 400 'student cannot list conversations during an examination'
+    $examFaq = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/classes/$classId/faq" -Cookie $studentACookie
+    Assert-Status $examFaq 400 'student cannot read FAQ during an examination'
+    $examKnowledge = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/classes/$classId/knowledge/search" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ query = 'concept' }
+    Assert-Status $examKnowledge 400 'student cannot search knowledge during an examination'
     $examMessage = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain this concept.' }
     Assert-Status $examMessage 400 'student cannot send assistant messages during an examination'
     $statsAfterExamBlock = Get-MockStats
