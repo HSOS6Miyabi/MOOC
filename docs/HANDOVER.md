@@ -10,11 +10,15 @@
 
 CI run #361 已验证统一文件存储接口、独立浏览器编码工作页、全站 AI 助教入口和教学班选择、正式判题学生端 SSE、服务器编码器可用性以及六种浏览器配置下的三角色主要流程。
 
-原始实施计划已完成逐项复核。[CI run #387](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084)（提交 `655946f994b1d50c836612a838583ef37c379d25`）的全部 13 项任务成功，包括三角色流程 97 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面专项 82 项检查。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
+[CI run #398](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733)（提交 `4f8849f6aee7cc72b5f0666302282dd83ef3fcf0`）的 13 项任务全部成功：三角色完整流程通过 117 项断言，媒体专项通过 20 项断言，六种浏览器配置通过兼容性检查，补充界面专项通过 112 项检查。归档 320 张截图和 175 份布局记录，页面宽度检查全部通过。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 
-待验证项目包括真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2 及实际模型服务。CAS/LDAP 已通过 CI run #372 的独立 Apereo CAS 和 OpenLDAP 实际服务集成测试，R02 验收通过。移动端已通过 CI run #370 的 Pixel 7 和 iPhone 15 对应尺寸流程检查，R16 验收通过。
+[真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
+
+当前 29 项需求中，25 项通过验收，R09、R22、R27、R28 共 4 项待测试。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
 
 ## 配置清单
+
+教师在教学班设置中连接 `DIFY_ALLOWED_BASE_URLS` 批准的 Dify 服务。教师工作台、建设指标与智慧学情位于教学班页面；系统管理包含运行概览、角色、会话、教学班、模型配置、任务和日志。
 
 根目录 `.env.example` 是部署配置入口。除既有数据库、存储、公开地址、管理员密钥、媒体工具、CAS/LDAP、AI、Piston/Java、TLS 和远程判题配置外，当前还包括：
 
@@ -32,11 +36,12 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 `tests/real_identity_integration.py` 在 CI 中启动 Apereo CAS 与 OpenLDAP 独立实际服务器，执行真实登录及目录查询流程。认证专项已通过 40 项检查，并作为 `Full validation` 的必需任务。
 
-CI run #387 的 13 项任务及最终检查全部通过，19 项需求通过验收，4 项目标环境需求待测试。学生、教师和 AI 助教的 Java 源码输入均使用公共 CodeEditor，多文件使用 JavaFileWorkspace。公共编辑器专项通过：普通教师页面不请求专用编辑器模块，桌面端首次初始化 431 ms，49,456 字符源码剪贴板粘贴 58 ms，连续添加 11 个文件 577 ms，文件切换 80 ms，移动布局下源码编辑 57 ms。12 个文件共用一个编辑器实例，全部源码经题库 API 保存，并通过跨文件、跨布局内容一致性检查。耗时为托管 CI 的 Vite 浏览器测试实测值，包含相应自动化操作，不代表实体手机的性能。[界面与性能报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084/artifacts/15856123189)。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
+[CI run #398](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733)（提交 `4f8849f6aee7cc72b5f0666302282dd83ef3fcf0`）的 13 项任务全部成功：三角色完整流程通过 117 项断言，媒体专项通过 20 项断言，六种浏览器配置通过兼容性检查，补充界面专项通过 112 项检查。归档 320 张截图和 175 份布局记录，页面宽度检查全部通过。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。 200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 学生、教师与 AI 助教的代码输入统一使用公共 CodeEditor，多文件使用 JavaFileWorkspace。后续改动按受影响范围重新测试。
 
 当前仍有以下独立待测试工作：
 
-- 实际模型服务：验证助教、代码质量审阅、引用、评分格式及限制策略。
+- 实际 Dify 服务：使用已有知识库和对话应用执行连接与助教检索流程。
+- AI 教学建议：检查实际模型输出与学习指标的一致性。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
@@ -63,3 +68,6 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `frontend/encoding.html`、`frontend/src/encoding-workspace.ts`、`frontend/src/lib/browserEncodingClient.ts`：独立浏览器视频编码工作页与消息通信。
 - `frontend/src/screens`、`frontend/src/components`：业务页面、公共组件和编辑器。
 - `docs/API.md`：接口示例；登录后 `/api/v1/openapi.json`：接口目录。
+- `backend/src/dify.rs`、`insights.rs`：教学班 Dify 接入、学情计算与预警干预。
+- `backend/src/teaching.rs`、`construction.rs`、`administration.rs`：教师工作台、课程建设指标与系统管理。
+- `tests/real_model_integration.py`：独立实际模型服务集成测试。

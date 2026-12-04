@@ -4,13 +4,17 @@
 
 ## 界面截图与交互验证
 
+[CI run #398](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733)（提交 `4f8849f6aee7cc72b5f0666302282dd83ef3fcf0`）的 13 项任务全部成功：三角色完整流程通过 117 项断言，媒体专项通过 20 项断言，六种浏览器配置通过兼容性检查，补充界面专项通过 112 项检查。归档 320 张截图和 175 份布局记录，页面宽度检查全部通过。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
+
+教师草稿生成、编辑、预览、审核、课程发布、题库导入、建设指标筛选及分页、Dify 配置和连接、学习画像、预警与干预、管理员教学班管理及相关移动端操作已纳入联合流程。实际截图与关键控件位置检查配合验证。
+
 [CI run #369](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47260256835)（提交 `04dba55137cbda09e8f30e6652ef4f64124f902a`）的 12 项任务全部成功。Playwright 三角色完整流程通过 92 项断言，媒体专项通过 20 项断言，六种浏览器配置分别完成 11 项检查，补充界面测试通过 69 项断言。
 
 - `frontend/tests/visual_capture.cjs` 记录完整页面、浏览器视口及布局测量数据。截图由 GitHub Actions 的 [ui-visual-audit](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47260256835/artifacts/15805334927) 归档保存。
 - 本轮最终记录 139 个页面状态和 251 张截图，页面整体宽度检查全部通过。
 - 补充测试包括机构账号登录与失败提示、管理员入口、小尺寸窗口弹窗、成员与邀请、题库和题目编辑、真实 Office 文件转换与工作表切换、服务器及浏览器 VP9 试编码、视频播放与字幕、代码质量审阅、相似度报告、个人学习统计和移动端 AI 助教。检查使用实际应用、数据库、后台任务及测试身份和模型服务。
 - 窗口调整后等待响应式布局与图表尺寸更新，再检查页面宽度和关键操作按钮的位置。
-- 真实模型、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。
+- 独立目标环境及 AI 建议内容专项见下文。
 
 ## 公共代码编辑器专项
 
@@ -24,7 +28,7 @@ CI run #361 已验证：`frontend/tests/learning_events.test.mjs` 检查学习�
 
 CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试。
 
-[CI run #387](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084)（提交 `655946f994b1d50c836612a838583ef37c379d25`）的全部 13 项任务成功，包括三角色流程 97 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面专项 82 项检查。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。真实模型服务、NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
+[CI run #387](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084)（提交 `655946f994b1d50c836612a838583ef37c379d25`）的全部 13 项任务成功，包括三角色流程 97 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面专项 82 项检查。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。当前验证结果以 CI run #398 和独立专项为准。
 
 本轮新增或改写后的自动化范围：
 
@@ -43,6 +47,9 @@ CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程�
 | 部署与恢复 | Compose、Nginx 健康和 COOP/COEP、非 root 存储、备份恢复、200 人并发；新增 WSL2 Ubuntu2/cgroup v2 目标环境完整流程 |
 
 ## 当前完整验证
+
+[CI run #398](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733)（提交 `4f8849f6aee7cc72b5f0666302282dd83ef3fcf0`）的 13 项任务全部成功：三角色完整流程通过 117 项断言，媒体专项通过 20 项断言，六种浏览器配置通过兼容性检查，补充界面专项通过 112 项检查。归档 320 张截图和 175 份布局记录，页面宽度检查全部通过。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。 200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。
+
 
 [CI run #372](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270) 的 13 项任务全部成功。真实认证专项通过 40 项检查；媒体专项通过 20 项断言，三角色流程通过 92 项断言，六种浏览器配置及补充界面检查均通过。200 个访问状态 SSE 连接均成功建立并收到启用和解除通知，200 名学生全部完成考试。普通接口 P95 为 1.75 ms，集中登录 91.65 ms，开始考试 64.79 ms，保存答案 67.76 ms，提交作答 71.18 ms，HTTP 和传输错误均为 0。[本轮界面报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/artifacts/15851577112)。
 
@@ -66,7 +73,7 @@ CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建�
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #387 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #398 和真实模型专项为准。
 
 ## 完整验证覆盖脚本
 
@@ -107,7 +114,8 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 以下事项在通过相应完整流程前保持“待测试”：
 
-- 真实模型服务：使用配置好的模型接口验证助教与代码质量审阅的实际响应、引用、格式纠正、额度和学术诚信限制。
+- 实际 Dify 服务：使用部署方已有的知识库或对话应用及其 API Key，完成连接、检索、引用和助教问答。
+- AI 教学建议：专项核对模型生成的数值、事实和建议与实际学习指标的一致性。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
@@ -119,4 +127,14 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## Dify 与智慧学情专项
 
-`python3 tests/dify_insights_http.py target/debug/smartcourse` 在临时 API 进程、PostgreSQL 和模拟 Dify/OpenAI 服务上验证配置权限、地址限制、密钥保护、Dataset 和 Chat API、检索引用、学术诚信、学情计算、未公布成绩隔离、预警去重、规则校验、跨班隔离、教师干预、学生确认、预警条件解除和 AI 建议。实际 Dify 服务与真实模型测试继续按目标环境管理。
+`python3 tests/dify_insights_http.py target/debug/smartcourse` 在临时 API 进程、PostgreSQL 和模拟 Dify/OpenAI 服务上验证配置权限、地址限制、密钥保护、Dataset 和 Chat API、检索引用、学术诚信、学情计算、未公布成绩隔离、预警去重、规则校验、跨班隔离、教师干预、学生确认、预警条件解除和 AI 建议。上述协议及业务回归已通过 CI run #398，实际 Dify 服务待测试。
+
+## 实际模型服务验证
+
+[真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
+
+执行入口：`.github/workflows/real-model-integration.yml`；测试脚本：`tests/real_model_integration.py`。工作流部署隔离 PostgreSQL 与 Ollama 服务，下载固定模型变体，使用合成教学数据执行测试，并归档模型输出与运行日志。统计数据由应用计算，AI 输出由教师审核；业务接口验证与生成内容准确性分别评价。
+
+## 教师工作台、建设指标与系统管理
+
+`tests/teaching_workspace.integration.mjs` 及 `frontend/tests/ui_final_full_flow.js` 的联合业务验证已通过 CI run #398，包括五种草稿工具、题库与课程发布、权限、建设指标计算、管理员操作及移动端布局。

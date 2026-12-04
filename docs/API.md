@@ -13,7 +13,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 范围 | 路径 |
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
-| 系统管理 | /admin/users、/admin/ai-settings |
+| 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、/admin/classrooms、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |
 | 共享内容 | /collections、/collections/{id}/collaborators、/collections/{id}/items |
@@ -34,6 +34,10 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | Java | /attempts/{id}/run、/attempts/{id}/import-code、/attempts/{id}/jobs/{job}、/attempts/{id}/jobs/{job}/events |
 | 质量与相似度 | /attempts/{id}/quality、/attempts/{id}/quality/{report}/apply、/assessments/{id}/similarity |
 | AI | /assistant/options、/assistant/conversations、/assistant/conversations/{id}/messages、/assistant/conversations/{id}/messages/stream |
+| 教师工作台 | /classes/{class}/teaching-drafts、/classes/{class}/teaching-drafts/{draft}、/classes/{class}/teaching-drafts/{draft}/apply、/classes/{class}/teaching-render |
+| 课程建设指标 | /classes/{class}/construction |
+| Dify | /classes/{class}/dify、/classes/{class}/dify/test |
+| 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
 
 ## 创建作业或考试
 
@@ -87,3 +91,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 ## 访问状态通知
 
 `GET /api/v1/access-events` 使用当前会话 Cookie 建立 SSE 连接。首次连接及访问模式变化时返回 `access` 事件，数据包含 `access_mode`（`normal` 或 `exam`）和 `required_exam_id`（普通模式为 `null`）。会话失效时发送 `session` 事件并结束连接。服务端每 3 秒检查一次当前会话及安全考试状态，连接期间不发送其他教学数据。前端保留会话状态定期查询，用于实时连接暂时不可用时恢复状态。
+
+## 教师工作台与智慧学情
+
+教师工作台的草稿生成、读取、修改、删除及审核应用接口仅对具备教学班管理权限的用户开放。保存和应用草稿时检查版本；发布课程资源时验证目标集合及资源引用。教学建设指标按教学班保存。Dify 配置读取不返回 API Key，测试接口使用已经保存的配置。学情接口按角色返回相应范围的数据；学生仅可读取本人画像及发给本人的通知。实际方法及路径以 OpenAPI 规范为准。
