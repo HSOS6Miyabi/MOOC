@@ -39,7 +39,9 @@ async function main(){
   await geometry(page,name+' desktop');await desktop(page,name);
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
-  await geometry(page,name+' mobile');await mobile(page,name);
+  await geometry(page,name+' mobile');
+  check(name+' visible navigation fits mobile width',await page.locator('.tabs').evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
+  await mobile(page,name);
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -321,7 +323,29 @@ async function main(){
    check('Dify application input is shown for chat mode',await teacher.getByLabel('对话应用固定输入（JSON）').isVisible());
    await teacher.getByLabel('接入方式').selectOption('dataset');
    check('Dify dataset selection is shown for retrieval mode',await teacher.getByLabel('知识库 UUID').isVisible());
+   await teacher.getByLabel('启用 Dify').check();
+   await teacher.getByLabel('API 地址',{exact:true}).selectOption('http://127.0.0.1:18315/v1');
+   await teacher.getByLabel('知识库 UUID').fill('11111111-2222-4333-8444-555555555555');
+   await teacher.getByLabel('API Key',{exact:true}).fill('ci-dataset-key');
+   await teacher.getByRole('button',{name:'保存 Dify 配置',exact:true}).click();
+   await teacher.getByText('Dify 配置已保存。',{exact:true}).waitFor();
+   await teacher.getByRole('button',{name:'测试已保存配置',exact:true}).click();
+   await teacher.getByText(/连接成功，检索到 1 个分段/).waitFor();
+   check('Dify dataset configuration saves and retrieves through UI',await teacher.getByText('Dify 教学讲义',{exact:true}).isVisible());
    await snap(teacher,'23-dify-settings');
+   await teacher.getByLabel('接入方式').selectOption('chat');
+   await teacher.getByLabel('API Key',{exact:true}).fill('ci-chat-key');
+   await teacher.getByLabel('对话应用固定输入（JSON）').fill('{"course":"Java"}');
+   await teacher.getByRole('button',{name:'保存 Dify 配置',exact:true}).click();
+   await teacher.getByText('Dify 配置已保存。',{exact:true}).waitFor();
+   await teacher.getByRole('button',{name:'测试已保存配置',exact:true}).click();
+   await teacher.getByText('连接成功。',{exact:true}).waitFor();
+   check('Dify chat configuration saves and returns a response',await teacher.getByText('通过独立示例理解循环条件。',{exact:true}).isVisible());
+   await snap(teacher,'23b-dify-chat-settings');
+   await teacher.getByLabel('启用 Dify').uncheck();
+   await teacher.getByLabel('清除已有密钥（须停用）').check();
+   await teacher.getByRole('button',{name:'保存 Dify 配置',exact:true}).click();
+   await teacher.getByText('Dify 配置已保存。',{exact:true}).waitFor();
    await tab(teacher,'智慧学情');
    await teacher.getByRole('heading',{name:'班级学情报告'}).waitFor();
    await snap(teacher,'24-learning-insights');
