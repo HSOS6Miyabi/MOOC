@@ -519,3 +519,20 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .evaluation-preview-score{font-size:15px;color:#1d4ed8}
 @media(max-width:1000px){.course-feature-grid{grid-template-columns:minmax(0,1fr)}.evaluation-weights,.evaluation-weight-display,.evaluation-components{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.course-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.course-metric{padding:13px}.course-inline-label{flex-wrap:wrap}.evaluation-student{padding:12px}.evaluation-list-action button{padding:9px 11px;font-size:13px}.evaluation-task{padding:12px}.evaluation-task button{padding:9px 10px;font-size:13px}.evaluation-total strong{font-size:20px}.ai-history-toolbar{padding:7px 12px}.evaluation-rubric{gap:10px}}
+
+.insight-advice-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.insight-advice-heading h3{margin:0}
+.insight-advice-origin{font-size:12px;color:#1d4ed8;background:#dbeafe;border-radius:20px;padding:5px 9px}
+.insight-advice>p{margin:10px 0}
+.insight-advice-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px;margin-top:12px}
+.insight-advice-item{min-width:0;border:1px solid #dbeafe;border-radius:9px;padding:13px;background:#fff;overflow-wrap:anywhere}
+.insight-advice-item p{font-size:14px;line-height:1.6;margin:10px 0 0}
+.insight-advice-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.insight-advice-metrics>div{background:#f1f5f9;border-radius:7px;padding:9px;display:grid;gap:4px;min-width:0}
+.insight-advice-metrics span{font-size:12px;color:#475569}
+.insight-advice-metrics strong{font-size:18px;font-variant-numeric:tabular-nums}
+.insight-advice-topics{display:grid;gap:5px;margin:10px 0}
+.insight-advice-topics>div{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.insight-advice-topics strong{flex-shrink:0}
+.insight-advice-notes{border-top:1px solid #dbeafe;margin-top:13px;padding-top:10px;font-size:13px;color:#475569}
+.insight-advice-notes p{margin:5px 0 0}

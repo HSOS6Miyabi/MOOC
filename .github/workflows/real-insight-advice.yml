@@ -1,0 +1,93 @@
+name: Real learning advice integration
+on:
+  push:
+    paths:
+      - tests/real_insight_advice.py
+      - backend/src/insight_advice.rs
+      - backend/src/insights.rs
+      - backend/src/insight_profiles.sql
+      - .github/workflows/real-insight-advice.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advice-integration:
+    name: Qwen learning advice and database consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-model-test
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://smartcourse:smartcourse-model-test@127.0.0.1:5432/smartcourse
+      ADMIN_TOKEN: smartcourse-model-integration-test
+      AI_BASE_URL: http://127.0.0.1:11434/v1
+      AI_MODEL: qwen2.5:7b-instruct-q4_K_M
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compute Rust toolchain cache key
+        id: toolchain
+        run: echo "digest=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore tested backend binary
+        id: binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: smartcourse-tested-backend-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'backend/**') }}
+      - name: Restore model weights
+        uses: actions/cache@v6
+        with:
+          path: .local/ollama-models
+          key: ollama-qwen2.5-7b-instruct-q4-k-m-845dbda0ea48-v1
+      - name: Start actual inference service
+        run: |
+          mkdir -p .local/ollama-models .local/real-insight-advice
+          docker run -d --name smartcourse-model -p 127.0.0.1:11434:11434 -v "$PWD/.local/ollama-models:/root/.ollama/models" -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_KEEP_ALIVE=20m ollama/ollama:0.6.8
+          for i in {1..60}; do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          docker exec smartcourse-model ollama pull "$AI_MODEL"
+          docker exec smartcourse-model ollama list
+      - uses: Swatinem/rust-cache@v2
+        if: steps.binary.outputs.cache-hit != 'true'
+        with:
+          shared-key: smartcourse-ci
+      - name: Build or restore backend
+        run: |
+          if [ -f .local/build-cache/backend/smartcourse ]; then
+            mkdir -p target/debug
+            install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          else
+            cargo build --workspace --locked
+          fi
+      - name: Run actual inference and application regression
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          python3 -m py_compile tests/real_insight_advice.py
+          python3 -u tests/real_insight_advice.py target/debug/smartcourse
+      - name: Collect inference diagnostics
+        if: always()
+        run: |
+          mkdir -p .local/real-insight-advice
+          docker logs smartcourse-model > .local/real-insight-advice/ollama.log 2>&1 || true
+          docker rm -f smartcourse-model || true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-insight-advice-validation
+          path: |
+            .local/real-insight-advice/*.log
+            .local/real-insight-advice/*.json

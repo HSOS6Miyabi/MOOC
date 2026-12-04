@@ -95,3 +95,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 ## 教师工作台与智慧学情
 
 教师工作台的草稿生成、读取、修改、删除及审核应用接口仅对具备教学班管理权限的用户开放。保存和应用草稿时检查版本；发布课程资源时验证目标集合及资源引用。教学建设指标按教学班保存。Dify 配置读取不返回 API Key，测试接口使用已经保存的配置。学情接口按角色返回相应范围的数据；学生仅可读取本人画像及发给本人的通知。实际方法及路径以 OpenAPI 规范为准。
+
+### 教学建议
+
+`POST /classes/{class}/insights/advice` 仅供教学班管理教师使用，请求包含 `student_id`。响应包含 `student_id`、`observed_at`、`observation_days`、`source`（`model`、`rules` 或 `observed`）、`summary`、`items`、`notes` 及文本形式的 `advice`。各项实际指标、阈值及知识点统计均由服务端计算，模型仅选择预先定义的辅导措施。无法获得有效模型选择时采用规则建议；尚无符合条件的风险时返回观察说明。模型输入不包含学生标识、姓名、学号、知识点名称或其他自由文本。

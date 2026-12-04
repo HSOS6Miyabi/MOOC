@@ -42,7 +42,15 @@ class Mock(BaseHTTPRequestHandler):
                 content = json.dumps({"safe": "UNSAFE_DIFY" not in all_text})
             elif "教学数据分析助手" in system:
                 assert student not in all_text and "学生甲" not in all_text
-                content = "建议安排专项练习。"
+                state["advice_requests"] = state.get("advice_requests", 0) + 1
+                input_data = json.loads(messages[1]["content"])
+                candidates = input_data["candidates"]
+                assert all(set(c) == {"kind", "actual", "threshold", "severity", "choices"} for c in candidates)
+                assert "循环" not in all_text
+                if state.get("invalid_advice"):
+                    content = json.dumps({"plan": [{"kind": "invented", "choice": "C"}], "summary": "FAKE_METRIC_999"})
+                else:
+                    content = json.dumps({"plan": [{"kind": c["kind"], "choice": "B"} for c in candidates]})
             else:
                 state["model_context"] = "DIFY_MARKER" in all_text
                 content = "可以通过例子理解概念。"
@@ -199,6 +207,24 @@ def run():
     assert {"completion", "grade", "topic"} <= {a["kind"] for a in p_alerts}, p_alerts
     assert any(a["student_id"] == other and a["kind"] == "missed" for a in data["alerts"])
     assert data["trends"]
+    advice_path = insight + "/advice"
+    call(advice_path, student, "POST", {"student_id": student}, 403)
+    call(advice_path, outsider, "POST", {"student_id": student}, 403)
+    call(advice_path, teacher, "POST", {"student_id": outsider}, 404)
+    advice = call(advice_path, teacher, "POST", {"student_id": student})
+    assert advice["source"] == "model", advice
+    items = {item["kind"]: item for item in advice["items"]}
+    assert set(items) == {"completion", "grade", "topic"}, advice
+    assert items["completion"]["actual"] == 0 and items["grade"]["actual"] == 20
+    assert items["topic"]["topics"][0]["topic"] == "循环" and items["topic"]["actual"] == 20
+    assert all(item["choice"] == "B" and item["threshold"] == 60 and item["follow_up"] for item in items.values())
+    state["invalid_advice"] = True
+    fallback = call(advice_path, teacher, "POST", {"student_id": student})
+    assert fallback["source"] == "rules" and len(fallback["items"]) == 3
+    assert "FAKE_METRIC_999" not in json.dumps(fallback) and all(i["choice"] == "A" for i in fallback["items"])
+    state["invalid_advice"] = False
+    other_advice = call(advice_path, teacher, "POST", {"student_id": other})
+    assert {i["kind"] for i in other_advice["items"]} == {"missed"} and any("暂无已评分成绩" in n for n in other_advice["notes"])
     alert = next(a for a in p_alerts if a["kind"] == "completion")["id"]
     path = insight + "/alerts/" + alert
     call(path, student, expected=404)
@@ -223,7 +249,14 @@ def run():
     detail = call(path, teacher, "PATCH", {"action": "resolve", "note": "已完成课程，复查通过。"})
     assert detail["alert"]["status"] == "resolved"
     call(path, teacher, "PATCH", {"action": "record", "note": "closed"}, 400)
-    assert "建议" in call(insight + "/advice", teacher, "POST", {"student_id": student})["advice"]
+    after = call(advice_path, teacher, "POST", {"student_id": student})
+    assert {i["kind"] for i in after["items"]} == {"grade", "topic"}, after
+    before = state["advice_requests"]
+    call(insight + "/rules", teacher, "PATCH", {**rules, "grace_days": 90})
+    observed = call(advice_path, teacher, "POST", {"student_id": student})
+    assert observed["source"] == "observed" and not observed["items"]
+    assert any("宽限期" in n for n in observed["notes"]) and state["advice_requests"] == before
+    print("Grounded teaching advice: exact metrics, authorization, invalid output, missing grades, recovery and grace period passed")
     print("Dify retrieval/chat, permissions, profile aggregation, alert deduplication, intervention, student acknowledgment and recovery passed")
 
 

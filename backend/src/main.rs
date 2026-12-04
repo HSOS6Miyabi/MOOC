@@ -13,6 +13,7 @@ mod discussion;
 mod domain;
 mod evaluation;
 mod identity;
+mod insight_advice;
 mod insights;
 mod judging;
 mod learning;

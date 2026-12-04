@@ -368,7 +368,7 @@ async function main(){
    await profileAction.click();
    await teacher.getByRole('button',{name:'生成 AI 教学建议'}).click();
    await teacher.getByRole('heading',{name:'AI 教学建议',exact:true}).waitFor();
-   await snap(teacher,'24b-learning-advice');
+   await snap(teacher,'24b-learning-advice',teacher.getByRole('heading',{name:'AI 教学建议',exact:true}));
    await tab(teacher,'课程与教师画像');
    await teacher.getByRole('heading',{name:'教师教学活动画像'}).waitFor();
    await snap(teacher,'25-course-teacher-profiles');
@@ -383,6 +383,24 @@ async function main(){
    await teacher.getByRole('button',{name:'保存预警规则'}).click();
    await teacher.getByText('预警规则已保存。',{exact:true}).waitFor();
    await snap(teacher,'26-insight-rules');
+   await tab(teacher,'学情分析');
+   await teacher.getByRole('row').filter({hasText:config.users.student.displayName}).getByRole('button',{name:'查看画像'}).click();
+   const adviceResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/insights/advice'));
+   await teacher.getByRole('button',{name:'生成 AI 教学建议'}).click();
+   const actualAdvice=await (await adviceResponse).json();
+   check('grounded advice returns completion risk at configured threshold',actualAdvice.source==='model'&&actualAdvice.items.some(i=>i.kind==='completion'&&i.threshold===100));
+   const adviceCard=teacher.locator('.insight-advice-item[data-risk-kind="completion"]');
+   await adviceCard.waitFor();
+   check('rendered advice includes actual value, threshold and follow-up',await adviceCard.getByText('100.0%',{exact:true}).isVisible()&&await adviceCard.getByText('复查项目：',{exact:true}).isVisible());
+   await snap(teacher,'26b-grounded-advice',adviceCard);
+   for(const width of [1440,390]){
+    await teacher.setViewportSize({width,height:width===1440?900:720});
+    await adviceCard.scrollIntoViewIfNeeded();
+    await geometry(teacher,'grounded advice '+width);
+    const encoded=(await teacher.screenshot({type:'jpeg',quality:45})).toString('base64');
+    for(let i=0;i<encoded.length;i+=8000)console.log('VISION:grounded-advice-'+width+':'+encoded.slice(i,i+8000));
+   }
+   await teacher.setViewportSize({width:1440,height:900});
    await tab(teacher,'预警与干预');
    await teacher.getByRole('button',{name:'立即扫描'}).click();
    await teacher.getByText(/扫描完成，新增/).waitFor();
