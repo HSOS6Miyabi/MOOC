@@ -81,13 +81,13 @@ fn checked_body(kind: &str, text: &str) -> Result<Vec<Value>> {
 }
 
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Path(class): Path<Uuid>) -> Result<Json<Value>> {
-    manager(&app, &headers, class).await?;
+    let user = manager(&app, &headers, class).await?;
     let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d)-'body'-'context' FROM teaching_drafts d WHERE class_id=$1 ORDER BY updated_at DESC,id LIMIT 200")
         .bind(class).fetch_all(&app.db).await?;
     let sources: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'collection',c.name) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted ORDER BY cc.position,i.position,i.id")
         .bind(class).fetch_all(&app.db).await?;
-    let collections: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'kind',c.kind,'published',c.published) FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT c.deleted ORDER BY c.name")
-        .bind(class).fetch_all(&app.db).await?;
+    let collections: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'kind',c.kind,'published',c.published,'can_manage',($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT c.deleted ORDER BY c.name")
+        .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"sources":sources,"collections":collections,"configured":llm::configured(&app).await})))
 }
 
@@ -153,6 +153,8 @@ async fn generate(State(app): State<Arc<App>>, headers: HeaderMap, Path(class): 
             if !seen.insert(item) {
                 continue;
             }
+            let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted AND NOT c.deleted)").bind(item).bind(class).fetch_one(&app.db).await?;
+            if !valid { return Err(missing()); }
             let mut source = crate::assistant::course(&app, &user, class, item).await?;
             source["text"] = json!(source["text"].as_str().unwrap_or("").chars().take(4000).collect::<String>());
             sources.push(source);
@@ -191,9 +193,9 @@ async fn save(State(app): State<Arc<App>>, headers: HeaderMap, Path((class,draft
     Ok(Json(data))
 }
 
-async fn remove(State(app): State<Arc<App>>, headers: HeaderMap, Path((class,draft)): Path<(Uuid,Uuid)>) -> Result<Json<Value>> {
+async fn remove(State(app): State<Arc<App>>, headers: HeaderMap, Path((class,draft)): Path<(Uuid,Uuid)>, Json(body): Json<Value>) -> Result<Json<Value>> {
     manager(&app, &headers, class).await?;
-    let result = sqlx::query("DELETE FROM teaching_drafts WHERE class_id=$1 AND id=$2 AND applied IS NULL").bind(class).bind(draft).execute(&app.db).await?;
+    let result = sqlx::query("DELETE FROM teaching_drafts WHERE class_id=$1 AND id=$2 AND applied IS NULL AND version=$3").bind(class).bind(draft).bind(version(&body)?).execute(&app.db).await?;
     if result.rows_affected() == 0 {
         return Err(conflict());
     }

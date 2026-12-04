@@ -224,3 +224,40 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 .statistics-filters{margin-bottom:16px}.statistics-filters>.section-actions{margin:0}.filter-toggle{display:flex;justify-content:space-between;align-items:center;gap:12px;font-weight:600}.statistics-filters [hidden]{display:none}.statistics-filters .form-grid{margin-bottom:0}.worksheet-preview .table-scroll td{min-width:76px;max-width:320px;overflow-wrap:anywhere;white-space:pre-wrap}.worksheet-preview .table-scroll table{width:max-content;min-width:100%}
 @media(max-width:760px){.statistics-filters{padding:12px 14px}.statistics-filters .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.statistics-filters .form-grid>label:first-child,.statistics-filters .form-grid>label.checkbox{grid-column:1/-1}.statistics-filters .form-grid select{font-size:13px}.statistics-filters .form-grid input[type=date]{font-size:12px;padding:9px 5px}.statistics-filters .filter-toggle{min-height:42px}.statistics-filters .section-actions{gap:6px}}
+
+
+/* Teaching workspace and system administration */
+.teaching-tool-grid,.metric-grid,.workspace-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px;margin:16px 0}
+.teaching-tool{min-width:0;align-items:flex-start;text-align:left;display:flex;flex-direction:column;gap:8px;background:#fff;border:1px solid #dce5f0;color:#263e59;padding:16px;min-height:110px}
+.teaching-tool.active,.draft-row.active{background:#eef4ff;border-color:#2563eb;color:#1648a8}
+.teaching-tool small,.draft-row small{font-weight:400;line-height:1.5;white-space:normal}
+.teaching-workspace-grid{display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,2.5fr);gap:16px;align-items:start}
+.teaching-workspace-grid .panel+.panel{margin-top:0}
+.draft-list{display:flex;flex-direction:column;gap:8px;max-height:700px;overflow-y:auto}
+.draft-row{display:flex;flex-direction:column;align-items:flex-start;white-space:normal;overflow-wrap:anywhere;text-align:left;background:#f8fafc;color:#243a53;border:1px solid #e3e9f1;padding:12px}
+.workspace-details{margin:16px 0;border:1px solid #dce5f0;border-radius:10px;padding:12px}
+.workspace-details summary{cursor:pointer;font-weight:600}
+.workspace-checklist{max-height:260px;overflow-y:auto;overflow-wrap:anywhere}
+.workspace-checklist label{align-items:flex-start}
+.workspace-checklist input{flex-shrink:0}
+.workspace-apply{border:1px solid #dce5f0;background:#f8fafc;padding:16px;border-radius:12px;margin:16px 0}
+.workspace-fieldset{border:0;padding:0;min-width:0;margin:0}
+.workspace-preview pre,.workspace-log{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fc;border:1px solid #e3e9f1;padding:18px;border-radius:8px;max-height:650px;overflow:auto}
+.workspace-metrics>div,.metric-item{min-width:0;border:1px solid #e0e7ef;border-radius:12px;padding:14px;background:#fff}
+.workspace-metrics>div{display:flex;flex-direction:column;gap:8px}
+.workspace-metrics strong{font-size:1.45rem;overflow-wrap:anywhere}
+.workspace-metrics small{color:#526479}
+.metric-grid{grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr))}
+.metric-item{display:flex;flex-direction:column;gap:10px}
+.metric-item .section-actions{justify-content:space-between;align-items:flex-start}
+.metric-number{font-size:1.55rem;font-weight:700}
+.metric-number small{font-size:.85rem;color:#526479;font-weight:400}
+.metric-item progress{width:100%;accent-color:#2563eb}
+.workspace-status{display:inline-block;padding:3px 8px;border-radius:6px;font-size:.8rem;background:#eef2f7;color:#526479;white-space:nowrap}
+.workspace-status.success{background:#e7f5ed;color:#17663b}
+.workspace-status.warning{background:#fff1dd;color:#875000}
+.workspace-pagination{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+.workspace-actions{justify-content:flex-start;margin:12px 0}
+.workspace-reference{max-width:240px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:900px){.teaching-workspace-grid{grid-template-columns:minmax(0,1fr)}.draft-list{max-height:360px}.teaching-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.teaching-tool-grid{grid-template-columns:minmax(0,1fr)}.teaching-tool{min-height:0}.workspace-apply{padding:12px}.workspace-actions button{max-width:100%;white-space:normal}}

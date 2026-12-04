@@ -17,7 +17,7 @@ export function newQuestion(type='single'):any{
  };
 }
 
-export default function QuestionEditor({value:q,onChange,onRemove}:{value:any;onChange:(q:any)=>void;onRemove:()=>void}){
+export default function QuestionEditor({value:q,onChange,onRemove,draftMode=false}:{value:any;onChange:(q:any)=>void;onRemove:()=>void;draftMode?:boolean}){
  const latest=useRef(q);latest.current=q;
  const [topicText,setTopicText]=useState(()=> (q.topics||[]).join(', '));
  useEffect(()=>{setTopicText((q.topics||[]).join(', '));},[q.id]);
@@ -62,7 +62,7 @@ export default function QuestionEditor({value:q,onChange,onRemove}:{value:any;on
  return <section className="question-editor">
   <div className="section-actions">
    <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachments:q.attachments||[]})}>
-    <option value="single">单项选择</option><option value="multiple">多项选择</option><option value="fill">填空</option><option value="open">开放性答题</option><option value="java">Java 编程</option>
+    <option value="single">单项选择</option><option value="multiple">多项选择</option><option value="fill">填空</option><option value="open">开放性答题</option>{!draftMode&&<option value="java">Java 编程</option>}
    </select>
    <button type="button" className="secondary" onClick={onRemove}><Trash2 size={15}/>移除题目</button>
   </div>
@@ -72,7 +72,7 @@ export default function QuestionEditor({value:q,onChange,onRemove}:{value:any;on
    <label>难度<select value={q.difficulty||'medium'} onChange={e=>change('difficulty',e.target.value)}><option value="easy">简单</option><option value="medium">中等</option><option value="hard">困难</option></select></label>
    <label>知识点（逗号分隔）<input value={topicText} onChange={e=>{setTopicText(e.target.value);change('topics',e.target.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean));}}/></label>
   </div>
-  <div className="upload-box question-attachment-editor">
+  {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>
     {attachment.media_type.startsWith('image/')?<img src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:<Paperclip size={22}/>}
@@ -82,7 +82,7 @@ export default function QuestionEditor({value:q,onChange,onRemove}:{value:any;on
    <label className="file-button"><Paperclip size={16}/>添加附件<input type="file" multiple disabled={uploading||attachments.length>=8} onChange={e=>{void addAttachments(e.target.files);e.currentTarget.value='';}}/></label>
    {attachmentStatus&&<small className="muted" role="status">{attachmentStatus}</small>}
    {attachmentError&&<small className="error" role="alert">{attachmentError}</small>}
-  </div>
+  </div>}
   {['single','multiple'].includes(q.type)&&<><p className="muted">勾选正确选项。</p>{q.options.map((option:any,index:number)=><div className="option-editor" key={option.id}><input aria-label={`${option.id} 正确答案`} type={q.type==='single'?'radio':'checkbox'} name={`answer-${q.id}`} checked={q.type==='single'?q.answer===option.id:(q.answer||[]).includes(option.id)} onChange={e=>change('answer',q.type==='single'?option.id:e.target.checked?[...(q.answer||[]),option.id]:(q.answer||[]).filter((id:string)=>id!==option.id))}/><span>{option.id}</span><input required aria-label={`选项 ${option.id}`} value={option.text} onChange={e=>change('options',q.options.map((v:any,i:number)=>i===index?{...v,text:e.target.value}:v))}/><button type="button" className="text-button" disabled={q.options.length<=2} onClick={()=>onChange({...latest.current,options:q.options.filter((_:any,i:number)=>i!==index),answer:q.type==='single'?(q.answer===option.id?'':q.answer):(q.answer||[]).filter((id:string)=>id!==option.id)})}>移除</button></div>)}<button type="button" className="secondary" disabled={q.options.length>=26} onClick={()=>{const id='ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find(id=>!q.options.some((v:any)=>v.id===id));change('options',[...q.options,{id,text:''}]);}}><Plus size={14}/>添加选项</button></>}
   {q.type==='fill'&&<><label>可接受答案（每行一个）<textarea aria-label="可接受答案（每行一个）" required value={(q.answer||[]).join('\n')} onChange={e=>change('answer',e.target.value.split('\n'))}/></label><label className="checkbox"><input type="checkbox" checked={q.trim!==false} onChange={e=>change('trim',e.target.checked)}/>忽略首尾空格</label><label className="checkbox"><input type="checkbox" checked={!!q.ignore_case} onChange={e=>change('ignore_case',e.target.checked)}/>忽略大小写</label></>}
   {q.type==='open'&&<p className="muted">学生提交后，由教师评分。</p>}
