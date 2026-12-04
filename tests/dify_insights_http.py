@@ -242,6 +242,8 @@ if __name__ == "__main__":
         env["STORAGE_PATH"] = storage
         process = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
         seeded = False
+        previous_ai = None
+        settings_isolated = False
         try:
             for _ in range(100):
                 if process.poll() is not None:
@@ -253,6 +255,9 @@ if __name__ == "__main__":
                     time.sleep(0.2)
             else:
                 raise RuntimeError("API not ready")
+            previous_ai = sql("SELECT row_to_json(s)::text FROM system_settings s WHERE key='ai'")
+            sql("DELETE FROM system_settings WHERE key='ai'")
+            settings_isolated = True
             seeded = True
             seed()
             run()
@@ -268,5 +273,12 @@ if __name__ == "__main__":
                 process.kill()
                 process.wait()
             mock.shutdown()
-            if seeded:
-                cleanup()
+            try:
+                if seeded:
+                    cleanup()
+            finally:
+                if settings_isolated:
+                    sql("DELETE FROM system_settings WHERE key='ai'")
+                    if previous_ai:
+                        literal = "'" + previous_ai.replace("'", "''") + "'"
+                        sql("INSERT INTO system_settings SELECT * FROM jsonb_populate_record(NULL::system_settings," + literal + "::jsonb)")
