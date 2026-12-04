@@ -277,6 +277,102 @@ jobs:
       - name: Run Dify and learning insights regression
         run: python3 tests/dify_insights_http.py target/debug/smartcourse
 
+  real-dify-regression:
+    name: Real self-hosted Dify integration
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DIFY_TEST_VERSION: "1.13.3"
+      DIFY_TEST_URL: http://127.0.0.1:18500
+      COMPOSE_PROJECT_NAME: smartcourse-dify-test
+    steps:
+      - uses: actions/checkout@v6
+      - name: Checkout pinned Dify deployment
+        uses: actions/checkout@v6
+        with:
+          repository: langgenius/dify
+          ref: 59639ca9b2ba2ba4b32b5feff5149cfc1ad0ba74
+          path: .local/dify-upstream
+          sparse-checkout: docker
+          persist-credentials: false
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Prepare SmartCourse executable and database client
+        run: |
+          mkdir -p target/debug .local/real-dify
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Start isolated official Dify API and indexing worker
+        working-directory: .local/dify-upstream/docker
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          python3 - <<'PY'
+          import pathlib, secrets
+          path = pathlib.Path(".env")
+          values = {"SECRET_KEY": secrets.token_hex(32), "INIT_PASSWORD": "",
+                    "SERVER_WORKER_AMOUNT": "1", "CELERY_WORKER_AMOUNT": "1",
+                    "CELERY_AUTO_SCALE": "false", "ENABLE_CHECK_UPGRADABLE_PLUGIN_TASK": "false",
+                    "CONSOLE_API_URL": "http://127.0.0.1:18500",
+                    "CONSOLE_WEB_URL": "http://127.0.0.1:18500",
+                    "SERVICE_API_URL": "http://127.0.0.1:18500"}
+          lines = [line for line in path.read_text().splitlines() if line.split("=", 1)[0] not in values]
+          path.write_text("\n".join(lines + [f"{key}={value}" for key, value in values.items()]) + "\n")
+          PY
+          cat > compose.ci.yaml <<'YAML'
+          services:
+            api:
+              ports:
+                - "127.0.0.1:18500:5001"
+            plugin_daemon:
+              ports: !reset []
+          YAML
+          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql config --quiet
+          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql up -d api worker plugin_daemon
+          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql ps
+      - name: Verify real Dify knowledge base and Chatflow through SmartCourse
+        run: |
+          python3 -m py_compile tests/real_dify_integration.py
+          python3 -u tests/real_dify_integration.py target/debug/smartcourse
+      - name: Collect Dify diagnostics and stop test containers
+        if: always()
+        run: |
+          mkdir -p .local/real-dify
+          if [ -f .local/dify-upstream/docker/compose.ci.yaml ]; then
+            cd .local/dify-upstream/docker
+            docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql ps -a > ../../real-dify/compose-ps.txt || true
+            docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql logs --no-color api worker plugin_daemon db_postgres redis > ../../real-dify/dify.log 2>&1 || true
+            docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql down -v --remove-orphans || true
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-dify-validation
+          if-no-files-found: warn
+          path: .local/real-dify/
+
   core-http-regression:
     name: Identity, classroom, learning, and assessment HTTP
     needs: build-and-unit
@@ -1175,6 +1271,7 @@ jobs:
       - browser-runtime
       - build-and-unit
       - assistant-regression
+      - real-dify-regression
       - core-http-regression
       - real-identity-regression
       - analysis-regression
