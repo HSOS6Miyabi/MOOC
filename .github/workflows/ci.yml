@@ -277,6 +277,102 @@ jobs:
       - name: Run Dify and learning insights regression
         run: python3 tests/dify_insights_http.py target/debug/smartcourse
 
+  real-dify-regression:
+    name: Real self-hosted Dify integration
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DIFY_TEST_VERSION: "1.13.3"
+      DIFY_TEST_URL: http://127.0.0.1:18500
+      COMPOSE_PROJECT_NAME: smartcourse-dify-test
+    steps:
+      - uses: actions/checkout@v6
+      - name: Checkout pinned Dify deployment
+        uses: actions/checkout@v6
+        with:
+          repository: langgenius/dify
+          ref: 59639ca9b2ba2ba4b32b5feff5149cfc1ad0ba74
+          path: .local/dify-upstream
+          sparse-checkout: docker
+          persist-credentials: false
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Prepare SmartCourse executable and database client
+        run: |
+          mkdir -p target/debug .local/real-dify
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Start isolated official Dify API and indexing worker
+        working-directory: .local/dify-upstream/docker
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          python3 - <<'PY'
+          import pathlib, secrets
+          path = pathlib.Path(".env")
+          values = {"SECRET_KEY": secrets.token_hex(32), "INIT_PASSWORD": "",
+                    "SERVER_WORKER_AMOUNT": "1", "CELERY_WORKER_AMOUNT": "1",
+                    "CELERY_AUTO_SCALE": "false", "ENABLE_CHECK_UPGRADABLE_PLUGIN_TASK": "false",
+                    "CONSOLE_API_URL": "http://127.0.0.1:18500",
+                    "CONSOLE_WEB_URL": "http://127.0.0.1:18500",
+                    "SERVICE_API_URL": "http://127.0.0.1:18500"}
+          lines = [line for line in path.read_text().splitlines() if line.split("=", 1)[0] not in values]
+          path.write_text("\n".join(lines + [f"{key}={value}" for key, value in values.items()]) + "\n")
+          PY
+          cat > compose.ci.yaml <<'YAML'
+          services:
+            api:
+              ports:
+                - "127.0.0.1:18500:5001"
+            plugin_daemon:
+              ports: !reset []
+          YAML
+          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql config --quiet
+          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql up -d api worker plugin_daemon
+          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql ps
+      - name: Verify real Dify knowledge base and Chatflow through SmartCourse
+        run: |
+          python3 -m py_compile tests/real_dify_integration.py
+          python3 -u tests/real_dify_integration.py target/debug/smartcourse
+      - name: Collect Dify diagnostics and stop test containers
+        if: always()
+        run: |
+          mkdir -p .local/real-dify
+          if [ -f .local/dify-upstream/docker/compose.ci.yaml ]; then
+            cd .local/dify-upstream/docker
+            docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql ps -a > ../../real-dify/compose-ps.txt || true
+            docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql logs --no-color api worker plugin_daemon db_postgres redis > ../../real-dify/dify.log 2>&1 || true
+            docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql down -v --remove-orphans || true
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-dify-validation
+          if-no-files-found: warn
+          path: .local/real-dify/
+
   core-http-regression:
     name: Identity, classroom, learning, and assessment HTTP
     needs: build-and-unit
@@ -420,6 +516,121 @@ jobs:
             /tmp/smartcourse-quality-*/*.log
             /tmp/smartcourse-similarity-*/*.log
 
+
+  course-assistant-evaluation:
+    name: Course assistant and multi-source evaluation
+    needs: [browser-runtime, build-and-unit]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Restore frontend dependency tree
+        id: browser-frontend-deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: smartcourse-frontend-node-modules-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+      - name: Cache Playwright browser and package
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            .local/playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: browser-runtime
+          path: frontend/vendor/ffmpeg-core-mt
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Materialize tested backend binary
+        run: |
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Install browser and test tools
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          if ! fc-list :lang=zh | grep -q .; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-noto-cjk
+          fi
+          if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
+            npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          fi
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Install frontend dependencies when shared cache is unavailable
+        if: steps.browser-frontend-deps-cache.outputs.cache-hit != 'true'
+        run: |
+          cd frontend
+          pnpm install --frozen-lockfile --prefer-offline
+      - name: Start API, AI mock, and Vite
+        run: |
+          mkdir -p .local/storage-browser
+          nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
+          nohup python3 tests/mock_identity_providers.py --cas-port 18316 --ldap-port 18317 --username ci-ui-ldap-user >.local/identity-visual.log 2>&1 &
+          nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 DIFY_ALLOWED_BASE_URLS=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
+          (
+            cd frontend
+            nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
+          )
+          for i in {1..120}; do
+            if curl -fsS http://127.0.0.1:18314/api/v1/health >/dev/null &&
+               curl -fsS http://localhost:5174/ >/dev/null &&
+               curl -fsS http://127.0.0.1:18315/__health >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat .local/browser-api.log || true
+          cat .local/browser-vite.log || true
+          cat .local/ai-mock.log || true
+          exit 1
+      - name: Verify course assistant and multi-source evaluation
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/course_assistant_evaluation.cjs
+      - name: Upload course assistant and evaluation screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: course-assistant-evaluation-visual
+          if-no-files-found: warn
+          include-hidden-files: true
+          path: |
+            .local/ui-visual/
+            .local/browser-api.log
+            .local/browser-vite.log
+            .local/ai-mock.log
 
   browser-regression:
     name: Browser VP9, upload, and three-role full flow
@@ -1060,10 +1271,12 @@ jobs:
       - browser-runtime
       - build-and-unit
       - assistant-regression
+      - real-dify-regression
       - core-http-regression
       - real-identity-regression
       - analysis-regression
       - browser-regression
+      - course-assistant-evaluation
       - java-runtime-regression
       - compose-deploy-regression
       - backup-restore-regression

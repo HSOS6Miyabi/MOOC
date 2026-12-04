@@ -83,6 +83,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 - `tests/learning_content_http.ps1`
 - `tests/assessment_http.ps1`
 - `tests/assistant_http.ps1`
+- `tests/real_dify_integration.py`（真实 Dify 1.13.3）
 - `tests/quality_review.integration.ps1`
 - `tests/similarity_review.integration.ps1`
 - `tests/piston-java-runtime.integration.ps1`
@@ -114,7 +115,6 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 以下事项在通过相应完整流程前保持“待测试”：
 
-- 实际 Dify 服务：使用部署方已有的知识库或对话应用及其 API Key，完成连接、检索、引用和助教问答。
 - AI 教学建议：专项核对模型生成的数值、事实和建议与实际学习指标的一致性。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
@@ -127,7 +127,7 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## Dify 与智慧学情专项
 
-`python3 tests/dify_insights_http.py target/debug/smartcourse` 在临时 API 进程、PostgreSQL 和模拟 Dify/OpenAI 服务上验证配置权限、地址限制、密钥保护、Dataset 和 Chat API、检索引用、学术诚信、学情计算、未公布成绩隔离、预警去重、规则校验、跨班隔离、教师干预、学生确认、预警条件解除和 AI 建议。上述协议及业务回归已通过 CI run #398，实际 Dify 服务待测试。
+`python3 tests/dify_insights_http.py target/debug/smartcourse` 在临时 API 进程、PostgreSQL 和模拟 Dify/OpenAI 服务上验证配置权限、地址限制、密钥保护、Dataset 和 Chat API、检索引用、学术诚信、学情计算、未公布成绩隔离、预警去重、规则校验、跨班隔离、教师干预、学生确认、预警条件解除和 AI 建议。上述协议及业务回归已通过 CI run #398。
 
 ## 实际模型服务验证
 
@@ -138,3 +138,15 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 ## 教师工作台、建设指标与系统管理
 
 `tests/teaching_workspace.integration.mjs` 及 `frontend/tests/ui_final_full_flow.js` 的联合业务验证已通过 CI run #398，包括五种草稿工具、题库与课程发布、权限、建设指标计算、管理员操作及移动端布局。
+
+## 课程助教、使用统计与多主体评价专项
+
+`frontend/tests/course_assistant_evaluation.cjs` 在实际 API、PostgreSQL、Vite、Chromium 和模拟模型服务中创建独立教学班，验证助教设置、课程引用、附加上下文、历史会话、权限隔离、提问统计、暂停状态，以及三名学生的自评互评、教师评价、权重计算和成绩公布。截图与布局记录归档在 `ui-visual-audit/course-assistant-evaluation`，包含桌面 1440×900 和移动端 393×852 页面。测试所用课程、用户及模型回复均为合成数据。实际 Dify 服务接入已通过独立集成测试，见下节。
+
+## 真实 Dify 服务验收
+
+[CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345) 的 `Real self-hosted Dify integration` 任务通过全部 29 项检查。CI 固定部署 Dify 1.13.3 官方 Compose 配置（上游提交 `59639ca9b2ba2ba4b32b5feff5149cfc1ad0ba74`），使用实际 Dify API、Worker、Plugin Daemon、PostgreSQL 和 Redis，自动初始化测试账号、签发 API Key、创建两套知识库并等待文档索引完成，再创建和发布知识检索型 Chatflow。Dify API 仅绑定测试主机回环地址，测试结束后清理容器。
+
+验证范围包括 Dataset API 的真实文档检索及引用、知识库选择、Chat API 的实际工作流执行及多轮问答、历史附加内容传递、教师配置权限、班级隔离、服务地址许可列表、API Key 保存和错误密钥处理、学术诚信检查、停用和密钥清除。知识库使用 Dify 经济索引模式；Chatflow 使用知识检索节点和直接回复节点。SmartCourse 独立模型接口采用确定性测试服务，实际模型推理见“实际模型服务验证”。Chatflow 返回引用元数据时的解析由协议回归测试覆盖；真实直接回复型 Chatflow 验证缺少该元数据时仍正确保留课程引用。
+
+执行入口：`.github/workflows/ci.yml` 的 `real-dify-regression`；测试脚本：`tests/real_dify_integration.py`。该任务纳入最终 Full validation，归档 JSON 结果、Dify 服务日志和容器状态。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。R27 已验证。

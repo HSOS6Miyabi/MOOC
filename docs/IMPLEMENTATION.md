@@ -18,11 +18,11 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 29 项需求中，25 项通过验收，R09、R22、R27、R28 共 4 项待测试。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
+当前 32 项需求中，29 项通过验收，R09、R22、R28 共 3 项待测试。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
-统一文件存储接口、独立浏览器编码工作页、全站 AI 助教及教学班选择器、学生正式判题 SSE、服务器可用编码器检查、六种浏览器配置的主要教学流程均已通过 CI run #361。NVIDIA NVENC、WSL2 Ubuntu2 与实际 Dify 服务仍需对应环境测试。CAS/LDAP 已通过 [CI run #372 的真实认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/job/145116788923)，Apereo CAS 7.3.8.3 与 OpenLDAP 2.6.10 的 40 项检查全部成功。Android Chrome 和 iOS Safari 移动设备配置已通过 CI run #370。
+统一文件存储接口、独立浏览器编码工作页、全站 AI 助教及教学班选择器、学生正式判题 SSE、服务器可用编码器检查、六种浏览器配置的主要教学流程均已通过 CI run #361。NVIDIA NVENC 和 WSL2 Ubuntu2 仍需对应环境测试。CAS/LDAP 已通过 [CI run #372 的真实认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/job/145116788923)，Apereo CAS 7.3.8.3 与 OpenLDAP 2.6.10 的 40 项检查全部成功。Android Chrome 和 iOS Safari 移动设备配置已通过 CI run #370。
 
 [CI run #387](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084)（提交 `655946f994b1d50c836612a838583ef37c379d25`）的全部 13 项任务成功，包括三角色流程 97 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面专项 82 项检查。本轮新增的 OpenAPI 前端类型约束、Java 公开样例与教师隐藏依赖、JUnit 测试类权重、输出比较规则、判题任务编号、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率以及代码审阅模型信息均已纳入该完整流程。当前各模块验证状态以 REQUIREMENTS.md 为准。
 
@@ -124,7 +124,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 
 ## Dify 教学班接入
 
-已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：协议及业务流程已通过 CI run #398；实际 Dify 服务待测试。
+已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：已验证。协议及业务流程已通过 CI run #398；Dify 1.13.3 官方部署的实际知识库入库与检索、Chatflow 执行及 SmartCourse 双模式接入已通过 [CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345) 的 29 项检查。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。
 
 ## 智慧学情、预警与教学干预
 
@@ -137,3 +137,9 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 ## 联合交付
 
 PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、配置和界面测试已随合并提交交付。实际模型专项脚本及其工作流保存在仓库中。
+
+## 课程专属助教与多主体评价
+
+教师可在教学班内配置助教名称、欢迎语、教学要求和启用状态，继续使用课程资料检索或已配置的 Dify 服务。学生可附带文本、报错与代码提问，并按当前教学场景恢复历史会话。助教使用统计按 UTC 自然日汇总请求数量、用户、会话、处理结果及上下文，教师可查询和导出成员统计，统计接口不返回个人对话正文。
+
+多主体评价适用于已发布且截止的作业与实验。教师配置百分制评价标准、四类评价主体的权重及每人互评份数，系统固定每名学生最近一次提交并均衡分配匿名互评任务。智能评测取客观题与已完成的程序自动判题结果；主观作答由教师及学生按评价标准评分。综合成绩独立于原作业成绩，评价完成后统一公布；教师可明确选择缺失评价按零分处理。公布后的评价结果固定保存。数据库迁移为 `0018_assistant_evaluation.sql`，浏览器专项为 `frontend/tests/course_assistant_evaluation.cjs`。
