@@ -15,12 +15,12 @@ async function main(){
  const browser=await chromium.launch({headless:true});
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-visual-'));
  const video=path.join(root,'教学示例.mp4');
- const results=[];
+ const results=[], failures=[];
  const check=(name,value)=>{assert.ok(value,name);results.push(name);};
  async function rolePage(role){
   const context=await browser.newContext({viewport:{width:1440,height:900},permissions:['clipboard-read','clipboard-write']});
   if(role)await context.addCookies([{name:'smartcourse_session',value:config.users[role].session,url:config.origin,httpOnly:true,sameSite:'Lax'}]);
-  const page=await context.newPage();page.setDefaultTimeout(30000);
+  const page=await context.newPage();page.setDefaultTimeout(20000);
   await page.goto(config.origin);
   await page.locator(role?'.shell':'.login').waitFor();
   return page;
@@ -52,14 +52,33 @@ async function main(){
   await dialog.waitFor({state:'detached'});
   await page.setViewportSize({width:1440,height:900});
  }
+ async function section(name,fn){try{await fn();}catch(error){failures.push(`${name}: ${error.stack||error}`);console.error(failures.at(-1));for(const context of browser.contexts()){for(const page of context.pages()){try{await desktop(page,`diagnostic-${name}-${browser.contexts().indexOf(context)}`);}catch{}}}}}
  async function openClass(page){
   await page.locator('.class-card').filter({hasText:names.className}).click();
   await page.getByRole('heading',{name:names.className,exact:true}).waitFor();
  }
  async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
  try{
-  const login=await rolePage(null);await snap(login,'01-login');await login.context().close();
-  const teacher=await rolePage('teacher'),student=await rolePage('student');
+  await section('login',async()=>{
+   const login=await rolePage(null);
+   await login.getByLabel('机构账号').waitFor();
+   await snap(login,'01-login');
+   await login.getByRole('button',{name:'管理员入口'}).click();
+   await snap(login,'01b-local-administrator');
+   await login.getByRole('button',{name:'使用机构账号登录'}).click();
+   await login.getByLabel('机构账号').fill('ci-ui-ldap-user');
+   await login.getByLabel('密码',{exact:true}).fill('invalid-password');
+   await login.getByRole('button',{name:'进入教学空间'}).click();
+   await login.locator('.login .error').waitFor();
+   await snap(login,'01c-login-error');
+   await login.getByLabel('密码',{exact:true}).fill('test-password');
+   await login.getByRole('button',{name:'进入教学空间'}).click();
+   await login.locator('.shell').waitFor();
+   check('LDAP user signs in through the real login form',await login.getByRole('heading',{name:'我的教学班'}).isVisible());
+   await login.context().close();
+  });
+  await section('management-and-questions',async()=>{
+  const teacher=await rolePage('teacher');
   await teacher.getByRole('button',{name:'创建教学班',exact:true}).click();
   await dialogCheck(teacher,'02-create-class',teacher.locator('dialog').getByRole('button',{name:'创建教学班'}));
   await openClass(teacher);
@@ -84,7 +103,7 @@ async function main(){
   await teacher.getByLabel('从题库添加').locator('option').filter({hasText:'Java 基本类型'}).waitFor({state:'attached'});
   await snap(teacher,'07-question-bank',teacher.getByLabel('从题库添加'));
   await question.getByLabel('题型').selectOption('fill');
-  await question.getByLabel('题目',{exact:true}).fill('填写循环语句的关键字。');
+  await question.locator('textarea[aria-label="题目"]').fill('填写循环语句的关键字。');
   await question.getByLabel('可接受答案（每行一个）').fill('for\nwhile');
   await snap(teacher,'08-fill-question',question.getByLabel('可接受答案（每行一个）'));
   await question.getByLabel('题型').selectOption('java');
@@ -93,6 +112,10 @@ async function main(){
   await question.getByRole('button',{name:'添加 JUnit 文件'}).click();
   await snap(teacher,'09-junit-editor',question.getByLabel('JUnit 代码'));
   await teacher.locator('.editor-actions').getByRole('button',{name:'取消'}).click();
+  await teacher.context().close();
+  });
+  await section('analysis-reports',async()=>{
+  const teacher=await rolePage('teacher');await openClass(teacher);await tab(teacher,'作业与考试');
   await teacher.locator('.panel').filter({hasText:names.homeworkName}).getByRole('button',{name:'作答与安全模式'}).click();
   const similarity=teacher.getByRole('button',{name:'后台检查相似度'});
   await similarity.click();
@@ -108,6 +131,10 @@ async function main(){
   await quality.locator('.review-report').first().waitFor({timeout:60000});
   await quality.locator('.review-report summary').first().click();
   await snap(teacher,'11-quality-report',quality.locator('.review-report summary').first());
+  await teacher.context().close();
+  });
+  await section('video',async()=>{
+  const teacher=await rolePage('teacher'),student=await rolePage('student');
   await teacher.getByRole('button',{name:'共享内容库'}).click();
   await teacher.getByRole('button',{name:'创建集合',exact:true}).click();
   await dialogCheck(teacher,'12-create-collection',teacher.locator('dialog').getByRole('button',{name:'创建集合'}));
@@ -150,7 +177,41 @@ async function main(){
   await student.getByLabel('播放速度').selectOption('1.5');
   check('playback rate is applied',await player.evaluate(v=>v.playbackRate===1.5));
   await snap(student,'18-video-learning',player);
+  await teacher.context().close();await student.context().close();
+  });
+  await section('office-previews',async()=>{
+   const teacher=await rolePage('teacher'),student=await rolePage('student');
+   await teacher.getByRole('button',{name:'共享内容库'}).click();
+   await teacher.locator('.class-card').filter({hasText:names.collectionName}).click();
+   const docs=[['docx','文档讲义'],['pptx','课堂演示'],['xlsx','实验工作表']];
+   for(const [ext,title] of docs){
+    await teacher.getByRole('button',{name:'添加内容'}).click();
+    await teacher.getByLabel('标题',{exact:true}).fill(title);
+    await teacher.getByLabel('主要内容').selectOption('document');
+    await teacher.getByLabel('上传主要文件').setInputFiles(path.join(process.env.SMARTCOURSE_OFFICE_FIXTURES,`sample.${ext}`));
+    await teacher.locator('.asset-status').filter({hasText:'已就绪'}).waitFor({timeout:120000});
+    await teacher.locator('[aria-label="editable markdown"]').fill('课程资料在线预览。');
+    const saved=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+ids.collectionId+'/items');
+    await teacher.getByRole('button',{name:'保存内容'}).click();check(ext+' course saves',(await saved).ok());
+   }
+   await openClass(student);await student.locator('.class-card').filter({hasText:names.collectionName}).click();
+   for(const [ext,title] of docs){
+    await student.getByRole('button',{name:title,exact:true}).click();
+    const canvas=student.locator('.pdf-viewer canvas').first();await canvas.waitFor({timeout:30000});
+    await snap(student,'21-'+ext+'-preview',canvas);
+    if(ext==='xlsx'){
+     await student.getByRole('button',{name:'实验数据',exact:true}).click();
+     const sheet=student.getByLabel('实验数据工作表预览',{exact:true});
+     check('second worksheet is rendered',await sheet.getByText('实验数据工作表',{exact:true}).isVisible());
+     await snap(student,'22-xlsx-second-sheet',sheet);
+    }
+   }
+   await teacher.context().close();await student.context().close();
+  });
+  await section('personal-statistics-and-ai',async()=>{
+  const student=await rolePage('student');await openClass(student);
   await tab(student,'学习与成绩统计');await student.locator('canvas').first().waitFor();await snap(student,'19-personal-statistics');
+  await student.setViewportSize({width:390,height:720});const filters=student.getByRole('button',{name:/筛选条件/});check('statistics filters collapse on mobile',await filters.getAttribute('aria-expanded')==='false');await filters.click();await mobile(student,'19b-statistics-filters');await filters.click();await student.setViewportSize({width:1440,height:900});
   await student.getByRole('button',{name:'问 AI'}).click();
   await student.getByRole('button',{name:'附加报错或代码'}).click();
   await student.getByLabel('我的代码').fill('public class Main { public static void main(String[] args) {} }');
@@ -160,7 +221,10 @@ async function main(){
   await mobile(student,'20-ai-context-short');
   await student.setViewportSize({width:1440,height:900});
   await snap(student,'20-ai-context',student.getByLabel('向 AI 提问'));
-  console.log(JSON.stringify({passed:true,checks:results.length,results},null,2));
+  await student.context().close();
+  });
+  console.log(JSON.stringify({passed:failures.length===0,checks:results.length,results,failures},null,2));
+  assert.equal(failures.length,0,'All visual audit sections must pass');
  }finally{await browser.close();fs.rmSync(root,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error.stack||String(error));process.exitCode=1;});

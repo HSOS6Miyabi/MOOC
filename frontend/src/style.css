@@ -221,3 +221,6 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .pdf-search button{width:auto}
 }
 @media(max-width:380px){.option-editor{gap:5px}.option-editor button{font-size:12px;padding:4px}.pdf-pagination button{padding:8px 6px}.pdf-toolbar input{width:38px}}
+
+.statistics-filters{margin-bottom:16px}.statistics-filters>.section-actions{margin:0}.filter-toggle{display:flex;justify-content:space-between;align-items:center;gap:12px;font-weight:600}.statistics-filters [hidden]{display:none}.statistics-filters .form-grid{margin-bottom:0}.worksheet-preview .table-scroll td{min-width:76px;max-width:320px;overflow-wrap:anywhere;white-space:pre-wrap}.worksheet-preview .table-scroll table{width:max-content;min-width:100%}
+@media(max-width:760px){.statistics-filters{padding:12px 14px}.statistics-filters .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.statistics-filters .form-grid>label:first-child,.statistics-filters .form-grid>label.checkbox{grid-column:1/-1}.statistics-filters .form-grid select{font-size:13px}.statistics-filters .form-grid input[type=date]{font-size:12px;padding:9px 5px}.statistics-filters .filter-toggle{min-height:42px}.statistics-filters .section-actions{gap:6px}}

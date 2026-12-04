@@ -14,6 +14,10 @@ const axis=(labels:string[],values:number[],name:string)=>({
 export default function Statistics({classId,manage}:{classId:string;manage:boolean}){
  const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[collection,setCollection]=useState(''),[chapter,setChapter]=useState(''),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
 
+ const [filtersOpen,setFiltersOpen]=useState(()=>window.matchMedia("(min-width: 761px)").matches);
+ useEffect(()=>{const desktop=window.matchMedia("(min-width: 761px)");const resize=()=>setFiltersOpen(desktop.matches);desktop.addEventListener("change",resize);return()=>desktop.removeEventListener("change",resize);},[]);
+ const activeFilters=[search,student,from,until,...(tab==="learning"?[collection,chapter,course,onlyIncomplete]:[assessment,questionType,!selectedOnly])].filter(Boolean).length;
+ function clearFilters(){setSearch("");setStudent("");setFrom("");setUntil("");setCollection("");setChapter("");setCourse("");setAssessment("");setQuestionType("");setOnlyIncomplete(false);setSelectedOnly(true);}
  async function load(){
   setError('');
   try{
@@ -119,7 +123,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   <Tabs value={tab} onChange={value=>{setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'}]:[])]}/>
   <ErrorMessage message={error}/>
   <div className="section-actions"><h2>{tab==='learning'?'学习情况':'作答与评分情况'}</h2><button className="secondary" onClick={()=>void load()}>刷新数据</button></div>
-  <Panel title="筛选">
+  <section className="panel statistics-filters"><div className="section-actions"><button type="button" className="secondary filter-toggle" aria-expanded={filtersOpen} aria-controls="statistics-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>筛选条件{activeFilters?`（${activeFilters} 项）`:""} <span aria-hidden="true">{filtersOpen?"▴":"▾"}</span></button>{activeFilters>0&&<button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}</div><div id="statistics-filter-fields" hidden={!filtersOpen}>
    <div className="form-grid">
     <label>姓名或学号<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索学生"/></label>
     {tab==='learning'?<>
@@ -139,7 +143,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
     </>}
    </div>
    {tab==='exams'&&<label className="checkbox"><input type="checkbox" checked={selectedOnly} onChange={e=>setSelectedOnly(e.target.checked)}/>按每项活动配置的最高成绩或最近一次成绩汇总</label>}
-  </Panel>
+  </div></section>
 
   {tab==='learning'&&learning&&<>
    <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{participatingStudents.length}</strong><span>参与人数</span></div><div><strong>{completionRate.toFixed(1)}</strong><span>完成率 %</span></div><div><strong>{incompleteStudents.length}</strong><span>未完成学生</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
