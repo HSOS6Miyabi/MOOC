@@ -12,13 +12,19 @@
 - 窗口调整后等待响应式布局与图表尺寸更新，再检查页面宽度和关键操作按钮的位置。
 - 真实模型、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。
 
+## 公共代码编辑器专项
+
+覆盖教师初始源码、隐藏依赖、JUnit 源码、学生多文件作答和 AI 代码附件。浏览器专项检查编辑器资源按需加载、12 个源码文件只创建一个编辑器、长源码输入、文件切换、桌面及移动端内容一致、题库实际保存、只读查看，并记录编辑器初始化和切换耗时。公共编辑器专项通过：普通教师页面不请求专用编辑器模块，桌面端首次初始化 431 ms，49,456 字符源码剪贴板粘贴 58 ms，连续添加 11 个文件 577 ms，文件切换 80 ms，移动布局下源码编辑 57 ms。12 个文件共用一个编辑器实例，全部源码经题库 API 保存，并通过跨文件、跨布局内容一致性检查。耗时为托管 CI 的 Vite 浏览器测试实测值，包含相应自动化操作，不代表实体手机的性能。[界面与性能报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084/artifacts/15856123189)。
+
+[CI run #387](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084)（提交 `655946f994b1d50c836612a838583ef37c379d25`）的全部 13 项任务成功，包括三角色流程 97 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面专项 82 项检查。 200 名学生全部完成考试，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 2.94、136.32、95.99、95.16、102.88 ms。
+
 ## 当前状态
 
 CI run #361 已验证：`frontend/tests/learning_events.test.mjs` 检查学习请求串行提交、相同事件编号重试、确认完成及退出保存；HTTP 专项检查同一访问状态 SSE 连接在启用和解除安全考试时收到对应状态；浏览器完整流程检查两个标签页自动进入考试以及解除后自动恢复教学空间；容量专项保持 200 个访问状态 SSE 连接，验证全部会话收到启用与解除通知，并在连接期间完成并发考试和普通接口延迟检查。
 
 CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试。
 
-CI run #372（GitHub Actions 47354677270，提交 `bc480ff67c0ceea45966d2f07ba6ce44a36c1ed1`）是教学功能完整自动化验证记录，12 个业务及构建测试任务和最终 `Full validation` 均成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。真实模型服务、NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
+[CI run #387](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47362670084)（提交 `655946f994b1d50c836612a838583ef37c379d25`）的全部 13 项任务成功，包括三角色流程 97 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面专项 82 项检查。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。真实模型服务、NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
 
 本轮新增或改写后的自动化范围：
 
@@ -60,7 +66,7 @@ CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建�
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #372 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #387 为准。
 
 ## 完整验证覆盖脚本
 
@@ -110,7 +116,6 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存。三层源码哈希缓存已由 run #334 完成性能验证，并在 run #351 中继续复用：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动命中缓存时会跳过 Rust 检查/单元测试/编译、pnpm 安装和前端构建；下游任务直接按精确缓存键恢复构建产物，取消约 49 MB 的后端 artifact 上传与重复下载。run #334 的 `Build and unit tests` 约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。run #351 继续使用这些缓存，同时执行了全部业务完整流程；缓存本身不替代业务测试。
 
+## Dify 与学情预警专项
 
-## Dify 与智慧学情专项
-
-`python3 tests/dify_insights_http.py target/debug/smartcourse` 在临时 API 进程、PostgreSQL 和模拟 Dify/OpenAI 服务上验证配置权限、地址限制、密钥保护、Dataset 和 Chat API、检索引用、学术诚信、学情计算、未公布成绩隔离、预警去重、规则校验、跨班隔离、教师干预、学生确认、预警条件解除和 AI 建议。实际 Dify 服务与真实模型测试继续按目标环境管理。
+[CI #381](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47359333917) 使用独立 PostgreSQL 及模拟 Dify/OpenAI HTTP 服务运行 `tests/dify_insights_http.py`，验证配置权限、地址限制、密钥保护、两类 API、引用、学术诚信、画像计算、成绩发布权限、自动扫描、预警去重、干预、学生确认和指标恢复。Playwright 补充检查共 85 项，含新增页面在 1440×900 和 390×720 下的截图及流程。[截图归档](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47359333917/artifacts/15855240361)。

@@ -10,7 +10,7 @@
 
 ## 技术结构
 
-前端采用 React、TypeScript、Vite、React Router 和 TanStack Query。样式使用 Tailwind CSS，并保留现有统一业务样式；仓库包含 shadcn/ui 配置，公共 Button 与 Panel/Card 使用 Radix Slot、CVA、`cn` 和 Card 源码组件。Markdown 使用 MDXEditor，图表使用 ECharts，PC Java 编辑器使用 Monaco，手机使用 CodeMirror。
+前端采用 React、TypeScript、Vite、React Router 和 TanStack Query。样式使用 Tailwind CSS，并保留现有统一业务样式；仓库包含 shadcn/ui 配置，公共 Button 与 Panel/Card 使用 Radix Slot、CVA、`cn` 和 Card 源码组件。Markdown 使用 MDXEditor，图表使用 ECharts，学生作答、教师初始源码、隐藏依赖、JUnit 源码和助教代码附件统一使用公共 CodeEditor；Java 多文件场景使用 JavaFileWorkspace。桌面端按需加载 Monaco，窄屏或粗略指针设备按需加载 CodeMirror。编辑器在接近可见范围时初始化；桌面工作区复用一个编辑器实例，最多缓存 8 个近期文件模型，卸载时释放实例和文件模型。教师每道题同时只展开一个源码组；测试输入、预期输出与错误日志保留文本输入或文本展示。
 
 后端采用 Rust、Axum、Tokio、SQLx 和 PostgreSQL。业务 API 与独立 Worker 进程共用模块化单体代码。任务持久保存到数据库，使用租约和心跳恢复中断任务；图片、视频、Office、媒体信息、Java 判题、质量审阅和相似度分别限制并发。异步任务提供状态查询、取消、重试和 SSE 进度。
 
