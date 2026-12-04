@@ -232,6 +232,15 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
             {
                 return Err(bad("公开样例数量、格式或长度无效"));
             }
+            if question.get("starter_files").is_none() || question["starter_files"].is_null() {
+                question["starter_files"] = json!([]);
+            }
+            let starter_files = question["starter_files"]
+                .as_array()
+                .ok_or(bad("学生初始源码格式无效"))?;
+            if !starter_files.is_empty() {
+                validate_files(&question["starter_files"])?;
+            }
             if question.get("dependencies").is_none() || question["dependencies"].is_null() {
                 question["dependencies"] = json!([]);
             }
