@@ -179,8 +179,13 @@ async function main() {
       await student.context().close();
 
       const admin = await rolePage('admin');
-      await clickNav(admin, /用户与角色/);
+      await clickNav(admin, /系统管理/);
       await admin.getByRole('heading', { name: '系统管理', exact: true }).waitFor({ state: 'visible' });
+      await admin.getByRole('tab', { name: '运行概览', exact: true }).click();
+      await admin.getByRole('heading',{name:'系统运行概览',exact:true}).waitFor();
+      await layout(admin,'administrator overview');
+      assert.ok(await admin.getByRole('tablist').first().evaluate(el=>el.scrollWidth<=el.clientWidth+1),'all administration tabs fit');
+      await admin.getByRole('tab', { name: 'AI 服务', exact: true }).click();
       await admin.getByLabel('模型名称').waitFor({ state: 'visible' });
       await layout(admin, 'administrator settings');
       await admin.context().close();

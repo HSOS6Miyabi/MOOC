@@ -33,10 +33,14 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::learning::routes())
         .merge(crate::assessment::routes())
         .merge(crate::assistant::routes())
+        .merge(crate::dify::routes())
+        .merge(crate::insights::routes())
         .merge(crate::quality::routes())
         .merge(crate::statistics::routes())
         .merge(crate::similarity::routes())
         .merge(crate::settings::routes())
+        .merge(crate::teaching::routes())
+        .merge(crate::administration::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),

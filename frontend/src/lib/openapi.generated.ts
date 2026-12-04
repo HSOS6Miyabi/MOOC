@@ -3,7 +3,14 @@
 export type ApiPath =
   | "/access-events"
   | "/admin/ai-settings"
+  | "/admin/ai-test"
+  | "/admin/audit"
+  | "/admin/classrooms"
+  | "/admin/directory"
+  | "/admin/jobs"
+  | "/admin/overview"
   | "/admin/users"
+  | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
   | "/assessments/{id}/secure"
@@ -47,11 +54,24 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
+  | "/classes/{class}/construction"
+  | "/classes/{class}/dify"
+  | "/classes/{class}/dify/test"
+  | "/classes/{class}/insights"
+  | "/classes/{class}/insights/advice"
+  | "/classes/{class}/insights/alerts/{alert}"
+  | "/classes/{class}/insights/alerts/{alert}/ack"
+  | "/classes/{class}/insights/rules"
+  | "/classes/{class}/insights/scan"
   | "/classes/{class}/items/{item}/learning"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
   | "/classes/{class}/questions/{id}"
   | "/classes/{class}/statistics"
+  | "/classes/{class}/teaching-drafts"
+  | "/classes/{class}/teaching-drafts/{draft}"
+  | "/classes/{class}/teaching-drafts/{draft}/apply"
+  | "/classes/{class}/teaching-render"
   | "/classes/{id}"
   | "/classes/{id}/collections"
   | "/classes/{id}/collections/{collection}"
@@ -85,7 +105,14 @@ export type ApiPath =
 export interface ApiMethodMap {
   "/access-events": "GET";
   "/admin/ai-settings": "GET" | "PATCH";
+  "/admin/ai-test": "POST";
+  "/admin/audit": "GET";
+  "/admin/classrooms": "GET";
+  "/admin/directory": "GET";
+  "/admin/jobs": "GET";
+  "/admin/overview": "GET";
   "/admin/users": "GET" | "POST";
+  "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
   "/assessments/{id}/secure": "GET" | "POST";
@@ -129,11 +156,24 @@ export interface ApiMethodMap {
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
+  "/classes/{class}/construction": "GET" | "PATCH";
+  "/classes/{class}/dify": "GET" | "PATCH";
+  "/classes/{class}/dify/test": "POST";
+  "/classes/{class}/insights": "GET";
+  "/classes/{class}/insights/advice": "POST";
+  "/classes/{class}/insights/alerts/{alert}": "GET" | "PATCH";
+  "/classes/{class}/insights/alerts/{alert}/ack": "POST";
+  "/classes/{class}/insights/rules": "GET" | "PATCH";
+  "/classes/{class}/insights/scan": "POST";
   "/classes/{class}/items/{item}/learning": "POST";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";
   "/classes/{class}/questions/{id}": "PATCH" | "DELETE";
   "/classes/{class}/statistics": "GET";
+  "/classes/{class}/teaching-drafts": "GET" | "POST";
+  "/classes/{class}/teaching-drafts/{draft}": "GET" | "PATCH" | "DELETE";
+  "/classes/{class}/teaching-drafts/{draft}/apply": "POST";
+  "/classes/{class}/teaching-render": "POST";
   "/classes/{id}": "GET";
   "/classes/{id}/collections": "GET" | "POST";
   "/classes/{id}/collections/{collection}": "DELETE";

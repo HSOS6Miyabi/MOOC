@@ -115,3 +115,8 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 ## 构建缓存
 
 浏览器 FFmpeg 运行时与固定源码保存在 Release `build-cache-ffmpeg-wasm-4519c1d`；Piston Java 21/JUnit 镜像与固定源码保存在 Release `build-cache-piston-java21-v1`。CI 使用 Cargo、pnpm、Playwright、Buildx 和 Release 下载缓存。三层源码哈希缓存已由 run #334 完成性能验证，并在 run #351 中继续复用：Rust 源码与实际 `rustc` 版本共同决定已测试后端二进制缓存；前端源码与 FFmpeg 运行时摘要决定 `dist` 缓存；前端锁文件决定 `node_modules` 缓存。测试/文档改动命中缓存时会跳过 Rust 检查/单元测试/编译、pnpm 安装和前端构建；下游任务直接按精确缓存键恢复构建产物，取消约 49 MB 的后端 artifact 上传与重复下载。run #334 的 `Build and unit tests` 约 22 秒，相比 run #320 的约 272 秒缩短约 92%；完整工作流约 344 秒，相比约 513 秒缩短约 33%。run #351 继续使用这些缓存，同时执行了全部业务完整流程；缓存本身不替代业务测试。
+
+
+## Dify 与智慧学情专项
+
+`python3 tests/dify_insights_http.py target/debug/smartcourse` 在临时 API 进程、PostgreSQL 和模拟 Dify/OpenAI 服务上验证配置权限、地址限制、密钥保护、Dataset 和 Chat API、检索引用、学术诚信、学情计算、未公布成绩隔离、预警去重、规则校验、跨班隔离、教师干预、学生确认、预警条件解除和 AI 建议。实际 Dify 服务与真实模型测试继续按目标环境管理。

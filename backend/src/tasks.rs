@@ -155,7 +155,13 @@ async fn cancel(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
-    sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&app.db).await?;
+    let mut tx = app.db.begin().await?;
+    let changed = sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&mut *tx).await?.rows_affected();
+    if changed > 0 {
+        sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_cancelled',$3 FROM jobs WHERE id=$4")
+            .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
 async fn retry(
@@ -165,10 +171,14 @@ async fn retry(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
-    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&app.db).await?;
+    let mut tx = app.db.begin().await?;
+    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));
     }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_retried',$3 FROM jobs WHERE id=$4")
+        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
 async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {

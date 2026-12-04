@@ -1,13 +1,17 @@
+mod administration;
 mod api;
 mod assessment;
 mod assets;
 mod assistant;
 mod auth;
 mod classroom;
+mod construction;
 mod content;
+mod dify;
 mod discussion;
 mod domain;
 mod identity;
+mod insights;
 mod judging;
 mod learning;
 mod llm;
@@ -20,6 +24,7 @@ mod similarity;
 mod statistics;
 mod storage;
 mod tasks;
+mod teaching;
 mod uploads;
 mod worker;
 
@@ -70,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
     }
+    tokio::spawn(insights::schedule(app.clone()));
     let router = Router::new()
         .route(
             "/api/v1/health",

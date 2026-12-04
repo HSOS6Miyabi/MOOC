@@ -59,6 +59,18 @@ const server = http.createServer(async (request, response) => {
     jsonResponse(response, 200, stats);
     return;
   }
+  if (request.method === "POST" && /^\/v1\/datasets\/[a-f0-9-]+\/retrieve$/.test(url.pathname)) {
+    if(request.headers.authorization!=="Bearer ci-dataset-key"){jsonResponse(response,401,{error:"invalid fixture key"});return;}
+    await readJson(request);
+    jsonResponse(response,200,{records:[{segment:{id:"ui-segment",position:1,content:"Dify 教学资料：循环的终止条件。",document:{name:"Dify 教学讲义"}}}]});
+    return;
+  }
+  if (request.method === "POST" && url.pathname === "/v1/chat-messages") {
+    const data=await readJson(request);
+    if(request.headers.authorization!=="Bearer ci-chat-key"||data.inputs?.course!=="Java"){jsonResponse(response,400,{error:"invalid fixture configuration"});return;}
+    jsonResponse(response,200,{answer:"通过独立示例理解循环条件。",metadata:{retriever_resources:[{document_name:"Dify 应用讲义",content:"循环条件"}]}});
+    return;
+  }
   if (request.method !== "POST" || url.pathname !== "/v1/chat/completions") {
     jsonResponse(response, 404, { error: "not found" });
     return;
@@ -81,7 +93,9 @@ const server = http.createServer(async (request, response) => {
     .join("\n");
   let content;
 
-  if (systemText.includes("academic integrity classifier")) {
+  if (systemText.includes("SmartCourse 教师备课工作台")) {
+    content = systemText.includes("生成 JSON 对象") ? JSON.stringify({questions:[{type:"single",prompt:"Java 的基本类型是什么？",options:[{id:"A",text:"int"},{id:"B",text:"String"}],answer:"A",topics:["Java"],explanation:"int 是基本类型。"}]}) : "## 教学目标\n理解 Java 类型。\n## 教学活动\n通过实例练习并评价。";
+  } else if (systemText.includes("academic integrity classifier")) {
     stats.classifications += 1;
     let input = {};
     try {

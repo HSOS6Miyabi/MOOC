@@ -1,6 +1,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
-import {request,type User} from '../lib/api';
-import {PageHeading,Panel,ErrorMessage} from '../components/ui';
+import {request} from '../lib/api';
+import AdminOperations,{AdminOverview} from './AdminOperations';
+import {PageHeading,Panel,ErrorMessage,Tabs} from '../components/ui';
 
 type AiSettings={
  base_url:string;
@@ -11,24 +12,11 @@ type AiSettings={
  quality_max_calls_per_job:number;
 };
 
-export default function AdminUsers({currentUserId}:{currentUserId:string}){
- const [users,setUsers]=useState<User[]>([]),[search,setSearch]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[savingUser,setSavingUser]=useState('');
+export default function AdminUsers({currentUserId,onOpenClass}:{currentUserId:string;onOpenClass:(id:string)=>void}){
+ const [tab,setTab]=useState('overview'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testing,setTesting]=useState(false);
  const [ai,setAi]=useState<AiSettings|null>(null),[apiKey,setApiKey]=useState(''),[clearApiKey,setClearApiKey]=useState(false),[savingAi,setSavingAi]=useState(false);
- async function load(){
-  try{
-   const [userData,aiData]=await Promise.all([request('/admin/users'),request<AiSettings>('/admin/ai-settings')]);
-   setUsers(userData.items);setAi(aiData);
-  }catch(e){setError((e as Error).message);}
- }
- useEffect(()=>{void load();},[]);
- async function change(user:User,role:string){
-  setError('');setNotice('');setSavingUser(user.id);
-  try{
-   await request('/admin/users','POST',{user_id:user.id,role});
-   setUsers(current=>current.map(item=>item.id===user.id?{...item,platform_role:role}:item));
-   setNotice(`${user.display_name} 的角色已更新。`);
-  }catch(e){setError((e as Error).message);}finally{setSavingUser('');}
- }
+ useEffect(()=>{if(tab==='ai')void request<AiSettings>('/admin/ai-settings').then(setAi).catch(e=>setError(e.message));},[tab]);
+ async function testAi(){setTesting(true);setError('');setNotice('');try{const value=await request('/admin/ai-test','POST',{});setNotice('模型连接成功，耗时 '+value.elapsed_ms+' 毫秒。');}catch(e){setError((e as Error).message);}finally{setTesting(false);}}
  async function saveAi(e:FormEvent){
   e.preventDefault();if(!ai)return;
   setSavingAi(true);setError('');setNotice('');
@@ -45,8 +33,8 @@ export default function AdminUsers({currentUserId}:{currentUserId:string}){
    setAi(value);setApiKey('');setClearApiKey(false);setNotice('AI 服务配置已保存。');
   }catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- return <><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理机构账号的系统角色和服务器端 AI 服务配置。"/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
- {ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
+ return <><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、AI 服务、后台任务与操作日志。"/><Tabs value={tab} onChange={v=>{setTab(v);setError('');setNotice('');}} tabs={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'ai',label:'AI 服务'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ {tab==='overview'&&<AdminOverview/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
   <div className="form-grid">
    <label>兼容接口地址<input type="url" placeholder="https://provider.example/v1" value={ai.base_url} onChange={e=>setAi({...ai,base_url:e.target.value})}/></label>
    <label>模型名称<input maxLength={200} placeholder="model-name" value={ai.model} onChange={e=>setAi({...ai,model:e.target.value})}/></label>
@@ -57,7 +45,7 @@ export default function AdminUsers({currentUserId}:{currentUserId:string}){
   </div>
   <label className="checkbox"><input type="checkbox" checked={clearApiKey} onChange={e=>{setClearApiKey(e.target.checked);if(e.target.checked)setApiKey('');}}/>清除管理员保存的 API 密钥</label>
   <p className="muted">密钥只保存在服务器端，页面不会读取或显示密钥内容。留空时保留现有密钥。未设置的模型参数继续使用部署配置。</p>
-  <button type="submit" disabled={savingAi}>{savingAi?'正在保存…':'保存 AI 配置'}</button>
+  <div className="actions workspace-actions"><button type="submit" disabled={savingAi||testing}>{savingAi?'正在保存…':'保存 AI 配置'}</button><button type="button" className="secondary" disabled={savingAi||testing} onClick={()=>void testAi()}>{testing?'正在测试…':'测试已保存的 AI 配置'}</button></div>
  </form></Panel>}
- <Panel title="用户与角色"><label>查找用户<input placeholder="输入姓名或机构账号" value={search} onChange={e=>setSearch(e.target.value)}/></label><div className="table-scroll"><table><thead><tr><th>姓名</th><th>机构账号</th><th>系统角色</th></tr></thead><tbody>{users.filter(user=>(user.username+' '+user.display_name).toLowerCase().includes(search.toLowerCase())).map(user=><tr key={user.id}><td>{user.display_name}</td><td>{user.username}</td><td><select aria-label={`${user.display_name}的角色`} disabled={user.id===currentUserId||savingUser===user.id} value={user.platform_role} onChange={e=>void change(user,e.target.value)}><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select>{user.id===currentUserId&&<small>当前管理员</small>}</td></tr>)}</tbody></table></div></Panel></>;
+</>;
 }

@@ -234,7 +234,7 @@ pub fn render(markdown: &str) -> String {
     ammonia::clean(&out)
 }
 
-async fn validate_images(
+pub(crate) async fn validate_images(
     app: &App,
     user: &auth::User,
     collection: Uuid,
@@ -314,7 +314,7 @@ async fn validate_item(
     Ok((asset, subtitle))
 }
 
-async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
+pub(crate) async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
     let kind: String =
         sqlx::query_scalar("SELECT kind FROM collections WHERE id=$1 AND NOT deleted")
             .bind(collection)

@@ -561,6 +561,8 @@ DELETE FROM sessions WHERE token IN ($directSessionList,$createdCookieList)
 DELETE FROM invites WHERE class_id IN ($classList);
 DELETE FROM members WHERE class_id IN ($classList)
   OR user_id IN (SELECT id FROM users WHERE username IN ($userList));
+DELETE FROM audit_log WHERE class_id IN ($classList)
+  OR actor_id IN (SELECT id FROM users WHERE username IN ($userList));
 DELETE FROM classes WHERE id IN ($classList);
 DELETE FROM users WHERE username IN ($userList);
 COMMIT;
