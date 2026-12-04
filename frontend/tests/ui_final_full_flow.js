@@ -1255,6 +1255,7 @@ async (sourcePage, capture = async () => {}) => {
 
   await admin.goto(origin);
   await admin.getByRole('button', { name: /用户与角色/ }).click();
+  await admin.getByRole('tab', { name: 'AI 服务', exact: true }).click();
   await admin.getByLabel('兼容接口地址').fill('http://127.0.0.1:18315/v1');
   await admin.getByLabel('模型名称').fill('ui-administrator-model');
   const uiAiSecret = 'ui-server-only-ai-secret-2026';
@@ -1283,6 +1284,7 @@ async (sourcePage, capture = async () => {}) => {
   check('administrator review quota applies immediately to the code review API',
     qualityCapAfterAdminUpdate.status === 200 && qualityCapAfterAdminUpdate.body.max_calls_cap === 11,
     qualityCapAfterAdminUpdate);
+  await admin.getByRole('tab', { name: '用户与角色', exact: true }).click();
   const selfRole = admin.getByLabel('系统管理员的角色');
   const teacherRole = admin.getByLabel(`${config.users.teacher.displayName}的角色`);
   const selfRoleDisabled = await selfRole.isDisabled();

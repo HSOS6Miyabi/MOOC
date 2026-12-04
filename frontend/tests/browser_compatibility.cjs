@@ -176,6 +176,7 @@ async function main() {
       const admin = await rolePage('admin');
       await clickNav(admin, /用户与角色/);
       await admin.getByRole('heading', { name: '系统管理', exact: true }).waitFor({ state: 'visible' });
+      await admin.getByRole('tab', { name: 'AI 服务', exact: true }).click();
       await admin.getByLabel('模型名称').waitFor({ state: 'visible' });
       await layout(admin, 'administrator settings');
       await admin.context().close();
