@@ -49,6 +49,12 @@ export type ApiPath =
   | "/classes/{class}/assessments"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
+  | "/classes/{class}/insights"
+  | "/classes/{class}/insights/advice"
+  | "/classes/{class}/insights/alerts/{alert}"
+  | "/classes/{class}/insights/alerts/{alert}/ack"
+  | "/classes/{class}/insights/rules"
+  | "/classes/{class}/insights/scan"
   | "/classes/{class}/items/{item}/learning"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
@@ -133,6 +139,12 @@ export interface ApiMethodMap {
   "/classes/{class}/assessments": "GET" | "POST";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";
+  "/classes/{class}/insights": "GET";
+  "/classes/{class}/insights/advice": "POST";
+  "/classes/{class}/insights/alerts/{alert}": "GET" | "PATCH";
+  "/classes/{class}/insights/alerts/{alert}/ack": "POST";
+  "/classes/{class}/insights/rules": "GET" | "PATCH";
+  "/classes/{class}/insights/scan": "POST";
   "/classes/{class}/items/{item}/learning": "POST";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";
