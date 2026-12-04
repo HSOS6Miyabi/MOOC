@@ -395,9 +395,19 @@ async function main(){
    await snap(teacher,'26b-grounded-advice',adviceCard);
    for(const width of [1440,390]){
     await teacher.setViewportSize({width,height:width===1440?900:720});
+    if(width===390){
+     check('closed mobile navigation is hidden immediately after viewport resize',await teacher.locator('aside').evaluate(e=>getComputedStyle(e).visibility==='hidden'&&getComputedStyle(e).pointerEvents==='none'));
+     await teacher.getByRole('button',{name:'打开导航',exact:true}).click();
+     await teacher.waitForFunction(()=>document.querySelector('aside.mobile-open')?.getBoundingClientRect().left>=-1);
+     check('mobile navigation opens on request',await teacher.locator('aside').isVisible());
+     await teacher.setViewportSize({width:1440,height:900});
+     await teacher.waitForFunction(()=>!document.querySelector('aside.mobile-open'));
+     await teacher.setViewportSize({width:390,height:720});
+     check('desktop to mobile resize resets the navigation drawer',await teacher.locator('aside').evaluate(e=>getComputedStyle(e).visibility==='hidden'));
+    }
     await adviceCard.scrollIntoViewIfNeeded();
     await geometry(teacher,'grounded advice '+width);
-    const encoded=(await teacher.screenshot({type:'jpeg',quality:45})).toString('base64');
+    const encoded=(await teacher.screenshot({type:'jpeg',quality:50,animations:'disabled'})).toString('base64');
     for(let i=0;i<encoded.length;i+=8000)console.log('VISION:grounded-advice-'+width+':'+encoded.slice(i,i+8000));
    }
    await teacher.setViewportSize({width:1440,height:900});

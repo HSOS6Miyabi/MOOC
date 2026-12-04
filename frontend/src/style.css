@@ -24,8 +24,8 @@
  .mobile-topbar{position:sticky;top:0;z-index:50;display:flex;height:58px;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #e5eaf2}
  .mobile-topbar .icon{margin:0}.mobile-topbar .brand{font-size:17px}.mobile-user{margin-left:auto;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#64748b;font-size:12px}
  .mobile-nav-backdrop{display:block;position:fixed;inset:0;z-index:55;width:100%;height:100%;padding:0;border:0;border-radius:0;background:#0f172a66}
- aside{position:fixed;z-index:60;inset:0 auto 0 0;width:min(320px,86vw);padding:22px;background:#fff;border-right:1px solid #e5eaf2;border-bottom:0;display:flex;flex-direction:column;align-items:stretch;transform:translateX(-105%);transition:transform .2s ease;box-shadow:0 20px 50px #0f172a22}
- aside.mobile-open{transform:translateX(0)}
+ aside{position:fixed;z-index:60;inset:0 auto 0 0;width:min(320px,86vw);padding:22px;background:#fff;border-right:1px solid #e5eaf2;border-bottom:0;display:flex;flex-direction:column;align-items:stretch;visibility:hidden;pointer-events:none;transform:translateX(-105%);transition:transform .2s ease;box-shadow:0 20px 50px #0f172a22}
+ aside.mobile-open{visibility:visible;pointer-events:auto;transform:translateX(0)}
  .desktop-brand{display:none}.mobile-nav-heading{display:flex;align-items:center;justify-content:space-between}.mobile-nav-heading .brand{font-size:18px}.mobile-nav-heading .icon{margin:0}
  .nav-label{display:block;margin:34px 12px 12px}.nav{display:flex;width:100%;font-size:14px;padding:12px 14px;margin:0 0 6px;order:initial}
  .profile{order:initial;margin-top:auto;display:flex}.profile .avatar{display:grid}.profile>div{display:block}.profile small{display:block}
@@ -536,3 +536,6 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .insight-advice-topics strong{flex-shrink:0}
 .insight-advice-notes{border-top:1px solid #dbeafe;margin-top:13px;padding-top:10px;font-size:13px;color:#475569}
 .insight-advice-notes p{margin:5px 0 0}
+
+.insight-advice-item .insight-advice-heading .pill{display:inline-flex;align-items:center;margin:0;padding:4px 9px;border-radius:20px;color:#854d0e;background:#fef3c7;font-size:12px;line-height:1.4}
+.insight-advice-item .insight-advice-heading .pill.danger{color:#991b1b;background:#fee2e2}

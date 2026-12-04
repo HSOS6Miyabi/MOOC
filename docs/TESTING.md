@@ -115,7 +115,6 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 以下事项在通过相应完整流程前保持“待测试”：
 
-- AI 教学建议：专项核对模型生成的数值、事实和建议与实际学习指标的一致性。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
@@ -150,3 +149,9 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 验证范围包括 Dataset API 的真实文档检索及引用、知识库选择、Chat API 的实际工作流执行及多轮问答、历史附加内容传递、教师配置权限、班级隔离、服务地址许可列表、API Key 保存和错误密钥处理、学术诚信检查、停用和密钥清除。知识库使用 Dify 经济索引模式；Chatflow 使用知识检索节点和直接回复节点。SmartCourse 独立模型接口采用确定性测试服务，实际模型推理见“实际模型服务验证”。Chatflow 返回引用元数据时的解析由协议回归测试覆盖；真实直接回复型 Chatflow 验证缺少该元数据时仍正确保留课程引用。
 
 执行入口：`.github/workflows/ci.yml` 的 `real-dify-regression`；测试脚本：`tests/real_dify_integration.py`。该任务纳入最终 Full validation，归档 JSON 结果、Dify 服务日志和容器状态。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。R27 已验证。
+
+## AI 教学建议与学情指标一致性
+
+[真实模型专项 #2](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/job/145289239787) 使用实际 Ollama Qwen 2.5 7B Instruct Q4_K_M 模型及 PostgreSQL 学习记录，通过全部 12 项检查：核对实际完成率、得分率、预警阈值、知识点得分率及样本数，确认模型选择完整有效的辅导措施，检查缺失成绩、恢复学习进度、新成员宽限期和跨班权限。[实际模型与学情指标测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/artifacts/15877259620)。
+
+[CI #415](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403905063) 的 15 项任务全部通过。学情接口回归同时验证无效模型输出时使用规则建议、成绩缺失、风险解除、权限隔离和不向模型发送学生身份及知识点名称。浏览器流程检查结构化教学建议的实际指标、预警阈值、复查项目和桌面及移动端布局。执行入口：`.github/workflows/real-insight-advice.yml`、`tests/real_insight_advice.py`、`tests/dify_insights_http.py`、`frontend/tests/visual_extra.cjs`。R28 已验证。
