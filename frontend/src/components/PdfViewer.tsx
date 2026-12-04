@@ -76,10 +76,10 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
  }
 
  return <section className="pdf-viewer" ref={container} aria-label={`${title}文档预览`}>
-  <div className="pdf-toolbar">
+  <div className="pdf-toolbar"><div className="pdf-pagination">
    <button className="secondary" disabled={!pdf||page<=1} onClick={()=>setPage(page-1)}>上一页</button>
    <label>第 <input aria-label="文档页码" type="number" min={1} max={pdf?.numPages||1} value={page} onChange={e=>setPage(Math.min(pdf?.numPages||1,Math.max(1,Number(e.target.value))))}/> / {pdf?.numPages||'—'} 页</label>
-   <button className="secondary" disabled={!pdf||page>=pdf.numPages} onClick={()=>setPage(page+1)}>下一页</button>
+   <button className="secondary" disabled={!pdf||page>=pdf.numPages} onClick={()=>setPage(page+1)}>下一页</button></div>
    <select aria-label="文档缩放" value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={0.75}>75%</option><option value={1}>适应宽度</option><option value={1.25}>125%</option><option value={1.5}>150%</option></select>
   </div>
   <form className="pdf-search" onSubmit={e=>{e.preventDefault();void searchDocument();}}>
