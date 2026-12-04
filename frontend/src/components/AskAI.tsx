@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
-import {MessageCircle,Send,X} from 'lucide-react';
+import {MessageCircle,Send,X,History} from 'lucide-react';
 import {request,streamAssistant} from '../lib/api';
 import {ErrorMessage} from './ui';
 import CodeEditor from './CodeEditor';
+import ConversationHistory from './ConversationHistory';
 
 type ClassOption={id:string;name:string};
 export default function AskAI({classId:fixedClassId,classOptions,itemId,assessmentId,userId}:{classId?:string;classOptions?:ClassOption[];itemId?:string;assessmentId?:string;userId:string}){
@@ -11,6 +12,8 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [open,setOpen]=useState(false);
  const [available,setAvailable]=useState(false);
  const [configured,setConfigured]=useState(false);
+ const [historyAvailable,setHistoryAvailable]=useState(false),[showHistory,setShowHistory]=useState(false),[conversationTitle,setConversationTitle]=useState(''),[conversationContext,setConversationContext]=useState(''),[hasMore,setHasMore]=useState(false),[historyLoading,setHistoryLoading]=useState(false),[olderLoading,setOlderLoading]=useState(false);
+ const storageKey=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
  const [conversation,setConversation]=useState<string|null>(null);
  const [messages,setMessages]=useState<any[]>([]);
  const [text,setText]=useState('');
@@ -20,14 +23,19 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [showContext,setShowContext]=useState(false);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
- const canAsk=available&&Boolean(classId);
- const generation=useRef(0),bottom=useRef<HTMLDivElement>(null),streamController=useRef<AbortController|null>(null);
+ const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading;
+ const generation=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
-  const check=()=>void request('/assistant/options').then(value=>{setAvailable(value.available);setConfigured(value.configured);}).catch(()=>setAvailable(false));
+  let active=true;
+  const check=()=>void request('/assistant/options').then(value=>{
+   if(!active)return;
+   setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);
+   if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
+  }).catch(()=>{if(active){setAvailable(false);setHistoryAvailable(false);}});
   check();
   const timer=setInterval(check,15000);
-  return()=>clearInterval(timer);
+  return()=>{active=false;clearInterval(timer);};
  },[classId]);
  useEffect(()=>()=>{generation.current++;streamController.current?.abort();streamController.current=null;},[]);
  useEffect(()=>{
@@ -35,17 +43,45 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   generation.current++;
   setConversation(null);setMessages([]);setError('');setBusy(false);setText('');
   setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
+  setShowHistory(false);setConversationTitle('');setConversationContext('');setHasMore(false);setHistoryLoading(false);setOlderLoading(false);
   if(!classId)return;
-  const key=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
-  const id=localStorage.getItem(key);
+  let id:string|null=null;try{id=localStorage.getItem(storageKey);}catch{}
   if(id){
    const current=generation.current;
-   void request(`/assistant/conversations/${id}`).then(value=>{
-    if(current===generation.current){setConversation(id);setMessages(value.messages);}
-   }).catch(()=>localStorage.removeItem(key));
+   setHistoryLoading(true);
+   void request('/assistant/conversations/'+id).then(value=>{
+    if(current===generation.current){setConversation(value.id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);}
+   }).catch(()=>{if(current===generation.current)try{localStorage.removeItem(storageKey);}catch{}}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
   }
  },[classId,itemId,assessmentId,userId]);
- useEffect(()=>{bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});},[messages,open]);
+ useEffect(()=>{
+  if(keepScroll.current!==null&&messageList.current){messageList.current.scrollTop=messageList.current.scrollHeight-keepScroll.current;keepScroll.current=null;}
+  else bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});
+ },[messages,open,showHistory]);
+
+ function newConversation(){
+  generation.current++;streamController.current?.abort();streamController.current=null;
+  setConversation(null);setMessages([]);setConversationTitle('');setConversationContext('');setHasMore(false);setError('');setText('');setBusy(false);setOlderLoading(false);setHistoryLoading(false);
+  setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);setShowHistory(false);
+  try{localStorage.removeItem(storageKey);}catch{}
+ }
+ async function openConversation(id:string){
+  const current=++generation.current;
+  const value=await request('/assistant/conversations/'+id);
+  if(current!==generation.current)return;
+  setConversation(id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);setError('');setText('');setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);setShowHistory(false);
+  try{if((value.item_id||null)===(itemId||null)&&(value.assessment_id||null)===(assessmentId||null))localStorage.setItem(storageKey,id);else localStorage.removeItem(storageKey);}catch{}
+ }
+ async function loadOlder(){
+  if(!conversation||olderLoading||busy)return;
+  const current=generation.current;
+  setOlderLoading(true);setError('');
+  try{const value=await request('/assistant/conversations/'+conversation+'?offset='+messages.length);
+   if(current!==generation.current)return;
+   if(messageList.current)keepScroll.current=messageList.current.scrollHeight-messageList.current.scrollTop;
+   setMessages(previous=>[...value.messages.filter((message:any)=>!previous.some(existing=>existing.id===message.id)),...previous]);setHasMore(!!value.has_more);
+  }catch(e){if(current===generation.current)setError((e as Error).message);}finally{if(current===generation.current)setOlderLoading(false);}
+ }
 
  function captureSelection(){
   const value=window.getSelection()?.toString().trim()||'';
@@ -63,6 +99,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   streamController.current?.abort();
   streamController.current=controller;
   const context={selected_text:selectedText.trim(),error:errorText.trim(),code:codeText.trim()};
+  let completed=false;
   setText('');
   try{
    let id=conversation;
@@ -70,7 +107,8 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     id=(await request('/assistant/conversations','POST',{class_id:classId,item_id:itemId||null,assessment_id:assessmentId||null})).id;
     if(current!==generation.current)return;
     setConversation(id);
-    localStorage.setItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`,id!);
+    try{localStorage.setItem(storageKey,id!);}catch{}
+    setConversationTitle(content.slice(0,120));
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
    const pendingId='pending-ai-'+crypto.randomUUID();
@@ -83,9 +121,11 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
      const delta=String(data?.content||'');
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,content:(message.content||'')+delta}:message));
     }else if(event==='done'){
+     completed=true;
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:message.server_id||data?.id||pendingId,server_id:undefined}:message));
     }
    },controller.signal);
+   if(!completed&&current===generation.current)throw new Error('回复连接已中断，请重新打开历史会话查看处理结果。');
    if(current===generation.current){
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
    }
@@ -94,6 +134,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    if(current===generation.current){
     setMessages(previous=>previous.filter(message=>!String(message.id||'').startsWith('pending-ai-')||message.content));
     setError((e as Error).message);setText(content);
+    if(conversation){void request('/assistant/conversations/'+conversation).then(value=>{if(current===generation.current){setMessages(value.messages);setHasMore(!!value.has_more);}}).catch(()=>{});}
    }
   }finally{
    if(streamController.current===controller)streamController.current=null;
@@ -104,17 +145,20 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  return <div className={`ai-widget${open?' ai-open':''}`}>
   {open&&<section className="ai-window" aria-label="问 AI">
    <div className="ai-heading">
-    <div><strong>问 AI</strong><small>{itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导'}</small></div>
-    <button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button>
+    <div className="ai-heading-title"><strong>问 AI</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
+    <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div>
    </div>
    {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
-   <div className="ai-messages" aria-live="polite">
+   {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){newConversation();setShowHistory(true);}}}/>:<>
+   <div className="ai-messages" ref={messageList} aria-live="polite">
+    {historyLoading&&<p className="muted" role="status">正在恢复会话…</p>}
+    {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
      <small>{message.role==='user'?'我':'AI 助教'}</small>
      <p>{message.content}</p>
      {message.context_count>0&&<small className="muted">已附带 {message.context_count} 项上下文</small>}
-     {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any)=><span key={source.item_id||source.assessment_id}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
+     {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,sourceIndex:number)=><span key={(source.source_id||source.faq_id||source.item_id||source.assessment_id||'source')+'-'+sourceIndex}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
     </div>)}
     {busy&&<p className="muted">正在思考…</p>}
     <div ref={bottom}/>
@@ -136,8 +180,9 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
      <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
      <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()||codeText.length>30000}><Send size={17}/></button>
     </form>
-    <button className="text-button" disabled={!canAsk||busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button>
+    <button className="text-button" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} onClick={newConversation}>开始新对话</button>
    </div>
+   </>}
   </section>}
   {!open&&<button className="ai-toggle" onClick={()=>setOpen(true)} aria-expanded={false}><MessageCircle size={20}/>问 AI</button>}
  </div>;

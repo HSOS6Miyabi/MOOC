@@ -171,7 +171,7 @@ async fn inventory(
     let user = authorize(&app, &headers, class, false).await?;
     let manager = auth::class_access(&app, &user, class, true).await.is_ok();
     let offset = validate_list(&options)?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'chapter',i.chapter,'collection_name',c.name,'kind',i.kind,'included',x.item_id IS NULL,'has_text',i.body_markdown<>'' OR COALESCE(a.metadata->>'text','')<>'','has_subtitle',COALESCE(s.state='ready',false)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN class_knowledge_exclusions x ON x.class_id=cc.class_id AND x.item_id=i.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($2 OR x.item_id IS NULL) AND ($3='' OR strpos(lower(i.title||' '||i.chapter||' '||c.name),lower($3))>0) ORDER BY cc.position,i.position,i.id LIMIT 51 OFFSET $4")
+    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'collection_id',i.collection_id,'title',i.title,'chapter',i.chapter,'collection_name',c.name,'kind',i.kind,'included',x.item_id IS NULL,'has_text',i.body_markdown<>'' OR COALESCE(a.metadata->>'text','')<>'','has_subtitle',COALESCE(s.state='ready',false)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN class_knowledge_exclusions x ON x.class_id=cc.class_id AND x.item_id=i.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($2 OR x.item_id IS NULL) AND ($3='' OR strpos(lower(i.title||' '||i.chapter||' '||c.name),lower($3))>0) ORDER BY cc.position,i.position,i.id LIMIT 51 OFFSET $4")
         .bind(class).bind(manager).bind(options.q.trim()).bind(offset).fetch_all(&app.db).await?;
     let has_more = items.len() > 50;
     let dify = crate::dify::active(&app, class)
@@ -286,7 +286,7 @@ pub async fn local_search(
     let mut ranked = Vec::new();
     let mut cursor: Option<Uuid> = None;
     loop {
-        let rows = sqlx::query("SELECT i.id,i.title,i.chapter,i.body_markdown,c.name AS collection_name,COALESCE(a.metadata->>'text','') AS document,s.path AS subtitle FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$1 AND x.item_id=i.id) AND ($2::uuid IS NULL OR i.id>$2) ORDER BY i.id LIMIT 32")
+        let rows = sqlx::query("SELECT i.id,i.collection_id,i.title,i.chapter,i.body_markdown,c.name AS collection_name,COALESCE(a.metadata->>'text','') AS document,s.path AS subtitle FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$1 AND x.item_id=i.id) AND ($2::uuid IS NULL OR i.id>$2) ORDER BY i.id LIMIT 32")
             .bind(class).bind(cursor).fetch_all(&app.db).await?;
         if rows.is_empty() {
             break;
@@ -302,7 +302,7 @@ pub async fn local_search(
             } else {
                 String::new()
             };
-            let source = json!({"id":id,"item_id":id,"source_id":id,"title":row.get::<String,_>("title"),"collection_name":row.get::<String,_>("collection_name"),"chapter":row.get::<String,_>("chapter")});
+            let source = json!({"id":id,"item_id":id,"collection_id":row.get::<Uuid,_>("collection_id"),"source_id":id,"title":row.get::<String,_>("title"),"collection_name":row.get::<String,_>("collection_name"),"chapter":row.get::<String,_>("chapter")});
             if let Some(candidate) = best_chunk(
                 &query,
                 &source,
@@ -325,10 +325,22 @@ pub async fn local_search(
             let question: String = row.get("question");
             let answer: String = row.get("answer");
             let keywords: String = row.get("keywords");
-            let source = json!({"id":format!("faq:{id}"),"faq_id":id,"source_id":format!("faq:{id}"),"title":question,"text":format!("{question} {keywords}\n{answer}"),"location":"高频问答","excerpt":excerpt(&query,&answer)});
-            let score = assistant::relevance(&query, &source);
-            if score > 0 {
-                retain_best(&mut ranked, (score, source), limit);
+            let source = json!({"id":format!("faq:{id}"),"faq_id":id,"source_id":format!("faq:{id}"),"title":question,"collection_name":"高频问答"});
+            let keyword_score = assistant::relevance(&query, &json!({"text":keywords}));
+            let search_title = format!("{query} {keywords}");
+            if let Some((score, mut result)) = best_chunk(
+                &query,
+                &source,
+                &[("", &answer)],
+            ) {
+                result["text"] = json!(format!("{}\n{}", question, result["text"].as_str().unwrap_or("")));
+                retain_best(&mut ranked, (score + keyword_score, result), limit);
+            } else if keyword_score > 0 {
+                let mut result = source;
+                result["text"] = json!(answer.chars().take(1200).collect::<String>());
+                result["location"] = json!("高频问答");
+                result["excerpt"] = json!(excerpt(&search_title, &answer));
+                retain_best(&mut ranked, (keyword_score, result), limit);
             }
         }
     }

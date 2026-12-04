@@ -162,7 +162,7 @@ pub(crate) async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid
 
 pub(crate) fn source_citation(source: &Value, query: &str) -> Value {
     if source["location"].is_string() {
-        return json!({"item_id":source["item_id"],"faq_id":source["faq_id"],"source_id":source["source_id"],"title":source["title"],"location":source["location"],"excerpt":source["excerpt"]});
+        return json!({"item_id":source["item_id"],"collection_id":source["collection_id"],"faq_id":source["faq_id"],"source_id":source["source_id"],"title":source["title"],"location":source["location"],"excerpt":source["excerpt"]});
     }
     let terms: Vec<String> = query
         .to_lowercase()
