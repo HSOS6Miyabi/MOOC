@@ -344,14 +344,42 @@ jobs:
           cat > compose.ci.yaml <<'YAML'
           services:
             api:
+              environment:
+                MIGRATION_ENABLED: "true"
               ports:
                 - "127.0.0.1:18500:5001"
+            worker:
+              environment:
+                MIGRATION_ENABLED: "false"
             plugin_daemon:
               ports: !reset []
           YAML
-          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql config --quiet
-          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql up -d api worker plugin_daemon
-          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql ps
+          compose=(docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql)
+          "${compose[@]}" config --quiet
+          "${compose[@]}" pull api worker plugin_daemon
+          "${compose[@]}" up -d api plugin_daemon
+          wait_dify_api() {
+            local deadline=$((SECONDS + 120))
+            while (( SECONDS < deadline )); do
+              if curl --fail --silent --connect-timeout 2 --max-time 5 "$DIFY_TEST_URL/console/api/setup" >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          if ! wait_dify_api; then
+            "${compose[@]}" ps -a
+            "${compose[@]}" logs --no-color --tail 80 api
+            "${compose[@]}" restart api
+            if ! wait_dify_api; then
+              "${compose[@]}" logs --no-color --tail 80 api
+              echo "Dify API readiness check failed" >&2
+              exit 1
+            fi
+          fi
+          "${compose[@]}" up -d worker
+          "${compose[@]}" ps
       - name: Verify real Dify knowledge base and Chatflow through SmartCourse
         run: |
           python3 -m py_compile tests/real_dify_integration.py
