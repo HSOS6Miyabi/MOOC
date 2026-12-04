@@ -96,7 +96,9 @@ async fn update(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let enabled = body["enabled"].as_bool().ok_or(bad("请选择是否启用 Dify"))?;
+    let enabled = body["enabled"]
+        .as_bool()
+        .ok_or(bad("请选择是否启用 Dify"))?;
     let mode = body["mode"].as_str().ok_or(bad("请选择 Dify 接入方式"))?;
     if !matches!(mode, "dataset" | "chat") {
         return Err(bad("Dify 接入方式无效"));
@@ -121,7 +123,9 @@ async fn update(
         key.to_owned()
     } else {
         previous
-            .filter(|old| old.base_url == base_url && old.mode == mode && old.dataset_id == dataset_id)
+            .filter(|old| {
+                old.base_url == base_url && old.mode == mode && old.dataset_id == dataset_id
+            })
             .map(|old| old.api_key)
             .unwrap_or_default()
     };
@@ -157,10 +161,17 @@ async fn call(config: &Config, endpoint: &str, body: Value) -> Result<Value> {
         .await
         .map_err(|_| upstream_error("Dify 连接失败或超时"))?;
     if !response.status().is_success() {
-        return Err(upstream_error(&format!("Dify 返回 HTTP {}", response.status().as_u16())));
+        return Err(upstream_error(&format!(
+            "Dify 返回 HTTP {}",
+            response.status().as_u16()
+        )));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| upstream_error("读取 Dify 响应失败"))? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| upstream_error("读取 Dify 响应失败"))?
+    {
         if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
             return Err(upstream_error("Dify 响应超过大小限制"));
         }
@@ -174,7 +185,9 @@ fn clipped(value: &Value, limit: usize) -> String {
 }
 
 fn retrieval_sources(value: &Value) -> Result<Vec<Value>> {
-    let records = value["records"].as_array().ok_or_else(|| upstream_error("Dify 检索响应缺少 records"))?;
+    let records = value["records"]
+        .as_array()
+        .ok_or_else(|| upstream_error("Dify 检索响应缺少 records"))?;
     Ok(records.iter().take(8).filter_map(|record| {
         let segment = &record["segment"];
         let text = clipped(&segment["content"], 4000);
@@ -188,13 +201,25 @@ fn retrieval_sources(value: &Value) -> Result<Vec<Value>> {
 pub async fn retrieve(config: &Config, query: &str) -> Result<Vec<Value>> {
     let dataset = config.dataset_id.ok_or(bad("尚未配置 Dify 知识库"))?;
     let query: String = query.chars().take(250).collect();
-    let value = call(config, &format!("/datasets/{dataset}/retrieve"), json!({"query":query})).await?;
+    let value = call(
+        config,
+        &format!("/datasets/{dataset}/retrieve"),
+        json!({"query":query}),
+    )
+    .await?;
     retrieval_sources(&value)
 }
 
-pub async fn chat(config: &Config, query: &str, conversation: Uuid) -> Result<(String, Vec<Value>)> {
+pub async fn chat(
+    config: &Config,
+    query: &str,
+    conversation: Uuid,
+) -> Result<(String, Vec<Value>)> {
     let value = call(config, "/chat-messages", json!({"query":query,"inputs":config.inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
-    let answer = value["answer"].as_str().filter(|answer| !answer.trim().is_empty() && answer.len() <= 48000).ok_or_else(|| upstream_error("Dify 未返回有效答案"))?;
+    let answer = value["answer"]
+        .as_str()
+        .filter(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
+        .ok_or_else(|| upstream_error("Dify 未返回有效答案"))?;
     let sources = value["metadata"]["retriever_resources"].as_array().map(|items| items.iter().take(8).enumerate().map(|(index,item)| json!({"item_id":format!("dify:{}",index),"title":clipped(&item["document_name"],200),"location":"Dify 知识库","excerpt":clipped(&item["content"],180)})).collect::<Vec<Value>>()).unwrap_or_default();
     Ok((answer.to_owned(), sources))
 }
@@ -207,11 +232,15 @@ async fn test(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let config = stored(&app, class).await?.ok_or(bad("请先保存 Dify 配置"))?;
+    let config = stored(&app, class)
+        .await?
+        .ok_or(bad("请先保存 Dify 配置"))?;
     let query = crate::domain::required(&body, "query")?;
     if config.mode == "dataset" {
         let sources = retrieve(&config, query).await?;
-        Ok(Json(json!({"ok":true,"count":sources.len(),"sources":sources.iter().map(|source| json!({"title":source["title"],"excerpt":clipped(&source["text"],180)})).collect::<Vec<_>>()})))
+        Ok(Json(
+            json!({"ok":true,"count":sources.len(),"sources":sources.iter().map(|source| json!({"title":source["title"],"excerpt":clipped(&source["text"],180)})).collect::<Vec<_>>()}),
+        ))
     } else {
         let (answer, sources) = chat(&config, query, Uuid::new_v4()).await?;
         Ok(Json(json!({"ok":true,"answer":answer,"sources":sources})))
@@ -224,7 +253,10 @@ mod tests {
 
     #[test]
     fn validates_api_base_urls() {
-        assert_eq!(normalize("https://dify.example/v1/").as_deref(), Some("https://dify.example/v1"));
+        assert_eq!(
+            normalize("https://dify.example/v1/").as_deref(),
+            Some("https://dify.example/v1")
+        );
         assert!(normalize("https://user:secret@dify.example/v1").is_none());
         assert!(normalize("https://dify.example/v1?key=1").is_none());
         assert!(normalize("file:///v1").is_none());

@@ -98,8 +98,16 @@ pub fn spec() -> Value {
         ("/classes/{class}/insights", "get", "Insights"),
         ("/classes/{class}/insights/rules", "get patch", "Insights"),
         ("/classes/{class}/insights/scan", "post", "Insights"),
-        ("/classes/{class}/insights/alerts/{alert}", "get patch", "Insights"),
-        ("/classes/{class}/insights/alerts/{alert}/ack", "post", "Insights"),
+        (
+            "/classes/{class}/insights/alerts/{alert}",
+            "get patch",
+            "Insights",
+        ),
+        (
+            "/classes/{class}/insights/alerts/{alert}/ack",
+            "post",
+            "Insights",
+        ),
         ("/classes/{class}/insights/advice", "post", "Insights"),
         ("/assistant/options", "get", "Assistant"),
         ("/assistant/conversations", "post", "Assistant"),

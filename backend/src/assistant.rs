@@ -402,7 +402,8 @@ async fn message(
     if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
         homework(&app, &user, conversation.get("class_id"), assessment).await?;
     }
-    let (answer, external) = result.unwrap_or_else(|_| ("AI 服务暂不可用，请稍后重新提问。".into(), vec![]));
+    let (answer, external) =
+        result.unwrap_or_else(|_| ("AI 服务暂不可用，请稍后重新提问。".into(), vec![]));
     let mut citations: Vec<Value> = sources
         .iter()
         .map(|source| source_citation(source, text))
@@ -536,5 +537,11 @@ async fn tutor(
 }
 
 fn history_for_dify(previous: &[Value]) -> Vec<Value> {
-    previous.iter().rev().take(8).rev().map(|message| json!({"role":message["role"],"content":message["content"]})).collect()
+    previous
+        .iter()
+        .rev()
+        .take(8)
+        .rev()
+        .map(|message| json!({"role":message["role"],"content":message["content"]}))
+        .collect()
 }
