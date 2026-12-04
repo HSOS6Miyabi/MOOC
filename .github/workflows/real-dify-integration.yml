@@ -45,6 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
       - name: Compute Rust toolchain cache key
         id: toolchain
         run: echo "digest=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -70,6 +73,16 @@ jobs:
           sudo apt-get install -y postgresql-client
           python3 -m py_compile tests/real_dify_integration.py
           bash -n tests/real-dify/start.sh
+      - name: Save compiled MOOC binary
+        if: steps.binary.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .local/build-cache/backend
+          install -m 0755 target/debug/smartcourse .local/build-cache/backend/smartcourse
+      - uses: actions/cache/save@v6
+        if: steps.binary.outputs.cache-hit != 'true'
+        with:
+          path: .local/build-cache/backend
+          key: ${{ steps.binary.outputs.cache-primary-key }}
       - name: Restore actual inference model weights
         id: weights
         uses: actions/cache/restore@v6
