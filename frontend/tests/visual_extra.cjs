@@ -33,13 +33,20 @@ async function main(){
   const g=await page.evaluate(()=>({w:innerWidth,doc:document.documentElement.scrollWidth}));
   check(name+' has no page overflow',g.doc<=g.w+1);
  }
+ async function inspectImage(page,name){
+  const encoded=(await page.screenshot({type:'jpeg',quality:52,fullPage:false})).toString('base64');
+  const parts=encoded.match(/.{1,6000}/g)||[];
+  for(let i=0;i<parts.length;i++)console.log('MOOC_VISUAL '+name+' '+(i+1)+'/'+parts.length+' '+parts[i]);
+ }
  async function snap(page,name,target){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
+  if(/^(29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
+  if(/^(29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -474,7 +481,7 @@ async function main(){
    await student.getByRole('button',{name:'检索资料'}).click();
    const lessonHit=student.locator('.knowledge-card').filter({hasText:names.lessonName});
    await lessonHit.getByRole('button',{name:'查看原资料'}).click();
-   await student.getByRole('tab',{name:'课程与资料',exact:true}).waitFor();
+   await student.locator('.course-list button.selected').getByText(names.lessonName,{exact:true}).waitFor();
    check('knowledge result opens the actual course',await student.locator('.course-list button.selected').getByText(names.lessonName,{exact:true}).isVisible());
    await tab(student,'自由讨论');
    await student.getByRole('button',{name:'问 AI',exact:true}).click();
@@ -500,7 +507,7 @@ async function main(){
    await snap(student,'31c-assistant-resumed',student.locator('.ai-window'));
    await student.reload();
    await student.locator('.shell').waitFor();
-   if(await student.locator('.class-card').filter({hasText:names.className}).count())await openClass(student);
+   await openClass(student);
    await tab(student,'自由讨论');
    await student.getByRole('button',{name:'问 AI',exact:true}).waitFor();
    await student.getByRole('button',{name:'问 AI',exact:true}).click();

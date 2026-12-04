@@ -124,7 +124,11 @@ pub fn spec() -> Value {
         ("/classes/{class}/faq/{id}", "patch delete", "Assistant"),
         ("/classes/{class}/knowledge", "get", "Assistant"),
         ("/classes/{class}/knowledge/search", "post", "Assistant"),
-        ("/classes/{class}/knowledge/items/{item}", "patch", "Assistant"),
+        (
+            "/classes/{class}/knowledge/items/{item}",
+            "patch",
+            "Assistant",
+        ),
         ("/classes/{class}/insights", "get", "Insights"),
         ("/classes/{class}/insights/rules", "get patch", "Insights"),
         ("/classes/{class}/insights/scan", "post", "Insights"),
@@ -141,7 +145,11 @@ pub fn spec() -> Value {
         ("/classes/{class}/insights/advice", "post", "Insights"),
         ("/assistant/options", "get", "Assistant"),
         ("/assistant/conversations", "get post", "Assistant"),
-        ("/assistant/conversations/{id}", "get patch delete", "Assistant"),
+        (
+            "/assistant/conversations/{id}",
+            "get patch delete",
+            "Assistant",
+        ),
         (
             "/assistant/conversations/{id}/messages",
             "post",

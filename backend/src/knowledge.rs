@@ -45,7 +45,12 @@ fn validate_list(options: &ListOptions) -> Result<i64> {
     Ok(options.offset)
 }
 
-async fn authorize(app: &App, headers: &HeaderMap, class: Uuid, manage: bool) -> Result<auth::User> {
+async fn authorize(
+    app: &App,
+    headers: &HeaderMap,
+    class: Uuid,
+    manage: bool,
+) -> Result<auth::User> {
     let user = auth::current(app, headers).await?;
     assistant::permitted(app, &user).await?;
     auth::class_access(app, &user, class, manage).await?;
@@ -64,12 +69,22 @@ async fn faq_list(
     let q = options.q.trim();
     let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(f) - 'class_id' FROM class_faq f WHERE class_id=$1 AND ($2 OR published) AND ($3='' OR strpos(lower(question||' '||answer||' '||keywords),lower($3))>0) ORDER BY updated_at DESC,id DESC LIMIT 51 OFFSET $4")
         .bind(class).bind(manager).bind(q).bind(offset).fetch_all(&app.db).await?;
-    let published: i64 = sqlx::query_scalar("SELECT count(*) FROM class_faq WHERE class_id=$1 AND published")
-        .bind(class).fetch_one(&app.db).await?;
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM class_faq WHERE class_id=$1 AND ($2 OR published)")
-        .bind(class).bind(manager).fetch_one(&app.db).await?;
+    let published: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM class_faq WHERE class_id=$1 AND published")
+            .bind(class)
+            .fetch_one(&app.db)
+            .await?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM class_faq WHERE class_id=$1 AND ($2 OR published)",
+    )
+    .bind(class)
+    .bind(manager)
+    .fetch_one(&app.db)
+    .await?;
     let has_more = items.len() > 50;
-    Ok(Json(json!({"items":items.into_iter().take(50).collect::<Vec<_>>(),"published_count":published,"total":total,"has_more":has_more})))
+    Ok(Json(
+        json!({"items":items.into_iter().take(50).collect::<Vec<_>>(),"published_count":published,"total":total,"has_more":has_more}),
+    ))
 }
 
 fn faq_fields(body: &Value) -> Result<(&str, &str, &str, bool)> {
@@ -81,11 +96,11 @@ fn faq_fields(body: &Value) -> Result<(&str, &str, &str, bool)> {
         || answer.chars().count() > 12000
         || keywords.chars().count() > 500
     {
-        return Err(bad("问题最多 300 字，答案最多 12000 字，关键词最多 500 字；问题和答案不能为空"));
+        return Err(bad(
+            "问题最多 300 字，答案最多 12000 字，关键词最多 500 字；问题和答案不能为空",
+        ));
     }
-    let published = body["published"]
-        .as_bool()
-        .ok_or(bad("请选择发布状态"))?;
+    let published = body["published"].as_bool().ok_or(bad("请选择发布状态"))?;
     Ok((question, answer, keywords, published))
 }
 
@@ -177,7 +192,9 @@ async fn inventory(
     let dify = crate::dify::active(&app, class)
         .await?
         .map(|config| config.mode);
-    Ok(Json(json!({"items":items.into_iter().take(50).collect::<Vec<_>>(),"has_more":has_more,"dify_mode":dify})))
+    Ok(Json(
+        json!({"items":items.into_iter().take(50).collect::<Vec<_>>(),"has_more":has_more,"dify_mode":dify}),
+    ))
 }
 
 async fn set_inclusion(
@@ -306,7 +323,11 @@ pub async fn local_search(
             if let Some(candidate) = best_chunk(
                 &query,
                 &source,
-                &[("课程正文", &body), ("文档", &document), ("字幕", &captions)],
+                &[
+                    ("课程正文", &body),
+                    ("文档", &document),
+                    ("字幕", &captions),
+                ],
             ) {
                 retain_best(&mut ranked, candidate, limit);
             }
@@ -328,12 +349,12 @@ pub async fn local_search(
             let source = json!({"id":format!("faq:{id}"),"faq_id":id,"source_id":format!("faq:{id}"),"title":question,"collection_name":"高频问答"});
             let keyword_score = assistant::relevance(&query, &json!({"text":keywords}));
             let search_title = format!("{query} {keywords}");
-            if let Some((score, mut result)) = best_chunk(
-                &query,
-                &source,
-                &[("", &answer)],
-            ) {
-                result["text"] = json!(format!("{}\n{}", question, result["text"].as_str().unwrap_or("")));
+            if let Some((score, mut result)) = best_chunk(&query, &source, &[("", &answer)]) {
+                result["text"] = json!(format!(
+                    "{}\n{}",
+                    question,
+                    result["text"].as_str().unwrap_or("")
+                ));
                 retain_best(&mut ranked, (score + keyword_score, result), limit);
             } else if keyword_score > 0 {
                 let mut result = source;
@@ -351,8 +372,13 @@ pub async fn verify_sources(app: &App, class: Uuid, sources: &[Value]) -> Result
     for source in sources {
         let valid: bool = if let Some(id) = source["faq_id"].as_str() {
             let id: Uuid = id.parse().map_err(|_| bad("问答编号无效"))?;
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM class_faq WHERE id=$1 AND class_id=$2 AND published)")
-                .bind(id).bind(class).fetch_one(&app.db).await?
+            sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM class_faq WHERE id=$1 AND class_id=$2 AND published)",
+            )
+            .bind(id)
+            .bind(class)
+            .fetch_one(&app.db)
+            .await?
         } else if let Some(id) = source["item_id"].as_str() {
             let id: Uuid = id.parse().map_err(|_| bad("资料编号无效"))?;
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$2 AND x.item_id=i.id))")
@@ -416,9 +442,19 @@ mod tests {
         let body = format!("{}独特知识检索标记", "前文内容。".repeat(10000));
         let source = json!({"title":"课程","collection_name":"资料集","chapter":"章节"});
         let (_, result) = best_chunk("独特知识检索标记", &source, &[("文档", &body)]).unwrap();
-        assert!(result["text"].as_str().unwrap().contains("独特知识检索标记"));
+        assert!(
+            result["text"]
+                .as_str()
+                .unwrap()
+                .contains("独特知识检索标记")
+        );
         assert_eq!(result["location"], "资料集 · 章节 · 文档");
-        assert!(result["excerpt"].as_str().unwrap().contains("独特知识检索标记"));
+        assert!(
+            result["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("独特知识检索标记")
+        );
     }
 
     #[test]

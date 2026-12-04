@@ -43,7 +43,10 @@ const REFUSAL: &str = "我可以解释相关概念、帮助你理解报错或设
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/assistant/options", get(options))
-        .route("/assistant/conversations", get(list_conversations).post(create))
+        .route(
+            "/assistant/conversations",
+            get(list_conversations).post(create),
+        )
         .route(
             "/assistant/conversations/{id}",
             get(history).patch(rename).delete(remove),
@@ -263,12 +266,14 @@ pub(crate) fn relevance(query: &str, source: &Value) -> usize {
 
 async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres::PgRow> {
     permitted(app, user).await?;
-    let row = sqlx::query("SELECT * FROM ai_conversations WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL")
-        .bind(id)
-        .bind(user.id)
-        .fetch_optional(&app.db)
-        .await?
-        .ok_or(missing())?;
+    let row = sqlx::query(
+        "SELECT * FROM ai_conversations WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(missing())?;
     auth::class_access(app, user, row.get("class_id"), false).await?;
     Ok(row)
 }
@@ -304,7 +309,9 @@ async fn list_conversations(
     let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'title',c.title,'created_at',c.created_at,'updated_at',c.updated_at,'item_id',c.item_id,'assessment_id',c.assessment_id,'context_title',COALESCE(i.title,a.title,'')) FROM ai_conversations c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN assessments a ON a.id=c.assessment_id WHERE c.user_id=$1 AND c.class_id=$2 AND c.deleted_at IS NULL AND ($3='' OR strpos(lower(c.title),lower($3))>0 OR EXISTS(SELECT 1 FROM ai_messages m WHERE m.conversation_id=c.id AND strpos(lower(m.content),lower($3))>0)) ORDER BY c.updated_at DESC,c.id DESC LIMIT 31 OFFSET $4")
         .bind(user.id).bind(options.class_id).bind(options.q.trim()).bind(options.offset).fetch_all(&app.db).await?;
     let has_more = items.len() > 30;
-    Ok(Json(json!({"items":items.into_iter().take(30).collect::<Vec<_>>(),"has_more":has_more})))
+    Ok(Json(
+        json!({"items":items.into_iter().take(30).collect::<Vec<_>>(),"has_more":has_more}),
+    ))
 }
 
 async fn history(
@@ -326,7 +333,9 @@ async fn history(
     let context_title: String = sqlx::query_scalar("SELECT COALESCE(i.title,a.title,'') FROM ai_conversations c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN assessments a ON a.id=c.assessment_id WHERE c.id=$1")
         .bind(id).fetch_one(&app.db).await?;
     access(&app, &user, id).await?;
-    Ok(Json(json!({"id":id,"title":row.get::<String,_>("title"),"item_id":row.get::<Option<Uuid>,_>("item_id"),"assessment_id":row.get::<Option<Uuid>,_>("assessment_id"),"context_title":context_title,"messages":messages,"has_more":has_more})))
+    Ok(Json(
+        json!({"id":id,"title":row.get::<String,_>("title"),"item_id":row.get::<Option<Uuid>,_>("item_id"),"assessment_id":row.get::<Option<Uuid>,_>("assessment_id"),"context_title":context_title,"messages":messages,"has_more":has_more}),
+    ))
 }
 
 async fn rename(
@@ -341,11 +350,12 @@ async fn rename(
     if title.chars().count() > 120 {
         return Err(bad("会话名称最多 120 字"));
     }
-    let result = sqlx::query("UPDATE ai_conversations SET title=$2 WHERE id=$1 AND deleted_at IS NULL")
-        .bind(id)
-        .bind(title)
-        .execute(&app.db)
-        .await?;
+    let result =
+        sqlx::query("UPDATE ai_conversations SET title=$2 WHERE id=$1 AND deleted_at IS NULL")
+            .bind(id)
+            .bind(title)
+            .execute(&app.db)
+            .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
@@ -360,13 +370,21 @@ async fn remove(
     let user = auth::current(&app, &headers).await?;
     access(&app, &user, id).await?;
     let mut tx = app.db.begin().await?;
-    let result = sqlx::query("UPDATE ai_conversations SET deleted_at=now(),title='' WHERE id=$1 AND deleted_at IS NULL")
-        .bind(id).execute(&mut *tx).await?;
+    let result = sqlx::query(
+        "UPDATE ai_conversations SET deleted_at=now(),title='' WHERE id=$1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
-    sqlx::query("UPDATE ai_messages SET content='',sources='[]',context_count=0 WHERE conversation_id=$1")
-        .bind(id).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE ai_messages SET content='',sources='[]',context_count=0 WHERE conversation_id=$1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -457,10 +475,12 @@ async fn message(
         sources.push(homework(&app, &user, conversation.get("class_id"), assessment).await?);
     }
     let local =
-        crate::knowledge::local_search(&app, &user, conversation.get("class_id"), text, 4)
-            .await?;
+        crate::knowledge::local_search(&app, &user, conversation.get("class_id"), text, 4).await?;
     for source in &local {
-        if !sources.iter().any(|existing| existing["id"] == source["id"]) {
+        if !sources
+            .iter()
+            .any(|existing| existing["id"] == source["id"])
+        {
             sources.push(source.clone());
         }
     }
