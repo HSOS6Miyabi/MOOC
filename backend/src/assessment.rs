@@ -728,7 +728,10 @@ async fn update(
     }
     exam_body(&mut body)?;
     normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
-    sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
+    let updated=sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
+    if updated.rows_affected() == 0 {
+        return Err(bad("评价开放后不能修改作业设置"));
+    }
     Ok(Json(json!({"ok":true})))
 }
 async fn detail(
@@ -770,6 +773,10 @@ async fn start(
     let exam = exam_access(&app, &user, id, false).await?;
     if !exam.get::<bool, _>("published") {
         return Err(bad("尚未发布"));
+    }
+    let evaluation_open:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).fetch_one(&app.db).await?;
+    if evaluation_open {
+        return Err(bad("本作业已进入评价阶段"));
     }
     let config: Value = exam.get("config");
     let mode: String = exam.get("mode");
@@ -1288,7 +1295,7 @@ async fn attempts(
         || (config["release_scores"].as_bool().unwrap_or(false)
             && auth::restricted_exam(&app, user.id).await?.is_none());
     let closes = timestamp(&config, "closes_at")?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',(SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published'),'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 async fn manual_grade(
