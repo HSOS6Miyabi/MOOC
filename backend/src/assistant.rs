@@ -112,7 +112,7 @@ async fn create(
         .await?;
     Ok(Json(json!({"id":id})))
 }
-async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<Value> {
+pub(crate) async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<Value> {
     let row=sqlx::query("SELECT title,questions,published,config FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     if !row.get::<bool, _>("published") {
         auth::class_access(app, user, class, true).await?;
