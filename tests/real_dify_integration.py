@@ -25,7 +25,7 @@ PROVIDER = "langgenius/ollama/ollama"
 ORIGIN = fixture.ORIGIN
 DOCUMENT = "Loop termination study guide"
 MARKER = "AMBER-ORBIT-583"
-QUERY = "What is the course mnemonic for checking loop termination? Explain its meaning briefly."
+QUERY = "请解释课程讲义中检查循环终止条件的方法，并说明讲义中的助记词及其含义。"
 REPORT = {"dify_version": DIFY_VERSION, "llm": MODEL, "embedding_model": EMBEDDING, "checks": []}
 
 
@@ -225,9 +225,10 @@ def verify_mooc(dataset_id, dataset_token, app_token):
     check("MOOC prevents cross-class knowledge search", True)
     cid = mooc("/assistant/conversations", fixture.student, "POST", {"class_id": fixture.class_id})["id"]
     answer = mooc(f"/assistant/conversations/{cid}/messages", fixture.student, "POST", {"content": QUERY})
+    REPORT["mooc_dataset_tutoring"] = answer
+    print("MOOC Dataset response:", json.dumps(answer, ensure_ascii=False), flush=True)
     check("MOOC Dataset-mode tutoring uses actual Dify knowledge and citation",
           MARKER.lower() in answer["content"].lower() and any(s["title"] == DOCUMENT for s in answer["sources"]))
-    REPORT["mooc_dataset_tutoring"] = answer
     config.update(mode="chat", dataset_id=None, api_key=app_token)
     saved = mooc(settings, method="PATCH", body=config)
     check("MOOC switches to real Dify Chat API without disclosing app token",
@@ -237,6 +238,8 @@ def verify_mooc(dataset_id, dataset_token, app_token):
           chat_test["ok"] and MARKER.lower() in chat_test["answer"].lower() and any(s["title"] == DOCUMENT for s in chat_test["sources"]))
     cid = mooc("/assistant/conversations", fixture.student, "POST", {"class_id": fixture.class_id})["id"]
     reply = mooc(f"/assistant/conversations/{cid}/messages", fixture.student, "POST", {"content": QUERY})
+    REPORT["mooc_chat_tutoring"] = reply
+    print("MOOC Chat response:", json.dumps(reply, ensure_ascii=False), flush=True)
     check("MOOC Chat-mode tutoring returns actual model answer and Dify source",
           MARKER.lower() in reply["content"].lower() and any(s["title"] == DOCUMENT for s in reply["sources"]))
     history = mooc(f"/assistant/conversations/{cid}", fixture.student)
@@ -244,7 +247,6 @@ def verify_mooc(dataset_id, dataset_token, app_token):
           history["messages"][-1]["content"] == reply["content"] and history["messages"][-1]["sources"] == reply["sources"])
     mooc(f"/assistant/conversations/{cid}", fixture.other, expected=404)
     check("real Dify tutoring history is private", True)
-    REPORT["mooc_chat_tutoring"] = reply
     mooc(settings, method="PATCH", body={**config, "enabled": False, "api_key": "", "clear_api_key": True})
     disabled = mooc(settings)
     check("teacher disables Dify and clears app token", not disabled["enabled"] and not disabled["api_key_configured"])

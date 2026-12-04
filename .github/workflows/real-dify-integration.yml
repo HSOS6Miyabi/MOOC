@@ -39,7 +39,7 @@ jobs:
       DIFY_TEST_VERSION: '1.14.2'
       DIFY_TEST_URL: http://127.0.0.1:18080
       AI_BASE_URL: http://127.0.0.1:11435/v1
-      AI_MODEL: qwen2.5:3b-instruct-q4_K_M
+      AI_MODEL: qwen2.5:7b-instruct-q4_K_M
       DIFY_EMBEDDING_MODEL: nomic-embed-text:latest
       AI_API_KEY: ollama
     steps:
@@ -88,7 +88,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .local/ollama-models
-          key: real-dify-ollama-qwen2.5-3b-instruct-q4km-nomic-v1
+          key: real-dify-ollama-qwen2.5-7b-instruct-q4km-nomic-v1
+          restore-keys: |
+            ollama-qwen2.5-7b-instruct-q4-k-m-845dbda0ea48-v1
       - name: Deploy official Dify and actual Ollama models
         run: bash tests/real-dify/start.sh
       - name: Save actual inference weights for subsequent runs
