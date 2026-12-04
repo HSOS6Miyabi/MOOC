@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X} from 'lucide-react';
 import {request,streamAssistant} from '../lib/api';
 import {ErrorMessage} from './ui';
+import CodeEditor from './CodeEditor';
 
 type ClassOption={id:string;name:string};
 export default function AskAI({classId:fixedClassId,classOptions,itemId,assessmentId,userId}:{classId?:string;classOptions?:ClassOption[];itemId?:string;assessmentId?:string;userId:string}){
@@ -55,6 +56,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  }
  async function send(){
   if(!text.trim()||busy||!canAsk)return;
+  if(codeText.length>30000){setError('附带的代码最多 30000 个字符，请缩短后发送。');return;}
   setBusy(true);setError('');
   const current=generation.current,content=text.trim();
   const controller=new AbortController();
@@ -128,11 +130,11 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     {(showContext||selectedText)&&<div className="ai-context" aria-label="附加内容">
      <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!canAsk||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
      <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!canAsk||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
-     <label>我的代码<textarea rows={5} maxLength={30000} className="source-input" value={codeText} disabled={!canAsk||busy} onChange={e=>setCodeText(e.target.value)} placeholder="只附带你希望助教分析的本人代码。"/></label>
+     <div className="ai-code-context"><div className="section-actions"><strong>我的代码</strong><small className={codeText.length>30000?'error':'muted'}>{codeText.length} / 30000</small></div><CodeEditor label="我的代码" value={codeText} onChange={setCodeText} height={160} readOnly={!canAsk||busy}/></div>
     </div>}
     <form onSubmit={e=>{e.preventDefault();void send();}}>
      <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
-     <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()}><Send size={17}/></button>
+     <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()||codeText.length>30000}><Send size={17}/></button>
     </form>
     <button className="text-button" disabled={!canAsk||busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button>
    </div>

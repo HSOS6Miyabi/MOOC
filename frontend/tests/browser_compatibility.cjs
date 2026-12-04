@@ -141,6 +141,7 @@ async function main() {
       const homework = student.locator('.panel').filter({ hasText: names.homeworkName });
       await homework.getByRole('button', { name: '我的作答' }).click();
       await student.getByRole('button', { name: '查看作答' }).first().click();
+      await student.locator('.java-answer .shared-code-editor').scrollIntoViewIfNeeded();
       await student.locator(target.mobile ? '.cm-content' : '.monaco-editor').waitFor({ state: 'visible', timeout: 25000 });
       await layout(student, 'student Java editor');
       await student.goto(config.origin);

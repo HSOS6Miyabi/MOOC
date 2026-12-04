@@ -8,9 +8,13 @@
 
 [CI run #369](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47260256835) 的 12 项任务全部成功；三角色流程 92 项断言、媒体专项 20 项断言、六种浏览器配置及补充界面测试 69 项断言均通过。最终归档 139 个页面状态、251 张截图，页面整体宽度检查全部通过。见 [ui-visual-audit](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47260256835/artifacts/15805334927) 及测试记录。各目标环境待测试事项继续保留。
 
+## 公共代码编辑器
+
+学生作答、教师初始源码、依赖源码、JUnit 测试及 AI 助教代码附件统一使用公共 `CodeEditor`。多文件使用公共 `JavaFileWorkspace`，同组仅创建当前文件的编辑器；教师同一道题仅展开一个源码组，编辑器进入视口附近时按需加载。相关流程待 CI 验证。
+
 ## 当前完整验证状态
 
-[CI run #372](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270) 的全部 13 项任务成功，包括独立真实 CAS/LDAP 认证专项、六种浏览器配置复测及最终 `Full validation`。当前 23 项需求中，19 项已通过验收，4 项待测试。
+[CI run #372](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270) 的全部 13 项任务成功，包括独立真实 CAS/LDAP 认证专项、六种浏览器配置复测及最终 `Full validation`。当前 23 项需求中，16 项已通过验收，7 项待测试。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 

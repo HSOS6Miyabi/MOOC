@@ -703,9 +703,23 @@ async (sourcePage, capture = async () => {}) => {
   await publicSampleEditor.getByLabel('样例输入').fill('8');
   await publicSampleEditor.getByLabel('预期输出').fill('16');
   await javaQuestionEditor.getByRole('button', { name: '添加依赖源码' }).click();
-  const dependencyEditor = javaQuestionEditor.locator('fieldset').filter({ hasText: '依赖源码 1' });
+  const dependencyEditor = javaQuestionEditor.locator('[data-source-kind="dependencies"]');
   await dependencyEditor.getByLabel('Java 文件名').fill('TeacherMultiplier.java');
-  await dependencyEditor.getByLabel('Java 源码').fill('public class TeacherMultiplier { public static int twice(int value) { return value * 2; } }');
+  const teacherCode = dependencyEditor.locator('.shared-code-editor');
+  await teacherCode.scrollIntoViewIfNeeded();
+  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await teacherCode.locator('.monaco-editor .view-lines').click();
+  await teacher.keyboard.press('Control+A');
+  await teacher.keyboard.insertText('public class TeacherMultiplier { public static int twice(int value) { return value * 2; } }');
+  await javaQuestionEditor.getByRole('button',{name:'添加初始源码'}).click();
+  const starterEditor=javaQuestionEditor.locator('[data-source-kind="starter_files"]');
+  await starterEditor.locator('.shared-code-editor').scrollIntoViewIfNeeded();
+  await starterEditor.locator('.monaco-editor').waitFor({state:'visible',timeout:30000});
+  check('teacher uses a single common Java editor for starter and dependency files',await javaQuestionEditor.locator('.monaco-editor').count()===1);
+  await dependencyEditor.getByRole('button',{name:/编辑源码/}).click();
+  await teacherCode.scrollIntoViewIfNeeded();
+  await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  check('teacher dependency source persists when switching source groups',(await teacherCode.locator('.monaco-editor .view-lines').innerText()).includes('TeacherMultiplier'));
   await teacher.getByLabel('发布给学生').check();
   const homeworkForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
   await homeworkForm.waitFor({ state: 'visible' });
@@ -740,6 +754,7 @@ async (sourcePage, capture = async () => {}) => {
   const attemptStartResponse = await attemptStartPromise;
   result.ids.homeworkAttemptId = (await attemptStartResponse.json()).attempt_id;
   await student.setViewportSize({ width: 390, height: 844 });
+  await student.locator('.java-answer .shared-code-editor').scrollIntoViewIfNeeded();
   await student.locator('.cm-content').waitFor({ state: 'visible' });
   const openAnswer = student.getByLabel('第 1 题答案');
   await openAnswer.fill('Explicit types make intent visible and help a reviewer catch mismatched values.');
@@ -756,7 +771,7 @@ async (sourcePage, capture = async () => {}) => {
     publicSampleText.includes('8') && publicSampleText.includes('16') &&
     projectedJavaQuestion.samples?.[0]?.input === '8' &&
     projectedJavaQuestion.samples?.[0]?.expected === '16' &&
-    projectedJavaQuestion.exact_output === true &&
+    projectedJavaQuestion.exact_output === true && projectedJavaQuestion.starter_files?.[0]?.name === 'Main.java' &&
     !Object.prototype.hasOwnProperty.call(projectedJavaQuestion, 'dependencies'),
     { publicSampleText, projectedJavaQuestion });
   await student.locator('textarea[placeholder="输入公开样例或自己的调试数据"]').fill('7');
@@ -783,7 +798,9 @@ async (sourcePage, capture = async () => {}) => {
     aiWindowBox);
   await student.getByRole('button', { name: '附加报错或代码' }).click();
   await student.getByLabel('报错信息').fill('Synthetic compiler error for attached-context verification.');
-  await student.getByLabel('我的代码').fill('class Main { public static void main(String[] args) {} }');
+  const aiCode=student.locator('.ai-code-context .shared-code-editor');
+  await aiCode.scrollIntoViewIfNeeded();
+  await aiCode.locator('.cm-content').fill('class Main { public static void main(String[] args) {} }');
   await student.getByLabel('向 AI 提问').fill('Please give a hint for how to start the current Java homework without providing the full solution.');
   const aiRequestPromise = student.waitForRequest(request => request.method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(request.url()).pathname));
   const aiMessagePromise = student.waitForResponse(response => response.request().method() === 'POST' && /\/api\/v1\/assistant\/conversations\/[^/]+\/messages\/stream$/.test(new URL(response.url()).pathname));

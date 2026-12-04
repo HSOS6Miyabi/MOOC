@@ -1,0 +1,75 @@
+import {memo,useCallback,useRef,useState,type ReactNode} from 'react';
+import {FileCode,Plus,X} from 'lucide-react';
+import CodeEditor from './CodeEditor';
+import {ErrorMessage} from './ui';
+
+export type JavaFile={name:string;content:string};
+type Props={
+ files:JavaFile[];
+ onChange:(files:JavaFile[])=>void;
+ readOnly?:boolean;
+ allowRename?:boolean;
+ allowEmpty?:boolean;
+ limit?:number;
+ active?:boolean;
+ onActivate?:()=>void;
+ onDeactivate?:()=>void;
+ editorLabel?:string;
+ filenameLabel?:string;
+ addLabel?:string;
+ createFile?:(files:JavaFile[])=>JavaFile;
+ extraActions?:ReactNode;
+};
+function validName(name:string){
+ return name.endsWith('.java')&&new TextEncoder().encode(name).length<=240&&name.split('/').every(part=>part!=='.'&&part!=='..'&&/^[\p{L}\p{N}._$-]+$/u.test(part));
+}
+export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(name:string)=>string):JavaFile{
+ const stem=preferred.replace(/\.java$/,'');
+ let name=stem+'.java',suffix=2;
+ while(files.some(file=>file.name===name))name=stem+suffix+++'.java';
+ return {name,content:makeContent(name)};
+}
+export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=false,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='添加文件',createFile,extraActions}:Props){
+ const [selected,setSelected]=useState(0),[newName,setNewName]=useState(''),[error,setError]=useState('');
+ const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
+ const current=useRef({files,index,onChange});
+ current.current={files,index,onChange};
+ const updateContent=useCallback((content:string)=>{
+  const {files,index,onChange}=current.current;
+  if(files[index]?.content===content)return;
+  onChange(files.map((file,i)=>i===index?{...file,content}:file));
+ },[]);
+ function add(){
+  if(readOnly||files.length>=limit)return;
+  const next=createFile?createFile(files):{name:newName.trim(),content:''};
+  if(!validName(next.name)||files.some(file=>file.name===next.name)){setError('请输入有效且未使用的 .java 文件路径。');return;}
+  setError('');onChange([...files,next]);setSelected(files.length);setNewName('');onActivate?.();
+ }
+ function remove(i:number){
+  if(readOnly||(!allowEmpty&&files.length<=1))return;
+  onChange(files.filter((_,n)=>n!==i));
+  setSelected(index>i?index-1:Math.min(index,Math.max(0,files.length-2)));
+  setError('');
+ }
+ return <div className="java-file-workspace" data-file-count={files.length}>
+  <ErrorMessage message={error}/>
+  {active&&file&&<>
+   <div className="code-tabs" role="group" aria-label="Java 文件">
+    {files.map((item,i)=><div key={i} className={index===i?'selected':''}>
+     <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>setSelected(i)}><FileCode size={14}/>{item.name||'未命名.java'}</button>
+     {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
+    </div>)}
+   </div>
+   {allowRename&&!readOnly&&<label className="java-filename">{filenameLabel}<input value={file.name} required onChange={event=>onChange(files.map((item,i)=>i===index?{...item,name:event.target.value}:item))}/></label>}
+   <CodeEditor documentKey={index+':'+file.name} value={file.content} onChange={updateContent} readOnly={readOnly} label={editorLabel}/>
+   {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
+  </>}
+  {!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
+  {active&&!file&&<p className="muted">{readOnly?'未提交代码。':'尚未添加源码文件。'}</p>}
+  {!readOnly&&<div className="inline-form code-file-form">
+   {!createFile&&<input aria-label="新文件名" placeholder="新文件名，例如 Helper.java" value={newName} onChange={event=>setNewName(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();add();}}}/>}
+   <button type="button" className="secondary" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>
+   {extraActions}
+  </div>}
+ </div>;
+});

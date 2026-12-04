@@ -113,7 +113,10 @@ async function main(){
   await question.getByLabel('判题方式').selectOption('junit');
   await question.getByLabel('测试类名（每行一个）').fill('MainTest');
   await question.getByRole('button',{name:'添加 JUnit 文件'}).click();
-  await snap(teacher,'09-junit-editor',question.getByLabel('JUnit 代码'));
+  const junit=question.locator('[data-source-kind="junit"]');
+  await junit.locator('.shared-code-editor').scrollIntoViewIfNeeded();
+  await junit.locator('.monaco-editor').waitFor({timeout:30000});
+  await snap(teacher,'09-junit-editor',junit.locator('.shared-code-editor'));
   await teacher.locator('.editor-actions').getByRole('button',{name:'取消'}).click();
   await teacher.context().close();
   });
@@ -222,7 +225,11 @@ async function main(){
   await student.setViewportSize({width:390,height:720});const filters=student.getByRole('button',{name:/筛选条件/});await student.waitForFunction(()=>document.querySelector('.filter-toggle')?.getAttribute('aria-expanded')==='false');check('statistics filters collapse on mobile',await filters.getAttribute('aria-expanded')==='false');await filters.click();await mobile(student,'19b-statistics-filters');await filters.click();await student.setViewportSize({width:1440,height:900});
   await student.getByRole('button',{name:'问 AI'}).click();
   await student.getByRole('button',{name:'附加报错或代码'}).click();
-  await student.getByLabel('我的代码').fill('public class Main { public static void main(String[] args) {} }');
+  const aiCode=student.locator('.ai-code-context .shared-code-editor');
+  await aiCode.scrollIntoViewIfNeeded();
+  const aiEngine=await aiCode.getAttribute('data-code-editor-engine');
+  if(aiEngine==='codemirror')await aiCode.locator('.cm-content').fill('public class Main { public static void main(String[] args) {} }');
+  else{await aiCode.locator('.monaco-editor .view-lines').click();await student.keyboard.press('Control+A');await student.keyboard.insertText('public class Main { public static void main(String[] args) {} }');}
   await student.getByLabel('向 AI 提问').fill('如何理解 main 方法？');
   await student.setViewportSize({width:360,height:480});
   check('AI composer send action remains reachable on short viewport',await hit(student.getByRole('button',{name:'发送问题'})));
