@@ -476,7 +476,7 @@ jobs:
         run: |
           chmod +x target/debug/smartcourse
           sudo apt-get update
-          sudo apt-get install -y ffmpeg postgresql-client
+          sudo apt-get install -y ffmpeg postgresql-client fonts-noto-cjk
           if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
             npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           fi
@@ -522,13 +522,23 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/run_ui_final_full_flow.cjs
       - name: Run desktop and mobile browser compatibility
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_COMPAT_RESULT: ${{ github.workspace }}/.local/ui-browser-compatibility.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/browser_compatibility.cjs
+      - name: Upload visual audit screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-visual-audit
+          if-no-files-found: ignore
+          include-hidden-files: true
+          path: .local/ui-visual/
       - name: Clean isolated full-flow fixture
         if: always()
         shell: pwsh

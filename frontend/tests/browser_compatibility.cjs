@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createCapture } = require('./visual_capture.cjs');
 
 function loadPlaywright() {
   const configured = process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE;
@@ -34,6 +35,7 @@ async function main() {
   const results = [];
   for (const target of targets) {
     const checks = [];
+    const capture = createCapture(target.name);
     const consoleErrors = [];
     const pageErrors = [];
     let browser;
@@ -58,6 +60,7 @@ async function main() {
       }
       const state = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
       checks.push({ name, ...state });
+      if (target.name === 'desktop-chromium' || target.mobile) await capture(page, name);
     }
     async function rolePage(role) {
       const context = await browser.newContext(target.options);
