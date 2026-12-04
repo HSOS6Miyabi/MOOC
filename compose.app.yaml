@@ -37,6 +37,7 @@ services:
       IDENTITY_SYNC_MODE: ${IDENTITY_SYNC_MODE:-refresh}
       IMAGE_CONCURRENCY: ${IMAGE_CONCURRENCY:-2}
       RUST_LOG: ${RUST_LOG:-smartcourse=info,tower_http=info}
+      DIFY_ALLOWED_BASE_URLS: ${DIFY_ALLOWED_BASE_URLS:-}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_API_KEY: ${AI_API_KEY:-}

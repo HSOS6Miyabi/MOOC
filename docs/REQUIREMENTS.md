@@ -30,4 +30,6 @@ CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c
 | R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2/cgroup v2；托管 Linux、部署、备份恢复、容量和构建缓存范围已由 CI run #361 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 | R23 | 统一文件存储接口、相对存储键校验、分片流式读写、媒体工具本地路径 | 已验证（CI run #361） | Rust 存储单元测试、上传、内容、媒体、回收、备份恢复集成 |
 
+| R24 | 教学班 Dify 知识库与对话应用接入、配置和连接测试 | 待测试 | Dify API 单元与集成测试、教师配置界面 |
+
 CI run #361 是当前托管环境验证记录。当前未完成验证的范围以各需求状态及目标环境检查为准。

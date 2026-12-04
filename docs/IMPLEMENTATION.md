@@ -103,3 +103,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 ## 文档入口
 
 需求逐项状态见 REQUIREMENTS.md；测试范围见 TESTING.md；配置见 CONFIGURATION.md；部署与恢复见 DEPLOYMENT.md；接口与交接入口见 API.md、HANDOVER.md。
+
+## Dify 教学班接入
+
+已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：待测试（自动化回归及真实 Dify 服务）。

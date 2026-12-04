@@ -47,6 +47,8 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
+  | "/classes/{class}/dify"
+  | "/classes/{class}/dify/test"
   | "/classes/{class}/items/{item}/learning"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
@@ -129,6 +131,8 @@ export interface ApiMethodMap {
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
+  "/classes/{class}/dify": "GET" | "PATCH";
+  "/classes/{class}/dify/test": "POST";
   "/classes/{class}/items/{item}/learning": "POST";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";

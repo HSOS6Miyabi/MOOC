@@ -93,6 +93,8 @@ pub fn spec() -> Value {
         ("/attempts/{id}/quality", "get post", "Quality"),
         ("/attempts/{id}/quality/{report}/apply", "post", "Quality"),
         ("/assessments/{id}/similarity", "get post", "Quality"),
+        ("/classes/{class}/dify", "get patch", "Assistant"),
+        ("/classes/{class}/dify/test", "post", "Assistant"),
         ("/assistant/options", "get", "Assistant"),
         ("/assistant/conversations", "post", "Assistant"),
         ("/assistant/conversations/{id}", "get", "Assistant"),

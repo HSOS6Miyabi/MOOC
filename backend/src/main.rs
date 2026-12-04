@@ -6,6 +6,7 @@ mod auth;
 mod classroom;
 mod content;
 mod discussion;
+mod dify;
 mod domain;
 mod identity;
 mod judging;
