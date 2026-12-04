@@ -42,7 +42,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R30 | 课程专属 AI 助教：教学班配置、课程上下文、Dify 接入、会话历史和学术诚信控制 | 已验证（CI #408，课程助教与评价专项 98 项检查通过；实际 Dify 1.13.3 接入验证见 R27） | frontend/tests/course_assistant_evaluation.cjs、tests/assistant_http.ps1、tests/dify_insights_http.py |
 | R31 | 助教使用统计：时段、每日趋势、人数、会话数、结果分类、上下文及成员统计、CSV | 已验证（CI #408，课程助教与评价专项 98 项检查通过） | frontend/tests/course_assistant_evaluation.cjs |
 | R32 | 多主体评价：教师评价、学生自评、匿名互评、智能评测、权重、评价标准、成绩公布与导出 | 已验证（CI #408，课程助教与评价专项 98 项检查通过） | Rust evaluation 单元测试、frontend/tests/course_assistant_evaluation.cjs |
-| R33 | 跨教学班事务中心：作业、实验、考试的时间与作答状态、教师待评分任务、入班申请及学情预警、身份和任务筛选、日历导出、教学班搜索与直接进入对应任务 | 待测试 | frontend/tests/task_workspace.test.mjs、frontend/tests/task_workspace_e2e.cjs |
+| R33 | 跨教学班事务中心：作业、实验、考试的时间与作答状态、教师待评分任务、入班申请及学情预警、身份和任务筛选、日历导出、教学班搜索与直接进入对应任务、返回后保留筛选条件 | 待测试 | frontend/tests/task_workspace.test.mjs、frontend/tests/task_workspace_e2e.cjs |
 
 CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 

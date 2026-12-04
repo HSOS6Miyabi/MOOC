@@ -69,3 +69,6 @@ export function calendarFile(tasks:Task[],classes:WorkspaceClass[],now:number):{
  lines.push('END:VCALENDAR');
  return {content:lines.map(fold).join('\r\n')+'\r\n',count};
 }
+
+export type WorkspacePreferences={search:string;classId:string;role:string;mode:string;status:string;page:number;advanced:boolean;section:'tasks'|'notices'};
+export function defaultWorkspacePreferences():WorkspacePreferences{return {search:'',classId:'',role:'',mode:'',status:'',page:1,advanced:false,section:'tasks'};}
