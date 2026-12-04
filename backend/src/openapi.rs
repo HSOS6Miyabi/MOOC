@@ -14,6 +14,7 @@ pub fn spec() -> Value {
         ("/health", "get", "Service"),
         ("/openapi.json", "get", "Service"),
         ("/classes", "get post", "Classrooms"),
+        ("/workspace/tasks", "get", "Workspace"),
         ("/classes/{id}", "get", "Classrooms"),
         ("/classes/{id}/settings", "patch", "Classrooms"),
         ("/classes/{id}/members", "get post", "Classrooms"),

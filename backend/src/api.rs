@@ -22,6 +22,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/access-events", get(access_events))
         .route("/openapi.json", get(crate::openapi::document))
         .route("/classes", get(classes).post(create_class))
+        .route("/workspace/tasks", get(workspace_tasks))
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
         .merge(crate::identity::routes())
@@ -205,9 +206,25 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM classes c WHERE $2 OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=c.id AND m.user_id=$1 AND m.status='active') ORDER BY c.created_at DESC LIMIT 200")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END) FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE $2 OR m.user_id IS NOT NULL ORDER BY c.created_at DESC LIMIT 200")
         .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
+}
+
+async fn workspace_tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if auth::restricted_exam(&app, user.id).await?.is_some() {
+        return Err(crate::domain::Error(
+            StatusCode::LOCKED,
+            "安全考试期间仅可访问指定考试".into(),
+        ));
+    }
+    let result: Value = sqlx::query_scalar(include_str!("workspace_tasks.sql"))
+        .bind(user.id)
+        .bind(user.platform_role == "admin")
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(result))
 }
 
 async fn create_class(

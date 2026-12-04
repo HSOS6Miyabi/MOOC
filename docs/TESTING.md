@@ -150,3 +150,7 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 验证范围包括 Dataset API 的真实文档检索及引用、知识库选择、Chat API 的实际工作流执行及多轮问答、历史附加内容传递、教师配置权限、班级隔离、服务地址许可列表、API Key 保存和错误密钥处理、学术诚信检查、停用和密钥清除。知识库使用 Dify 经济索引模式；Chatflow 使用知识检索节点和直接回复节点。SmartCourse 独立模型接口采用确定性测试服务，实际模型推理见“实际模型服务验证”。Chatflow 返回引用元数据时的解析由协议回归测试覆盖；真实直接回复型 Chatflow 验证缺少该元数据时仍正确保留课程引用。
 
 执行入口：`.github/workflows/ci.yml` 的 `real-dify-regression`；测试脚本：`tests/real_dify_integration.py`。该任务纳入最终 Full validation，归档 JSON 结果、Dify 服务日志和容器状态。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。R27 已验证。
+
+### 事务中心（R33）
+
+`frontend/tests/task_workspace.test.mjs` 验证时间边界、不同班级身份的状态及日历文件；`frontend/tests/task_workspace_e2e.cjs` 验证 PostgreSQL 数据、跨班权限、学生与教师界面、筛选、日历下载、任务定位及桌面与移动布局截图。
