@@ -108,6 +108,9 @@ fn checked_body(kind: &str, text: &str) -> Result<Vec<Value>> {
             }
         }
         normalized["id"] = json!(Uuid::new_v4());
+        if !normalized["explanation"].is_string() {
+            normalized["explanation"] = json!("");
+        }
         crate::assessment::validate_question(&mut normalized)?;
         result.push(normalized);
     }
@@ -122,8 +125,8 @@ async fn list(
     let user = manager(&app, &headers, class).await?;
     let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d)-'body'-'context' FROM teaching_drafts d WHERE class_id=$1 ORDER BY updated_at DESC,id LIMIT 200")
         .bind(class).fetch_all(&app.db).await?;
-    let sources: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'collection',c.name) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted ORDER BY cc.position,i.position,i.id")
-        .bind(class).fetch_all(&app.db).await?;
+    let sources: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'collection',c.name) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,i.position,i.id")
+        .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     let collections: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'kind',c.kind,'published',c.published,'can_manage',($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT c.deleted ORDER BY c.name")
         .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(
@@ -229,6 +232,9 @@ async fn generate(
     let mut sources = Vec::new();
     if let Some(ids) = body.get("source_ids") {
         let ids = ids.as_array().ok_or(bad("参考资料格式无效"))?;
+        if kind == "report" && !ids.is_empty() {
+            return Err(bad("学情报告只使用班级汇总数据"));
+        }
         if ids.len() > 8 {
             return Err(bad("最多选择 8 项参考资料"));
         }
@@ -308,7 +314,13 @@ async fn save(
             .await?
             .ok_or(missing())?;
     let text = body["body"].as_str().ok_or(bad("草稿内容无效"))?;
-    checked_body(&kind, text)?;
+    let validated = checked_body(&kind, text)?;
+    let text = if kind == "questions" {
+        serde_json::to_string_pretty(&json!({"questions":validated}))
+            .map_err(|_| bad("无法序列化题库"))?
+    } else {
+        text.to_owned()
+    };
     let data: Value = sqlx::query_scalar("UPDATE teaching_drafts SET title=$4,body=$5,version=version+1,updated_at=now() WHERE class_id=$1 AND id=$2 AND version=$3 AND applied IS NULL RETURNING to_jsonb(teaching_drafts)")
         .bind(class).bind(draft).bind(version(&body)?).bind(title(&body)?).bind(text).fetch_optional(&app.db).await?.ok_or_else(conflict)?;
     Ok(Json(data))

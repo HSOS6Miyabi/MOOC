@@ -1266,6 +1266,7 @@ async (sourcePage, capture = async () => {}) => {
   check('teacher workbench generates, edits, saves and exports a lesson',(await draftDownload).suggestedFilename().endsWith('.md'));
   await capture(teacher,'53-teacher-workbench');
   await teacher.getByRole('tab',{name:'建设指标',exact:true}).click();
+  await teacher.getByText('建设情况总览',{exact:true}).waitFor();
   await teacher.getByLabel('课程学分').fill('2');
   await teacher.getByRole('button',{name:'保存建设标准',exact:true}).click();
   await teacher.getByText('建设标准已保存。',{exact:true}).waitFor({state:'visible'});
@@ -1323,6 +1324,7 @@ async (sourcePage, capture = async () => {}) => {
     qualityCapAfterAdminUpdate);
   await admin.getByRole('tab', { name: '用户与角色', exact: true }).click();
   const selfRole = admin.getByLabel('系统管理员的角色');
+  await selfRole.waitFor();
   const teacherRole = admin.getByLabel(`${config.users.teacher.displayName}的角色`);
   const selfRoleDisabled = await selfRole.isDisabled();
   const promotePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
