@@ -29,7 +29,7 @@ export function taskStatus(task:Task,now:number):TaskStatus{
  if(task.evaluation_started||(end!==null&&end<=now)||task.attempt_count>=task.max_attempts)return 'missed';
  return close!==null&&close<=now?'late':'todo';
 }
-export function actionable(status:TaskStatus):boolean{return ['draft','grading','working','todo','late','missed'].includes(status);}
+export function actionable(status:TaskStatus):boolean{return ['draft','grading','working','todo','late'].includes(status);}
 export function nextDeadline(task:Task,now:number):number|null{
  const status=taskStatus(task,now);
  if(status==='working'||status==='finalizing')return time(task.working_deadline)??effectiveEnd(task);

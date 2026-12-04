@@ -35,7 +35,7 @@ export default function TaskWorkspace({onOpen}:{onOpen:(classroom:WorkspaceClass
   const url=URL.createObjectURL(new Blob([calendar.content],{type:'text/calendar;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download='SmartCourse-教学日程.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const dueSoon=scopedTasks.filter(t=>{const end=effectiveEnd(t);return end!==null&&end>now&&end-now<=7*86400000&&t.published&&!['submitted','graded','closed'].includes(taskStatus(t,now));}).length;
+ const dueSoon=scopedTasks.filter(t=>{const deadlines=[time(t.closes_at),effectiveEnd(t),t.my_role==='student'?time(t.working_deadline):null];return t.published&&!['submitted','graded','closed','missed','finalizing'].includes(taskStatus(t,now))&&deadlines.some(end=>end!==null&&end>now&&end-now<=7*86400000);}).length;
  return <div className="task-workspace">
   <PageHeading eyebrow="WORKSPACE" title="事务中心" description="统一查看进行中的教学班、作业考试、截止时间及待处理事项。"><button type="button" className="secondary" disabled={loading} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={16}/>刷新</button></PageHeading>
   <ErrorMessage message={error}/>
@@ -56,7 +56,7 @@ export default function TaskWorkspace({onOpen}:{onOpen:(classroom:WorkspaceClass
    </Panel>
    {classNotices.length>0&&<Panel title="班级待办通知"><div className="task-notice-list">{classNotices.map(c=><div className="task-notice" key={c.id}><div><strong>{c.name}</strong><small>{roleLabels[c.my_role]}</small></div><div className="task-actions">{c.pending_members>0&&<button className="secondary" onClick={()=>onOpen(c,{tab:'members'})}>入班申请 {c.pending_members}</button>}{c.pending_alerts>0&&<button className="secondary" onClick={()=>onOpen(c,{tab:'insights'})}>{c.my_role==='student'?'未确认预警':'待处理预警'} {c.pending_alerts}</button>}</div></div>)}</div></Panel>}
    <Panel title="作业、实验与考试">
-    <div className="task-list-heading"><span className="muted" role="status">共 {filtered.length} 项事务</span><span className="muted"><CalendarDays size={15}/> 时间按本地时区显示</span></div>
+    <div className="task-list-heading"><span className="muted" role="status">共 {filtered.length} 项事务 · 更新于 {displayDate(data.server_time)}</span><span className="muted"><CalendarDays size={15}/> 时间按本地时区显示</span></div>
     {filtered.length===0?<Empty>当前筛选条件下没有事务。</Empty>:<div className="task-list">{filtered.slice((visiblePage-1)*20,visiblePage*20).map(t=>{
      const c=classes.get(t.class_id)!;const s=taskStatus(t,now);
      return <article className="task-row" key={t.id}><div className="task-info"><div className="task-tags"><span>{modeLabels[t.mode]}</span><span>{roleLabels[t.my_role]}</span><span className={'task-status task-status-'+s}>{statusLabels[s]}</span></div><h3>{t.title}</h3><p>{c.name}</p></div>

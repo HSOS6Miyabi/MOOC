@@ -31,8 +31,12 @@ SELECT jsonb_build_object(
                 (SELECT count(*) FROM members m WHERE m.class_id=v.id AND m.status='pending') ELSE 0 END,
             'pending_alerts', (
                 SELECT count(*) FROM learning_alerts l
-                WHERE l.class_id=v.id AND l.status IN ('open','in_progress')
-                    AND (v.my_role <> 'student' OR (l.student_id=$1 AND l.acknowledged_at IS NULL))
+                WHERE l.class_id=v.id AND (
+                    (v.my_role <> 'student' AND l.status IN ('open','in_progress'))
+                    OR (v.my_role='student' AND l.student_id=$1 AND l.acknowledged_at IS NULL
+                        AND EXISTS(SELECT 1 FROM learning_interventions i
+                                   WHERE i.alert_id=l.id AND i.student_message<>''))
+                )
             )
         ) ORDER BY v.name,v.id) FROM visible_classes v
     ), '[]'::jsonb),
@@ -41,9 +45,9 @@ SELECT jsonb_build_object(
             'id', a.id, 'class_id', a.class_id, 'title', a.title,
             'mode', a.mode, 'published', a.published, 'my_role', a.my_role,
             'opens_at', a.config->'opens_at', 'closes_at', a.config->'closes_at',
-            'allow_late', COALESCE(a.config->'allow_late','false'::jsonb),
+            'allow_late', COALESCE(NULLIF(a.config->'allow_late','null'::jsonb),'false'::jsonb),
             'late_until', a.config->'late_until',
-            'max_attempts', COALESCE(a.config->'max_attempts',to_jsonb(CASE WHEN a.mode='exam' THEN 1 ELSE 100 END)),
+            'max_attempts', COALESCE(NULLIF(a.config->'max_attempts','null'::jsonb),to_jsonb(CASE WHEN a.mode='exam' THEN 1 ELSE 100 END)),
             'evaluation_started', EXISTS(SELECT 1 FROM evaluation_policies e WHERE e.assessment_id=a.id AND e.state<>'draft'),
             'attempt_count', COALESCE(t.attempt_count,0),
             'pending_grading', COALESCE(t.pending_grading,0),

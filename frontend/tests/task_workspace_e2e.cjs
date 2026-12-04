@@ -1,0 +1,155 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {randomUUID}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {createCapture}=require('./visual_capture.cjs');
+const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
+const db=process.env.DATABASE_URL;
+assert(db,'DATABASE_URL required');
+const roles=['teacher','student','other','admin','outsider','pending'];
+const users=Object.fromEntries(roles.map(r=>[r,randomUUID()]));
+const tokens=Object.fromEntries(roles.map(r=>[r,randomUUID()]));
+const classes=Object.fromEntries(['main','other','archived','private'].map(r=>[r,randomUUID()]));
+const suffix=classes.main.slice(0,8);
+const names={main:'事务中心 Java '+suffix,other:'跨身份课程 '+suffix,archived:'已归档课程 '+suffix,private:'班外私有课程 '+suffix};
+const lit=v=>"'"+String(v).replace(/'/g,"''")+"'";
+const tuple=(...v)=>'('+v.map(lit).join(',')+')';
+const sql=s=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq','-c',s],{encoding:'utf8'});
+const capture=createCapture('task-workspace');
+const errors=[];
+let browser,checks=0;
+const check=(ok,message)=>{assert(ok,message);checks++;console.log('[check] '+message);};
+const api=async(role,path,method='GET',body,expected=200)=>{
+ const response=await fetch(origin+'/api/v1'+path,{method,headers:{cookie:'smartcourse_session='+tokens[role],origin,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+ const data=await response.json().catch(()=>null);
+ assert.equal(response.status,expected,method+' '+path+' '+JSON.stringify(data));checks++;return data;
+};
+async function pageFor(role,viewport={width:1440,height:900}){
+ const context=await browser.newContext({viewport,acceptDownloads:true});
+ await context.addCookies([{name:'smartcourse_session',value:tokens[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
+ const page=await context.newPage();page.setDefaultTimeout(20000);
+ page.on('pageerror',error=>errors.push(role+': '+error.message));
+ await page.goto(origin);await page.getByRole('heading',{name:'我的教学班',exact:true}).waitFor();
+ return page;
+}
+async function nav(page,label){
+ const mobile=page.getByRole('button',{name:'打开导航'});
+ if(await mobile.isVisible())await mobile.click();
+ await page.getByRole('button',{name:label,exact:true}).click();
+}
+async function workspace(page){
+ await nav(page,'事务中心');
+ await page.getByRole('heading',{name:'事务中心',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'筛选事务',exact:true}).waitFor();
+}
+async function snap(page,name,width=1440,height=900){
+ await page.setViewportSize({width,height});
+ await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' document width');
+ check(await page.evaluate(()=>[...document.querySelectorAll('.task-row button,.task-filters input,.task-filters select,.class-directory-filters input,.class-directory-filters select')].filter(e=>e.getBoundingClientRect().width>0).every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.height>=32;})),name+' visible control bounds');
+ await capture(page,name);
+ const jpeg=(await page.screenshot({type:'jpeg',quality:48,animations:'disabled'})).toString('base64');
+ for(let i=0;i<jpeg.length;i+=6000)console.log('VISION:'+name+':'+jpeg.slice(i,i+6000));
+}
+const row=(page,title)=>page.locator('.task-row').filter({has:page.getByRole('heading',{name:title,exact:true})});
+async function main(){
+ const platform=r=>r==='teacher'||r==='other'?'teacher':r==='admin'?'admin':'student';
+ sql('BEGIN; INSERT INTO users(id,username,display_name,platform_role) VALUES '+roles.map(r=>tuple(users[r],'workspace-'+users[r].slice(0,12),'测试'+r,platform(r))).join(',')+'; INSERT INTO sessions(token,user_id,expires_at) VALUES '+roles.map(r=>'('+lit(tokens[r])+','+lit(users[r])+",now()+interval '1 day')").join(',')+'; INSERT INTO classes(id,owner_id,name,archived) VALUES '+Object.keys(classes).map(k=>tuple(classes[k],users[k==='main'||k==='archived'?'teacher':'other'],names[k],k==='archived')).join(',')+'; INSERT INTO members(class_id,user_id,role,status) VALUES '+[
+ ['main','teacher','teacher','active'],['main','student','student','active'],['main','other','student','active'],['main','pending','student','pending'],['other','other','teacher','active'],['other','teacher','student','active'],['archived','teacher','teacher','active'],['archived','student','student','active'],['private','other','teacher','active']
+ ].map(([c,r,role,status])=>tuple(classes[c],users[r],role,status)).join(',')+'; COMMIT;');
+ const at=minutes=>new Date(Date.now()+minutes*60000).toISOString();
+ const make=async(role,c,title,mode='homework',published=true,config={})=>(await api(role,'/classes/'+classes[c]+'/assessments','POST',{title,mode,published,config:{max_attempts:2,closes_at:at(120),...config},questions:[{id:'q',type:'open',prompt:'解释基本概念',points:10}]})).id;
+ const ids={working:await make('teacher','main','未完成作业'),graded:await make('teacher','main','已提交作业'),future:await make('teacher','main','未来考试','exam',true,{opens_at:at(60),closes_at:at(180),duration_minutes:60,max_attempts:1}),late:await make('teacher','main','允许迟交的实验','lab',true,{closes_at:at(-60),allow_late:true,late_until:at(120)}),draft:await make('teacher','main','教师私有草稿','homework',false),deleted:await make('teacher','main','已删除作业'),cross:await make('other','other','跨身份学习任务'),archive:await make('teacher','archived','归档作业'),private:await make('other','private','班外私有任务')};
+ await api('teacher','/assessments/'+ids.deleted,'PATCH',{deleted:true});
+ const start=async(role,id)=>(await api(role,'/assessments/'+id+'/start','POST',{})).attempt_id;
+ const working=await start('student',ids.working);
+ const submitted=await start('student',ids.graded);
+ const attempt=await api('student','/attempts/'+submitted);
+ await api('student','/attempts/'+submitted+'/submit','POST',{version:attempt.version,answers:{q:'我的解释'}});
+ const alert=randomUUID(),unsent=randomUUID(),otherAlert=randomUUID();
+ sql('INSERT INTO learning_alerts(id,class_id,student_id,kind,severity,reason,initial_profile,latest_profile,due_at) VALUES '+[[alert,'student','inactivity'],[unsent,'student','activity'],[otherAlert,'other','inactivity']].map(([id,r,kind])=>'('+[id,classes.main,users[r],kind,'moderate','{}','{}','{}'].map(lit).join(',')+",now()+interval '1 day')").join(',')+'; INSERT INTO learning_interventions(id,alert_id,actor_id,action,student_message) VALUES '+tuple(randomUUID(),alert,users.teacher,'record','请复习本周内容')+';');
+ const data=await api('student','/workspace/tasks');
+ check(data.classes.length===1&&data.classes[0].id===classes.main,'student active membership and archive exclusion');
+ check(data.classes[0].pending_members===0&&data.classes[0].pending_alerts===1,'only sent own unacknowledged notifications');
+ const item=id=>data.items.find(t=>t.id===id);
+ check(item(ids.working).working_count===1&&item(ids.working).working_deadline&&item(ids.working).attempt_count===1,'own working deadline');
+ check(item(ids.graded).submitted_count===1&&item(ids.graded).pending_grading===1,'own submitted state');
+ check(!item(ids.draft)&&!item(ids.deleted)&&!item(ids.archive)&&!item(ids.private)&&!item(ids.cross),'no hidden, deleted, archived or inaccessible assessments');
+ check(!JSON.stringify(data).includes('我的解释')&&!JSON.stringify(data).includes('解释基本概念')&&!JSON.stringify(data).includes(working),'task response excludes answers and attempt identifiers');
+ const teacherData=await api('teacher','/workspace/tasks');
+ check(teacherData.classes.find(c=>c.id===classes.main).pending_members===1&&teacherData.classes.find(c=>c.id===classes.main).pending_alerts===3,'teacher pending admission and alert totals');
+ check(teacherData.items.find(t=>t.id===ids.graded).submitted_students===1&&teacherData.items.find(t=>t.id===ids.graded).pending_grading===1,'teacher submission and grading counts');
+ check(teacherData.items.find(t=>t.id===ids.cross).my_role==='student','same account uses class-specific role');
+ check(teacherData.items.some(t=>t.id===ids.draft)&&!teacherData.items.some(t=>t.id===ids.private),'teacher draft visible, foreign class excluded');
+ check((await api('outsider','/workspace/tasks')).items.length===0,'outsider has no tasks');
+ check((await api('pending','/workspace/tasks')).classes.length===0,'unapproved membership has no classes');
+ const adminData=await api('admin','/workspace/tasks');
+ check(adminData.items.some(t=>t.id===ids.private&&t.my_role==='admin'),'admin class visibility');
+ const unauthenticated=await fetch(origin+'/api/v1/workspace/tasks');
+ check(unauthenticated.status===401,'authentication required');
+ browser=await chromium.launch({headless:true});
+ const student=await pageFor('student');
+ await student.getByLabel('搜索教学班').fill('无匹配内容');
+ await student.getByText('没有符合筛选条件的教学班。',{exact:true}).waitFor();
+ await student.getByRole('button',{name:'清除筛选',exact:true}).click();
+ await student.getByLabel('教学状态').selectOption('archived');
+ check(await student.locator('.class-card').filter({hasText:names.archived}).isVisible(),'archived class filter');
+ await snap(student,'01-class-directory');
+ await workspace(student);
+ await row(student,'未完成作业').getByText('作答中',{exact:true}).waitFor();
+ await row(student,'已提交作业').getByText('已提交',{exact:true}).waitFor();
+ await row(student,'未来考试').getByText('未开放',{exact:true}).waitFor();
+ await row(student,'允许迟交的实验').getByText('可迟交',{exact:true}).waitFor();
+ check(await student.getByRole('button',{name:'未确认预警 1',exact:true}).isVisible(),'student notification shortcut');
+ await snap(student,'02-student-desktop');
+ await student.getByLabel('任务类型').selectOption('exam');
+ check(await student.locator('.task-row').count()===1,'filter by assessment mode');
+ const download=student.waitForEvent('download');
+ await student.getByRole('button',{name:/导出日历/}).click();
+ const content=fs.readFileSync(await (await download).path(),'utf8');
+ check(content.includes('BEGIN:VCALENDAR')&&content.includes('未来考试')&&!content.includes('未完成作业'),'filtered calendar download');
+ await student.getByRole('button',{name:'清除筛选',exact:true}).click();
+ await student.getByLabel('搜索事务').fill('未完成作业');
+ await row(student,'未完成作业').waitFor();
+ await snap(student,'03-student-mobile',393,852);
+ await row(student,'未完成作业').getByRole('button',{name:'查看任务'}).click();
+ await student.getByRole('tab',{name:'作业与考试',exact:true}).waitFor();
+ await student.getByRole('heading',{name:'未完成作业',exact:true}).waitFor();
+ check(await student.getByRole('tab',{name:'作业与考试',exact:true}).getAttribute('aria-selected')==='true','direct assignment navigation');
+ check(await student.getByRole('heading',{name:'未来考试',exact:true}).count()===0,'only target task visible');
+ await snap(student,'04-target-mobile',393,852);
+ await student.getByRole('button',{name:'开始或继续作答'}).click();
+ await student.getByRole('heading',{name:'未完成作业',exact:true}).waitFor();
+ check((await api('student','/workspace/tasks')).items.find(t=>t.id===ids.working).attempt_count===1,'resume existing attempt without duplication');
+ const teacher=await pageFor('teacher');
+ await workspace(teacher);
+ await row(teacher,'教师私有草稿').getByText('待发布',{exact:true}).waitFor();
+ await row(teacher,'已提交作业').getByText('待完成评分',{exact:true}).waitFor();
+ await row(teacher,'跨身份学习任务').getByText('学生',{exact:true}).waitFor();
+ await snap(teacher,'05-teacher-desktop');
+ await teacher.getByLabel('班级身份').selectOption('student');
+ check(await teacher.locator('.task-row').count()===1,'mixed-role filter');
+ await teacher.getByRole('button',{name:'清除筛选',exact:true}).click();
+ await snap(teacher,'06-teacher-mobile',412,915);
+ await teacher.getByRole('button',{name:'入班申请 1',exact:true}).click();
+ await teacher.getByRole('button',{name:'通过申请',exact:true}).waitFor();
+ await teacher.getByRole('button',{name:'通过申请',exact:true}).click();
+ await teacher.getByText('已加入',{exact:true}).first().waitFor();
+ await teacher.getByRole('button',{name:'返回教学班',exact:true}).click();
+ await teacher.getByRole('heading',{name:'筛选事务',exact:true}).waitFor();
+ check(await teacher.getByRole('button',{name:'入班申请 1',exact:true}).count()===0,'membership count refreshed after approval');
+ const admin=await pageFor('admin');await workspace(admin);
+ await row(admin,'班外私有任务').waitFor();
+ await snap(admin,'07-admin-desktop');
+ // The normal task endpoint must be denied once the secure exam begins.
+ const secure=await make('teacher','main','安全考试验证','exam',true,{duration_minutes:30,max_attempts:1});
+ await api('teacher','/assessments/'+secure+'/secure','POST',{enabled:true,participants:[users.student],starts_at:at(-1),ends_at:at(30)});
+ await api('student','/workspace/tasks','GET',undefined,423);
+ await api('teacher','/assessments/'+secure+'/secure','POST',{enabled:false});
+ check((await api('student','/workspace/tasks')).items.some(t=>t.id===secure),'task access restored after secure exam');
+ check(errors.length===0,'no browser runtime errors: '+errors.join('; '));
+ console.log('TASK_WORKSPACE_CHECKS:'+checks);
+}
+main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(async()=>{await browser?.close();});

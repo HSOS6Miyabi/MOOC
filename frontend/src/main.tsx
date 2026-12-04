@@ -22,7 +22,7 @@ function App(){
  const [destination,setDestination]=useState<WorkspaceDestination|null>(null);
  const [loginMode,setLoginMode]=useState<'admin'|'ldap'>('ldap'),[username,setUsername]=useState(''),[password,setPassword]=useState('');
  const location=useLocation(),navigate=useNavigate();
- const refreshGeneration=useRef(0);
+ const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  const casLoginHref=casReturnTo?`/api/v1/auth/cas?return_to=${encodeURIComponent(casReturnTo)}`:'/api/v1/auth/cas';
  const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean}>('/auth/options'),staleTime:5*60_000,retry:1});
@@ -32,6 +32,7 @@ function App(){
   const generation=++refreshGeneration.current;if(initial)setLoading(true);
   try{
    const me=await request('/me');if(generation!==refreshGeneration.current)return;
+   if(activeUserId.current!==me.user.id){activeUserId.current=me.user.id;setSelected(null);setDestination(null);setCreating(false);setView('classes');setNotice('');}
    if(me.required_exam_id){setUser(me.user);enterRestrictedMode(me.required_exam_id);}
    else{
     const data=await request('/classes');if(generation!==refreshGeneration.current)return;
@@ -39,7 +40,7 @@ function App(){
    }
   }catch(error){
    if(generation!==refreshGeneration.current)return;
-   if(error instanceof ApiError&&error.status===401){setUser(null);setExam(null);setClasses([]);setSelected(null);setDestination(null);setCreating(false);setView('classes');}
+   if(error instanceof ApiError&&error.status===401){activeUserId.current=null;setUser(null);setExam(null);setClasses([]);setSelected(null);setDestination(null);setCreating(false);setView('classes');}
    else setError((error as Error).message||'暂时无法连接服务，请稍后重试。');
   }finally{if(generation===refreshGeneration.current)setLoading(false);}
  }
