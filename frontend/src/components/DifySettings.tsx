@@ -1,37 +1,57 @@
-import {useEffect,useState} from 'react';
+import {useCallback,useEffect,useState} from 'react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage} from './ui';
 type Config={enabled:boolean;base_url:string;mode:'dataset'|'chat';dataset_id:string|null;api_key_configured:boolean;inputs:Record<string,unknown>;allowed_base_urls:string[]};
+type TestResult={ok:boolean;count?:number;answer?:string;sources?:{title:string;excerpt:string}[]};
 export default function DifySettings({classId}:{classId:string}){
- const [config,setConfig]=useState<Config|null>(null),[key,setKey]=useState(''),[inputs,setInputs]=useState('{}'),[clearKey,setClearKey]=useState(false),[query,setQuery]=useState('请介绍本课程的主要内容'),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ const [saved,setSaved]=useState<Config|null>(null),[config,setConfig]=useState<Config|null>(null),[key,setKey]=useState(''),[inputs,setInputs]=useState('{}'),[clearKey,setClearKey]=useState(false),[query,setQuery]=useState('请介绍本课程的主要内容'),[result,setResult]=useState<TestResult|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState<'save'|'test'|null>(null),[loading,setLoading]=useState(true);
  const path=`/classes/${classId}/dify` as const;
- useEffect(()=>{let alive=true;request<Config>(path).then(value=>{if(alive){setConfig(value);setInputs(JSON.stringify(value.inputs,null,2));}}).catch(e=>{if(alive)setError(e.message);});return()=>{alive=false;};},[classId,path]);
+ const apply=useCallback((value:Config)=>{setSaved(value);setConfig(value);setInputs(JSON.stringify(value.inputs,null,2));setKey('');setClearKey(false);},[]);
+ const load=useCallback(async()=>{setLoading(true);setError('');try{apply(await request<Config>(path));}catch(e){setError((e as Error).message);}finally{setLoading(false);}},[path,apply]);
+ useEffect(()=>{void load();},[load]);
+ const dirty=!!config&&!!saved&&(config.enabled!==saved.enabled||config.base_url!==saved.base_url||config.mode!==saved.mode||(config.mode==='dataset'?config.dataset_id!==saved.dataset_id:inputs!==JSON.stringify(saved.inputs,null,2))||!!key.trim()||clearKey);
+ const sameConnection=!!config&&!!saved&&config.base_url===saved.base_url&&config.mode===saved.mode&&(config.mode!=='dataset'||config.dataset_id===saved.dataset_id);
+ const keyConfigured=!!saved?.api_key_configured&&sameConnection&&!clearKey;
+ const approved=!!config&&config.allowed_base_urls.includes(config.base_url);
+ function change(patch:Partial<Config>){if(config)setConfig({...config,...patch});setResult(null);setNotice('');setError('');}
  async function save(){
-  if(!config)return;
-  setBusy(true);setError('');setNotice('');setResult(null);
-  try{const value=await request<Config>(path,'PATCH',{...config,api_key:key,clear_api_key:clearKey,inputs:JSON.parse(inputs)});setConfig(value);setKey('');setClearKey(false);setNotice('Dify 配置已保存。');}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  if(!config||busy)return;
+  setBusy('save');setError('');setNotice('');setResult(null);
+  try{
+   let parsed:unknown={};
+   if(config.mode==='chat'){try{parsed=JSON.parse(inputs);}catch{throw new Error('应用输入必须为有效的 JSON 对象。');}if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('应用输入必须为 JSON 对象。');}
+   if(config.enabled&&(!approved||(!key.trim()&&!keyConfigured)))throw new Error('请选择已批准的服务并配置 API Key。');
+   const value=await request<Config>(path,'PATCH',{...config,api_key:key,clear_api_key:clearKey,inputs:parsed});apply(value);setNotice('Dify 配置已保存。');
+  }catch(e){setError((e as Error).message);}finally{setBusy(null);}
  }
  async function test(){
-  setBusy(true);setError('');setResult(null);setNotice('');
-  try{setResult(await request(`${path}/test`,'POST',{query}));}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  if(busy||dirty||!saved?.api_key_configured)return;
+  setBusy('test');setError('');setResult(null);setNotice('');
+  try{setResult(await request<TestResult>(`${path}/test`,'POST',{query}));}catch(e){setError((e as Error).message);}finally{setBusy(null);}
  }
- return <Panel title="Dify 智能知识库与助教"><ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
- {!config?<p className="muted">正在读取配置…</p>:<><p className="muted">连接已有 Dify 知识库或对话应用。请使用仅包含本班学生可访问资料的知识库或教学应用。AI 助教继续使用系统模型进行学术诚信检查。</p>
- {config.allowed_base_urls.length===0&&<p className="notice">请联系管理员配置 DIFY_ALLOWED_BASE_URLS。</p>}
+ return <div className="dify-settings"><Panel title="Dify 智能知识库与助教"><ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
+ {loading?<p className="muted">正在读取配置…</p>:!config?<button className="secondary" onClick={()=>void load()}>重新加载</button>:<>
+ <div className="section-actions"><span className="muted">连接已有 Dify 知识库或对话应用。</span><span className={'insight-status '+(saved?.enabled?'status-resolved':'status-dismissed')}>{saved?.enabled?'已启用':'未启用'}</span></div>
+ <p className="muted">仅连接本班学生有权访问的资料。系统模型负责学术诚信检查。</p>
+ {config.allowed_base_urls.length===0&&<p className="dify-warning" role="status">暂无可用服务。请联系管理员配置 DIFY_ALLOWED_BASE_URLS。</p>}
  <form onSubmit={e=>{e.preventDefault();void save();}}>
- <label className="checkbox"><input type="checkbox" checked={config.enabled} onChange={e=>setConfig({...config,enabled:e.target.checked})}/>启用 Dify</label>
+ <fieldset disabled={!!busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
+ <label className="checkbox"><input type="checkbox" checked={config.enabled} disabled={config.allowed_base_urls.length===0&&!config.enabled} onChange={e=>{if(e.target.checked)setClearKey(false);change({enabled:e.target.checked,base_url:config.base_url||config.allowed_base_urls[0]||''});}}/>启用 Dify</label>
  <div className="form-grid">
- <label>API 地址<select required={config.enabled} value={config.base_url} onChange={e=>setConfig({...config,base_url:e.target.value})}><option value="">选择 Dify 服务</option>{config.base_url&&!config.allowed_base_urls.includes(config.base_url)&&<option value={config.base_url}>{config.base_url}（未获批准）</option>}{config.allowed_base_urls.map(url=><option key={url} value={url}>{url}</option>)}</select></label>
- <label>接入方式<select value={config.mode} onChange={e=>setConfig({...config,mode:e.target.value as Config['mode']})}><option value="dataset">知识库检索（Dataset API）</option><option value="chat">对话应用（Chat API）</option></select></label>
- {config.mode==='dataset'&&<label>知识库 UUID<input required={config.enabled} value={config.dataset_id||''} onChange={e=>setConfig({...config,dataset_id:e.target.value||null})} placeholder="Dify 知识库 ID"/></label>}
- <label>API Key<input type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={config.api_key_configured?'已配置，留空保留':'填写对应 API Key'}/></label>
+ <label>API 地址<select required={config.enabled} value={config.base_url} onChange={e=>change({base_url:e.target.value})}><option value="">选择 Dify 服务</option>{config.base_url&&!approved&&<option value={config.base_url}>{config.base_url}（未获批准）</option>}{config.allowed_base_urls.map(url=><option key={url} value={url}>{url}</option>)}</select></label>
+ <label>接入方式<select value={config.mode} onChange={e=>change({mode:e.target.value as Config['mode']})}><option value="dataset">知识库检索（Dataset API）</option><option value="chat">对话应用（Chat API）</option></select></label>
+ {config.mode==='dataset'&&<label>知识库 UUID<input required={config.enabled} value={config.dataset_id||''} onChange={e=>change({dataset_id:e.target.value||null})} placeholder="Dify 知识库 ID"/></label>}
+ <label>API Key<input type="password" autoComplete="new-password" required={config.enabled&&!keyConfigured} disabled={clearKey} value={key} onChange={e=>{setKey(e.target.value);setResult(null);setNotice('');}} placeholder={keyConfigured?'已配置，留空保留':'填写对应 API Key'}/><small className="dify-help">{keyConfigured?'密钥已保存，仅服务端可读。':'请输入所选接入方式对应的密钥。'}</small></label>
  </div>
- {config.mode==='chat'&&<label>对话应用固定输入（JSON）<textarea rows={4} value={inputs} onChange={e=>setInputs(e.target.value)}/></label>}
- <label className="checkbox"><input type="checkbox" checked={clearKey} onChange={e=>setClearKey(e.target.checked)}/>清除已有密钥（须停用）</label>
- <button disabled={busy||(config.enabled&&!config.allowed_base_urls.includes(config.base_url))} type="submit">保存 Dify 配置</button>
+ {config.mode==='chat'&&<label>对话应用固定输入（JSON）<textarea rows={4} value={inputs} onChange={e=>{setInputs(e.target.value);setResult(null);setNotice('');}}/><small className="dify-help">填写应用要求的输入字段，无额外输入时使用空对象。</small></label>}
+ {saved?.api_key_configured&&<label className="checkbox"><input type="checkbox" checked={clearKey} disabled={config.enabled} onChange={e=>{setClearKey(e.target.checked);if(e.target.checked)setKey('');setResult(null);setNotice('');}}/>清除已有密钥（须停用）</label>}
+ <div className="section-actions"><button disabled={!!busy||(config.enabled&&!approved)} type="submit">{busy==='save'?'正在保存…':'保存 Dify 配置'}</button>{dirty&&<button type="button" className="secondary" onClick={()=>{if(saved)apply(saved);setResult(null);setError('');setNotice('');}}>取消修改</button>}</div>
+ </fieldset>
  </form>
- <div className="section-actions"><h3>连接测试</h3></div><div className="inline-form"><input aria-label="Dify 测试问题" value={query} onChange={e=>setQuery(e.target.value)}/><button className="secondary" disabled={busy||!query.trim()||!config.api_key_configured} onClick={()=>void test()}>测试已保存配置</button></div>
- {result&&<div role="status"><p>连接成功{typeof result.count==='number'?'，检索到 '+result.count+' 个分段':''}。</p>{result.answer&&<p>{result.answer}</p>}{result.sources?.map((source:any,index:number)=><p key={index}><strong>{source.title}</strong><br/>{source.excerpt}</p>)}</div>}
+ <div className="section-actions"><h3>连接测试</h3></div>
+ {dirty&&<p className="dify-help">请先保存修改，再测试当前配置。</p>}
+ <form className="dify-test" onSubmit={e=>{e.preventDefault();void test();}}><label>测试问题<input aria-label="Dify 测试问题" value={query} onChange={e=>{setQuery(e.target.value);setResult(null);}} required disabled={!!busy}/></label><button type="submit" className="secondary" disabled={!!busy||dirty||!query.trim()||!saved?.api_key_configured||!saved.allowed_base_urls.includes(saved.base_url)}>{busy==='test'?'正在测试…':'测试已保存配置'}</button></form>
+ {result&&<div role="status" className="dify-result"><strong>连接成功{typeof result.count==='number'?'，检索到 '+result.count+' 个分段':''}。</strong>{result.answer&&<p style={{whiteSpace:'pre-wrap'}}>{result.answer}</p>}{result.sources?.map((source,index)=><p key={index}><strong>{source.title}</strong><br/>{source.excerpt}</p>)}{result.count===0&&<p>服务可连接，本次问题未检索到匹配资料。</p>}</div>}
  </>}
- </Panel>;
+ </Panel></div>;
 }
