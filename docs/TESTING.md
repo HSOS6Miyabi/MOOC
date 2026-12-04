@@ -18,7 +18,7 @@ CI run #361 已验证：`frontend/tests/learning_events.test.mjs` 检查学习�
 
 CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试。
 
-CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是教学功能完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。真实模型服务、NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
+CI run #372（GitHub Actions 47354677270，提交 `bc480ff67c0ceea45966d2f07ba6ce44a36c1ed1`）是教学功能完整自动化验证记录，12 个业务及构建测试任务和最终 `Full validation` 均成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。真实模型服务、NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
 
 本轮新增或改写后的自动化范围：
 
@@ -38,9 +38,12 @@ CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c
 
 ## 当前完整验证
 
+[CI run #372](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270) 的 13 项任务全部成功。真实认证专项通过 40 项检查；媒体专项通过 20 项断言，三角色流程通过 92 项断言，六种浏览器配置及补充界面检查均通过。200 个访问状态 SSE 连接均成功建立并收到启用和解除通知，200 名学生全部完成考试。普通接口 P95 为 1.75 ms，集中登录 91.65 ms，开始考试 64.79 ms，保存答案 67.76 ms，提交作答 71.18 ms，HTTP 和传输错误均为 0。[本轮界面报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/artifacts/15851577112)。
+
 CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建立，并全部收到安全考试启用和解除通知。200 名学生集中登录、开始考试、保存和提交均成功（200/200），HTTP 错误和传输错误均为 0。在保持实时连接的情况下，普通 `/api/v1/me` P95 为 2.84 ms，集中登录 P95 为 149.95 ms，开始考试 81.15 ms，保存 85.46 ms，提交 104.44 ms。上述各项请求的 P95 均低于 500 ms。
 
 - `Build and unit tests`：Rust 格式检查、已测试后端二进制、OpenAPI 前端类型一致性、前端构建缓存和部署配置检查成功。
+- `Real Apereo CAS and OpenLDAP`：实际认证服务器的 40 项检查全部通过（CI run #372）。
 - `Identity, classroom, learning, and assessment HTTP`：CAS/LDAP 模拟协议、统一身份、教学班权限、共享内容、内容回收、学习统计筛选、作业考试和安全考试完整回归成功。
 - `AI tutoring and assessment context`：课程/作业/实验上下文、资料引用位置、管理员模型配置运行时生效、考试禁用和学术诚信限制成功。
 - `Quality review and similarity analysis`：结构化/文本审阅、调用额度、模型信息留存、重试、相似度及相似行位置成功。
@@ -57,7 +60,7 @@ CI run #361 的全部任务成功。200 个访问状态 SSE 连接均成功建�
 
 CI run #358（GitHub Actions 47147502576，提交 `817cf19468a996cd6eaf3844f244a368f70eb7cf`）的 12 个任务全部成功。
 
-CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #361 为准。
+CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa6c5c4383e06`）和 CI run #179（GitHub Actions 46934159308，提交 `029d6706aa33981a64109b1a33a9fd5cb927d531`）均曾在各自当时的实现范围内完成 12 个任务及最终 `Full validation`。当前状态统一以 CI run #372 为准。
 
 ## 完整验证覆盖脚本
 
