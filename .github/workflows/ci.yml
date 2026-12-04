@@ -272,6 +272,8 @@ jobs:
       - name: Run AI tutoring regression
         shell: pwsh
         run: ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
+      - name: Verify teaching workspace, construction metrics and administration
+        run: node tests/teaching_workspace.integration.mjs target/debug/smartcourse
 
   core-http-regression:
     name: Identity, classroom, learning, and assessment HTTP

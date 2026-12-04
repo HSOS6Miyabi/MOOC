@@ -1253,8 +1253,42 @@ async (sourcePage, capture = async () => {}) => {
     assessmentCsv.includes(config.users.student.displayName),
     result.exports.assessmentCsv);
 
+  await teacher.getByRole('tab', { name: 'AI 教师工作台', exact: true }).click();
+  await teacher.getByLabel('生成标题').fill('UI Teaching Draft '+suffix);
+  await teacher.getByLabel('生成要求').fill('Java introduction, include learning objectives');
+  await teacher.getByRole('button', {name:'生成教学草稿',exact:true}).click();
+  await teacher.getByLabel('草稿正文').waitFor({state:'visible'});
+  await teacher.getByLabel('草稿正文').fill('## Teacher reviewed lesson');
+  await teacher.getByRole('button',{name:'保存草稿',exact:true}).click();
+  await teacher.getByText('草稿已保存。',{exact:true}).waitFor({state:'visible'});
+  const draftDownload=teacher.waitForEvent('download');
+  await teacher.getByRole('button',{name:'导出 Markdown',exact:true}).click();
+  check('teacher workbench generates, edits, saves and exports a lesson',(await draftDownload).suggestedFilename().endsWith('.md'));
+  await capture(teacher,'53-teacher-workbench');
+  await teacher.getByRole('tab',{name:'建设指标',exact:true}).click();
+  await teacher.getByLabel('课程学分').fill('2');
+  await teacher.getByRole('button',{name:'保存建设标准',exact:true}).click();
+  await teacher.getByText('建设标准已保存。',{exact:true}).waitFor({state:'visible'});
+  await teacher.getByRole('button',{name:'添加建设记录',exact:true}).click();
+  await teacher.getByLabel('名称',{exact:true}).fill('Java UI knowledge');
+  await teacher.getByLabel('学习路径位置').fill('Week 1');
+  await teacher.getByRole('button',{name:'保存建设记录',exact:true}).click();
+  await teacher.getByText('建设记录已保存。',{exact:true}).waitFor({state:'visible'});
+  check('teacher registers course credits and a knowledge point',await teacher.getByText('Java UI knowledge',{exact:true}).isVisible());
+  await capture(teacher,'54-construction-metrics');
+  await teacher.setViewportSize({width:390,height:844});
+  await teacher.waitForTimeout(300);
+  check('construction metrics fit mobile viewport',await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await capture(teacher,'55-mobile-construction');
+  await teacher.getByRole('tab',{name:'AI 教师工作台',exact:true}).click();
+  await teacher.getByLabel('生成标题').waitFor({state:'visible'});
+  check('teacher workbench fits mobile viewport',await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await capture(teacher,'56-mobile-teacher-workbench');
+  await teacher.setViewportSize({width:1440,height:900});
   await admin.goto(origin);
   await admin.getByRole('button', { name: /用户与角色/ }).click();
+  await admin.getByRole('heading',{name:'系统运行概览',exact:true}).waitFor({state:'visible'});
+  await capture(admin,'57-admin-overview');
   await admin.getByRole('tab', { name: 'AI 服务', exact: true }).click();
   await admin.getByLabel('兼容接口地址').fill('http://127.0.0.1:18315/v1');
   await admin.getByLabel('模型名称').fill('ui-administrator-model');
@@ -1277,6 +1311,9 @@ async (sourcePage, capture = async () => {}) => {
     !JSON.stringify(aiSettingsPayload).includes(uiAiSecret),
     { status: aiSettingsResponse.status(), payload: aiSettingsPayload });
   await capture(admin, '50-ai-settings');
+  await admin.getByRole('button',{name:'测试已保存的 AI 配置',exact:true}).click();
+  await admin.getByText(/模型连接成功/).waitFor({state:'visible'});
+  check('administrator tests the configured AI service',true);
   const qualityCapAfterAdminUpdate = await admin.evaluate(async attemptId => {
     const response = await fetch(`/api/v1/attempts/${attemptId}/quality`);
     return { status: response.status, body: await response.json() };
@@ -1310,6 +1347,18 @@ async (sourcePage, capture = async () => {}) => {
   await capture(admin, '52-mobile-admin');
   check('administrator role screen fits a mobile viewport', result.viewports.adminMobile.documentWidth <= result.viewports.adminMobile.viewport, result.viewports.adminMobile);
 
+  await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();
+  await admin.getByLabel('搜索',{exact:true}).fill(className);
+  await admin.getByRole('button',{name:'查询',exact:true}).click();
+  await admin.getByText(className,{exact:true}).waitFor({state:'visible'});
+  await capture(admin,'58-admin-classrooms');
+  await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
+  await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor({state:'visible'});
+  await capture(admin,'59-admin-jobs');
+  await admin.getByRole('tab',{name:'操作日志',exact:true}).click();
+  await admin.getByText('修改系统角色',{exact:true}).first().waitFor({state:'visible'});
+  await capture(admin,'60-admin-audit');
+  check('administrator can navigate classrooms, jobs and audit logs',true);
   result.expectedHttpFailures = result.requests.filter(item =>
     item.role === 'student' &&
     item.status === 403 &&
