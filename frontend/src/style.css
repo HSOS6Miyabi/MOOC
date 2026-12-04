@@ -108,8 +108,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .modal .dialog{width:100%;padding:24px;background:white}
 .modal h2{margin-bottom:18px}
 .modal .actions{margin-top:18px}
-.modal.image-zoom{width:min(1024px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:48px 14px 14px;background:#152236;border:0;text-align:center}
-.modal.image-zoom img{display:block;max-width:100%;max-height:calc(100dvh - 110px);width:auto;height:auto;object-fit:contain;margin:auto}
+.modal.image-zoom{width:fit-content;min-width:min(288px,calc(100vw - 28px));max-width:min(1024px,calc(100vw - 28px));max-height:calc(100dvh - 28px);padding:48px 14px 14px;background:#152236;border:0;text-align:center}
+.modal.image-zoom img{display:block;min-width:min(240px,calc(100vw - 56px));min-height:min(180px,calc(100dvh - 110px));max-width:min(996px,calc(100vw - 56px));max-height:calc(100dvh - 110px);width:auto;height:auto;object-fit:contain;margin:auto}
 .modal.image-zoom>.icon{top:8px;right:8px;color:#152236}
 .file-button{position:relative;color:#475569}
 .file-button input{display:block;position:absolute;width:1px;height:1px;clip-path:inset(50%);opacity:0;overflow:hidden;padding:0;margin:0}

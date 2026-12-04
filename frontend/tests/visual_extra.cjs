@@ -149,8 +149,12 @@ async function main(){
   execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','testsrc2=size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','3','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',video]);
   const upload=teacher.locator('.video-upload');
   await upload.getByLabel('视频文件').setInputFiles(video);
-  await upload.getByLabel('编码器',{exact:true}).locator('option[value="libvpx-vp9"]').waitFor({state:'attached',timeout:60000});
+  await upload.locator('select[aria-label="编码器"] option[value="libvpx-vp9"]').waitFor({state:'attached',timeout:60000});
   await snap(teacher,'14-server-encoding',upload.getByLabel('CRF 质量参数'));
+  await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
+  await upload.getByText('试编码画面对照',{exact:true}).waitFor({timeout:120000});
+  await snap(teacher,'14b-server-trial',upload.locator('.trial-comparison'));
+  check('server VP9 trial is complete',await upload.getByText(/实际参数：服务器 · WebM \/ VP9/).isVisible());
   await upload.getByLabel('编码位置').selectOption('browser');
   await upload.getByLabel('保存当前参数').fill('教学视频 VP9');
   await upload.getByRole('button',{name:'保存参数模板'}).click();
@@ -158,6 +162,7 @@ async function main(){
   await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
   await upload.getByText('试编码画面对照',{exact:true}).waitFor({timeout:120000});
   await upload.locator('.trial-comparison video').first().evaluate(async v=>{v.muted=true;await v.play();v.pause();});
+  check('browser VP9 trial is complete',await upload.getByText(/实际参数：浏览器 · WebM \/ VP9/).isVisible());
   await snap(teacher,'16-trial-comparison',upload.locator('.trial-comparison'));
   await upload.getByLabel('优化视频编码').uncheck();
   await upload.getByRole('button',{name:'上传视频',exact:true}).click();

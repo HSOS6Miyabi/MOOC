@@ -618,7 +618,7 @@ async (sourcePage, capture = async () => {}) => {
   await student.locator('.image-zoom').waitFor({ state: 'visible' });
   await student.locator('.image-zoom img').evaluate(img => img.decode());
   await capture(student, '25-image-preview');
-  check('comment image preview opens the full-size overlay', await student.locator('.image-zoom img').isVisible());
+  check('comment image preview opens a usable enlarged overlay', await student.locator('.image-zoom img').evaluate(img=>{const r=img.getBoundingClientRect();return r.width>=Math.min(240,innerWidth-56)&&r.height>100&&r.width<=innerWidth&&r.height<=innerHeight;}));
   await student.getByRole('button', { name: '关闭图片' }).click();
   await student.locator('.image-zoom').waitFor({ state: 'detached' });
   const deleteCommentPromise = student.waitForResponse(response => response.request().method() === 'PATCH' && /\/api\/v1\/classes\/[^/]+\/comments\/[^/]+$/.test(new URL(response.url()).pathname));
