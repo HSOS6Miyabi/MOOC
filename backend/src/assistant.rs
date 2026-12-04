@@ -402,7 +402,7 @@ async fn message(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    let pending:bool=sqlx::query_scalar("SELECT COALESCE((SELECT role='user' AND created_at>now()-interval '5 minutes' FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)").bind(id).fetch_one(&mut *tx).await?;
+    let pending:bool=sqlx::query_scalar("SELECT COALESCE((SELECT role='user' AND response_status='pending' AND created_at>now()-interval '5 minutes' FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)").bind(id).fetch_one(&mut *tx).await?;
     if pending {
         return Err(bad("上一条问题仍在处理，请稍候"));
     }
@@ -421,14 +421,17 @@ async fn message(
         .await?;
     tx.commit().await?;
     let result = tutor(&app, &previous, text, &context, &sources, class, id).await;
-    access(&app, &user, id).await?;
-    if let Some(item) = conversation.get::<Option<Uuid>, _>("item_id") {
-        course(&app, &user, conversation.get("class_id"), item).await?;
+    let permission = match access(&app, &user, id).await {
+        Ok(_) => crate::assistant_management::require_enabled(&app, class).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = permission {
+        sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1")
+            .bind(request_id)
+            .execute(&app.db)
+            .await?;
+        return Err(error);
     }
-    if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
-        homework(&app, &user, conversation.get("class_id"), assessment).await?;
-    }
-    crate::assistant_management::require_enabled(&app, class).await?;
     let (answer, external, outcome) = match result {
         Ok((answer, external)) => {
             let outcome = if answer == REFUSAL {

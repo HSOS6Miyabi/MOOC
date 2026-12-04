@@ -134,6 +134,9 @@ fn calculated(weights: &Value, row: &Value, missing_zero: bool) -> Value {
         } else if weight > 0.0 && score.is_none() {
             missing.push(kind);
         }
+        if missing_zero && weight > 0.0 && score.is_none() {
+            score = Some(0.0);
+        }
         if let Some(value) = score {
             scores[kind] = json!(rounded(value));
         } else {

@@ -129,8 +129,17 @@ async function main(){
   await api('b','/assistant/conversations/'+history.items[0].id,'GET',undefined,404);
   await api('outsider',classPath+'/assistant-conversations?item_id='+item,'GET',undefined,403);
   await region.getByRole('button',{name:'关闭 AI'}).click();
+  const dify={enabled:true,mode:'dataset',base_url:'http://127.0.0.1:18315/v1',dataset_id:'1849eff1-451e-4f43-b48f-b22f15f2987a',api_key:'fixture-course',inputs:{}};
+  await api('teacher',classPath+'/dify','PATCH',dify);
+  const datasetConversation=(await api('b','/assistant/conversations','POST',{class_id:classId,item_id:item})).id;
+  const datasetAnswer=await api('b','/assistant/conversations/'+datasetConversation+'/messages','POST',{content:'请解释循环的终止条件。'});
+  check(datasetAnswer.sources.some(source=>source.title==='Dify 教学讲义'),'Dify dataset citation');
+  await api('teacher',classPath+'/dify','PATCH',{...dify,mode:'chat',dataset_id:null,inputs:{course:'Java'}});
+  const chatConversation=(await api('c','/assistant/conversations','POST',{class_id:classId,assessment_id:aid})).id;
+  const chatAnswer=await api('c','/assistant/conversations/'+chatConversation+'/messages','POST',{content:'请解释如何检查循环条件。'});
+  check(chatAnswer.sources.some(source=>source.title==='Dify 应用讲义'),'Dify chat citation with assignment context');
   const usage=await api('teacher',classPath+'/assistant-usage?days=7');
-  check(usage.questions===2&&usage.users===1&&usage.conversations===2&&usage.answered===1&&usage.refused===1&&usage.with_context===2&&usage.daily.length===7,'usage aggregation and response classification');
+  check(usage.questions===4&&usage.users===3&&usage.conversations===4&&usage.answered===3&&usage.refused===1&&usage.with_context===4&&usage.contexts.course===3&&usage.contexts.assessment===1&&usage.daily.length===7,'usage aggregation and response classification');
   check(!JSON.stringify(usage).includes('FORCE_CLASSIFIER_REFUSAL'),'analytics do not disclose message text');
   await tab(teacher,'使用统计');
   await teacher.getByLabel('统计时段',{exact:true}).selectOption('7');

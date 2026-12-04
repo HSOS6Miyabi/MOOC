@@ -695,6 +695,15 @@ async fn update(
     let user = auth::current(&app, &headers).await?;
     let exam = exam_access(&app, &user, id, true).await?;
     let class: Uuid = exam.get("class_id");
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT id FROM assessments WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let evaluation_open:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).fetch_one(&mut *tx).await?;
+    if evaluation_open {
+        return Err(bad("评价开放后不能修改或删除作业"));
+    }
     if body["deleted"] == true && body.get("title").is_some() {
         return Err(bad("请单独提交删除操作"));
     }
@@ -707,7 +716,7 @@ async fn update(
                 "SELECT EXISTS(SELECT 1 FROM attempts WHERE assessment_id=$1 AND status='working')",
             )
             .bind(id)
-            .fetch_one(&app.db)
+            .fetch_one(&mut *tx)
             .await?;
             if active {
                 return Err(bad("仍有学生作答，不能删除"));
@@ -716,22 +725,24 @@ async fn update(
         sqlx::query("UPDATE assessments SET deleted=$2 WHERE id=$1")
             .bind(id)
             .bind(deleted)
-            .execute(&app.db)
+            .execute(&mut *tx)
             .await?;
         if deleted {
             sqlx::query("UPDATE secure_exams SET enabled=false WHERE assessment_id=$1")
                 .bind(id)
-                .execute(&app.db)
+                .execute(&mut *tx)
                 .await?;
         }
+        tx.commit().await?;
         return Ok(Json(json!({"ok":true})));
     }
     exam_body(&mut body)?;
     normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
-    let updated=sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
+    let updated=sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&mut *tx).await?;
     if updated.rows_affected() == 0 {
         return Err(bad("评价开放后不能修改作业设置"));
     }
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
 async fn detail(
@@ -770,11 +781,17 @@ async fn start(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let exam = exam_access(&app, &user, id, false).await?;
+    exam_access(&app, &user, id, false).await?;
+    let mut tx = app.db.begin().await?;
+    let exam = sqlx::query("SELECT * FROM assessments WHERE id=$1 AND NOT deleted FOR SHARE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(missing())?;
     if !exam.get::<bool, _>("published") {
         return Err(bad("尚未发布"));
     }
-    let evaluation_open:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).fetch_one(&app.db).await?;
+    let evaluation_open:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).fetch_one(&mut *tx).await?;
     if evaluation_open {
         return Err(bad("本作业已进入评价阶段"));
     }
@@ -794,7 +811,6 @@ async fn start(
         return Err(bad("当前不在作答时间内"));
     }
     let late = closes.is_some_and(|v| v <= now);
-    let mut tx = app.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
         .bind(user.id)
         .fetch_one(&mut *tx)
