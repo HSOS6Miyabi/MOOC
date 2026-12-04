@@ -6,7 +6,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 32 项需求。既有 29 项需求中，25 项通过验收，R09、R22、R27、R28 共 4 项待测试；新增 R30–R32 已实现，等待本分支 CI 及专项界面核查。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
+当前登记 32 项需求，28 项通过验收，R09、R22、R27、R28 共 4 项待测试。R30–R32 已通过 CI run #406 的专项接口、浏览器交互及截图核查。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -39,8 +39,8 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R27 | 教学班 Dify 知识库与对话应用接入、配置和连接测试 | 待测试（实际 Dify 服务；Dataset/Chat API 协议、权限、配置与浏览器流程已通过 CI run #398） | Dify API 单元与集成测试、教师配置界面 |
 | R28 | 智慧学情分析、课程和学生画像、知识点表现、每日记录、CSV 导出、AI 教学建议 | 待测试（AI 教学建议与实际指标的一致性；统计、权限、画像、导出及建议调用已通过 CI run #398 和真实模型专项） | 学情统计 HTTP、单元、浏览器 |
 | R29 | 自动预警、规则配置、响应时限、教师干预、学生通知确认及效果比较 | 已验证（CI run #398） | 预警完整流程 HTTP、单元、浏览器 |
-| R30 | AI 助教个人历史会话：按教学班检索、历史消息分页、续聊、重命名、删除、跨设备访问及考试限制 | 已实现，待专项测试 | tests/dify_insights_http.py、tests/assistant_http.ps1、frontend/tests/visual_extra.cjs |
-| R31 | 高频问题与参考答案库：增删改查、关键词、批量导入、草稿审核发布、学生查阅、20 条建设进度 | 已实现，待专项测试 | tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
-| R32 | 课程知识库：开放资料清单、检索范围管理、正文/文档/字幕分段检索、FAQ 与 Dify 联合检索、出处定位 | 已实现，待专项测试；实际 Dify 服务见 R27 | Rust 单元测试、tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
+| R30 | AI 助教个人历史会话：按教学班检索、历史消息分页、续聊、重命名、删除、跨设备访问及考试限制 | 已验收（CI run #406） | tests/dify_insights_http.py、tests/assistant_http.ps1、frontend/tests/visual_extra.cjs |
+| R31 | 高频问题与参考答案库：增删改查、关键词、批量导入、草稿审核发布、学生查阅、20 条建设进度 | 已验收（CI run #406） | tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
+| R32 | 课程知识库：开放资料清单、检索范围管理、正文/文档/字幕分段检索、FAQ 与 Dify 联合检索、出处定位 | 已验收（CI run #406）；实际 Dify 服务见 R27 | Rust 单元测试、tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
 
 CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。

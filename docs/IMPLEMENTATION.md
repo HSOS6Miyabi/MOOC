@@ -8,7 +8,9 @@
 - 教师维护高频问题、参考答案和关键词，批量导入为草稿，经教师审核后发布。界面统计已发布问答数量及 20 条建设目标。
 - 已发布且到达开放时间的教学班关联课程和资料自动进入知识库。教师可停用单项资料的自动检索；本地正文、文档文本及字幕按重叠分段检索，已发布问答参与相关性排序。复用已有 Dify Dataset API 与 Chat API。
 - 课程知识库面向教师及学生提供资料清单、联合检索和出处定位。未发布及停用资料不参与自动检索，学生无法访问问答草稿或其他用户的会话。
-- 验证入口：`tests/dify_insights_http.py`、`tests/assistant_http.ps1`、`frontend/tests/visual_extra.cjs`，新增专项结果以 CI 运行记录为准。
+- 验证入口：`tests/dify_insights_http.py`、`tests/assistant_http.ps1`、`frontend/tests/visual_extra.cjs`。
+
+[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；人工逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。实际机构 Dify 服务仍需 R27 的目标环境测试。
 
 ## 界面设计与截图验证
 
@@ -26,7 +28,7 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 29 项需求中，25 项通过验收，R09、R22、R27、R28 共 4 项待测试。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
+当前 32 项需求中，28 项通过验收，R09、R22、R27、R28 共 4 项待测试。R09、R22、R27 分别需要实际 NVIDIA NVENC、WSL2 Ubuntu2 和既有 Dify 服务；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
