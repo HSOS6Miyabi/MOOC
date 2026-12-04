@@ -12,6 +12,7 @@ mod discussion;
 mod domain;
 mod identity;
 mod insights;
+mod knowledge;
 mod judging;
 mod learning;
 mod llm;

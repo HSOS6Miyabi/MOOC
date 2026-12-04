@@ -5,12 +5,13 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::sse::{Event, Sse},
     routing::{get, post},
 };
 use futures_util::{Stream, stream};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::{
@@ -42,8 +43,11 @@ const REFUSAL: &str = "我可以解释相关概念、帮助你理解报错或设
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/assistant/options", get(options))
-        .route("/assistant/conversations", post(create))
-        .route("/assistant/conversations/{id}", get(history))
+        .route("/assistant/conversations", get(list_conversations).post(create))
+        .route(
+            "/assistant/conversations/{id}",
+            get(history).patch(rename).delete(remove),
+        )
         .route("/assistant/conversations/{id}/messages", post(message))
         .route(
             "/assistant/conversations/{id}/messages/stream",
@@ -65,7 +69,7 @@ async fn options(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
     let allowed = permitted(&app, &user).await.is_ok();
     let configured = llm::configured(&app).await;
     Ok(Json(
-        json!({"configured":configured,"available":allowed&&configured}),
+        json!({"configured":configured,"available":allowed&&configured,"history_available":allowed}),
     ))
 }
 async fn create(
@@ -156,7 +160,10 @@ pub(crate) async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid
     )
 }
 
-fn source_citation(source: &Value, query: &str) -> Value {
+pub(crate) fn source_citation(source: &Value, query: &str) -> Value {
+    if source["location"].is_string() {
+        return json!({"item_id":source["item_id"],"faq_id":source["faq_id"],"source_id":source["source_id"],"title":source["title"],"location":source["location"],"excerpt":source["excerpt"]});
+    }
     let terms: Vec<String> = query
         .to_lowercase()
         .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
@@ -229,7 +236,7 @@ fn source_citation(source: &Value, query: &str) -> Value {
     parts.push(section.to_owned());
     json!({"item_id":source["id"],"assessment_id":source["assessment_id"],"title":source["title"],"location":parts.join(" · "),"excerpt":excerpt})
 }
-fn relevance(query: &str, source: &Value) -> usize {
+pub(crate) fn relevance(query: &str, source: &Value) -> usize {
     let query = query.to_lowercase();
     let material = format!(
         "{} {}",
@@ -254,42 +261,9 @@ fn relevance(query: &str, source: &Value) -> usize {
     score
 }
 
-async fn class_materials(
-    app: &App,
-    user: &auth::User,
-    class: Uuid,
-    query: &str,
-) -> Result<Vec<Value>> {
-    auth::class_access(app, user, class, false).await?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT i.id FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) ORDER BY cc.position,i.position,i.id LIMIT 200",
-    )
-    .bind(class)
-    .fetch_all(&app.db)
-    .await?;
-    let mut ranked = Vec::new();
-    for id in ids {
-        let mut source = course(app, user, class, id).await?;
-        let score = relevance(query, &source);
-        if score == 0 {
-            continue;
-        }
-        if let Some(text) = source["text"].as_str() {
-            source["text"] = json!(text.chars().take(16000).collect::<String>());
-        }
-        ranked.push((score, source));
-    }
-    ranked.sort_by(|left, right| right.0.cmp(&left.0));
-    Ok(ranked
-        .into_iter()
-        .take(4)
-        .map(|(_, source)| source)
-        .collect())
-}
-
 async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres::PgRow> {
     permitted(app, user).await?;
-    let row = sqlx::query("SELECT * FROM ai_conversations WHERE id=$1 AND user_id=$2")
+    let row = sqlx::query("SELECT * FROM ai_conversations WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL")
         .bind(id)
         .bind(user.id)
         .fetch_optional(&app.db)
@@ -299,17 +273,104 @@ async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres
     Ok(row)
 }
 async fn messages(app: &App, id: Uuid) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'sources',sources,'created_at',created_at) FROM (SELECT * FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 24) m ORDER BY created_at,id").bind(id).fetch_all(&app.db).await?)
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'sources',sources,'context_count',context_count,'created_at',created_at) FROM (SELECT * FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 24) m ORDER BY created_at,id").bind(id).fetch_all(&app.db).await?)
 }
+#[derive(Deserialize)]
+struct ConversationList {
+    class_id: Uuid,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: i64,
+}
+
+#[derive(Deserialize)]
+struct HistoryPage {
+    #[serde(default)]
+    offset: i64,
+}
+
+async fn list_conversations(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(options): Query<ConversationList>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    permitted(&app, &user).await?;
+    auth::class_access(&app, &user, options.class_id, false).await?;
+    if options.q.chars().count() > 250 || !(0..=100000).contains(&options.offset) {
+        return Err(bad("检索条件无效"));
+    }
+    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'title',c.title,'created_at',c.created_at,'updated_at',c.updated_at,'item_id',c.item_id,'assessment_id',c.assessment_id,'context_title',COALESCE(i.title,a.title,'')) FROM ai_conversations c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN assessments a ON a.id=c.assessment_id WHERE c.user_id=$1 AND c.class_id=$2 AND c.deleted_at IS NULL AND ($3='' OR strpos(lower(c.title),lower($3))>0 OR EXISTS(SELECT 1 FROM ai_messages m WHERE m.conversation_id=c.id AND strpos(lower(m.content),lower($3))>0)) ORDER BY c.updated_at DESC,c.id DESC LIMIT 31 OFFSET $4")
+        .bind(user.id).bind(options.class_id).bind(options.q.trim()).bind(options.offset).fetch_all(&app.db).await?;
+    let has_more = items.len() > 30;
+    Ok(Json(json!({"items":items.into_iter().take(30).collect::<Vec<_>>(),"has_more":has_more})))
+}
+
 async fn history(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(page): Query<HistoryPage>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = access(&app, &user, id).await?;
+    if !(0..=100000).contains(&page.offset) {
+        return Err(bad("会话分页参数无效"));
+    }
+    let mut messages: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'sources',sources,'context_count',context_count,'created_at',created_at) FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET $2")
+        .bind(id).bind(page.offset).fetch_all(&app.db).await?;
+    let has_more = messages.len() > 50;
+    messages.truncate(50);
+    messages.reverse();
+    let context_title: String = sqlx::query_scalar("SELECT COALESCE(i.title,a.title,'') FROM ai_conversations c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN assessments a ON a.id=c.assessment_id WHERE c.id=$1")
+        .bind(id).fetch_one(&app.db).await?;
+    access(&app, &user, id).await?;
+    Ok(Json(json!({"id":id,"title":row.get::<String,_>("title"),"item_id":row.get::<Option<Uuid>,_>("item_id"),"assessment_id":row.get::<Option<Uuid>,_>("assessment_id"),"context_title":context_title,"messages":messages,"has_more":has_more})))
+}
+
+async fn rename(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    access(&app, &user, id).await?;
+    let title = crate::domain::required(&body, "title")?;
+    if title.chars().count() > 120 {
+        return Err(bad("会话名称最多 120 字"));
+    }
+    let result = sqlx::query("UPDATE ai_conversations SET title=$2 WHERE id=$1 AND deleted_at IS NULL")
+        .bind(id)
+        .bind(title)
+        .execute(&app.db)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    Ok(Json(json!({"id":id,"title":title})))
+}
+
+async fn remove(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     access(&app, &user, id).await?;
-    Ok(Json(json!({"id":id,"messages":messages(&app,id).await?})))
+    let mut tx = app.db.begin().await?;
+    let result = sqlx::query("UPDATE ai_conversations SET deleted_at=now(),title='' WHERE id=$1 AND deleted_at IS NULL")
+        .bind(id).execute(&mut *tx).await?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    sqlx::query("UPDATE ai_messages SET content='',sources='[]',context_count=0 WHERE conversation_id=$1")
+        .bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id":id})))
 }
+
 async fn message(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -364,21 +425,29 @@ async fn message(
             "请稍后继续提问".into(),
         ));
     }
-    sqlx::query("SELECT id FROM ai_conversations WHERE id=$1 FOR UPDATE")
+    sqlx::query("SELECT id FROM ai_conversations WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")
         .bind(id)
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(missing())?;
     let pending:bool=sqlx::query_scalar("SELECT COALESCE((SELECT role='user' AND created_at>now()-interval '5 minutes' FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)").bind(id).fetch_one(&mut *tx).await?;
     if pending {
         return Err(bad("上一条问题仍在处理，请稍候"));
     }
     let previous = messages(&app, id).await?;
-    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content) VALUES($1,$2,'user',$3)")
+    let context_count = [selected_text, error_text, code]
+        .iter()
+        .filter(|value| !value.is_empty())
+        .count() as i32;
+    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,context_count) VALUES($1,$2,'user',$3,$4)")
         .bind(Uuid::new_v4())
         .bind(id)
         .bind(text)
+        .bind(context_count)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE ai_conversations SET title=CASE WHEN title='' THEN left($2,120) ELSE title END,updated_at=now() WHERE id=$1")
+        .bind(id).bind(text).execute(&mut *tx).await?;
     tx.commit().await?;
     let mut sources = vec![];
     if let Some(item) = conversation.get::<Option<Uuid>, _>("item_id") {
@@ -387,8 +456,11 @@ async fn message(
     if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
         sources.push(homework(&app, &user, conversation.get("class_id"), assessment).await?);
     }
-    if sources.is_empty() {
-        sources = class_materials(&app, &user, conversation.get("class_id"), text).await?;
+    let local = crate::knowledge::local_search(&app, &user, conversation.get("class_id"), text, 4).await?;
+    for source in &local {
+        if !sources.iter().any(|existing| existing["id"] == source["id"]) {
+            sources.push(source.clone());
+        }
     }
     if json!(sources).to_string().len() > 100000 {
         return Err(bad("当前资料过长，请选择具体课程提问"));
@@ -402,6 +474,7 @@ async fn message(
     if let Some(assessment) = conversation.get::<Option<Uuid>, _>("assessment_id") {
         homework(&app, &user, conversation.get("class_id"), assessment).await?;
     }
+    crate::knowledge::verify_sources(&app, class, &local).await?;
     let (answer, external) =
         result.unwrap_or_else(|_| ("AI 服务暂不可用，请稍后重新提问。".into(), vec![]));
     let mut citations: Vec<Value> = sources
@@ -410,7 +483,18 @@ async fn message(
         .collect();
     citations.extend(external);
     let message_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,sources) VALUES($1,$2,'assistant',$3,$4)").bind(message_id).bind(id).bind(&answer).bind(json!(citations)).execute(&app.db).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT id FROM ai_conversations WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(missing())?;
+    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,sources) VALUES($1,$2,'assistant',$3,$4)").bind(message_id).bind(id).bind(&answer).bind(json!(citations)).execute(&mut *tx).await?;
+    sqlx::query("UPDATE ai_conversations SET updated_at=now() WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(Json(
         json!({"id":message_id,"role":"assistant","content":answer,"sources":citations}),
     ))
@@ -522,7 +606,7 @@ async fn tutor(
         json!({"role":"user","content":json!({"question":text,"context":context}).to_string()}),
     );
     let answer = if let Some(config) = config.as_ref().filter(|config| config.mode == "chat") {
-        let query = json!({"question":text,"history":history_for_dify(previous),"context":context,"instruction":"请提供概念解释和启发式提示，不提供可直接提交的答案或代码。"}).to_string();
+        let query = json!({"question":text,"history":history_for_dify(previous),"context":context,"sources":merged,"instruction":"请提供概念解释和启发式提示，不提供可直接提交的答案或代码。"}).to_string();
         let (answer, citations) = crate::dify::chat(config, &query, conversation).await?;
         external.extend(citations);
         answer
