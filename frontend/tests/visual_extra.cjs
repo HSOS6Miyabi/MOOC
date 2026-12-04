@@ -383,8 +383,8 @@ async function main(){
    await teacher.setViewportSize({width:390,height:720});
    check('mobile alert action is reachable without horizontal scrolling',await hit(alert.getByRole('button',{name:'查看与处理'})));
    await alert.getByRole('button',{name:'查看与处理'}).click();
-   check('mobile intervention detail does not require horizontal scrolling',await teacher.getByRole('region',{name:'干预前后指标'}).evaluate(e=>e.scrollWidth<=e.clientWidth+1));
    await teacher.getByRole('heading',{name:'预警详情：课程完成率偏低'}).waitFor();
+   check('mobile intervention detail does not require horizontal scrolling',await teacher.getByRole('region',{name:'干预前后指标'}).evaluate(e=>e.scrollWidth<=e.clientWidth+1));
    await teacher.getByLabel('处理方式').selectOption('start');
    await teacher.getByLabel('教师处理记录').fill('核对学习进度，安排复习。');
    await teacher.getByLabel('发送给学生的通知（可选）').fill('请复习未完成的课程并反馈学习进度。');

@@ -71,6 +71,7 @@ export type ApiPath =
   | "/classes/{class}/teaching-drafts"
   | "/classes/{class}/teaching-drafts/{draft}"
   | "/classes/{class}/teaching-drafts/{draft}/apply"
+  | "/classes/{class}/teaching-render"
   | "/classes/{id}"
   | "/classes/{id}/collections"
   | "/classes/{id}/collections/{collection}"
@@ -172,6 +173,7 @@ export interface ApiMethodMap {
   "/classes/{class}/teaching-drafts": "GET" | "POST";
   "/classes/{class}/teaching-drafts/{draft}": "GET" | "PATCH" | "DELETE";
   "/classes/{class}/teaching-drafts/{draft}/apply": "POST";
+  "/classes/{class}/teaching-render": "POST";
   "/classes/{id}": "GET";
   "/classes/{id}/collections": "GET" | "POST";
   "/classes/{id}/collections/{collection}": "DELETE";
