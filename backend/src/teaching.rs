@@ -453,7 +453,8 @@ mod tests {
 
     #[test]
     fn preview_renders_markdown_without_external_images() {
-        let html = render_markdown("## Heading\n\n**Bold**\n\n![image](https://example.test/pixel.png)");
+        let html =
+            render_markdown("## Heading\n\n**Bold**\n\n![image](https://example.test/pixel.png)");
         assert!(html.contains("<h2>Heading</h2>"));
         assert!(html.contains("<strong>Bold</strong>"));
         assert!(!html.contains("<img"));
