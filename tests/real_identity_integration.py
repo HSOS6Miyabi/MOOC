@@ -4,7 +4,6 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import time
 import urllib.error
@@ -32,6 +31,8 @@ READER_PASSWORD = "local-test-directory-reader"
 ALIAS = "student@example.test"
 CANONICAL = "directory-student"
 CONTAINER = "smartcourse-cas-" + os.environ.get("GITHUB_RUN_ID", uuid.uuid4().hex)
+LDAP_CONTAINER = CONTAINER.replace("-cas-", "-ldap-", 1)
+LDAP_IMAGE = "smartcourse-openldap-integration:debian13"
 CHECKS = []
 PROCESSES = []
 
@@ -161,14 +162,12 @@ def wait_http(url, seconds, process=None):
 
 
 def start_ldap():
-    database = OUT / "ldap-db"
-    database.mkdir(exist_ok=True)
     config = OUT / "slapd.conf"
     config.write_text(f"""include /etc/ldap/schema/core.schema
 include /etc/ldap/schema/cosine.schema
 include /etc/ldap/schema/inetorgperson.schema
-pidfile {OUT}/slapd.pid
-argsfile {OUT}/slapd.args
+pidfile /tmp/slapd.pid
+argsfile /tmp/slapd.args
 modulepath /usr/lib/ldap
 moduleload back_mdb
 database mdb
@@ -176,7 +175,7 @@ maxsize 1073741824
 suffix "{BASE}"
 rootdn "{ROOT_DN}"
 rootpw {ROOT_PASSWORD}
-directory "{database}"
+directory /var/lib/ldap
 access to attrs=userPassword
     by self write
     by anonymous auth
@@ -186,17 +185,23 @@ access to *
     by self read
     by * none
 """)
-    slapd = shutil.which("slapd") or "/usr/sbin/slapd"
-    subprocess.run([slapd, "-VV"], check=False)
-    process = spawn("openldap", [slapd, "-f", str(config), "-h", LDAP + "/", "-d", "256"])
+    subprocess.run(["docker", "build", "--tag", LDAP_IMAGE, "--file",
+                    str(ROOT / "tests/real-identity/OpenLDAP.Dockerfile"),
+                    str(ROOT / "tests/real-identity")], check=True)
+    subprocess.run(["docker", "run", "--rm", "--entrypoint", "/usr/sbin/slapd",
+                    LDAP_IMAGE, "-VV"], check=False)
+    subprocess.run(["docker", "run", "--detach", "--name", LDAP_CONTAINER,
+                    "-p", "127.0.0.1:18417:1389",
+                    "-v", f"{config}:/etc/ldap/smartcourse-slapd.conf:ro",
+                    LDAP_IMAGE], check=True)
     deadline = time.monotonic() + 30
     while True:
         result = subprocess.run(["ldapwhoami", "-x", "-H", LDAP, "-D", ROOT_DN,
                                  "-w", ROOT_PASSWORD], capture_output=True)
         if result.returncode == 0:
             break
-        if process.poll() is not None or time.monotonic() > deadline:
-            raise RuntimeError("OpenLDAP did not start")
+        if time.monotonic() > deadline or command("docker", "inspect", "-f", "{{.State.Running}}", LDAP_CONTAINER) != "true":
+            raise RuntimeError("OpenLDAP did not start: " + result.stderr.decode("utf-8", "replace"))
         time.sleep(0.5)
     command("ldapadd", "-x", "-H", LDAP, "-D", ROOT_DN, "-w", ROOT_PASSWORD, input=f"""dn: {BASE}
 objectClass: top
@@ -428,8 +433,13 @@ if __name__ == "__main__":
     finally:
         for process in reversed(PROCESSES):
             stop(process)
-        with (OUT / "apereo-cas.log").open("w") as log:
-            subprocess.run(["docker", "logs", CONTAINER], stdout=log, stderr=subprocess.STDOUT, check=False)
-        subprocess.run(["docker", "rm", "-f", CONTAINER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        for container, filename in [(CONTAINER, "apereo-cas.log"), (LDAP_CONTAINER, "openldap.log")]:
+            with (OUT / filename).open("w") as log:
+                subprocess.run(["docker", "logs", container], stdout=log, stderr=subprocess.STDOUT, check=False)
+            subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if not passed:
+            for path in OUT.glob("*.log"):
+                print(f"--- {path.name} ---", flush=True)
+                print(path.read_text(errors="replace")[-16000:], flush=True)
         (OUT / "result.json").write_text(json.dumps({"passed": passed, "cas_image": IMAGE,
                                                     "checks": CHECKS}, indent=2) + "\n")

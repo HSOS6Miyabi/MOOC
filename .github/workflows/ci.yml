@@ -1035,8 +1035,7 @@ jobs:
       - name: Install OpenLDAP and integration tools
         run: |
           sudo apt-get update
-          echo 'slapd slapd/no_configuration boolean true' | sudo debconf-set-selections
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y slapd ldap-utils postgresql-client
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y ldap-utils postgresql-client
       - name: Run real authentication integration
         run: python3 -u tests/real_identity_integration.py
       - name: Upload identity test report
