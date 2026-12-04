@@ -59,6 +59,22 @@ const server = http.createServer(async (request, response) => {
     jsonResponse(response, 200, stats);
     return;
   }
+  if (request.method === "POST" && (url.pathname === "/v1/datasets/1849eff1-451e-4f43-b48f-b22f15f2987a/retrieve" || url.pathname === "/v1/chat-messages")) {
+    let body;
+    try { body = await readJson(request); } catch { jsonResponse(response, 400, {error:"invalid json"}); return; }
+    if (typeof body.query !== "string" || !body.query.trim() || !request.headers.authorization?.startsWith("Bearer fixture-")) {
+      jsonResponse(response, 400, {error:"invalid fixture request"}); return;
+    }
+    if (url.pathname.endsWith("/retrieve")) {
+      jsonResponse(response, 200, {records:[{segment:{id:"fixture-segment",position:1,content:"Java 循环学习资料：先理解循环条件。",document:{name:"Dify 教学讲义"}}}]});
+    } else {
+      if (body.response_mode!=="blocking" || !body.user || body.inputs?.course!=="Java") {
+        jsonResponse(response, 400, {error:"invalid chat parameters"}); return;
+      }
+      jsonResponse(response, 200, {answer:"先检查循环的终止条件。",metadata:{retriever_resources:[{document_name:"Dify 应用讲义",content:"循环终止条件"}]}});
+    }
+    return;
+  }
   if (request.method !== "POST" || url.pathname !== "/v1/chat/completions") {
     jsonResponse(response, 404, { error: "not found" });
     return;

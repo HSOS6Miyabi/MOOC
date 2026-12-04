@@ -279,3 +279,104 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .workspace-reference{max-width:240px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:900px){.teaching-workspace-grid{grid-template-columns:minmax(0,1fr)}.draft-list{max-height:360px}.teaching-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.teaching-tool-grid{grid-template-columns:minmax(0,1fr)}.teaching-tool{min-height:0}.workspace-apply{padding:12px}.workspace-actions button{max-width:100%;white-space:normal}}
+
+/* Learning profiles and teaching interventions */
+.learning-insights{min-width:0;overflow-wrap:anywhere}
+.learning-insights .summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.learning-insights .summary>div{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+.learning-insights .summary strong{font-variant-numeric:tabular-nums;line-height:1.25}
+.learning-insights .summary span{line-height:1.5}
+.insight-detail-anchor{margin:16px 0;scroll-margin-top:80px;outline:none}
+.insight-detail-anchor:focus-visible{outline:2px solid #2563eb;outline-offset:4px;border-radius:14px}
+.insight-advice{margin-top:16px;border:1px solid #dbeafe;border-radius:10px;background:#f0f7ff;padding:14px}
+.insight-advice h3{margin:0 0 10px;font-size:15px}
+.insight-advice p{margin:0}
+.insight-status,.insight-severity{font-size:12px;font-weight:600}
+.insight-status{display:inline-block;padding:4px 8px;border-radius:6px;background:#eff6ff;color:#1e40af}
+.insight-status.status-open{background:#fff4de;color:#92400e}
+.insight-status.status-resolved{background:#e8f5ef;color:#166534}
+.insight-status.status-dismissed{background:#f1f5f9;color:#475569}
+.insight-severity.severity-high{color:#b42338}
+.insight-severity.severity-moderate{color:#946200}
+.learning-insights .insight-topic table,.learning-insights .insight-comparison table{min-width:0;table-layout:fixed}
+.learning-insights :is(.insight-topic,.insight-comparison) th{white-space:normal}
+.learning-insights .insight-comparison td,.learning-insights .insight-topic td{overflow-wrap:anywhere}
+.dify-settings .dify-warning{padding:12px;background:#fff7e8;color:#854d0e;border:1px solid #f4dfad;border-radius:9px;font-size:14px;overflow-wrap:anywhere}
+.dify-settings .dify-result{margin-top:14px;border:1px solid #d8e9e0;background:#f4fbf7;padding:14px;border-radius:10px;overflow-wrap:anywhere}
+.dify-settings .dify-help{margin:7px 0;color:#526479;font-size:12px;line-height:1.65}
+.dify-settings .dify-test{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
+.dify-settings .dify-test label{margin:0}
+.dify-settings .dify-test button{min-height:44px;white-space:normal}
+@media(max-width:760px){
+ .tabs.tabs-wrap{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible;gap:4px;border:0;background:#edf2f8;padding:4px;border-radius:10px}
+ .tabs.tabs-wrap button{white-space:normal;line-height:1.4;min-width:0;min-height:44px;padding:7px 5px;border:1px solid transparent;border-radius:7px;color:#42566c}
+ .tabs.tabs-wrap button.selected{border:1px solid #c3d6f7;color:#1d4ed8;background:white;box-shadow:0 1px 3px #15294012}
+ .learning-insights .summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:14px}
+ .learning-insights .summary>div{background:#ffffff96;padding:11px;border-radius:9px}
+ .learning-insights .summary strong{font-size:23px}
+ .learning-insights .summary span{font-size:12px;overflow-wrap:anywhere}
+ .learning-insights .insight-table{overflow:visible;border-radius:0}
+ .learning-insights .insight-table table{min-width:0;display:block;width:100%;font-size:13px}
+ .learning-insights .insight-table thead{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .learning-insights .insight-table tbody{display:grid;gap:10px}
+ .learning-insights .insight-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:1px solid #e0e7ef;border-radius:10px;background:#f8fafc;padding:12px}
+ .learning-insights .insight-table tbody td{display:flex;flex-direction:column;gap:3px;border:0;padding:0;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+ .learning-insights .insight-table tbody td::before{content:attr(data-label);font-size:11px;color:#526479;font-weight:600}
+ .learning-insights .insight-table tbody td:first-child,.learning-insights .insight-table td[data-label="操作"],.learning-insights .insight-table td[data-label="响应截止"]{grid-column:1/-1}
+ .learning-insights .insight-table td:first-child{font-weight:650;padding-bottom:8px;border-bottom:1px solid #e0e7ef}
+ .learning-insights .insight-table td[data-label="操作"]::before{display:none}
+ .learning-insights .insight-table td[data-label="操作"]>button{width:100%;min-height:44px}
+ .learning-insights :is(.insight-topic,.insight-comparison) :is(td,th){padding:9px 7px;font-size:12px}
+ .learning-insights .insight-status{align-self:flex-start}
+ .learning-insights .content-row .row-actions{flex:1;justify-content:flex-start;flex-wrap:wrap}
+ .dify-settings .dify-test{grid-template-columns:minmax(0,1fr)}
+ .dify-settings .dify-test button{width:100%}
+}
+
+/* Responsive teacher and administration workspaces */
+.tabs.tabs-wrap{flex-wrap:wrap;overflow:visible}
+.tabs.tabs-wrap button{white-space:normal;min-width:0}
+.admin-records time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.metric-item progress{height:7px;border:0;border-radius:5px;appearance:none;background:#e5eaf2;overflow:hidden}
+.metric-item progress::-webkit-progress-bar{background:#e5eaf2;border-radius:5px}
+.metric-item progress::-webkit-progress-value{background:#3b82f6;border-radius:5px}
+.metric-item progress::-moz-progress-bar{background:#3b82f6;border-radius:5px}
+.metric-item progress.success::-webkit-progress-value{background:#23835e}
+.metric-item progress.success::-moz-progress-bar{background:#23835e}
+.metric-item progress.neutral::-webkit-progress-value{background:#cbd5e1}
+.metric-item .section-actions{margin:0;gap:8px}
+.metric-pagination{margin-top:8px}
+@media(max-width:760px){
+ .workspace-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .workspace-metrics>div{padding:12px;gap:5px}
+ .workspace-metrics>div strong{font-size:1.3rem}
+ .teaching-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .teaching-tool{padding:12px;min-height:100px;gap:6px;overflow-wrap:anywhere}
+ .teaching-tool strong{font-size:13px;line-height:1.5}
+ .teaching-tool small{font-size:12px;line-height:1.45}
+ .teaching-tool:last-child:nth-child(odd){grid-column:1/-1;min-height:0}
+ .metric-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .metric-filters select{font-size:13px;padding:9px 7px}
+ .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .metric-item{padding:11px;gap:8px}
+ .metric-item .section-actions{flex-direction:column;align-items:flex-start;gap:5px}
+ .metric-item .section-actions strong{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+ .metric-item .workspace-status{font-size:11px}
+ .metric-item .metric-number{font-size:1.35rem}
+ .metric-item small{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+ .admin-records{overflow:visible;border-radius:0}
+ .admin-records table{display:block;min-width:0;width:100%;font-size:13px}
+ .admin-records thead{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .admin-records tbody{display:grid;gap:10px}
+ .admin-records tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border:1px solid #e0e7ef;border-radius:10px;background:#f8fafc;padding:12px}
+ .admin-records tbody td{display:flex;flex-direction:column;gap:4px;border:0;padding:0;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+ .admin-records tbody td::before{content:attr(data-label);font-size:11px;color:#526479;font-weight:600}
+ .admin-records tbody td:first-child,.admin-records td[data-label="操作"],.admin-records td[data-label="更新时间"],.admin-records td[data-label="详情"]{grid-column:1/-1}
+ .admin-records tbody td:first-child{font-weight:650;padding-bottom:8px;border-bottom:1px solid #e0e7ef}
+ .admin-records td[data-label="操作"]::before{display:none}
+ .admin-records td[data-label="操作"] .row-actions{flex-wrap:wrap}
+ .admin-records td[data-label="操作"] button{background:#e8eef7;border-radius:8px;padding:10px 14px;min-height:44px}
+ .admin-records td[data-label="操作"]>button{width:100%}
+ .admin-records select{margin:0;width:100%}
+}
+@media(max-width:340px){.metric-grid,.metric-filters,.workspace-metrics{grid-template-columns:minmax(0,1fr)}}

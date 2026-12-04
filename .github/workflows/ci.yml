@@ -498,7 +498,7 @@ jobs:
           mkdir -p .local/storage-browser
           nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
           nohup python3 tests/mock_identity_providers.py --cas-port 18316 --ldap-port 18317 --username ci-ui-ldap-user >.local/identity-visual.log 2>&1 &
-          nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
+          nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 DIFY_ALLOWED_BASE_URLS=http://127.0.0.1:18315/v1 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
             nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &

@@ -1313,10 +1313,23 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.setViewportSize({width:390,height:844});
   await teacher.waitForTimeout(300);
   check('construction metrics fit mobile viewport',await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  check('construction metrics are paginated and responsive',await teacher.locator('.metric-item').count()<=8&&await teacher.locator('.metric-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length===2));
+  const nextMetric=teacher.getByRole('button',{name:'下一页指标'});
+  if(await nextMetric.isEnabled()){
+    const firstMetric=await teacher.locator('.metric-item strong').first().innerText();
+    await nextMetric.click();
+    check('construction metric pagination changes the displayed metrics',(await teacher.locator('.metric-item strong').first().innerText())!==firstMetric);
+    await teacher.getByRole('button',{name:'上一页指标'}).click();
+  }
+  await teacher.getByLabel('统计来源').selectOption('automatic');
+  check('construction metrics source filter works',await teacher.locator('.metric-item').count()>0&&await teacher.locator('.metric-item').evaluateAll(items=>items.every(e=>e.textContent.includes('平台统计'))));
+  await teacher.getByLabel('统计来源').selectOption('all');
   await capture(teacher,'55-mobile-construction');
   await teacher.getByRole('tab',{name:'AI 教师工作台',exact:true}).click();
   await teacher.getByLabel('生成标题').waitFor({state:'visible'});
   check('teacher workbench fits mobile viewport',await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  check('all teacher navigation tabs fit the narrow screen',await teacher.locator('.tabs-wrap').first().locator('[role="tab"]').evaluateAll(tabs=>tabs.every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;})));
+  check('teaching tool selection uses a compact two-column mobile grid',await teacher.locator('.teaching-tool-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length===2));
   await capture(teacher,'56-mobile-teacher-workbench');
   await teacher.setViewportSize({width:1440,height:900});
   await admin.goto(origin);
@@ -1386,13 +1399,25 @@ async (sourcePage, capture = async () => {}) => {
   await admin.getByLabel('搜索',{exact:true}).fill(className);
   await admin.getByRole('button',{name:'查询',exact:true}).click();
   await admin.getByText(className,{exact:true}).waitFor({state:'visible'});
+  check('mobile administration classroom actions fit without horizontal scrolling',await admin.locator('.admin-records').evaluate(e=>e.scrollWidth<=e.clientWidth+1)&&await admin.getByRole('button',{name:'进入教学班'}).first().evaluate(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;}));
   await capture(admin,'58-admin-classrooms');
   await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
   await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor({state:'visible'});
   await capture(admin,'59-admin-jobs');
   await admin.getByRole('tab',{name:'操作日志',exact:true}).click();
   await admin.getByText('修改系统角色',{exact:true}).first().waitFor({state:'visible'});
+  check('mobile audit cards preserve timestamps',await admin.locator('.admin-records time').first().evaluate(e=>getComputedStyle(e).whiteSpace==='nowrap'&&e.getBoundingClientRect().width<=innerWidth));
   await capture(admin,'60-admin-audit');
+  await admin.setViewportSize({width:1440,height:900});
+  await capture(admin,'60b-desktop-admin-audit');
+  await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
+  await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor();
+  await capture(admin,'59b-desktop-admin-jobs');
+  await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();
+  await admin.getByLabel('搜索',{exact:true}).fill(className);
+  await admin.getByRole('button',{name:'查询',exact:true}).click();
+  await admin.getByText(className,{exact:true}).waitFor({state:'visible'});
+  await capture(admin,'58b-desktop-admin-classrooms');
   check('administrator can navigate classrooms, jobs and audit logs',true);
   result.expectedHttpFailures = result.requests.filter(item =>
     item.role === 'student' &&

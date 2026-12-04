@@ -33,7 +33,7 @@ export default function AdminUsers({currentUserId,onOpenClass}:{currentUserId:st
    setAi(value);setApiKey('');setClearApiKey(false);setNotice('AI 服务配置已保存。');
   }catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- return <><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、AI 服务、后台任务与操作日志。"/><Tabs value={tab} onChange={v=>{setTab(v);setError('');setNotice('');}} tabs={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'ai',label:'AI 服务'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ return <><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、AI 服务、后台任务与操作日志。"/><Tabs wrap value={tab} onChange={v=>{setTab(v);setError('');setNotice('');}} tabs={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'ai',label:'AI 服务'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  {tab==='overview'&&<AdminOverview/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
   <div className="form-grid">
    <label>兼容接口地址<input type="url" placeholder="https://provider.example/v1" value={ai.base_url} onChange={e=>setAi({...ai,base_url:e.target.value})}/></label>
