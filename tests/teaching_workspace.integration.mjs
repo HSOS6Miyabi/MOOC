@@ -77,7 +77,16 @@ try{
  assert.equal(profile.metrics.find(x=>x.key==='knowledge').target,50);
  assert.equal(profile.metrics.find(x=>x.key==='video').met,true);
  assert.equal(profile.knowledge[0].question_count,3);assert.equal(profile.knowledge[0].resource_count,1);
- const strict=await req('teacher',c,'PATCH',{credits:2,strict:true,version:profile.profile.version,records:profile.profile.records});
+ const extra=[...profile.profile.records,{kind:'training',title:'Training',reference:'Certificate',member_id:teacher,hours:4,outcome:'Passed'},{kind:'training',title:'Second training',reference:'Certificate 2',member_id:teacher,hours:8,outcome:'Passed'},{kind:'resource_task',title:'Resource assignment',reference:'Assignment',member_id:teacher},{kind:'application_case',title:'Case',reference:'Case link',characters:2000,video_minutes:3},{kind:'teaching_phase',title:'Learning',phase:'learn',reference:'Activity'},{kind:'warning_policy',title:'Warning',reference:'Rule',threshold:'Below 60',response_hours:24},{kind:'digital_video',title:'Digital teacher',reference:'Label',resource_ids:[video]}];
+ const strict=await req('teacher',c,'PATCH',{credits:2,strict:true,version:profile.profile.version,records:extra});
+ assert.equal(strict.metrics.find(x=>x.key==='training').actual,1);
+ assert.equal(strict.metrics.find(x=>x.key==='resource_tasks').actual,1);
+ assert.equal(strict.metrics.find(x=>x.key==='application_standard').met,true);
+ assert.equal(strict.metrics.find(x=>x.key==='teaching_phases').actual,1);
+ assert.equal(strict.metrics.find(x=>x.key==='warning_policy').met,true);
+ assert.equal(strict.metrics.find(x=>x.key==='assessment_coverage').actual,0);
+ assert.equal(strict.digital_video_count,1);
+ await req('teacher',c,'PATCH',{credits:2,strict:true,version:strict.profile.version,records:[{kind:'knowledge',title:'Foreign',resource_ids:[randomUUID()]}]},400);
  assert.equal(strict.metrics.find(x=>x.key==='knowledge').target,160);
  await req('teacher',c,'PATCH',{credits:2,strict:true,version:profile.profile.version,records:[]},409);
  assert.ok((await req('admin','/admin/overview')).counts.users>=4);

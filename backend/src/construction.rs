@@ -33,6 +33,8 @@ const KINDS: &[&str] = &[
     "syllabus",
     "teaching_plan",
     "report",
+    "teaching_phase",
+    "warning_policy",
 ];
 
 fn normalize_records(value: &Value) -> Result<Vec<Value>> {
@@ -74,7 +76,30 @@ fn normalize_records(value: &Value) -> Result<Vec<Value>> {
                 resources.insert(resource);
             }
         }
-        result.push(json!({"kind":kind,"title":title,"reference":reference,"notes":notes,"level":level,"resource_ids":resources}));
+        let member_id = record["member_id"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(|v| v.parse::<Uuid>().map_err(|_| bad("教师编号无效")))
+            .transpose()?;
+        let hours = record["hours"].as_f64().unwrap_or(0.0);
+        let characters = record["characters"].as_u64().unwrap_or(0);
+        let video_minutes = record["video_minutes"].as_f64().unwrap_or(0.0);
+        let threshold = record["threshold"].as_str().unwrap_or("").trim();
+        let response_hours = record["response_hours"].as_f64().unwrap_or(0.0);
+        let outcome = record["outcome"].as_str().unwrap_or("").trim();
+        let phase = record["phase"].as_str().unwrap_or("").trim();
+        if !(0.0..=10000.0).contains(&hours)
+            || !(0.0..=100000.0).contains(&video_minutes)
+            || !(0.0..=8760.0).contains(&response_hours)
+            || characters > 10000000
+            || outcome.chars().count() > 500
+            || threshold.chars().count() > 500
+            || (kind == "teaching_phase"
+                && !["teach", "learn", "practice", "evaluate"].contains(&phase))
+        {
+            return Err(bad("建设记录的数值或分类无效"));
+        }
+        result.push(json!({"kind":kind,"title":title,"reference":reference,"notes":notes,"level":level,"resource_ids":resources,"member_id":member_id,"hours":hours,"outcome":outcome,"characters":characters,"video_minutes":video_minutes,"threshold":threshold,"response_hours":response_hours,"phase":phase}));
     }
     Ok(result)
 }
@@ -278,28 +303,69 @@ async fn snapshot(app: &App, class: Uuid) -> Result<Value> {
             "需人工核查案例字数及视频时长",
         ),
     ];
-    let team: f64 = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM members WHERE class_id=$1 AND role='teacher' AND status='active'",
-    )
-    .bind(class)
-    .fetch_one(&app.db)
-    .await? as f64;
+    let teachers: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'name',u.display_name,'username',u.username) FROM members m JOIN users u ON u.id=m.user_id WHERE m.class_id=$1 AND m.role='teacher' AND m.status='active' ORDER BY u.display_name,u.id")
+        .bind(class).fetch_all(&app.db).await?;
+    let teacher_ids: BTreeSet<&str> = teachers.iter().filter_map(|v| v["id"].as_str()).collect();
+    let team = teachers.len() as f64;
+    let training: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="training" && r["hours"].as_f64().unwrap_or(0.0)>0.0 && r["outcome"].as_str().is_some_and(|s|!s.is_empty()) && r["reference"].as_str().is_some_and(|s|!s.is_empty())).filter_map(|r|r["member_id"].as_str()).filter(|id|teacher_ids.contains(id)).collect();
+    let tasks: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="resource_task" && r["reference"].as_str().is_some_and(|s|!s.is_empty())).filter_map(|r|r["member_id"].as_str()).filter(|id|teacher_ids.contains(id)).collect();
+    let phases: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="teaching_phase" && r["reference"].as_str().is_some_and(|s|!s.is_empty())).filter_map(|r|r["phase"].as_str()).collect();
+    let case_met = records.iter().filter(|r|r["kind"]=="application_case" && r["reference"].as_str().is_some_and(|s|!s.is_empty()) && r["characters"].as_u64().unwrap_or(0)>=2000 && r["video_minutes"].as_f64().unwrap_or(0.0)>=3.0).count() as f64;
+    let warning_met = records.iter().filter(|r|r["kind"]=="warning_policy" && r["reference"].as_str().is_some_and(|s|!s.is_empty()) && r["threshold"].as_str().is_some_and(|s|!s.is_empty()) && r["response_hours"].as_f64().unwrap_or(0.0)>0.0).count() as f64;
+    let assessment: Value = sqlx::query_scalar("SELECT jsonb_build_object('students',count(*),'evaluated',count(*) FILTER(WHERE EXISTS(SELECT 1 FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=m.user_id AND a.class_id=m.class_id AND a.mode IN ('homework','lab') AND a.published AND NOT a.deleted AND t.status<>'working' AND t.score IS NOT NULL))) FROM members m WHERE m.class_id=$1 AND m.role='student' AND m.status='active'")
+        .bind(class).fetch_one(&app.db).await?;
+    let ai: Value = sqlx::query_scalar("SELECT jsonb_build_object('conversations',(SELECT count(*) FROM ai_conversations WHERE class_id=$1),'messages',(SELECT count(*) FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id WHERE c.class_id=$1),'users',(SELECT count(DISTINCT user_id) FROM ai_conversations WHERE class_id=$1))")
+        .bind(class).fetch_one(&app.db).await?;
+    let digital_video_ids: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="digital_video" && r["reference"].as_str().is_some_and(|s|!s.is_empty())).flat_map(|r|r["resource_ids"].as_array().into_iter().flatten()).filter_map(|v|v.as_str()).collect();
+    let digital_videos = resources.iter().filter(|r| r["kind"]=="video" && r["id"].as_str().is_some_and(|id|digital_video_ids.contains(id))).count();
     metrics.extend([
         metric(
+            "teaching_phases",
+            "AI 教学环节覆盖",
+            phases.len() as f64,
+            4.0,
+            "registry",
+            "按教、学、练、评四类登记应用实例，每类只计一次",
+        ),
+        metric(
+            "application_standard",
+            "达到字数与视频时长的典型案例",
+            case_met,
+            1.0,
+            "registry",
+            "同一案例须登记至少 2000 字、至少 3 分钟视频及成果位置",
+        ),
+        metric(
+            "warning_policy",
+            "已登记预警阈值与响应时限",
+            warning_met,
+            1.0,
+            "registry",
+            "须填写实际预警阈值、干预响应小时数与规则位置",
+        ),
+        metric(
+            "assessment_coverage",
+            "作业或实验成绩覆盖学生数",
+            assessment["evaluated"].as_f64().unwrap_or(0.0),
+            assessment["students"].as_f64().unwrap_or(0.0),
+            "automatic",
+            "当前有效学生中，至少有一项已发布作业或实验的有效成绩",
+        ),
+        metric(
             "training",
-            "教师培训记录",
-            count("training"),
+            "已登记培训结果的教师",
+            training.len() as f64,
             team,
             "registry",
-            "需按教师核查培训学时及考核结果",
+            "按当前有效教师去重；须填写培训学时、考核结果及材料位置",
         ),
         metric(
             "resource_tasks",
-            "团队资源建设任务",
-            count("resource_task"),
+            "已分配资源建设任务的教师",
+            tasks.len() as f64,
             team,
             "registry",
-            "需按团队成员核查分工",
+            "按当前有效教师去重；须填写具体任务位置",
         ),
         metric(
             "research",
@@ -335,7 +401,7 @@ async fn snapshot(app: &App, class: Uuid) -> Result<Value> {
         ),
     ]);
     Ok(
-        json!({"profile":profile,"resources":resources,"tags":tags,"knowledge":knowledge,"metrics":metrics,"unknown_video_count":unknown}),
+        json!({"profile":profile,"resources":resources,"tags":tags,"knowledge":knowledge,"metrics":metrics,"unknown_video_count":unknown,"teachers":teachers,"ai":ai,"digital_video_count":digital_videos}),
     )
 }
 
@@ -378,6 +444,18 @@ pub async fn save(
             StatusCode::CONFLICT,
             "建设记录已更新，请重新加载".into(),
         ));
+    }
+    let allowed: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>("SELECT i.id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE cc.class_id=$1")
+        .bind(class).fetch_all(&mut *tx).await?.into_iter().collect();
+    let teacher_ids: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM members WHERE class_id=$1 AND role='teacher'")
+        .bind(class).fetch_all(&mut *tx).await?.into_iter().collect();
+    for r in &records {
+        if r["resource_ids"].as_array().into_iter().flatten().any(|v| v.as_str().and_then(|s|s.parse::<Uuid>().ok()).is_none_or(|id|!allowed.contains(&id))) {
+            return Err(bad("关联资源不属于本教学班"));
+        }
+        if r["member_id"].as_str().and_then(|s|s.parse::<Uuid>().ok()).is_some_and(|id|!teacher_ids.contains(&id)) {
+            return Err(bad("关联教师不属于本教学班"));
+        }
     }
     let result = if version == 0 {
         sqlx::query("INSERT INTO construction_profiles(class_id,credits,strict,records,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")

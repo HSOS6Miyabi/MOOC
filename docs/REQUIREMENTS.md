@@ -30,7 +30,7 @@ CI run #372（GitHub Actions 47354677270，提交 `bc480ff67c0ceea45966d2f07ba6c
 | R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（目标环境 WSL2 Ubuntu2/cgroup v2；托管 Linux、部署、备份恢复、容量和构建缓存范围已由 CI run #372 验证） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
 | R23 | 统一文件存储接口、相对存储键校验、分片流式读写、媒体工具本地路径 | 已验证（CI run #372） | Rust 存储单元测试、上传、内容、媒体、回收、备份恢复集成 |
 | R24 | AI 教师工作台：教案、课件、题库、教学活动、指定日期范围的汇总学情报告；引用课程资料、编辑审核、导出、导入题库或共享课程资源 | 待测试 | tests/teaching_workspace.integration.mjs、动态三角色 UI；真实模型另行测试 |
-| R25 | 教学建设指标管理：学分、常规与较高标准、知识点登记、题库及资源关联、视频去重时长、成果登记、统计与 CSV 导出 | 待测试 | tests/teaching_workspace.integration.mjs、动态三角色 UI |
+| R25 | 教学建设指标管理：学分、常规与较高标准、知识点登记、题库及资源关联、视频去重时长、教师培训及分工覆盖、AI 教学环节、典型案例字数与视频时长、预警规则登记、过程性评价覆盖、统计与 CSV 导出 | 待测试 | tests/teaching_workspace.integration.mjs、动态三角色 UI |
 | R26 | 系统管理：运行概览、账号分页搜索、角色设置、会话撤销、教学班管理、AI 配置及连接测试、任务监控、操作日志 | 待测试 | tests/teaching_workspace.integration.mjs、动态三角色 UI |
 
 CI run #372 是当前托管环境完整验证记录，共 13 项任务成功。当前未完成验证的范围以各需求状态及目标环境检查为准。
