@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {taskStatus,actionable,compareTasks,effectiveEnd,calendarFile,time} from '../src/lib/taskWorkspace.ts';
+
+const now=Date.parse('2026-12-05T04:00:00Z'),at=n=>new Date(now+n*60000).toISOString();
+const task={id:'a',class_id:'c',title:'实验',mode:'lab',published:true,my_role:'student',opens_at:null,closes_at:at(30),allow_late:false,late_until:null,max_attempts:2,evaluation_started:false,attempt_count:0,pending_grading:0,graded_count:0,submitted_count:0,working_count:0,submitted_students:0,working_deadline:null};
+const status=(overrides={},atTime=now)=>taskStatus({...task,...overrides},atTime);
+test('opening, normal deadline, lateness and end boundaries',()=>{
+ assert.equal(status(),'todo');
+ assert.equal(status({opens_at:at(1)}),'upcoming');
+ assert.equal(status({opens_at:at(0)}),'todo');
+ assert.equal(status({},now+30*60000),'missed');
+ assert.equal(status({allow_late:true,late_until:at(60)},now+30*60000),'late');
+ assert.equal(status({allow_late:true,late_until:at(60)},now+60*60000),'missed');
+ assert.equal(effectiveEnd({...task,allow_late:true,late_until:null}),time(task.closes_at));
+ assert.equal(status({evaluation_started:true}),'missed');
+ assert.equal(status({attempt_count:2}),'missed');
+ assert.equal(actionable('missed'),false);
+});
+test('working deadline, finalization, submitted and graded attempts',()=>{
+ assert.equal(status({attempt_count:1,working_count:1,working_deadline:at(1)}),'working');
+ assert.equal(status({attempt_count:1,working_count:1,working_deadline:at(0)}),'finalizing');
+ assert.equal(status({attempt_count:1,submitted_count:1,pending_grading:1}),'submitted');
+ assert.equal(status({attempt_count:1,submitted_count:1,graded_count:1}),'graded');
+ assert.equal(status({attempt_count:2,submitted_count:1,graded_count:1,working_count:1,working_deadline:at(5)}),'working');
+});
+test('management status independent of own submissions',()=>{
+ assert.equal(status({my_role:'teacher',published:false}),'draft');
+ assert.equal(status({my_role:'teacher',pending_grading:2,closes_at:at(-1)}),'grading');
+ assert.equal(status({my_role:'admin',opens_at:at(1)}),'upcoming');
+ assert.equal(status({my_role:'teacher'}),'open');
+ assert.equal(status({my_role:'teacher',closes_at:at(0)}),'closed');
+});
+test('urgent work first, deterministic ordering and no-deadline tasks',()=>{
+ const tasks=[{...task,id:'none',closes_at:null},{...task,id:'late',closes_at:at(-1),allow_late:true,late_until:at(3)},{...task,id:'next',closes_at:at(5)},{...task,id:'working',working_count:1,working_deadline:at(10)}];
+ assert.deepEqual(tasks.sort((a,b)=>compareTasks(a,b,now)).map(x=>x.id),['working','late','next','none']);
+});
+test('calendar UTC, escaped text, UTF-8 folding, excludes past and drafts',()=>{
+ const titles='课程,作业;实验\\备注\n'+ '长标题'.repeat(30);
+ const item={...task,title:titles,opens_at:at(-1),closes_at:at(30),allow_late:true,late_until:at(60),working_count:1,working_deadline:at(15)};
+ const classes=[{id:'c',name:'教学,班'}];
+ const {content,count}=calendarFile([item,{...item,id:'draft',published:false}],classes,now);
+ assert.equal(count,3);
+ assert(content.endsWith('END:VCALENDAR\r\n'));
+ assert(content.includes('DTSTART:20261205T043000Z'));
+ assert(content.includes('DESCRIPTION:教学\\,班'));
+ const unfolded=content.replace(/\r\n /g,'');
+ assert(unfolded.includes('SUMMARY:课程\\,作业\\;实验\\\\备注\\n'));
+ assert(!unfolded.includes('UID:draft'));
+ assert(!unfolded.includes('UID:a-open'));
+ assert.equal((unfolded.match(/BEGIN:VEVENT/g)||[]).length,3);
+ assert(content.split('\r\n').every(line=>Buffer.byteLength(line,'utf8')<=75));
+ assert.equal(calendarFile([{...task,closes_at:at(0)}],classes,now).count,0);
+});

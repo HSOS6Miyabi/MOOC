@@ -519,3 +519,52 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .evaluation-preview-score{font-size:15px;color:#1d4ed8}
 @media(max-width:1000px){.course-feature-grid{grid-template-columns:minmax(0,1fr)}.evaluation-weights,.evaluation-weight-display,.evaluation-components{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.course-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.course-metric{padding:13px}.course-inline-label{flex-wrap:wrap}.evaluation-student{padding:12px}.evaluation-list-action button{padding:9px 11px;font-size:13px}.evaluation-task{padding:12px}.evaluation-task button{padding:9px 10px;font-size:13px}.evaluation-total strong{font-size:20px}.ai-history-toolbar{padding:7px 12px}.evaluation-rubric{gap:10px}}
+
+/* Personal teaching workspace */
+.task-workspace,.task-workspace .panel,.task-row>*{min-width:0}
+.task-filters,.class-directory-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:12px;align-items:end}
+.task-filters label,.class-directory-filters label{margin:0;min-width:0}
+.task-filters select,.class-directory-filters select{width:100%;min-width:0;margin-top:9px}
+.class-directory-filters{margin-bottom:20px;padding:14px;border:1px solid #e2e8f0;background:white;border-radius:12px;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto}
+.class-directory-filters>span{padding:10px 0;white-space:nowrap}
+.task-search{position:relative;min-width:0}
+.task-search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:#64748b;pointer-events:none}
+.task-search input{padding-left:36px;min-width:0}
+.task-filter-actions,.task-pagination,.task-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px}
+.task-help{margin:10px 0 0;font-size:12px}
+.task-list-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.task-list-heading>span:last-child{display:flex;align-items:center;gap:6px}
+.task-list,.task-notice-list{display:grid;gap:10px}
+.task-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(130px,.7fr);gap:16px;align-items:center;padding:16px;border:1px solid #e2e8f0;border-radius:10px}
+.task-tags{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:#475569;margin-bottom:9px}
+.task-tags>span{background:#f1f5f9;border-radius:5px;padding:3px 7px;line-height:1.5}
+.task-tags .task-status-working,.task-tags .task-status-todo,.task-tags .task-status-grading,.task-tags .task-status-draft{background:#eaf1ff;color:#1e40af}
+.task-tags .task-status-late,.task-tags .task-status-missed,.task-tags .task-status-finalizing{background:#fff2dd;color:#92400e}
+.task-tags .task-status-graded,.task-tags .task-status-submitted{background:#e8f5ed;color:#166534}
+.task-info h3{font-size:16px;margin:0 0 5px;overflow-wrap:anywhere}
+.task-info p,.task-notice small{font-size:13px;color:#64748b;margin:0;overflow-wrap:anywhere}
+.task-dates{margin:0;display:grid;gap:6px;font-size:12px;min-width:0}
+.task-dates>div{display:grid;grid-template-columns:minmax(64px,auto) minmax(0,1fr);gap:8px;align-items:baseline}
+.task-dates dt{color:#64748b}.task-dates dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.task-result{display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right;font-size:12px;color:#475569}
+.task-result button,.task-actions button,.task-filter-actions button,.task-pagination button{font-size:13px;padding:9px 12px;min-height:40px}
+.task-result button{margin-top:3px;white-space:nowrap}
+.task-notice{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid #e2e8f0;border-radius:10px;padding:12px;min-width:0}
+.task-notice>div:first-child{min-width:0;overflow-wrap:anywhere}.task-notice small{display:block;margin-top:4px}.task-notice .task-actions{margin:0}
+.assessment-dates{overflow-wrap:anywhere;margin-bottom:0}
+@media(max-width:1100px){.class-directory-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.task-row{grid-template-columns:repeat(2,minmax(0,1fr))}.task-result{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px}.task-result button{margin:0}}
+@media(max-width:760px){.task-filters,.class-directory-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.task-filters label:first-child,.class-directory-filters label:first-child,.class-directory-filters>span{grid-column:1/-1}.task-row{grid-template-columns:minmax(0,1fr);gap:11px;padding:12px}.task-dates{border-top:1px solid #eef2f7;padding-top:10px}.task-result{justify-content:space-between;text-align:left}.task-result button{width:100%}.task-notice{flex-direction:column;align-items:stretch}.task-notice .task-actions{justify-content:flex-start}.task-filter-actions{justify-content:space-between}.task-workspace .panel{padding:14px}}
+@media(max-width:340px){.task-filters,.class-directory-filters{grid-template-columns:minmax(0,1fr)}}
+
+.task-workspace .tabs{margin-bottom:12px}
+.task-workspace .panel{padding:18px}
+.task-workspace .panel>h2{margin-bottom:12px}
+.task-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.task-toolbar>.task-search{flex:1;min-width:min(230px,100%)}
+.task-toolbar .task-search input{margin:0;width:100%;min-height:44px}
+.task-toolbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.task-toolbar-actions button{font-size:13px;min-height:44px;padding:8px 12px}
+.task-workspace .task-filters{padding:12px;margin:0 0 12px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0}
+.task-list-summary{margin:0 0 12px}
+.task-workspace .task-help{font-size:12px;margin:12px 0 0}
+@media(max-width:760px){.task-workspace .panel{padding:12px}.task-workspace .page-heading{margin:14px 0 10px}.task-workspace .page-heading .eyebrow{display:none}.task-workspace .page-heading .muted{margin:4px 0 0}.task-workspace .course-metric-grid{margin:10px 0 12px}.task-workspace .course-metric{padding:9px 10px;gap:3px}.task-workspace .course-metric strong{font-size:22px}.task-workspace .tabs{margin-bottom:10px}.task-workspace .tabs button{min-height:40px}.task-toolbar{gap:8px}.task-toolbar>.task-search{flex-basis:100%}.task-toolbar-actions{width:100%;gap:6px}.task-toolbar-actions button{flex:1 0 auto;padding:8px 9px}.task-workspace .task-filters label:first-child{grid-column:auto}.task-workspace .task-list-heading{margin-bottom:8px}.task-workspace .task-result button{min-height:44px}}

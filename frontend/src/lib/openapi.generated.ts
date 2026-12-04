@@ -106,6 +106,7 @@ export type ApiPath =
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
   | "/uploads/{id}/complete"
+  | "/workspace/tasks"
 ;
 
 export interface ApiMethodMap {
@@ -214,6 +215,7 @@ export interface ApiMethodMap {
   "/uploads/{id}": "GET";
   "/uploads/{id}/chunks/{position}": "PUT";
   "/uploads/{id}/complete": "POST";
+  "/workspace/tasks": "GET";
 }
 
 export type ApiMethod<P extends ApiPath> = ApiMethodMap[P];
