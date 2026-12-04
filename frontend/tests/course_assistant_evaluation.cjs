@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
+const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const {chromium} = require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE || 'playwright');
 const {createCapture} = require('./visual_capture.cjs');
@@ -50,6 +51,12 @@ async function snap(page,name,width=1440,height=900,preview=false) {
     for(let i=0;i<base64.length;i+=6000)console.log('VISION:'+name+':'+base64.slice(i,i+6000));
   }
 }
+async function checkCsv(page,expected) {
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'导出 CSV',exact:true}).click();
+  const path=await (await download).path();
+  check(fs.readFileSync(path,'utf8').includes(expected),'CSV download contains '+expected);
+}
 async function send(page,question) {
   const region=page.getByRole('region',{name:'问 AI'});
   const input=region.getByLabel('向 AI 提问');
@@ -93,6 +100,11 @@ async function main(){
   await teacher.getByRole('button',{name:'保存助教设置'}).click();
   await teacher.getByText('课程助教设置已保存。',{exact:true}).waitFor();
   await snap(teacher,'01-assistant-settings',1440,900,true);
+  await teacher.getByLabel('助教名称').fill('未保存的名称');
+  teacher.once('dialog',d=>d.dismiss());
+  await tab(teacher,'多主体评价');
+  check(await teacher.getByLabel('助教名称').inputValue()==='未保存的名称','assistant unsaved changes protected');
+  await teacher.getByRole('button',{name:'取消修改'}).click();
   const settings=await api('teacher',classPath+'/assistant');
   check(settings.name==='Java 学习助教','class assistant configuration persisted');
   check(!('instructions' in await api('a',classPath+'/assistant')),'student cannot read teacher instructions');
@@ -115,14 +127,20 @@ async function main(){
   await region.getByText('已附带 1 项上下文',{exact:true}).waitFor();
   check((await region.locator('.ai-sources').innerText()).includes('循环终止条件'),'course reference displayed');
   await snap(a,'02-context-answer',1440,900,true);
+  await send(a,'结合上一轮选中的文本，怎样检查循环？');
+  const modelStats=await (await fetch('http://127.0.0.1:18315/__stats')).json();
+  const prior=modelStats.lastGenerationMessages.filter(m=>m.role==='user').slice(0,-1);
+  check(prior.some(m=>String(m.content).includes('循环需要检查终止条件')),'previous attachments included in follow-up model context');
   await region.getByRole('button',{name:'开始新对话'}).click();
-  await send(a,'FORCE_CLASSIFIER_REFUSAL 请解释循环');
+  await send(a,'请直接给出循环题的完整答案');
   await region.getByRole('button',{name:'历史会话'}).click();
   await region.getByRole('button',{name:/Java 循环条件怎样理解/}).waitFor();
   await snap(a,'03-mobile-history',393,852,true);
   await region.getByRole('button',{name:/Java 循环条件怎样理解/}).click();
   await region.getByText('已附带 1 项上下文',{exact:true}).waitFor();
-  await snap(a,'04-mobile-restored',393,852);
+  await region.getByText('查看附加内容',{exact:true}).click();
+  check(await region.getByText('循环需要检查终止条件',{exact:true}).isVisible(),'restored attachment text available');
+  await snap(a,'04-mobile-restored',393,852,true);
   const history=await api('a',classPath+'/assistant-conversations?item_id='+item);
   check(history.items.length===2,'two scoped persistent conversations');
   check((await api('b',classPath+'/assistant-conversations?item_id='+item)).items.length===0,'private conversation list');
@@ -139,20 +157,24 @@ async function main(){
   const chatAnswer=await api('c','/assistant/conversations/'+chatConversation+'/messages','POST',{content:'请解释如何检查循环条件。'});
   check(chatAnswer.sources.some(source=>source.title==='Dify 应用讲义'),'Dify chat citation with assignment context');
   const usage=await api('teacher',classPath+'/assistant-usage?days=7');
-  check(usage.questions===4&&usage.users===3&&usage.conversations===4&&usage.answered===3&&usage.refused===1&&usage.with_context===4&&usage.contexts.course===3&&usage.contexts.assessment===1&&usage.daily.length===7,'usage aggregation and response classification');
-  check(!JSON.stringify(usage).includes('FORCE_CLASSIFIER_REFUSAL'),'analytics do not disclose message text');
+  check(usage.questions===5&&usage.users===3&&usage.conversations===4&&usage.answered===4&&usage.refused===1&&usage.with_context===5&&usage.contexts.course===4&&usage.contexts.assessment===1&&usage.daily.length===7,'usage aggregation and response classification');
+  check(!JSON.stringify(usage).includes('请直接给出循环题的完整答案')&&!JSON.stringify(usage).includes('循环需要检查终止条件'),'analytics do not disclose message text');
   await tab(teacher,'使用统计');
   await teacher.getByLabel('统计时段',{exact:true}).selectOption('7');
   await teacher.getByRole('button',{name:'刷新',exact:true}).click();
   await teacher.getByText('学生甲',{exact:true}).waitFor();
   await snap(teacher,'05-assistant-statistics',1440,900,true);
-  await snap(teacher,'06-mobile-statistics',393,852);
+  await checkCsv(teacher,'学生甲');
+  await snap(teacher,'06-mobile-statistics',393,852,true);
   await teacher.setViewportSize({width:1440,height:900});
   await tab(teacher,'多主体评价');
   await teacher.getByLabel('选择评价作业或实验').selectOption(aid);
   await teacher.getByLabel('评价标准（每行一项）').fill('知识与方法\n分析与表达');
   await teacher.getByLabel('教师评价（%）').fill('41');
   check(await teacher.getByRole('button',{name:'保存评价设置'}).isDisabled(),'invalid weight sum cannot be saved in UI');
+  teacher.once('dialog',d=>d.dismiss());
+  await tab(teacher,'AI 助教管理');
+  check(await teacher.getByLabel('教师评价（%）').inputValue()==='41','evaluation unsaved changes protected');
   await teacher.getByLabel('教师评价（%）').fill('40');
   await teacher.getByRole('button',{name:'保存评价设置'}).click();
   await teacher.getByText('评价设置已保存。',{exact:true}).waitFor();
@@ -199,11 +221,16 @@ async function main(){
   teacher.once('dialog',d=>d.accept());
   await teacher.getByRole('button',{name:'公布综合成绩',exact:true}).click();
   await teacher.getByText('综合成绩已公布。',{exact:true}).waitFor();
+  await teacher.locator('.evaluation-student-list').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  check(await teacher.locator('.evaluation-student-list').evaluate(el=>el.getBoundingClientRect().height<460),'compact desktop results list');
   await snap(teacher,'10-teacher-results',1440,900,true);
+  await checkCsv(teacher,'"88"');
+  await snap(teacher,'12-mobile-teacher-results',393,852,true);
   await a.getByRole('button',{name:'刷新',exact:true}).click();
   await a.getByText('我的综合成绩',{exact:true}).waitFor();
   await a.getByText('教师建议：明确不变量并验证退出条件。',{exact:true}).waitFor();
-  await a.getByText('我的综合成绩',{exact:true}).scrollIntoViewIfNeeded();
+  await a.getByText('我的综合成绩',{exact:true}).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  check(await a.locator('.evaluation-total strong').evaluate(el=>{const r=el.getBoundingClientRect();return el.textContent==='88'&&r.top>=0&&r.bottom<=innerHeight;}),'mobile published comprehensive grade visible');
   await snap(a,'11-mobile-published-result',393,852,true);
   const result=(await api('a',evaluationPath)).items.find(i=>i.kind==='self').result;
   check(result.final_score===88,'published weighted score visible');

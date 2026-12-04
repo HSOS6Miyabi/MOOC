@@ -22,7 +22,7 @@ export default function Classroom({classroom,userId,admin,onBack}:{classroom:Cla
  const manage=admin||info.owner_id===userId||info.my_role==='teacher';
  const dirtyDraft=useRef(false);
  const changeDirty=useCallback((value:boolean)=>{dirtyDraft.current=value;},[]);
- const canNavigate=()=>!dirtyDraft.current||window.confirm('教学草稿有未保存的修改，是否放弃？');
+ const canNavigate=()=>!dirtyDraft.current||window.confirm('当前页面有未保存的修改，是否放弃？');
  async function load(){try{setInfo(await request(`/classes/${info.id}`));setCollections((await request(`/classes/${info.id}/collections`)).items);}catch(e){setError((e as Error).message);}}
  async function loadMembers(){try{setMembers((await request(`/classes/${info.id}/members`)).items);setInvites((await request(`/classes/${info.id}/invites`)).items);}catch(e){setError((e as Error).message);}}
  useEffect(()=>{void load();},[classroom.id]);
@@ -33,8 +33,8 @@ export default function Classroom({classroom,userId,admin,onBack}:{classroom:Cla
  {tab==='content'&&<>{manage&&!selected&&<Panel title="关联共享集合"><div className="inline-form"><select aria-label="共享集合" value={collectionId} onChange={e=>setCollectionId(e.target.value)}><option value="">选择课程集或资料集</option>{available.map(c=><option key={c.id} value={c.id}>{c.name} · {c.kind==='course'?'课程集':'资料集'}</option>)}</select><button disabled={!collectionId} onClick={async()=>{try{await request(`/classes/${info.id}/collections`,'POST',{collection_id:collectionId});await load();setNotice('共享集合已关联。');}catch(e){setError((e as Error).message);}}}><Plus size={16}/>关联</button></div></Panel>}
  {!selected?<div className="grid classroom-grid">{collections.map(c=><button key={c.id} className="class-card" onClick={()=>void open(c)}><div className="card-body"><BookOpen color="#2563eb"/><h2>{c.name}</h2><p>{c.description}</p><span className="card-action">{c.kind==='course'?'进入课程集':'查看资料集'}</span></div></button>)}{collections.length===0&&<Panel><Empty>还没有开放的课程或资料。</Empty></Panel>}</div>:<><div className="section-actions"><button className="text-button" onClick={()=>{setSelected(null);setCourse(null);}}>← 全部集合</button><strong>{selected.name}</strong></div><div>{manage&&<ClassCollectionSettings key={selected.id} classId={info.id} collection={selected} onSaved={value=>{setSelected(value);void load();}} onUnlinked={()=>{setSelected(null);setCourse(null);void load();}}/>}</div><div className="learning-layout"><nav className="course-list">{courses.map(c=><button key={c.id} className={course?.id===c.id?'selected':''} onClick={()=>setCourse(c)}><small>{c.chapter}</small><span>{c.title}</span></button>)}{courses.length===0&&<p className="muted">暂无内容</p>}</nav><div>{course?<><LearningContent key={course.id} course={course} classId={info.id} allowDownload={selected.allow_download!==false}/><Panel><Discussion classId={info.id} itemId={course.id} kind={selected.kind} userId={userId} manage={manage}/></Panel></>:<Panel><Empty>从左侧选择一节课程开始学习。</Empty></Panel>}</div></div></>}
  </>}
- {tab==='evaluation'&&<Evaluation key={info.id} classId={info.id} manage={manage}/>}
- {tab==='assistant'&&manage&&<AssistantCenter key={info.id} classId={info.id}/>}
+ {tab==='evaluation'&&<Evaluation key={info.id} classId={info.id} manage={manage} onDirtyChange={changeDirty}/>}
+ {tab==='assistant'&&manage&&<AssistantCenter key={info.id} classId={info.id} onDirtyChange={changeDirty}/>}
  {tab==='teaching'&&manage&&<TeachingWorkspace key={info.id} classId={info.id} onDirtyChange={changeDirty}/>}
   {tab==='construction'&&manage&&<Construction key={info.id} classId={info.id}/>}
   {tab==='statistics'&&<Statistics classId={info.id} manage={manage}/>}

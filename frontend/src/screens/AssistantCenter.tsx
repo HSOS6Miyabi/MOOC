@@ -7,7 +7,7 @@ import Chart from '../components/Chart';
 
 type Settings={name:string;welcome:string;instructions:string;enabled:boolean;configured:boolean;dify_mode:string|null};
 type Usage={days:number;questions:number;users:number;conversations:number;answered:number;refused:number;failed:number;pending:number;with_context:number;daily:{date:string;questions:number;users:number}[];contexts:{course:number;assessment:number;class:number};members:{user_id:string;display_name:string;questions:number;conversations:number;answered:number}[]};
-export default function AssistantCenter({classId}:{classId:string}){
+export default function AssistantCenter({classId,onDirtyChange}:{classId:string;onDirtyChange?:(value:boolean)=>void}){
  const [tab,setTab]=useState('usage'),[days,setDays]=useState(30),[data,setData]=useState<Usage|null>(null),[settings,setSettings]=useState<Settings|null>(null),[saved,setSaved]=useState<Settings|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[filter,setFilter]=useState(''),[page,setPage]=useState(0);
  const base=`/classes/${classId}` as const;
  const refresh=useCallback(async(signal?:AbortSignal)=>{
@@ -21,8 +21,9 @@ export default function AssistantCenter({classId}:{classId:string}){
  },[base,days]);
  useEffect(()=>{const controller=new AbortController();void refresh(controller.signal);return()=>controller.abort();},[refresh]);
  const dirty=!!settings&&!!saved&&['name','welcome','instructions','enabled'].some(k=>settings[k as keyof Settings]!==saved[k as keyof Settings]);
+ useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
  const members=useMemo(()=>data?.members.filter(m=>m.display_name.toLowerCase().includes(filter.toLowerCase()))||[],[data,filter]);
- const option=useMemo(()=>({grid:{left:46,right:16,top:42,bottom:32},legend:{data:['提问次数','使用人数']},xAxis:{type:'category',data:data?.daily.map(d=>d.date.slice(5))||[],axisLabel:{hideOverlap:true}},yAxis:{type:'value',minInterval:1},series:[{name:'提问次数',type:'bar',data:data?.daily.map(d=>d.questions)||[],itemStyle:{color:'#2563eb',borderRadius:[4,4,0,0]}},{name:'使用人数',type:'line',data:data?.daily.map(d=>d.users)||[],itemStyle:{color:'#059669'},smooth:true}]}),[data]);
+ const option=useMemo(()=>({grid:{left:46,right:16,top:42,bottom:32},legend:{data:['提问次数','使用人数']},xAxis:{type:'category',data:data?.daily.map(d=>d.date.slice(5))||[],axisLabel:{hideOverlap:true}},yAxis:{type:'value',minInterval:1},series:[{name:'提问次数',type:'bar',data:data?.daily.map(d=>d.questions)||[],itemStyle:{color:'#2563eb',borderRadius:[4,4,0,0]}},{name:'使用人数',type:'line',data:data?.daily.map(d=>d.users)||[],itemStyle:{color:'#059669'},smooth:false}]}),[data]);
  const update=(patch:Partial<Settings>)=>{setSettings(value=>value?{...value,...patch}:value);setNotice('');};
  async function save(){
   if(!settings||saving)return;setSaving(true);setError('');setNotice('');
@@ -33,7 +34,7 @@ export default function AssistantCenter({classId}:{classId:string}){
  <Tabs value={tab} onChange={value=>{if(!dirty||window.confirm('助教设置有未保存的修改，是否放弃？')){if(dirty)setSettings(saved);setTab(value);setNotice('');}}} tabs={[{id:'usage',label:'使用统计'},{id:'settings',label:'助教设置'}]}/>
  <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  {tab==='settings'&&settings&&<Panel title="助教基本设置"><form onSubmit={e=>{e.preventDefault();void save();}}><fieldset className="course-feature-fieldset" disabled={saving}>
- <div className="section-actions"><span className="pill">{saved?.enabled?'已启用':'已暂停'} · {settings.configured?'模型已配置':'模型未配置'}</span><span className="muted">{settings.dify_mode==='dataset'?'Dify 知识库检索':settings.dify_mode==='chat'?'Dify 对话应用':'本班课程资料检索'}</span></div>
+ <div className="assistant-status-row"><span className="pill">{saved?.enabled?'已启用':'已暂停'} · {settings.configured?'模型已配置':'模型未配置'}</span><span className="muted">{settings.dify_mode==='dataset'?'Dify 知识库检索':settings.dify_mode==='chat'?'Dify 对话应用':'本班课程资料检索'}</span></div>
  <label className="checkbox"><input type="checkbox" checked={settings.enabled} onChange={e=>update({enabled:e.target.checked})}/>启用本教学班 AI 助教</label>
  <label>助教名称<input required maxLength={80} value={settings.name} onChange={e=>update({name:e.target.value})}/></label>
  <label>欢迎语<textarea rows={3} maxLength={500} value={settings.welcome} onChange={e=>update({welcome:e.target.value})} placeholder="例如：欢迎学习 Java 程序设计，告诉我你遇到的困难。"/></label>

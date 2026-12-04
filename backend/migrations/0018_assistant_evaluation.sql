@@ -7,6 +7,7 @@ CREATE TABLE class_assistant_settings (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE ai_messages ADD COLUMN context_count integer NOT NULL DEFAULT 0 CHECK(context_count BETWEEN 0 AND 3);
+ALTER TABLE ai_messages ADD COLUMN context jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(context)='object');
 ALTER TABLE ai_messages ADD COLUMN response_status text CHECK(response_status IN ('pending','answered','refused','failed'));
 WITH sequence AS (
  SELECT id,role,lead(role) OVER w AS next_role,lead(content) OVER w AS next_content

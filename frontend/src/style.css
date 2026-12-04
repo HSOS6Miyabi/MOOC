@@ -473,9 +473,32 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .evaluation-weight-display span,.evaluation-components span,.evaluation-components small{font-size:13px;color:#64748b}
 .evaluation-weight-display strong{font-size:23px;color:#1e40af}
 .evaluation-components strong{font-size:17px}
-.evaluation-student-list{display:grid;gap:14px}
-.evaluation-student{border:1px solid #e2e8f0;border-radius:12px;padding:16px;min-width:0}
-.evaluation-student .section-actions{margin:0 0 10px}
+.evaluation-student-list{display:grid;gap:0;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}
+.evaluation-student,.evaluation-list-heading{display:grid;grid-template-columns:minmax(100px,1.1fr) minmax(85px,.9fr) repeat(4,minmax(66px,.8fr)) minmax(115px,auto);align-items:center;gap:12px;padding:12px;min-width:0}
+.evaluation-list-heading{background:#f4f7fb;color:#475569;font-weight:600;font-size:13px}
+.evaluation-list-heading small,.evaluation-list-component small{display:block;font-size:12px;color:#64748b;margin-top:4px}
+.evaluation-student{border-top:1px solid #e2e8f0}
+.evaluation-student-name,.evaluation-list-component{min-width:0;overflow-wrap:anywhere}
+.evaluation-list-component strong{font-size:14px;font-weight:600}
+.evaluation-list-total strong{font-size:18px;color:#1d4ed8}
+.evaluation-list-action{text-align:right}
+.evaluation-list-action button{white-space:nowrap;font-size:13px}
+.evaluation-mobile-label{display:none}
+.evaluation-list-missing{grid-column:1/-1;font-size:12px;color:#64748b}
+.assistant-status-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 18px}
+.assistant-status-row .pill{display:inline-flex;align-items:center;margin:0;padding:6px 10px;border-radius:16px;background:#eff6ff;color:#1e40af;font-size:13px}
+.ai-history-context{margin-top:6px}
+.ai-history-context summary{cursor:pointer;font-size:12px;color:#475569}
+.ai-history-context pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:180px;overflow:auto;margin:5px 0 10px}
+@media(max-width:1180px){
+.evaluation-list-heading{display:none}
+.evaluation-student-list{gap:10px;border:0;overflow:visible}
+.evaluation-student{grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #e2e8f0;border-radius:10px;gap:10px}
+.evaluation-mobile-label{display:block;color:#64748b;font-size:12px;margin-bottom:4px}
+.evaluation-list-total{text-align:right}
+.evaluation-list-component{padding:10px;background:#f4f7fb;border-radius:7px}
+.evaluation-list-action{grid-column:1/-1}
+}
 .evaluation-student-number{display:block;margin-top:4px}
 .evaluation-total{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0}
 .evaluation-total strong{font-size:22px;color:#1d4ed8}
@@ -495,4 +518,4 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .evaluation-rubric{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:14px}
 .evaluation-preview-score{font-size:15px;color:#1d4ed8}
 @media(max-width:1000px){.course-feature-grid{grid-template-columns:minmax(0,1fr)}.evaluation-weights,.evaluation-weight-display,.evaluation-components{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:760px){.course-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.course-metric{padding:13px}.course-inline-label{flex-wrap:wrap}.evaluation-student{padding:12px}.evaluation-student .section-actions button{padding:9px 11px;font-size:13px}.evaluation-task{padding:12px}.evaluation-task button{padding:9px 10px;font-size:13px}.evaluation-total strong{font-size:20px}.ai-history-toolbar{padding:7px 12px}.evaluation-rubric{gap:10px}}
+@media(max-width:760px){.course-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.course-metric{padding:13px}.course-inline-label{flex-wrap:wrap}.evaluation-student{padding:12px}.evaluation-list-action button{padding:9px 11px;font-size:13px}.evaluation-task{padding:12px}.evaluation-task button{padding:9px 10px;font-size:13px}.evaluation-total strong{font-size:20px}.ai-history-toolbar{padding:7px 12px}.evaluation-rubric{gap:10px}}

@@ -127,7 +127,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
    const pendingId='pending-ai-'+crypto.randomUUID();
-   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount},{id:pendingId,role:'assistant',content:'',sources:[]}]);
+   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,role:'assistant',content:'',sources:[]}]);
    let complete=false;
    await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
     if(current!==generation.current)return;
@@ -168,14 +168,14 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
    <div className="ai-history-toolbar"><button type="button" className="secondary" disabled={!classId||busy||restoring||historyBusy} onClick={()=>historyOpen?setHistoryOpen(false):void loadHistory()}><History size={15}/>{historyOpen?'返回对话':'历史会话'}</button><button type="button" className="text-button" disabled={!classId||busy||restoring} onClick={newConversation}>开始新对话</button></div>
    <div className="ai-messages" aria-live="polite">
-    {historyOpen?<div className="ai-history-list"><h3>当前学习场景的历史会话</h3>{historyItems.length===0&&<p className="muted">还没有历史会话。</p>}{historyItems.map(item=><button type="button" className={'ai-history-entry'+(conversation===item.id?' selected':'')} disabled={restoring} key={item.id} onClick={()=>void selectHistory(item.id)}><strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleString()}</small></button>)}{historyMore&&<button className="secondary" disabled={historyBusy} onClick={()=>void loadHistory(true)}>加载更多会话</button>}</div>:<>
+    {historyOpen?<div className="ai-history-list"><h3>当前学习场景的历史会话</h3>{historyItems.length===0&&<p className="muted">还没有历史会话。</p>}{historyItems.map(item=><button type="button" className={'ai-history-entry'+(conversation===item.id?' selected':'')} disabled={restoring} key={item.id} onClick={()=>void selectHistory(item.id)}><strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}</small></button>)}{historyMore&&<button className="secondary" disabled={historyBusy} onClick={()=>void loadHistory(true)}>加载更多会话</button>}</div>:<>
     {messageMore&&<button type="button" className="text-button" disabled={restoring||busy} onClick={()=>void olderMessages()}>加载更早的消息</button>}
     {welcome&&<p className="ai-welcome">{welcome}</p>}
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
      <small>{message.role==='user'?'我':'AI 助教'}</small>
      <p>{message.content}</p>
-     {message.context_count>0&&<small className="muted">已附带 {message.context_count} 项上下文</small>}
+     {message.context_count>0&&<><small className="muted">已附带 {message.context_count} 项上下文</small>{message.context&&[message.context.selected_text,message.context.error,message.context.code].some(Boolean)&&<details className="ai-history-context"><summary>查看附加内容</summary>{([["selected_text","选中文本"],["error","报错"],["code","代码"]] as const).map(([key,label])=>message.context[key]&&<div key={key}><small>{label}</small><pre>{message.context[key]}</pre></div>)}</details>}</>}
      {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,index:number)=><span key={(source.item_id||source.assessment_id||'source')+'-'+index}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
     </div>)}
     {busy&&<p className="muted">正在思考…</p>}
