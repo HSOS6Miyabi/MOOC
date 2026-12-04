@@ -26,6 +26,9 @@ async function main(){
   return page;
  }
  async function geometry(page,name){
+  // Let responsive media queries, React updates and chart resizing complete.
+  await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth+1,{},{timeout:5000});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const g=await page.evaluate(()=>({w:innerWidth,doc:document.documentElement.scrollWidth}));
   check(name+' has no page overflow',g.doc<=g.w+1);
  }
@@ -216,7 +219,7 @@ async function main(){
   await section('personal-statistics-and-ai',async()=>{
   const student=await rolePage('student');await openClass(student);
   await tab(student,'学习与成绩统计');await student.locator('canvas').first().waitFor();await snap(student,'19-personal-statistics');
-  await student.setViewportSize({width:390,height:720});const filters=student.getByRole('button',{name:/筛选条件/});check('statistics filters collapse on mobile',await filters.getAttribute('aria-expanded')==='false');await filters.click();await mobile(student,'19b-statistics-filters');await filters.click();await student.setViewportSize({width:1440,height:900});
+  await student.setViewportSize({width:390,height:720});const filters=student.getByRole('button',{name:/筛选条件/});await student.waitForFunction(()=>document.querySelector('.filter-toggle')?.getAttribute('aria-expanded')==='false');check('statistics filters collapse on mobile',await filters.getAttribute('aria-expanded')==='false');await filters.click();await mobile(student,'19b-statistics-filters');await filters.click();await student.setViewportSize({width:1440,height:900});
   await student.getByRole('button',{name:'问 AI'}).click();
   await student.getByRole('button',{name:'附加报错或代码'}).click();
   await student.getByLabel('我的代码').fill('public class Main { public static void main(String[] args) {} }');
