@@ -89,6 +89,13 @@ try{
  assert.equal(strict.digital_video_count,1);
  await req('teacher',c,'PATCH',{credits:2,strict:true,version:strict.profile.version,records:[{kind:'knowledge',title:'Foreign',resource_ids:[randomUUID()]}]},400);
  assert.equal(strict.metrics.find(x=>x.key==='knowledge').target,160);
+ sql("DELETE FROM class_collections WHERE class_id='"+classId+"' AND collection_id='"+collection+"'");
+ const stale=await req('teacher',c,'PATCH',{credits:2,strict:true,version:strict.profile.version,records:strict.profile.records});
+ assert.equal(stale.knowledge[0].resource_count,0);
+ assert.equal(stale.digital_video_count,0);
+ assert.equal(stale.metrics.find(x=>x.key==='video').actual,0);
+ sql("INSERT INTO class_collections(class_id,collection_id) VALUES ('"+classId+"','"+collection+"')");
+ assert.equal((await req('teacher',c)).knowledge[0].resource_count,1);
  await req('teacher',c,'PATCH',{credits:2,strict:true,version:profile.profile.version,records:[]},409);
  assert.ok((await req('admin','/admin/overview')).counts.users>=4);
  const directory=await req('admin','/admin/directory?search=teaching-teacher-'+suffix+'&filter=teacher');

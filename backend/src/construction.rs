@@ -499,10 +499,10 @@ pub async fn save(
             "建设记录已更新，请重新加载".into(),
         ));
     }
-    let allowed: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>("SELECT i.id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE cc.class_id=$1")
+    let allowed: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>("SELECT i.id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE cc.class_id=$1 UNION SELECT v.value::uuid FROM construction_profiles p CROSS JOIN LATERAL jsonb_array_elements(p.records) r CROSS JOIN LATERAL jsonb_array_elements_text(r->'resource_ids') v(value) WHERE p.class_id=$1")
         .bind(class).fetch_all(&mut *tx).await?.into_iter().collect();
     let teacher_ids: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
-        "SELECT user_id FROM members WHERE class_id=$1 AND role='teacher'",
+        "SELECT user_id FROM members WHERE class_id=$1 AND role='teacher' UNION SELECT (r->>'member_id')::uuid FROM construction_profiles p CROSS JOIN LATERAL jsonb_array_elements(p.records) r WHERE p.class_id=$1 AND r->>'member_id' IS NOT NULL",
     )
     .bind(class)
     .fetch_all(&mut *tx)
