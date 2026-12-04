@@ -42,6 +42,7 @@ try{
  "INSERT INTO items(id,collection_id,title,kind,asset_id,body_markdown) VALUES ('"+video+"','"+collection+"','Java lecture','video','"+asset+"','Java teaching source'),('"+randomUUID()+"','"+collection+"','Duplicate video','video','"+asset+"','');"+
  "INSERT INTO jobs(id,kind,payload,status,owner_id,class_id,error) VALUES ('"+job+"','video','{}','failed','"+teacher+"','"+classId+"','synthetic failure');");
  const w='/classes/'+classId+'/teaching-drafts',c='/classes/'+classId+'/construction';
+ await req('admin','/admin/ai-settings','PATCH',{base_url:'http://127.0.0.1:'+modelPort+'/v1',model:'test-teaching-model',api_key:'test-secret',assistant_rate_limit_per_minute:30});
  await req('student',w,'GET',undefined,403);await req('outsider',w,'GET',undefined,403);
  await req('student',c,'GET',undefined,403);await req('outsider',c,'GET',undefined,403);
  await req('teacher','/admin/overview','GET',undefined,403);
@@ -97,6 +98,10 @@ try{
  await req('admin','/jobs/'+job+'/retry','POST',{});
  await req('admin','/jobs/'+job+'/cancel','POST',{});
  assert.equal((await req('admin','/jobs/'+job)).status,'cancelled');
+ assert.ok((await req('admin','/admin/audit?search=job_cancelled')).total>=1);
+ assert.ok((await req('admin','/admin/audit?search=job_retried')).total>=1);
+ assert.equal((await req('admin','/classes/'+classId+'/settings','PATCH',{name:'Teaching '+suffix,description:'Updated',archived:true})).archived,true);
+ assert.ok((await req('admin','/admin/audit?search=class_settings_updated')).total>=1);
  await req('admin','/admin/users','POST',{user_id:outsider,role:'student'});
  assert.ok((await req('admin','/admin/audit?search=admin_role_updated')).total>=1);
  await req('admin','/admin/ai-test','POST',{});
@@ -107,6 +112,6 @@ try{
  if(proc){proc.kill();await Promise.race([new Promise(resolve=>proc.once('exit',resolve)),delay(2000)]);}
  await new Promise(resolve=>model.close(resolve));
  // Isolated CI database. Remove only this test's records.
- try{sql("DELETE FROM audit_log WHERE actor_id IN ('"+admin+"','"+teacher+"') OR class_id IN ('"+classId+"','"+otherClass+"'); DELETE FROM jobs WHERE id='"+job+"'; DELETE FROM question_bank WHERE class_id='"+classId+"'; DELETE FROM members WHERE class_id IN ('"+classId+"','"+otherClass+"'); DELETE FROM class_collections WHERE class_id='"+classId+"'; DELETE FROM item_revisions WHERE item_id IN (SELECT id FROM items WHERE collection_id='"+collection+"'); DELETE FROM items WHERE collection_id='"+collection+"'; DELETE FROM collections WHERE id='"+collection+"'; DELETE FROM assets WHERE id='"+asset+"'; DELETE FROM classes WHERE id IN ('"+classId+"','"+otherClass+"'); DELETE FROM sessions WHERE user_id IN ('"+teacher+"','"+student+"','"+outsider+"','"+admin+"'); DELETE FROM users WHERE id IN ('"+teacher+"','"+student+"','"+outsider+"','"+admin+"');");}catch(e){console.error('Fixture cleanup:',e.message);}
+ try{sql("DELETE FROM system_settings WHERE updated_by=\'"+admin+"\'; DELETE FROM audit_log WHERE actor_id IN ('"+admin+"','"+teacher+"') OR class_id IN ('"+classId+"','"+otherClass+"'); DELETE FROM jobs WHERE id='"+job+"'; DELETE FROM question_bank WHERE class_id='"+classId+"'; DELETE FROM members WHERE class_id IN ('"+classId+"','"+otherClass+"'); DELETE FROM class_collections WHERE class_id='"+classId+"'; DELETE FROM item_revisions WHERE item_id IN (SELECT id FROM items WHERE collection_id='"+collection+"'); DELETE FROM items WHERE collection_id='"+collection+"'; DELETE FROM collections WHERE id='"+collection+"'; DELETE FROM assets WHERE id='"+asset+"'; DELETE FROM classes WHERE id IN ('"+classId+"','"+otherClass+"'); DELETE FROM sessions WHERE user_id IN ('"+teacher+"','"+student+"','"+outsider+"','"+admin+"'); DELETE FROM users WHERE id IN ('"+teacher+"','"+student+"','"+outsider+"','"+admin+"');");}catch(e){console.error('Fixture cleanup:',e.message);}
  rmSync(storage,{recursive:true,force:true});
 }
