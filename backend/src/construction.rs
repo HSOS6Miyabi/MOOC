@@ -307,17 +307,71 @@ async fn snapshot(app: &App, class: Uuid) -> Result<Value> {
         .bind(class).fetch_all(&app.db).await?;
     let teacher_ids: BTreeSet<&str> = teachers.iter().filter_map(|v| v["id"].as_str()).collect();
     let team = teachers.len() as f64;
-    let training: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="training" && r["hours"].as_f64().unwrap_or(0.0)>0.0 && r["outcome"].as_str().is_some_and(|s|!s.is_empty()) && r["reference"].as_str().is_some_and(|s|!s.is_empty())).filter_map(|r|r["member_id"].as_str()).filter(|id|teacher_ids.contains(id)).collect();
-    let tasks: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="resource_task" && r["reference"].as_str().is_some_and(|s|!s.is_empty())).filter_map(|r|r["member_id"].as_str()).filter(|id|teacher_ids.contains(id)).collect();
-    let phases: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="teaching_phase" && r["reference"].as_str().is_some_and(|s|!s.is_empty())).filter_map(|r|r["phase"].as_str()).collect();
-    let case_met = records.iter().filter(|r|r["kind"]=="application_case" && r["reference"].as_str().is_some_and(|s|!s.is_empty()) && r["characters"].as_u64().unwrap_or(0)>=2000 && r["video_minutes"].as_f64().unwrap_or(0.0)>=3.0).count() as f64;
-    let warning_met = records.iter().filter(|r|r["kind"]=="warning_policy" && r["reference"].as_str().is_some_and(|s|!s.is_empty()) && r["threshold"].as_str().is_some_and(|s|!s.is_empty()) && r["response_hours"].as_f64().unwrap_or(0.0)>0.0).count() as f64;
+    let training: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| {
+            r["kind"] == "training"
+                && r["hours"].as_f64().unwrap_or(0.0) > 0.0
+                && r["outcome"].as_str().is_some_and(|s| !s.is_empty())
+                && r["reference"].as_str().is_some_and(|s| !s.is_empty())
+        })
+        .filter_map(|r| r["member_id"].as_str())
+        .filter(|id| teacher_ids.contains(id))
+        .collect();
+    let tasks: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| {
+            r["kind"] == "resource_task" && r["reference"].as_str().is_some_and(|s| !s.is_empty())
+        })
+        .filter_map(|r| r["member_id"].as_str())
+        .filter(|id| teacher_ids.contains(id))
+        .collect();
+    let phases: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| {
+            r["kind"] == "teaching_phase" && r["reference"].as_str().is_some_and(|s| !s.is_empty())
+        })
+        .filter_map(|r| r["phase"].as_str())
+        .collect();
+    let case_met = records
+        .iter()
+        .filter(|r| {
+            r["kind"] == "application_case"
+                && r["reference"].as_str().is_some_and(|s| !s.is_empty())
+                && r["characters"].as_u64().unwrap_or(0) >= 2000
+                && r["video_minutes"].as_f64().unwrap_or(0.0) >= 3.0
+        })
+        .count() as f64;
+    let warning_met = records
+        .iter()
+        .filter(|r| {
+            r["kind"] == "warning_policy"
+                && r["reference"].as_str().is_some_and(|s| !s.is_empty())
+                && r["threshold"].as_str().is_some_and(|s| !s.is_empty())
+                && r["response_hours"].as_f64().unwrap_or(0.0) > 0.0
+        })
+        .count() as f64;
     let assessment: Value = sqlx::query_scalar("SELECT jsonb_build_object('students',count(*),'evaluated',count(*) FILTER(WHERE EXISTS(SELECT 1 FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=m.user_id AND a.class_id=m.class_id AND a.mode IN ('homework','lab') AND a.published AND NOT a.deleted AND t.status<>'working' AND t.score IS NOT NULL))) FROM members m WHERE m.class_id=$1 AND m.role='student' AND m.status='active'")
         .bind(class).fetch_one(&app.db).await?;
     let ai: Value = sqlx::query_scalar("SELECT jsonb_build_object('conversations',(SELECT count(*) FROM ai_conversations WHERE class_id=$1),'messages',(SELECT count(*) FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id WHERE c.class_id=$1),'users',(SELECT count(DISTINCT user_id) FROM ai_conversations WHERE class_id=$1))")
         .bind(class).fetch_one(&app.db).await?;
-    let digital_video_ids: BTreeSet<&str> = records.iter().filter(|r| r["kind"]=="digital_video" && r["reference"].as_str().is_some_and(|s|!s.is_empty())).flat_map(|r|r["resource_ids"].as_array().into_iter().flatten()).filter_map(|v|v.as_str()).collect();
-    let digital_videos = resources.iter().filter(|r| r["kind"]=="video" && r["id"].as_str().is_some_and(|id|digital_video_ids.contains(id))).count();
+    let digital_video_ids: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| {
+            r["kind"] == "digital_video" && r["reference"].as_str().is_some_and(|s| !s.is_empty())
+        })
+        .flat_map(|r| r["resource_ids"].as_array().into_iter().flatten())
+        .filter_map(|v| v.as_str())
+        .collect();
+    let digital_videos = resources
+        .iter()
+        .filter(|r| {
+            r["kind"] == "video"
+                && r["id"]
+                    .as_str()
+                    .is_some_and(|id| digital_video_ids.contains(id))
+        })
+        .count();
     metrics.extend([
         metric(
             "teaching_phases",
@@ -447,13 +501,27 @@ pub async fn save(
     }
     let allowed: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>("SELECT i.id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE cc.class_id=$1")
         .bind(class).fetch_all(&mut *tx).await?.into_iter().collect();
-    let teacher_ids: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM members WHERE class_id=$1 AND role='teacher'")
-        .bind(class).fetch_all(&mut *tx).await?.into_iter().collect();
+    let teacher_ids: BTreeSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
+        "SELECT user_id FROM members WHERE class_id=$1 AND role='teacher'",
+    )
+    .bind(class)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
     for r in &records {
-        if r["resource_ids"].as_array().into_iter().flatten().any(|v| v.as_str().and_then(|s|s.parse::<Uuid>().ok()).is_none_or(|id|!allowed.contains(&id))) {
+        if r["resource_ids"].as_array().into_iter().flatten().any(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<Uuid>().ok())
+                .is_none_or(|id| !allowed.contains(&id))
+        }) {
             return Err(bad("关联资源不属于本教学班"));
         }
-        if r["member_id"].as_str().and_then(|s|s.parse::<Uuid>().ok()).is_some_and(|id|!teacher_ids.contains(&id)) {
+        if r["member_id"]
+            .as_str()
+            .and_then(|s| s.parse::<Uuid>().ok())
+            .is_some_and(|id| !teacher_ids.contains(&id))
+        {
             return Err(bad("关联教师不属于本教学班"));
         }
     }
