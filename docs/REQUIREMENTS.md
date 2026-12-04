@@ -2,12 +2,12 @@
 
 CI run #361 已验证统一文件存储接口、独立浏览器编码工作页、全站助教入口、正式判题 SSE、服务器编码器能力及六种浏览器配置下的主要教学流程。
 
-CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。23 项需求中，18 项已通过完整流程验收；R02、R09、R17、R18、R22 待测试。移动端验收采用对应尺寸的 Playwright 移动设备配置。
+CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。23 项需求中，19 项已通过完整流程验收；R09、R17、R18、R22 待测试。CAS/LDAP 验收使用独立实际认证服务，移动端验收使用对应尺寸的 Playwright 移动设备配置。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
 | R01 | 教学班创建、设置、成员、协作教师、同一账号跨班角色及班间隔离 | 已验证（CI run #361） | tests/classroom_identity_http.ps1、动态三角色 UI |
-| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 待测试（独立 CAS/LDAP 实际服务器；模拟协议、统一身份与同步策略已由 CI run #361 验证） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；独立实际服务器集成测试 |
+| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 已验证（CI run #372，Apereo CAS 7.3.8.3 和 OpenLDAP 2.6.10 实际服务，40 项检查通过） | tests/real_identity_integration.py、tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1、[认证专项报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47354677270/artifacts/15852261178) |
 | R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
 | R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
 | R05 | 视频播放、倍速、字幕、续播、Office/PDF/XLSX 翻页、缩放、搜索与工作表预览 | 已验证（CI run #361） | 媒体 Worker、浏览器媒体、动态 UI |

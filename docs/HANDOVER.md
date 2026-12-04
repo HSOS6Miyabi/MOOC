@@ -12,7 +12,7 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 原始实施计划已完成逐项复核。CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整验证记录，12 个任务及最终 `Full validation` 全部成功。OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入该完整流程。
 
-待验证项目包括 CAS/LDAP 实际服务器、真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2 及实际模型服务。移动端已通过 CI run #370 的 Pixel 7 和 iPhone 15 对应尺寸流程检查，R16 验收通过。
+待验证项目包括真实 NVIDIA H.264/HEVC NVENC、WSL2 Ubuntu2/cgroup v2 及实际模型服务。CAS/LDAP 已通过 CI run #372 的独立 Apereo CAS 和 OpenLDAP 实际服务集成测试，R02 验收通过。移动端已通过 CI run #370 的 Pixel 7 和 iPhone 15 对应尺寸流程检查，R16 验收通过。
 
 ## 配置清单
 
@@ -30,6 +30,8 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 ## 验证要求
 
+`tests/real_identity_integration.py` 在 CI 中启动 Apereo CAS 与 OpenLDAP 独立实际服务器，执行真实登录及目录查询流程。认证专项已通过 40 项检查，并作为 `Full validation` 的必需任务。
+
 CI run #361 已完成当前托管环境能够执行的完整流程。后续代码改动仍需按照受影响范围重新执行相应测试，未经完整流程验证的新增或修改模块应在台账中保持“待测试”。
 
 当前仍有以下独立待测试工作：
@@ -37,7 +39,6 @@ CI run #361 已完成当前托管环境能够执行的完整流程。后续代�
 - 实际模型服务：验证助教、代码质量审阅、引用、评分格式及限制策略。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
-- CAS/LDAP 实际服务器：完成独立服务注册、登录、统一身份、属性映射及三种同步策略检查。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
 
 ## 构建缓存
