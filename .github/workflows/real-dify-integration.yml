@@ -1,0 +1,98 @@
+name: Real Dify integration
+on:
+  push:
+    paths:
+      - tests/real_dify_integration.py
+      - tests/real-dify/**
+      - .github/workflows/real-dify-integration.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-dify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-dify:
+    name: Official Dify Dataset and Chat API
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-dify-test
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://smartcourse:smartcourse-dify-test@127.0.0.1:5432/smartcourse
+      ADMIN_TOKEN: smartcourse-dify-integration-test
+      DIFY_TEST_VERSION: '1.14.2'
+      DIFY_TEST_URL: http://127.0.0.1:18080
+      AI_BASE_URL: http://127.0.0.1:11435/v1
+      AI_MODEL: qwen2.5:7b-instruct-q4_K_M
+      DIFY_EMBEDDING_MODEL: nomic-embed-text:latest
+      AI_API_KEY: ollama
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compute Rust toolchain cache key
+        id: toolchain
+        run: echo "digest=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore tested backend binary
+        id: binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: smartcourse-tested-backend-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'backend/**') }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.binary.outputs.cache-hit != 'true'
+        with:
+          shared-key: smartcourse-ci
+      - name: Build or restore MOOC
+        run: |
+          if [ -f .local/build-cache/backend/smartcourse ]; then
+            mkdir -p target/debug
+            install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          else
+            cargo build --workspace --locked
+          fi
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          python3 -m py_compile tests/real_dify_integration.py
+          bash -n tests/real-dify/start.sh
+      - name: Restore actual inference model weights
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/ollama-models
+          key: ollama-qwen2.5-7b-instruct-q4-k-m-845dbda0ea48-v1
+      - name: Deploy official Dify and actual Ollama models
+        run: bash tests/real-dify/start.sh
+      - name: Run actual Dify end-to-end regression
+        run: python3 -u tests/real_dify_integration.py target/debug/smartcourse
+      - name: Collect deployment diagnostics and remove test stack
+        if: always()
+        run: |
+          mkdir -p .local/real-dify
+          if [ -f .local/dify/docker/docker-compose.yaml ]; then
+            export DIFY_MODEL_DIR="$GITHUB_WORKSPACE/.local/ollama-models"
+            cd .local/dify/docker
+            docker compose -p smartcourse-dify-test -f docker-compose.yaml -f "$GITHUB_WORKSPACE/tests/real-dify/compose.override.yaml" ps > "$GITHUB_WORKSPACE/.local/real-dify/containers.txt" 2>&1 || true
+            docker compose -p smartcourse-dify-test -f docker-compose.yaml -f "$GITHUB_WORKSPACE/tests/real-dify/compose.override.yaml" logs --no-color api worker plugin_daemon ollama > "$GITHUB_WORKSPACE/.local/real-dify/dify.log" 2>&1 || true
+            docker compose -p smartcourse-dify-test -f docker-compose.yaml -f "$GITHUB_WORKSPACE/tests/real-dify/compose.override.yaml" down -v --remove-orphans || true
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-dify-validation
+          path: .local/real-dify/
+          include-hidden-files: true
