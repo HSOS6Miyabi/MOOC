@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {BookOpen,ClipboardList,Download,FileText,Lightbulb,Presentation,Sparkles} from 'lucide-react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
@@ -25,11 +25,14 @@ function presentation(title:string,body:string){
  return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+escapeHtml(title)+'</title><style>body{font:24px/1.6 system-ui,sans-serif;background:#eef2f7;margin:0;color:#182b43}section{max-width:1100px;min-height:65vh;box-sizing:border-box;margin:24px auto;padding:48px;background:white;border-radius:16px;break-after:page}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}@media(max-width:700px){section{padding:24px;font-size:18px}}@media print{body{background:white}section{margin:0;min-height:90vh;border-radius:0}}</style>'+sections+'</html>';
 }
 const names:Record<string,string>={students:'当前有效学生',active_students:'报告期活跃学生',learning_seconds:'学习秒数',scored_submissions:'有成绩的提交数',scored_students:'有成绩的学生',mean_score_percent:'平均得分百分比',discussion_posts:'讨论发言数'};
-export default function TeachingWorkspace({classId}:{classId:string}){
+export default function TeachingWorkspace({classId,onDirtyChange}:{classId:string;onDirtyChange?:(value:boolean)=>void}){
  const endpoint='/classes/'+classId+'/teaching-drafts';
  const api=<T,>(suffix='',method='GET',body?:unknown)=>request<T>((endpoint+suffix) as ApiRequestPath,method,body);
  const [data,setData]=useState<Workspace|null>(null),[kind,setKind]=useState('lesson'),[title,setTitle]=useState(''),[instructions,setInstructions]=useState(''),[sourceIds,setSourceIds]=useState<string[]>([]),[sourceSearch,setSourceSearch]=useState(''),[from,setFrom]=useState(dateString(new Date(Date.now()-30*86400000))),[until,setUntil]=useState(dateString(new Date())),[draft,setDraft]=useState<Draft|null>(null),[saved,setSaved]=useState<Draft|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(''),[filter,setFilter]=useState(''),[destination,setDestination]=useState(''),[chapter,setChapter]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState(false);
  const dirty=!!draft&&!!saved&&(draft.title!==saved.title||draft.body!==saved.body);
+ const editorRef=useRef<HTMLDivElement>(null);
+ useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useEffect(()=>{if(draft?.id)editorRef.current?.scrollIntoView({block:'start',behavior:'auto'});},[draft?.id]);
  useEffect(()=>{if(!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
  async function reload(){setData(await api<Workspace>());}
  useEffect(()=>{void reload().catch(e=>setError(e.message));},[classId]);
@@ -51,6 +54,7 @@ export default function TeachingWorkspace({classId}:{classId:string}){
    <p className="muted">选择教学工具、输入要求，并引用本教学班资料。生成内容仅保存在教师草稿区，经审核后才能应用。</p>
    {!data?<p role="status">正在加载…</p>:!data.configured&&<p className="notice">AI 服务尚未配置。请联系系统管理员；已有草稿仍可编辑和导出。</p>}
    <div className="teaching-tool-grid">{tools.map(({id,name,description,Icon})=><button key={id} type="button" className={'teaching-tool '+(kind===id?'active':'')} aria-pressed={kind===id} onClick={()=>setKind(id)} disabled={busy}><Icon size={21}/><strong>{name}</strong><small>{description}</small></button>)}</div>
+   <p className="teaching-selected-description muted">{tools.find(t=>t.id===kind)?.description}</p>
    <form onSubmit={e=>{e.preventDefault();void generate();}}>
     <label>生成标题<input required maxLength={200} placeholder="例如：面向对象程序设计第一章" value={title} onChange={e=>setTitle(e.target.value)} disabled={busy}/></label>
     <label>生成要求<textarea rows={5} maxLength={4000} placeholder="教学对象、课时、难度、教学目标、重点内容或题目数量等" value={instructions} onChange={e=>setInstructions(e.target.value)} disabled={busy}/></label>
@@ -64,10 +68,10 @@ export default function TeachingWorkspace({classId}:{classId:string}){
     <div className="draft-list">{data?.items.filter(d=>(!filter||d.kind===filter)&&d.title.toLowerCase().includes(search.toLowerCase())).map(d=><button type="button" key={d.id} className={'draft-row '+(draft?.id===d.id?'active':'')} disabled={busy} onClick={()=>void open(d.id)}><strong>{d.title}</strong><small>{tools.find(t=>t.id===d.kind)?.name} · {d.applied?'已应用':'草稿'} · {new Date(d.updated_at).toLocaleDateString()}</small></button>)}</div>
     {data?.items.length===0&&<Empty>生成的教学草稿将在此处显示。</Empty>}
    </Panel>
-   <Panel title={draft?'草稿编辑与审核':'选择草稿'}>
+   <div className="teaching-draft-editor" ref={editorRef}><Panel title={draft?'草稿编辑与审核':'选择草稿'}>
     {!draft?<Empty>生成新草稿，或选择已有草稿。</Empty>:<>
      <label>草稿标题<input maxLength={200} value={draft.title} disabled={busy||!!draft.applied} onChange={e=>{setDraft({...draft,title:e.target.value});setConfirmed(false);}}/></label>
-     <p className="muted">{draft.applied?'已应用，原始草稿保留供查看和导出。':dirty?'有未保存的修改':'草稿已保存，可继续编辑。'}</p>
+     <p role="status" className="muted">{draft.applied?'已应用，原始草稿保留供查看和导出。':dirty?'有未保存的修改':'草稿已保存，可继续编辑。'}</p>
      {draft.context?.report&&<details className="workspace-details" open><summary>报告原始汇总数据</summary><p>{draft.context.report.from} 至 {draft.context.report.until}（UTC）</p><div className="workspace-metrics">{Object.entries(draft.context.report.statistics).map(([key,value])=><div key={key}><small>{names[key]||key}</small><strong>{value===null?'无数据':Number(value.toFixed(2)).toLocaleString()}</strong></div>)}</div></details>}
      {!!draft.context?.sources?.length&&<p className="muted">引用资料：{draft.context.sources.map(s=>s.title).join('、')}</p>}
      {draft.kind==='questions'?<fieldset disabled={busy||!!draft.applied} className="workspace-fieldset">{questions.map((q,i)=><div key={q.id}><QuestionEditor draftMode value={q} onChange={value=>editQuestions(questions.map((v,j)=>j===i?value:v))} onRemove={()=>editQuestions(questions.filter((_,j)=>j!==i))}/><label>参考解析与评分要点<textarea rows={3} value={q.explanation||''} onChange={e=>editQuestions(questions.map((v,j)=>j===i?{...v,explanation:e.target.value}:v))}/></label></div>)}<button className="secondary" type="button" disabled={questions.length>=30} onClick={()=>editQuestions([...questions,newQuestion()])}>添加题目</button></fieldset>:<>
@@ -87,7 +91,7 @@ export default function TeachingWorkspace({classId}:{classId:string}){
       <button type="button" disabled={busy||dirty||!confirmed||(draft.kind!=='questions'&&!destination)} onClick={()=>void apply()}>{draft.kind==='questions'?'导入本班题库':'创建课程资源'}</button>
      </div>}
     </>}
-   </Panel>
+   </Panel></div>
   </div>
  </div>;
 }
