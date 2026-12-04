@@ -7,9 +7,11 @@ mod auth;
 mod classroom;
 mod construction;
 mod content;
+mod dify;
 mod discussion;
 mod domain;
 mod identity;
+mod insights;
 mod judging;
 mod learning;
 mod llm;
@@ -73,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
     }
+    tokio::spawn(insights::schedule(app.clone()));
     let router = Router::new()
         .route(
             "/api/v1/health",

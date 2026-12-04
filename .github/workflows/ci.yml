@@ -172,7 +172,7 @@ jobs:
           path: frontend/dist
           key: smartcourse-frontend-dist-v1-${{ runner.os }}-node22-pnpm${{ env.PNPM_VERSION }}-${{ env.FFMPEG_RUNTIME_RELEASE_SHA256 }}-${{ hashFiles('frontend/package.json', 'frontend/pnpm-lock.yaml', 'frontend/index.html', 'frontend/encoding.html', 'frontend/tsconfig.json', 'frontend/vite.config.ts', 'frontend/components.json', 'frontend/src/**', 'frontend/public/**') }}
       - name: Rust format check
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all -- --check || { cargo fmt --all; git diff --no-color -- backend/src; exit 1; }
       - name: Restore cached backend binary
         if: steps.backend-binary-cache.outputs.cache-hit == 'true'
         run: |
@@ -274,6 +274,8 @@ jobs:
         run: ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
       - name: Teaching workspace, construction and administration regression
         run: node tests/teaching_workspace.integration.mjs target/debug/smartcourse
+      - name: Run Dify and learning insights regression
+        run: python3 tests/dify_insights_http.py target/debug/smartcourse
 
   core-http-regression:
     name: Identity, classroom, learning, and assessment HTTP
