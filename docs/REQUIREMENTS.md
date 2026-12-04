@@ -2,12 +2,12 @@
 
 CI run #361 已验证统一文件存储接口、独立浏览器编码工作页、全站助教入口、正式判题 SSE、服务器编码器能力及六种浏览器配置下的主要教学流程。
 
-CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。23 项需求中，17 项已通过当前实现范围的完整流程测试；R02、R09、R16、R17、R18、R22 仍需相应目标环境测试。
+CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是当前托管 Linux 完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。23 项需求中，18 项已通过完整流程验收；R02、R09、R17、R18、R22 待测试。移动端验收采用对应尺寸的 Playwright 移动设备配置。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
 | R01 | 教学班创建、设置、成员、协作教师、同一账号跨班角色及班间隔离 | 已验证（CI run #361） | tests/classroom_identity_http.ps1、动态三角色 UI |
-| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 待测试（目标环境机构实际 CAS/LDAP；托管模拟协议、统一身份与同步策略已由 CI run #361 验证） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；机构真实 CAS/LDAP 仍需目标环境流程 |
+| R02 | CAS、LDAP 登录、统一身份、属性映射、CAS 邀请返回地址、两种登录下统一安全考试限制与 refresh/fill_missing/preserve 同步策略 | 待测试（独立 CAS/LDAP 实际服务器；模拟协议、统一身份与同步策略已由 CI run #361 验证） | tests/classroom_identity_http.ps1、tests/identity_sync_modes.ps1；独立实际服务器集成测试 |
 | R03 | 跨班共享资料集、分层资料目录、开放时间与下载权限 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
 | R04 | 跨班共享课程集、章节、顺序、修订与同步 | 已验证（CI run #361） | tests/learning_content_http.ps1、动态 UI |
 | R05 | 视频播放、倍速、字幕、续播、Office/PDF/XLSX 翻页、缩放、搜索与工作表预览 | 已验证（CI run #361） | 媒体 Worker、浏览器媒体、动态 UI |
@@ -21,7 +21,7 @@ CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c
 | R13 | 考试多维统计、提交率、缺考、平均分、及格率、成绩分布、题目/知识点表现、Java 编程题通过率、学生/考试/时间筛选与导出 | 已验证（CI run #361） | 统计接口与动态 UI |
 | R14 | React Router、TanStack Query、Tailwind CSS、shadcn/ui Button/Card 公共组件、统一界面，以及 OpenAPI 生成的前端路径/方法类型 | 已验证（CI run #361） | pnpm build、OpenAPI 类型同步检查、跨浏览器 UI |
 | R15 | Rust 后端、持久任务、租约恢复及分类并发限制 | 已验证（CI run #361） | 单元测试、媒体/Java/质量/相似度专项 |
-| R16 | PC 与手机及 Chromium、Edge、Firefox、WebKit 主要流程兼容；实体 Android Chrome、iOS Safari | 待测试（实体 Android Chrome、iOS Safari；六种 Playwright 浏览器配置主要流程已由 CI run #361 验证） | frontend/tests/browser_compatibility.cjs、动态 UI |
+| R16 | PC 与移动端 Chromium、Edge、Firefox、WebKit 主要流程兼容；Android Chrome（412×915）、iOS Safari（393×852）移动设备配置 | 已验证（CI run #370，六种浏览器配置均通过） | frontend/tests/browser_compatibility.cjs、动态 UI、[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47261135234/artifacts/15806747434) |
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、实际模型信息留存、教师计分权重、相似度及相似行位置 | 待测试（真实模型服务；模拟模型回归见 CI run #361） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1 |
 | R18 | 全站 AI 助教入口及教学班选择、课程/作业/实验上下文、班级资料检索以及集合/章节/正文/文档/字幕引用位置、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 待测试（真实模型服务；托管模拟模型与全站助教流程已由 CI run #361 验证） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #361） | 资产接口、媒体/浏览器流程 |

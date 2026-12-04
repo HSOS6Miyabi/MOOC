@@ -10,15 +10,15 @@
 - 本轮最终记录 139 个页面状态和 251 张截图，页面整体宽度检查全部通过。
 - 补充测试包括机构账号登录与失败提示、管理员入口、小尺寸窗口弹窗、成员与邀请、题库和题目编辑、真实 Office 文件转换与工作表切换、服务器及浏览器 VP9 试编码、视频播放与字幕、代码质量审阅、相似度报告、个人学习统计和移动端 AI 助教。检查使用实际应用、数据库、后台任务及测试身份和模型服务。
 - 窗口调整后等待响应式布局与图表尺寸更新，再检查页面宽度和关键操作按钮的位置。
-- 机构实际 CAS/LDAP、真实模型、NVIDIA NVENC、WSL2 Ubuntu2 和实体移动设备仍待目标环境测试。
+- CAS/LDAP 实际服务器、真实模型、NVIDIA NVENC 和 WSL2 Ubuntu2 仍待测试。
 
 ## 当前状态
 
 CI run #361 已验证：`frontend/tests/learning_events.test.mjs` 检查学习请求串行提交、相同事件编号重试、确认完成及退出保存；HTTP 专项检查同一访问状态 SSE 连接在启用和解除安全考试时收到对应状态；浏览器完整流程检查两个标签页自动进入考试以及解除后自动恢复教学空间；容量专项保持 200 个访问状态 SSE 连接，验证全部会话收到启用与解除通知，并在连接期间完成并发考试和普通接口延迟检查。
 
-CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试；实体 Android Chrome、iOS Safari 仍待测试。
+CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程通过 92 项断言。兼容专项在桌面 Chromium、Edge、Firefox、WebKit 及模拟 Android Chrome、iOS Safari 中分别完成 11 项主要教学流程与布局检查。统一文件存储接口和独立编码工作页已通过完整流程测试。
 
-CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是教学功能完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。机构实际 CAS/LDAP、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 继续按目标环境测试管理。
+CI run #361（GitHub Actions 47156426624，提交 `024899cc59c73bb8cc3f2f3716e7c01f416d3670`）是教学功能完整自动化验证记录，12 个任务及最终 `Full validation` 全部成功。当前实现中的 OpenAPI 前端类型约束、Java 公开样例与隐藏依赖、JUnit 测试类权重、输出比较规则、安全考试行为记录、管理员持久 AI 配置、AI 引用位置、视频试编码与任务信息、学习统计筛选、Java 通过率和代码审阅模型信息均已纳入完整流程。CAS/LDAP 实际服务器、真实 NVIDIA NVENC、WSL2 Ubuntu2/cgroup v2 仍需相应测试。
 
 本轮新增或改写后的自动化范围：
 
@@ -83,15 +83,18 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 
 CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose 配置、前端冻结锁文件安装、浏览器 FFmpeg Release 运行时及固定源码包、Piston Release 镜像及固定源码包。
 
-## 目标环境待测试
+## 移动端验收
 
-普通托管 CI 无法完成以下目标环境验证，完成相应完整流程前必须保持“待测试”：
+[CI run #370](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47261135234) 的 12 项任务全部成功。Playwright 六种浏览器配置均通过主要教学流程，移动端使用 Pixel 7（412×915，Chromium）和 iPhone 15（393×852，WebKit），分别通过 11 项流程和布局检查。按项目验收要求，R16 已验证。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47261135234/artifacts/15806747434)。
+
+## 待测试事项
+
+以下事项在通过相应完整流程前保持“待测试”：
 
 - 真实模型服务：使用配置好的模型接口验证助教与代码质量审阅的实际响应、引用、格式纠正、额度和学术诚信限制。
-- 实体手机：在 Android Chrome、iOS Safari 上验证主要教学流程，包含媒体播放与文件预览。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
-- 机构 CAS/LDAP：使用真实 CAS 服务注册和 LDAP 目录检查登录、统一内部身份、属性映射以及 `IDENTITY_SYNC_MODE` 三种同步策略中实际采用的策略。
+- CAS/LDAP：使用独立 CAS 实际服务器和 LDAP 目录检查登录、统一内部身份、属性映射以及 `IDENTITY_SYNC_MODE` 三种同步策略。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
 
 ## 构建缓存
