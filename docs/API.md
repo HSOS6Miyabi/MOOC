@@ -25,8 +25,6 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 评论 | /classes/{id}/comments |
 | 学习记录 | /classes/{class}/items/{item}/learning、/classes/{class}/progress |
 | 统计 | /classes/{class}/statistics、/classes/{class}/assessment-statistics |
-
-学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
 | 题库和考试 | /classes/{class}/questions、/classes/{class}/assessments、/assessments/{id} |
 | 作答 | /assessments/{id}/start、/attempts/{id}/answers、/attempts/{id}/submit |
 | 评分 | /attempts/{id}/grade、/attempts/{id}/regrade |
@@ -38,6 +36,8 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 课程建设指标 | /classes/{class}/construction |
 | Dify | /classes/{class}/dify、/classes/{class}/dify/test |
 | 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
+
+学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
 
 ## 创建作业或考试
 
