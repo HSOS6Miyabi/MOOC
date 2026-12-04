@@ -267,13 +267,14 @@ def run_mooc(dataset, other_dataset, dataset_key, app, app_key):
     test_chat = mooc(path + "/test", method="POST", body={"query": TOPIC})
     check("real Chatflow connection test executes retrieval and answer nodes",
           test_chat["ok"] and "Java" in test_chat["answer"] and MARKER in test_chat["answer"])
+    check("connection test does not invent unavailable Chatflow citations", test_chat["sources"] == [])
     chat_cid = mooc("/assistant/conversations", fixture.student, "POST",
                     {"class_id": cls, "item_id": fixture.item})["id"]
     chat_answer = ask(chat_cid, "Explain " + TOPIC, {"selected_text": "chat-attachment-quartzloop"})
     check("student receives actual Dify Chatflow response", "Java" in chat_answer["content"]
           and MARKER in chat_answer["content"])
-    check("actual Chatflow citation passed through", any(DOC_NAME in s["title"] and MARKER in s["excerpt"]
-                                                        for s in chat_answer["sources"]))
+    check("Chatflow without citation metadata preserves local course citations",
+          bool(chat_answer["sources"]) and not any(s.get("location") == "Dify 知识库" for s in chat_answer["sources"]))
     again = ask(chat_cid, "What condition should I check next for " + TOPIC + "?")
     check("second real Chatflow response", MARKER in again["content"])
     hist = mooc("/assistant/conversations/" + chat_cid, fixture.student)
@@ -311,8 +312,9 @@ def main(binary):
                           {"query": "Explain quartzloop", "inputs": {"course": "Java", "lookup_query": TOPIC},
                            "response_mode": "blocking", "conversation_id": "", "user": "direct-integration-test"})
     check("official Chat API executes published Chatflow", MARKER in direct_chat["answer"])
-    check("official Chat API returns actual retriever resources",
-          any(MARKER in r.get("content", "") for r in direct_chat["metadata"]["retriever_resources"]))
+    check("direct-answer Chatflow omits LLM-generated retriever metadata",
+          not direct_chat.get("metadata", {}).get("retriever_resources"))
+    REPORT["direct_chat_response"] = direct_chat
     mock = ThreadingHTTPServer(("127.0.0.1", 0), TutorModelFixture)
     threading.Thread(target=mock.serve_forever, daemon=True).start()
     with socket.socket() as sock:
