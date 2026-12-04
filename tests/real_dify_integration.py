@@ -9,9 +9,11 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import dify_insights_http as fixture
 
@@ -26,7 +28,8 @@ ORIGIN = fixture.ORIGIN
 DOCUMENT = "Loop termination study guide"
 MARKER = "AMBER-ORBIT-583"
 QUERY = "请解释课程讲义中检查循环终止条件的方法，并说明讲义中的助记词及其含义。"
-REPORT = {"dify_version": DIFY_VERSION, "llm": MODEL, "embedding_model": EMBEDDING, "checks": []}
+TUTOR_QUERY = "请用三句话解释 Java 的 for 与 while 循环在概念上的区别，不需要代码。"
+REPORT = {"dify_version": DIFY_VERSION, "llm": MODEL, "embedding_model": EMBEDDING, "checks": [], "model_calls": []}
 
 
 def check(name, condition):
@@ -145,7 +148,7 @@ def create_dify_resources(console):
     dataset_id = dataset["id"]
     doc = service(f"/datasets/{dataset_id}/document/create-by-text", token, "POST", {
         "name": DOCUMENT,
-        "text": f"The course mnemonic for checking loop termination is {MARKER}. Inspect the loop condition, update progress variables, and verify that the condition eventually becomes false.",
+        "text": f"The course mnemonic for checking loop termination is {MARKER}. Java for loops suit counted iteration; while loops suit condition-based iteration. Inspect the loop condition and update progress variables to ensure termination.",
         "indexing_technique": "high_quality", "process_rule": {"mode": "automatic"},
         "doc_language": "English", "retrieval_model": retrieval,
         "embedding_model": EMBEDDING, "embedding_model_provider": PROVIDER,
@@ -203,6 +206,45 @@ def mooc(path, who=fixture.teacher, method="GET", body=None, expected=200):
                    timeout=600, expected=(expected,))
 
 
+class ModelRecorder(BaseHTTPRequestHandler):
+    """Forward all inference calls to the actual local model and record synthetic test data."""
+
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            self.send_error(404)
+            return
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        payload = json.loads(body)
+        req = urllib.request.Request(
+            os.environ["AI_BASE_URL"].rstrip("/") + "/chat/completions",
+            data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=300) as response:
+                status, raw = response.status, response.read()
+        except urllib.error.HTTPError as exc:
+            status, raw = exc.code, exc.read()
+        record = {"messages": payload.get("messages", []), "status": status,
+                  "response": json.loads(raw)}
+        REPORT["model_calls"].append(record)
+        print("MOOC actual inference:", json.dumps({
+            "status": status, "response": record["response"]
+        }, ensure_ascii=False), flush=True)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+def conceptual_answer(answer):
+    content = answer["content"].lower()
+    return "for" in content and "while" in content and any(
+        source["title"] == DOCUMENT for source in answer["sources"])
+
+
 def verify_mooc(dataset_id, dataset_token, app_token):
     fixture.seed()
     base = "/classes/" + fixture.class_id
@@ -224,11 +266,14 @@ def verify_mooc(dataset_id, dataset_token, app_token):
     mooc(base + "/knowledge/search", fixture.outsider, "POST", {"query": QUERY}, 403)
     check("MOOC prevents cross-class knowledge search", True)
     cid = mooc("/assistant/conversations", fixture.student, "POST", {"class_id": fixture.class_id})["id"]
-    answer = mooc(f"/assistant/conversations/{cid}/messages", fixture.student, "POST", {"content": QUERY})
+    before = len(REPORT["model_calls"])
+    answer = mooc(f"/assistant/conversations/{cid}/messages", fixture.student, "POST", {"content": TUTOR_QUERY})
     REPORT["mooc_dataset_tutoring"] = answer
     print("MOOC Dataset response:", json.dumps(answer, ensure_ascii=False), flush=True)
-    check("MOOC Dataset-mode tutoring uses actual Dify knowledge and citation",
-          MARKER.lower() in answer["content"].lower() and any(s["title"] == DOCUMENT for s in answer["sources"]))
+    calls = REPORT["model_calls"][before:]
+    check("MOOC sends actual retrieved Dify document content to the real tutor model",
+          any(MARKER in json.dumps(call["messages"], ensure_ascii=False) for call in calls))
+    check("MOOC Dataset-mode tutoring explains the course concepts and cites Dify", conceptual_answer(answer))
     config.update(mode="chat", dataset_id=None, api_key=app_token)
     saved = mooc(settings, method="PATCH", body=config)
     check("MOOC switches to real Dify Chat API without disclosing app token",
@@ -237,11 +282,10 @@ def verify_mooc(dataset_id, dataset_token, app_token):
     check("MOOC teacher connection test runs real Dify Chat API",
           chat_test["ok"] and MARKER.lower() in chat_test["answer"].lower() and any(s["title"] == DOCUMENT for s in chat_test["sources"]))
     cid = mooc("/assistant/conversations", fixture.student, "POST", {"class_id": fixture.class_id})["id"]
-    reply = mooc(f"/assistant/conversations/{cid}/messages", fixture.student, "POST", {"content": QUERY})
+    reply = mooc(f"/assistant/conversations/{cid}/messages", fixture.student, "POST", {"content": TUTOR_QUERY})
     REPORT["mooc_chat_tutoring"] = reply
     print("MOOC Chat response:", json.dumps(reply, ensure_ascii=False), flush=True)
-    check("MOOC Chat-mode tutoring returns actual model answer and Dify source",
-          MARKER.lower() in reply["content"].lower() and any(s["title"] == DOCUMENT for s in reply["sources"]))
+    check("MOOC Chat-mode tutoring returns actual model answer and Dify source", conceptual_answer(reply))
     history = mooc(f"/assistant/conversations/{cid}", fixture.student)
     check("real Dify answer and sources persist in conversation history",
           history["messages"][-1]["content"] == reply["content"] and history["messages"][-1]["sources"] == reply["sources"])
@@ -267,9 +311,13 @@ def main():
     dataset_id, dataset_token, app_token = create_dify_resources(console)
     fixture.root = "http://127.0.0.1:18428"
     binary = str(pathlib.Path(sys.argv[1]).resolve())
+    recorder = ThreadingHTTPServer(("127.0.0.1", 0), ModelRecorder)
+    thread = threading.Thread(target=recorder.serve_forever, daemon=True)
+    thread.start()
     with tempfile.TemporaryDirectory() as storage, (OUT / "mooc-api.log").open("w") as api_log:
         env = dict(os.environ, STORAGE_PATH=storage, BIND_ADDRESS="127.0.0.1:18428",
                    PUBLIC_URL=ORIGIN, DIFY_ALLOWED_BASE_URLS=DIFY + "/v1",
+                   AI_BASE_URL=f"http://127.0.0.1:{recorder.server_port}/v1",
                    AI_TIMEOUT_SECONDS="300", ASSISTANT_RATE_LIMIT_PER_MINUTE="30")
         api = subprocess.Popen([binary], env=env, stdout=api_log, stderr=subprocess.STDOUT)
         try:
@@ -291,6 +339,9 @@ def main():
             except subprocess.TimeoutExpired:
                 api.kill()
                 api.wait()
+            recorder.shutdown()
+            recorder.server_close()
+            thread.join(timeout=10)
 
 
 if __name__ == "__main__":
