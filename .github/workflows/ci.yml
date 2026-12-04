@@ -273,6 +273,9 @@ jobs:
         shell: pwsh
         run: ./tests/assistant_http.ps1 -DatabaseUrl $env:DATABASE_URL -ApiExecutable 'target/debug/smartcourse'
 
+      - name: Run Dify and learning insights regression
+        run: python3 tests/dify_insights_http.py target/debug/smartcourse
+
   core-http-regression:
     name: Identity, classroom, learning, and assessment HTTP
     needs: build-and-unit

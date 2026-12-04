@@ -1,0 +1,262 @@
+"""Integration regression for class-scoped Dify and learning interventions."""
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DB = os.environ["DATABASE_URL"]
+ORIGIN = "http://localhost:5173"
+uid = lambda: str(uuid.uuid4())
+teacher, student, other, outsider, class_id, second_class, collection, item, assessment, attempt, dataset = [uid() for _ in range(11)]
+tokens = {key: uid() for key in (teacher, student, other, outsider)}
+state = {"retrieval": 0, "chat": 0, "model_context": False}
+
+
+def sql(statement):
+    return subprocess.run(["psql", DB, "-v", "ON_ERROR_STOP=1", "-A", "-t", "-q"], input=statement, text=True, check=True, capture_output=True).stdout.strip()
+
+
+class Mock(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        status = 200
+        if self.path == "/v1/chat/completions":
+            messages = data["messages"]
+            system = messages[0]["content"]
+            all_text = json.dumps(messages, ensure_ascii=False)
+            if "academic integrity classifier" in system:
+                content = json.dumps({"allowed": "FORCE_DENY" not in all_text})
+            elif "Review tutoring output" in system:
+                content = json.dumps({"safe": "UNSAFE_DIFY" not in all_text})
+            elif "教学数据分析助手" in system:
+                assert student not in all_text and "学生甲" not in all_text
+                content = "建议安排专项练习。"
+            else:
+                state["model_context"] = "DIFY_MARKER" in all_text
+                content = "可以通过例子理解概念。"
+            payload = {"choices": [{"message": {"content": content}}]}
+        elif self.path == "/v1/datasets/" + dataset + "/retrieve":
+            assert self.headers["Authorization"] == "Bearer dataset-key"
+            assert isinstance(data["query"], str) and len(data["query"]) <= 250
+            state["retrieval"] += 1
+            payload = {"records": [{"segment": {"id": "segment-1", "position": 2, "content": "DIFY_MARKER 循环的基本概念", "document": {"name": "Dify讲义"}}}]}
+        elif self.path == "/v1/chat-messages":
+            assert self.headers["Authorization"] == "Bearer app-key"
+            assert data["response_mode"] == "blocking" and data["conversation_id"] == ""
+            assert uuid.UUID(data["user"])
+            assert data["inputs"] == {"course": "Java"}
+            state["chat"] += 1
+            payload = {"answer": "可以独立分析循环的终止条件。", "metadata": {"retriever_resources": [{"document_name": "应用讲义", "content": "循环条件"}]}}
+        else:
+            status, payload = 404, {"error": "unexpected route"}
+        encoded = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+
+def call(path, who=teacher, method="GET", body=None, expected=200):
+    headers = {"Cookie": "smartcourse_session=" + tokens[who], "Origin": ORIGIN}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(root + "/api/v1" + path, None if body is None else json.dumps(body).encode(), headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            status, result = response.status, json.load(response)
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        result = json.loads(exc.read())
+    assert status == expected, (method, path, expected, status, result)
+    return result
+
+
+def conversation(who=student):
+    return call("/assistant/conversations", who, "POST", {"class_id": class_id})["id"]
+
+
+def ask(cid, question, who=student):
+    return call("/assistant/conversations/" + cid + "/messages", who, "POST", {"content": question})
+
+
+def seed():
+    sql(f"""
+INSERT INTO users(id,username,display_name,platform_role) VALUES
+ ('{teacher}','insight-teacher-{teacher}','教师','teacher'),
+ ('{student}','insight-student-{student}','学生甲','student'),
+ ('{other}','insight-other-{other}','学生乙','student'),
+ ('{outsider}','insight-outsider-{outsider}','其他班教师','teacher');
+INSERT INTO sessions(token,user_id,expires_at) VALUES
+ {','.join("('%s','%s',now()+interval '1 day')" % (token,key) for key,token in tokens.items())};
+INSERT INTO classes(id,owner_id,name) VALUES ('{class_id}','{teacher}','智慧学情专项'),('{second_class}','{outsider}','隔离班级');
+INSERT INTO members(class_id,user_id,role,status,joined_at) VALUES
+ ('{class_id}','{teacher}','teacher','active',now()-interval '40 days'),
+ ('{class_id}','{student}','student','active',now()-interval '40 days'),
+ ('{class_id}','{other}','student','active',now()-interval '40 days'),
+ ('{second_class}','{outsider}','teacher','active',now()-interval '40 days');
+INSERT INTO collections(id,owner_id,kind,name,published,created_at)
+ VALUES('{collection}','{teacher}','course','测试课程',true,now()-interval '40 days');
+INSERT INTO class_collections(class_id,collection_id) VALUES('{class_id}','{collection}');
+INSERT INTO items(id,collection_id,title,kind,body_markdown,reading_seconds,created_at)
+ VALUES('{item}','{collection}','循环','content','课程正文',0,now()-interval '40 days');
+INSERT INTO assessments(id,class_id,title,mode,published,config,questions)
+ VALUES('{assessment}','{class_id}','过期实验','lab',true,
+ jsonb_build_object('closes_at',now()-interval '1 day','release_scores',false),
+ '[{{"id":"q1","type":"fill","points":10,"topics":["循环"],"prompt":"题目"}}]');
+INSERT INTO attempts(id,assessment_id,user_id,status,questions,grading,score,deadline,started_at,submitted_at,session_token)
+ SELECT '{attempt}',id,'{student}','graded',questions,'{{"q1":{{"status":"graded","score":2,"max_score":10}}}}',2,now()-interval '2 days',now()-interval '3 days',now()-interval '2 days','fixture' FROM assessments WHERE id='{assessment}';
+INSERT INTO progress(class_id,user_id,item_id,revision,completed,active_seconds)
+ VALUES('{class_id}','{other}','{item}',1,true,600);
+INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload)
+ VALUES('{uid()}','{class_id}','{other}','{item}',1,'{{"active_seconds":10,"completed":true}}');
+""")
+
+
+def cleanup():
+    ids = ",".join("'" + x + "'" for x in (teacher, student, other, outsider))
+    sql(f"""
+DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE class_id='{class_id}');
+DELETE FROM ai_conversations WHERE class_id='{class_id}';
+DELETE FROM attempts WHERE assessment_id='{assessment}';
+DELETE FROM assessments WHERE id='{assessment}';
+DELETE FROM learning_events WHERE class_id='{class_id}';
+DELETE FROM progress WHERE class_id='{class_id}';
+DELETE FROM audit_log WHERE class_id IN ('{class_id}','{second_class}');
+DELETE FROM class_collections WHERE class_id='{class_id}';
+DELETE FROM items WHERE id='{item}';
+DELETE FROM collections WHERE id='{collection}';
+DELETE FROM members WHERE class_id IN ('{class_id}','{second_class}');
+DELETE FROM classes WHERE id IN ('{class_id}','{second_class}');
+DELETE FROM sessions WHERE user_id IN ({ids});
+DELETE FROM users WHERE id IN ({ids});
+""")
+
+
+def run():
+    base = "/classes/" + class_id
+    dify = base + "/dify"
+    insight = base + "/insights"
+    call(dify, student, expected=403)
+    call(dify, outsider, expected=403)
+    cfg = {"enabled": True, "base_url": mock_url + "/v1", "mode": "dataset", "dataset_id": dataset, "api_key": "dataset-key", "inputs": {}}
+    call(dify, teacher, "PATCH", {**cfg, "base_url": "http://unapproved.invalid/v1"}, 400)
+    saved = call(dify, teacher, "PATCH", cfg)
+    assert saved["api_key_configured"] and "dataset-key" not in json.dumps(saved)
+    result = call(dify + "/test", teacher, "POST", {"query": "循环"})
+    assert result["count"] == 1
+    cid = conversation()
+    reply = ask(cid, "解释循环")
+    assert state["model_context"] and any(s["title"] == "Dify讲义" for s in reply["sources"]), reply
+    previous = state["retrieval"]
+    ask(cid, "FORCE_DENY")
+    assert state["retrieval"] == previous
+    cfg.update(mode="chat", api_key="app-key", inputs={"course": "Java"})
+    saved = call(dify, teacher, "PATCH", cfg)
+    assert saved["mode"] == "chat" and "app-key" not in json.dumps(saved)
+    assert call(dify + "/test", teacher, "POST", {"query": "循环"})["ok"]
+    reply = ask(cid, "请解释另一个循环概念")
+    assert state["chat"] == 2 and "终止条件" in reply["content"]
+    assert any(s["title"] == "应用讲义" for s in reply["sources"])
+    call(dify, teacher, "PATCH", {**cfg, "enabled": False, "clear_api_key": True, "api_key": ""})
+    call(insight, outsider, expected=403)
+    all_data = call(insight)
+    assert len(all_data["profiles"]) == 2
+    p = next(p for p in all_data["profiles"] if p["id"] == student)
+    assert p["grade_pct"] == 20 and p["topics"][0]["rate"] == 20 and p["completion_pct"] == 0, p
+    own = call(insight, student)
+    assert len(own["profiles"]) == 1 and own["profiles"][0]["grade_pct"] is None and own["profiles"][0]["topics"] == []
+    call(insight + "/rules", student, expected=403)
+    rules = call(insight + "/rules")["rules"]
+    rules.update(enabled=True, grace_days=0, min_topic_samples=1, inactivity_days=0, min_activity_minutes=0)
+    call(insight + "/rules", teacher, "PATCH", {**rules, "min_grade_pct": 101}, 400)
+    call(insight + "/rules", teacher, "PATCH", rules)
+    call(insight + "/scan", teacher, "POST", {})
+    assert call(insight + "/scan", teacher, "POST", {})["created"] == 0
+    data = call(insight)
+    p_alerts = [a for a in data["alerts"] if a["student_id"] == student]
+    assert {"completion", "grade", "topic"} <= {a["kind"] for a in p_alerts}, p_alerts
+    assert any(a["student_id"] == other and a["kind"] == "missed" for a in data["alerts"])
+    assert data["trends"]
+    alert = next(a for a in p_alerts if a["kind"] == "completion")["id"]
+    path = insight + "/alerts/" + alert
+    call(path, student, expected=404)
+    call(path, other, expected=404)
+    call("/classes/" + second_class + "/insights/alerts/" + alert, outsider, expected=404)
+    call(path, student, "PATCH", {"action": "record", "note": "forbidden"}, 403)
+    detail = call(path, teacher, "PATCH", {"action": "start", "note": "PRIVATE_TEACHER_NOTE", "student_message": "请完成循环课程。"})
+    assert detail["alert"]["status"] == "in_progress" and len(detail["events"]) == 2
+    own = call(insight, student)
+    assert own["alerts"][0]["message"] == "请完成循环课程。"
+    assert "PRIVATE_TEACHER_NOTE" not in json.dumps(call(path, student))
+    call(path + "/ack", other, "POST", {}, 403)
+    call(path + "/ack", student, "POST", {})
+    call(path + "/ack", student, "POST", {})
+    detail = call(path)
+    assert len([e for e in detail["events"] if e["action"] == "acknowledge"]) == 1
+    call(base + "/items/" + item + "/learning", student, "POST", {"event_id": uid(), "revision": 1, "active_seconds": 0, "confirm": True})
+    call(insight + "/scan", teacher, "POST", {})
+    detail = call(path)
+    assert detail["alert"]["cleared_at"] and detail["alert"]["latest_profile"]["completion_pct"] == 100
+    detail = call(path, teacher, "PATCH", {"action": "resolve", "note": "已完成课程，复查通过。"})
+    assert detail["alert"]["status"] == "resolved"
+    call(path, teacher, "PATCH", {"action": "record", "note": "closed"}, 400)
+    assert "建议" in call(insight + "/advice", teacher, "POST", {"student_id": student})["advice"]
+    print("Dify retrieval/chat, permissions, profile aggregation, alert deduplication, intervention, student acknowledgment and recovery passed")
+
+
+if __name__ == "__main__":
+    mock = ThreadingHTTPServer(("127.0.0.1", 0), Mock)
+    threading.Thread(target=mock.serve_forever, daemon=True).start()
+    mock_url = "http://127.0.0.1:" + str(mock.server_port)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    root = "http://127.0.0.1:" + str(port)
+    env = os.environ.copy()
+    env.update(BIND_ADDRESS="127.0.0.1:" + str(port), PUBLIC_URL=ORIGIN, AI_BASE_URL=mock_url + "/v1", AI_MODEL="mock", AI_API_KEY="test-model-key", DIFY_ALLOWED_BASE_URLS=mock_url + "/v1", ASSISTANT_RATE_LIMIT_PER_MINUTE="30", RUST_LOG="smartcourse=debug")
+    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/smartcourse").resolve()
+    with tempfile.TemporaryDirectory() as storage, tempfile.TemporaryFile(mode="w+") as log:
+        env["STORAGE_PATH"] = storage
+        process = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
+        seeded = False
+        try:
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError("API terminated")
+                try:
+                    with urllib.request.urlopen(root + "/api/v1/health", timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                raise RuntimeError("API not ready")
+            seeded = True
+            seed()
+            run()
+        except BaseException:
+            log.seek(0)
+            print(log.read()[-18000:], file=sys.stderr)
+            raise
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            mock.shutdown()
+            if seeded:
+                cleanup()
