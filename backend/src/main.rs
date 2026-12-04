@@ -1,9 +1,11 @@
+mod administration;
 mod api;
 mod assessment;
 mod assets;
 mod assistant;
 mod auth;
 mod classroom;
+mod construction;
 mod content;
 mod discussion;
 mod domain;
@@ -20,6 +22,7 @@ mod similarity;
 mod statistics;
 mod storage;
 mod tasks;
+mod teaching;
 mod uploads;
 mod worker;
 

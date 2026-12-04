@@ -223,13 +223,27 @@ async fn update_role(
     if target == user.id {
         return Err(bad("不能修改自身管理员权限"));
     }
+    let mut tx = app.db.begin().await?;
+    let old: Option<(String, String)> =
+        sqlx::query_as("SELECT username,platform_role FROM users WHERE id=$1 FOR UPDATE")
+            .bind(target)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (username, old_role) = old.ok_or(crate::domain::missing())?;
+    if username == "admin" {
+        return Err(bad("不能修改系统初始管理员权限"));
+    }
     let result = sqlx::query("UPDATE users SET platform_role=$2 WHERE id=$1")
         .bind(target)
         .bind(role)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
     if result.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_role_updated',$3)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"user_id":target,"from":old_role,"to":role}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }

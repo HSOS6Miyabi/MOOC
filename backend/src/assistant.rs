@@ -50,7 +50,7 @@ pub fn routes() -> Router<Arc<App>> {
             post(stream_message),
         )
 }
-async fn permitted(app: &App, user: &auth::User) -> Result<()> {
+pub(crate) async fn permitted(app: &App, user: &auth::User) -> Result<()> {
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(forbidden());
     }
@@ -119,7 +119,7 @@ async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result
         json!({"assessment_id":id,"title":row.get::<String,_>("title"),"questions":crate::domain::public_questions(&questions,false)}),
     )
 }
-async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<Value> {
+pub(crate) async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<Value> {
     let row=sqlx::query("SELECT i.collection_id,c.name AS collection_name,i.title,i.chapter,i.body_markdown,i.asset_id,i.subtitle_asset_id FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     content::read(app, user, row.get("collection_id"), Some(class)).await?;
     let mut text = row.get::<String, _>("body_markdown");
