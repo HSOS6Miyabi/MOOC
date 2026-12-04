@@ -4,7 +4,7 @@ import {Panel,ErrorMessage} from './ui';
 type Config={enabled:boolean;base_url:string;mode:'dataset'|'chat';dataset_id:string|null;api_key_configured:boolean;inputs:Record<string,unknown>;allowed_base_urls:string[]};
 export default function DifySettings({classId}:{classId:string}){
  const [config,setConfig]=useState<Config|null>(null),[key,setKey]=useState(''),[inputs,setInputs]=useState('{}'),[clearKey,setClearKey]=useState(false),[query,setQuery]=useState('请介绍本课程的主要内容'),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const path='/classes/'+classId+'/dify' as const;
+ const path=`/classes/${classId}/dify` as const;
  useEffect(()=>{let alive=true;request<Config>(path).then(value=>{if(alive){setConfig(value);setInputs(JSON.stringify(value.inputs,null,2));}}).catch(e=>{if(alive)setError(e.message);});return()=>{alive=false;};},[classId,path]);
  async function save(){
   if(!config)return;
@@ -13,7 +13,7 @@ export default function DifySettings({classId}:{classId:string}){
  }
  async function test(){
   setBusy(true);setError('');setResult(null);setNotice('');
-  try{setResult(await request(path+'/test' as const,'POST',{query}));}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  try{setResult(await request(`${path}/test`,'POST',{query}));}catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  return <Panel title="Dify 智能知识库与助教"><ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
  {!config?<p className="muted">正在读取配置…</p>:<><p className="muted">连接已有 Dify 知识库或对话应用。请使用仅包含本班学生可访问资料的知识库或教学应用。AI 助教继续使用系统模型进行学术诚信检查。</p>
