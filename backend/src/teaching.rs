@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/classes/{class}/teaching-drafts", get(list).post(generate))
+        .route("/classes/{class}/teaching-render", post(render_preview))
         .route(
             "/classes/{class}/teaching-drafts/{draft}",
             get(read).patch(save).delete(remove),
@@ -115,6 +116,38 @@ fn checked_body(kind: &str, text: &str) -> Result<Vec<Value>> {
         result.push(normalized);
     }
     Ok(result)
+}
+
+fn render_markdown(markdown: &str) -> String {
+    // Preview and downloadable HTML never load externally hosted images.
+    ammonia::Builder::default()
+        .rm_tags(&["img"])
+        .clean(&crate::content::render(markdown))
+        .to_string()
+}
+
+async fn render_preview(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    manager(&app, &headers, class).await?;
+    let sections = body["sections"].as_array().ok_or(bad("预览内容格式无效"))?;
+    if sections.is_empty() || sections.len() > 100 {
+        return Err(bad("预览需要 1 至 100 个内容单元"));
+    }
+    let mut size = 0;
+    let mut rendered = Vec::new();
+    for section in sections {
+        let markdown = section.as_str().ok_or(bad("预览内容格式无效"))?;
+        size += markdown.len();
+        if size > 200_000 {
+            return Err(bad("预览内容过长"));
+        }
+        rendered.push(render_markdown(markdown));
+    }
+    Ok(Json(json!({"sections":rendered})))
 }
 
 async fn list(
@@ -390,18 +423,21 @@ async fn apply(
         if kind == "report" {
             return Err(bad("学情报告仅供教师编辑与导出"));
         }
-        let chapter = body["chapter"].as_str().unwrap_or("").trim();
-        if chapter.chars().count() > 100
-            || chapter.contains('/')
-            || chapter.contains('\\')
-            || matches!(chapter, "." | "..")
-        {
-            return Err(bad("章节或目录名称无效"));
-        }
+        let item_body = json!({"kind":"content","body_markdown":text,"chapter":body["chapter"]});
+        let chapter = crate::content::item_location(&app, collection, &item_body).await?;
+        let images = crate::content::validate_images(&app, &user, collection, &item_body).await?;
         let item = Uuid::new_v4();
         sqlx::query("INSERT INTO items(id,collection_id,title,kind,body_markdown,chapter,position) VALUES($1,$2,$3,'content',$4,$5,COALESCE((SELECT max(position)+1 FROM items WHERE collection_id=$2 AND NOT deleted),0))")
             .bind(item).bind(collection).bind(data["title"].as_str().unwrap_or("")).bind(text).bind(chapter).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(item).execute(&mut *tx).await?;
+        for image in images {
+            sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,content_revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).bind(image).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO item_images(item_id,asset_id) VALUES($1,$2)")
+                .bind(item)
+                .bind(image)
+                .execute(&mut *tx)
+                .await?;
+        }
         json!({"kind":"content","collection_id":collection,"id":item})
     };
     let result: Value = sqlx::query_scalar("UPDATE teaching_drafts SET applied=$3,version=version+1,updated_at=now() WHERE class_id=$1 AND id=$2 RETURNING to_jsonb(teaching_drafts)")
@@ -413,7 +449,16 @@ async fn apply(
 
 #[cfg(test)]
 mod tests {
-    use super::checked_body;
+    use super::{checked_body, render_markdown};
+
+    #[test]
+    fn preview_renders_markdown_without_external_images() {
+        let html = render_markdown("## Heading\n\n**Bold**\n\n![image](https://example.test/pixel.png)");
+        assert!(html.contains("<h2>Heading</h2>"));
+        assert!(html.contains("<strong>Bold</strong>"));
+        assert!(!html.contains("<img"));
+        assert!(!html.contains("example.test"));
+    }
 
     #[test]
     fn question_validation() {

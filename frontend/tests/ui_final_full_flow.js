@@ -1294,6 +1294,10 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByLabel('草稿正文').fill('## Teacher reviewed lesson');
   await teacher.getByRole('button',{name:'保存草稿',exact:true}).click();
   await teacher.getByText('草稿已保存。',{exact:true}).waitFor({state:'visible'});
+  await teacher.getByRole('button',{name:'预览内容',exact:true}).click();
+  await teacher.locator('.workspace-preview h2').filter({hasText:'Teacher reviewed lesson'}).waitFor();
+  await capture(teacher,'53a-markdown-preview');
+  await teacher.getByRole('button',{name:'返回编辑',exact:true}).click();
   const draftDownload=teacher.waitForEvent('download');
   await teacher.getByRole('button',{name:'导出 Markdown',exact:true}).click();
   check('teacher workbench generates, edits, saves and exports a lesson',(await draftDownload).suggestedFilename().endsWith('.md'));

@@ -35,6 +35,7 @@ pub fn spec() -> Value {
         ),
         ("/classes/{class}/construction", "get patch", "Teaching"),
         ("/classes/{class}/teaching-drafts", "get post", "Teaching"),
+        ("/classes/{class}/teaching-render", "post", "Teaching"),
         (
             "/classes/{class}/teaching-drafts/{draft}",
             "get patch delete",
