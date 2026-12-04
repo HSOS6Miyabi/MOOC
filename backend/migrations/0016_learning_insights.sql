@@ -10,6 +10,8 @@ $$;
 CREATE TRIGGER member_rejoined BEFORE UPDATE ON members FOR EACH ROW EXECUTE FUNCTION reset_member_joined_at();
 ALTER TABLE items ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
 UPDATE items i SET created_at=c.created_at FROM collections c WHERE i.collection_id=c.id;
+ALTER TABLE class_collections ADD COLUMN linked_at timestamptz NOT NULL DEFAULT now();
+UPDATE class_collections cc SET linked_at=GREATEST(c.created_at,cl.created_at) FROM collections c,classes cl WHERE cc.collection_id=c.id AND cc.class_id=cl.id;
 CREATE TABLE class_insight_settings (
  class_id uuid PRIMARY KEY REFERENCES classes(id) ON DELETE CASCADE,
  enabled boolean NOT NULL DEFAULT false,
@@ -29,6 +31,7 @@ CREATE TABLE learning_alerts (
  latest_profile jsonb NOT NULL,
  opened_at timestamptz NOT NULL DEFAULT now(),
  due_at timestamptz NOT NULL,
+ responded_at timestamptz,
  cleared_at timestamptz,
  acknowledged_at timestamptz,
  closed_at timestamptz,

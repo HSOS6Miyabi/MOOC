@@ -109,7 +109,7 @@ INSERT INTO members(class_id,user_id,role,status,joined_at) VALUES
  ('{second_class}','{outsider}','teacher','active',now()-interval '40 days');
 INSERT INTO collections(id,owner_id,kind,name,published,created_at)
  VALUES('{collection}','{teacher}','course','测试课程',true,now()-interval '40 days');
-INSERT INTO class_collections(class_id,collection_id) VALUES('{class_id}','{collection}');
+INSERT INTO class_collections(class_id,collection_id,linked_at) VALUES('{class_id}','{collection}',now()-interval '40 days');
 INSERT INTO items(id,collection_id,title,kind,body_markdown,reading_seconds,created_at)
  VALUES('{item}','{collection}','循环','content','课程正文',0,now()-interval '40 days');
 INSERT INTO assessments(id,class_id,title,mode,published,config,questions)
@@ -175,16 +175,24 @@ def run():
     call(insight, outsider, expected=403)
     all_data = call(insight)
     assert len(all_data["profiles"]) == 2
+    assert len(all_data["courses"]) == 1 and all_data["courses"][0]["completion_pct"] == 50
+    assert all_data["teachers"][0]["id"] == teacher
     p = next(p for p in all_data["profiles"] if p["id"] == student)
     assert p["grade_pct"] == 20 and p["topics"][0]["rate"] == 20 and p["completion_pct"] == 0, p
     own = call(insight, student)
+    assert own["courses"] == [] and own["teachers"] == []
     assert len(own["profiles"]) == 1 and own["profiles"][0]["grade_pct"] is None and own["profiles"][0]["topics"] == []
     call(insight + "/rules", student, expected=403)
     rules = call(insight + "/rules")["rules"]
     rules.update(enabled=True, grace_days=0, min_topic_samples=1, inactivity_days=0, min_activity_minutes=0)
     call(insight + "/rules", teacher, "PATCH", {**rules, "min_grade_pct": 101}, 400)
     call(insight + "/rules", teacher, "PATCH", rules)
-    call(insight + "/scan", teacher, "POST", {})
+    for _ in range(60):
+        if call(insight)["last_scan_at"]:
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError("automatic alert scan did not run")
     assert call(insight + "/scan", teacher, "POST", {})["created"] == 0
     data = call(insight)
     p_alerts = [a for a in data["alerts"] if a["student_id"] == student]
@@ -198,7 +206,8 @@ def run():
     call("/classes/" + second_class + "/insights/alerts/" + alert, outsider, expected=404)
     call(path, student, "PATCH", {"action": "record", "note": "forbidden"}, 403)
     detail = call(path, teacher, "PATCH", {"action": "start", "note": "PRIVATE_TEACHER_NOTE", "student_message": "请完成循环课程。"})
-    assert detail["alert"]["status"] == "in_progress" and len(detail["events"]) == 2
+    assert detail["alert"]["status"] == "in_progress" and detail["alert"]["responded_at"] and len(detail["events"]) == 2
+    assert call(insight)["teachers"][0]["supported_students"] == 1
     own = call(insight, student)
     assert own["alerts"][0]["message"] == "请完成循环课程。"
     assert "PRIVATE_TEACHER_NOTE" not in json.dumps(call(path, student))
@@ -227,7 +236,7 @@ if __name__ == "__main__":
         port = sock.getsockname()[1]
     root = "http://127.0.0.1:" + str(port)
     env = os.environ.copy()
-    env.update(BIND_ADDRESS="127.0.0.1:" + str(port), PUBLIC_URL=ORIGIN, AI_BASE_URL=mock_url + "/v1", AI_MODEL="mock", AI_API_KEY="test-model-key", DIFY_ALLOWED_BASE_URLS=mock_url + "/v1", ASSISTANT_RATE_LIMIT_PER_MINUTE="30", RUST_LOG="smartcourse=debug")
+    env.update(BIND_ADDRESS="127.0.0.1:" + str(port), PUBLIC_URL=ORIGIN, AI_BASE_URL=mock_url + "/v1", AI_MODEL="mock", AI_API_KEY="test-model-key", DIFY_ALLOWED_BASE_URLS=mock_url + "/v1", ASSISTANT_RATE_LIMIT_PER_MINUTE="30", INSIGHTS_POLL_SECONDS="1", RUST_LOG="smartcourse=debug")
     binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/smartcourse").resolve()
     with tempfile.TemporaryDirectory() as storage, tempfile.TemporaryFile(mode="w+") as log:
         env["STORAGE_PATH"] = storage

@@ -325,7 +325,12 @@ async fn scan(app: &App, class: Uuid, automatic: bool) -> Result<usize> {
 }
 
 pub async fn schedule(app: Arc<App>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    let poll_seconds = std::env::var("INSIGHTS_POLL_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(60)
+        .clamp(1, 60);
+    let mut interval = tokio::time::interval(Duration::from_secs(poll_seconds));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
@@ -408,7 +413,7 @@ async fn overview(
     )
     .await?;
     let alerts: Vec<Value> = if manage {
-        sqlx::query_scalar("SELECT to_jsonb(a)-'initial_profile'-'latest_profile'||jsonb_build_object('name',u.display_name,'student_no',u.student_no,'overdue',a.status IN ('open','in_progress') AND a.due_at<now()) FROM learning_alerts a JOIN users u ON u.id=a.student_id WHERE a.class_id=$1 ORDER BY (a.status IN ('open','in_progress')) DESC,(a.severity='high') DESC,a.opened_at DESC")
+        sqlx::query_scalar("SELECT to_jsonb(a)-'initial_profile'-'latest_profile'||jsonb_build_object('name',u.display_name,'student_no',u.student_no,'overdue',a.responded_at IS NULL AND a.due_at<now()) FROM learning_alerts a JOIN users u ON u.id=a.student_id WHERE a.class_id=$1 ORDER BY (a.status IN ('open','in_progress')) DESC,(a.severity='high') DESC,a.opened_at DESC")
             .bind(class).fetch_all(&mut *connection).await?
     } else {
         sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'status',a.status,'acknowledged_at',a.acknowledged_at,'opened_at',a.opened_at,'message',i.student_message) FROM learning_alerts a JOIN LATERAL (SELECT student_message FROM learning_interventions WHERE alert_id=a.id AND student_message<>'' ORDER BY created_at DESC,id DESC LIMIT 1) i ON true WHERE a.class_id=$1 AND a.student_id=$2 ORDER BY a.opened_at DESC")
@@ -420,8 +425,26 @@ async fn overview(
     } else {
         vec![]
     };
+    let courses: Vec<Value> = if manage {
+        sqlx::query_scalar(include_str!("insight_courses.sql"))
+            .bind(class)
+            .bind(rules.observation_days as i32)
+            .fetch_all(&mut *connection)
+            .await?
+    } else {
+        vec![]
+    };
+    let teachers: Vec<Value> = if manage {
+        sqlx::query_scalar(include_str!("insight_teachers.sql"))
+            .bind(class)
+            .bind(rules.observation_days as i32)
+            .fetch_all(&mut *connection)
+            .await?
+    } else {
+        vec![]
+    };
     Ok(Json(
-        json!({"can_manage":manage,"profiles":profiles,"alerts":alerts,"trends":trends,"last_scan_at":last,"observation_days":rules.observation_days,"enabled":rules.enabled}),
+        json!({"can_manage":manage,"profiles":profiles,"alerts":alerts,"trends":trends,"courses":courses,"teachers":teachers,"last_scan_at":last,"observation_days":rules.observation_days,"enabled":rules.enabled}),
     ))
 }
 
@@ -484,7 +507,7 @@ async fn intervene(
     let status: String = row.get("status");
     let next = transition(&status, action).ok_or(bad("当前状态不允许该操作"))?;
     let profile: Value = row.get("latest_profile");
-    sqlx::query("UPDATE learning_alerts SET status=$3,closed_at=CASE WHEN $3 IN ('resolved','dismissed') THEN now() ELSE closed_at END,acknowledged_at=CASE WHEN $4 THEN NULL ELSE acknowledged_at END,updated_at=now() WHERE id=$1 AND class_id=$2")
+    sqlx::query("UPDATE learning_alerts SET status=$3,responded_at=COALESCE(responded_at,now()),closed_at=CASE WHEN $3 IN ('resolved','dismissed') THEN now() ELSE closed_at END,acknowledged_at=CASE WHEN $4 THEN NULL ELSE acknowledged_at END,updated_at=now() WHERE id=$1 AND class_id=$2")
         .bind(alert).bind(class).bind(next).bind(!message.is_empty()).execute(&mut *tx).await?;
     event(
         &mut tx,

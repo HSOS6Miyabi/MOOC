@@ -3,7 +3,7 @@ WITH students AS (
  FROM members m JOIN users u ON u.id=m.user_id
  WHERE m.class_id=$1 AND m.role='student' AND m.status='active' AND ($5::uuid IS NULL OR u.id=$5)
 ), visible_items AS (
- SELECT i.id,i.revision,c.kind,GREATEST(i.created_at,COALESCE(cc.open_at,c.created_at)) AS opened_at
+ SELECT i.id,i.revision,c.kind,GREATEST(i.created_at,cc.linked_at,COALESCE(cc.open_at,c.created_at)) AS opened_at
  FROM items i JOIN collections c ON c.id=i.collection_id
  JOIN class_collections cc ON cc.collection_id=c.id
  WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now())

@@ -103,10 +103,19 @@ async fn update(
     if !matches!(mode, "dataset" | "chat") {
         return Err(bad("Dify 接入方式无效"));
     }
-    let base_url = normalize(body["base_url"].as_str().unwrap_or(""))
-        .filter(|url| allowed_urls().contains(url))
-        .ok_or(bad("请选择管理员批准的 Dify API 地址"))?;
-    let dataset_id = if mode == "dataset" {
+    let previous = stored(&app, class).await?;
+    let raw_url = body["base_url"].as_str().unwrap_or("");
+    let base_url = if !enabled && raw_url.is_empty() {
+        String::new()
+    } else {
+        normalize(raw_url)
+            .filter(|url| {
+                allowed_urls().contains(url)
+                    || (!enabled && previous.as_ref().is_some_and(|old| old.base_url == *url))
+            })
+            .ok_or(bad("请选择管理员批准的 Dify API 地址"))?
+    };
+    let dataset_id = if mode == "dataset" && (enabled || !body["dataset_id"].is_null()) {
         Some(crate::domain::id(&body, "dataset_id")?)
     } else {
         None
@@ -115,7 +124,6 @@ async fn update(
     if !inputs.is_object() || inputs.to_string().len() > 16000 {
         return Err(bad("Dify 应用输入必须为 JSON 对象，且不超过 16000 字节"));
     }
-    let previous = stored(&app, class).await?;
     let key = body["api_key"].as_str().unwrap_or("").trim();
     let api_key = if body["clear_api_key"] == true {
         String::new()
