@@ -709,8 +709,10 @@ async (sourcePage, capture = async () => {}) => {
   await teacherCode.scrollIntoViewIfNeeded();
   await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
   await teacherCode.locator('.monaco-editor .view-lines').click();
+  await teacherCode.locator('.monaco-editor textarea.inputarea').focus();
   await teacher.keyboard.press('Control+A');
   await teacher.keyboard.insertText('public class TeacherMultiplier { public static int twice(int value) { return value * 2; } }');
+  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="dependencies"] .view-lines')?.textContent?.includes('TeacherMultiplier'),null,{timeout:10000});
   await javaQuestionEditor.getByRole('button',{name:'添加初始源码'}).click();
   const starterEditor=javaQuestionEditor.locator('[data-source-kind="starter_files"]');
   await starterEditor.locator('.shared-code-editor').scrollIntoViewIfNeeded();
@@ -719,7 +721,8 @@ async (sourcePage, capture = async () => {}) => {
   await dependencyEditor.getByRole('button',{name:/编辑源码/}).click();
   await teacherCode.scrollIntoViewIfNeeded();
   await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
-  check('teacher dependency source persists when switching source groups',(await teacherCode.locator('.monaco-editor .view-lines').innerText()).includes('TeacherMultiplier'));
+  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="dependencies"] .view-lines')?.textContent?.includes('TeacherMultiplier'),null,{timeout:10000});
+  check('teacher dependency source persists when switching source groups',true);
   await teacher.getByLabel('发布给学生').check();
   const homeworkForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();
   await homeworkForm.waitFor({ state: 'visible' });

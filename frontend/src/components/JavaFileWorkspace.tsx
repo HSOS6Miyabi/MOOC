@@ -26,7 +26,7 @@ function validName(name:string){
 export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(name:string)=>string):JavaFile{
  const stem=preferred.replace(/\.java$/,'');
  let name=stem+'.java',suffix=2;
- while(files.some(file=>file.name===name))name=stem+suffix+++'.java';
+ while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
 export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=false,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='添加文件',createFile,extraActions}:Props){

@@ -17,7 +17,7 @@ export type CodeEditorProps={
  documentKey?:string;
  language?:'java'|'plaintext';
 };
-export type EngineProps=Omit<CodeEditorProps,'documentKey'>;
+export type EngineProps=CodeEditorProps;
 
 export default memo(function CodeEditor({value,onChange,readOnly=false,height,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
  const mobile=useSyncExternalStore(subscribe,snapshot,()=>false);
@@ -37,9 +37,9 @@ export default memo(function CodeEditor({value,onChange,readOnly=false,height,la
   return()=>observer.disconnect();
  },[visible]);
  const Engine=mobile?Mobile:Desktop;
- return <div ref={host} className="shared-code-editor" role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} style={{minHeight:editorHeight}}>
+ return <div ref={host} className="shared-code-editor" role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey} style={{minHeight:editorHeight}}>
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>
-   <Engine key={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/>
+   <Engine documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/>
   </Suspense>:<div className="code-loading" style={{height:editorHeight}}><button type="button" className="secondary" onClick={()=>setVisible(true)}>加载代码编辑器</button></div>}
  </div>;
 });

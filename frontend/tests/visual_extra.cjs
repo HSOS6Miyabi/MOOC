@@ -20,6 +20,7 @@ async function main(){
  async function rolePage(role){
   const context=await browser.newContext({viewport:{width:1440,height:900},permissions:['clipboard-read','clipboard-write']});
   if(role)await context.addCookies([{name:'smartcourse_session',value:config.users[role].session,url:config.origin,httpOnly:true,sameSite:'Lax'}]);
+  await context.addInitScript(()=>performance.setResourceTimingBufferSize(5000));
   const page=await context.newPage();page.setDefaultTimeout(20000);
   await page.goto(config.origin);
   await page.locator(role?'.shell':'.login').waitFor();
@@ -55,7 +56,7 @@ async function main(){
   const {engine,target}=await waitSource(code);
   const start=performance.now();
   if(engine==='codemirror')await target.fill(value);
-  else{await target.click();await page.keyboard.press('Control+A');await page.keyboard.insertText(value);}
+  else{await target.click();await code.locator('.monaco-editor textarea.inputarea').focus();await page.keyboard.press('Control+A');await page.keyboard.insertText(value);}
   return Math.round(performance.now()-start);
  }
  async function hit(locator){
@@ -143,6 +144,7 @@ async function main(){
   editorPerformance.sourceCharacters=junitSource.length;
   editorPerformance.desktopLongSourceEditMs=await fillSource(teacher,source,junitSource);
   await teacher.keyboard.press('Control+Home');
+  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="junit"] .view-lines')?.textContent?.includes('public class MainTest'),null,{timeout:10000});
   check('desktop editor accepts a long Java source document',(await source.locator('.monaco-editor .view-lines').innerText()).includes('public class MainTest'));
   const switches=performance.now();
   for(let i=1;i<12;i++)await junit.getByRole('button',{name:'添加 JUnit 文件'}).click();
@@ -154,16 +156,18 @@ async function main(){
   await waitSource(source);
   editorPerformance.desktopFileSwitchMs=Math.round(performance.now()-switchStart);
   await teacher.keyboard.press('Control+Home');
+  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="junit"] .view-lines')?.textContent?.includes('MainTest'),null,{timeout:10000});
   check('switching files restores the original Java source',(await source.locator('.monaco-editor .view-lines').innerText()).includes('MainTest'));
   await teacher.setViewportSize({width:390,height:844});
   await source.locator('.cm-content').waitFor({state:'visible',timeout:30000});
   const mobileSource='import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\npublic class MainTest { @Test void example() { assertEquals(4, 2 + 2); } }';
-  editorPerformance.mobileLongSourceEditMs=await fillSource(teacher,source,mobileSource);
+  editorPerformance.mobileSourceEditMs=await fillSource(teacher,source,mobileSource);
   check('mobile uses one editable CodeMirror instance',await question.locator('.cm-content').count()===1&&await question.locator('.monaco-editor').count()===0&&(await source.locator('.cm-content').innerText()).includes('assertEquals(4'));
   editorPerformance.mobileResources=await sourceResources(teacher);
   check('mobile module is requested only after switching to mobile',editorPerformance.mobileResources.some(entry=>entry.name.includes('MobileCodeEditor')));
   await teacher.setViewportSize({width:1440,height:900});
   await source.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
+  await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="junit"] .view-lines')?.textContent?.includes('assertEquals(4'),null,{timeout:10000});
   check('desktop and mobile edits share the same source state',(await source.locator('.monaco-editor .view-lines').innerText()).includes('assertEquals(4'));
   const bankRequest=teacher.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/questions'));
   const bankResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/questions'));
@@ -283,7 +287,7 @@ async function main(){
   await aiCode.scrollIntoViewIfNeeded();
   const aiEngine=await aiCode.getAttribute('data-code-editor-engine');
   if(aiEngine==='codemirror')await aiCode.locator('.cm-content').fill('public class Main { public static void main(String[] args) {} }');
-  else{await aiCode.locator('.monaco-editor .view-lines').click();await student.keyboard.press('Control+A');await student.keyboard.insertText('public class Main { public static void main(String[] args) {} }');}
+  else{await fillSource(student,aiCode,'public class Main { public static void main(String[] args) {} }');}
   await student.getByLabel('向 AI 提问').fill('如何理解 main 方法？');
   await student.setViewportSize({width:360,height:480});
   check('AI composer send action remains reachable on short viewport',await hit(student.getByRole('button',{name:'发送问题'})));
