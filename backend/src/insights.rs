@@ -607,12 +607,8 @@ async fn advice(
         .ok()
         .and_then(|answer| crate::llm::object(&answer).ok())
     };
-    let mut result = crate::insight_advice::render(
-        &risks,
-        selected.as_ref(),
-        rules.observation_days,
-        &notes,
-    );
+    let mut result =
+        crate::insight_advice::render(&risks, selected.as_ref(), rules.observation_days, &notes);
     result["student_id"] = json!(student);
     result["observed_at"] = json!(observed_at);
     Ok(Json(result))

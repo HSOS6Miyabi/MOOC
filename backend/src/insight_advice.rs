@@ -184,7 +184,8 @@ mod tests {
 
     #[test]
     fn accepts_only_known_choices_and_preserves_exact_facts() {
-        let output = json!({"plan":[{"kind":"completion","choice":"B"},{"kind":"grade","choice":"B"}]});
+        let output =
+            json!({"plan":[{"kind":"completion","choice":"B"},{"kind":"grade","choice":"B"}]});
         let result = render(&risks(), Some(&output), 30, &[]);
         assert_eq!(result["source"], "model");
         assert_eq!(result["items"][0]["kind"], "grade");
@@ -218,6 +219,11 @@ mod tests {
         let result = render(&[], None, 30, &["暂无已评分成绩。"]);
         assert_eq!(result["source"], "observed");
         assert!(result["items"].as_array().unwrap().is_empty());
-        assert!(result["advice"].as_str().unwrap().contains("暂无已评分成绩"));
+        assert!(
+            result["advice"]
+                .as_str()
+                .unwrap()
+                .contains("暂无已评分成绩")
+        );
     }
 }
