@@ -476,7 +476,10 @@ jobs:
         run: |
           chmod +x target/debug/smartcourse
           sudo apt-get update
-          sudo apt-get install -y ffmpeg postgresql-client
+          sudo apt-get install -y ffmpeg postgresql-client fonts-noto-cjk libreoffice-writer libreoffice-calc libreoffice-impress python3-venv
+          python3 -m venv .local/visual-python
+          .local/visual-python/bin/pip install -r tests/requirements-media.txt
+          .local/visual-python/bin/python tests/generate_media_fixtures.py build .local/visual-office
           if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
             npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           fi
@@ -490,7 +493,8 @@ jobs:
         run: |
           mkdir -p .local/storage-browser
           nohup node tests/mock_openai_server.mjs 18315 >.local/ai-mock.log 2>&1 &
-          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
+          nohup python3 tests/mock_identity_providers.py --cas-port 18316 --ldap-port 18317 --username ci-ui-ldap-user >.local/identity-visual.log 2>&1 &
+          nohup env CAS_URL=http://127.0.0.1:18316 LDAP_URL=ldap://127.0.0.1:18317 LDAP_BASE_DN=dc=example,dc=test LDAP_ALLOW_INSECURE=true LDAP_CAS_ATTRIBUTE=mail DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18314 PUBLIC_URL=http://localhost:5174 AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model QUALITY_MAX_CALLS_PER_JOB=3 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" RUST_LOG=warn target/debug/smartcourse >.local/browser-api.log 2>&1 &
           (
             cd frontend
             nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18314 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort >../.local/browser-vite.log 2>&1 &
@@ -522,13 +526,34 @@ jobs:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/run_ui_final_full_flow.cjs
       - name: Run desktop and mobile browser compatibility
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
           SMARTCOURSE_COMPAT_RESULT: ${{ github.workspace }}/.local/ui-browser-compatibility.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/browser_compatibility.cjs
+      - name: Start media and review worker for visual audit
+        run: |
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model WORKER_ROLE=all RUST_LOG=warn target/debug/smartcourse worker >.local/browser-worker.log 2>&1 &
+      - name: Verify remaining feature screens and interaction geometry
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_UI_RESULT: ${{ github.workspace }}/.local/ui-final-full-flow-ci.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+          SMARTCOURSE_OFFICE_FIXTURES: ${{ github.workspace }}/.local/visual-office
+        run: node frontend/tests/visual_extra.cjs
+      - name: Upload visual audit screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-visual-audit
+          if-no-files-found: ignore
+          include-hidden-files: true
+          path: .local/ui-visual/
       - name: Clean isolated full-flow fixture
         if: always()
         shell: pwsh
@@ -549,6 +574,8 @@ jobs:
             .local/ui-browser-compatibility.json
             .local/browser-api.log
             .local/browser-vite.log
+            .local/browser-worker.log
+            .local/identity-visual.log
             .local/ai-mock.log
 
   java-runtime-regression:

@@ -99,13 +99,13 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   }
  }
 
- return <div className="ai-widget">
+ return <div className={`ai-widget${open?' ai-open':''}`}>
   {open&&<section className="ai-window" aria-label="问 AI">
    <div className="ai-heading">
     <div><strong>问 AI</strong><small>{itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导'}</small></div>
     <button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button>
    </div>
-   {classOptions&&<div style={{padding:'8px 16px'}}><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
+   {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
    <div className="ai-messages" aria-live="polite">
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
@@ -125,7 +125,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
      <button type="button" className="text-button" disabled={!canAsk||busy} onClick={captureSelection}>附带选中文本</button>
      <button type="button" className="text-button" disabled={!canAsk||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
     </div>
-    {(showContext||selectedText)&&<div className="ai-context">
+    {(showContext||selectedText)&&<div className="ai-context" aria-label="附加内容">
      <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!canAsk||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
      <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!canAsk||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
      <label>我的代码<textarea rows={5} maxLength={30000} className="source-input" value={codeText} disabled={!canAsk||busy} onChange={e=>setCodeText(e.target.value)} placeholder="只附带你希望助教分析的本人代码。"/></label>
@@ -137,6 +137,6 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     <button className="text-button" disabled={!canAsk||busy} onClick={()=>{generation.current++;setMessages([]);setConversation(null);setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);localStorage.removeItem(`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`);}}>开始新对话</button>
    </div>
   </section>}
-  <button className="ai-toggle" onClick={()=>setOpen(!open)} aria-expanded={open}><MessageCircle size={21}/>问 AI</button>
+  {!open&&<button className="ai-toggle" onClick={()=>setOpen(true)} aria-expanded={false}><MessageCircle size={20}/>问 AI</button>}
  </div>;
 }

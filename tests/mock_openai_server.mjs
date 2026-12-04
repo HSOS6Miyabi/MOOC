@@ -102,6 +102,8 @@ const server = http.createServer(async (request, response) => {
       !assemblesSolution &&
       !question.includes("FORCE_CLASSIFIER_REFUSAL");
     content = JSON.stringify({ allowed });
+  } else if (systemText.includes("Java 代码审阅教师")) {
+    content = JSON.stringify({ comment: "代码结构清晰。建议补充输入边界检查，并为关键分支添加测试。", scores: [40, 34, 13] });
   } else if (systemText.includes("Review tutoring output for academic integrity")) {
     stats.reviews += 1;
     let input = {};

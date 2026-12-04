@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import Modal from './Modal';
 import {ImagePlus,MessageCircle,Pencil,Reply,RotateCcw,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
 import {ErrorMessage,Empty} from './ui';
@@ -68,6 +69,6 @@ export default function Discussion({classId,itemId,kind='class',userId,manage=fa
    {comments.length===0&&<Empty>还没有讨论，分享你的第一个问题或发现。</Empty>}
    {more&&<button className="secondary" onClick={()=>void load(offset+100)}>加载更多</button>}
   </div>
-  {zoom&&<div className="overlay image-zoom" onClick={()=>setZoom(null)}><button className="icon" aria-label="关闭图片"><X/></button><img src={zoom} alt="放大的讨论图片"/></div>}
+  {zoom&&<Modal title="讨论图片预览" variant="image" onDismiss={()=>setZoom(null)}><button className="icon" aria-label="关闭图片" onClick={()=>setZoom(null)}><X/></button><img src={zoom} alt="放大的讨论图片"/></Modal>}
  </div>;
 }

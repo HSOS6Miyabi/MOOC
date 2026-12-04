@@ -14,6 +14,10 @@ const axis=(labels:string[],values:number[],name:string)=>({
 export default function Statistics({classId,manage}:{classId:string;manage:boolean}){
  const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[collection,setCollection]=useState(''),[chapter,setChapter]=useState(''),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
 
+ const [filtersOpen,setFiltersOpen]=useState(()=>window.matchMedia("(min-width: 761px)").matches);
+ useEffect(()=>{const desktop=window.matchMedia("(min-width: 761px)");const resize=()=>setFiltersOpen(desktop.matches);desktop.addEventListener("change",resize);return()=>desktop.removeEventListener("change",resize);},[]);
+ const activeFilters=[search,student,from,until,...(tab==="learning"?[collection,chapter,course,onlyIncomplete]:[assessment,questionType,!selectedOnly])].filter(Boolean).length;
+ function clearFilters(){setSearch("");setStudent("");setFrom("");setUntil("");setCollection("");setChapter("");setCourse("");setAssessment("");setQuestionType("");setOnlyIncomplete(false);setSelectedOnly(true);}
  async function load(){
   setError('');
   try{
@@ -119,7 +123,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   <Tabs value={tab} onChange={value=>{setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'}]:[])]}/>
   <ErrorMessage message={error}/>
   <div className="section-actions"><h2>{tab==='learning'?'学习情况':'作答与评分情况'}</h2><button className="secondary" onClick={()=>void load()}>刷新数据</button></div>
-  <Panel title="筛选">
+  <section className="panel statistics-filters"><div className="section-actions"><button type="button" className="secondary filter-toggle" aria-expanded={filtersOpen} aria-controls="statistics-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>筛选条件{activeFilters?`（${activeFilters} 项）`:""} <span aria-hidden="true">{filtersOpen?"▴":"▾"}</span></button>{activeFilters>0&&<button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}</div><div id="statistics-filter-fields" hidden={!filtersOpen}>
    <div className="form-grid">
     <label>姓名或学号<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索学生"/></label>
     {tab==='learning'?<>
@@ -139,7 +143,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
     </>}
    </div>
    {tab==='exams'&&<label className="checkbox"><input type="checkbox" checked={selectedOnly} onChange={e=>setSelectedOnly(e.target.checked)}/>按每项活动配置的最高成绩或最近一次成绩汇总</label>}
-  </Panel>
+  </div></section>
 
   {tab==='learning'&&learning&&<>
    <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{participatingStudents.length}</strong><span>参与人数</span></div><div><strong>{completionRate.toFixed(1)}</strong><span>完成率 %</span></div><div><strong>{incompleteStudents.length}</strong><span>未完成学生</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
@@ -165,8 +169,8 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
     <Panel title="用时与成绩"><Chart label="作答分钟与得分率散点图" option={{grid:{left:50,right:25,bottom:45},xAxis:{name:'分钟',type:'value'},yAxis:{name:'得分率 %',type:'value',max:100},tooltip:{trigger:'item'},series:[{type:'scatter',symbolSize:10,data:scored.map((a:any)=>[Math.round(a.duration_seconds/60*10)/10,Math.round(a.score/a.max_score*1000)/10]),itemStyle:{color:'#2563eb'}}]}}/></Panel>
    </div>
    <Panel title="活动汇总"><button className="secondary" onClick={()=>csv('活动统计',['活动','类型','预计提交','已提交','缺交或缺考','提交率','平均得分率','及格率'],assessmentRows.map(row=>[row.title,row.mode,row.expected_students,row.submitted,row.absent,row.submissionRate.toFixed(1),row.average?.toFixed(1)??'',row.passRate?.toFixed(1)??'']))}>导出活动 CSV</button><div className="table-scroll"><table><thead><tr><th>活动</th><th>预计提交</th><th>已提交</th><th>缺交或缺考</th><th>提交率</th><th>平均得分率</th><th>及格率</th></tr></thead><tbody>{assessmentRows.map(row=><tr key={row.id}><td>{row.title}</td><td>{row.expected_students}</td><td>{row.submitted}</td><td>{row.absent}</td><td>{row.submissionRate.toFixed(1)}%</td><td>{row.average===null?'—':row.average.toFixed(1)+'%'}</td><td>{row.passRate===null?'—':row.passRate.toFixed(1)+'%'}</td></tr>)}</tbody></table></div></Panel>
-   <Panel title="作答明细"><button className="secondary" onClick={()=>csv('作答统计',['作业、实验或考试','姓名','学号','状态','迟交','分数','满分','用时分钟','提交时间'],attempts.map((a:any)=>[a.title,a.name,a.student_no,a.status,a.late?'是':'否',a.score,a.max_score,(a.duration_seconds/60).toFixed(1),a.submitted_at]))}>导出 CSV</button><div className="table-scroll"><table><thead><tr><th>作业、实验或考试</th><th>学生</th><th>状态</th><th>分数</th><th>用时</th><th>提交时间</th></tr></thead><tbody>{attempts.map((a:any)=><tr key={a.id}><td>{a.title}</td><td>{a.name}<small>{a.student_no}</small></td><td>{a.late?'迟交':a.status}</td><td>{a.score??'待评分'} / {a.max_score}</td><td>{(a.duration_seconds/60).toFixed(1)} 分钟</td><td>{new Date(a.submitted_at).toLocaleString()}</td></tr>)}</tbody></table></div></Panel>
-   <Panel title="题目明细"><button className="secondary" onClick={()=>csv('题目统计',['题目','题型','知识点','已评分份数','平均得分率'],questionRows.map(q=>[q.prompt,q.type,(q.topics||[]).join('、'),q.count,q.rate.toFixed(1)]))}>导出题目 CSV</button><div className="table-scroll"><table><thead><tr><th>题目</th><th>题型</th><th>知识点</th><th>已评分份数</th><th>平均得分率</th></tr></thead><tbody>{questionRows.map(q=><tr key={q.id}><td>{q.prompt}</td><td>{q.type}</td><td>{(q.topics||[]).join('、')}</td><td>{q.count}</td><td>{q.rate.toFixed(1)}%</td></tr>)}</tbody></table></div></Panel>
+   <Panel title="作答明细"><button className="secondary" onClick={()=>csv('作答统计',['作业、实验或考试','姓名','学号','状态','迟交','分数','满分','用时分钟','提交时间'],attempts.map((a:any)=>[a.title,a.name,a.student_no,a.status,a.late?'是':'否',a.score,a.max_score,(a.duration_seconds/60).toFixed(1),a.submitted_at]))}>导出 CSV</button><div className="table-scroll"><table><thead><tr><th>作业、实验或考试</th><th>学生</th><th>状态</th><th>分数</th><th>用时</th><th>提交时间</th></tr></thead><tbody>{attempts.map((a:any)=><tr key={a.id}><td>{a.title}</td><td>{a.name}<small>{a.student_no}</small></td><td>{a.late?'迟交':({working:'作答中',submitted:'待评分',graded:'已评分'} as Record<string,string>)[a.status]||a.status}</td><td>{a.score??'待评分'} / {a.max_score}</td><td>{(a.duration_seconds/60).toFixed(1)} 分钟</td><td>{new Date(a.submitted_at).toLocaleString()}</td></tr>)}</tbody></table></div></Panel>
+   <Panel title="题目明细"><button className="secondary" onClick={()=>csv('题目统计',['题目','题型','知识点','已评分份数','平均得分率'],questionRows.map(q=>[q.prompt,q.type,(q.topics||[]).join('、'),q.count,q.rate.toFixed(1)]))}>导出题目 CSV</button><div className="table-scroll"><table><thead><tr><th>题目</th><th>题型</th><th>知识点</th><th>已评分份数</th><th>平均得分率</th></tr></thead><tbody>{questionRows.map(q=><tr key={q.id}><td>{q.prompt}</td><td>{({single:'单项选择',multiple:'多项选择',fill:'填空',open:'开放性答题',java:'Java 编程'} as Record<string,string>)[q.type]||q.type}</td><td>{(q.topics||[]).join('、')}</td><td>{q.count}</td><td>{q.rate.toFixed(1)}%</td></tr>)}</tbody></table></div></Panel>
   </>}
  </>;
 }

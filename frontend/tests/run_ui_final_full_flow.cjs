@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
+const { createCapture } = require('./visual_capture.cjs');
 
 function loadPlaywright() {
   const configured = process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE;
@@ -70,7 +71,7 @@ async function main() {
     await page.evaluate(value => { window.name = value; }, JSON.stringify(config));
     const source = fs.readFileSync(path.join(__dirname, 'ui_final_full_flow.js'), 'utf8');
     const runFlow = new Function('return (' + source + ')')();
-    result = await runFlow(page);
+    result = await runFlow(page, createCapture('workflow'));
   } catch (error) {
     failure = error;
   } finally {
