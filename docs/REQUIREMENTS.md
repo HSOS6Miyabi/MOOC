@@ -36,7 +36,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R24 | AI 教师工作台：教案、课件、题库、教学活动、指定日期范围的汇总学情报告；引用课程资料、编辑审核、导出、导入题库或共享课程资源 | 已验证（CI run #398、真实模型教案生成） | tests/teaching_workspace.integration.mjs、动态三角色 UI、tests/real_model_integration.py |
 | R25 | 教学建设指标管理：学分、常规与较高标准、知识点登记、题库及资源关联、视频去重时长、教师培训及分工覆盖、AI 教学环节、典型案例字数与视频时长、预警规则登记、过程性评价覆盖、统计与 CSV 导出 | 已验证（CI run #398） | tests/teaching_workspace.integration.mjs、动态三角色 UI |
 | R26 | 系统管理：运行概览、账号分页搜索、角色设置、会话撤销、教学班管理、AI 配置及连接测试、任务监控、操作日志 | 已验证（CI run #398） | tests/teaching_workspace.integration.mjs、动态三角色 UI |
-| R27 | 教学班 Dify 知识库与对话应用接入、配置和连接测试 | 已验证（真实 Dify 1.13.3，[CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345)，29 项检查通过） | tests/real_dify_integration.py、tests/dify_insights_http.py、教师配置界面、[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561) |
+| R27 | 教学班 Dify 知识库与对话应用接入、配置和连接测试 | 已验证（真实 Dify 1.13.3，[CI run #418](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/job/145313173881)，29 项检查通过） | tests/real_dify_integration.py、tests/dify_insights_http.py、教师配置界面、[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/artifacts/15880164808) |
 | R28 | 智慧学情分析、课程和学生画像、知识点表现、每日记录、CSV 导出、AI 教学建议 | 待测试（AI 教学建议与实际指标的一致性；统计、权限、画像、导出及建议调用已通过 CI run #398 和真实模型专项） | 学情统计 HTTP、单元、浏览器 |
 | R29 | 自动预警、规则配置、响应时限、教师干预、学生通知确认及效果比较 | 已验证（CI run #398） | 预警完整流程 HTTP、单元、浏览器 |
 | R30 | 课程专属 AI 助教：教学班配置、课程上下文、Dify 接入、会话历史和学术诚信控制 | 已验证（CI #408，课程助教与评价专项 98 项检查通过；实际 Dify 1.13.3 接入验证见 R27） | frontend/tests/course_assistant_evaluation.cjs、tests/assistant_http.ps1、tests/dify_insights_http.py |
@@ -50,4 +50,4 @@ CI run #398 是当前托管环境完整验证记录。公共编辑器专项通�
 
 课程助教与多主体评价专项：[CI #408](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47388116704)，98 项检查通过；[浏览器截图及检查报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47388116704/artifacts/15867169996)。
 
-真实 Dify 专项：[CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345) 的 29 项检查全部通过，覆盖知识库文档创建、Worker 索引、实际 Dataset API 检索和引用、已发布 Chatflow、两种接入模式的连接测试、学生问答、历史上下文、班级权限、密钥保护及配置停用。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。
+真实 Dify 专项：[CI run #418](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/job/145313173881) 的 29 项检查全部通过，覆盖知识库文档创建、Worker 索引、实际 Dataset API 检索和引用、已发布 Chatflow、两种接入模式的连接测试、学生问答、历史上下文、班级权限、密钥保护及配置停用。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/artifacts/15880164808)。
