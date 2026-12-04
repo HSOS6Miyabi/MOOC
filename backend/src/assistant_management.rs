@@ -16,7 +16,10 @@ use uuid::Uuid;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/classes/{class}/assistant", get(read).patch(update))
-        .route("/classes/{class}/assistant-conversations", get(conversations))
+        .route(
+            "/classes/{class}/assistant-conversations",
+            get(conversations),
+        )
         .route("/classes/{class}/assistant-usage", get(usage))
 }
 
@@ -46,7 +49,11 @@ async fn read(
     }
     let configured = crate::llm::configured(&app).await;
     value["configured"] = json!(configured);
-    value["available"] = json!(configured && value["enabled"] == true && crate::assistant::permitted(&app, &user).await.is_ok());
+    value["available"] = json!(
+        configured
+            && value["enabled"] == true
+            && crate::assistant::permitted(&app, &user).await.is_ok()
+    );
     value["dify_mode"] = json!(crate::dify::active(&app, class).await?.map(|c| c.mode));
     Ok(Json(value))
 }
@@ -64,7 +71,10 @@ async fn update(
     let name = crate::domain::required(&body, "name")?;
     let welcome = body["welcome"].as_str().unwrap_or("").trim();
     let instructions = body["instructions"].as_str().unwrap_or("").trim();
-    if name.chars().count() > 80 || welcome.chars().count() > 500 || instructions.chars().count() > 2000 {
+    if name.chars().count() > 80
+        || welcome.chars().count() > 500
+        || instructions.chars().count() > 2000
+    {
         return Err(bad("助教名称、欢迎语或教学要求过长"));
     }
     sqlx::query("INSERT INTO class_assistant_settings(class_id,enabled,name,welcome,instructions) VALUES($1,$2,$3,$4,$5) ON CONFLICT(class_id) DO UPDATE SET enabled=$2,name=$3,welcome=$4,instructions=$5,updated_at=now()").bind(class).bind(enabled).bind(name).bind(welcome).bind(instructions).execute(&app.db).await?;
@@ -121,6 +131,10 @@ async fn usage(
     if ![7, 30, 90].contains(&days) {
         return Err(bad("统计时段必须为 7、30 或 90 天"));
     }
-    let data:Value=sqlx::query_scalar(include_str!("assistant_usage.sql")).bind(class).bind(days).fetch_one(&app.db).await?;
+    let data: Value = sqlx::query_scalar(include_str!("assistant_usage.sql"))
+        .bind(class)
+        .bind(days)
+        .fetch_one(&app.db)
+        .await?;
     Ok(Json(data))
 }

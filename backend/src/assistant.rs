@@ -408,7 +408,10 @@ async fn message(
     }
     let previous = messages(&app, id).await?;
     let request_id = Uuid::new_v4();
-    let context_count = [selected_text, error_text, code].iter().filter(|text| !text.trim().is_empty()).count() as i32;
+    let context_count = [selected_text, error_text, code]
+        .iter()
+        .filter(|text| !text.trim().is_empty())
+        .count() as i32;
     sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,context_count,response_status) VALUES($1,$2,'user',$3,$4,'pending')")
         .bind(request_id)
         .bind(id)
@@ -428,7 +431,11 @@ async fn message(
     crate::assistant_management::require_enabled(&app, class).await?;
     let (answer, external, outcome) = match result {
         Ok((answer, external)) => {
-            let outcome = if answer == REFUSAL { "refused" } else { "answered" };
+            let outcome = if answer == REFUSAL {
+                "refused"
+            } else {
+                "answered"
+            };
             (answer, external, outcome)
         }
         Err(_) => ("AI 服务暂不可用，请稍后重新提问。".into(), vec![], "failed"),
