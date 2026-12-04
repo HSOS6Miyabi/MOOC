@@ -21,8 +21,8 @@ export default function DifySettings({classId}:{classId:string}){
  <form onSubmit={e=>{e.preventDefault();void save();}}>
  <label className="checkbox"><input type="checkbox" checked={config.enabled} onChange={e=>setConfig({...config,enabled:e.target.checked})}/>启用 Dify</label>
  <div className="form-grid">
- <label>API 地址<select required={config.enabled} value={config.base_url} onChange={e=>setConfig({...config,base_url:e.target.value})}><option value="">选择 Dify 服务</option>{config.base_url&&!config.allowed_base_urls.includes(config.base_url)&&<option value={config.base_url}>{config.base_url}（未获批准）</option>}{config.allowed_base_urls.map(url=><option key={url} value={url}>{url}</option>)}</select></label>
- <label>接入方式<select value={config.mode} onChange={e=>setConfig({...config,mode:e.target.value as Config['mode']})}><option value="dataset">知识库检索（Dataset API）</option><option value="chat">对话应用（Chat API）</option></select></label>
+ <label>API 地址<select aria-label="API 地址" required={config.enabled} value={config.base_url} onChange={e=>setConfig({...config,base_url:e.target.value})}><option value="">选择 Dify 服务</option>{config.base_url&&!config.allowed_base_urls.includes(config.base_url)&&<option value={config.base_url}>{config.base_url}（未获批准）</option>}{config.allowed_base_urls.map(url=><option key={url} value={url}>{url}</option>)}</select></label>
+ <label>接入方式<select aria-label="接入方式" value={config.mode} onChange={e=>setConfig({...config,mode:e.target.value as Config['mode']})}><option value="dataset">知识库检索（Dataset API）</option><option value="chat">对话应用（Chat API）</option></select></label>
  {config.mode==='dataset'&&<label>知识库 UUID<input required={config.enabled} value={config.dataset_id||''} onChange={e=>setConfig({...config,dataset_id:e.target.value||null})} placeholder="Dify 知识库 ID"/></label>}
  <label>API Key<input type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={config.api_key_configured?'已配置，留空保留':'填写对应 API Key'}/></label>
  </div>
