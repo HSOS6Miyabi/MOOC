@@ -6,7 +6,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 39 项需求，其中 33 项已通过相应专项测试，R09、R22、R28、R37、R38、R39 共 6 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
+当前登记 39 项需求，其中 35 项已通过相应专项测试，R09、R22、R28、R39 共 4 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -46,9 +46,9 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R34 | AI 助教个人历史会话：按教学班检索、历史消息分页、续聊、重命名、删除、跨设备访问及考试限制 | 已通过专项测试（CI run #406） | tests/dify_insights_http.py、tests/assistant_http.ps1、frontend/tests/visual_extra.cjs |
 | R35 | 高频问题与参考答案库：增删改查、关键词、批量导入、草稿审核发布、学生查阅、20 条建设进度 | 已通过专项测试（CI run #406） | tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
 | R36 | 课程知识库：开放资料清单、检索范围管理、正文/文档/字幕分段检索、FAQ 与 Dify 联合检索、出处定位 | 已通过专项测试（CI run #406）；实际 Dify 服务见 R27 | Rust 单元测试、tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
-| R37 | 多 CAS 认证源、Casdoor CAS 1.0/2.0/3.0 登录与属性映射、不同认证源账号隔离、单 LDAP 入口 | 待测试 | tests/casdoor_identity_e2e.cjs、tests/real_identity_integration.py |
-| R38 | 个人资料设置、手动修改字段持久化、管理员编辑用户资料、角色权限检查 | 待测试 | tests/casdoor_identity_e2e.cjs |
-| R39 | 管理员教学班、课程集与资料集分页管理、非成员直接进入与编辑、桌面及移动端界面检查 | 待测试 | tests/casdoor_identity_e2e.cjs |
+| R37 | 多 CAS 认证源、Casdoor CAS 1.0/2.0/3.0 登录与属性映射、不同认证源账号隔离、单 LDAP 入口 | 已验证 | tests/casdoor_identity_e2e.cjs、tests/real_identity_integration.py |
+| R38 | 个人资料设置、手动修改字段持久化、管理员编辑用户资料、角色权限检查 | 已验证 | tests/casdoor_identity_e2e.cjs |
+| R39 | 管理员教学班、课程集与资料集分页管理、非成员直接进入与编辑、桌面及移动端界面检查 | 功能测试通过，待最终界面核验 | tests/casdoor_identity_e2e.cjs |
 
 CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 
@@ -59,3 +59,5 @@ CI run #398 是当前托管环境完整验证记录。公共编辑器专项通�
 跨教学班事务中心专项：[事务中心专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/job/145316662367)的 5 项单元测试与 75 项端到端检查全部通过，覆盖真实 PostgreSQL、HTTP、学生/教师/管理员权限、截止时间、日历导出、通知确认、入班审核、任务跳转、筛选状态保留、安全考试访问限制，以及 1440×900、393×852、412×915 视口的首屏任务可见性与控件尺寸检查。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/artifacts/15882825799)。[CI #419](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594)的 15 个任务全部通过，包括三角色完整浏览器流程、六种浏览器配置及 112 项补充界面检查。[完整浏览器截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/artifacts/15882696088)。
 
 [Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
+
+身份认证与个人资料专项：提交 `8c3a3f6` 的 [Casdoor 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47474290360/job/145531155052)、[Apereo CAS 与 OpenLDAP 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47474290360/job/145531155043) 均通过；[截图及测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47474290360/artifacts/15913411569)。R37、R38 已验证，R39 功能测试通过，最终界面核验待完成。
