@@ -184,7 +184,11 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     session_on(app, user, &mut connection).await
 }
 
-pub(crate) async fn session_on(app: &App, user: User, connection: &mut sqlx::PgConnection) -> Result<(HeaderMap, Json<Value>)> {
+pub(crate) async fn session_on(
+    app: &App,
+    user: User,
+    connection: &mut sqlx::PgConnection,
+) -> Result<(HeaderMap, Json<Value>)> {
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
@@ -487,7 +491,10 @@ async fn upsert(
         || username.trim().is_empty()
         || username.len() > 200
         || username.chars().any(char::is_control)
-        || (source.is_none() && ["cas:", "local:", "ldap:", "oidc:"].iter().any(|prefix| username.to_ascii_lowercase().starts_with(prefix)))
+        || (source.is_none()
+            && ["cas:", "local:", "ldap:", "oidc:"]
+                .iter()
+                .any(|prefix| username.to_ascii_lowercase().starts_with(prefix)))
     {
         return Err(forbidden());
     }
@@ -496,7 +503,7 @@ async fn upsert(
         |source| format!("cas:{source}:{username}"),
     );
     let identity_source = source.unwrap_or("legacy");
-    upsert_account(app, &account, identity_source, username, attrs, sync_mode).await
+    upsert_account(app, &account, identity_source, &username.to_owned(), attrs, sync_mode).await
 }
 
 pub(crate) async fn upsert_account(

@@ -99,7 +99,11 @@ async fn password_work(password: String, existing: Option<String>) -> Result<(bo
             );
             Ok((
                 false,
-                format!("{}.{}", URL_SAFE_NO_PAD.encode(salt), URL_SAFE_NO_PAD.encode(hash)),
+                format!(
+                    "{}.{}",
+                    URL_SAFE_NO_PAD.encode(salt),
+                    URL_SAFE_NO_PAD.encode(hash)
+                ),
             ))
         }
     })
@@ -158,7 +162,13 @@ async fn create(
     if inserted.rows_affected() != 1 {
         return Err(bad("账号已存在"));
     }
-    audit(&mut tx, actor.id, "local_account_created", json!({"user_id":user_id})).await?;
+    audit(
+        &mut tx,
+        actor.id,
+        "local_account_created",
+        json!({"user_id":user_id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":user_id,"username":account})))
 }
@@ -190,8 +200,12 @@ async fn login(
         tx.commit().await?;
         return Err(forbidden());
     }
-    sqlx::query("UPDATE local_credentials SET failed_attempts=0,locked_until=NULL WHERE login_name=$1")
-        .bind(&name).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE local_credentials SET failed_attempts=0,locked_until=NULL WHERE login_name=$1",
+    )
+    .bind(&name)
+    .execute(&mut *tx)
+    .await?;
     let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE id=$1")
         .bind(user_id).fetch_one(&mut *tx).await?;
     let response = crate::identity::session_on(&app, user, &mut tx).await?;
@@ -199,13 +213,20 @@ async fn login(
     Ok(response)
 }
 
-async fn revoke_access(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid) -> Result<()> {
+async fn revoke_access(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+) -> Result<()> {
     sqlx::query("DELETE FROM sessions WHERE user_id=$1")
         .bind(user_id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("UPDATE integration_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=$1")
-        .bind(user_id).execute(&mut **tx).await?;
+    sqlx::query(
+        "UPDATE integration_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=$1",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -222,7 +243,13 @@ async fn reset(
     let user: Uuid = sqlx::query_scalar("UPDATE local_credentials c SET password_hash=$2,failed_attempts=0,locked_until=NULL,updated_at=now() FROM users u WHERE c.login_name=$1 AND u.id=c.user_id AND u.platform_role<>'admin' RETURNING c.user_id")
         .bind(&name).bind(hash).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
     revoke_access(&mut tx, user).await?;
-    audit(&mut tx, actor.id, "local_password_reset", json!({"user_id":user})).await?;
+    audit(
+        &mut tx,
+        actor.id,
+        "local_password_reset",
+        json!({"user_id":user}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
@@ -314,15 +341,23 @@ async fn merge(
     if busy {
         return Err(bad("账号存在进行中的考试、上传或任务，请先完成相关操作"));
     }
-    sqlx::query("SET CONSTRAINTS ALL DEFERRED").execute(&mut *tx).await?;
+    sqlx::query("SET CONSTRAINTS ALL DEFERRED")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM members a USING members b WHERE a.user_id=$1 AND b.user_id=$2 AND a.class_id=b.class_id AND a.role=b.role AND a.status=b.status").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM collaborators a USING collaborators b WHERE a.user_id=$1 AND b.user_id=$2 AND a.collection_id=b.collection_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM secure_exam_participants a USING secure_exam_participants b WHERE a.user_id=$1 AND b.user_id=$2 AND a.policy_id=b.policy_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("UPDATE audit_log SET details=details||jsonb_build_object('original_actor_id',$1::uuid) WHERE actor_id=$1").bind(source).execute(&mut *tx).await?;
     revoke_access(&mut tx, source).await?;
     revoke_access(&mut tx, target).await?;
-    sqlx::query("INSERT INTO identity_aliases(account_name,identity_source,user_id) VALUES($1,$2,$3)")
-        .bind(&from.1).bind(&from.2).bind(target).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO identity_aliases(account_name,identity_source,user_id) VALUES($1,$2,$3)",
+    )
+    .bind(&from.1)
+    .bind(&from.2)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?;
     // Every foreign key to users.id is transferred within the same transaction.
     // Unique constraints reject ambiguous overlapping records.
     let references: Vec<(String, String, String)> = sqlx::query_as("SELECT n.nspname::text,c.relname::text,a.attname::text FROM pg_constraint f JOIN pg_class c ON c.oid=f.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=f.conkey[1] WHERE f.contype='f' AND f.confrelid='users'::regclass AND cardinality(f.conkey)=1 ORDER BY n.nspname,c.relname,a.attname")
@@ -331,7 +366,10 @@ async fn merge(
         let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         let query = format!(
             "UPDATE {}.{} SET {}=$2 WHERE {}=$1",
-            quote(&schema), quote(&table), quote(&column), quote(&column),
+            quote(&schema),
+            quote(&table),
+            quote(&column),
+            quote(&column),
         );
         if let Err(error) = sqlx::query(&query)
             .bind(source)
@@ -339,8 +377,13 @@ async fn merge(
             .execute(&mut *tx)
             .await
         {
-            if error.as_database_error().is_some_and(|e| e.is_unique_violation()) {
-                return Err(bad(&format!("账号在 {table} 中存在重复业务记录，合并已取消")));
+            if error
+                .as_database_error()
+                .is_some_and(|e| e.is_unique_violation())
+            {
+                return Err(bad(&format!(
+                    "账号在 {table} 中存在重复业务记录，合并已取消"
+                )));
             }
             return Err(error.into());
         }
@@ -349,7 +392,13 @@ async fn merge(
         .bind(source)
         .execute(&mut *tx)
         .await?;
-    audit(&mut tx, actor.id, "accounts_merged", json!({"source_id":source,"target_id":target,"source_username":from.1})).await?;
+    audit(
+        &mut tx,
+        actor.id,
+        "accounts_merged",
+        json!({"source_id":source,"target_id":target,"source_username":from.1}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":target})))
 }
@@ -371,7 +420,17 @@ mod tests {
         let (_, first) = password_work(password.clone(), None).await.unwrap();
         let (_, second) = password_work(password.clone(), None).await.unwrap();
         assert_ne!(first, second);
-        assert!(password_work(password, Some(first.clone())).await.unwrap().0);
-        assert!(!password_work("incorrect".to_owned(), Some(first)).await.unwrap().0);
+        assert!(
+            password_work(password, Some(first.clone()))
+                .await
+                .unwrap()
+                .0
+        );
+        assert!(
+            !password_work("incorrect".to_owned(), Some(first))
+                .await
+                .unwrap()
+                .0
+        );
     }
 }

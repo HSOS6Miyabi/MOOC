@@ -34,7 +34,10 @@ pub struct RuntimeSettings {
 impl RuntimeSettings {
     pub(crate) fn isolated_ldap(raw: &Value) -> Result<Self> {
         let mut values = Map::new();
-        for descriptor in fields().iter().filter(|field| field["key"].as_str().unwrap_or("").starts_with("LDAP_")) {
+        for descriptor in fields()
+            .iter()
+            .filter(|field| field["key"].as_str().unwrap_or("").starts_with("LDAP_"))
+        {
             let key = descriptor["key"].as_str().unwrap();
             let value = raw.get(key).unwrap_or(&descriptor["default"]);
             values.insert(key.to_owned(), validate(descriptor, value)?);

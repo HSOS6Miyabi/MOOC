@@ -32,7 +32,9 @@ const SUMMARY: &str = "jsonb_build_object('id',t.id,'name',t.name,'description',
 
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = staff(&app, &headers).await?;
-    let query = format!("SELECT {SUMMARY} FROM course_templates t JOIN users u ON u.id=t.owner_id WHERE $2 OR t.owner_id=$1 OR (t.shared AND NOT t.archived) ORDER BY t.updated_at DESC,t.id");
+    let query = format!(
+        "SELECT {SUMMARY} FROM course_templates t JOIN users u ON u.id=t.owner_id WHERE $2 OR t.owner_id=$1 OR (t.shared AND NOT t.archived) ORDER BY t.updated_at DESC,t.id"
+    );
     let items: Vec<Value> = sqlx::query_scalar(&query)
         .bind(user.id)
         .bind(user.platform_role == "admin")
@@ -81,15 +83,28 @@ async fn create(
     let references: Vec<Uuid> = sqlx::query_scalar("WITH snapshot AS (SELECT $1::jsonb AS v), items AS (SELECT i FROM snapshot s CROSS JOIN LATERAL jsonb_array_elements(s.v->'collections') c CROSS JOIN LATERAL jsonb_array_elements(c->'items') i), refs AS (SELECT retention_uuid(i->>'asset_id') AS id FROM items UNION SELECT retention_uuid(i->>'subtitle_asset_id') FROM items UNION SELECT retention_uuid(x) FROM items CROSS JOIN LATERAL jsonb_array_elements_text(i->'images') x UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL retention_question_assets(s.v->'questions') r(id) UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL jsonb_array_elements(s.v->'assessments') a CROSS JOIN LATERAL retention_question_assets(a->'questions') r(id) UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL retention_link_assets(s.v::text) r(id)) SELECT DISTINCT id FROM refs WHERE id IS NOT NULL")
         .bind(&snapshot).fetch_all(&mut *tx).await?;
     for asset in references {
-        let available: bool = sqlx::query_scalar("SELECT recycle_at IS NULL FROM assets WHERE id=$1 FOR SHARE")
-            .bind(asset).fetch_optional(&mut *tx).await?.unwrap_or(false);
+        let available: bool =
+            sqlx::query_scalar("SELECT recycle_at IS NULL FROM assets WHERE id=$1 FOR SHARE")
+                .bind(asset)
+                .fetch_optional(&mut *tx)
+                .await?
+                .unwrap_or(false);
         if !available {
             return Err(bad("模板包含已删除或不可用的附件"));
         }
         sqlx::query("INSERT INTO course_template_assets(template_id,asset_id) VALUES($1,$2)")
-            .bind(template).bind(asset).execute(&mut *tx).await?;
+            .bind(template)
+            .bind(asset)
+            .execute(&mut *tx)
+            .await?;
     }
-    audit(&mut tx, user.id, "course_template_created", json!({"template_id":template,"class_id":class})).await?;
+    audit(
+        &mut tx,
+        user.id,
+        "course_template_created",
+        json!({"template_id":template,"class_id":class}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":template})))
 }
@@ -118,7 +133,13 @@ async fn update(
     if changed.rows_affected() != 1 {
         return Err(missing());
     }
-    audit(&mut tx, user.id, "course_template_updated", json!({"template_id":template})).await?;
+    audit(
+        &mut tx,
+        user.id,
+        "course_template_updated",
+        json!({"template_id":template}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
@@ -154,9 +175,17 @@ async fn instantiate(
         .bind(template).bind(user.id).bind(user.platform_role=="admin").fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
     let class = Uuid::new_v4();
     sqlx::query("INSERT INTO classes(id,owner_id,name,description) VALUES($1,$2,$3,$4)")
-        .bind(class).bind(user.id).bind(name).bind(snapshot["description"].as_str().unwrap_or("")).execute(&mut *tx).await?;
+        .bind(class)
+        .bind(user.id)
+        .bind(name)
+        .bind(snapshot["description"].as_str().unwrap_or(""))
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("INSERT INTO members(class_id,user_id,role) VALUES($1,$2,'teacher')")
-        .bind(class).bind(user.id).execute(&mut *tx).await?;
+        .bind(class)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
     let mut question_ids: HashMap<String, Uuid> = HashMap::new();
     if body["include_collections"] != false {
         for collection in entries(&snapshot, "collections")? {
@@ -186,14 +215,22 @@ async fn instantiate(
             }
             question["id"] = json!(new_id);
             sqlx::query("INSERT INTO question_bank(id,class_id,spec) VALUES($1,$2,$3)")
-                .bind(new_id).bind(class).bind(question).execute(&mut *tx).await?;
+                .bind(new_id)
+                .bind(class)
+                .bind(question)
+                .execute(&mut *tx)
+                .await?;
         }
     }
     if body["include_assessments"] != false {
         for assessment in entries(&snapshot, "assessments")? {
             let mut questions = entries(assessment, "questions")?.clone();
             for question in &mut questions {
-                let new_id = question["id"].as_str().and_then(|old| question_ids.get(old)).copied().unwrap_or_else(Uuid::new_v4);
+                let new_id = question["id"]
+                    .as_str()
+                    .and_then(|old| question_ids.get(old))
+                    .copied()
+                    .unwrap_or_else(Uuid::new_v4);
                 question["id"] = json!(new_id);
             }
             sqlx::query("INSERT INTO assessments(id,class_id,title,mode,config,questions,published) VALUES($1,$2,$3,$4,$5,$6,false)")
@@ -211,7 +248,13 @@ async fn instantiate(
         sqlx::query("INSERT INTO class_assistant_settings(class_id,enabled,name,welcome,instructions) SELECT $1,x.enabled,x.name,x.welcome,x.instructions FROM jsonb_to_record($2) AS x(enabled boolean,name text,welcome text,instructions text)")
             .bind(class).bind(&snapshot["assistant"]).execute(&mut *tx).await?;
     }
-    audit(&mut tx, user.id, "course_template_instantiated", json!({"template_id":template,"class_id":class})).await?;
+    audit(
+        &mut tx,
+        user.id,
+        "course_template_instantiated",
+        json!({"template_id":template,"class_id":class}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":class})))
 }
@@ -222,7 +265,9 @@ mod tests {
 
     #[test]
     fn assessment_templates_remove_old_dates() {
-        let config = clear_dates(&json!({"opens_at":"2025-01-01T00:00:00Z","closes_at":"2025-01-02T00:00:00Z","late_until":"2025-01-03T00:00:00Z","answer_release_at":"2025-01-03T00:00:00Z","allow_late":true,"duration_minutes":90}));
+        let config = clear_dates(
+            &json!({"opens_at":"2025-01-01T00:00:00Z","closes_at":"2025-01-02T00:00:00Z","late_until":"2025-01-03T00:00:00Z","answer_release_at":"2025-01-03T00:00:00Z","allow_late":true,"duration_minutes":90}),
+        );
         assert!(config.get("opens_at").is_none());
         assert!(config.get("closes_at").is_none());
         assert!(config.get("late_until").is_none());
