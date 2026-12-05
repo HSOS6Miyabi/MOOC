@@ -126,6 +126,8 @@ async fn update(
         sqlx::query_scalar("SELECT value FROM system_settings WHERE key='ai' FOR UPDATE")
             .fetch_one(&mut *tx)
             .await?;
+    let snapshot = |v: &Value| json!({"base_url_configured":v["base_url"].as_str().is_some_and(|s| !s.is_empty()),"model":v["model"],"api_key_configured":v["api_key"].as_str().is_some_and(|s| !s.is_empty()),"timeout_seconds":v["timeout_seconds"],"assistant_rate_limit_per_minute":v["assistant_rate_limit_per_minute"],"quality_max_calls_per_job":v["quality_max_calls_per_job"]});
+    let before = snapshot(&value);
     let object = value.as_object_mut().ok_or(bad("系统配置格式无效"))?;
     if body["reset_to_environment"] == true {
         object.clear();
@@ -187,6 +189,8 @@ async fn update(
     .bind(Uuid::new_v4())
     .bind(user.id)
     .bind(json!({
+        "before": before,
+        "after": snapshot(&value),
         "reset_to_environment": body["reset_to_environment"] == true,
         "base_url_changed": body.get("base_url").is_some(),
         "model_changed": body.get("model").is_some(),

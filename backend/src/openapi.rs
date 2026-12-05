@@ -79,6 +79,13 @@ fn build() -> Value {
         ("/admin/directory", "get", "Administration"),
         ("/admin/jobs", "get", "Administration"),
         ("/admin/overview", "get", "Administration"),
+        ("/admin/security/accounts/{id}", "patch", "Administration"),
+        ("/admin/security/alerts/{id}", "post", "Administration"),
+        ("/admin/security/cleanup", "post", "Administration"),
+        ("/admin/security/policy", "get patch", "Administration"),
+        ("/admin/security/records/{kind}", "get", "Administration"),
+        ("/admin/security/sessions/{id}", "delete", "Administration"),
+        ("/admin/security/tokens/{id}", "patch", "Administration"),
         (
             "/admin/users/{user}/revoke-sessions",
             "post",

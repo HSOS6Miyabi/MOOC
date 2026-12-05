@@ -35,10 +35,16 @@ async fn update(
         return Err(bad("名称过长"));
     }
     let mut tx = app.db.begin().await?;
+    let before: Value =
+        sqlx::query_scalar("SELECT to_jsonb(classes) FROM classes WHERE id=$1 FOR UPDATE")
+            .bind(class)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(crate::domain::missing)?;
     let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=$3,archived=$4 WHERE id=$1 RETURNING to_jsonb(classes)")
       .bind(class).bind(name).bind(body["description"].as_str().unwrap_or("")).bind(body["archived"].as_bool().unwrap_or(false)).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'class_settings_updated',$4)")
-        .bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"name":name,"archived":value["archived"]})).execute(&mut *tx).await?;
+        .bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"before":before,"after":value})).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(value))
 }
@@ -227,6 +233,7 @@ async fn update_role(
     if target == user.id {
         return Err(bad("不能修改自身管理员权限"));
     }
+    let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let old: Option<(String, String)> =
         sqlx::query_as("SELECT username,platform_role FROM users WHERE id=$1 FOR UPDATE")
@@ -236,6 +243,20 @@ async fn update_role(
     let (username, old_role) = old.ok_or(crate::domain::missing())?;
     if username == "admin" {
         return Err(bad("不能修改系统初始管理员权限"));
+    }
+    if let Some(expected) = body["expected_role"].as_str() {
+        if expected != old_role {
+            return Err(crate::domain::Error(
+                axum::http::StatusCode::CONFLICT,
+                "目标账号的角色已变更，请刷新后重试".into(),
+            ));
+        }
+    }
+    if old_role != role
+        && (role == "admin" || policy.confirm_all_roles)
+        && body["confirm_username"].as_str() != Some(username.as_str())
+    {
+        return Err(bad("请确认目标账号及新的系统角色"));
     }
     let result = sqlx::query("UPDATE users SET platform_role=$2 WHERE id=$1")
         .bind(target)
@@ -256,7 +277,7 @@ async fn update_role(
     )
     .bind(Uuid::new_v4())
     .bind(user.id)
-    .bind(json!({"user_id":target,"from":old_role,"to":role}))
+    .bind(json!({"user_id":target,"username":username,"from":old_role,"to":role,"before":{"platform_role":old_role},"after":{"platform_role":role}}))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

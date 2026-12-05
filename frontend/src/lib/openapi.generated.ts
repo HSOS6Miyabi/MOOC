@@ -21,6 +21,13 @@ export type ApiPath =
   | "/admin/overview"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
+  | "/admin/security/accounts/{id}"
+  | "/admin/security/alerts/{id}"
+  | "/admin/security/cleanup"
+  | "/admin/security/policy"
+  | "/admin/security/records/{kind}"
+  | "/admin/security/sessions/{id}"
+  | "/admin/security/tokens/{id}"
   | "/admin/smtp"
   | "/admin/smtp/test"
   | "/admin/storage"
@@ -170,6 +177,13 @@ export interface ApiMethodMap {
   "/admin/overview": "GET";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
+  "/admin/security/accounts/{id}": "PATCH";
+  "/admin/security/alerts/{id}": "POST";
+  "/admin/security/cleanup": "POST";
+  "/admin/security/policy": "GET" | "PATCH";
+  "/admin/security/records/{kind}": "GET";
+  "/admin/security/sessions/{id}": "DELETE";
+  "/admin/security/tokens/{id}": "PATCH";
   "/admin/smtp": "GET" | "PATCH";
   "/admin/smtp/test": "POST";
   "/admin/storage": "GET" | "POST";
