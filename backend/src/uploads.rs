@@ -60,6 +60,7 @@ async fn start(
     let id = Uuid::new_v4();
     let extension=name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let destination=app.storage.allocate(&format!("{id}.{extension}")).await?;
+    let destination=destination.starts_with("s3/").then_some(destination);
     sqlx::query(
         "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination) VALUES($1,$2,$3,$4,$5,$6,$7)",
     )

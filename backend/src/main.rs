@@ -10,6 +10,7 @@ mod construction;
 mod content;
 mod dify;
 mod discussion;
+mod direct_uploads;
 mod domain;
 mod evaluation;
 mod identity;

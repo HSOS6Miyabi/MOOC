@@ -31,6 +31,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::discussion::routes())
         .merge(crate::tasks::routes())
         .merge(crate::uploads::routes())
+        .merge(crate::direct_uploads::routes())
         .merge(crate::learning::routes())
         .merge(crate::assessment::routes())
         .merge(crate::assistant::routes())

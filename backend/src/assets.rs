@@ -991,23 +991,11 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     let purge_sql = format!(
-        "DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path"
+        "WITH removed AS (DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path)
+        INSERT INTO storage_deletions(path) SELECT path FROM removed UNION SELECT preview_path FROM removed WHERE preview_path IS NOT NULL ON CONFLICT DO NOTHING"
     );
-    let rows = sqlx::query(&purge_sql).fetch_all(&app.db).await?;
-    for row in rows {
-        for path in [
-            Some(row.get::<String, _>("path")),
-            row.get::<Option<String>, _>("preview_path"),
-        ] {
-            if let Some(path) = path {
-                if let Err(error) = app.storage.remove_file(path).await {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        tracing::warn!(error=?error,"failed to delete expired asset file");
-                    }
-                }
-            }
-        }
-    }
+    sqlx::query(&purge_sql).execute(&app.db).await?;
+    crate::direct_uploads::cleanup_deletions(app).await.map_err(|e|anyhow::anyhow!(e.1))?;
     Ok(())
 }
 

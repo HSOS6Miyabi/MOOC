@@ -61,6 +61,12 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             if let Err(error) = crate::assets::cleanup_retention(&app).await {
                 tracing::warn!(error=?error,"asset retention cleanup deferred");
             }
+            if let Err(error)=crate::direct_uploads::cleanup_expired(&app).await {
+                tracing::warn!(error=?error,"S3 upload cleanup deferred");
+            }
+            if let Err(error)=crate::direct_uploads::cleanup_deletions(&app).await {
+                tracing::warn!(error=?error,"storage deletion deferred");
+            }
             cleanup_checked = std::time::Instant::now();
         }
         sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
