@@ -468,8 +468,9 @@ jobs:
       - name: Start identity providers and API
         run: |
           mkdir -p .local/storage-core
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout .local/smtp-key.pem -out .local/smtp-cert.pem -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"
           nohup python3 tests/mock_identity_providers.py --cas-port 18316 --ldap-port 18317 --username "$SMARTCOURSE_TEST_LDAP_USER" >.local/identity-mock.log 2>&1 &
-          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18303 PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-core" CAS_URL="$CAS_URL" LDAP_URL="$LDAP_URL" LDAP_BASE_DN="$LDAP_BASE_DN" LDAP_ALLOW_INSECURE="$LDAP_ALLOW_INSECURE" LDAP_CAS_ATTRIBUTE="$LDAP_CAS_ATTRIBUTE" RUST_LOG=warn target/debug/smartcourse >.local/core-api.log 2>&1 &
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18303 CURL_CA_BUNDLE="$GITHUB_WORKSPACE/.local/smtp-cert.pem" PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-core" CAS_URL="$CAS_URL" LDAP_URL="$LDAP_URL" LDAP_BASE_DN="$LDAP_BASE_DN" LDAP_ALLOW_INSECURE="$LDAP_ALLOW_INSECURE" LDAP_CAS_ATTRIBUTE="$LDAP_CAS_ATTRIBUTE" RUST_LOG=warn target/debug/smartcourse >.local/core-api.log 2>&1 &
           for i in {1..90}; do
             if curl -fsS http://127.0.0.1:18316/login >/dev/null && curl -fsS http://127.0.0.1:18303/api/v1/health >/dev/null && curl -fsS http://127.0.0.1:18303/ >/dev/null; then
               exit 0
@@ -485,6 +486,11 @@ jobs:
         run: python3 tests/integrations_http.py http://127.0.0.1:18303
       - name: Verify security administration and policy enforcement
         run: python3 tests/security_administration_http.py http://127.0.0.1:18303
+      - name: Verify grade rules, AI management, notifications and SMTP delivery
+        env:
+          SMARTCOURSE_SMTP_CERT: ${{ github.workspace }}/.local/smtp-cert.pem
+          SMARTCOURSE_SMTP_KEY: ${{ github.workspace }}/.local/smtp-key.pem
+        run: python3 tests/platform_management_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
         shell: pwsh
         run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
@@ -695,6 +701,12 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/branding_e2e.cjs
+      - name: Verify platform management desktop and mobile workflows
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/platform_management_e2e.cjs
       - name: Upload course assistant and evaluation screenshots
         if: always()
         uses: actions/upload-artifact@v6

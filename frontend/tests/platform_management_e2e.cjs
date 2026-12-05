@@ -1,0 +1,163 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {createCapture}=require('./visual_capture.cjs');
+const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
+const db=process.env.DATABASE_URL;
+const capture=createCapture('platform-management');
+const roles=['admin','teacher','student'];
+const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
+const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
+const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID();
+const suffix=classId.slice(0,8);
+const className='平台管理测试 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
+const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
+let browser,providerId,checks=0;
+function check(condition,message){assert(condition,message);checks++;console.log('[check] '+message);}
+async function api(role,path,method='GET',data){
+ const response=await fetch(origin+'/api/v1'+path,{method,headers:{cookie:'smartcourse_session='+cookies[role],origin,'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
+ const body=await response.json();
+ assert.equal(response.status,200,method+' '+path+' '+JSON.stringify(body));
+ return body;
+}
+async function open(role){
+ const context=await browser.newContext({viewport:{width:1440,height:900}});
+ await context.addCookies([{name:'smartcourse_session',value:cookies[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
+ const page=await context.newPage();
+ page.setDefaultTimeout(25000);
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('dialog',dialog=>void dialog.accept());
+ await page.goto(origin);
+ await page.locator('.shell').waitFor();
+ return {page,context,errors};
+}
+async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
+async function snap(page,name){
+ for(const [width,height] of [[1440,900],[390,844]]){
+  await page.setViewportSize({width,height});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+  const geometry=await page.evaluate(()=>{
+   const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';};
+   const controls=[...document.querySelectorAll('main input,main textarea,main select,main button')].filter(e=>visible(e)&&!e.closest('.table-scroll,.tabs,dialog,.ai-window'));
+   return {width:document.documentElement.scrollWidth,viewport:innerWidth,overflow:controls.filter(e=>{const r=e.getBoundingClientRect();return r.left<-2||r.right>innerWidth+2;}).map(e=>e.getAttribute('aria-label')||e.textContent||e.tagName)};
+  });
+  check(geometry.width<=width+1,name+' fits '+width+'px viewport: '+JSON.stringify(geometry));
+  check(geometry.overflow.length===0,name+' form controls remain visible: '+JSON.stringify(geometry.overflow));
+  await capture(page,name+'-'+width);
+  // Compact viewport images supplement full-page screenshot artifacts for visual review.
+  const image=await page.screenshot({type:'jpeg',quality:43,animations:'disabled',scale:'css'});
+  const thumbnail=await page.evaluate(async source=>{
+   const im=new Image();im.src='data:image/jpeg;base64,'+source;await im.decode();
+   const canvas=document.createElement('canvas'),scale=Math.min(1,800/im.width);
+   canvas.width=Math.round(im.width*scale);canvas.height=Math.round(im.height*scale);
+   canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
+   return canvas.toDataURL('image/webp',0.55).split(',')[1];
+  },image.toString('base64'));
+  const parts=thumbnail.match(/.{1,3500}/g)||[];
+  parts.forEach((part,index)=>console.log('PLATFORM_IMAGE '+name+'-'+width+' '+index+'/'+parts.length+' '+part));
+ }
+ await page.setViewportSize({width:1440,height:900});
+}
+async function main(){
+ assert(db);
+ sql(roles.map(role=>"INSERT INTO users(id,username,display_name,platform_role,department,student_no) VALUES ('"+users[role]+"','pm-ui-"+role+"-"+suffix+"','"+(role==='student'?studentName:'平台测试 '+role)+"','"+role+"','软件学院','PM"+suffix+"'); INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+cookies[role]+"','"+users[role]+"',now()+interval '1 hour');").join('\n')+
+ "INSERT INTO classes(id,owner_id,name) VALUES ('"+classId+"','"+users.teacher+"','"+className+"');"+
+ "INSERT INTO members(class_id,user_id,role,status) VALUES ('"+classId+"','"+users.teacher+"','teacher','active'),('"+classId+"','"+users.student+"','student','active');"+
+ "INSERT INTO assessments(id,class_id,title,mode,published,config) VALUES ('"+assessmentId+"','"+classId+"','期末作业','homework',true,jsonb_build_object('closes_at',now()-interval '1 day'));"+
+ "INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"points\":100}]',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
+ browser=await chromium.launch({headless:true});
+ const admin=await open('admin'),p=admin.page;
+ await p.getByRole('button',{name:'系统管理',exact:true}).click();
+ await tab(p,'AI 模型与用量');
+ await p.getByRole('button',{name:'添加模型服务',exact:true}).click();
+ await p.getByLabel('服务名称',{exact:true}).fill(providerName);
+ await p.getByLabel('兼容接口地址',{exact:true}).fill('http://127.0.0.1:18315/v1');
+ await p.getByLabel('模型名称',{exact:true}).fill('smartcourse-test-model');
+ await p.getByLabel('API 密钥',{exact:true}).fill('fixture-only');
+ await snap(p,'01-provider-form');
+ await p.getByRole('button',{name:'保存模型服务',exact:true}).click();
+ await p.getByText('模型服务已保存。',{exact:true}).waitFor();
+ providerId=(await api('admin','/admin/ai-management')).providers.find(v=>v.name===providerName).id;
+ await p.getByLabel('AI 备课',{exact:true}).selectOption(providerId);
+ await p.getByText('模型分配已更新。',{exact:true}).waitFor();
+ check((await api('admin','/admin/ai-management')).assignments.some(a=>a.feature==='teaching'&&a.provider_id===providerId),'assigned feature persists');
+ await snap(p,'02-providers');
+ await tab(p,'分级额度');
+ await p.getByRole('button',{name:'添加额度',exact:true}).click();
+ await p.getByLabel('限制对象',{exact:true}).selectOption('user');
+ await p.getByLabel('搜索用户',{exact:true}).fill(studentName);
+ await p.getByRole('button',{name:'查询对象',exact:true}).click();
+ await p.getByLabel('选择对象',{exact:true}).selectOption(users.student);
+ await p.getByLabel('每日请求次数',{exact:true}).fill('12');
+ await p.getByLabel('每日 Token 数',{exact:true}).fill('50000');
+ await snap(p,'03-quota-form');
+ await p.getByRole('button',{name:'保存额度',exact:true}).click();
+ await p.getByText('额度已更新。',{exact:true}).waitFor();
+ check((await api('admin','/admin/ai-management')).quotas.some(q=>q.subject===users.student&&q.requests===12),'user quota persisted');
+ await tab(p,'用量统计');
+ await p.getByLabel('统计维度',{exact:true}).selectOption('users');
+ await p.getByText('已知 Token 总量',{exact:true}).waitFor();
+ await snap(p,'04-usage');
+ await tab(p,'公告与邮件');
+ await p.getByLabel('公告标题',{exact:true}).fill('测试公告 '+suffix);
+ await p.getByLabel('公告正文',{exact:true}).fill('教学安排已更新，请及时查看。');
+ await p.getByLabel('学生',{exact:true}).check();
+ await p.getByLabel('搜索教学班',{exact:true}).fill(className);
+ await p.getByLabel(className,{exact:true}).check();
+ await snap(p,'05-announcement');
+ await p.getByRole('button',{name:'发布公告',exact:true}).click();
+ await p.getByText('公告已发布，接收人数 1。',{exact:true}).waitFor();
+ await tab(p,'SMTP 邮件服务');
+ await p.getByLabel('SMTP 服务地址',{exact:true}).fill('smtps://smtp.example.test:465');
+ await p.getByLabel('发件人地址',{exact:true}).fill('mooc@example.test');
+ await p.getByLabel('SMTP 用户名',{exact:true}).fill('fixture');
+ await p.getByLabel('SMTP 密码',{exact:true}).fill('fixture-only');
+ await p.getByRole('button',{name:'保存 SMTP 配置',exact:true}).click();
+ await p.getByText('SMTP 配置已保存。',{exact:true}).waitFor();
+ check(await p.getByLabel('SMTP 密码',{exact:true}).inputValue()==='','SMTP password not returned to form');
+ check(await p.getByRole('button',{name:'发送测试邮件',exact:true}).isDisabled(),'disabled SMTP cannot send mail');
+ await snap(p,'06-smtp');
+ await tab(p,'用户与角色');
+ await p.getByPlaceholder('姓名、账号、学号或院系').fill(studentName);
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ const row=p.getByRole('row').filter({hasText:studentName});
+ await row.getByRole('button',{name:'用户详情',exact:true}).click();
+ await p.getByRole('heading',{name:studentName,exact:true}).waitFor();
+ await snap(p,'07-user-detail');
+ check((await p.getByText(className,{exact:true}).count())>0,'user detail displays teaching membership');
+ const teacher=await open('teacher'),t=teacher.page;
+ await t.locator('.class-card').filter({hasText:className}).click();
+ await tab(t,'学习与成绩统计');
+ await tab(t,'综合成绩');
+ await t.getByLabel('作业权重（%）',{exact:true}).waitFor();
+ await t.getByLabel('作业权重（%）',{exact:true}).fill('50');
+ check(await t.getByRole('button',{name:'保存成绩规则',exact:true}).isDisabled(),'invalid total weight cannot be saved');
+ await t.getByLabel('考试权重（%）',{exact:true}).fill('30');
+ await t.getByRole('button',{name:'保存成绩规则',exact:true}).click();
+ await t.getByText('成绩计算规则已保存。',{exact:true}).waitFor();
+ check((await api('teacher','/classes/'+classId+'/grade-calculation')).rules.weights[0]===50,'grade rule persisted');
+ await snap(t,'08-grade-rules');
+ check((await t.getByRole('row').filter({hasText:studentName}).count())===1,'student grade row shown');
+ const student=await open('student'),st=student.page;
+ check(await st.getByRole('button',{name:'系统管理',exact:true}).count()===0,'student has no administrator navigation');
+ await st.getByRole('button',{name:'消息中心',exact:true}).click();
+ await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
+ await snap(st,'09-inbox');
+ await st.getByRole('button',{name:'全部标为已读',exact:true}).click();
+ await st.getByText('未读消息 0 条',{exact:true}).waitFor();
+ check(await st.locator('.nav-unread').count()===0,'unread badge updates after reading');
+ await st.getByLabel('仅查看未读消息').check();
+ await st.getByText('暂无消息。',{exact:true}).waitFor();
+ for(const client of [admin,teacher,student]){check(client.errors.length===0,'no browser runtime errors: '+client.errors.join(';'));await client.context.close();}
+ console.log('PLATFORM_MANAGEMENT_CHECKS:'+checks);
+}
+main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{
+ try{
+  sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key='smtp'; DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
+ }catch(error){console.error(error);}
+ await browser?.close();
+});

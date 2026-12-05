@@ -1,4 +1,5 @@
 mod administration;
+mod ai_management;
 mod api;
 mod assessment;
 mod assets;
@@ -14,6 +15,7 @@ mod direct_uploads;
 mod discussion;
 mod domain;
 mod evaluation;
+mod grade_calculation;
 mod identity;
 mod insight_advice;
 mod insights;
@@ -23,8 +25,10 @@ mod judging;
 mod knowledge;
 mod learning;
 mod llm;
+mod mail;
 mod mcp;
 mod media;
+mod notifications;
 mod openapi;
 mod process;
 mod profile;
@@ -93,6 +97,7 @@ async fn main() -> anyhow::Result<()> {
         return worker::run(app).await;
     }
     tokio::spawn(insights::schedule(app.clone()));
+    tokio::spawn(mail::schedule(app.clone()));
     tokio::spawn(security::schedule(app.clone()));
     tokio::spawn(uploads::schedule_workspace_cleanup(app.clone()));
     let router = Router::new()
