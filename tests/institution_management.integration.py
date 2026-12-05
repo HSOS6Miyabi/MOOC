@@ -150,6 +150,14 @@ def main():
     INSERT INTO progress(class_id,user_id,item_id,revision,active_seconds,completed)
       VALUES('{classroom}','{duplicate}','{item}',1,180,true);
     """)
+    sql(f"""
+      INSERT INTO ai_daily_quotas(scope,subject,requests,tokens) VALUES
+        ('user','{duplicate}',5,1000),('user','{student}',10,500);
+      INSERT INTO ai_model_usage(id,user_id,class_id,course_ids,platform_role,feature,provider_name,model,status,input_tokens,output_tokens,total_tokens,created_at)
+        VALUES('{uuid.uuid4()}','{duplicate}','{classroom}',ARRAY['{collection}'::uuid],'student','assistant','fixture','model','success',80,20,100,'{when}');
+      INSERT INTO class_grade_rules(class_id,rules,updated_by)
+        VALUES('{classroom}','{{"weights":[50,30,20],"missing_policy":"zero","bands":[{{"minimum":0,"label":"未通过"}}]}}','{teacher}');
+    """)
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": teacher, "confirm": True}, expected=400)
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": student, "confirm": True})
     call("GET", "/me", dc, expected=401)
@@ -159,6 +167,9 @@ def main():
     check(sql(f"SELECT user_id FROM attempts WHERE id='{attempt}'") == student, "assessment result transferred")
     check(sql(f"SELECT user_id FROM progress WHERE class_id='{classroom}'") == student, "learning progress transferred")
     check(sql(f"SELECT count(*) FROM users WHERE id='{duplicate}'") == "0", "duplicate user removed")
+    check(sql(f"SELECT requests||':'||tokens FROM ai_daily_quotas WHERE scope='user' AND subject='{student}'") == "5:500", "merged account retains stricter AI limits")
+    check(sql(f"SELECT count(*) FROM ai_daily_quotas WHERE scope='user' AND subject='{duplicate}'") == "0", "obsolete quota removed")
+    check(sql(f"SELECT user_id FROM ai_model_usage WHERE class_id='{classroom}'") == student, "model request history transferred")
     bound = call("GET", f"/admin/users/{student}/identities", admin)["items"]
     check({name_dup, name_s}.issubset({i["account_name"] for i in bound}), "both local identities remain bound")
 
@@ -173,6 +184,7 @@ def main():
     check(sql(f"SELECT i.title FROM items i JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}'") == "Original content", "template contains independent snapshot")
     check(sql(f"SELECT count(*) FROM assessments WHERE class_id='{new_class}' AND NOT published AND NOT (config?'closes_at')") == "1", "copied assessment is a draft without old dates")
     check(sql(f"SELECT count(*) FROM question_bank WHERE class_id='{new_class}' AND id<>'{question}'") == "1", "copied question receives a new identifier")
+    check(sql(f"SELECT (a.rules=b.rules)::text FROM class_grade_rules a JOIN class_grade_rules b ON b.class_id='{classroom}' WHERE a.class_id='{new_class}'") == "true", "template retains grade calculation configuration")
     call("PATCH", f"/course-templates/{template}", admin, {"archived": True})
     call("POST", f"/course-templates/{template}/instantiate", tc, {"name": "Archived"}, expected=404)
 
@@ -189,6 +201,9 @@ def main():
                 "assessments", "scores", "topics", "daily", "ai_outcomes", "ai_contexts", "alert_types",
                 "intervention_types", "exam_events", "evaluations", "quality", "jobs", "storage", "construction"}
     check(required <= report.keys(), "complete report dimensions")
+    check(report["model_usage"]["requests"] == 1 and report["model_usage"]["total_tokens"] == 100, "report includes actual model token use")
+    check(report["model_courses"][0]["total_tokens"] == 100, "report includes course model use")
+    check(report["scope_name"] == "Institution " + SUFFIX, "report stores historical teaching class name")
     schedule = call("POST", "/admin/report-schedules", admin, {**period, "period": "semester"})["id"]
     # The worker generates a completed period automatically and disables a one-time semester schedule.
     env = {**os.environ, "WORKER_ROLE": "media", "STORAGE_PATH": str(pathlib.Path(".local/storage-core").resolve()), "RUST_LOG": "warn"}

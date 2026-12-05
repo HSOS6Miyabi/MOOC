@@ -38,7 +38,7 @@ async function searchUser(page,name){
 async function snap(page,name){
  for(const [width,height] of [[1440,900],[390,844]]){
   await page.setViewportSize({width,height});
-  await page.evaluate(()=>window.scrollTo(0,0));
+  if(name==='03-local-login')await page.locator('.landing-login-card').scrollIntoViewIfNeeded();else await page.evaluate(()=>window.scrollTo(0,0));
   await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
   const geometry=await page.evaluate(()=>{
    const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';};
@@ -92,7 +92,10 @@ async function main(){
  await a.getByLabel('本地账号',{exact:true}).fill(localName);
  await a.getByLabel('密码',{exact:true}).fill(password);
  await snap(a,'03-local-login');
- await a.locator('form').getByRole('button',{name:/登录/}).filter({hasText:/登录/}).first().click();
+ const loginResponse=a.waitForResponse(r=>r.url().endsWith('/api/v1/auth/local')&&r.request().method()==='POST');
+ await a.locator('.landing-login-card form button[type=submit]').click();
+ const response=await loginResponse;
+ check(response.status()===200,'local account browser login: '+response.status()+' '+(response.status()!==200?await response.text():''));
  await a.locator('.shell').waitFor();
  check(await a.getByRole('button',{name:'系统管理',exact:true}).count()===0,'local student cannot see administrator navigation');
  const record=(await api('admin','/admin/directory?search='+encodeURIComponent(localName))).items.find(u=>u.username==='local:'+localName);

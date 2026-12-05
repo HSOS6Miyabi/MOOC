@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = sys.argv[1].rstrip("/")
-CERT, KEY = sys.argv[2:4]
+CA, CERT, KEY = sys.argv[2:5]
 ISSUER = "https://localhost:18421"
 ORIGIN = "http://localhost:5173"
 CLIENT = "school+client"
@@ -48,7 +48,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=CERT)))
+opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=CA)))
 
 
 def call(url, method="GET", body=None, cookie=None, expected=200):
@@ -65,7 +65,7 @@ def call(url, method="GET", body=None, cookie=None, expected=200):
         response = exc
     with response:
         raw = response.read()
-        check(response.status == expected, f"{method} {urllib.parse.urlsplit(url).path}: {response.status} (expected {expected})")
+        check(response.status == expected, f"{method} {urllib.parse.urlsplit(url).path}: {response.status} (expected {expected})" + (f": {raw[:300]!r}" if response.status != expected else ""))
         return response.headers, json.loads(raw) if raw and response.headers.get("Content-Type", "").startswith("application/json") else raw
 
 

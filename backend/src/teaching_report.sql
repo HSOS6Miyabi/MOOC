@@ -208,15 +208,18 @@ resource_learning AS (
     SELECT class_id,item_id,count(DISTINCT user_id) AS learners,sum(seconds) AS active_seconds,
         count(DISTINCT user_id) FILTER(WHERE completed) AS completions FROM learning GROUP BY class_id,item_id
 ),
+completed_progress AS (
+    SELECT p.class_id,p.item_id,p.revision,count(*) AS completions
+    FROM progress p JOIN roster ro ON ro.class_id=p.class_id AND ro.user_id=p.user_id AND ro.role='student'
+    JOIN class_resources r ON r.class_id=p.class_id AND r.item_id=p.item_id AND r.revision=p.revision
+    WHERE p.completed AND r.published AND (r.open_at IS NULL OR r.open_at<=now())
+    GROUP BY p.class_id,p.item_id,p.revision
+),
 resource_progress AS (
-    SELECT r.class_id,r.item_id,
-        count(ro.user_id) AS expected_students,
-        count(p.user_id) FILTER(WHERE p.completed) AS current_completions
-    FROM class_resources r JOIN roster ro ON ro.class_id=r.class_id AND ro.role='student'
-    LEFT JOIN progress p ON p.class_id=r.class_id AND p.user_id=ro.user_id
-        AND p.item_id=r.item_id AND p.revision=r.revision
+    SELECT r.class_id,r.item_id,ro.students AS expected_students,COALESCE(p.completions,0) AS current_completions
+    FROM class_resources r JOIN roster_by_class ro ON ro.class_id=r.class_id AND ro.students>0
+    LEFT JOIN completed_progress p ON p.class_id=r.class_id AND p.item_id=r.item_id AND p.revision=r.revision
     WHERE r.published AND (r.open_at IS NULL OR r.open_at<=now())
-    GROUP BY r.class_id,r.item_id
 ),
 resource_rows AS (
     SELECT r.class_id,r.collection_id,r.collection_name,r.collection_kind,r.item_id,r.title,r.kind,

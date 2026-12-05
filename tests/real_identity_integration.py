@@ -12,6 +12,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
+from identity_tls_fixture import issue
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / ".local" / "real-identity"
@@ -162,6 +163,7 @@ def wait_http(url, seconds, process=None):
 
 
 def start_ldap():
+    ca, cert, key = issue(OUT / "ldap-tls")
     config = OUT / "slapd.conf"
     config.write_text(f"""include /etc/ldap/schema/core.schema
 include /etc/ldap/schema/cosine.schema
@@ -170,6 +172,9 @@ pidfile /tmp/slapd.pid
 argsfile /tmp/slapd.args
 modulepath /usr/lib/ldap
 moduleload back_mdb
+TLSCACertificateFile /etc/ldap/test-ca.pem
+TLSCertificateFile /etc/ldap/test-server.pem
+TLSCertificateKeyFile /etc/ldap/test-server-key.pem
 database mdb
 maxsize 1073741824
 suffix "{BASE}"
@@ -193,6 +198,9 @@ access to *
     subprocess.run(["docker", "run", "--detach", "--name", LDAP_CONTAINER,
                     "-p", "127.0.0.1:18417:1389",
                     "-v", f"{config}:/etc/ldap/smartcourse-slapd.conf:ro",
+                    "-v", f"{ca}:/etc/ldap/test-ca.pem:ro",
+                    "-v", f"{cert}:/etc/ldap/test-server.pem:ro",
+                    "-v", f"{key}:/etc/ldap/test-server-key.pem:ro",
                     LDAP_IMAGE], check=True)
     deadline = time.monotonic() + 30
     while True:
@@ -269,7 +277,8 @@ def start_cas():
 
 
 def start_app(mode, endpoint="p3/serviceValidate"):
-    env = {**os.environ, "BIND_ADDRESS": "127.0.0.1:18403", "PUBLIC_URL": APP,
+    env = {**os.environ, "SSL_CERT_FILE": str(OUT / "ldap-tls" / "ca.pem"),
+           "BIND_ADDRESS": "127.0.0.1:18403", "PUBLIC_URL": APP,
            "STORAGE_PATH": str(OUT / "storage"), "CAS_URL": CAS,
            "CAS_VALIDATION_PATH": endpoint, "LDAP_URL": LDAP, "LDAP_BASE_DN": BASE,
            "LDAP_BIND_DN": READER, "LDAP_BIND_PASSWORD": READER_PASSWORD,
@@ -380,6 +389,30 @@ ou: Updated Department
         admin = Browser()
         admin_user = admin.api("/auth/admin", {"token": os.environ["ADMIN_TOKEN"]})["user"]
         check("Local emergency administrator remains usable", admin_user["platform_role"] == "admin")
+
+        # Independent sources use the same real TLS directory through distinct provider namespaces.
+        independent = []
+        for index in (1, 2):
+            settings = {"LDAP_URL": LDAP, "LDAP_BASE_DN": BASE, "LDAP_BIND_DN": READER,
+                        "LDAP_BIND_PASSWORD": READER_PASSWORD, "LDAP_ALLOW_INSECURE": False,
+                        "LDAP_USER_ATTRIBUTE": "mail", "LDAP_IDENTITY_ATTRIBUTE": "uid",
+                        "LDAP_DEPARTMENT_ATTRIBUTE": "ou"}
+            source = admin.api("/admin/identity-providers", {"label": f"Independent directory {index}",
+                               "protocol": "ldap", "settings": settings})
+            pid = source["id"]
+            check("Independent LDAP secret remains hidden", READER_PASSWORD not in json.dumps(source))
+            check("Independent LDAP StartTLS connection test succeeds",
+                  admin.api(f"/admin/identity-providers/{pid}/test", {})["ok"])
+            admin.api(f"/admin/identity-providers/{pid}", {"enabled": True}, method="PATCH")
+            external = Browser()
+            result = external.api(f"/auth/ldap/{pid}", {"username": ALIAS, "password": LDAP_PASSWORD})["user"]
+            profile(result, expected, "Independent LDAP maps authenticated directory attributes")
+            check("Independent LDAP creates a usable session", external.api("/me")["user"]["id"] == result["id"])
+            check("Independent LDAP identity is isolated from the legacy account", result["id"] != user_id)
+            independent.append(result["id"])
+            admin.api(f"/admin/identity-providers/{pid}", {"enabled": False}, method="PATCH")
+            Browser().api(f"/auth/ldap/{pid}", {"username": ALIAS, "password": LDAP_PASSWORD}, expected=403)
+        check("Two independent directories do not share the same account", independent[0] != independent[1])
 
         runtime_path = "/admin/runtime-settings"
         values = {"CAS_URL": CAS, "CAS_VALIDATION_PATH": "p3/serviceValidate",
