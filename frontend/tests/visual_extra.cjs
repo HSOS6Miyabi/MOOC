@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -341,6 +341,30 @@ async function main(){
   await student.setViewportSize({width:1440,height:900});
   await snap(student,'20-ai-context',student.getByLabel('向 AI 提问'));
   await student.context().close();
+  });
+  await section('assessment-statistics-filters',async()=>{
+   const teacher=await rolePage('teacher');await openClass(teacher);await tab(teacher,'学习与成绩统计');await tab(teacher,'作业、实验与考试统计');
+   const selector=teacher.getByLabel('作业、实验或考试',{exact:true});
+   await selector.locator('option[value="'+ids.homeworkId+'"]').waitFor({state:'attached'});
+   await teacher.locator('canvas').first().waitFor();
+   const allOptions=await selector.locator('option').count();
+   await selector.selectOption(ids.homeworkId);
+   await teacher.waitForFunction(name=>{const panel=[...document.querySelectorAll('.panel')].find(el=>el.textContent.includes('活动汇总'));return panel?.querySelectorAll('tbody tr').length===1&&panel.textContent.includes(name);},names.homeworkName);
+   check('assessment filter preserves other assessment choices',await selector.locator('option').count()===allOptions);
+   await selector.selectOption(ids.examId);
+   await teacher.waitForFunction(name=>{const panel=[...document.querySelectorAll('.panel')].find(el=>el.textContent.includes('活动汇总'));return panel?.querySelectorAll('tbody tr').length===1&&panel.textContent.includes(name);},names.examName);
+   await teacher.getByLabel('姓名或学号',{exact:true}).fill('no-match-for-statistics-871');
+   await teacher.getByText('当前筛选条件下暂无作答记录。',{exact:true}).waitFor();
+   check('student search empties filtered attempt details',await teacher.getByRole('button',{name:'导出 CSV',exact:true}).isDisabled());
+   await teacher.getByLabel('姓名或学号',{exact:true}).fill(config.users.student.studentNo);
+   await teacher.getByRole('button',{name:'导出 CSV',exact:true}).waitFor();
+   await teacher.waitForFunction(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='导出 CSV');return b&&!b.disabled;});
+   await snap(teacher,'32a-assessment-statistics',teacher.getByRole('heading',{name:'作答与评分情况'}));
+   await snap(teacher,'32b-assessment-attempts',teacher.getByText('作答明细',{exact:true}));
+   const download=teacher.waitForEvent('download');
+   await teacher.getByRole('button',{name:'导出 CSV',exact:true}).click();
+   check('filtered exam export produces a CSV',(await download).suggestedFilename()==='作答统计.csv');
+   await teacher.context().close();
   });
   await section('learning-insight-intervention',async()=>{
    const teacher=await rolePage('teacher'),student=await rolePage('student');
