@@ -455,6 +455,11 @@ VALUES('$($script:AssessmentId)'::uuid,'$($script:ClassId)'::uuid,'Synthetic sim
     Assert-True ([double]$completedLower.result.threshold -eq 0.3) 'retried task retains the accepted lower threshold'
     $history = Invoke-Api -Method GET -Path "/assessments/$($script:AssessmentId)/similarity" -Cookie $script:TeacherCookie
     Assert-True ($history.Status -eq 200 -and @($history.Json.items).Count -ge 3) 'teacher can inspect completed similarity tasks'
+    $summaries = Invoke-Api -Method GET -Path "/assessments/$($script:AssessmentId)/similarity?summary=true" -Cookie $script:TeacherCookie
+    Assert-True ($summaries.Status -eq 200 -and @($summaries.Json.items).Count -eq @($history.Json.items).Count) 'summary polling preserves task history'
+    Assert-True (@($summaries.Json.items | Where-Object { $null -ne $_.result }).Count -eq 0) 'summary polling does not transfer completed report bodies'
+    $studentSummary = Invoke-Api -Method GET -Path "/assessments/$($script:AssessmentId)/similarity?summary=true" -Cookie $script:StudentCookie
+    Assert-True ($studentSummary.Status -eq 403) 'student cannot retrieve similarity task summaries'
     $afterScore = Invoke-TestSql -Sql "SELECT score::text FROM attempts WHERE id='$attemptA'::uuid;"
     $afterGrading = Invoke-TestSql -Sql "SELECT grading::text FROM attempts WHERE id='$attemptA'::uuid;"
     Assert-True ($afterScore -eq $beforeScore) 'similarity review leaves the attempt score unchanged'
