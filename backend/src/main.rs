@@ -27,6 +27,7 @@ mod s3;
 mod similarity;
 mod statistics;
 mod storage;
+mod storage_settings;
 mod tasks;
 mod teaching;
 mod uploads;

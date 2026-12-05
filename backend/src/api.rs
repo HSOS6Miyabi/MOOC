@@ -43,6 +43,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::statistics::routes())
         .merge(crate::similarity::routes())
         .merge(crate::settings::routes())
+        .merge(crate::storage_settings::routes())
         .merge(crate::teaching::routes())
         .merge(crate::administration::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })

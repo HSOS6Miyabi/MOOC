@@ -1,0 +1,175 @@
+use crate::{App, auth, domain::{Result, bad, forbidden, missing}, s3::Provider};
+use axum::{Json, Router, extract::{Path,State}, http::HeaderMap, routing::{get,post,patch}};
+use serde_json::{Value,json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/admin/storage",get(list).post(create))
+        .route("/admin/storage/default",post(set_default))
+        .route("/admin/storage/{id}",patch(update))
+        .route("/admin/storage/{id}/test",post(test))
+}
+
+async fn admin(app:&App,headers:&HeaderMap) -> Result<auth::User> {
+    let user=auth::current(app,headers).await?;
+    if user.platform_role!="admin" {return Err(forbidden());}
+    Ok(user)
+}
+
+fn public(p:&Provider) -> Value {
+    json!({"id":p.id,"name":p.name,"endpoint":p.endpoint,"bucket":p.bucket,
+        "region":p.region,"key_prefix":p.key_prefix,"path_style":p.path_style,
+        "credentials_configured":!p.access_key.is_empty()&&!p.secret_key.is_empty(),
+        "session_token_configured":!p.session_token.is_empty(),
+        "direct_upload":p.direct_upload,"direct_download":p.direct_download,
+        "student_direct_download":p.student_direct_download})
+}
+
+async fn get_provider(app:&App,id:Uuid) -> Result<Provider> {
+    sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1").bind(id)
+        .fetch_optional(&app.db).await?.ok_or_else(missing)
+}
+
+async fn list(State(app):State<Arc<App>>,headers:HeaderMap) -> Result<Json<Value>> {
+    admin(&app,&headers).await?;
+    let providers:Vec<Provider>=sqlx::query_as("SELECT * FROM storage_providers ORDER BY created_at,id")
+        .fetch_all(&app.db).await?;
+    let default:Option<Uuid>=sqlx::query_scalar("SELECT provider_id FROM storage_default WHERE singleton")
+        .fetch_one(&app.db).await?;
+    let usage:Vec<(String,i64)>=sqlx::query_as("SELECT CASE WHEN path LIKE 's3/%' THEN split_part(path,'/',2) ELSE 'local' END,count(*) FROM assets GROUP BY 1")
+        .fetch_all(&app.db).await?;
+    let usage:std::collections::HashMap<_,_>=usage.into_iter().collect();
+    let providers:Vec<Value>=providers.iter().map(|p| {
+        let mut value=public(p);
+        value["asset_count"]=json!(usage.get(&p.id.to_string()).copied().unwrap_or(0));
+        value
+    }).collect();
+    Ok(Json(json!({"default_provider_id":default,"local_asset_count":usage.get("local").copied().unwrap_or(0),"providers":providers})))
+}
+
+fn str_value(body:&Value,key:&str,max:usize,required:bool) -> Result<String> {
+    let value=body.get(key).and_then(Value::as_str).unwrap_or("");
+    if value.len()>max || (required && value.trim().is_empty()) || value.chars().any(char::is_control) {
+        return Err(bad(&format!("存储配置字段 {key} 无效")));
+    }
+    Ok(value.to_owned())
+}
+
+fn bool_value(body:&Value,key:&str,default:bool) -> Result<bool> {
+    match body.get(key) {
+        Some(v)=>v.as_bool().ok_or_else(||bad("存储选项格式无效")),
+        None=>Ok(default),
+    }
+}
+
+async fn audit(app:&App,user:Uuid,action:&str,details:Value) -> Result<()> {
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,$3,$4)")
+        .bind(Uuid::new_v4()).bind(user).bind(action).bind(details).execute(&app.db).await?;
+    Ok(())
+}
+
+async fn create(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<Json<Value>> {
+    let user=admin(&app,&headers).await?;
+    let p=Provider {
+        id:Uuid::new_v4(),
+        name:str_value(&body,"name",400,true)?.trim().to_owned(),
+        endpoint:str_value(&body,"endpoint",2048,true)?.trim_end_matches('/').to_owned(),
+        bucket:str_value(&body,"bucket",255,true)?,
+        region:str_value(&body,"region",100,true)?,
+        key_prefix:str_value(&body,"key_prefix",500,false)?.trim_matches('/').to_owned(),
+        path_style:bool_value(&body,"path_style",true)?,
+        access_key:str_value(&body,"access_key",4096,true)?,
+        secret_key:str_value(&body,"secret_key",4096,true)?,
+        session_token:str_value(&body,"session_token",16000,false)?,
+        direct_upload:bool_value(&body,"direct_upload",true)?,
+        direct_download:bool_value(&body,"direct_download",true)?,
+        student_direct_download:bool_value(&body,"student_direct_download",false)?,
+    };
+    p.validate().map_err(|e|bad(&e.to_string()))?;
+    sqlx::query("INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
+        .bind(p.id).bind(&p.name).bind(&p.endpoint).bind(&p.bucket).bind(&p.region)
+        .bind(&p.key_prefix).bind(p.path_style).bind(&p.access_key).bind(&p.secret_key)
+        .bind(&p.session_token).bind(p.direct_upload).bind(p.direct_download).bind(p.student_direct_download)
+        .execute(&app.db).await?;
+    audit(&app,user.id,"storage_provider_created",json!({"provider_id":p.id,"name":p.name})).await?;
+    Ok(Json(public(&p)))
+}
+
+async fn update(State(app):State<Arc<App>>,headers:HeaderMap,Path(id):Path<Uuid>,Json(body):Json<Value>) -> Result<Json<Value>> {
+    let user=admin(&app,&headers).await?;
+    let mut p=get_provider(&app,id).await?;
+    for key in ["endpoint","bucket","region","key_prefix","path_style"] {
+        if body.get(key).is_some() { return Err(bad("存储位置不可修改，请添加新的存储提供商")); }
+    }
+    if body.get("name").is_some() {p.name=str_value(&body,"name",400,true)?.trim().to_owned();}
+    let mut credential_change=false;
+    for key in ["access_key","secret_key","session_token"] {
+        if body.get(key).is_some() {
+            let value=str_value(&body,key,if key=="session_token" {16000} else {4096},false)?;
+            if !value.is_empty() {
+                match key {"access_key"=>p.access_key=value,"secret_key"=>p.secret_key=value,_=>p.session_token=value}
+                credential_change=true;
+            }
+        }
+    }
+    if bool_value(&body,"clear_session_token",false)? {p.session_token.clear();credential_change=true;}
+    p.direct_upload=bool_value(&body,"direct_upload",p.direct_upload)?;
+    p.direct_download=bool_value(&body,"direct_download",p.direct_download)?;
+    p.student_direct_download=bool_value(&body,"student_direct_download",p.student_direct_download)?;
+    p.validate().map_err(|e|bad(&e.to_string()))?;
+    if credential_change { check(&p).await?; }
+    sqlx::query("UPDATE storage_providers SET name=$2,access_key=$3,secret_key=$4,session_token=$5,direct_upload=$6,direct_download=$7,student_direct_download=$8 WHERE id=$1")
+        .bind(id).bind(&p.name).bind(&p.access_key).bind(&p.secret_key).bind(&p.session_token)
+        .bind(p.direct_upload).bind(p.direct_download).bind(p.student_direct_download).execute(&app.db).await?;
+    audit(&app,user.id,"storage_provider_updated",json!({"provider_id":id,"credentials_changed":credential_change})).await?;
+    Ok(Json(public(&p)))
+}
+
+async fn check(p:&Provider) -> Result<()> {
+    let key=format!("system-check-{}",Uuid::new_v4());
+    let bytes=axum::body::Bytes::from_static(b"smartcourse-storage-check");
+    p.put(&key,bytes.clone(),"text/plain").await?;
+    let result:std::io::Result<()>=async {
+        let (size,_,_)=p.head(&key).await?;
+        let actual=p.get(&key,None).await?.bytes().await.map_err(|e|std::io::Error::other(e.without_url()))?;
+        if size!=bytes.len() as u64 || actual!=bytes {return Err(std::io::Error::other("S3 read/write verification failed"));}
+        let range=p.get(&key,Some("bytes=0-3")).await?.bytes().await.map_err(|e|std::io::Error::other(e.without_url()))?;
+        if range.as_ref()!=b"smar" {return Err(std::io::Error::other("S3 range verification failed"));}
+        Ok(())
+    }.await;
+    let deleted=p.delete(&key).await;
+    result?;
+    deleted?;
+    Ok(())
+}
+
+async fn test(State(app):State<Arc<App>>,headers:HeaderMap,Path(id):Path<Uuid>) -> Result<Json<Value>> {
+    admin(&app,&headers).await?;
+    let p=get_provider(&app,id).await?;
+    let start=std::time::Instant::now();
+    check(&p).await?;
+    // Keep the small CORS test object briefly so the browser can verify its own access.
+    let key=format!("browser-check-{}",Uuid::new_v4());
+    let path=format!("s3/{id}/{key}");
+    sqlx::query("INSERT INTO storage_deletions(path,created_at) VALUES($1,now()+interval '5 minutes')")
+        .bind(path).execute(&app.db).await?;
+    p.put(&key,axum::body::Bytes::from_static(b"smartcourse-browser-check"),"text/plain").await?;
+    let (_,url,region)=p.head(&key).await?;
+    let url=p.presign(&reqwest::Method::GET,url,&region,&[("response-cache-control","no-store")],120,None);
+    Ok(Json(json!({"ok":true,"elapsed_ms":start.elapsed().as_millis(),"browser_url":url.as_str()})))
+}
+
+async fn set_default(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<Json<Value>> {
+    let user=admin(&app,&headers).await?;
+    let id=match body.get("provider_id") {
+        Some(Value::Null)=>None,
+        Some(v)=>Some(v.as_str().and_then(|s|s.parse::<Uuid>().ok()).ok_or_else(||bad("存储提供商编号无效"))?),
+        None=>return Err(bad("请选择存储提供商")),
+    };
+    if let Some(id)=id {check(&get_provider(&app,id).await?).await?;}
+    sqlx::query("UPDATE storage_default SET provider_id=$1 WHERE singleton").bind(id).execute(&app.db).await?;
+    audit(&app,user.id,"storage_default_updated",json!({"provider_id":id})).await?;
+    Ok(Json(json!({"default_provider_id":id})))
+}
