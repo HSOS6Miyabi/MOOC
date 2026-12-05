@@ -126,9 +126,7 @@ async fn model_permit(priority: i32, limit: usize) -> Result<ModelPermit> {
 }
 
 pub async fn configured(app: &App) -> bool {
-    crate::settings::ai_runtime(app)
-        .await
-        .is_ok_and(|config| config.configured())
+    crate::ai_management::configured(app, "default").await
 }
 
 fn timeout_seconds_from(value: Option<&str>) -> u64 {
@@ -156,7 +154,8 @@ pub async fn complete_with_priority(
 ) -> Result<String> {
     let runtime = crate::runtime_settings::load(app).await?;
     let _permit = model_permit(priority, runtime.number("AI_MODEL_CONCURRENCY") as usize).await?;
-    let config = crate::settings::ai_runtime(app).await?;
+    let selected = crate::ai_management::selected(app).await?;
+    let config = selected.config;
     if config.base_url.trim().is_empty() {
         return Err(bad("尚未配置 AI 服务"));
     }
@@ -168,6 +167,9 @@ pub async fn complete_with_priority(
     if json_mode {
         body["response_format"] = json!({"type":"json_object"});
     }
+    let reservation = (body.to_string().len() as i64).saturating_add(i64::from(tokens)).saturating_add(128);
+    let usage_id = crate::ai_management::reserve(app,selected.provider_id,&selected.provider_name,&config.model,Some(reservation)).await?;
+    let result: Result<Value> = async {
     let mut request = app
         .http
         .post(format!(
@@ -190,12 +192,22 @@ pub async fn complete_with_priority(
     if bytes.len() > 1024 * 1024 {
         return Err(unavailable());
     }
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
-    value["choices"][0]["message"]["content"]
+    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+    }.await;
+    let value = match result {
+        Ok(value) => value,
+        Err(error) => {
+            crate::ai_management::finish(app,usage_id,false,&Value::Null).await?;
+            return Err(error);
+        }
+    };
+    let answer = value["choices"][0]["message"]["content"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .ok_or_else(unavailable)
+        .ok_or_else(unavailable);
+    crate::ai_management::finish(app,usage_id,answer.is_ok(),&value["usage"]).await?;
+    answer
 }
 
 pub fn object(text: &str) -> Result<Value> {

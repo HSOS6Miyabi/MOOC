@@ -45,7 +45,7 @@ pub(crate) async fn permitted(app: &App, user: &auth::User) -> Result<()> {
 async fn options(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let allowed = permitted(&app, &user).await.is_ok();
-    let configured = llm::configured(&app).await;
+    let configured = crate::ai_management::configured(&app, "assistant").await;
     Ok(Json(
         json!({"configured":configured,"available":allowed&&configured,"history_available":allowed}),
     ))
@@ -365,7 +365,7 @@ async fn message(
     let conversation = access(&app, &user, id).await?;
     let class: Uuid = conversation.get("class_id");
     crate::assistant_management::require_enabled(&app, class).await?;
-    if !llm::configured(&app).await {
+    if !crate::ai_management::configured(&app, "assistant").await {
         return Err(bad("尚未配置 AI 服务"));
     }
     let text = crate::domain::required(&body, "content")?;
@@ -465,7 +465,12 @@ async fn message(
     sqlx::query("UPDATE ai_conversations SET title=CASE WHEN title='' THEN left($2,120) ELSE title END,updated_at=now() WHERE id=$1")
         .bind(id).bind(text).execute(&mut *tx).await?;
     tx.commit().await?;
-    let result = tutor(&app, &previous, text, &context, &sources, class, id).await;
+    let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM ai_conversations c JOIN items i ON i.id=c.item_id JOIN collections co ON co.id=i.collection_id WHERE c.id=$1 AND co.kind='course'")
+        .bind(id).fetch_all(&app.db).await?;
+    let result = crate::ai_management::scoped(
+        crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
+        tutor(&app, &previous, text, &context, &sources, class, id),
+    ).await;
     let permission = async {
         access(&app, &user, id).await?;
         crate::assistant_management::require_enabled(&app, class).await?;

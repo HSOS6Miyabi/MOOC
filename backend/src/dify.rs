@@ -184,6 +184,8 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
         ))
         .build()
         .map_err(|_| upstream_error("无法初始化 Dify 客户端"))?;
+    let usage_id=crate::ai_management::reserve(app,None,"Dify",if endpoint=="/chat-messages" {"chat"} else {"dataset"},None).await?;
+    let result: Result<Value> = async {
     let mut response = client
         .post(format!("{}{endpoint}", config.base_url))
         .bearer_auth(&config.api_key)
@@ -209,6 +211,10 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| upstream_error("Dify 响应格式无效"))
+    }.await;
+    let usage = result.as_ref().map(|v| &v["metadata"]["usage"]).unwrap_or(&Value::Null);
+    crate::ai_management::finish(app,usage_id,result.is_ok(),usage).await?;
+    result
 }
 
 fn clipped(value: &Value, limit: usize) -> String {
@@ -270,12 +276,12 @@ async fn test(
         .ok_or(bad("请先保存 Dify 配置"))?;
     let query = crate::domain::required(&body, "query")?;
     if config.mode == "dataset" {
-        let sources = retrieve(&app, &config, query).await?;
+        let sources = crate::ai_management::scoped(crate::ai_management::Context::new("assistant",Some(user.id),Some(class),vec![]),retrieve(&app, &config, query)).await?;
         Ok(Json(
             json!({"ok":true,"count":sources.len(),"sources":sources.iter().map(|source| json!({"title":source["title"],"excerpt":clipped(&source["text"],180)})).collect::<Vec<_>>()}),
         ))
     } else {
-        let (answer, sources) = chat(&app, &config, query, Uuid::new_v4()).await?;
+        let (answer, sources) = crate::ai_management::scoped(crate::ai_management::Context::new("assistant",Some(user.id),Some(class),vec![]),chat(&app, &config, query, Uuid::new_v4())).await?;
         Ok(Json(json!({"ok":true,"answer":answer,"sources":sources})))
     }
 }
