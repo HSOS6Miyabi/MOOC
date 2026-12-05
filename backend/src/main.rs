@@ -21,6 +21,7 @@ mod llm;
 mod media;
 mod openapi;
 mod process;
+mod profile;
 mod quality;
 mod settings;
 mod similarity;

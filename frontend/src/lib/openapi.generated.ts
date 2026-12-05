@@ -10,6 +10,7 @@ export type ApiPath =
   | "/admin/jobs"
   | "/admin/overview"
   | "/admin/users"
+  | "/admin/users/{user}/profile"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
@@ -106,6 +107,7 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/profile"
   | "/media/encoders"
   | "/openapi.json"
   | "/uploads"
@@ -125,6 +127,7 @@ export interface ApiMethodMap {
   "/admin/jobs": "GET";
   "/admin/overview": "GET";
   "/admin/users": "GET" | "POST";
+  "/admin/users/{user}/profile": "GET" | "PATCH";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
@@ -221,6 +224,7 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
   "/uploads": "POST";

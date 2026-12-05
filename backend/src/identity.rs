@@ -11,6 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use std::collections::HashSet;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
@@ -25,8 +26,117 @@ pub fn routes() -> Router<Arc<App>> {
 fn configured(key: &str) -> bool {
     std::env::var(key).is_ok_and(|s| !s.trim().is_empty())
 }
-async fn options() -> Json<Value> {
-    Json(json!({"cas":configured("CAS_URL"),"ldap":configured("LDAP_URL")}))
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CasSource {
+    id: String,
+    label: String,
+    url: String,
+    #[serde(default = "default_validation_path")]
+    validation_path: String,
+    #[serde(default)]
+    attributes: HashMap<String, String>,
+}
+
+fn default_validation_path() -> String {
+    "p3/serviceValidate".into()
+}
+
+fn parse_sources(raw: &str) -> anyhow::Result<Vec<CasSource>> {
+    let sources: Vec<CasSource> = if raw.trim().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(raw)?
+    };
+    let mut ids = HashSet::new();
+    anyhow::ensure!(sources.len() <= 20, "too many CAS sources");
+    for source in &sources {
+        anyhow::ensure!(
+            !source.id.is_empty()
+                && source.id.len() <= 40
+                && source.id != "default"
+                && source.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                && ids.insert(&source.id),
+            "invalid or duplicate CAS source ID"
+        );
+        anyhow::ensure!(
+            !source.label.trim().is_empty() && source.label.chars().count() <= 80,
+            "invalid CAS source label"
+        );
+        validate_source(source)?;
+    }
+    Ok(sources)
+}
+
+fn validate_source(source: &CasSource) -> anyhow::Result<()> {
+    let url = url::Url::parse(&source.url)?;
+    anyhow::ensure!(
+        matches!(url.scheme(), "https" | "http")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "invalid CAS base URL"
+    );
+    anyhow::ensure!(
+        matches!(
+            source.validation_path.trim_start_matches('/'),
+            "validate" | "serviceValidate" | "p3/serviceValidate"
+        ),
+        "invalid CAS validation path"
+    );
+    anyhow::ensure!(
+        source.attributes.iter().all(|(key, value)| {
+            matches!(
+                key.as_str(),
+                "displayName" | "mail" | "employeeNumber" | "departmentNumber" | "phone"
+            ) && !value.trim().is_empty()
+                && value.len() <= 200
+        }),
+        "invalid CAS attribute mapping"
+    );
+    Ok(())
+}
+
+fn cas_sources() -> anyhow::Result<Vec<CasSource>> {
+    let mut sources = parse_sources(&std::env::var("CAS_SOURCES_JSON").unwrap_or_default())?;
+    if configured("CAS_URL") {
+        let legacy = CasSource {
+            id: "default".into(),
+            label: "统一身份认证登录".into(),
+            url: std::env::var("CAS_URL")?,
+            validation_path: std::env::var("CAS_VALIDATION_PATH")
+                .unwrap_or_else(|_| default_validation_path()),
+            attributes: field_mappings("CAS")
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect(),
+        };
+        validate_source(&legacy)?;
+        sources.insert(0, legacy);
+    }
+    Ok(sources)
+}
+
+pub fn validate_configuration() -> anyhow::Result<()> {
+    cas_sources()?;
+    Ok(())
+}
+
+pub fn cas_configured() -> bool {
+    cas_sources().is_ok_and(|sources| !sources.is_empty())
+}
+
+async fn options() -> Result<Json<Value>> {
+    let sources = cas_sources()?;
+    let mut value = json!({"cas":!sources.is_empty(),"ldap":configured("LDAP_URL")});
+    if sources.iter().any(|source| source.id != "default") {
+        value["cas_sources"] = json!(
+            sources.iter().map(|source| json!({"id":source.id,"label":source.label})).collect::<Vec<_>>()
+        );
+    }
+    Ok(Json(value))
 }
 
 pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
@@ -163,52 +273,157 @@ fn normalize_fields(
     attrs
 }
 
-fn cas_attributes(xml: &str) -> anyhow::Result<HashMap<String, Vec<String>>> {
+fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<String, Vec<String>>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut in_attributes = false;
-    let mut key = String::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut active: Option<(String, String, usize)> = None;
     let mut attrs: HashMap<String, Vec<String>> = HashMap::new();
     loop {
         match reader.read_event()? {
             Event::Start(event) => {
-                let name = String::from_utf8_lossy(event.local_name().as_ref()).to_string();
-                if name == "attributes" {
-                    in_attributes = true;
-                } else if in_attributes {
-                    key = name;
+                let name = String::from_utf8_lossy(event.local_name().as_ref()).into_owned();
+                stack.push(name.clone());
+                if stack.len() == 4
+                    && stack[0] == "serviceResponse"
+                    && stack[1] == "authenticationSuccess"
+                    && stack[2] == "attributes"
+                    && name != "userAttributes"
+                {
+                    active = Some((name, String::new(), stack.len()));
+                } else if stack.len() == 5
+                    && stack[0] == "serviceResponse"
+                    && stack[1] == "authenticationSuccess"
+                    && stack[2] == "attributes"
+                    && stack[3] == "userAttributes"
+                {
+                    let mut key = name.clone();
+                    if name == "attribute" {
+                        key.clear();
+                        for attribute in event.attributes() {
+                            let attribute = attribute?;
+                            if attribute.key.as_ref() == b"name" {
+                                key = attribute
+                                    .decode_and_unescape_value(reader.decoder())?
+                                    .into_owned();
+                            }
+                        }
+                    }
+                    if !key.is_empty() {
+                        active = Some((key, String::new(), stack.len()));
+                    }
                 }
             }
-            Event::End(event) => {
-                if event.local_name().as_ref() == b"attributes" {
-                    in_attributes = false;
+            Event::End(_) => {
+                if active.as_ref().is_some_and(|(_, _, depth)| *depth == stack.len()) {
+                    let (key, value, _) = active.take().unwrap();
+                    attrs.entry(key).or_default().push(value.trim().into());
                 }
-                key.clear();
+                stack.pop();
             }
-            Event::Text(text) if in_attributes && !key.is_empty() => {
-                let decoded = text.decode()?;
-                let decoded = quick_xml::escape::unescape(&decoded)?.into_owned();
-                attrs.entry(key.clone()).or_default().push(decoded);
+            Event::Text(text) => {
+                if let Some((_, value, _)) = &mut active {
+                    let decoded = reader.decoder().decode(text.as_ref())?;
+                    value.push_str(&quick_xml::escape::unescape(&decoded)?);
+                }
             }
+            Event::CData(text) => {
+                if let Some((_, value, _)) = &mut active {
+                    value.push_str(&reader.decoder().decode(text.as_ref())?);
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if let Some((_, value, _)) = &mut active {
+                    let decoded = reader.decoder().decode(reference.as_ref())?;
+                    value.push_str(&quick_xml::escape::unescape(&format!("&{decoded};"))?);
+                }
+            }
+            Event::DocType(_) => anyhow::bail!("CAS XML must not contain a document type"),
             Event::Eof => break,
             _ => {}
         }
     }
     attrs.remove("_username");
-    Ok(normalize_fields(attrs, "CAS"))
+    for (target, aliases) in [
+        ("displayName", &["displayName", "cn", "name"][..]),
+        ("mail", &["mail", "email"][..]),
+        ("employeeNumber", &["employeeNumber", "studentNo", "studentNumber"][..]),
+        ("departmentNumber", &["departmentNumber", "department", "ou"][..]),
+        ("phone", &["phone", "telephoneNumber", "mobile"][..]),
+    ] {
+        let value = source
+            .attributes
+            .get(target)
+            .and_then(|name| attrs.get(name))
+            .or_else(|| aliases.iter().find_map(|name| attrs.get(*name)))
+            .cloned();
+        if let Some(value) = value {
+            attrs.insert(target.into(), value);
+        }
+    }
+    Ok(attrs)
 }
 
-async fn upsert(app: &App, username: &str, attrs: HashMap<String, Vec<String>>) -> Result<User> {
+fn parse_cas_response(
+    body: &str,
+    source: &CasSource,
+) -> Result<(String, HashMap<String, Vec<String>>)> {
+    if body.len() > 65536 || body.contains("<!DOCTYPE") {
+        return Err(forbidden());
+    }
+    if source.validation_path.trim_start_matches('/') == "validate" {
+        let mut lines = body.lines();
+        if lines.next() != Some("yes") {
+            return Err(forbidden());
+        }
+        let username = lines.next().filter(|name| !name.trim().is_empty()).ok_or_else(forbidden)?;
+        return Ok((username.to_string(), HashMap::new()));
+    }
+    #[derive(Deserialize)]
+    #[serde(rename = "serviceResponse")]
+    struct CasEnvelope {
+        #[serde(rename = "authenticationSuccess")]
+        success: Option<CasSuccess>,
+        #[serde(rename = "authenticationFailure")]
+        failure: Option<serde::de::IgnoredAny>,
+    }
+    #[derive(Deserialize)]
+    struct CasSuccess {
+        user: String,
+    }
+    let envelope: CasEnvelope = quick_xml::de::from_str(body).map_err(|_| forbidden())?;
+    if envelope.failure.is_some() {
+        return Err(forbidden());
+    }
+    let username = envelope.success.ok_or_else(forbidden)?.user;
+    let attrs = cas_attributes(body, source).map_err(|_| forbidden())?;
+    Ok((username, attrs))
+}
+
+async fn upsert(
+    app: &App,
+    username: &str,
+    attrs: HashMap<String, Vec<String>>,
+    source: Option<&str>,
+) -> Result<User> {
     let username = attrs
         .get("_username")
         .and_then(|v| v.first())
         .map(String::as_str)
         .unwrap_or(username);
-    if username.eq_ignore_ascii_case("admin") || username.trim().is_empty() || username.len() > 200
+    if username.eq_ignore_ascii_case("admin")
+        || username.trim().is_empty()
+        || username.len() > 200
+        || username.chars().any(char::is_control)
+        || (source.is_none() && username.to_ascii_lowercase().starts_with("cas:"))
     {
         return Err(forbidden());
     }
+    let account = source.map_or_else(
+        || username.to_string(),
+        |source| format!("cas:{source}:{username}"),
+    );
+    let identity_source = source.unwrap_or("legacy");
     let field = |key: &str| {
         attrs
             .get(key)
@@ -226,8 +441,8 @@ async fn upsert(app: &App, username: &str, attrs: HashMap<String, Vec<String>>) 
     if !["refresh", "fill_missing", "preserve"].contains(&sync_mode.as_str()) {
         return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
     }
-    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id) VALUES($1,$2,COALESCE(NULLIF($3,''),$2),$4,$5,$6,$2) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END RETURNING id,username,display_name,email,student_no,department,platform_role")
- .bind(Uuid::new_v4()).bind(username).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).fetch_one(&app.db).await?;
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id,identity_source,phone) VALUES($1,$2,COALESCE(NULLIF($3,''),$8),$4,$5,$6,$2,$9,$10) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN 'display_name'=ANY(users.profile_overrides) OR $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN 'email'=ANY(users.profile_overrides) OR $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN 'student_no'=ANY(users.profile_overrides) OR $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN 'department'=ANY(users.profile_overrides) OR $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END,phone=CASE WHEN 'phone'=ANY(users.profile_overrides) OR $7='preserve' THEN users.phone WHEN $7='fill_missing' AND users.phone<>'' THEN users.phone WHEN EXCLUDED.phone='' THEN users.phone ELSE EXCLUDED.phone END WHERE users.identity_source=EXCLUDED.identity_source RETURNING id,username,display_name,email,student_no,department,platform_role")
+ .bind(Uuid::new_v4()).bind(&account).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).bind(username).bind(identity_source).bind(field("phone")).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
     Ok(user)
 }
 
@@ -244,13 +459,14 @@ async fn ldap_login(
         tracing::warn!(error=%e,"LDAP authentication failed");
         forbidden()
     })?;
-    let user = upsert(&app, username, attrs).await?;
+    let user = upsert(&app, username, attrs, None).await?;
     session(&app, user).await
 }
 
 #[derive(Deserialize, Default)]
 struct CasStart {
     return_to: Option<String>,
+    source: Option<String>,
 }
 
 fn cas_return_to(value: Option<&str>) -> String {
@@ -273,7 +489,15 @@ async fn cas_start(
     State(app): State<Arc<App>>,
     Query(query): Query<CasStart>,
 ) -> Result<(HeaderMap, Redirect)> {
-    let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
+    let sources = cas_sources()?;
+    let source = if let Some(id) = query.source.as_deref() {
+        sources.iter().find(|source| source.id == id)
+    } else {
+        sources.iter().find(|source| source.id == "default").or_else(|| {
+            if sources.len() == 1 { sources.first() } else { None }
+        })
+    }
+    .ok_or_else(|| bad("请选择有效的 CAS 认证源"))?;
     let nonce = Uuid::new_v4().simple().to_string();
     let return_to = cas_return_to(query.return_to.as_deref());
     let mut service_url = url::Url::parse(&format!(
@@ -282,6 +506,9 @@ async fn cas_start(
     ))
     .map_err(|_| bad("PUBLIC_URL 配置无效"))?;
     service_url.query_pairs_mut().append_pair("state", &nonce);
+    if source.id != "default" {
+        service_url.query_pairs_mut().append_pair("source", &source.id);
+    }
     if return_to != "/" {
         service_url
             .query_pairs_mut()
@@ -289,7 +516,7 @@ async fn cas_start(
     }
     let service = service_url.to_string();
     sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at) VALUES($1,$2,now()+interval '5 minutes')").bind(&nonce).bind(&service).execute(&app.db).await?;
-    let mut url = url::Url::parse(&format!("{}/login", base.trim_end_matches('/')))
+    let mut url = url::Url::parse(&format!("{}/login", source.url.trim_end_matches('/')))
         .map_err(|_| bad("CAS 地址无效"))?;
     url.query_pairs_mut().append_pair("service", &service);
     let mut headers = HeaderMap::new();
@@ -337,13 +564,20 @@ async fn cas_callback(
                 .map(|(_, value)| cas_return_to(Some(value.as_ref())))
         })
         .unwrap_or_else(|| "/".into());
-    let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
-    let endpoint = std::env::var("CAS_VALIDATION_PATH").unwrap_or("p3/serviceValidate".into());
+    let source_id = url::Url::parse(&service)
+        .map_err(|_| forbidden())?
+        .query_pairs()
+        .find(|(key, _)| key == "source")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_else(|| "default".into());
+    let sources = cas_sources()?;
+    let source = sources.iter().find(|source| source.id == source_id).ok_or_else(forbidden)?;
+    let endpoint = &source.validation_path;
     let response = app
         .http
         .get(format!(
             "{}/{}",
-            base.trim_end_matches('/'),
+            source.url.trim_end_matches('/'),
             endpoint.trim_start_matches('/')
         ))
         .query(&[
@@ -356,25 +590,11 @@ async fn cas_callback(
         .error_for_status()
         .map_err(anyhow::Error::from)?;
     let xml = response.text().await.map_err(anyhow::Error::from)?;
-    if xml.len() > 65536 || xml.contains("<!DOCTYPE") {
+    let (username, mut attrs) = parse_cas_response(&xml, source)?;
+    if username.eq_ignore_ascii_case("admin") || username.trim().is_empty() {
         return Err(forbidden());
     }
-    #[derive(Deserialize)]
-    struct CasEnvelope {
-        #[serde(rename = "authenticationSuccess")]
-        success: Option<CasSuccess>,
-    }
-    #[derive(Deserialize)]
-    struct CasSuccess {
-        user: String,
-    }
-    let envelope: CasEnvelope = quick_xml::de::from_str(&xml).map_err(|_| forbidden())?;
-    let username = envelope.success.ok_or(forbidden())?.user;
-    if username == "admin" || username.is_empty() {
-        return Err(forbidden());
-    }
-    let mut attrs = cas_attributes(&xml).map_err(|_| forbidden())?;
-    if configured("LDAP_URL") {
+    if source.id == "default" && configured("LDAP_URL") {
         match directory(&username, None).await {
             Ok(directory) => {
                 for (key, value) in directory {
@@ -389,7 +609,36 @@ async fn cas_callback(
             Err(error) => tracing::warn!(%error,"LDAP profile enrichment unavailable"),
         }
     }
-    let user = upsert(&app, &username, attrs).await?;
+    let namespace = (source.id != "default").then_some(source.id.as_str());
+    let user = upsert(&app, &username, attrs, namespace).await?;
     let (headers, _) = session(&app, user).await?;
     Ok((headers, Redirect::to(&return_to)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn casdoor_attributes_and_named_custom_fields() {
+        let sources = parse_sources(r#"[{"id":"school","label":"School","url":"https://id.example/cas/org/app","attributes":{"employeeNumber":"studentId"}}]"#).unwrap();
+        let xml = r#"<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas"><cas:authenticationSuccess><cas:user>student</cas:user><cas:attributes><cas:displayName>张三 &amp; 李四</cas:displayName><cas:email>student@example.test</cas:email><cas:phone>123456</cas:phone><cas:userAttributes><cas:attribute name="studentId">2026001</cas:attribute><cas:attribute name="department">计算机学院</cas:attribute></cas:userAttributes></cas:attributes></cas:authenticationSuccess></cas:serviceResponse>"#;
+        let (user, attrs) = parse_cas_response(xml, &sources[0]).unwrap();
+        assert_eq!(user, "student");
+        assert_eq!(attrs["displayName"], ["张三 & 李四"]);
+        assert_eq!(attrs["mail"], ["student@example.test"]);
+        assert_eq!(attrs["employeeNumber"], ["2026001"]);
+        assert_eq!(attrs["departmentNumber"], ["计算机学院"]);
+        assert_eq!(attrs["phone"], ["123456"]);
+        assert!(parse_cas_response("<cas:serviceResponse xmlns:cas=\"http://www.yale.edu/tp/cas\"><cas:authenticationFailure code=\"INVALID_TICKET\">invalid</cas:authenticationFailure></cas:serviceResponse>", &sources[0]).is_err());
+    }
+
+    #[test]
+    fn cas_source_validation_and_cas1() {
+        assert!(parse_sources(r#"[{"id":"default","label":"Invalid","url":"https://id.example/cas"}]"#).is_err());
+        assert!(parse_sources(r#"[{"id":"a","label":"Invalid","url":"https://id.example/cas?secret=x"}]"#).is_err());
+        let sources = parse_sources(r#"[{"id":"a","label":"CAS","url":"https://id.example/cas","validation_path":"validate"}]"#).unwrap();
+        assert_eq!(parse_cas_response("yes\r\nstudent\r\n", &sources[0]).unwrap().0, "student");
+        assert!(parse_cas_response("no\n\n", &sources[0]).is_err());
+    }
 }
