@@ -387,22 +387,22 @@
   {
     "group": "retention",
     "key": "ORPHAN_ASSET_GRACE_HOURS",
-    "label": "未关联资源进入回收区前的小时数",
+    "label": "未关联资源进入回收站前的小时数",
     "kind": "integer",
     "default": 24,
-    "help": "",
+    "help": "为新上传及手动恢复的资源保留关联时间。",
     "min": 1,
     "max": 720
   },
   {
     "group": "retention",
     "key": "ASSET_RECYCLE_DAYS",
-    "label": "资源回收区保留天数",
+    "label": "回收站自动清理期限（天）",
     "kind": "integer",
-    "default": 7,
-    "help": "到期且没有关联的资源会永久删除。缩短期限前请确认备份。",
+    "default": 90,
+    "help": "适用于课程、资料、评论、作业考试、题库、问答、草稿、会话及无引用附件。到期后无法恢复；缩短期限前请确认备份。",
     "min": 1,
-    "max": 90
+    "max": 3650
   },
   {
     "group": "retention",
