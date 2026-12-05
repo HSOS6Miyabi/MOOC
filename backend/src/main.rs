@@ -90,7 +90,9 @@ async fn main() -> anyhow::Result<()> {
     });
     auth::bootstrap(&app).await?;
     if std::env::args().nth(1).as_deref() == Some("mfa-reset") {
-        let username = std::env::args().nth(2).ok_or_else(|| anyhow::anyhow!("Usage: smartcourse mfa-reset <username>"))?;
+        let username = std::env::args()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("Usage: smartcourse mfa-reset <username>"))?;
         return mfa::reset(&app, &username).await;
     }
     if std::env::args().any(|x| x == "worker") {

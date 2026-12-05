@@ -8,12 +8,18 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode},
     routing::{delete, get, post},
 };
-use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use chrono::Utc;
-use ring::{aead, digest, hmac, rand::{SecureRandom, SystemRandom}};
+use ring::{
+    aead, digest, hmac,
+    rand::{SecureRandom, SystemRandom},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, FromRow};
+use sqlx::{FromRow, PgConnection};
 use std::{sync::Arc, time::Duration};
 use url::Url;
 use uuid::Uuid;
@@ -41,8 +47,13 @@ pub fn routes() -> Router<Arc<App>> {
 }
 
 fn loopback(url: &Url) -> bool {
-    url.host_str().is_some_and(|host| host == "localhost"
-        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+    url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
 }
 
 pub fn admin_required(app: &App) -> bool {
@@ -54,8 +65,11 @@ pub fn admin_required(app: &App) -> bool {
 fn origin(app: &App) -> Result<Url> {
     let url = Url::parse(&app.public_url).map_err(|_| bad("请检查 PUBLIC_URL 配置"))?;
     if !(url.scheme() == "https" || (url.scheme() == "http" && loopback(&url)))
-        || url.path() != "/" || url.query().is_some() || url.fragment().is_some()
-        || !url.username().is_empty() || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return Err(bad("多因素认证需要 HTTPS 站点地址或本地开发地址"));
     }
@@ -66,12 +80,20 @@ fn webauthn(app: &App) -> Result<Webauthn> {
     let url = origin(app)?;
     let rp_id = url.host_str().ok_or_else(|| bad("站点域名无效"))?;
     WebauthnBuilder::new(rp_id, &url)
-        .and_then(|builder| builder.rp_name("智慧课程平台").timeout(Duration::from_secs(300)).build())
+        .and_then(|builder| {
+            builder
+                .rp_name("智慧课程平台")
+                .timeout(Duration::from_secs(300))
+                .build()
+        })
         .map_err(|_| bad("当前站点地址不支持 Passkey"))
 }
 
 fn needed() -> Error {
-    Error(StatusCode::PRECONDITION_REQUIRED, "请完成多因素认证后继续操作".into())
+    Error(
+        StatusCode::PRECONDITION_REQUIRED,
+        "请完成多因素认证后继续操作".into(),
+    )
 }
 
 pub fn required(app: &App, identity: &auth::IdentityWithExam) -> bool {
@@ -79,7 +101,7 @@ pub fn required(app: &App, identity: &auth::IdentityWithExam) -> bool {
 }
 
 fn fresh_at(time: Option<chrono::DateTime<Utc>>) -> bool {
-    time.is_some_and(|at| (0..FRESH_SECONDS).contains(&(Utc::now()-at).num_seconds()))
+    time.is_some_and(|at| (0..FRESH_SECONDS).contains(&(Utc::now() - at).num_seconds()))
 }
 
 pub fn session_status(app: &App, identity: &auth::IdentityWithExam) -> Value {
@@ -94,7 +116,13 @@ pub fn route_is_mfa(path: &str) -> bool {
     path == "/me/mfa" || path.starts_with("/me/mfa/")
 }
 
-pub fn guard(app: &App, identity: &auth::IdentityWithExam, path: &str, method: &Method, bearer: bool) -> Result<()> {
+pub fn guard(
+    app: &App,
+    identity: &auth::IdentityWithExam,
+    path: &str,
+    method: &Method,
+    bearer: bool,
+) -> Result<()> {
     let protected = required(app, identity);
     if bearer && (protected || route_is_mfa(path)) {
         return Err(forbidden());
@@ -112,10 +140,14 @@ pub fn guard(app: &App, identity: &auth::IdentityWithExam, path: &str, method: &
     // added by management modules. Authentication routes are handled separately.
     let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     let sensitive = identity.user.platform_role == "admin"
-        || path.starts_with("/integrations/") || path.starts_with("/admin/")
-        || path.starts_with("/recycle/") || path.ends_with("/transfer")
-        || path.ends_with("/members") || path.ends_with("/members/bulk")
-        || path.ends_with("/settings") || path.ends_with("/invites");
+        || path.starts_with("/integrations/")
+        || path.starts_with("/admin/")
+        || path.starts_with("/recycle/")
+        || path.ends_with("/transfer")
+        || path.ends_with("/members")
+        || path.ends_with("/members/bulk")
+        || path.ends_with("/settings")
+        || path.ends_with("/invites");
     if protected && write && sensitive && !fresh_at(identity.mfa_verified_at) {
         return Err(needed());
     }
@@ -142,9 +174,15 @@ struct Context {
     fresh: bool,
     factors: i64,
 }
-async fn context(connection: &mut PgConnection, user: Uuid, token: &str) -> Result<(String,Context)> {
+async fn context(
+    connection: &mut PgConnection,
+    user: Uuid,
+    token: &str,
+) -> Result<(String, Context)> {
     let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 FOR UPDATE")
-        .bind(user).fetch_one(&mut *connection).await?;
+        .bind(user)
+        .fetch_one(&mut *connection)
+        .await?;
     let ctx = sqlx::query_as(
         "SELECT COALESCE(primary_authenticated_at>now()-interval '10 minutes',false) AS primary_recent,
          mfa_verified_at IS NOT NULL AS verified,
@@ -153,19 +191,24 @@ async fn context(connection: &mut PgConnection, user: Uuid, token: &str) -> Resu
          FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>now() FOR UPDATE"
     ).bind(token).bind(user).fetch_optional(connection).await?
         .ok_or_else(|| Error(StatusCode::UNAUTHORIZED,"请重新登录".into()))?;
-    Ok((role,ctx))
+    Ok((role, ctx))
 }
 
 fn constant_eq(expected: &str, actual: &str) -> bool {
     let key = hmac::Key::new(hmac::HMAC_SHA256, expected.as_bytes());
     let other = hmac::Key::new(hmac::HMAC_SHA256, actual.as_bytes());
-    hmac::verify(&key, b"smartcourse-mfa-comparison", hmac::sign(&other,b"smartcourse-mfa-comparison").as_ref()).is_ok()
+    hmac::verify(
+        &key,
+        b"smartcourse-mfa-comparison",
+        hmac::sign(&other, b"smartcourse-mfa-comparison").as_ref(),
+    )
+    .is_ok()
 }
 
 fn enrollment_secret() -> Option<String> {
     let token = std::env::var("MFA_ADMIN_ENROLLMENT_TOKEN").ok()?;
     let admin = std::env::var("ADMIN_TOKEN").unwrap_or_default();
-    (token.len() >= 32 && !constant_eq(&admin,&token)).then_some(token)
+    (token.len() >= 32 && !constant_eq(&admin, &token)).then_some(token)
 }
 
 fn enrollment_allowed(role: &str, ctx: &Context, bootstrap: bool) -> Result<()> {
@@ -187,10 +230,13 @@ fn enrollment_allowed(role: &str, ctx: &Context, bootstrap: bool) -> Result<()> 
 
 fn check_bootstrap(role: &str, ctx: &Context, body: &Value) -> Result<()> {
     let allowed = if role == "admin" && ctx.factors == 0 {
-        let expected = enrollment_secret().ok_or_else(|| bad("请联系部署管理员配置独立的 MFA 登记密钥"))?;
+        let expected =
+            enrollment_secret().ok_or_else(|| bad("请联系部署管理员配置独立的 MFA 登记密钥"))?;
         constant_eq(&expected, body["enrollment_token"].as_str().unwrap_or(""))
-    } else { true };
-    enrollment_allowed(role,ctx,allowed)
+    } else {
+        true
+    };
+    enrollment_allowed(role, ctx, allowed)
 }
 
 fn verification_allowed(ctx: &Context) -> Result<()> {
@@ -213,70 +259,95 @@ async fn rate(app: &App, user: Uuid) -> Result<()> {
          RETURNING attempts"
     ).bind(user).fetch_optional(&app.db).await?;
     if count.is_none() {
-        return Err(Error(StatusCode::TOO_MANY_REQUESTS,"认证尝试次数过多，请稍后重试".into()));
+        return Err(Error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "认证尝试次数过多，请稍后重试".into(),
+        ));
     }
     Ok(())
 }
 
-fn random<const N: usize>() -> Result<[u8;N]> {
-    let mut bytes = [0u8;N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| bad("无法生成安全随机数"))?;
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0u8; N];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| bad("无法生成安全随机数"))?;
     Ok(bytes)
 }
 
 fn encryption_key() -> Result<aead::LessSafeKey> {
     let value = std::env::var("MFA_TOTP_KEY").unwrap_or_default();
-    let bytes = STANDARD.decode(&value).or_else(|_| URL_SAFE_NO_PAD.decode(&value))
+    let bytes = STANDARD
+        .decode(&value)
+        .or_else(|_| URL_SAFE_NO_PAD.decode(&value))
         .map_err(|_| bad("TOTP 加密密钥未配置"))?;
     aead::UnboundKey::new(&aead::AES_256_GCM, &bytes)
-        .map(aead::LessSafeKey::new).map_err(|_| bad("TOTP 加密密钥必须为 32 字节"))
+        .map(aead::LessSafeKey::new)
+        .map_err(|_| bad("TOTP 加密密钥必须为 32 字节"))
 }
 
 fn seal(key: &aead::LessSafeKey, user: Uuid, secret: &[u8]) -> Result<Vec<u8>> {
     let nonce = random::<12>()?;
     let mut bytes = secret.to_vec();
-    key.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce),aead::Aad::from(user.as_bytes()),&mut bytes)
-        .map_err(|_| bad("无法保存动态验证码密钥"))?;
-    Ok([nonce.to_vec(),bytes].concat())
+    key.seal_in_place_append_tag(
+        aead::Nonce::assume_unique_for_key(nonce),
+        aead::Aad::from(user.as_bytes()),
+        &mut bytes,
+    )
+    .map_err(|_| bad("无法保存动态验证码密钥"))?;
+    Ok([nonce.to_vec(), bytes].concat())
 }
 
 fn unseal(key: &aead::LessSafeKey, user: Uuid, encrypted: &[u8]) -> Result<Vec<u8>> {
-    let nonce: [u8;12] = encrypted.get(..12).and_then(|v|v.try_into().ok())
+    let nonce: [u8; 12] = encrypted
+        .get(..12)
+        .and_then(|v| v.try_into().ok())
         .ok_or_else(|| bad("认证密钥不可用"))?;
     let mut bytes = encrypted[12..].to_vec();
-    key.open_in_place(aead::Nonce::assume_unique_for_key(nonce),aead::Aad::from(user.as_bytes()),&mut bytes)
-        .map(|plain|plain.to_vec()).map_err(|_| bad("认证密钥不可用"))
+    key.open_in_place(
+        aead::Nonce::assume_unique_for_key(nonce),
+        aead::Aad::from(user.as_bytes()),
+        &mut bytes,
+    )
+    .map(|plain| plain.to_vec())
+    .map_err(|_| bad("认证密钥不可用"))
 }
 
 fn base32(bytes: &[u8]) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut result=String::new();
-    let mut value=0u32;
-    let mut bits=0;
+    let mut result = String::new();
+    let mut value = 0u32;
+    let mut bits = 0;
     for byte in bytes {
-        value=(value<<8)|u32::from(*byte);
-        bits+=8;
-        while bits>=5 {
-            bits-=5;
-            result.push(ALPHABET[((value>>bits)&31) as usize] as char);
+        value = (value << 8) | u32::from(*byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            result.push(ALPHABET[((value >> bits) & 31) as usize] as char);
         }
     }
-    if bits>0 { result.push(ALPHABET[((value<<(5-bits))&31) as usize] as char); }
+    if bits > 0 {
+        result.push(ALPHABET[((value << (5 - bits)) & 31) as usize] as char);
+    }
     result
 }
 
 fn totp(secret: &[u8], counter: i64) -> String {
-    let key=hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,secret);
-    let mac=hmac::sign(&key,&(counter as u64).to_be_bytes());
-    let bytes=mac.as_ref();
-    let offset=(bytes[19]&15) as usize;
-    let value=u32::from_be_bytes(bytes[offset..offset+4].try_into().unwrap()) & 0x7fff_ffff;
-    format!("{:06}",value%1_000_000)
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret);
+    let mac = hmac::sign(&key, &(counter as u64).to_be_bytes());
+    let bytes = mac.as_ref();
+    let offset = (bytes[19] & 15) as usize;
+    let value = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) & 0x7fff_ffff;
+    format!("{:06}", value % 1_000_000)
 }
 
 fn matching_counter(secret: &[u8], code: &str, step: i64, last: i64) -> Option<i64> {
-    if code.len()!=6 || !code.bytes().all(|v|v.is_ascii_digit()) { return None; }
-    (step-1..=step+1).filter(|c|*c>=0 && *c>last && constant_eq(&totp(secret,*c),code)).max()
+    if code.len() != 6 || !code.bytes().all(|v| v.is_ascii_digit()) {
+        return None;
+    }
+    (step - 1..=step + 1)
+        .filter(|c| *c >= 0 && *c > last && constant_eq(&totp(secret, *c), code))
+        .max()
 }
 
 fn as_json(value: impl Serialize) -> Result<Value> {
@@ -286,22 +357,30 @@ fn from_json<T: DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|_| bad("认证响应无效"))
 }
 fn label(body: &Value, default: &str) -> Result<String> {
-    let name=body["name"].as_str().unwrap_or(default).trim();
-    if name.is_empty() || name.chars().count()>100 { return Err(bad("请输入 1 至 100 个字符的认证方式名称")); }
+    let name = body["name"].as_str().unwrap_or(default).trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(bad("请输入 1 至 100 个字符的认证方式名称"));
+    }
     Ok(name.to_owned())
 }
 
-async fn challenge(connection: &mut PgConnection, token: &str, kind: &str, value: Value) -> Result<Uuid> {
+async fn challenge(
+    connection: &mut PgConnection,
+    token: &str,
+    kind: &str,
+    value: Value,
+) -> Result<Uuid> {
     sqlx::query("DELETE FROM mfa_challenges WHERE expires_at<=now()")
-        .execute(&mut *connection).await?;
-    let id=Uuid::new_v4();
+        .execute(&mut *connection)
+        .await?;
+    let id = Uuid::new_v4();
     sqlx::query("INSERT INTO mfa_challenges(id,session_token,kind,state) VALUES($1,$2,$3,$4)
         ON CONFLICT(session_token,kind) DO UPDATE SET id=$1,state=$4,expires_at=now()+interval '5 minutes'")
         .bind(id).bind(token).bind(kind).bind(value).execute(connection).await?;
     Ok(id)
 }
 async fn take_challenge(app: &App, token: &str, kind: &str, body: &Value) -> Result<Value> {
-    let id=crate::domain::id(body,"challenge_id")?;
+    let id = crate::domain::id(body, "challenge_id")?;
     sqlx::query_scalar("DELETE FROM mfa_challenges WHERE id=$1 AND session_token=$2 AND kind=$3 AND expires_at>now() RETURNING state")
         .bind(id).bind(token).bind(kind).fetch_optional(&app.db).await?
         .ok_or_else(|| bad("认证请求已过期或已使用，请重新发起"))
@@ -309,261 +388,456 @@ async fn take_challenge(app: &App, token: &str, kind: &str, body: &Value) -> Res
 
 async fn audit(connection: &mut PgConnection, user: Uuid, action: &str) -> Result<()> {
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,$3,'{}'::jsonb)")
-        .bind(Uuid::new_v4()).bind(user).bind(action).execute(connection).await?;
+        .bind(Uuid::new_v4())
+        .bind(user)
+        .bind(action)
+        .execute(connection)
+        .await?;
     Ok(())
 }
 
-async fn promote(connection: &mut PgConnection, user: Uuid, token: &str, rotate: bool, revoke_others: bool, app: &App) -> Result<HeaderMap> {
+async fn promote(
+    connection: &mut PgConnection,
+    user: Uuid,
+    token: &str,
+    rotate: bool,
+    revoke_others: bool,
+    app: &App,
+) -> Result<HeaderMap> {
     if revoke_others {
-        sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token<>$2").bind(user).bind(token)
-            .execute(&mut *connection).await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token<>$2")
+            .bind(user)
+            .bind(token)
+            .execute(&mut *connection)
+            .await?;
         sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
             .bind(user).execute(&mut *connection).await?;
     }
-    let mut headers=HeaderMap::new();
+    let mut headers = HeaderMap::new();
     if rotate {
-        sqlx::query("DELETE FROM mfa_challenges WHERE session_token=$1").bind(token).execute(&mut *connection).await?;
-        let new_token=URL_SAFE_NO_PAD.encode(random::<32>()?);
-        sqlx::query("UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3")
-            .bind(token).bind(&new_token).bind(user).execute(&mut *connection).await?;
-        let secure=if app.public_url.starts_with("https://") {"; Secure"} else {""};
+        sqlx::query("DELETE FROM mfa_challenges WHERE session_token=$1")
+            .bind(token)
+            .execute(&mut *connection)
+            .await?;
+        let new_token = URL_SAFE_NO_PAD.encode(random::<32>()?);
+        sqlx::query(
+            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3",
+        )
+        .bind(token)
+        .bind(&new_token)
+        .bind(user)
+        .execute(&mut *connection)
+        .await?;
+        let secure = if app.public_url.starts_with("https://") {
+            "; Secure"
+        } else {
+            ""
+        };
         headers.insert("set-cookie",HeaderValue::from_str(&format!("smartcourse_session={new_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800{secure}"))
             .map_err(|_| bad("会话创建失败"))?);
     } else {
         sqlx::query("UPDATE sessions SET mfa_verified_at=now() WHERE token=$1 AND user_id=$2")
-            .bind(token).bind(user).execute(&mut *connection).await?;
+            .bind(token)
+            .bind(user)
+            .execute(&mut *connection)
+            .await?;
     }
-    sqlx::query("DELETE FROM mfa_attempt_limits WHERE user_id=$1").bind(user).execute(connection).await?;
+    sqlx::query("DELETE FROM mfa_attempt_limits WHERE user_id=$1")
+        .bind(user)
+        .execute(connection)
+        .await?;
     Ok(headers)
 }
 
-async fn status(State(app): State<Arc<App>>,headers: HeaderMap) -> Result<Json<Value>> {
-    let user=browser(&app,&headers,false).await?;
-    let mut tx=app.db.begin().await?;
-    let (role,ctx)=context(&mut tx,user.id,auth::session_token(&headers)).await?;
+async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = browser(&app, &headers, false).await?;
+    let mut tx = app.db.begin().await?;
+    let (role, ctx) = context(&mut tx, user.id, auth::session_token(&headers)).await?;
     let factors: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'name',name,'created_at',created_at,'last_used_at',last_used_at) FROM mfa_factors WHERE user_id=$1 ORDER BY created_at,id")
         .bind(user.id).fetch_all(&mut *tx).await?;
-    let recovery: i64=sqlx::query_scalar("SELECT count(*) FROM mfa_recovery_codes WHERE user_id=$1")
-        .bind(user.id).fetch_one(&mut *tx).await?;
+    let recovery: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM mfa_recovery_codes WHERE user_id=$1")
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
-    Ok(Json(json!({"required":ctx.factors>0||(role=="admin"&&admin_required(&app)),
+    Ok(Json(
+        json!({"required":ctx.factors>0||(role=="admin"&&admin_required(&app)),
         "verified":ctx.verified,"fresh":ctx.fresh,"primary_recent":ctx.primary_recent,
         "factors":factors,"recovery_remaining":recovery,"admin_enrollment_token_required":role=="admin"&&ctx.factors==0,
         "enrollment_configured":role!="admin"||ctx.factors>0||enrollment_secret().is_some(),
-        "totp_available":origin(&app).is_ok()&&encryption_key().is_ok(),"passkey_available":webauthn(&app).is_ok()})))
+        "totp_available":origin(&app).is_ok()&&encryption_key().is_ok(),"passkey_available":webauthn(&app).is_ok()}),
+    ))
 }
 
-async fn totp_start(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<Json<Value>> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (role,ctx)=context(&mut tx,user.id,token).await?;
-    check_bootstrap(&role,&ctx,&body)?;
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id=$1 AND kind='totp')")
-        .bind(user.id).fetch_one(&mut *tx).await?;
-    if exists { return Err(bad("已登记动态验证码认证方式")); }
-    let secret=random::<20>()?;
-    let encrypted=seal(&encryption_key()?,user.id,&secret)?;
+async fn totp_start(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (role, ctx) = context(&mut tx, user.id, token).await?;
+    check_bootstrap(&role, &ctx, &body)?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id=$1 AND kind='totp')",
+    )
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if exists {
+        return Err(bad("已登记动态验证码认证方式"));
+    }
+    let secret = random::<20>()?;
+    let encrypted = seal(&encryption_key()?, user.id, &secret)?;
     let id=challenge(&mut tx,token,"totp",json!({"secret":URL_SAFE_NO_PAD.encode(encrypted),"name":label(&body,"动态验证码")?,"admin_bootstrap":role=="admin"&&ctx.factors==0})).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"secret":base32(&secret)})))
 }
 
-async fn totp_finish(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<(HeaderMap,Json<Value>)> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let value=take_challenge(&app,token,"totp",&body).await?;
-    let encrypted=URL_SAFE_NO_PAD.decode(value["secret"].as_str().unwrap_or(""))
+async fn totp_finish(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let value = take_challenge(&app, token, "totp", &body).await?;
+    let encrypted = URL_SAFE_NO_PAD
+        .decode(value["secret"].as_str().unwrap_or(""))
         .map_err(|_| bad("认证状态无效"))?;
-    let secret=unseal(&encryption_key()?,user.id,&encrypted)?;
-    let counter=matching_counter(&secret,body["code"].as_str().unwrap_or(""),Utc::now().timestamp()/30,-1)
-        .ok_or_else(|| bad("动态验证码不正确，请重新登记"))?;
-    let mut tx=app.db.begin().await?;
-    let (role,ctx)=context(&mut tx,user.id,token).await?;
-    enrollment_allowed(&role,&ctx,value["admin_bootstrap"]==true)?;
+    let secret = unseal(&encryption_key()?, user.id, &encrypted)?;
+    let counter = matching_counter(
+        &secret,
+        body["code"].as_str().unwrap_or(""),
+        Utc::now().timestamp() / 30,
+        -1,
+    )
+    .ok_or_else(|| bad("动态验证码不正确，请重新登记"))?;
+    let mut tx = app.db.begin().await?;
+    let (role, ctx) = context(&mut tx, user.id, token).await?;
+    enrollment_allowed(&role, &ctx, value["admin_bootstrap"] == true)?;
     let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,secret,last_counter,last_used_at) VALUES($1,$2,'totp',$3,$4,$5,now()) ON CONFLICT DO NOTHING")
         .bind(Uuid::new_v4()).bind(user.id).bind(label(&value,"动态验证码")?).bind(encrypted).bind(counter)
         .execute(&mut *tx).await?;
-    if result.rows_affected()!=1 { return Err(bad("已登记动态验证码认证方式")); }
-    let out=promote(&mut tx,user.id,token,!ctx.verified||ctx.factors==0,ctx.factors==0,&app).await?;
-    audit(&mut tx,user.id,"mfa_factor_registered").await?;
+    if result.rows_affected() != 1 {
+        return Err(bad("已登记动态验证码认证方式"));
+    }
+    let out = promote(
+        &mut tx,
+        user.id,
+        token,
+        !ctx.verified || ctx.factors == 0,
+        ctx.factors == 0,
+        &app,
+    )
+    .await?;
+    audit(&mut tx, user.id, "mfa_factor_registered").await?;
     tx.commit().await?;
-    Ok((out,Json(json!({"ok":true}))))
+    Ok((out, Json(json!({"ok":true}))))
 }
 
-async fn passkeys(connection: &mut PgConnection,user:Uuid)->Result<Vec<Passkey>> {
-    let values:Vec<Value>=sqlx::query_scalar("SELECT credential FROM mfa_factors WHERE user_id=$1 AND kind='passkey' ORDER BY id")
-        .bind(user).fetch_all(connection).await?;
+async fn passkeys(connection: &mut PgConnection, user: Uuid) -> Result<Vec<Passkey>> {
+    let values: Vec<Value> = sqlx::query_scalar(
+        "SELECT credential FROM mfa_factors WHERE user_id=$1 AND kind='passkey' ORDER BY id",
+    )
+    .bind(user)
+    .fetch_all(connection)
+    .await?;
     values.into_iter().map(from_json).collect()
 }
 
-async fn passkey_start(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<Json<Value>> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (role,ctx)=context(&mut tx,user.id,token).await?;
-    check_bootstrap(&role,&ctx,&body)?;
-    let keys=passkeys(&mut tx,user.id).await?;
-    let (options,state)=webauthn(&app)?.start_passkey_registration(user.id,&user.username,&user.display_name,
-        Some(keys.iter().map(|key|key.cred_id().clone()).collect())).map_err(|_|bad("无法创建 Passkey 登记请求"))?;
+async fn passkey_start(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (role, ctx) = context(&mut tx, user.id, token).await?;
+    check_bootstrap(&role, &ctx, &body)?;
+    let keys = passkeys(&mut tx, user.id).await?;
+    let (options, state) = webauthn(&app)?
+        .start_passkey_registration(
+            user.id,
+            &user.username,
+            &user.display_name,
+            Some(keys.iter().map(|key| key.cred_id().clone()).collect()),
+        )
+        .map_err(|_| bad("无法创建 Passkey 登记请求"))?;
     let id=challenge(&mut tx,token,"register",json!({"state":as_json(state)?,"name":label(&body,"Passkey")?,"admin_bootstrap":role=="admin"&&ctx.factors==0})).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"options":as_json(options)?})))
 }
 
-async fn passkey_finish(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<(HeaderMap,Json<Value>)> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let value=take_challenge(&app,token,"register",&body).await?;
-    let state:PasskeyRegistration=from_json(value["state"].clone())?;
-    let response:RegisterPublicKeyCredential=from_json(body["credential"].clone())?;
-    let key=webauthn(&app)?.finish_passkey_registration(&response,&state).map_err(|_|bad("Passkey 登记验证失败"))?;
-    let credential_id: &[u8]=key.cred_id().as_ref();
-    let mut tx=app.db.begin().await?;
-    let (role,ctx)=context(&mut tx,user.id,token).await?;
-    enrollment_allowed(&role,&ctx,value["admin_bootstrap"]==true)?;
+async fn passkey_finish(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let value = take_challenge(&app, token, "register", &body).await?;
+    let state: PasskeyRegistration = from_json(value["state"].clone())?;
+    let response: RegisterPublicKeyCredential = from_json(body["credential"].clone())?;
+    let key = webauthn(&app)?
+        .finish_passkey_registration(&response, &state)
+        .map_err(|_| bad("Passkey 登记验证失败"))?;
+    let credential_id: &[u8] = key.cred_id().as_ref();
+    let mut tx = app.db.begin().await?;
+    let (role, ctx) = context(&mut tx, user.id, token).await?;
+    enrollment_allowed(&role, &ctx, value["admin_bootstrap"] == true)?;
     let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,credential_id,credential,last_counter) VALUES($1,$2,'passkey',$3,$4,$5,0) ON CONFLICT DO NOTHING")
         .bind(Uuid::new_v4()).bind(user.id).bind(label(&value,"Passkey")?).bind(credential_id).bind(as_json(&key)?)
         .execute(&mut *tx).await?;
-    if result.rows_affected()!=1 { return Err(bad("该 Passkey 已登记")); }
-    let out=promote(&mut tx,user.id,token,!ctx.verified||ctx.factors==0,ctx.factors==0,&app).await?;
-    audit(&mut tx,user.id,"mfa_factor_registered").await?;
+    if result.rows_affected() != 1 {
+        return Err(bad("该 Passkey 已登记"));
+    }
+    let out = promote(
+        &mut tx,
+        user.id,
+        token,
+        !ctx.verified || ctx.factors == 0,
+        ctx.factors == 0,
+        &app,
+    )
+    .await?;
+    audit(&mut tx, user.id, "mfa_factor_registered").await?;
     tx.commit().await?;
-    Ok((out,Json(json!({"ok":true}))))
+    Ok((out, Json(json!({"ok":true}))))
 }
 
-async fn authenticate_start(State(app):State<Arc<App>>,headers:HeaderMap) -> Result<Json<Value>> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (_,ctx)=context(&mut tx,user.id,token).await?;
+async fn authenticate_start(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, token).await?;
     verification_allowed(&ctx)?;
-    let keys=passkeys(&mut tx,user.id).await?;
-    if keys.is_empty() { return Err(bad("尚未登记 Passkey")); }
-    let (options,state)=webauthn(&app)?.start_passkey_authentication(&keys).map_err(|_|bad("无法创建 Passkey 验证请求"))?;
-    let id=challenge(&mut tx,token,"authenticate",as_json(state)?).await?;
+    let keys = passkeys(&mut tx, user.id).await?;
+    if keys.is_empty() {
+        return Err(bad("尚未登记 Passkey"));
+    }
+    let (options, state) = webauthn(&app)?
+        .start_passkey_authentication(&keys)
+        .map_err(|_| bad("无法创建 Passkey 验证请求"))?;
+    let id = challenge(&mut tx, token, "authenticate", as_json(state)?).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"options":as_json(options)?})))
 }
 
-async fn authenticate_finish(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<(HeaderMap,Json<Value>)> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let state:PasskeyAuthentication=from_json(take_challenge(&app,token,"authenticate",&body).await?)?;
-    let response:PublicKeyCredential=from_json(body["credential"].clone())?;
-    if response.get_user_unique_id().is_some_and(|id|id!=user.id.as_bytes()) { return Err(forbidden()); }
-    let result=webauthn(&app)?.finish_passkey_authentication(&response,&state).map_err(|_|bad("Passkey 验证失败"))?;
-    if !result.user_verified() { return Err(forbidden()); }
-    let id: &[u8]=result.cred_id().as_ref();
-    let mut tx=app.db.begin().await?;
-    let (_,ctx)=context(&mut tx,user.id,token).await?;
+async fn authenticate_finish(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let state: PasskeyAuthentication =
+        from_json(take_challenge(&app, token, "authenticate", &body).await?)?;
+    let response: PublicKeyCredential = from_json(body["credential"].clone())?;
+    if response
+        .get_user_unique_id()
+        .is_some_and(|id| id != user.id.as_bytes())
+    {
+        return Err(forbidden());
+    }
+    let result = webauthn(&app)?
+        .finish_passkey_authentication(&response, &state)
+        .map_err(|_| bad("Passkey 验证失败"))?;
+    if !result.user_verified() {
+        return Err(forbidden());
+    }
+    let id: &[u8] = result.cred_id().as_ref();
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, token).await?;
     verification_allowed(&ctx)?;
     let (stored,last):(Value,i64)=sqlx::query_as("SELECT credential,last_counter FROM mfa_factors WHERE user_id=$1 AND kind='passkey' AND credential_id=$2 FOR UPDATE")
         .bind(user.id).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
-    let counter=i64::from(result.counter());
-    if (counter!=0||last!=0)&&counter<=last { return Err(bad("Passkey 验证计数异常")); }
-    let mut key:Passkey=from_json(stored)?;
-    if key.update_credential(&result).is_none() { return Err(forbidden()); }
+    let counter = i64::from(result.counter());
+    if (counter != 0 || last != 0) && counter <= last {
+        return Err(bad("Passkey 验证计数异常"));
+    }
+    let mut key: Passkey = from_json(stored)?;
+    if key.update_credential(&result).is_none() {
+        return Err(forbidden());
+    }
     sqlx::query("UPDATE mfa_factors SET credential=$3,last_counter=$4,last_used_at=now() WHERE user_id=$1 AND credential_id=$2")
         .bind(user.id).bind(id).bind(as_json(key)?).bind(counter).execute(&mut *tx).await?;
-    let out=promote(&mut tx,user.id,token,!ctx.verified,false,&app).await?;
-    audit(&mut tx,user.id,"mfa_passkey_verified").await?;
+    let out = promote(&mut tx, user.id, token, !ctx.verified, false, &app).await?;
+    audit(&mut tx, user.id, "mfa_passkey_verified").await?;
     tx.commit().await?;
-    Ok((out,Json(json!({"ok":true}))))
+    Ok((out, Json(json!({"ok":true}))))
 }
 
-async fn verify_totp(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<(HeaderMap,Json<Value>)> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (_,ctx)=context(&mut tx,user.id,token).await?;
+async fn verify_totp(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, token).await?;
     verification_allowed(&ctx)?;
     let (id,encrypted,last):(Uuid,Vec<u8>,i64)=sqlx::query_as("SELECT id,secret,last_counter FROM mfa_factors WHERE user_id=$1 AND kind='totp' FOR UPDATE")
         .bind(user.id).fetch_optional(&mut *tx).await?.ok_or_else(|| bad("尚未登记动态验证码"))?;
-    let secret=unseal(&encryption_key()?,user.id,&encrypted)?;
-    let counter=matching_counter(&secret,body["code"].as_str().unwrap_or(""),Utc::now().timestamp()/30,last)
-        .ok_or_else(|| bad("动态验证码不正确或已使用"))?;
+    let secret = unseal(&encryption_key()?, user.id, &encrypted)?;
+    let counter = matching_counter(
+        &secret,
+        body["code"].as_str().unwrap_or(""),
+        Utc::now().timestamp() / 30,
+        last,
+    )
+    .ok_or_else(|| bad("动态验证码不正确或已使用"))?;
     sqlx::query("UPDATE mfa_factors SET last_counter=$2,last_used_at=now() WHERE id=$1")
-        .bind(id).bind(counter).execute(&mut *tx).await?;
-    let out=promote(&mut tx,user.id,token,!ctx.verified,false,&app).await?;
-    audit(&mut tx,user.id,"mfa_totp_verified").await?;
+        .bind(id)
+        .bind(counter)
+        .execute(&mut *tx)
+        .await?;
+    let out = promote(&mut tx, user.id, token, !ctx.verified, false, &app).await?;
+    audit(&mut tx, user.id, "mfa_totp_verified").await?;
     tx.commit().await?;
-    Ok((out,Json(json!({"ok":true}))))
+    Ok((out, Json(json!({"ok":true}))))
 }
 
-async fn recovery_codes(State(app):State<Arc<App>>,headers:HeaderMap) -> Result<Json<Value>> {
-    let user=browser(&app,&headers,true).await?;
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (_,ctx)=context(&mut tx,user.id,token).await?;
-    if ctx.factors==0||!ctx.fresh { return Err(needed()); }
-    sqlx::query("DELETE FROM mfa_recovery_codes WHERE user_id=$1").bind(user.id).execute(&mut *tx).await?;
-    let mut codes=Vec::new();
+async fn recovery_codes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = browser(&app, &headers, true).await?;
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, token).await?;
+    if ctx.factors == 0 || !ctx.fresh {
+        return Err(needed());
+    }
+    sqlx::query("DELETE FROM mfa_recovery_codes WHERE user_id=$1")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    let mut codes = Vec::new();
     for _ in 0..8 {
-        let code=URL_SAFE_NO_PAD.encode(random::<16>()?);
+        let code = URL_SAFE_NO_PAD.encode(random::<16>()?);
         sqlx::query("INSERT INTO mfa_recovery_codes(user_id,digest) VALUES($1,$2)")
-            .bind(user.id).bind(digest::digest(&digest::SHA256,code.as_bytes()).as_ref()).execute(&mut *tx).await?;
+            .bind(user.id)
+            .bind(digest::digest(&digest::SHA256, code.as_bytes()).as_ref())
+            .execute(&mut *tx)
+            .await?;
         codes.push(code);
     }
-    audit(&mut tx,user.id,"mfa_recovery_codes_created").await?;
+    audit(&mut tx, user.id, "mfa_recovery_codes_created").await?;
     tx.commit().await?;
     Ok(Json(json!({"codes":codes})))
 }
 
-async fn verify_recovery(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json<Value>) -> Result<(HeaderMap,Json<Value>)> {
-    let user=browser(&app,&headers,true).await?;
-    rate(&app,user.id).await?;
-    let code=body["code"].as_str().unwrap_or("").trim();
-    if code.len()!=22 { return Err(bad("恢复码无效或已使用")); }
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (_,ctx)=context(&mut tx,user.id,token).await?;
+async fn verify_recovery(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let user = browser(&app, &headers, true).await?;
+    rate(&app, user.id).await?;
+    let code = body["code"].as_str().unwrap_or("").trim();
+    if code.len() != 22 {
+        return Err(bad("恢复码无效或已使用"));
+    }
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, token).await?;
     verification_allowed(&ctx)?;
-    let result=sqlx::query("DELETE FROM mfa_recovery_codes WHERE user_id=$1 AND digest=$2")
-        .bind(user.id).bind(digest::digest(&digest::SHA256,code.as_bytes()).as_ref()).execute(&mut *tx).await?;
-    if result.rows_affected()!=1 { return Err(bad("恢复码无效或已使用")); }
-    let out=promote(&mut tx,user.id,token,!ctx.verified,false,&app).await?;
-    audit(&mut tx,user.id,"mfa_recovery_verified").await?;
+    let result = sqlx::query("DELETE FROM mfa_recovery_codes WHERE user_id=$1 AND digest=$2")
+        .bind(user.id)
+        .bind(digest::digest(&digest::SHA256, code.as_bytes()).as_ref())
+        .execute(&mut *tx)
+        .await?;
+    if result.rows_affected() != 1 {
+        return Err(bad("恢复码无效或已使用"));
+    }
+    let out = promote(&mut tx, user.id, token, !ctx.verified, false, &app).await?;
+    audit(&mut tx, user.id, "mfa_recovery_verified").await?;
     tx.commit().await?;
-    Ok((out,Json(json!({"ok":true}))))
+    Ok((out, Json(json!({"ok":true}))))
 }
 
-async fn remove_factor(State(app):State<Arc<App>>,headers:HeaderMap,Path(id):Path<Uuid>) -> Result<StatusCode> {
-    let user=browser(&app,&headers,true).await?;
-    let token=auth::session_token(&headers);
-    let mut tx=app.db.begin().await?;
-    let (_,ctx)=context(&mut tx,user.id,token).await?;
-    if !ctx.fresh { return Err(needed()); }
-    if ctx.factors<=1 { return Err(bad("请先登记另一种认证方式")); }
-    let result=sqlx::query("DELETE FROM mfa_factors WHERE id=$1 AND user_id=$2").bind(id).bind(user.id).execute(&mut *tx).await?;
-    if result.rows_affected()!=1 { return Err(missing()); }
+async fn remove_factor(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    let user = browser(&app, &headers, true).await?;
+    let token = auth::session_token(&headers);
+    let mut tx = app.db.begin().await?;
+    let (_, ctx) = context(&mut tx, user.id, token).await?;
+    if !ctx.fresh {
+        return Err(needed());
+    }
+    if ctx.factors <= 1 {
+        return Err(bad("请先登记另一种认证方式"));
+    }
+    let result = sqlx::query("DELETE FROM mfa_factors WHERE id=$1 AND user_id=$2")
+        .bind(id)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    if result.rows_affected() != 1 {
+        return Err(missing());
+    }
     sqlx::query("DELETE FROM mfa_challenges WHERE session_token IN (SELECT token FROM sessions WHERE user_id=$1)")
         .bind(user.id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token<>$2").bind(user.id).bind(token).execute(&mut *tx).await?;
-    sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL").bind(user.id).execute(&mut *tx).await?;
-    audit(&mut tx,user.id,"mfa_factor_removed").await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token<>$2")
+        .bind(user.id)
+        .bind(token)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await?;
+    audit(&mut tx, user.id, "mfa_factor_removed").await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn reset(app:&App,username:&str)->anyhow::Result<()> {
-    let mut tx=app.db.begin().await?;
-    let user:Uuid=sqlx::query_scalar("SELECT id FROM users WHERE username=$1 FOR UPDATE").bind(username)
-        .fetch_optional(&mut *tx).await?.ok_or_else(||anyhow::anyhow!("Account not found"))?;
-    for table in ["sessions","mfa_factors","mfa_recovery_codes","mfa_attempt_limits"] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE user_id=$1")).bind(user).execute(&mut *tx).await?;
+pub async fn reset(app: &App, username: &str) -> anyhow::Result<()> {
+    let mut tx = app.db.begin().await?;
+    let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username=$1 FOR UPDATE")
+        .bind(username)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Account not found"))?;
+    for table in [
+        "sessions",
+        "mfa_factors",
+        "mfa_recovery_codes",
+        "mfa_attempt_limits",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE user_id=$1"))
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
     }
-    sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
-        .bind(user).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("INSERT INTO audit_log(id,action,details) VALUES($1,'mfa_operator_reset',$2)")
-        .bind(Uuid::new_v4()).bind(json!({"user_id":user})).execute(&mut *tx).await?;
+        .bind(Uuid::new_v4())
+        .bind(json!({"user_id":user}))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     println!("MFA factors and sessions revoked for {username}");
     Ok(())
@@ -574,21 +848,22 @@ mod tests {
     use super::*;
     #[test]
     fn rfc_totp_and_replay() {
-        let secret=b"12345678901234567890";
-        assert_eq!(totp(secret,1),"287082");
-        assert_eq!(matching_counter(secret,"287082",1,-1),Some(1));
-        assert_eq!(matching_counter(secret,"287082",1,1),None);
-        assert_eq!(matching_counter(secret,"12345",1,-1),None);
-        assert_eq!(base32(b"foobar"),"MZXW6YTBOI");
+        let secret = b"12345678901234567890";
+        assert_eq!(totp(secret, 1), "287082");
+        assert_eq!(matching_counter(secret, "287082", 1, -1), Some(1));
+        assert_eq!(matching_counter(secret, "287082", 1, 1), None);
+        assert_eq!(matching_counter(secret, "12345", 1, -1), None);
+        assert_eq!(base32(b"foobar"), "MZXW6YTBOI");
     }
     #[test]
     fn encryption_binds_account_and_detects_tampering() {
-        let key=aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM,&[7;32]).unwrap());
-        let user=Uuid::new_v4();
-        let mut sealed=seal(&key,user,b"secret").unwrap();
-        assert_eq!(unseal(&key,user,&sealed).unwrap(),b"secret");
-        assert!(unseal(&key,Uuid::new_v4(),&sealed).is_err());
-        sealed[13]^=1;
-        assert!(unseal(&key,user,&sealed).is_err());
+        let key =
+            aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_256_GCM, &[7; 32]).unwrap());
+        let user = Uuid::new_v4();
+        let mut sealed = seal(&key, user, b"secret").unwrap();
+        assert_eq!(unseal(&key, user, &sealed).unwrap(), b"secret");
+        assert!(unseal(&key, Uuid::new_v4(), &sealed).is_err());
+        sealed[13] ^= 1;
+        assert!(unseal(&key, user, &sealed).is_err());
     }
 }
