@@ -20,6 +20,8 @@ impl From<sqlx::Error> for Error {
             match error.code().as_deref() {
                 Some("MO001") => return missing(),
                 Some("MO002") => return bad("附件已进入回收站或不可用"),
+                Some("MO003") => return bad(error.message()),
+                Some("MO004") => return forbidden(),
                 _ => {}
             }
         }

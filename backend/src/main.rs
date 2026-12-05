@@ -23,6 +23,7 @@ mod judging;
 mod knowledge;
 mod learning;
 mod llm;
+mod management;
 mod mcp;
 mod media;
 mod openapi;

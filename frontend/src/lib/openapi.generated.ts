@@ -1,7 +1,9 @@
 // Generated from /api/v1/openapi.json by scripts/generate-api-types.mjs. Do not edit.
 
 export type ApiPath =
+  | "/academic-catalog"
   | "/access-events"
+  | "/admin/academic-catalog"
   | "/admin/ai-settings"
   | "/admin/ai-test"
   | "/admin/audit"
@@ -19,6 +21,8 @@ export type ApiPath =
   | "/admin/users"
   | "/admin/users/{user}/profile"
   | "/admin/users/{user}/revoke-sessions"
+  | "/admin/users/bulk"
+  | "/admin/users/import"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
   | "/assessments/{id}/evaluation"
@@ -96,20 +100,27 @@ export type ApiPath =
   | "/classes/{class}/teaching-drafts/{draft}/apply"
   | "/classes/{class}/teaching-render"
   | "/classes/{id}"
+  | "/classes/{id}/academic"
   | "/classes/{id}/collections"
   | "/classes/{id}/collections/{collection}"
   | "/classes/{id}/comments"
   | "/classes/{id}/comments/{comment}"
+  | "/classes/{id}/copy"
+  | "/classes/{id}/gradebook"
   | "/classes/{id}/invites"
   | "/classes/{id}/invites/{token}"
   | "/classes/{id}/members"
+  | "/classes/{id}/members/bulk"
   | "/classes/{id}/settings"
+  | "/classes/{id}/transfer"
+  | "/classes/bulk"
   | "/collections"
   | "/collections/{id}"
   | "/collections/{id}/collaborators"
   | "/collections/{id}/items"
   | "/collections/{id}/items/{item}"
   | "/collections/{id}/items/{item}/revisions"
+  | "/collections/{id}/transfer"
   | "/health"
   | "/jobs/{id}"
   | "/jobs/{id}/cancel"
@@ -134,7 +145,9 @@ export type ApiPath =
 ;
 
 export interface ApiMethodMap {
+  "/academic-catalog": "GET";
   "/access-events": "GET";
+  "/admin/academic-catalog": "POST";
   "/admin/ai-settings": "GET" | "PATCH";
   "/admin/ai-test": "POST";
   "/admin/audit": "GET";
@@ -152,6 +165,8 @@ export interface ApiMethodMap {
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/profile": "GET" | "PATCH";
   "/admin/users/{user}/revoke-sessions": "POST";
+  "/admin/users/bulk": "POST";
+  "/admin/users/import": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
   "/assessments/{id}/evaluation": "GET" | "POST" | "PATCH";
@@ -229,20 +244,27 @@ export interface ApiMethodMap {
   "/classes/{class}/teaching-drafts/{draft}/apply": "POST";
   "/classes/{class}/teaching-render": "POST";
   "/classes/{id}": "GET";
+  "/classes/{id}/academic": "POST";
   "/classes/{id}/collections": "GET" | "POST";
   "/classes/{id}/collections/{collection}": "DELETE";
   "/classes/{id}/comments": "GET" | "POST";
   "/classes/{id}/comments/{comment}": "PATCH";
+  "/classes/{id}/copy": "POST";
+  "/classes/{id}/gradebook": "GET";
   "/classes/{id}/invites": "GET" | "POST";
   "/classes/{id}/invites/{token}": "PATCH";
   "/classes/{id}/members": "GET" | "POST";
+  "/classes/{id}/members/bulk": "POST";
   "/classes/{id}/settings": "PATCH";
+  "/classes/{id}/transfer": "POST";
+  "/classes/bulk": "POST";
   "/collections": "GET" | "POST";
   "/collections/{id}": "PATCH";
   "/collections/{id}/collaborators": "GET" | "POST";
   "/collections/{id}/items": "GET" | "POST";
   "/collections/{id}/items/{item}": "PATCH";
   "/collections/{id}/items/{item}/revisions": "GET";
+  "/collections/{id}/transfer": "POST";
   "/health": "GET";
   "/jobs/{id}": "GET";
   "/jobs/{id}/cancel": "POST";
