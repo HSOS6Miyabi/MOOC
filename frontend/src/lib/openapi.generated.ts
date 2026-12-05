@@ -16,6 +16,10 @@ export type ApiPath =
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
   | "/admin/overview"
+  | "/admin/report-schedules"
+  | "/admin/report-schedules/{id}"
+  | "/admin/reports"
+  | "/admin/reports/{id}"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
   | "/admin/storage"
@@ -165,6 +169,10 @@ export interface ApiMethodMap {
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
   "/admin/overview": "GET";
+  "/admin/report-schedules": "GET" | "POST";
+  "/admin/report-schedules/{id}": "PATCH";
+  "/admin/reports": "GET" | "POST";
+  "/admin/reports/{id}": "GET";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
   "/admin/storage": "GET" | "POST";

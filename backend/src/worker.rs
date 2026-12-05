@@ -107,6 +107,9 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
 }
 
 async fn cleanup_storage(app: &App) {
+    if let Err(error) = crate::teaching_reports::generate_due(app).await {
+        tracing::warn!(error=?error, "scheduled teaching report generation deferred");
+    }
     if let Err(error) = crate::uploads::cleanup_expired(app).await {
         tracing::warn!(error=?error,"expired upload cleanup deferred");
     }

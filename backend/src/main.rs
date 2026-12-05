@@ -42,6 +42,7 @@ mod storage;
 mod storage_settings;
 mod tasks;
 mod teaching;
+mod teaching_reports;
 mod uploads;
 mod worker;
 
