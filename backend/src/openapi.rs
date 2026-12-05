@@ -24,7 +24,11 @@ pub fn spec() -> Value {
         ("/join/{token}", "post", "Classrooms"),
         ("/admin/ai-settings", "get patch", "Administration"),
         ("/admin/identity-settings", "get put", "Administration"),
-        ("/admin/identity-settings/ldap-test", "post", "Administration"),
+        (
+            "/admin/identity-settings/ldap-test",
+            "post",
+            "Administration",
+        ),
         ("/admin/storage", "get post", "Administration"),
         ("/admin/storage/default", "post", "Administration"),
         ("/admin/storage/{id}", "patch", "Administration"),

@@ -14,6 +14,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
 | 个人资料 | GET/PATCH /me/profile |
+| 身份认证配置 | GET/PUT /admin/identity-settings、POST /admin/identity-settings/ldap-test |
 | 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、GET/PATCH /admin/users/{user}/profile、/admin/classrooms、/admin/collections、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |
@@ -41,6 +42,8 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
 
 ## 个人资料与认证源
+
+GET /admin/identity-settings 返回认证源、LDAP 非敏感配置、同步策略、PUBLIC_URL 及 revision，仅供系统管理员访问。PUT /admin/identity-settings 提交 revision、cas_sources、ldap、sync_mode，支持可选 clear_ldap_password；LDAP 的 bind_password 可在修改凭据时提交，查询响应仅返回 bind_password_configured。认证源包含 id、label、url、enabled、validation_path 和 attributes。修改配置时使用最近一次读取的 revision；版本不一致返回 409。POST /admin/identity-settings/ldap-test 测试已保存且启用的 LDAP 连接和查询根目录。配置保存后立即生效。
 
 GET /me/profile 返回当前账号资料。PATCH /me/profile 接受 display_name、email、phone、bio，未提交字段保持原值。系统管理员可通过 GET/PATCH /admin/users/{user}/profile 读取和修改指定账号的资料，并额外修改 student_no、department。手动修改的字段在后续机构登录时保持原值。认证源、登录账号及平台角色使用独立的管理规则。
 

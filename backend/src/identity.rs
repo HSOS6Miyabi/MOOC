@@ -25,7 +25,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/auth/cas", get(cas_start))
         .route("/auth/cas/callback", get(cas_callback))
         .route("/auth/cas/callback/{source}", get(cas_source_callback))
-        .route("/admin/identity-settings", get(read_settings).put(save_settings))
+        .route(
+            "/admin/identity-settings",
+            get(read_settings).put(save_settings),
+        )
         .route("/admin/identity-settings/ldap-test", post(test_ldap))
 }
 fn configured(key: &str) -> bool {
@@ -259,13 +262,14 @@ fn validate_ldap(config: &LdapConfig) -> Result<()> {
     if config.base_dn.trim().is_empty()
         || config.base_dn.len() > 2048
         || config.bind_dn.len() > 2048
-        || config.bind_password.as_ref().is_some_and(|v| v.len() > 4096)
+        || config
+            .bind_password
+            .as_ref()
+            .is_some_and(|v| v.len() > 4096)
     {
         return Err(bad("LDAP 查询根目录或绑定信息无效"));
     }
-    if !config.bind_dn.is_empty()
-        && config.bind_password.as_deref().is_none_or(str::is_empty)
-    {
+    if !config.bind_dn.is_empty() && config.bind_password.as_deref().is_none_or(str::is_empty) {
         return Err(bad("使用绑定账号时必须设置绑定密码"));
     }
     if config.bind_dn.is_empty() && config.bind_password.is_some() {
@@ -295,9 +299,10 @@ fn validate_update(config: &IdentityConfig, previous: &IdentityConfig) -> Result
         if source.id.is_empty()
             || source.id.len() > 40
             || source.id == "legacy"
-            || !source.id.chars().all(|c| {
-                c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'
-            })
+            || !source
+                .id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
             || !ids.insert(source.id.as_str())
             || (source.id == "default"
                 && !previous.cas_sources.iter().any(|item| item.id == "default"))
@@ -312,8 +317,14 @@ fn validate_update(config: &IdentityConfig, previous: &IdentityConfig) -> Result
         }
         validate_source(source).map_err(|_| bad("CAS 服务地址、验证路径或属性映射无效"))?;
     }
-    if previous.cas_sources.iter().any(|source| !ids.contains(source.id.as_str())) {
-        return Err(bad("已保存的 CAS 认证源必须保留原标识；可停用不再使用的认证源"));
+    if previous
+        .cas_sources
+        .iter()
+        .any(|source| !ids.contains(source.id.as_str()))
+    {
+        return Err(bad(
+            "已保存的 CAS 认证源必须保留原标识；可停用不再使用的认证源",
+        ));
     }
     if !["refresh", "fill_missing", "preserve"].contains(&config.sync_mode.as_str()) {
         return Err(bad("身份资料同步策略无效"));
@@ -348,7 +359,10 @@ async fn administrator(app: &App, headers: &HeaderMap) -> Result<User> {
 
 async fn read_settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     administrator(&app, &headers).await?;
-    Ok(Json(public_settings(&runtime(&app).await?, &app.public_url)))
+    Ok(Json(public_settings(
+        &runtime(&app).await?,
+        &app.public_url,
+    )))
 }
 
 async fn save_settings(
@@ -387,7 +401,12 @@ async fn save_settings(
     config.ldap.bind_dn = config.ldap.bind_dn.trim().into();
     if body.clear_ldap_password {
         config.ldap.bind_password = None;
-    } else if config.ldap.bind_password.as_deref().is_none_or(str::is_empty) {
+    } else if config
+        .ldap
+        .bind_password
+        .as_deref()
+        .is_none_or(str::is_empty)
+    {
         config.ldap.bind_password = if config.ldap.url == previous.ldap.url
             && config.ldap.bind_dn == previous.ldap.bind_dn
         {
@@ -403,7 +422,9 @@ async fn save_settings(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM login_flows").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM login_flows")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_identity_settings_updated',$3)")
         .bind(Uuid::new_v4())
         .bind(user.id)
@@ -477,7 +498,9 @@ async fn open_directory(config: &LdapConfig) -> anyhow::Result<ldap3::Ldap> {
         config.bind_dn.is_empty() || !password.is_empty(),
         "LDAP bind password is required"
     );
-    ldap.simple_bind(&config.bind_dn, password).await?.success()?;
+    ldap.simple_bind(&config.bind_dn, password)
+        .await?
+        .success()?;
     Ok(ldap)
 }
 
@@ -505,9 +528,13 @@ async fn test_ldap(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Js
     })
     .await;
     if !matches!(result, Ok(Ok(()))) {
-        return Err(bad("LDAP 连接或查询失败，请检查地址、TLS、绑定账号及查询根目录"));
+        return Err(bad(
+            "LDAP 连接或查询失败，请检查地址、TLS、绑定账号及查询根目录",
+        ));
     }
-    Ok(Json(json!({"ok":true,"elapsed_ms":started.elapsed().as_millis()})))
+    Ok(Json(
+        json!({"ok":true,"elapsed_ms":started.elapsed().as_millis()}),
+    ))
 }
 
 async fn directory(

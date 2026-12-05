@@ -168,3 +168,7 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 ## Casdoor、个人资料与管理员管理专项
 
 CI 的 Casdoor authentication, user profiles and administration 任务使用独立 Casdoor v4.34.0、PostgreSQL 17、SmartCourse 和 Chromium。测试脚本为 `tests/casdoor_identity_e2e.cjs`。覆盖 CAS 1.0、2.0、3.0 的实际服务登录、多认证源同名账号隔离、个人资料更新与重新登录、管理员资料编辑、非成员管理员教学班与课程集访问、普通用户权限限制，以及桌面与移动端截图和页面宽度检查。报告、日志和截图保存在 `casdoor-identity-regression` CI 构建产物中。[专项测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/job/145533223477)的 37 项检查通过，桌面及移动端共 16 张截图已核验；[测试报告及截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/artifacts/15914060781)。同时通过[实际 Apereo CAS 与 OpenLDAP 回归测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/job/145533223435)。
+
+### 图形化认证配置
+
+`tests/casdoor_identity_e2e.cjs` 同时启动独立 OpenLDAP 服务，在系统管理页面新增 CAS 认证源、停用与启用认证源、设置 LDAP 连接与字段映射、测试 LDAP 连接、检查密码读取权限，并重启应用以验证数据库配置。桌面和移动端分别截图，移动尺寸下执行保存操作。状态：待测试。

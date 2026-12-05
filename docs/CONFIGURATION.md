@@ -1,6 +1,6 @@
 # 配置说明
 
-基础服务配置通过环境变量注入。对象存储提供商通过系统管理页面配置。不得将实际密钥提交到版本控制。
+基础服务配置通过环境变量注入。身份认证、AI 服务和对象存储提供商可通过系统管理页面配置。不得将实际密钥提交到版本控制。
 
 ## 样例环境文件
 
@@ -23,6 +23,16 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 
 在系统管理 → 文件存储中添加和测试 S3 兼容服务，按需启用浏览器直接上传及读取，并选择新文件的默认存储提供商。无需设置 S3 环境变量。详见 [对象存储配置](OBJECT_STORAGE.md)。
 
+## 身份认证管理
+
+使用应急管理员密钥登录后，进入系统管理 → 身份认证。管理员可以添加、编辑、启用或停用多个 CAS 认证源，设置各认证源的服务根地址、协议版本和属性映射，并查看相应回调地址；LDAP 使用一组目录连接配置，支持 LDAPS、StartTLS、绑定账号、查询根目录、登录属性、稳定账号属性及个人资料映射。保存 LDAP 配置后可测试服务连接、绑定及根目录查询。
+
+首次保存前从部署环境读取认证配置；保存后以 PostgreSQL 中的配置为准，包括停用状态，无须重启服务。管理员修改配置会使尚未完成的 CAS 登录失效，已有登录会话不受影响。绑定密码不会通过查询接口返回；目录地址或绑定账号变化后须重新输入密码。数据库及备份包含服务器连接凭据，应限制访问权限。应急管理员密钥继续由部署环境管理。
+
+认证源标识保存后保持稳定；停用认证源可保留对应用户、课程及学习记录。应为不同机构设置不同的认证源标识。
+
+下列环境变量可用于首次部署及兼容已有配置。
+
 ## LDAP
 
 | 变量 | 用途 |
@@ -37,7 +47,7 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 | LDAP_ALLOW_INSECURE | 仅本地测试设置 true，停用 StartTLS |
 | IDENTITY_SYNC_MODE | 登录时资料同步策略：refresh 更新非空机构字段；fill_missing 仅补充本站空字段；preserve 保留本站既有资料 |
 
-默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE 指定对应目录属性。
+默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE、LDAP_PHONE_ATTRIBUTE 指定对应目录属性。
 
 ## CAS
 
@@ -45,7 +55,7 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 |---|---|
 | CAS_URL | 原有 CAS 认证源的服务根地址 |
 | CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 2.0 使用 serviceValidate，CAS 1.0 使用 validate |
-| CAS_SOURCES_JSON | 多个独立 CAS 认证源的 JSON 数组；每项包含 id、label、url，可选 validation_path 和 attributes |
+| CAS_SOURCES_JSON | 多个独立 CAS 认证源的 JSON 数组；每项包含 id、label、url，可选 enabled、validation_path 和 attributes |
 
 Casdoor 的 CAS 服务根地址为 `https://<Casdoor 域名>/cas/<组织名称>/<应用名称>`。在 Casdoor 应用的 Redirect URLs 中登记对应认证源的 `PUBLIC_URL/api/v1/auth/cas/callback/<认证源 ID>`；原有 CAS_URL 使用 `PUBLIC_URL/api/v1/auth/cas/callback`。每个应用仅登记该应用所属认证源的回调地址，避免多个机构共用允许范围过大的回调地址。使用 CAS 应用类型或允许 CAS 的应用。登录流程在服务端保存认证源、邀请返回地址和一次性状态；CAS service 只携带 state 参数，有效期为 5 分钟。
 
