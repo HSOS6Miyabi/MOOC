@@ -411,11 +411,9 @@ mod tests {
             make(2, "q1", 12),
             make(3, "q2", 12),
         ];
-        let (total, pairs) =
-            rank_pairs(&prepared, 0.5, 1, &AtomicBool::new(false)).unwrap();
+        let (total, pairs) = rank_pairs(&prepared, 0.5, 1, &AtomicBool::new(false)).unwrap();
         assert_eq!(total, 3);
         assert_eq!((pairs[0].left, pairs[0].right), (1, 2));
         assert_eq!(pairs[0].score, 1.0);
     }
 }
-
