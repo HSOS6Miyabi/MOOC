@@ -110,8 +110,13 @@ def main():
     grades=call(f"/classes/{source}/gradebook","teacher")
     check(len(grades["students"])==1 and grades["students"][0]["total_score"]==9,"gradebook selects highest score")
     call(f"/classes/{source}/gradebook","student",expected=403)
+    rules={"weights":[60,0,40],"absence":"zero","levels":[{"minimum":90,"label":"Excellent"},{"minimum":0,"label":"Other"}]}
+    call(f"/classes/{source}/grade-calculation","teacher",rules,method="PATCH")
+    calculated=call(f"/classes/{source}/grade-calculation","teacher")
+    check(calculated["rules"]==rules and calculated["items"][0]["score"]==90 and calculated["items"][0]["level"]=="Excellent","gradebook and configured weighted grade agree")
     copy=call(f"/classes/{source}/copy","teacher",{"name":prefix+" copy","period_id":term})["ids"][0]
     classes.append(copy)
+    check(call(f"/classes/{copy}/grade-calculation","teacher")["rules"]==rules,"copy preserves grade rules")
     check(sql(f"SELECT count(*) FROM question_bank WHERE class_id='{copy}'")=="1","copy question bank")
     check(sql(f"SELECT count(*) FROM assessments WHERE class_id='{copy}' AND NOT published")=="1","copy unpublished assessment")
     check(sql(f"SELECT count(*) FROM members WHERE class_id='{copy}'")=="1","copy excludes original students")
@@ -134,6 +139,7 @@ def main():
     sql(f"UPDATE classes SET deleted_at=now()-interval '91 days' WHERE id='{source}'; SELECT maintain_class_retention(90); SELECT maintain_asset_retention(24,90)")
     check(sql(f"SELECT count(*) FROM classes WHERE id='{source}' AND purged_at IS NOT NULL")=="1","class automatically expires")
     call(f"/recycle-bin/class/{source}/restore","other",{},expected=404)
+    check(sql(f"SELECT count(*) FROM class_grade_rules WHERE class_id='{source}'")=="0","expired class grade rules are removed")
     check(sql(f"SELECT count(*) FROM class_collections WHERE class_id='{second}' AND collection_id='{collection}'")=="1","shared course retained by another class")
     print(f"PASS {checks} academic management checks",flush=True)
 

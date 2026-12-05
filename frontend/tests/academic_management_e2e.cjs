@@ -201,6 +201,8 @@ async function teacherFlow(page){
  await gradebook.getByText('Java 作业',{exact:true}).waitFor();
  await gradebook.getByText('9 / 10',{exact:true}).first().waitFor();
  await gradebook.getByText('未提交',{exact:true}).first().waitFor();
+ await gradebook.getByRole('columnheader',{name:'加权综合成绩',exact:true}).waitFor();
+ await row(gradebook,'教务测试学生').getByText('90',{exact:true}).waitFor();
  await both(page,'10-gradebook');
  await page.getByLabel('活动类型',{exact:true}).selectOption('exam');
  assert.equal(await gradebook.getByText('Java 作业',{exact:true}).count(),0);

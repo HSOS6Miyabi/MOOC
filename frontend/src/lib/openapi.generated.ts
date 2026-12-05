@@ -165,7 +165,8 @@ export type ApiPath =
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
   | "/uploads/{id}/complete"
-  | "/workspace/tasks";
+  | "/workspace/tasks"
+;
 
 export interface ApiMethodMap {
   "/academic-catalog": "GET";
