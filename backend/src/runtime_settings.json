@@ -525,6 +525,34 @@
   },
   {
     "group": "branding",
+    "key": "SITE_HOME_TITLE",
+    "label": "首页标题",
+    "kind": "brand_text",
+    "default": "我的教学班",
+    "help": "首页的主标题及导航入口名称。",
+    "max_length": 80,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_HOME_EYEBROW",
+    "label": "首页标题上方文字",
+    "kind": "brand_text",
+    "default": "YOUR CLASSROOMS",
+    "help": "留空隐藏。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_HOME_DESCRIPTION",
+    "label": "首页介绍",
+    "kind": "brand_multiline",
+    "default": "管理教学计划，连接每一次学习与实践。",
+    "help": "留空隐藏。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
     "key": "SITE_WORKSPACE_LABEL",
     "label": "工作区名称",
     "kind": "brand_text",

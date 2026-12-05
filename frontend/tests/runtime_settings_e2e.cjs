@@ -26,7 +26,7 @@ const field=(value,key)=>value.fields.find(f=>f.key===key);
 const setting=key=>'#runtime-'+key;
 async function tab(page,name){
  if(page.viewportSize().width>760){await page.getByRole('tab',{name,exact:true}).click();return;}
- const groups=['身份认证','外部服务','AI 策略','任务与并发','资源保留','基础部署'];
+ const groups=['身份认证','站点与品牌','外部服务','AI 策略','任务与并发','资源保留','基础部署'];
  const select=page.getByLabel(groups.includes(name)?'运行配置分类':'系统管理页面',{exact:true});
  await select.waitFor({state:'visible'});
  await select.selectOption({label:name});

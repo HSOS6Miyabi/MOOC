@@ -699,3 +699,5 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .branding-image-actions input{width:100%;min-width:0;font-size:12px;padding:8px}
 .branding-image-actions button{padding:7px 10px;font-size:12px}
 @media(max-width:760px){.mobile-topbar .brand{flex:1;overflow:hidden}.mobile-topbar .site-brand-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mobile-topbar .site-logo{width:30px;height:30px}.mobile-nav-heading .site-logo{width:36px;height:36px}.mobile-nav-heading .brand{flex:1}.mobile-nav-heading>.icon{flex-shrink:0}.intro .site-logo{width:48px;height:48px}.intro .site-login-badge{display:inline-flex}.intro .site-login-title{font-size:clamp(28px,7vw,36px)}.site-footer{padding:12px 8px}.branding-image-preview{flex-basis:64px;height:64px}.branding-image-actions button{width:100%}}
+
+.site-nav-title{min-width:0;overflow-wrap:anywhere;text-align:left}.nav svg{flex-shrink:0}.page-heading h1,.page-heading .eyebrow,.page-heading .muted{overflow-wrap:anywhere}.page-heading .muted{white-space:pre-line}

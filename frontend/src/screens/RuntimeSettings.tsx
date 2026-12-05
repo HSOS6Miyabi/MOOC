@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useState,type FormEvent} from 'react';
+import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
 import {RefreshCw,Settings2,ShieldCheck} from 'lucide-react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage} from '../components/ui';
@@ -24,9 +24,11 @@ const help:Record<string,string>={
 export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const queryClient=useQueryClient();
  const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing;
+ const imageRead=useRef(0),[readingImage,setReadingImage]=useState(false);
+ const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing||readingImage;
+ useEffect(()=>()=>{imageRead.current++;},[]);
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
- useEffect(()=>{onBusyChange(saving||!!testing);return()=>onBusyChange(false);},[saving,testing,onBusyChange]);
+ useEffect(()=>{onBusyChange(saving||!!testing||readingImage);return()=>onBusyChange(false);},[saving,testing,readingImage,onBusyChange]);
  const load=useCallback(async(signal?:AbortSignal)=>{
   setLoading(true);setError('');setNotice('');
   try{const value=await request<RuntimeData>('/admin/runtime-settings','GET',undefined,signal);if(!signal?.aborted){setData(value);setDraft({});setReset([]);}}
@@ -80,10 +82,12 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   if(!file)return;
   setError('');
   if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>512*1024){setError('请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图片。');return;}
+  const generation=++imageRead.current;setReadingImage(true);
   try{
    const value=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('无法读取图片。'));reader.readAsDataURL(file);});
-   edit(field,value);
-  }catch(e){setError((e as Error).message);}
+   if(generation===imageRead.current)edit(field,value);
+  }catch(e){if(generation===imageRead.current)setError((e as Error).message);}
+  finally{if(generation===imageRead.current)setReadingImage(false);}
  }
  const list=data?.fields.filter(field=>field.group===group)??[];
  function control(field:Setting){
