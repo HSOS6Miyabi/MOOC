@@ -16,6 +16,13 @@ impl IntoResponse for Error {
 }
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
+        if let sqlx::Error::Database(error) = &e {
+            match error.code().as_deref() {
+                Some("MO001") => return missing(),
+                Some("MO002") => return bad("附件已进入回收站或不可用"),
+                _ => {}
+            }
+        }
         tracing::error!(error=%e, "database request failed");
         Self(StatusCode::INTERNAL_SERVER_ERROR, "数据库操作失败".into())
     }
