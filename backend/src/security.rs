@@ -212,13 +212,16 @@ pub async fn load(app: &App) -> Result<Policy> {
 }
 
 pub async fn load_locked(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<Policy> {
-    sqlx::query("INSERT INTO system_settings(key,value) VALUES('security','{}') ON CONFLICT(key) DO NOTHING")
-        .execute(&mut **tx).await?;
-    let value: Value =
-        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='security' FOR SHARE")
-            .fetch_one(&mut **tx)
+    // Security policy readers share a transaction lock with policy updates.
+    // A plain SELECT also remains compatible with storage retention's table lock.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(1935897187,71)")
+        .execute(&mut **tx)
+        .await?;
+    let value: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='security'")
+            .fetch_optional(&mut **tx)
             .await?;
-    decode(value)
+    decode(value.unwrap_or_else(|| json!({})))
 }
 
 fn decode(value: Value) -> Result<Policy> {
@@ -289,6 +292,9 @@ async fn update_policy(
     let user = admin(&app, &headers).await?;
     body.policy.validate()?;
     let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187,71)")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("INSERT INTO system_settings(key,value) VALUES('security','{}') ON CONFLICT(key) DO NOTHING")
         .execute(&mut *tx).await?;
     let raw: Value =

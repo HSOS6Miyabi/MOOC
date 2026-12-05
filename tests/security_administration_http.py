@@ -1,6 +1,7 @@
 """Security administration regression over HTTP and PostgreSQL."""
 import json
 import os
+import subprocess
 import uuid
 from http.cookies import SimpleCookie
 import urllib.request
@@ -76,7 +77,30 @@ def main():
         request("GET", "/me", 401, cookie=second)
         request("GET", "/me", 200, cookie=cookies["teacher"])
 
-        credential = issue(cookies["teacher"], "security-" + suffix)
+        # Security-policy readers must remain compatible with asset retention's
+        # exclusive settings-table lock.
+        locker = subprocess.Popen(
+            ["psql", os.environ["DATABASE_URL"], "-X", "-Atq", "-v", "ON_ERROR_STOP=1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            locker.stdin.write("BEGIN; LOCK TABLE system_settings IN EXCLUSIVE MODE; SELECT 'locked';\n")
+            locker.stdin.flush()
+            check(locker.stdout.readline().strip() == "locked", "retention settings lock acquired")
+            credential = issue(cookies["teacher"], "security-" + suffix)
+            admin("POST", "cleanup", data={})
+            check(True, "token issuance and security cleanup coexist with storage retention")
+        finally:
+            if locker.poll() is None:
+                locker.stdin.write("ROLLBACK;\n")
+                locker.stdin.flush()
+                locker.stdin.close()
+                try:
+                    locker.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    locker.kill()
+                    locker.wait()
+            locker.stdout.close()
         token = credential["token"]
         tid = credential["id"]
         listed = admin("GET", "records/tokens?search=security-" + suffix)["items"]
