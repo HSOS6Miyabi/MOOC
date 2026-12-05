@@ -52,7 +52,7 @@ export function UserImportDialog({onClose,onDone}:{onClose:()=>void;onDone:()=>v
   <label>选择导入文件<input type="file" accept=".xlsx,.csv" disabled={reading||mutation.busy} onChange={e=>{const file=e.target.files?.[0];if(file)void read(file);}}/></label>
   <SelectEntry items={catalog.data.organizations} value={organization} onChange={setOrganization} title="统一所属组织机构" empty="沿用文件中的院系"/>
   <ErrorMessage message={parseError||mutation.error||catalog.error}/>
-  {reading&&<p role="status">正在读取文件…</p>}{rows.length>0&&<><p role="status">共 {rows.length} 条记录，预览前 {Math.min(20,rows.length)} 条。已有账号或无效记录将使本次导入取消。</p><div className="table-scroll"><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>学号</th><th>院系</th><th>身份来源</th></tr></thead><tbody>{rows.slice(0,20).map((row,i)=><tr key={i}><td>{row.username}</td><td>{row.display_name}</td><td>{row.role==='teacher'?'教师':'学生'}</td><td>{row.student_no}</td><td>{row.department}</td><td>{row.identity_source}</td></tr>)}</tbody></table></div></>}
+  {reading&&<p role="status">正在读取文件…</p>}{rows.length>0&&<><p role="status">共 {rows.length} 条记录，预览前 {Math.min(20,rows.length)} 条。已有账号或无效记录将使本次导入取消。</p><div className="table-scroll" role="region" aria-label="导入记录预览" tabIndex={0}><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>学号</th><th>院系</th><th>身份来源</th></tr></thead><tbody>{rows.slice(0,20).map((row,i)=><tr key={i}><td>{row.username}</td><td>{row.display_name}</td><td>{row.role==='teacher'?'教师':'学生'}</td><td>{row.student_no}</td><td>{row.department}</td><td>{row.identity_source}</td></tr>)}</tbody></table></div></>}
   <Buttons busy={mutation.busy||reading} disabled={!rows.length} onClose={onClose} submitLabel="确认导入"/>
  </form></Modal>;
 }

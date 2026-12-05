@@ -57,6 +57,7 @@ async function open(role){
  await context.addCookies([{name:'smartcourse_session',value:tokens[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
  const page=await context.newPage();page.setDefaultTimeout(25000);
  page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{if(m.type()==='error'&&/Encountered two children with the same key/.test(m.text()))errors.push(m.text());});
  page.on('dialog',d=>void d.accept());
  await page.goto(origin);await page.locator('.shell').waitFor();
  return {page,context};
@@ -100,9 +101,11 @@ async function capture(page,name,validate=true){
   console.log('PASS academic layout '+name+' '+layout.width+'x'+layout.height);
  }
 }
-async function both(page,name){
+async function both(page,name,focus){
+ if(focus)await focus.scrollIntoViewIfNeeded();
  await capture(page,name+'-desktop');
  await page.setViewportSize({width:390,height:844});
+ if(focus)await focus.scrollIntoViewIfNeeded();
  await capture(page,name+'-mobile');
  await page.setViewportSize({width:1440,height:900});
 }
@@ -190,6 +193,11 @@ async function teacherFlow(page){
  await page.getByLabel('选择 教务待审学生',{exact:true}).check();
  await page.getByLabel('选择 Excel 共享字符串学生',{exact:true}).check();
  await both(page,'09-members');
+ await page.setViewportSize({width:390,height:844});
+ assert.ok(await page.getByLabel('选择所有成员').isVisible());
+ const nameCell=row(page,'Excel 共享字符串学生').locator('td[data-label="姓名"]');
+ assert.ok((await nameCell.boundingBox()).width>=100,'mobile roster names have sufficient width');
+ await page.setViewportSize({width:1440,height:900});
  await button(page,'批量审批').click();
  await row(page,'教务待审学生').getByText('已加入',{exact:true}).waitFor();
  await row(page,'Excel 共享字符串学生').getByText('已加入',{exact:true}).waitFor();
@@ -206,7 +214,7 @@ async function teacherFlow(page){
  await gradebook.getByText('未提交',{exact:true}).first().waitFor();
  await gradebook.getByRole('columnheader',{name:'加权综合成绩',exact:true}).waitFor();
  await row(gradebook,'教务测试学生').getByText('90',{exact:true}).waitFor();
- await both(page,'10-gradebook');
+ await both(page,'10-gradebook',gradebook);
  await page.getByLabel('活动类型',{exact:true}).selectOption('exam');
  assert.equal(await gradebook.getByText('Java 作业',{exact:true}).count(),0);
  await page.getByLabel('活动类型',{exact:true}).selectOption('');
@@ -220,6 +228,8 @@ async function teacherFlow(page){
  copy=sql("SELECT id FROM classes WHERE name='"+copyName+"'");
  assert.ok(copy);assert.equal(sql("SELECT count(*) FROM assessments WHERE class_id='"+copy+"' AND NOT published"),'2');
  assert.equal(sql("SELECT count(*) FROM members WHERE class_id='"+copy+"'"),'1');
+ assert.equal(await button(page,'转移所有权').count(),1);
+ assert.equal(await button(page,'复制教学班').count(),1);
  await button(page,'转移所有权').click();const transfer=dialog(page,'转移教学班所有权');
  await transfer.getByLabel('新负责人账号').fill(user('other'));await both(page,'13-class-transfer');
  await button(transfer,'确认转移').click();await transfer.waitFor({state:'hidden'});

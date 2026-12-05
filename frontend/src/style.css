@@ -792,3 +792,16 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .academic-member-form select { flex:1 1 140px; }
  .academic-gradebook td:first-child,.academic-gradebook th:first-child { min-width:115px; max-width:140px; overflow-wrap:anywhere; }
 }
+
+.academic-member-select-all { display:inline-flex; align-items:center; margin:0; gap:8px; }
+.academic-member-records .member-table td:nth-child(3) { white-space:normal; }
+.academic-member-records .member-table td:nth-child(2) { min-width:100px; }
+@media(max-width:760px) {
+ .academic-import-modal .table-scroll { max-height:min(220px,24vh); }
+ .academic-member-records .member-table td { white-space:normal; }
+ .academic-member-records .responsive-record-table td.academic-select-cell { grid-column:2; grid-row:1; flex-direction:row; justify-content:flex-end; align-items:center; padding:0; }
+ .academic-member-records td[data-label="姓名"] { grid-column:1; grid-row:1; font-weight:650; }
+ .academic-member-records td[data-label="账号 / 学号"] { grid-column:1/-1; }
+ .academic-member-records td[data-label="操作"]:has(.row-actions:empty) { display:none; }
+ .academic-member-select-all { min-height:40px; }
+}
