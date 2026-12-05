@@ -35,11 +35,11 @@ CREATE INDEX user_notifications_inbox ON user_notifications(user_id,id DESC);
 CREATE INDEX user_notifications_unread ON user_notifications(user_id) WHERE read_at IS NULL;
 CREATE INDEX user_notifications_mail_queue ON user_notifications(email_available_at,id) WHERE email_status IN ('pending','sending');
 
-CREATE FUNCTION skip_disabled_notification_recipient() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE FUNCTION skip_disabled_notification_recipient() RETURNS trigger $$
 BEGIN
  IF NOT EXISTS(SELECT 1 FROM users WHERE id=NEW.user_id AND enabled) THEN RETURN NULL; END IF;
  RETURN NEW;
-END $;
+END $$;
 CREATE TRIGGER skip_disabled_notification_recipient BEFORE INSERT ON user_notifications
  FOR EACH ROW EXECUTE FUNCTION skip_disabled_notification_recipient();
 

@@ -156,9 +156,8 @@ async fn publish(
     {
         return Err(bad("公告发布范围无效"));
     }
-    let no_filters = audience.roles.is_empty()
-        && audience.departments.is_empty()
-        && audience.classes.is_empty();
+    let no_filters =
+        audience.roles.is_empty() && audience.departments.is_empty() && audience.classes.is_empty();
     if no_filters != (body["all_users"] == true) {
         return Err(bad("请选择发布对象，或明确选择全站发布"));
     }

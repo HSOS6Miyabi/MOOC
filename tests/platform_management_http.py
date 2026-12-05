@@ -145,6 +145,13 @@ def main():
                   now()-interval '1 day',now()-interval '2 days','fixture');""")
         result = api("teacher", "GET", grade_path)
         check(result["items"][0]["score"] == 72.0, "weighted grade includes missing laboratory as zero")
+        check(not result["items"][0]["provisional"], "all assessment deadlines elapsed")
+        future = str(uuid.uuid4())
+        sql(f"""INSERT INTO assessments(id,class_id,title,mode,published,config)
+          VALUES ('{future}','{classroom}','Future homework','homework',true,
+          jsonb_build_object('opens_at',now()+interval '1 day','closes_at',now()+interval '2 days'));""")
+        check(api("teacher", "GET", grade_path)["items"][0]["provisional"], "future published assessment keeps grade provisional")
+        sql(f"DELETE FROM assessments WHERE id='{future}'")
         rules = result["rules"]
         rules["absence"] = "exclude"
         api("teacher", "PATCH", grade_path, data=rules)
@@ -155,6 +162,9 @@ def main():
         check(details["counts"]["attempts"] == 2, "user detail assessment count")
         audience = {"roles": ["student"], "departments": [department], "classes": [classroom]}
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "No audience", "audience": {}})
+        api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "Ambiguous audience", "audience": audience, "all_users": True})
+        sql(f"UPDATE users SET enabled=false,department='{department}' WHERE id='{outsider}'; INSERT INTO members(class_id,user_id,role,status) VALUES ('{classroom}','{outsider}','student','active')")
+        check(sql(f"SELECT count(*) FROM user_notifications WHERE user_id='{outsider}'") == "0", "disabled account receives no membership notification")
         smtp_cert = os.environ["SMARTCOURSE_SMTP_CERT"]
         smtp_key = os.environ["SMARTCOURSE_SMTP_KEY"]
         smtp = MailServer(("127.0.0.1", 0), MailHandler)
@@ -175,7 +185,10 @@ def main():
         message = next(m for m in messages["items"] if m["title"] == "定向通知")
         check(any(m["kind"] == "assessment" for m in messages["items"]), "assessment notification created")
         check(any(m["kind"] == "grade" for m in messages["items"]), "grade notification created")
+        check(sql(f"SELECT count(*) FROM user_notifications WHERE user_id='{outsider}'") == "0", "disabled account excluded from announcement")
+        sql(f"UPDATE users SET enabled=true,department='Other' WHERE id='{outsider}'")
         check(not any(m["title"] == "定向通知" for m in api("outsider", "GET", "/notifications")["items"]), "other user cannot read targeted announcement")
+        check(api("student", "GET", "/notifications?count_only=true")["unread"] == messages["unread"], "unread count-only endpoint")
         api("outsider", "POST", f"/notifications/{message['id']}/read", 404, data={})
         api("student", "POST", f"/notifications/{message['id']}/read", data={})
         api("student", "POST", "/notifications/read-all", data={})

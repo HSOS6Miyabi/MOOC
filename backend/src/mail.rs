@@ -96,10 +96,15 @@ pub async fn save(
 ) -> Result<Json<Value>> {
     let user = crate::notifications::admin(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
-    sqlx::query("INSERT INTO system_settings(key,value) VALUES('smtp','{}') ON CONFLICT(key) DO NOTHING")
-        .execute(&mut *tx).await?;
-    let value: Value = sqlx::query_scalar("SELECT value FROM system_settings WHERE key='smtp' FOR UPDATE")
-        .fetch_one(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO system_settings(key,value) VALUES('smtp','{}') ON CONFLICT(key) DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let value: Value =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='smtp' FOR UPDATE")
+            .fetch_one(&mut *tx)
+            .await?;
     let mut config: Config = serde_json::from_value(value).map_err(|_| bad("SMTP 配置无效"))?;
     config.enabled = body["enabled"].as_bool().ok_or(bad("启用状态无效"))?;
     for (key, target) in [
