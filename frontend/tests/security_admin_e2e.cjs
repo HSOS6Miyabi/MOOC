@@ -80,7 +80,7 @@ async function main(){
  }finally{
   if(original){const previous=await api(endpoint);await api(endpoint,'PATCH',{previous,policy:original});}
   if(browser)await browser.close();
-  sql("DELETE FROM sessions WHERE user_id IN ('"+admin+"','"+teacher+"'); DELETE FROM audit_log WHERE actor_id IN ('"+admin+"','"+teacher+"'); DELETE FROM users WHERE id IN ('"+admin+"','"+teacher+"');");
+  sql("DELETE FROM sessions WHERE user_id IN ('"+admin+"','"+teacher+"'); DELETE FROM audit_log WHERE actor_id IN ('"+admin+"','"+teacher+"'); UPDATE system_settings SET updated_by=NULL WHERE updated_by IN ('"+admin+"','"+teacher+"'); DELETE FROM users WHERE id IN ('"+admin+"','"+teacher+"');");
  }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -15,6 +15,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | 范围 | 路径 |
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
+| 系统安全 | 参见 [安全管理接口](SECURITY.md) |
 | 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、/admin/classrooms、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |

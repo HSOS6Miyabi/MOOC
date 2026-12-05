@@ -4,7 +4,8 @@ import {PageHeading,Panel,ErrorMessage} from '../components/ui';
 import {ApiError} from '../lib/api';
 import {useBranding} from '../lib/branding';
 
-type Token={id:string;name:string;created_at:string;expires_at:string;revoked_at:string|null;active:boolean};
+type Token={id:string;name:string;created_at:string;expires_at:string;revoked_at:string|null;active:boolean;read_only?:boolean};
+type TokenPolicy={enabled:boolean;max_days:number;max_per_user:number};
 type NewToken={id:string;token:string;expires_at:string};
 const apiRoot=window.location.origin+'/api/v1';
 const tokenPath='/api/v1/integrations/tokens';
@@ -20,17 +21,17 @@ export default function Integrations(){
  const {branding}=useBranding();
  const [tokens,setTokens]=useState<Token[]>([]),[name,setName]=useState(''),[days,setDays]=useState('30');
  const [issued,setIssued]=useState<NewToken|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(true);
- const [available,setAvailable]=useState(true);
+ const [available,setAvailable]=useState(true),[policy,setPolicy]=useState<TokenPolicy>({enabled:true,max_days:90,max_per_user:20});
  const config=JSON.stringify({mcpServers:{smartcourse:{url:apiRoot+'/mcp',headers:{Authorization:'Bearer YOUR_TOKEN'}}}},null,2);
  async function load(){
   setBusy(true);setError('');
-  try{const result=await integrationRequest<{items:Token[]}>(tokenPath);setTokens(result.items);setAvailable(true);}
+  try{const result=await integrationRequest<{items:Token[];policy:TokenPolicy}>(tokenPath);setTokens(result.items);setPolicy(result.policy);setDays(current=>String(Math.min(Number(current)||1,result.policy.max_days)));setAvailable(true);}
   catch(e){if(e instanceof ApiError&&[401,403,423].includes(e.status)){setAvailable(false);setIssued(null);setTokens([]);}setError((e as Error).message);}
   finally{setBusy(false);}
  }
  useEffect(()=>{void load();},[]);
  async function create(event:FormEvent){
-  event.preventDefault();if(busy||issued)return;setError('');setNotice('');setIssued(null);setBusy(true);
+  event.preventDefault();if(busy||issued||!policy.enabled||tokens.filter(t=>t.active).length>=policy.max_per_user)return;setError('');setNotice('');setIssued(null);setBusy(true);
   try{const value=await integrationRequest<NewToken>(tokenPath,'POST',{name:name.trim(),days:Number(days)});setIssued(value);setName('');await load();}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
@@ -51,10 +52,11 @@ export default function Integrations(){
   <div className="integration-page">
   <Panel title="接入令牌">
    <p className="muted">每个客户端使用独立令牌。令牌明文仅在创建时显示，请妥善保存。</p>
+   <p className="muted">{policy.enabled?`最长有效期 ${policy.max_days} 天，每个账号最多 ${policy.max_per_user} 个有效令牌。`:"系统已暂停 API 令牌的使用和创建。"}</p>
    <form onSubmit={create} className="integration-token-form">
     <label>令牌名称<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="例如：教学助手"/></label>
-    <label>有效期（天）<input type="number" min="1" max="90" required value={days} onChange={e=>setDays(e.target.value)}/></label>
-    <button type="submit" disabled={busy||!!issued||!name.trim()}><KeyRound size={16}/>创建令牌</button>
+    <label>有效期（天）<input type="number" min="1" max={policy.max_days} required value={days} onChange={e=>setDays(e.target.value)}/></label>
+    <button type="submit" disabled={busy||!!issued||!name.trim()||!policy.enabled||tokens.filter(t=>t.active).length>=policy.max_per_user}><KeyRound size={16}/>创建令牌</button>
    </form>
    {issued&&<section className="integration-issued" aria-label="新建令牌"><h3>请保存新令牌</h3><p className="muted">有效期至 {date(issued.expires_at)}。离开此页面后无法再次查看完整令牌。</p><label>令牌<input readOnly value={issued.token} autoComplete="off" spellCheck={false} onFocus={e=>e.target.select()}/></label><div className="integration-actions"><button type="button" onClick={()=>void copy(issued.token,'令牌')}><Copy size={15}/>复制令牌</button><button type="button" className="secondary" onClick={()=>setIssued(null)}>已保存</button></div></section>}
   </Panel>

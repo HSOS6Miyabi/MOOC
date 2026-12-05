@@ -1466,9 +1466,13 @@ async (sourcePage, capture = async () => {}) => {
   const selfRoleDisabled = await selfRole.isDisabled();
   const promotePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
   await teacherRole.selectOption('admin');
+  await admin.getByLabel('输入目标账号以确认',{exact:true}).fill(config.users.teacher.username);
+  await admin.getByRole('button',{name:'确认角色变更',exact:true}).click();
   const promoteResponse = await promotePromise;
   const restorePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
   await teacherRole.selectOption('teacher');
+  await admin.getByLabel('输入目标账号以确认',{exact:true}).fill(config.users.teacher.username);
+  await admin.getByRole('button',{name:'确认角色变更',exact:true}).click();
   const restoreResponse = await restorePromise;
   const teacherRoleLabel = `${config.users.teacher.displayName}的角色`;
   await admin.waitForFunction(label => {

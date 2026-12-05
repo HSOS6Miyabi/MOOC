@@ -62,12 +62,6 @@ async fn start(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let Some(provider) = app.storage.default_provider().await? else {
-        return Ok(Json(json!({"mode":"proxy"})));
-    };
-    if !provider.direct_upload {
-        return Ok(Json(json!({"mode":"proxy"})));
-    }
     let name = crate::domain::required(&body, "name")?;
     let ext = extension(&name);
     let media = mime(&ext).ok_or_else(|| bad("暂不支持此文件格式"))?;
@@ -91,6 +85,12 @@ async fn start(
     crate::security::load(&app)
         .await?
         .upload(&user.platform_role, name, size)?;
+    let Some(provider) = app.storage.default_provider().await? else {
+        return Ok(Json(json!({"mode":"proxy"})));
+    };
+    if !provider.direct_upload {
+        return Ok(Json(json!({"mode":"proxy"})));
+    }
     let lossless = body["lossless"].as_bool().unwrap_or(false);
     let id = Uuid::new_v4();
     let key = if image(&ext) {

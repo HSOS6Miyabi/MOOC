@@ -86,7 +86,7 @@ def main():
         admin("PATCH", "tokens/" + tid, data={"read_only": True})
         request("POST", "/classes", 403, token=token, data={"name": "must not exist"})
         request("GET", "/classes", 200, token=token)
-        call(token, "create_class", {"name": "must not exist"}, 403)
+        call(token, "post_classes", {"body": {"name": "must not exist"}}, 403)
         change(tokens_enabled=False)
         request("GET", "/classes", 401, token=token)
         check(admin("GET", "records/tokens?filter=valid&search=security-" + suffix)["total"] == 0,
@@ -159,6 +159,7 @@ def main():
               "administrator acknowledges alert")
 
         # A successful real login records the session metadata and no credential.
+        change(login_account_limit=10000)
         req = urllib.request.Request(ROOT + "/auth/admin",
                                      data=json.dumps({"token": os.environ["ADMIN_TOKEN"]}).encode(),
                                      headers={"Origin": ORIGIN, "Content-Type": "application/json",
@@ -193,6 +194,7 @@ def main():
             f"DELETE FROM audit_log WHERE actor_id IN ({joined});"
             f"DELETE FROM security_login_events WHERE user_id IN ({joined}) OR username='absent-{suffix}';"
             f"DELETE FROM security_login_limits WHERE bucket='account:absent-{suffix}';"
+            f"UPDATE system_settings SET updated_by=NULL WHERE updated_by IN ({joined});"
             f"DELETE FROM users WHERE id IN ({joined});")
 
 
