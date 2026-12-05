@@ -48,6 +48,8 @@ POST /classes/{id}/collections|Link or update a shared collection in a class|col
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
 GET /assets/recycle|List files in the accessible recycle bin||
+GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer
+POST /recycle-bin/{kind}/{id}/restore|Restore an item from the recycle bin; restore its parent collection first when necessary||
 GET /assets/{id}|Download an authorized asset; direct storage may return a signed redirect||proxy:integer
 GET /assets/{id}/metadata|Read asset name, type, processing state and metadata||
 GET /assets/{id}/preview|Read an authorized asset preview||proxy:integer
