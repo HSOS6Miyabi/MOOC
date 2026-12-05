@@ -932,14 +932,20 @@ async fn access_with_download(
 }
 
 pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
-    let runtime = crate::runtime_settings::load(app)
+    let mut tx = app.db.begin().await?;
+    // Serialize policy reads and expiry with administrator setting changes.
+    sqlx::query("LOCK TABLE system_settings IN EXCLUSIVE MODE NOWAIT")
+        .execute(&mut *tx)
+        .await?;
+    let runtime = crate::runtime_settings::load_on(&mut *tx)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
     sqlx::query("SELECT maintain_asset_retention($1,$2)")
         .bind(runtime.number("ORPHAN_ASSET_GRACE_HOURS"))
         .bind(runtime.number("ASSET_RECYCLE_DAYS"))
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }
 

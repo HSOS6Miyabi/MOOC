@@ -136,18 +136,35 @@ async fn restore(
         }
         return Ok(Json(json!({"ok":true})));
     }
-    let (table, update) = match kind.as_str() {
-        "collection" => ("collections", "deleted=false"),
-        "item" => ("items", "deleted=false"),
-        "comment" => ("comments", "deleted=false"),
-        "assessment" => ("assessments", "deleted=false"),
-        "question" => ("question_bank", "deleted_at=NULL"),
-        "faq" => ("class_faq", "deleted_at=NULL,updated_at=now()"),
+    let (table, update, deleted) = match kind.as_str() {
+        "collection" => (
+            "collections",
+            "deleted=false",
+            "t.deleted AND t.purged_at IS NULL",
+        ),
+        "item" => ("items", "deleted=false", "t.deleted AND t.purged_at IS NULL"),
+        "comment" => ("comments", "deleted=false", "t.deleted AND t.purged_at IS NULL"),
+        "assessment" => (
+            "assessments",
+            "deleted=false",
+            "t.deleted AND t.purged_at IS NULL",
+        ),
+        "question" => ("question_bank", "deleted_at=NULL", "t.deleted_at IS NOT NULL"),
+        "faq" => (
+            "class_faq",
+            "deleted_at=NULL,updated_at=now()",
+            "t.deleted_at IS NOT NULL",
+        ),
         "draft" => (
             "teaching_drafts",
             "deleted_at=NULL,version=version+1,updated_at=now()",
+            "t.deleted_at IS NOT NULL",
         ),
-        "conversation" => ("ai_conversations", "deleted_at=NULL,updated_at=now()"),
+        "conversation" => (
+            "ai_conversations",
+            "deleted_at=NULL,updated_at=now()",
+            "t.deleted_at IS NOT NULL AND t.purged_at IS NULL",
+        ),
         _ => return Err(bad("回收站内容类型无效")),
     };
     let visible = format!(
@@ -167,7 +184,7 @@ async fn restore(
     // The visibility and state predicates are repeated in the mutation itself.
     // An expired or concurrently restored record cannot be restored twice.
     let query = format!(
-        "UPDATE {table} t SET {update} WHERE t.id=$4 AND EXISTS(
+        "UPDATE {table} t SET {update} WHERE t.id=$4 AND ({deleted}) AND EXISTS(
             SELECT 1 FROM content_recycle_entries r WHERE ({VISIBLE})
                 AND r.kind=$3 AND r.id=t.id AND r.restorable
         )"

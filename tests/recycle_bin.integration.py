@@ -1,4 +1,5 @@
 """Exercise the recycle bin API and actual local-file deletion on a migrated database."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import pathlib
@@ -155,7 +156,22 @@ def main():
     restore("assessment")
     restore("question")
     restore("faq")
-    restore("draft")
+    # Concurrent restore requests must only change the draft revision once.
+    draft_path = f"/recycle-bin/draft/{ids['draft']}/restore"
+    def restore_draft(_):
+        req = urllib.request.Request(ROOT + draft_path, method="POST", data=b"{}",
+            headers={"Cookie": "smartcourse_session=" + tokens["teacher"],
+                     "Origin": ORIGIN, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        statuses = sorted(executor.map(restore_draft, range(2)))
+    check(statuses == [200, 404], "concurrent restoration succeeds exactly once")
+    check(sql(f"SELECT version FROM teaching_drafts WHERE id='{ids['draft']}'") == "3",
+          "concurrent restoration increments draft version once")
     restore("conversation", "student")
     check(sql(f"SELECT content FROM ai_messages WHERE id='{ids['message']}'") == "Original private message",
           "restored conversation retains messages")
