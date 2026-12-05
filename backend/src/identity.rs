@@ -196,7 +196,7 @@ pub async fn session(
     }
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6)",
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now())",
     )
     .bind(&token)
     .bind(user.id)

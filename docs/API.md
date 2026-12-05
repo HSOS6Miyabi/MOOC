@@ -161,8 +161,13 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `POST /api/v1/recycle-bin/{kind}/{id}/restore`：恢复当前账号有权限恢复的记录。上级集合或内容仍在回收站时须先恢复上级。到期清理后的记录无法恢复。安全考试期间禁止访问回收站。
 - 回收期限在管理员运行配置中通过 `ASSET_RECYCLE_DAYS` 设置，默认 90 天。已有内容删除接口将可恢复记录移入回收站。
 
+## 多因素认证
 
-### 用户头像
+GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护会话仅能读取本人认证状态并完成认证。GET /me/mfa 返回当前账号的认证方式元数据、恢复码剩余数量及登记条件。POST /me/mfa/totp/start 与 /finish 用于登记动态验证码；POST /me/mfa/passkey/start 与 /finish 执行 WebAuthn 登记。验证入口为 POST /me/mfa/verify/totp、/verify/passkey/start、/verify/passkey/finish 和 /verify/recovery。挑战绑定当前会话，5 分钟内仅可使用一次。POST /me/mfa/recovery 重新生成一次性恢复码，DELETE /me/mfa/factors/{id} 移除指定认证方式；两者要求近期验证。受保护会话的管理操作缺少近期验证时返回 HTTP 428，客户端可完成验证后重试。认证接口仅使用浏览器会话，写操作要求与 PUBLIC_URL 一致的 Origin。
+
+正式部署中的教师执行重要管理操作时同样需要近期多因素认证。未登记认证方式的教师可在浏览器确认窗口完成登记；外部接入令牌无法替代该验证。已经完成身份验证的考试会话继续遵守安全考试访问限制，不因近期认证有效期届满而中断答题或交卷。
+
+## 用户头像
 
 - `GET /me/profile` 和 `GET /me` 返回 `avatar_asset_id`，无头像时为 `null`。
 - `POST /me/profile/avatar`：以 multipart/form-data 的 `file` 字段上传已经在客户端裁剪为 512×512 像素的 PNG 或 WebP 图片，大小不得超过 2 MiB，同时遵循系统上传策略。服务器校验并编码为无损 WebP，使用当前配置的附件存储提供商。

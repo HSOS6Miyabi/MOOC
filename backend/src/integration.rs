@@ -69,7 +69,7 @@ pub async fn bearer_user_with_exam(
 ) -> Result<auth::IdentityWithExam> {
     let token = bearer_token(headers)?;
     let identity = sqlx::query_as::<_, auth::IdentityWithExam>(
-        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id,active_restricted_exam(u.id) AS exam FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()",
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id,active_restricted_exam(u.id) AS exam, EXISTS(SELECT 1 FROM mfa_factors f WHERE f.user_id=u.id) AS has_mfa,NULL::timestamptz AS mfa_verified_at FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()",
     )
     .bind(hash(token))
     .fetch_optional(&app.db)
@@ -138,6 +138,14 @@ async fn create(
             .ok_or_else(forbidden)?;
     if !matches!(role.as_str(), "teacher" | "admin") {
         return Err(forbidden());
+    }
+    let has_mfa: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id=$1)")
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if has_mfa || (role == "admin" && crate::mfa::admin_required(&app)) {
+        return Err(bad("已启用多因素认证的账号不能签发外部接入令牌"));
     }
     let valid_session: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>now())",
@@ -217,6 +225,7 @@ pub fn exposed(path: &str, role: &str) -> bool {
     matches!(role, "admin" | "teacher")
         && (!path.starts_with("/admin/") || role == "admin")
         && !path.starts_with("/auth/")
+        && !crate::mfa::route_is_mfa(path)
         && !path.starts_with("/admin/security/")
         && !path.starts_with("/avatars/")
         && !path.ends_with("/profile/avatar")

@@ -6,7 +6,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 46 项需求，其中 44 项已通过相应专项测试，R09 和 R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
+当前登记 47 项需求，其中 45 项已通过相应专项测试，R09 和 R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -56,6 +56,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R44 | 学生考试安全：考试期间账号访问隔离、名单与开放时间检查、会话绑定、截止时间与答案版本校验、提前交卷保密、浏览器操作限制、标签页互斥、考试行为记录、Java 隐藏依赖隔离及外部接入限制 | 已验证（[CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47491887872) 全部 16 项任务通过；三角色浏览器测试 120 项通过，6 种浏览器配置通过，200 人并发考试通过；MCP 与 OpenAPI 联合测试通过） | tests/assessment_http.ps1、frontend/tests/ui_final_full_flow.js、tests/integrations_http.py |
 | R45 | 统一回收站、管理员可配置的 90 天默认清理期限、所有业务附件及派生文件的无引用清理、共享及历史引用保护 | 已通过专项测试（[PostgreSQL 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754813)、[HTTP 与浏览器专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754840)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501363188)） | tests/attachment_retention.sql、回收站 HTTP 与浏览器专项、S3 存储专项 |
 | R46 | 站点与品牌配置：全站品牌名称、Logo、浏览器图标和标题、登录页及首页文案、页脚、MCP 与 OpenAPI 展示信息 | 已通过[品牌专项 97 项检查](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47507219556/job/145634981733) | Rust 单元测试、frontend/tests/branding_e2e.cjs、[截图与布局记录](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47507219556/artifacts/15927576711) |
+| R47 | 多因素认证：管理员强制认证、教师重要管理操作再次验证、WebAuthn Passkey、TOTP、一次性恢复码、认证方式管理、会话轮换、尝试次数限制与认证审计 | 已通过[认证专项 65 项检查](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/job/145745822985) | Rust 单元测试、frontend/tests/mfa_e2e.cjs、[桌面和移动端截图与测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/artifacts/15942072565) |
 
 本轮大规模学习统计、预警与考试验证见 [测试记录](TESTING.md)。CI run #398 为历史托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 
