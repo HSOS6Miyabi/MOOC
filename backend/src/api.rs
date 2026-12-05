@@ -21,7 +21,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/me", get(me))
         .route("/access-events", get(access_events))
         .route("/openapi.json", get(crate::openapi::document))
-        .route("/mcp", post(crate::mcp::handle))
+        .route("/mcp", post(crate::mcp::handle).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .merge(crate::integration::routes())
         .route("/classes", get(classes).post(create_class))
         .route("/workspace/tasks", get(workspace_tasks))
