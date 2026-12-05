@@ -343,7 +343,15 @@ async function main(){
   await student.context().close();
   });
   await section('assessment-statistics-filters',async()=>{
-   const teacher=await rolePage('teacher');await openClass(teacher);await tab(teacher,'学习与成绩统计');await tab(teacher,'作业、实验与考试统计');
+   const teacher=await rolePage('teacher');await openClass(teacher);await tab(teacher,'学习与成绩统计');
+   const overviewResponse=teacher.waitForResponse(response=>{
+    const url=new URL(response.url());return url.pathname.endsWith('/assessment-statistics')&&url.searchParams.get('view')==='overview';
+   });
+   await tab(teacher,'作业、实验与考试统计');
+   const overview=await overviewResponse;
+   assert.ok(overview.ok(),'assessment statistics overview loads');
+   const overviewPayload=await overview.json();
+   check('assessment statistics offers the generated homework and exam',overviewPayload.assessment_choices.some(a=>a.id===ids.homeworkId)&&overviewPayload.assessment_choices.some(a=>a.id===ids.examId));
    const selector=teacher.getByLabel('作业、实验或考试',{exact:true});
    await selector.locator('option[value="'+ids.homeworkId+'"]').waitFor({state:'attached'});
    await teacher.locator('canvas').first().waitFor();
@@ -361,6 +369,12 @@ async function main(){
    await teacher.waitForFunction(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='导出 CSV');return b&&!b.disabled;});
    await snap(teacher,'32a-assessment-statistics',teacher.getByRole('heading',{name:'作答与评分情况'}));
    await snap(teacher,'32b-assessment-attempts',teacher.getByText('作答明细',{exact:true}));
+   await teacher.setViewportSize({width:390,height:720});
+   const filterButton=teacher.getByRole('button',{name:/筛选条件/});
+   await teacher.waitForFunction(()=>document.querySelector('.filter-toggle')?.getAttribute('aria-expanded')==='false');
+   await filterButton.click();await selector.scrollIntoViewIfNeeded();await geometry(teacher,'assessment filters mobile');
+   await mobile(teacher,'32c-assessment-filters');await inspectImage(teacher,'32c-assessment-filters-mobile');
+   await teacher.setViewportSize({width:1440,height:900});
    const download=teacher.waitForEvent('download');
    await teacher.getByRole('button',{name:'导出 CSV',exact:true}).click();
    check('filtered exam export produces a CSV',(await download).suggestedFilename()==='作答统计.csv');

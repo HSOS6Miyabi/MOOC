@@ -12,12 +12,12 @@ const axis=(labels:string[],values:number[],name:string)=>({
 });
 
 export default function Statistics({classId,manage}:{classId:string;manage:boolean}){
- const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[collection,setCollection]=useState(''),[chapter,setChapter]=useState(''),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
+ const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[collection,setCollection]=useState(''),[chapter,setChapter]=useState<string|null>(null),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
 
  const [filtersOpen,setFiltersOpen]=useState(()=>window.matchMedia("(min-width: 761px)").matches);
  useEffect(()=>{const desktop=window.matchMedia("(min-width: 761px)");const resize=()=>setFiltersOpen(desktop.matches);desktop.addEventListener("change",resize);return()=>desktop.removeEventListener("change",resize);},[]);
- const activeFilters=[search,student,from,until,...(tab==="learning"?[collection,chapter,course,onlyIncomplete]:[assessment,questionType,!selectedOnly])].filter(Boolean).length;
- function clearFilters(){setSearch("");setStudent("");setFrom("");setUntil("");setCollection("");setChapter("");setCourse("");setAssessment("");setQuestionType("");setOnlyIncomplete(false);setSelectedOnly(true);}
+ const activeFilters=[search,student,from,until,...(tab==="learning"?[collection,chapter!==null,course,onlyIncomplete]:[assessment,questionType,!selectedOnly])].filter(Boolean).length;
+ function clearFilters(){setSearch("");setStudent("");setFrom("");setUntil("");setCollection("");setChapter(null);setCourse("");setAssessment("");setQuestionType("");setOnlyIncomplete(false);setSelectedOnly(true);}
  const [loading,setLoading]=useState(false),[filterSearch,setFilterSearch]=useState('');
  const activeLoad=useRef<AbortController|null>(null);
  const pageLoad=useRef<AbortController|null>(null),exportLoad=useRef<AbortController|null>(null);
@@ -63,7 +63,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
    if(tab==='learning'){
     const params=new URLSearchParams({summary:'true'});
     if(collection)params.set('collection_id',collection);
-    if(chapter)params.set('chapter',chapter);
+    if(chapter!==null)params.set('chapter',chapter);
     if(filterSearch.trim())params.set('search',filterSearch.trim());
     if(course)params.set('item_id',course);
     if(student)params.set('student_id',student);
@@ -118,18 +118,18 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
   <div className="section-actions"><h2>{tab==='learning'?'学习情况':'作答与评分情况'}</h2><button className="secondary" onClick={()=>void load()}>刷新数据</button></div>
   <section className="panel statistics-filters"><div className="section-actions"><button type="button" className="secondary filter-toggle" aria-expanded={filtersOpen} aria-controls="statistics-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>筛选条件{activeFilters?`（${activeFilters} 项）`:""} <span aria-hidden="true">{filtersOpen?"▴":"▾"}</span></button>{activeFilters>0&&<button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}</div><div id="statistics-filter-fields" hidden={!filtersOpen}>
    <div className="form-grid">
-    <label>姓名或学号<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索学生"/></label>
+    <label>姓名或学号<input aria-label="姓名或学号" value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索学生"/></label>
     {tab==='learning'?<>
-     <label>集合<select value={collection} onChange={e=>{setCollection(e.target.value);setChapter('');setCourse('');}}><option value="">全部集合</option>{collections.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
-     <label>章节<select value={chapter} onChange={e=>{setChapter(e.target.value);setCourse('');}}><option value="">全部章节</option>{Array.from(new Set<string>((learning?.course_choices||[]).filter((c:any)=>!collection||c.collection_id===collection).map((c:any)=>c.chapter))).map(value=><option key={value} value={value}>{value||'未分章节'}</option>)}</select></label>
-     <label>课程<select value={course} onChange={e=>setCourse(e.target.value)}><option value="">全部课程</option>{(learning?.course_choices||[]).filter((c:any)=>(!collection||c.collection_id===collection)&&(!chapter||c.chapter===chapter)).map((c:any)=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
-     <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{(learning?.student_choices||[]).map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
+     <label>集合<select value={collection} onChange={e=>{setCollection(e.target.value);setChapter(null);setCourse('');}}><option value="">全部集合</option>{collections.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
+     <label>章节<select aria-label="章节" value={chapter===null?'':'chapter:'+chapter} onChange={e=>{setChapter(e.target.value===''?null:e.target.value.slice('chapter:'.length));setCourse('');}}><option value="">全部章节</option>{Array.from(new Set<string>((learning?.course_choices||[]).filter((c:any)=>!collection||c.collection_id===collection).map((c:any)=>c.chapter))).map(value=><option key={value} value={'chapter:'+value}>{value||'未分章节'}</option>)}</select></label>
+     <label>课程<select value={course} onChange={e=>setCourse(e.target.value)}><option value="">全部课程</option>{(learning?.course_choices||[]).filter((c:any)=>(!collection||c.collection_id===collection)&&(chapter===null||c.chapter===chapter)).map((c:any)=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+     <label>学生<select aria-label="学生" value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{(learning?.student_choices||[]).map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
      <label>学习活动开始日期<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
      <label>学习活动结束日期<input type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
      <label className="checkbox"><input type="checkbox" checked={onlyIncomplete} onChange={e=>{setOnlyIncomplete(e.target.checked);setStudentPage(0);}}/>仅显示未完成学生</label>
     </>:<>
-     <label>作业、实验或考试<select value={assessment} onChange={e=>setAssessment(e.target.value)}><option value="">全部</option>{assessmentChoices.map(a=><option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
-     <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{(exams?.student_choices||[]).map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
+     <label>作业、实验或考试<select aria-label="作业、实验或考试" value={assessment} onChange={e=>setAssessment(e.target.value)}><option value="">全部</option>{assessmentChoices.map(a=><option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
+     <label>学生<select aria-label="学生" value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{(exams?.student_choices||[]).map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
      <label>开始日期<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
      <label>结束日期<input type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
      <label>题型<select value={questionType} onChange={e=>setQuestionType(e.target.value)}><option value="">全部题型</option>{[['single','单项选择'],['multiple','多项选择'],['fill','填空'],['open','开放性答题'],['java','Java 编程']].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
@@ -138,14 +138,14 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
    {tab==='exams'&&<label className="checkbox"><input type="checkbox" checked={selectedOnly} onChange={e=>setSelectedOnly(e.target.checked)}/>按每项活动配置的最高成绩或最近一次成绩汇总</label>}
   </div></section>
 
-  {loading&&<Panel><p role="status">正在计算统计数据…</p></Panel>}
-  {tab==='learning'&&learning&&!loading&&!error&&<>
+  {(loading||search!==filterSearch)&&<Panel><p role="status">正在计算统计数据…</p></Panel>}
+  {tab==='learning'&&learning&&!loading&&search===filterSearch&&!error&&<>
    <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{participatingStudents.length}</strong><span>参与人数</span></div><div><strong>{completionRate.toFixed(1)}</strong><span>完成率 %</span></div><div><strong>{incompleteStudents.length}</strong><span>未完成学生</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
    <div className="chart-grid"><Panel title="课程完成人数"><Chart label="每项课程的完成人数" option={axis(courseStats.map((c:any)=>c.title),courseStats.map((c:any)=>c.completed),'完成人数')}/></Panel><Panel title={from||until?"筛选时间内学习活动":"最近三十天学习活动"}><Chart label="每日有效学习分钟" option={{grid:{left:50,right:20,bottom:50},xAxis:{type:'category',data:learning.daily.map((d:any)=>d.date)},yAxis:{type:'value',name:'分钟'},series:[{name:'有效学习分钟',type:'line',smooth:true,data:learning.daily.map((d:any)=>Math.round(d.active_seconds/60)),areaStyle:{color:'#dbeafe'},itemStyle:{color:'#2563eb'}}]}}/></Panel></div>
    <Panel title={onlyIncomplete?"未完成名单":"学生学习明细"}><div className="section-actions"><span className="muted">{onlyIncomplete?'当前筛选下仍有学习项目未完成的学生':'按当前课程和学生筛选汇总'}</span><button className="secondary" onClick={()=>csv(onlyIncomplete?'未完成名单':'学习统计',['姓名','学号','已完成','课程总数','有效分钟','最近活动'],displayedStudents.map((s:any)=>[s.name,s.student_no,s.completed,courses.length,(s.active_seconds/60).toFixed(1),s.last_active]))}>导出 CSV</button></div><div className="table-scroll"><table><thead><tr><th>姓名</th><th>学号</th><th>完成情况</th><th>有效分钟</th><th>最近活动</th></tr></thead><tbody>{displayedStudents.slice(currentStudentPage*pageSize,(currentStudentPage+1)*pageSize).map((s:any)=><tr key={s.id}><td>{s.name}</td><td>{s.student_no}</td><td>{s.completed} / {courses.length}</td><td>{(s.active_seconds/60).toFixed(1)}</td><td>{s.last_active?new Date(s.last_active).toLocaleString():'尚未学习'}</td></tr>)}</tbody></table></div><Pagination page={currentStudentPage} pages={studentPages} total={displayedStudents.length} onChange={setStudentPage}/>{!displayedStudents.length&&<Empty>{onlyIncomplete?'当前筛选下没有未完成学生。':'暂无学习记录。'}</Empty>}</Panel>
   </>}
 
-  {tab==='exams'&&exams&&!loading&&!error&&<>
+  {tab==='exams'&&exams&&!loading&&search===filterSearch&&!error&&<>
    <div className="summary">
     <div><strong>{expectedTotal}</strong><span>预计提交</span></div>
     <div><strong>{expectedTotal?(submittedTotal/expectedTotal*100).toFixed(1):'—'}</strong><span>提交率 %</span></div>
