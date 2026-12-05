@@ -23,6 +23,7 @@ async function main(){
   await page.getByRole('button',{name:'系统管理',exact:true}).click();
   await page.getByRole('tab',{name:'文件存储',exact:true}).click();
   await page.getByRole('button',{name:'添加 S3 存储',exact:true}).click();
+  await page.getByRole('dialog',{name:'添加 S3 存储提供商'}).waitFor();
   await page.getByLabel('显示名称').fill('浏览器 S3 测试');
   await page.getByLabel('S3 服务地址').fill(endpoint);
   await page.getByLabel('Bucket',{exact:true}).fill('smartcourse-ui');
@@ -38,14 +39,24 @@ async function main(){
   await page.getByText('默认存储已切换。').waitFor();
   await page.screenshot({path:path.join(artifacts,'01-providers-desktop.png'),fullPage:true});
   await row.getByRole('button',{name:'编辑'}).click();
+  await page.getByRole('dialog',{name:'编辑存储提供商'}).waitFor();
   await page.getByLabel('显示名称').waitFor();
   assert.equal(await page.getByLabel('Secret Access Key',{exact:true}).inputValue(),'');
   assert.equal(await page.getByLabel('Bucket',{exact:true}).isDisabled(),true);
-  await page.screenshot({path:path.join(artifacts,'02-provider-edit-desktop.png'),fullPage:true});
-  await page.setViewportSize({width:390,height:844});
-  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile horizontal overflow');
-  await page.screenshot({path:path.join(artifacts,'03-provider-edit-mobile.png'),fullPage:true});
+  await page.screenshot({path:path.join(artifacts,'02-provider-edit-desktop.png'),animations:'disabled'});
   await page.getByRole('button',{name:'取消',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'打开导航'}).waitFor();
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('aside')).visibility==='hidden');
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile horizontal overflow');
+  await page.screenshot({path:path.join(artifacts,'03-providers-mobile.png'),fullPage:true,animations:'disabled'});
+  await row.getByRole('button',{name:'编辑'}).click();
+  const modal=page.getByRole('dialog',{name:'编辑存储提供商'});
+  await modal.waitFor();
+  assert(await modal.evaluate(element=>{const r=element.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1&&element.scrollWidth<=element.clientWidth+1;}),'mobile dialog bounds');
+  await page.screenshot({path:path.join(artifacts,'04-provider-edit-mobile.png'),animations:'disabled'});
+  await modal.getByRole('button',{name:'取消',exact:true}).click();
+  await modal.waitFor({state:'hidden'});
   await page.setViewportSize({width:1440,height:900});
   const requests=[];page.on('request',req=>requests.push({url:req.url(),method:req.method()}));
   const uploaded=await page.evaluate(async()=>{

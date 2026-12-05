@@ -1,6 +1,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from './ui';
+import Modal from './Modal';
 
 type Provider={id:string;name:string;endpoint:string;bucket:string;region:string;key_prefix:string;path_style:boolean;credentials_configured:boolean;session_token_configured:boolean;direct_upload:boolean;direct_download:boolean;student_direct_download:boolean;asset_count:number};
 type Settings={default_provider_id:string|null;local_asset_count:number;providers:Provider[]};
@@ -41,16 +42,17 @@ export default function StorageSettings(){
    }catch{setNotice(provider.name+'：服务器读写检查成功；浏览器跨域读取失败，请检查对象存储的 CORS 和访问地址。');}
   });
  }
- return <><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ function closeForm(){if(busy)return;setShowForm(false);setEditing(null);setForm(initial());setError('');}
+ return <div className="storage-settings"><ErrorMessage message={showForm?'':error}/>{notice&&<p className="notice" role="status">{notice}</p>}
   <Panel title="文件存储"><p className="muted">选择新上传文件的默认存储位置。已保存的文件和预览始终使用原来的提供商；切换后不需要迁移数据或修改课程内容。</p>
    <div className="section-actions"><strong>默认存储：{settings?(settings.providers.find(p=>p.id===settings.default_provider_id)?.name||'内置本地存储'):'正在加载…'}</strong><button type="button" disabled={busy} onClick={()=>edit()}>添加 S3 存储</button></div>
-   {settings&&<div className="table-scroll"><table className="responsive-record-table"><thead><tr><th>存储提供商</th><th>文件数量</th><th>浏览器访问</th><th>操作</th></tr></thead><tbody>
-    <tr><td data-label="存储提供商"><strong>内置本地存储</strong>{settings.default_provider_id===null&&<small> · 默认</small>}</td><td data-label="文件数量">{settings.local_asset_count}</td><td data-label="浏览器访问">服务器传输</td><td data-label="操作">{settings.default_provider_id!==null&&<button type="button" className="text-button" disabled={busy} onClick={()=>activate(null)}>设为默认</button>}</td></tr>
-    {settings.providers.map(p=><tr key={p.id}><td data-label="存储提供商"><strong>{p.name}</strong>{p.id===settings.default_provider_id&&<small> · 默认</small>}<small style={{display:'block',overflowWrap:'anywhere'}}>{p.endpoint}</small><small style={{display:'block',overflowWrap:'anywhere'}}>{p.bucket}{p.key_prefix?'/'+p.key_prefix:''} · {p.region}</small></td><td data-label="文件数量">{p.asset_count}</td><td data-label="浏览器访问"><small>{p.direct_upload?'直接上传':'服务器上传'}<br/>{p.direct_download?'直接读取':'服务器读取'}{p.direct_download&&p.student_direct_download?'（含学生）':''}</small></td><td data-label="操作"><div className="row-actions"><button type="button" className="text-button" disabled={busy} onClick={()=>edit(p)}>编辑</button><button type="button" className="text-button" disabled={busy} onClick={()=>test(p)}>测试连接</button>{p.id!==settings.default_provider_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>activate(p)}>设为默认</button>}</div></td></tr>)}
+   {settings&&<div className="table-scroll storage-provider-table"><table className="responsive-record-table"><thead><tr><th>存储提供商</th><th>文件数量</th><th>浏览器访问</th><th>操作</th></tr></thead><tbody>
+    <tr><td data-label="存储提供商"><strong>内置本地存储</strong>{settings.default_provider_id===null&&<span className="storage-default-label">默认</span>}</td><td data-label="文件数量">{settings.local_asset_count}</td><td data-label="浏览器访问">服务器传输</td><td data-label="操作">{settings.default_provider_id!==null&&<button type="button" className="text-button" disabled={busy} onClick={()=>activate(null)}>设为默认</button>}</td></tr>
+    {settings.providers.map(p=><tr key={p.id}><td data-label="存储提供商"><strong>{p.name}</strong>{p.id===settings.default_provider_id&&<span className="storage-default-label">默认</span>}<small style={{display:'block',overflowWrap:'anywhere'}}>{p.endpoint}</small><small style={{display:'block',overflowWrap:'anywhere'}}>{p.bucket}{p.key_prefix?'/'+p.key_prefix:''} · {p.region}</small></td><td data-label="文件数量">{p.asset_count}</td><td data-label="浏览器访问"><span className="storage-transfer-mode">{p.direct_upload?'直接上传':'服务器上传'}</span><span className="storage-transfer-mode">{p.direct_download?(p.student_direct_download?'直接读取（含学生）':'教师直接读取'):'服务器读取'}</span></td><td data-label="操作"><div className="row-actions"><button type="button" className="text-button" disabled={busy} onClick={()=>edit(p)}>编辑</button><button type="button" className="text-button" disabled={busy} onClick={()=>test(p)}>测试连接</button>{p.id!==settings.default_provider_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>activate(p)}>设为默认</button>}</div></td></tr>)}
    </tbody></table></div>}
    {settings&&!settings.providers.length&&<Empty>尚未添加 S3 存储提供商。</Empty>}
   </Panel>
-  {showForm&&<Panel title={editing?'编辑存储提供商':'添加 S3 存储提供商'}><form onSubmit={save}>
+  {showForm&&<Modal title={editing?'编辑存储提供商':'添加 S3 存储提供商'} onDismiss={closeForm} className="storage-provider-modal"><div className="dialog"><h2>{editing?'编辑存储提供商':'添加 S3 存储提供商'}</h2><ErrorMessage message={error}/><form onSubmit={save}><fieldset disabled={busy} className="storage-provider-fields">
    <div className="form-grid">
     <label>显示名称<input required maxLength={100} value={form.name} onChange={e=>field('name',e.target.value)} placeholder="例如：课程资源存储"/></label>
     <label>S3 服务地址<input required type="url" disabled={!!editing} value={form.endpoint} onChange={e=>field('endpoint',e.target.value)} placeholder="https://s3.example.com"/></label>
@@ -67,8 +69,8 @@ export default function StorageSettings(){
    <label className="checkbox"><input type="checkbox" checked={form.direct_download} onChange={e=>field('direct_download',e.target.checked)}/>允许浏览器直接读取文件</label>
    <label className="checkbox"><input type="checkbox" disabled={!form.direct_download} checked={form.direct_download&&form.student_direct_download} onChange={e=>field('student_direct_download',e.target.checked)}/>允许学生直接读取普通教学资源</label>
    <p className="muted">存储位置在创建后固定，密钥可以更新。浏览器直传需要允许本站跨域 PUT；直读需要允许 GET、HEAD 和 Range。启用学生直读后，已签发的临时地址在有效期内仍可使用，安全考试附件始终通过服务器检查访问权限。</p>
-   <div className="actions workspace-actions"><button type="submit" disabled={busy}>{busy?'正在处理…':'保存提供商'}</button><button type="button" className="secondary" disabled={busy} onClick={()=>{setShowForm(false);setEditing(null);setForm(initial());}}>取消</button></div>
-  </form></Panel>}
+   </fieldset><div className="actions storage-provider-actions"><button type="submit" disabled={busy}>{busy?'正在处理…':'保存提供商'}</button><button type="button" className="secondary" disabled={busy} onClick={closeForm}>取消</button></div>
+  </form></div></Modal>}
   <Panel title="连接配置说明"><p className="muted">S3 地址应同时可供服务器和浏览器访问。存储桶应设为私有，使用仅限该 Bucket 和前缀的凭据。浏览器跨域规则需允许本站 Origin、GET、HEAD、PUT 和 Range 请求，并公开 ETag、Content-Range、Accept-Ranges 响应头。服务端会自动处理 S3 的 HTTP 3XX 重定向。</p></Panel>
- </>;
+ </div>;
 }
