@@ -1,9 +1,9 @@
+use crate::runtime_settings::{self, RuntimeSettings};
 use crate::{
     App,
     auth::User,
     domain::{Result, bad, forbidden},
 };
-use crate::runtime_settings::{self, RuntimeSettings};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -71,7 +71,9 @@ fn parse_sources(raw: &str) -> anyhow::Result<Vec<CasSource>> {
             "invalid or duplicate CAS source ID"
         );
         anyhow::ensure!(
-            !source.label.trim().is_empty() && source.label.chars().count() <= 80 && !source.label.chars().any(char::is_control),
+            !source.label.trim().is_empty()
+                && source.label.chars().count() <= 80
+                && !source.label.chars().any(char::is_control),
             "invalid CAS source label"
         );
         validate_source(source)?;
@@ -156,7 +158,10 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let cas = !enabled.is_empty();
     let ldap = !config.text("LDAP_URL").trim().is_empty();
     if enabled.iter().any(|source| source.id != "default") {
-        let entries: Vec<_> = enabled.iter().map(|source| json!({"id":source.id,"label":source.label})).collect();
+        let entries: Vec<_> = enabled
+            .iter()
+            .map(|source| json!({"id":source.id,"label":source.label}))
+            .collect();
         Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries})))
     } else {
         Ok(Json(json!({"cas":cas,"ldap":ldap})))
@@ -211,10 +216,13 @@ async fn directory(
     ldap3::drive!(connection);
     let bind_dn = config.text("LDAP_BIND_DN");
     let bind_password = config.text("LDAP_BIND_PASSWORD");
-    anyhow::ensure!(bind_dn.is_empty() == bind_password.is_empty(), "LDAP bind credentials incomplete");
+    anyhow::ensure!(
+        bind_dn.is_empty() == bind_password.is_empty(),
+        "LDAP bind credentials incomplete"
+    );
     ldap.simple_bind(&bind_dn, &bind_password)
-    .await?
-    .success()?;
+        .await?
+        .success()?;
     let login_attribute = config.text("LDAP_USER_ATTRIBUTE");
     let identity_attribute = config.text("LDAP_IDENTITY_ATTRIBUTE");
     let cas_attribute = config.text("LDAP_CAS_ATTRIBUTE");
@@ -512,7 +520,14 @@ async fn ldap_login(
     .await
     .map_err(|_| forbidden())?
     .map_err(|_| forbidden())?;
-    let user = upsert(&app, username, attrs, None, &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase()).await?;
+    let user = upsert(
+        &app,
+        username,
+        attrs,
+        None,
+        &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
+    )
+    .await?;
     session(&app, user).await
 }
 
@@ -630,7 +645,10 @@ async fn complete_cas(
         return Err(forbidden());
     }
     let config = runtime_settings::load(app).await?;
-    if !query.state.ends_with(&format!("-{}", config.identity_revision())) {
+    if !query
+        .state
+        .ends_with(&format!("-{}", config.identity_revision()))
+    {
         return Err(forbidden());
     }
     let flow: Option<(String, String)> = sqlx::query_as(
@@ -690,7 +708,14 @@ async fn complete_cas(
         }
     }
     let namespace = (source.id != "default").then_some(source.id.as_str());
-    let user = upsert(app, &username, attrs, namespace, &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase()).await?;
+    let user = upsert(
+        app,
+        &username,
+        attrs,
+        namespace,
+        &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
+    )
+    .await?;
     let (headers, _) = session(app, user).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
@@ -738,9 +763,10 @@ pub(crate) async fn test_cas(app: &App, config: &RuntimeSettings, source_id: Opt
     let Ok(sources) = cas_sources(config) else {
         return false;
     };
-    let selected: Vec<_> = sources.iter().filter(|source| {
-        source.enabled && source_id.is_none_or(|id| id == source.id)
-    }).collect();
+    let selected: Vec<_> = sources
+        .iter()
+        .filter(|source| source.enabled && source_id.is_none_or(|id| id == source.id))
+        .collect();
     if selected.is_empty() {
         return false;
     }
@@ -754,14 +780,29 @@ pub(crate) async fn test_cas(app: &App, config: &RuntimeSettings, source_id: Opt
     let checks = selected.into_iter().map(|source| {
         let client = &client;
         async move {
-            let suffix = if source.id == "default" { String::new() } else { format!("/{}", source.id) };
-            let service = format!("{}/api/v1/auth/cas/callback{suffix}", app.public_url.trim_end_matches('/'));
-            client.get(format!("{}/login", source.url.trim_end_matches('/')))
+            let suffix = if source.id == "default" {
+                String::new()
+            } else {
+                format!("/{}", source.id)
+            };
+            let service = format!(
+                "{}/api/v1/auth/cas/callback{suffix}",
+                app.public_url.trim_end_matches('/')
+            );
+            client
+                .get(format!("{}/login", source.url.trim_end_matches('/')))
                 .query(&[("service", service)])
-                .send().await.is_ok_and(|response| response.status().is_success() || response.status().is_redirection())
+                .send()
+                .await
+                .is_ok_and(|response| {
+                    response.status().is_success() || response.status().is_redirection()
+                })
         }
     });
-    futures_util::future::join_all(checks).await.into_iter().all(|ok| ok)
+    futures_util::future::join_all(checks)
+        .await
+        .into_iter()
+        .all(|ok| ok)
 }
 
 #[cfg(test)]
