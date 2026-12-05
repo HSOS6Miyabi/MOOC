@@ -4,6 +4,8 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 
 ## 权限与访问状态
 
+严格考试和名单式安全考试须使用浏览器会话开始作答。考试生效期间，同一账号的外部接入请求统一返回 HTTP 423。
+
 教学班中的成员、讨论、学习记录和考试分别授权。共享集合的所有者与协作教师管理集合，学生通过已经加入的教学班读取已发布且到达开放时间的内容。
 
 /me 返回 user 和 required_exam_id。required_exam_id 有值时，仅可读取指定考试、创建或继续对应作答、提交及退出登录。其他业务接口返回 423。普通考试作答期间，AI 请求同样受到服务端限制。
@@ -64,7 +66,7 @@ POST /classes/{class}/assessments 接收：
 }
 ```
 
-mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，运行公开样例和正式判题时与学生源码一起编译，但学生作答接口会移除该字段。标准输入输出模式的每个隐藏测试可设置 `weight`；JUnit 模式可用 `junit_weights` 按测试类设置权重，未指定的测试类权重为 1。`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
+mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，作业与实验的公开运行以及正式判题时与学生源码一起编译。考试中包含隐藏依赖的题目仅支持正式判题，学生作答接口会移除该字段并通过 `public_run_allowed` 标明是否可以公开运行。标准输入输出模式的每个隐藏测试可设置 `weight`；JUnit 模式可用 `junit_weights` 按测试类设置权重，未指定的测试类权重为 1。`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
 
 POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果；如果本次作答包含需要后台判定的 Java 题，响应中的 `jobs` 会直接返回题目编号与判题任务编号。重新判分接口同样返回本轮新建的判题任务编号。学生端响应不包含隐藏测试、教师依赖源码或未公布的标准答案。学生可通过 `GET /attempts/{id}` 的 `judge_jobs` 获取正式判题任务编号，并使用 `GET /attempts/{id}/jobs/{job}` 查询进度或订阅对应 `/events` SSE。正式判题的学生视图仅返回任务编号、类型、状态和进度；教师通过通用任务接口管理任务。成绩继续遵循公布设置。
 
@@ -73,6 +75,8 @@ POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /atte
 ## 安全考试名单
 
 POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组、starts_at 与 ends_at。时间使用 RFC 3339。学生必须是本班有效成员，名单内不同考试的有效时间不得重叠。发送 {"enabled":false} 统一解除。
+
+普通考试默认启用 `restrict_browser`、`disable_copy_paste`、`require_fullscreen`、`single_session`、`shuffle_questions` 与 `shuffle_options`。启用 `restrict_browser` 后，学生开始作答即进入账号级考试访问限制，所有登录会话均只能访问指定考试，直至提交或截止；名单式安全考试在名单生效期间保持访问限制，提前提交不解除限制。启用名单后，仅名单内学生可在有效时段开始作答，已存在的作答截止时间不得晚于名单结束时间。保存、提交、运行、导入及行为记录均在服务器事务中检查作答权限、会话和状态。安全考试以及限制复制粘贴的考试禁止导入外部 Java 文件。考试作答详情返回 `server_time`，供浏览器计算剩余时间；成绩和试卷的公布还须满足考试及有效安全名单的结束时间。浏览器操作记录接口 `POST /attempts/{id}/events` 接收规定事件类型和不超过 1024 字节的详情，每次作答每分钟最多记录 120 项客户端事件。
 
 ## 媒体与任务
 

@@ -219,12 +219,29 @@ def main():
         second = issue(teacher_cookie, "second session")
         ordinary_exam = call(teacher_token, "post_classes_class_assessments", {"path":{"class":classroom},"body":{
             "title":"MCP session isolation","mode":"exam","published":True,
-            "config":{"single_session":True,"duration_minutes":30},
+            "config":{"single_session":True,"duration_minutes":30,"restrict_browser":False},
             "questions":[{"id":"q1","type":"open","prompt":"Explain the protocol","points":10}],
         }})["id"]
         call(teacher_token, "post_assessments_id_start", {"path":{"id":ordinary_exam}})
         call(second["token"], "post_assessments_id_start", {"path":{"id":ordinary_exam}}, 409)
         call(teacher_token, "post_assessments_id_start", {"path":{"id":ordinary_exam}})
+        # Strict exams can only be started in an authenticated browser session.
+        strict_exam = call(teacher_token, "post_classes_class_assessments", {"path":{"class":classroom},"body":{
+            "title":"Strict examination","mode":"exam","published":True,
+            "config":{"single_session":True,"duration_minutes":30},
+            "questions":[{"id":"q1","type":"open","prompt":"Explain the protocol","points":10}],
+        }})["id"]
+        call(teacher_token, "post_assessments_id_start", {"path":{"id":strict_exam}}, 403)
+        check(sql(f"SELECT count(*) FROM attempts WHERE assessment_id='{strict_exam}'") == "0",
+              "external start creates no strict examination attempt")
+        strict_attempt = request("POST", "/assessments/"+strict_exam+"/start", 200,
+                                 cookie=teacher_cookie, origin=ORIGIN, data={})["attempt_id"]
+        request("GET", "/me", 423, token=teacher_token)
+        request("GET", "/openapi.json", 423, token=second["token"])
+        rpc(teacher_token, "tools/list", expected=423)
+        request("POST", "/attempts/"+strict_attempt+"/submit", 200, cookie=teacher_cookie,
+                origin=ORIGIN, data={})
+        rpc(teacher_token, "tools/list")
         # A secure exam blocks even an otherwise-authorized staff credential.
         sql(f"""
             INSERT INTO assessments(id,class_id,title,mode) VALUES ('{secure_assessment}','{classroom}','Secure','exam');
