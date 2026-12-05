@@ -32,6 +32,7 @@ mod quality;
 mod recycle;
 mod runtime_settings;
 mod s3;
+mod security;
 mod settings;
 mod similarity;
 mod statistics;
@@ -92,6 +93,7 @@ async fn main() -> anyhow::Result<()> {
         return worker::run(app).await;
     }
     tokio::spawn(insights::schedule(app.clone()));
+    tokio::spawn(security::schedule(app.clone()));
     tokio::spawn(uploads::schedule_workspace_cleanup(app.clone()));
     let router = Router::new()
         .route(
@@ -107,7 +109,11 @@ async fn main() -> anyhow::Result<()> {
     let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:3000".into());
     tracing::info!(%address, "SmartCourse is ready");
     let listener = tokio::net::TcpListener::bind(address).await?;
-    axum::serve(listener, router).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
