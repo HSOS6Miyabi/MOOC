@@ -303,10 +303,12 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         // database transaction failed. Remove it when the session expires.
         if row.get::<String, _>("state") == "uploading" {
             if let Some(path) = row.get::<Option<String>, _>("destination") {
-                sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
-                    .bind(path)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(
+                    "INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING",
+                )
+                .bind(path)
+                .execute(&mut *tx)
+                .await?;
             }
         }
     }

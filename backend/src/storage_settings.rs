@@ -204,10 +204,7 @@ async fn update(
 
 async fn check(p: &Provider) -> Result<()> {
     check_operations(p).await.map_err(|error| {
-        crate::domain::Error(
-            StatusCode::BAD_GATEWAY,
-            format!("S3 连接测试失败：{error}"),
-        )
+        crate::domain::Error(StatusCode::BAD_GATEWAY, format!("S3 连接测试失败：{error}"))
     })
 }
 
