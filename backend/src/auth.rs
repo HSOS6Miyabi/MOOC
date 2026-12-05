@@ -50,11 +50,20 @@ const RESTRICTED_EXAM_SQL: &str = "SELECT COALESCE(
         )";
 
 pub async fn restricted_exam(app: &App, user: Uuid) -> Result<Option<Uuid>> {
-    Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL).bind(user).fetch_one(&app.db).await?)
+    Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL)
+        .bind(user)
+        .fetch_one(&app.db)
+        .await?)
 }
 
-pub async fn restricted_exam_on(connection: &mut sqlx::PgConnection, user: Uuid) -> Result<Option<Uuid>> {
-    Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL).bind(user).fetch_one(connection).await?)
+pub async fn restricted_exam_on(
+    connection: &mut sqlx::PgConnection,
+    user: Uuid,
+) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL)
+        .bind(user)
+        .fetch_one(connection)
+        .await?)
 }
 
 pub async fn session_exam(app: &App, headers: &HeaderMap) -> Result<Option<Uuid>> {
