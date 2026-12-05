@@ -41,11 +41,11 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             if let Err(error) = crate::uploads::cleanup_expired(&app).await {
                 tracing::warn!(error=?error,"expired upload cleanup deferred");
             }
-            if let Err(error) = crate::assets::cleanup_retention(&app).await {
-                tracing::warn!(error=?error,"asset retention cleanup deferred");
-            }
             if let Err(error) = crate::direct_uploads::cleanup_expired(&app).await {
                 tracing::warn!(error=?error,"S3 upload cleanup deferred");
+            }
+            if let Err(error) = crate::assets::cleanup_retention(&app).await {
+                tracing::warn!(error=?error,"recycle bin cleanup deferred");
             }
             if let Err(error) = crate::direct_uploads::cleanup_deletions(&app).await {
                 tracing::warn!(error=?error,"storage deletion deferred");
