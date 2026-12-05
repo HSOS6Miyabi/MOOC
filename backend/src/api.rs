@@ -36,6 +36,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::branding::routes())
         .merge(crate::profile::routes())
         .merge(crate::content::routes())
+        .merge(crate::course_templates::routes())
         .merge(crate::assets::routes())
         .merge(crate::recycle::routes())
         .merge(crate::discussion::routes())

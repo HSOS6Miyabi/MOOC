@@ -156,3 +156,7 @@ GET /admin/users/{user}/profile|Read the specified user's profile||
 PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
 GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
 GET /admin/users/{user}/identities|List bound identities for a specified account||
+GET /course-templates|List reusable course templates visible to the current staff account||
+POST /course-templates|Create a reusable snapshot of teaching content from a managed class; excludes student records|class_id:uuid!,name:string!,description:string,shared:boolean|
+PATCH /course-templates/{id}|Edit or archive a reusable course template|name:string,description:string,shared:boolean,archived:boolean|
+POST /course-templates/{id}/instantiate|Create a new teaching class from a reusable template; confirm the chosen content and name|name:string!,include_collections:boolean,include_questions:boolean,include_assessments:boolean,include_faq:boolean|

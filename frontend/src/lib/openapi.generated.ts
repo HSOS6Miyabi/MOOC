@@ -121,6 +121,9 @@ export type ApiPath =
   | "/collections/{id}/items"
   | "/collections/{id}/items/{item}"
   | "/collections/{id}/items/{item}/revisions"
+  | "/course-templates"
+  | "/course-templates/{id}"
+  | "/course-templates/{id}/instantiate"
   | "/health"
   | "/jobs/{id}"
   | "/jobs/{id}/cancel"
@@ -267,6 +270,9 @@ export interface ApiMethodMap {
   "/collections/{id}/items": "GET" | "POST";
   "/collections/{id}/items/{item}": "PATCH";
   "/collections/{id}/items/{item}/revisions": "GET";
+  "/course-templates": "GET" | "POST";
+  "/course-templates/{id}": "PATCH";
+  "/course-templates/{id}/instantiate": "POST";
   "/health": "GET";
   "/jobs/{id}": "GET";
   "/jobs/{id}/cancel": "POST";
