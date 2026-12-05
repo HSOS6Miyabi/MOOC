@@ -46,7 +46,11 @@ assessment_rows AS (
         (SELECT count(*) FROM roster r WHERE r.class_id=a.class_id AND r.role='student') AS roster_students,
         count(t.id) AS submitting_students,count(t.score_pct) AS graded_students,
         round(avg(t.score_pct)::numeric,2) AS average_score_pct,
+        round(min(t.score_pct)::numeric,2) AS minimum_score_pct,
+        round(max(t.score_pct)::numeric,2) AS maximum_score_pct,
+        round(100.0*count(t.id)/NULLIF((SELECT count(*) FROM roster r WHERE r.class_id=a.class_id AND r.role='student'),0),2) AS period_submission_pct,
         count(*) FILTER(WHERE t.score_pct>=60) AS passed,
+        round(100.0*count(*) FILTER(WHERE t.score_pct>=60)/NULLIF(count(t.score_pct),0),2) AS pass_pct,
         round(avg(EXTRACT(EPOCH FROM t.submitted_at-t.started_at))::numeric,1) AS average_duration_seconds
     FROM assessment_set a LEFT JOIN chosen t ON t.assessment_id=a.id
     GROUP BY a.id,a.class_id,a.title,a.mode,a.published
@@ -55,6 +59,23 @@ assessments_by_class AS (
     SELECT class_id,count(*) AS activities,sum(submitting_students) AS submissions,
         sum(graded_students) AS graded, sum(passed) AS passed
     FROM assessment_rows GROUP BY class_id
+),
+question_samples AS MATERIALIZED (
+    SELECT t.assessment_id,t.title,t.class_id,q.value->>'id' AS question_id,
+        COALESCE(q.value->>'type','unknown') AS question_type,
+        COALESCE((q.value->>'points')::double precision,1) AS possible,
+        (t.grading->(q.value->>'id')->>'score')::double precision AS earned
+    FROM chosen t CROSS JOIN LATERAL jsonb_array_elements(t.questions) q(value)
+    WHERE jsonb_typeof(t.grading->(q.value->>'id')->'score')='number'
+),
+question_rows AS (
+    SELECT assessment_id,title,class_id,question_id,question_type,count(*) AS samples,
+        round(avg(earned)::numeric,2) AS average_score,
+        round(avg(100*earned/NULLIF(possible,0))::numeric,2) AS average_score_pct,
+        count(*) FILTER(WHERE earned>=possible) AS full_scores,
+        round(100.0*count(*) FILTER(WHERE earned>=possible)/NULLIF(count(*),0),2) AS full_score_pct
+    FROM question_samples
+    GROUP BY assessment_id,title,class_id,question_id,question_type
 ),
 topics AS (
     SELECT topic.value AS topic,count(*) AS samples,
@@ -98,7 +119,7 @@ alerts_by_class AS (
 ),
 class_resources AS MATERIALIZED (
     SELECT cc.class_id,c.id AS collection_id,c.name AS collection_name,c.kind AS collection_kind,
-        i.id AS item_id,i.title,i.kind,i.created_at
+        i.id AS item_id,i.title,i.kind,i.created_at,i.revision,c.published,cc.open_at
     FROM class_collections cc JOIN class_scope cl ON cl.id=cc.class_id
     JOIN collections c ON c.id=cc.collection_id JOIN items i ON i.collection_id=c.id
     WHERE NOT c.deleted AND NOT i.deleted AND i.created_at<$2 AND cc.linked_at<$2
@@ -173,10 +194,22 @@ resource_learning AS (
     SELECT class_id,item_id,count(DISTINCT user_id) AS learners,sum(seconds) AS active_seconds,
         count(DISTINCT user_id) FILTER(WHERE completed) AS completions FROM learning GROUP BY class_id,item_id
 ),
+resource_progress AS (
+    SELECT r.class_id,r.item_id,
+        count(ro.user_id) AS expected_students,
+        count(p.user_id) FILTER(WHERE p.completed) AS current_completions
+    FROM class_resources r JOIN roster ro ON ro.class_id=r.class_id AND ro.role='student'
+    LEFT JOIN progress p ON p.class_id=r.class_id AND p.user_id=ro.user_id
+        AND p.item_id=r.item_id AND p.revision=r.revision
+    WHERE r.published AND (r.open_at IS NULL OR r.open_at<=now())
+    GROUP BY r.class_id,r.item_id
+),
 resource_rows AS (
     SELECT r.class_id,r.collection_id,r.collection_name,r.collection_kind,r.item_id,r.title,r.kind,
-        COALESCE(l.learners,0) AS learners,COALESCE(l.active_seconds,0) AS active_seconds,COALESCE(l.completions,0) AS completions
+        COALESCE(l.learners,0) AS learners,COALESCE(l.active_seconds,0) AS active_seconds,COALESCE(l.completions,0) AS completions,
+        p.expected_students,p.current_completions,round(100.0*p.current_completions/NULLIF(p.expected_students,0),2) AS current_completion_pct
     FROM class_resources r LEFT JOIN resource_learning l ON l.class_id=r.class_id AND l.item_id=r.item_id
+    LEFT JOIN resource_progress p ON p.class_id=r.class_id AND p.item_id=r.item_id
 ),
 days AS (
     SELECT day::date AS day FROM generate_series(($1::timestamptz AT TIME ZONE $4::text)::date::timestamp,(($2::timestamptz AT TIME ZONE $4::text)::date-1)::timestamp,interval '1 day') day
@@ -220,6 +253,12 @@ SELECT jsonb_build_object(
     ) d),'[]'::jsonb),
     'resources',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.collection_name,r.title,r.class_id,r.item_id) FROM resource_rows r),'[]'::jsonb),
     'assessments',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.mode,a.title,a.id) FROM assessment_rows a),'[]'::jsonb),
+    'question_statistics',COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY q.title,q.question_id) FROM question_rows q),'[]'::jsonb),
+    'collection_statistics',COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY collection_name,class_id) FROM (
+        SELECT class_id,collection_id,collection_name,collection_kind,count(*) AS resources,sum(active_seconds) AS active_seconds,sum(completions) AS completions,
+            round(100.0*sum(current_completions)/NULLIF(sum(expected_students),0),2) AS current_completion_pct
+        FROM resource_rows GROUP BY class_id,collection_id,collection_name,collection_kind
+    ) c),'[]'::jsonb),
     'assessment_types',COALESCE((SELECT jsonb_agg(to_jsonb(m) ORDER BY mode) FROM (
         SELECT mode,count(*) AS assessments,sum(submitting_students) AS submissions,sum(graded_students) AS graded,sum(passed) AS passed FROM assessment_rows GROUP BY mode
     ) m),'[]'::jsonb),
@@ -256,7 +295,8 @@ SELECT jsonb_build_object(
     'notes',jsonb_build_array(
         '日期范围按所选时区计算，包含开始日，不包含结束日。',
         '成员、资源、建设记录及任务状态依据报表生成时仍保留的数据，历史删除或变更可能影响补生成的报表。',
-        '学习时长来自已接受的学习事件；完成数按学生、内容及修订去重。',
+        '学习时长来自已接受的学习事件；完成数按学生、内容及修订去重。当前完成率采用报表生成时的学习进度，仅统计已发布且已开放的资源。',
+        '区间提交率以报表中的在册学生为分母；历史成员变化可能影响此比例。题目满分率依据已评分作答计算。',
         '成绩按考核的最高分或最近提交策略选取区间内有效提交，并按该次试卷满分换算百分制，60 分为统计及格标准。',
         'AI 统计采用已有会话请求记录；系统尚无完整 Token 或计费记录，不估算费用。'
     )

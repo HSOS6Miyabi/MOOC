@@ -173,9 +173,13 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
             .iter()
             .map(|source| json!({"id":source.id,"label":source.label}))
             .collect();
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":local,"providers":providers})))
+        Ok(Json(
+            json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":local,"providers":providers}),
+        ))
     } else {
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"local":local,"providers":providers})))
+        Ok(Json(
+            json!({"cas":cas,"ldap":ldap,"local":local,"providers":providers}),
+        ))
     }
 }
 
@@ -503,7 +507,8 @@ async fn upsert(
         |source| format!("cas:{source}:{username}"),
     );
     let identity_source = source.unwrap_or("legacy");
-    upsert_account(app, &account, identity_source, &username.to_owned(), attrs, sync_mode).await
+    let username = username.to_owned();
+    upsert_account(app, &account, identity_source, &username, attrs, sync_mode).await
 }
 
 pub(crate) async fn upsert_account(

@@ -270,8 +270,14 @@ async fn change(
     }
     let replacement = new_password(&body)?;
     let mut tx = app.db.begin().await?;
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM local_credentials WHERE login_name=$1 AND user_id=$2 AND COALESCE(locked_until<=now(),true) FOR UPDATE")
-        .bind(&name).bind(actor.id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+    let hash: String = sqlx::query_scalar(
+        "SELECT password_hash FROM local_credentials WHERE login_name=$1 AND user_id=$2 AND COALESCE(locked_until<=now(),true) FOR UPDATE",
+    )
+    .bind(&name)
+    .bind(actor.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(forbidden)?;
     if !password_work(previous.to_owned(), Some(hash)).await?.0 {
         sqlx::query("UPDATE local_credentials SET failed_attempts=CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END, locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=8 THEN now()+interval '10 minutes' ELSE NULL END WHERE login_name=$1")
             .bind(&name).execute(&mut *tx).await?;
@@ -336,7 +342,7 @@ async fn merge(
     if from.3 != to.3 || from.3 == "admin" {
         return Err(bad("仅可合并系统角色相同的非管理员账号"));
     }
-    let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed)")
+    let busy: bool = sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL OR active_restricted_exam($2) IS NOT NULL OR EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed)")
         .bind(source).bind(target).fetch_one(&mut *tx).await?;
     if busy {
         return Err(bad("账号存在进行中的考试、上传或任务，请先完成相关操作"));

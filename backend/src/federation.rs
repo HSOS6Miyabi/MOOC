@@ -233,7 +233,8 @@ fn client() -> Result<reqwest::Client> {
         let certificate = reqwest::Certificate::from_pem(&pem).map_err(anyhow::Error::from)?;
         builder = builder.add_root_certificate(certificate);
     }
-    builder.build()
+    builder
+        .build()
         .map_err(anyhow::Error::from)
         .map_err(Into::into)
 }
