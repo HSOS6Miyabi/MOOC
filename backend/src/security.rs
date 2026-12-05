@@ -39,6 +39,7 @@ pub struct Policy {
     pub maintenance_mode: String,
     pub maintenance_roles: Vec<String>,
     pub maintenance_message: String,
+    pub maintenance_allow_active_exams: bool,
     pub upload_max_mib: u64,
     pub upload_extensions: Vec<String>,
     pub upload_roles: Vec<String>,
@@ -68,6 +69,7 @@ impl Default for Policy {
             maintenance_mode: "off".into(),
             maintenance_roles: vec!["teacher".into(), "student".into()],
             maintenance_message: "系统正在维护，请稍后重试。".into(),
+            maintenance_allow_active_exams: true,
             upload_max_mib: 8192,
             upload_extensions: EXTENSIONS.iter().map(|x| x.to_string()).collect(),
             upload_roles: ROLES.iter().map(|x| x.to_string()).collect(),
@@ -125,6 +127,14 @@ impl Policy {
             return Err(Error(StatusCode::PAYLOAD_TOO_LARGE, "文件大小超出系统上传限制".into()));
         }
         Ok(())
+    }
+
+    pub fn effective_maintenance(&self, role: &str, exam: bool) -> &str {
+        if !self.maintenance_roles.iter().any(|r| r == role) || (exam && self.maintenance_allow_active_exams) {
+            "off"
+        } else {
+            &self.maintenance_mode
+        }
     }
 
     pub fn maintenance(&self, role: &str, path: &str, method: &Method) -> Result<()> {
@@ -307,8 +317,14 @@ async fn records(
     };
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {from} WHERE {predicate}"))
         .bind(&search).bind(&filter).fetch_one(&app.db).await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("SELECT {item} FROM {from} WHERE {predicate} ORDER BY {order} LIMIT 50 OFFSET $3"))
+    let mut items: Vec<Value> = sqlx::query_scalar(&format!("SELECT {item} FROM {from} WHERE {predicate} ORDER BY {order} LIMIT 50 OFFSET $3"))
         .bind(&search).bind(&filter).bind((page-1)*50).fetch_all(&app.db).await?;
+    if kind == "sessions" {
+        let current: Option<Uuid> = sqlx::query_scalar("SELECT id FROM sessions WHERE token=$1").bind(auth::session_token(&headers)).fetch_optional(&app.db).await?;
+        for item in &mut items {
+            item["current"] = json!(current.is_some_and(|id| item["id"] == json!(id)));
+        }
+    }
     let unread: i64 = if kind == "alerts" {
         sqlx::query_scalar("SELECT count(*) FROM security_alerts WHERE acknowledged_at IS NULL")
             .fetch_one(&app.db).await?

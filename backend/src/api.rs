@@ -93,9 +93,10 @@ async fn write_guard(
     if !public {
         let auth::IdentityWithExam { user, exam } =
             auth::current_with_exam(&app, request.headers()).await?;
-        crate::security::load(&app)
-            .await?
-            .maintenance(&user.platform_role, path, request.method())?;
+        let security = crate::security::load(&app).await?;
+        if security.effective_maintenance(&user.platform_role, exam.is_some()) != "off" {
+            security.maintenance(&user.platform_role, path, request.method())?;
+        }
         if bearer
             && path != "/mcp"
             && !matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS)
@@ -213,8 +214,10 @@ async fn logout(
 
 async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let auth::IdentityWithExam { user, exam } = auth::current_with_exam(&app, &headers).await?;
+    let security = crate::security::load(&app).await?;
+    let maintenance_mode = security.effective_maintenance(&user.platform_role, exam.is_some());
     Ok(Json(
-        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam}),
+        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
     ))
 }
 
