@@ -2,6 +2,12 @@
 
 更新时间：2026-12-04。
 
+## 助教历史会话与课程知识库专项
+
+HTTP 回归覆盖会话隔离、搜索与重命名、历史分页及删除、考试限制、问答草稿权限、批量导入事务、发布、资料停用及 Dify 联合检索。浏览器专项使用教师与学生实际登录会话、真实 API 和 PostgreSQL，生成问答编辑、发布、导入、资料清单、检索结果、历史列表、重命名、恢复及删除等桌面和移动端截图（29–31 系列）。Dify 实际服务验证见 R27。
+
+[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；使用视觉模型逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。真实 Dify 服务已通过 R27 专项测试。
+
 ## 界面截图与交互验证
 
 [CI run #398](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733)（提交 `4f8849f6aee7cc72b5f0666302282dd83ef3fcf0`）的 13 项任务全部成功：三角色完整流程通过 117 项断言，媒体专项通过 20 项断言，六种浏览器配置通过兼容性检查，补充界面专项通过 112 项检查。归档 320 张截图和 175 份布局记录，页面宽度检查全部通过。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
@@ -145,12 +151,16 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 ## 真实 Dify 服务验收
 
-[CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345) 的 `Real self-hosted Dify integration` 任务通过全部 29 项检查。CI 固定部署 Dify 1.13.3 官方 Compose 配置（上游提交 `59639ca9b2ba2ba4b32b5feff5149cfc1ad0ba74`），使用实际 Dify API、Worker、Plugin Daemon、PostgreSQL 和 Redis，自动初始化测试账号、签发 API Key、创建两套知识库并等待文档索引完成，再创建和发布知识检索型 Chatflow。Dify API 仅绑定测试主机回环地址，测试结束后清理容器。
+[CI run #418](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/job/145313173881) 的 `Real self-hosted Dify integration` 任务通过全部 29 项检查。CI 固定部署 Dify 1.13.3 官方 Compose 配置（上游提交 `59639ca9b2ba2ba4b32b5feff5149cfc1ad0ba74`），使用实际 Dify API、Worker、Plugin Daemon、PostgreSQL 和 Redis，自动初始化测试账号、签发 API Key、创建两套知识库并等待文档索引完成，再创建和发布知识检索型 Chatflow。Dify API 仅绑定测试主机回环地址，测试结束后清理容器。
 
 验证范围包括 Dataset API 的真实文档检索及引用、知识库选择、Chat API 的实际工作流执行及多轮问答、历史附加内容传递、教师配置权限、班级隔离、服务地址许可列表、API Key 保存和错误密钥处理、学术诚信检查、停用和密钥清除。知识库使用 Dify 经济索引模式；Chatflow 使用知识检索节点和直接回复节点。SmartCourse 独立模型接口采用确定性测试服务，实际模型推理见“实际模型服务验证”。Chatflow 返回引用元数据时的解析由协议回归测试覆盖；真实直接回复型 Chatflow 验证缺少该元数据时仍正确保留课程引用。
 
-执行入口：`.github/workflows/ci.yml` 的 `real-dify-regression`；测试脚本：`tests/real_dify_integration.py`。该任务纳入最终 Full validation，归档 JSON 结果、Dify 服务日志和容器状态。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。R27 已验证。
+执行入口：`.github/workflows/ci.yml` 的 `real-dify-regression`；测试脚本：`tests/real_dify_integration.py`。该任务纳入最终 Full validation，归档 JSON 结果、Dify 服务日志和容器状态。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/artifacts/15880164808)。R27 已验证。
 
 ### 事务中心（R33）
 
 `frontend/tests/task_workspace.test.mjs` 验证时间边界、不同班级身份的状态及日历文件；`frontend/tests/task_workspace_e2e.cjs` 验证 PostgreSQL 数据、跨班权限、学生与教师界面、筛选、日历下载、任务定位及桌面与移动布局截图。
+
+## Dify 与实际模型联合测试
+
+[Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。

@@ -14,7 +14,7 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 32 项需求中，29 项通过验收，R09、R22、R28 共 3 项待测试。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+当前登记 36 项需求，其中 33 项已通过相应专项测试，R09、R22、R28 共 3 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
 
 ## 配置清单
 
@@ -71,3 +71,9 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `backend/src/dify.rs`、`insights.rs`：教学班 Dify 接入、学情计算与预警干预。
 - `backend/src/teaching.rs`、`construction.rs`、`administration.rs`：教师工作台、课程建设指标与系统管理。
 - `tests/real_model_integration.py`：独立实际模型服务集成测试。
+
+## 助教历史会话与课程知识库
+
+数据库迁移：`20261205011200_assistant_knowledge.sql`。历史会话列表与管理使用 `/assistant/conversations`，课程知识库页面位于教学班的“课程知识库”标签。现有 Dify 连接设置继续使用同一教学班配置。问答应由教师审核发布，实际课程的至少 20 条高频问答需要根据课程内容建设。
+
+新增 API、实现及验证入口见 API 文档、功能实施记录及测试记录。

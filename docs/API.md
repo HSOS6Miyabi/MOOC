@@ -99,3 +99,21 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 ### 跨教学班事务中心
 
 `GET /api/v1/workspace/tasks`：返回服务器时间 `server_time`、当前账号有权访问且未归档的 `classes` 与相应 `items`。学生只读取已发布、未删除任务及自己的作答汇总；教师读取所管理教学班的任务和评分汇总；管理员可管理全部进行中的教学班。返回开放、正常截止、迟交截止时间，个人作答截止时间、提交与评分次数、班级待审核人数及预警数量。安全考试期间返回 HTTP 423。接口不返回试题、答案、其他学生的个人成绩或会话信息。
+
+## 助教历史、问答库和课程资料检索
+
+| 方法 | 路径 | 参数与权限 |
+| --- | --- | --- |
+| GET | /assistant/conversations?class_id={class}&q=&offset=0 | 本人会话；标题及消息搜索；每页 30 条 |
+| GET | /assistant/conversations/{id}?offset=0 | 本人会话；最近 50 条消息，按时间正序返回；has_more 指示更早消息 |
+| PATCH | /assistant/conversations/{id} | title，1–120 字 |
+| DELETE | /assistant/conversations/{id} | 删除本人会话，清除消息正文、附加内容及引用，保留请求统计信息 |
+| GET | /classes/{class}/faq?q=&offset=0 | 学生仅可读取已发布问答；教师可读取草稿；每页 50 条 |
+| POST | /classes/{class}/faq | 教师；question、answer、keywords、published |
+| PATCH / DELETE | /classes/{class}/faq/{id} | 教师；修改完整问答或删除 |
+| POST | /classes/{class}/faq/import | 教师；items 为 1–100 条问答，事务导入为草稿 |
+| GET | /classes/{class}/knowledge?q=&offset=0 | 开放资料清单；教师可查看已停用项 |
+| PATCH | /classes/{class}/knowledge/items/{item} | 教师；included 为布尔值，控制自动检索 |
+| POST | /classes/{class}/knowledge/search | query 为 1–250 字；返回 items 与 dify_status（disabled、ok、unavailable、chat） |
+
+普通考试与安全考试期间均禁止访问这些接口。学生仅能检索所属教学班已发布且开放的资料和已发布问答。Dataset 模式可直接检索外部资料；Chat 模式通过助教进行问答。题库私有答案和测试数据不作为自动检索资料。

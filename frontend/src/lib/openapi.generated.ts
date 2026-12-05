@@ -65,6 +65,9 @@ export type ApiPath =
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
+  | "/classes/{class}/faq"
+  | "/classes/{class}/faq/{id}"
+  | "/classes/{class}/faq/import"
   | "/classes/{class}/insights"
   | "/classes/{class}/insights/advice"
   | "/classes/{class}/insights/alerts/{alert}"
@@ -72,6 +75,9 @@ export type ApiPath =
   | "/classes/{class}/insights/rules"
   | "/classes/{class}/insights/scan"
   | "/classes/{class}/items/{item}/learning"
+  | "/classes/{class}/knowledge"
+  | "/classes/{class}/knowledge/items/{item}"
+  | "/classes/{class}/knowledge/search"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
   | "/classes/{class}/questions/{id}"
@@ -141,8 +147,8 @@ export interface ApiMethodMap {
   "/assets/{id}/preview": "GET";
   "/assets/{id}/restore": "POST";
   "/assets/recycle": "GET";
-  "/assistant/conversations": "POST";
-  "/assistant/conversations/{id}": "GET";
+  "/assistant/conversations": "GET" | "POST";
+  "/assistant/conversations/{id}": "GET" | "PATCH" | "DELETE";
   "/assistant/conversations/{id}/messages": "POST";
   "/assistant/conversations/{id}/messages/stream": "POST";
   "/assistant/options": "GET";
@@ -176,6 +182,9 @@ export interface ApiMethodMap {
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";
+  "/classes/{class}/faq": "GET" | "POST";
+  "/classes/{class}/faq/{id}": "PATCH" | "DELETE";
+  "/classes/{class}/faq/import": "POST";
   "/classes/{class}/insights": "GET";
   "/classes/{class}/insights/advice": "POST";
   "/classes/{class}/insights/alerts/{alert}": "GET" | "PATCH";
@@ -183,6 +192,9 @@ export interface ApiMethodMap {
   "/classes/{class}/insights/rules": "GET" | "PATCH";
   "/classes/{class}/insights/scan": "POST";
   "/classes/{class}/items/{item}/learning": "POST";
+  "/classes/{class}/knowledge": "GET";
+  "/classes/{class}/knowledge/items/{item}": "PATCH";
+  "/classes/{class}/knowledge/search": "POST";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";
   "/classes/{class}/questions/{id}": "PATCH" | "DELETE";
