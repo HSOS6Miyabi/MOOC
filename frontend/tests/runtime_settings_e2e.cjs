@@ -24,7 +24,13 @@ async function api(role,endpoint,method='GET',body,expected=200){
 }
 const field=(value,key)=>value.fields.find(f=>f.key===key);
 const setting=key=>'#runtime-'+key;
-async function tab(page,name){const tabs=page.getByRole('tab',{name,exact:true});if(await tabs.isVisible()){await tabs.click();return;}const selectors=page.locator('.settings-navigation-mobile select');for(let i=0;i<await selectors.count();i++){const select=selectors.nth(i);if(await select.isVisible()&&await select.locator('option').evaluateAll((options,label)=>options.some(o=>o.textContent===label),name)){await select.selectOption({label:name});return;}}throw Error('Settings navigation not found: '+name);}
+async function tab(page,name){
+ if(page.viewportSize().width>760){await page.getByRole('tab',{name,exact:true}).click();return;}
+ const groups=['身份认证','外部服务','AI 策略','任务与并发','资源保留','基础部署'];
+ const select=page.getByLabel(groups.includes(name)?'运行配置分类':'系统管理页面',{exact:true});
+ await select.waitFor({state:'visible'});
+ await select.selectOption({label:name});
+}
 async function save(page){await page.getByRole('button',{name:'保存运行配置',exact:true}).click();await page.getByText('运行配置已保存。',{exact:true}).waitFor();}
 async function snap(page,name,width,height){
  await page.setViewportSize({width,height});
