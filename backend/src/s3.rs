@@ -224,8 +224,7 @@ impl Provider {
             !matches!(
                 key.as_str(),
                 "uploadId" | "partNumber" | "uploads" | "max-parts" | "part-number-marker"
-            )
-                && !pairs.iter().any(|(name, _)| *name == key)
+            ) && !pairs.iter().any(|(name, _)| *name == key)
         });
         query.extend(
             pairs
