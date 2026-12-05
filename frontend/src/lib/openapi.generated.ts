@@ -106,6 +106,7 @@ export type ApiPath =
   | "/classes/{id}/comments"
   | "/classes/{id}/comments/{comment}"
   | "/classes/{id}/copy"
+  | "/classes/{id}/delete"
   | "/classes/{id}/gradebook"
   | "/classes/{id}/invites"
   | "/classes/{id}/invites/{token}"
@@ -250,6 +251,7 @@ export interface ApiMethodMap {
   "/classes/{id}/comments": "GET" | "POST";
   "/classes/{id}/comments/{comment}": "PATCH";
   "/classes/{id}/copy": "POST";
+  "/classes/{id}/delete": "POST";
   "/classes/{id}/gradebook": "GET";
   "/classes/{id}/invites": "GET" | "POST";
   "/classes/{id}/invites/{token}": "PATCH";

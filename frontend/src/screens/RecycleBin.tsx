@@ -4,6 +4,7 @@ import {request,type ApiRequestPath} from '../lib/api';
 import {Empty,ErrorMessage,PageHeading,Panel} from '../components/ui';
 
 const kinds={
+ class:'教学班',
  collection:'课程集 / 资料集',
  item:'课程 / 资料',
  comment:'评论',
@@ -46,7 +47,7 @@ export default function RecycleBin(){
   finally{setBusy('');}
  }
  return <>
-  <PageHeading eyebrow="RECYCLE BIN" title="回收站" description="管理已删除的教学内容、讨论、会话和无引用的文件。">
+  <PageHeading eyebrow="RECYCLE BIN" title="回收站" description="管理已删除的教学班、教学内容、讨论、会话和无引用的文件。">
    <button type="button" className="secondary" disabled={loading||!!busy} onClick={()=>setRevision(value=>value+1)}><RefreshCw size={16}/>刷新</button>
   </PageHeading>
   <ErrorMessage message={error}/>

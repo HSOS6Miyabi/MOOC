@@ -994,6 +994,10 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
     let runtime = crate::runtime_settings::load_on(&mut *tx)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
+    sqlx::query("SELECT maintain_class_retention($1)")
+        .bind(runtime.number("ASSET_RECYCLE_DAYS"))
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("SELECT maintain_asset_retention($1,$2)")
         .bind(runtime.number("ORPHAN_ASSET_GRACE_HOURS"))
         .bind(runtime.number("ASSET_RECYCLE_DAYS"))

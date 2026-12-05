@@ -166,3 +166,4 @@ POST /classes/{id}/academic|Set class organization and academic term; use null t
 POST /classes/{id}/copy|Copy teaching class configuration, shared collection links, question bank and unpublished assessments; no student data|name:string!,period_id:nullableuuid|
 POST /collections/{id}/transfer|Transfer course or resource collection ownership; optionally keep the previous owner as collaborator|username:string!,retain_collaboration:boolean|
 GET /classes/{id}/gradebook|Read student grades across published homework, lab and exam activities and learning completion||
+POST /classes/{id}/delete|Move a teaching class into the recycle bin; owner or administrator only||

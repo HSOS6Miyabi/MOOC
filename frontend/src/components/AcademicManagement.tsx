@@ -109,6 +109,7 @@ export function ClassAcademicSettings({classroom,owner,onChange,onBack}:{classro
  const catalog=useCatalog(),[organization,setOrganization]=useState(classroom.organization_id||''),[period,setPeriod]=useState(classroom.period_id||''),[notice,setNotice]=useState(''),[dialog,setDialog]=useState<'copy'|'transfer'|null>(null);
  const [name,setName]=useState(classroom.name+'（副本）'),[copyPeriod,setCopyPeriod]=useState(''),[username,setUsername]=useState('');
  const metadata=useMutation(()=>{setNotice('教学周期及组织机构已保存。');onChange();});
+ const deletion=useMutation(onBack);
  const lifecycle=useMutation(()=>{setDialog(null);setNotice(dialog==='copy'?'教学班已复制。':'所有权已转移。');onChange();});
  return <Panel title="组织机构、教学周期与教学班管理">
   <form onSubmit={e=>{e.preventDefault();void metadata.submit('/classes/'+classroom.id+'/academic' as ApiRequestPath,{organization_id:organization||null,period_id:period||null});}}>
@@ -121,7 +122,8 @@ export function ClassAcademicSettings({classroom,owner,onChange,onBack}:{classro
    {dialog==='copy'?<><label>新教学班名称<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label><SelectEntry title="新学期" items={catalog.data.periods.filter(x=>x.kind==='term')} value={copyPeriod} onChange={setCopyPeriod}/><p className="muted">共享课程和资料继续使用原集合，作业与考试为独立草稿，原学生、学习记录与成绩不会复制。请在新教学班中重新安排开放时间。</p></>:<><label>新负责人账号<input required value={username} onChange={e=>setUsername(e.target.value)}/></label><p className="muted">转移后原负责人保留协作教师身份。</p></>}
    <ErrorMessage message={lifecycle.error}/><Buttons busy={lifecycle.busy} onClose={()=>setDialog(null)} submitLabel={dialog==='copy'?'创建副本':'确认转移'}/>
   </form></Modal>}
-  <button type="button" className="text-button" onClick={onBack}>返回教学班列表</button>
+  {owner&&<div className="section-actions"><p className="muted">删除教学班后，成员暂时无法访问。可在回收站恢复，期满自动清理。</p><button type="button" className="secondary" disabled={deletion.busy||lifecycle.busy} onClick={()=>{if(window.confirm('确认将“'+classroom.name+'”移入回收站？'))void deletion.submit('/classes/'+classroom.id+'/delete' as ApiRequestPath,{});}}>{deletion.busy?'正在删除…':'移入回收站'}</button></div>}
+  <ErrorMessage message={deletion.error}/>
  </Panel>;
 }
 export function CollectionTransfer({id,onDone}:{id:string;onDone:()=>void}){

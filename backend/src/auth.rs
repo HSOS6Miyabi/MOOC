@@ -98,8 +98,8 @@ pub async fn session_exam(app: &App, headers: &HeaderMap) -> Result<Option<Uuid>
 }
 
 pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> Result<()> {
-    let (exam, role): (Option<Uuid>, Option<String>) = sqlx::query_as(
-        "SELECT active_restricted_exam($1), (SELECT role FROM members WHERE class_id=$2 AND user_id=$1 AND status='active')",
+    let (exam, role, exists): (Option<Uuid>, Option<String>, bool) = sqlx::query_as(
+        "SELECT active_restricted_exam($1), (SELECT role FROM members WHERE class_id=$2 AND user_id=$1 AND status='active'), EXISTS(SELECT 1 FROM classes WHERE id=$2 AND deleted_at IS NULL)",
     )
     .bind(user.id)
     .bind(class)
@@ -110,6 +110,9 @@ pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> 
             StatusCode::LOCKED,
             "安全考试期间仅可访问指定考试".into(),
         ));
+    }
+    if !exists {
+        return Err(forbidden());
     }
     if user.platform_role == "admin" {
         return Ok(());

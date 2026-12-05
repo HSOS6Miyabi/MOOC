@@ -60,6 +60,7 @@ fn build() -> Value {
         ("/classes/{id}/transfer", "post", "Classrooms"),
         ("/classes/{id}/academic", "post", "Classrooms"),
         ("/classes/{id}/copy", "post", "Classrooms"),
+        ("/classes/{id}/delete", "post", "Classrooms"),
         ("/collections/{id}/transfer", "post", "Content"),
         ("/classes/{id}/gradebook", "get", "Statistics"),
         ("/admin/users/{user}/profile", "get patch", "Administration"),
@@ -308,6 +309,7 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
             | "/transfer"
             | "/academic"
             | "/copy"
+            | "/delete"
             | "/gradebook"
             | "/invites"
             | "/invites/{token}"

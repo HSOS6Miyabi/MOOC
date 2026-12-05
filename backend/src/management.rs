@@ -20,6 +20,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/classes/{id}/transfer", post(class_transfer))
         .route("/classes/{id}/academic", post(class_metadata))
         .route("/classes/{id}/copy", post(class_copy))
+        .route("/classes/{id}/delete", post(class_delete))
         .route("/collections/{id}/transfer", post(collection_transfer))
         .route("/classes/{id}/gradebook", get(gradebook))
 }
@@ -33,6 +34,9 @@ async fn command(
 ) -> Result<Json<Value>> {
     let user = auth::current(app, headers).await?;
     crate::integration::require_staff(&user)?;
+    if auth::restricted_exam(app, user.id).await?.is_some() {
+        return Err(crate::domain::forbidden());
+    }
     let result = sqlx::query_scalar("SELECT management_command($1,$2,$3,$4)")
         .bind(user.id)
         .bind(operation)
@@ -43,10 +47,7 @@ async fn command(
     Ok(Json(result))
 }
 
-async fn catalog_list(
-    State(app): State<Arc<App>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>> {
+async fn catalog_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     crate::integration::require_staff(&user)?;
     let result = sqlx::query_scalar("SELECT management_catalog()")
@@ -144,4 +145,13 @@ async fn collection_transfer(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     command(&app, &headers, "collection_transfer", Some(scope), body).await
+}
+
+async fn class_delete(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "class_delete", Some(scope), body).await
 }

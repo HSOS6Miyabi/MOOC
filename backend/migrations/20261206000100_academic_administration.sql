@@ -19,6 +19,50 @@ ALTER TABLE users ADD COLUMN account_enabled boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN organization_id uuid REFERENCES organization_units(id);
 ALTER TABLE classes ADD COLUMN organization_id uuid REFERENCES organization_units(id);
 ALTER TABLE classes ADD COLUMN period_id uuid REFERENCES academic_periods(id);
+ALTER TABLE classes ADD COLUMN deleted_at timestamptz, ADD COLUMN purged_at timestamptz,
+    ADD COLUMN archived_before_delete boolean,
+    ADD CONSTRAINT class_recycle_state CHECK (deleted_at IS NULL OR archived);
+ALTER TABLE members ADD COLUMN recycle_status text;
+CREATE INDEX class_recycle_due ON classes(deleted_at) WHERE deleted_at IS NOT NULL AND purged_at IS NULL;
+
+CREATE OR REPLACE FUNCTION reset_member_joined_at() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    IF NEW.status='active' AND NEW.role='student' AND (OLD.status <> 'active' OR OLD.role <> 'student')
+       AND OLD.recycle_status IS NULL THEN
+        NEW.joined_at := now();
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+CREATE FUNCTION guard_recycled_class_member() RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+    removed_at timestamptz;
+BEGIN
+    SELECT deleted_at INTO removed_at FROM classes WHERE id=NEW.class_id FOR SHARE;
+    IF removed_at IS NOT NULL AND (TG_OP='INSERT' OR NEW.status<>'removed' OR NEW.recycle_status IS NULL) THEN
+        RAISE EXCEPTION USING ERRCODE='MO001', MESSAGE='Teaching class is in the recycle bin';
+    END IF;
+    RETURN NEW;
+END;
+$;
+CREATE TRIGGER member_class_recycle_guard BEFORE INSERT OR UPDATE ON members
+    FOR EACH ROW EXECUTE FUNCTION guard_recycled_class_member();
+
+CREATE FUNCTION guard_recycled_class_attempt() RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+    removed_at timestamptz;
+BEGIN
+    SELECT c.deleted_at INTO removed_at FROM classes c JOIN assessments a ON a.class_id=c.id
+        WHERE a.id=NEW.assessment_id FOR SHARE OF c;
+    IF removed_at IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE='MO001', MESSAGE='Teaching class is in the recycle bin';
+    END IF;
+    RETURN NEW;
+END;
+$;
+CREATE TRIGGER attempt_class_recycle_guard BEFORE INSERT ON attempts
+    FOR EACH ROW EXECUTE FUNCTION guard_recycled_class_attempt();
 CREATE INDEX users_organization ON users(organization_id);
 CREATE INDEX classes_period ON classes(period_id);
 CREATE INDEX classes_organization ON classes(organization_id);
@@ -121,7 +165,7 @@ BEGIN
                 PERFORM management_error('不能修改当前账号或初始管理员的角色及状态');
             END IF;
             IF (role_name='student' OR body->>'enabled'='false') AND
-                (EXISTS(SELECT 1 FROM classes WHERE owner_id=target) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=target AND NOT deleted)) THEN
+                (EXISTS(SELECT 1 FROM classes WHERE owner_id=target AND purged_at IS NULL) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=target AND NOT deleted)) THEN
                 PERFORM management_error('请先转移该账号负责的教学班和共享集合');
             END IF;
             IF (role_name IS NOT NULL OR body->>'enabled'='false') AND active_restricted_exam(target) IS NOT NULL THEN
@@ -239,7 +283,7 @@ BEGIN
         END IF;
         affected := 1;
     ELSE
-        SELECT owner_id INTO owner FROM classes WHERE id=scope FOR UPDATE;
+        SELECT owner_id INTO owner FROM classes WHERE id=scope AND deleted_at IS NULL FOR UPDATE;
         IF NOT FOUND OR (actor_role<>'admin' AND NOT EXISTS(SELECT 1 FROM members WHERE class_id=scope AND user_id=actor AND role='teacher' AND status='active')) THEN
             RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限';
         END IF;
@@ -268,6 +312,16 @@ BEGIN
                     ON CONFLICT(class_id,user_id) DO UPDATE SET role=EXCLUDED.role,status=EXCLUDED.status;
                 affected := affected+1;
             END LOOP;
+        ELSIF command='class_delete' THEN
+            IF actor_role<>'admin' AND actor<>owner THEN RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限'; END IF;
+            IF EXISTS(SELECT 1 FROM assessments a JOIN attempts t ON t.assessment_id=a.id WHERE a.class_id=scope AND t.status='working')
+                OR EXISTS(SELECT 1 FROM members m JOIN assessments a ON a.class_id=m.class_id
+                    WHERE m.class_id=scope AND m.status='active' AND active_restricted_exam(m.user_id)=a.id) THEN
+                PERFORM management_error('教学班仍有正在进行的考试或作答，暂时无法删除');
+            END IF;
+            UPDATE classes SET archived_before_delete=archived,archived=true,deleted_at=now() WHERE id=scope;
+            UPDATE members SET recycle_status=status,status='removed' WHERE class_id=scope;
+            affected := 1;
         ELSIF command='class_transfer' THEN
             IF actor_role<>'admin' AND actor<>owner THEN RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限'; END IF;
             SELECT id INTO target FROM users WHERE username=body->>'username' AND account_enabled AND platform_role IN ('teacher','admin') FOR SHARE;
@@ -300,6 +354,10 @@ BEGIN
             INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
                 SELECT gen_random_uuid(),new_class,title,mode,config-ARRAY['opens_at','closes_at','late_until'],questions,false
                 FROM assessments WHERE class_id=scope AND NOT deleted;
+            INSERT INTO class_faq(id,class_id,question,answer,keywords,published)
+                SELECT gen_random_uuid(),new_class,question,answer,keywords,published FROM class_faq WHERE class_id=scope AND deleted_at IS NULL;
+            INSERT INTO class_knowledge_exclusions(class_id,item_id)
+                SELECT new_class,item_id FROM class_knowledge_exclusions WHERE class_id=scope;
             INSERT INTO class_assistant_settings(class_id,enabled,name,welcome,instructions)
                 SELECT new_class,enabled,name,welcome,instructions FROM class_assistant_settings WHERE class_id=scope;
             INSERT INTO class_insight_settings(class_id,enabled,rules)
@@ -313,7 +371,7 @@ BEGIN
         END IF;
     END IF;
     INSERT INTO audit_log(id,actor_id,class_id,action,details)
-        VALUES(gen_random_uuid(),actor,CASE WHEN command IN ('members_bulk','class_transfer','class_copy','class_metadata') THEN scope END,
+        VALUES(gen_random_uuid(),actor,CASE WHEN command IN ('members_bulk','class_transfer','class_copy','class_metadata','class_delete') THEN scope END,
             'management_'||command,jsonb_build_object('count',affected,'scope',scope,'ids',result_ids));
     RETURN jsonb_build_object('count',affected,'ids',result_ids);
 EXCEPTION
@@ -365,4 +423,55 @@ SELECT jsonb_build_object(
         'graded_count',COALESCE(g.graded_count,0),'learning_completed',COALESCE(l.completed,0)
     ) ORDER BY s.student_no,s.username,s.id) FROM students s LEFT JOIN scores g ON g.user_id=s.id LEFT JOIN learning l ON l.user_id=s.id),'[]')
 )
+$$;
+
+CREATE FUNCTION restore_teaching_class(class_uuid uuid, requester uuid, administrator boolean) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE classes SET archived=COALESCE(archived_before_delete,false), archived_before_delete=NULL,deleted_at=NULL
+        WHERE id=class_uuid AND deleted_at IS NOT NULL AND purged_at IS NULL AND (owner_id=requester OR administrator);
+    IF NOT FOUND THEN RETURN false; END IF;
+    UPDATE members SET status=recycle_status,recycle_status=NULL WHERE class_id=class_uuid AND recycle_status IS NOT NULL;
+    INSERT INTO audit_log(id,actor_id,class_id,action,details)
+        VALUES(gen_random_uuid(),requester,class_uuid,'management_class_restore','{}');
+    RETURN true;
+END;
+$$;
+
+ALTER VIEW content_recycle_entries RENAME TO content_recycle_entries_content;
+CREATE VIEW content_recycle_entries AS
+    SELECT r.* FROM content_recycle_entries_content r LEFT JOIN classes c ON c.id=r.class_id
+        WHERE r.class_id IS NULL OR c.deleted_at IS NULL
+    UNION ALL
+    SELECT 'class'::text,c.id,c.name,c.id,NULL::uuid,c.owner_id,c.deleted_at,true
+        FROM classes c WHERE c.deleted_at IS NOT NULL AND c.purged_at IS NULL;
+
+CREATE FUNCTION maintain_class_retention(recycle_days bigint) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    cutoff timestamptz := now()-make_interval(days=>recycle_days::integer);
+    expired uuid[];
+BEGIN
+    LOCK TABLE classes, members, class_collections, invites, assessments, comments, question_bank,
+        class_faq, teaching_drafts, ai_conversations, attempts IN EXCLUSIVE MODE NOWAIT;
+    SELECT ARRAY(SELECT id FROM classes WHERE deleted_at<=cutoff AND purged_at IS NULL) INTO expired;
+    IF cardinality(expired)=0 THEN RETURN; END IF;
+
+    UPDATE comments SET deleted=true WHERE class_id=ANY(expired) AND NOT deleted AND purged_at IS NULL;
+    UPDATE comments SET deleted_at=cutoff WHERE class_id=ANY(expired) AND purged_at IS NULL;
+    UPDATE assessments SET deleted=true WHERE class_id=ANY(expired) AND NOT deleted AND purged_at IS NULL;
+    UPDATE assessments SET deleted_at=cutoff WHERE class_id=ANY(expired) AND purged_at IS NULL;
+    UPDATE question_bank SET deleted_at=cutoff WHERE class_id=ANY(expired);
+    UPDATE class_faq SET deleted_at=cutoff WHERE class_id=ANY(expired);
+    UPDATE teaching_drafts SET deleted_at=cutoff WHERE class_id=ANY(expired);
+    UPDATE ai_conversations SET deleted_at=cutoff WHERE class_id=ANY(expired) AND purged_at IS NULL;
+    DELETE FROM invites WHERE class_id=ANY(expired);
+    DELETE FROM class_collections WHERE class_id=ANY(expired);
+    DELETE FROM members WHERE class_id=ANY(expired);
+    DELETE FROM progress WHERE class_id=ANY(expired);
+    DELETE FROM learning_events WHERE class_id=ANY(expired);
+    DELETE FROM class_knowledge_exclusions WHERE class_id=ANY(expired);
+    DELETE FROM class_assistant_settings WHERE class_id=ANY(expired);
+    DELETE FROM class_insight_settings WHERE class_id=ANY(expired);
+    DELETE FROM construction_profiles WHERE class_id=ANY(expired);
+    UPDATE classes SET purged_at=now(),archived_before_delete=NULL,description='',organization_id=NULL,period_id=NULL WHERE id=ANY(expired);
+END;
 $$;

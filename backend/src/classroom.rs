@@ -35,7 +35,7 @@ async fn update(
         return Err(bad("名称过长"));
     }
     let mut tx = app.db.begin().await?;
-    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=$3,archived=$4 WHERE id=$1 RETURNING to_jsonb(classes)")
+    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=$3,archived=$4 WHERE id=$1 AND deleted_at IS NULL RETURNING to_jsonb(classes)")
       .bind(class).bind(name).bind(body["description"].as_str().unwrap_or("")).bind(body["archived"].as_bool().unwrap_or(false)).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'class_settings_updated',$4)")
         .bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"name":name,"archived":value["archived"]})).execute(&mut *tx).await?;
@@ -171,7 +171,7 @@ async fn join(
         ));
     }
     let mut tx = app.db.begin().await?;
-    let invite=sqlx::query("SELECT i.class_id,i.approval,c.archived FROM invites i JOIN classes c ON c.id=i.class_id WHERE i.token=$1 AND i.enabled AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.max_uses IS NULL OR i.uses<i.max_uses) FOR UPDATE OF i")
+    let invite=sqlx::query("SELECT i.class_id,i.approval,c.archived FROM invites i JOIN classes c ON c.id=i.class_id WHERE i.token=$1 AND c.deleted_at IS NULL AND i.enabled AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.max_uses IS NULL OR i.uses<i.max_uses) FOR UPDATE OF i FOR SHARE OF c")
       .bind(&token).fetch_optional(&mut *tx).await?.ok_or(bad("入班链接已失效或人数已满"))?;
     if invite.get::<bool, _>("archived") {
         return Err(bad("教学班已归档"));
