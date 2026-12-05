@@ -142,14 +142,26 @@ async fn restore(
             "deleted=false",
             "t.deleted AND t.purged_at IS NULL",
         ),
-        "item" => ("items", "deleted=false", "t.deleted AND t.purged_at IS NULL"),
-        "comment" => ("comments", "deleted=false", "t.deleted AND t.purged_at IS NULL"),
+        "item" => (
+            "items",
+            "deleted=false",
+            "t.deleted AND t.purged_at IS NULL",
+        ),
+        "comment" => (
+            "comments",
+            "deleted=false",
+            "t.deleted AND t.purged_at IS NULL",
+        ),
         "assessment" => (
             "assessments",
             "deleted=false",
             "t.deleted AND t.purged_at IS NULL",
         ),
-        "question" => ("question_bank", "deleted_at=NULL", "t.deleted_at IS NOT NULL"),
+        "question" => (
+            "question_bank",
+            "deleted_at=NULL",
+            "t.deleted_at IS NOT NULL",
+        ),
         "faq" => (
             "class_faq",
             "deleted_at=NULL,updated_at=now()",
