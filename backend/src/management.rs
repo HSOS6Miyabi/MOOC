@@ -151,7 +151,6 @@ async fn class_delete(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(scope): Path<Uuid>,
-    Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    command(&app, &headers, "class_delete", Some(scope), body).await
+    command(&app, &headers, "class_delete", Some(scope), Value::Null).await
 }

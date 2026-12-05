@@ -18,6 +18,14 @@ fn field_type(kind: &str) -> Value {
         "object" => json!({"type":"object","additionalProperties":true}),
         "array" => json!({"type":"array","items":{}}),
         "uuidarray" => json!({"type":"array","items":{"type":"string","format":"uuid"}}),
+        "userimportarray" | "classimportarray" | "memberarray" => {
+            let (properties, required) = fields(match kind {
+                "userimportarray" => "username:string!,display_name:string!,role:teacher/student,identity_source:string,email:string,student_no:string,department:string,organization_id:nullableuuid",
+                "classimportarray" => "name:string!,description:string,owner_username:string,organization_id:nullableuuid,period_id:nullableuuid",
+                _ => "username:string!,role:teacher/student,status:active/pending/removed,approve_only:boolean",
+            });
+            json!({"type":"array","items":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
+        }
         "questionarray" => {
             let (properties, required) = fields(
                 "id:string!,type:single/multiple/fill/open/java!,prompt:string!,points:number,options:array,answer:any,tests:array,junit:string,junit_classes:array,junit_weights:object,starter_files:array,dependencies:array,samples:array,entrypoint:string,judge_mode:stdin/junit,exact_output:boolean,time_limit_ms:integer,memory_limit_mb:integer,topics:array,difficulty:string,trim:boolean,ignore_case:boolean,public_junit:string,public_junit_classes:array,attachments:array",

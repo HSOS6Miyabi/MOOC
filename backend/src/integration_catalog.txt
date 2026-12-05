@@ -155,12 +155,12 @@ PATCH /me/profile|Update personal profile fields; institution-assigned identifie
 GET /admin/users/{user}/profile|Read the specified user's profile||
 PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
 GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
-POST /admin/users/import|Import up to 1000 institution accounts atomically; rows contain username, display_name, role, identity_source, email, student_no, department and organization_id|rows:array!|
+POST /admin/users/import|Import up to 1000 institution accounts atomically; rows contain username, display_name, role, identity_source, email, student_no, department and organization_id|rows:userimportarray!|
 POST /admin/users/bulk|Update selected user IDs; optionally change role, department, organization and enabled status|user_ids:uuidarray!,role:admin/teacher/student,department:string,organization_id:nullableuuid,enabled:boolean|
 GET /academic-catalog|List organizations, academic years and terms||
 POST /admin/academic-catalog|Create or update an organization or academic period; delete by id and action|kind:college/department/major/grade/administrative_class/year/term!,id:uuid,parent_id:nullableuuid,name:string,starts_on:string,ends_on:string,action:save/delete|
-POST /classes/bulk|Create teaching classes in one transaction; rows contain name, description, owner_username, period_id and organization_id|rows:array!|
-POST /classes/{id}/members/bulk|Add or update selected class members atomically; rows contain username, optional role, status and approve_only|rows:array!|
+POST /classes/bulk|Create teaching classes in one transaction; rows contain name, description, owner_username, period_id and organization_id|rows:classimportarray!|
+POST /classes/{id}/members/bulk|Add or update selected class members atomically; rows contain username, optional role, status and approve_only|rows:memberarray!|
 POST /classes/{id}/transfer|Transfer teaching class ownership to a staff account by username|username:string!|
 POST /classes/{id}/academic|Set class organization and academic term; use null to clear|organization_id:nullableuuid,period_id:nullableuuid|
 POST /classes/{id}/copy|Copy teaching class configuration, shared collection links, question bank and unpublished assessments; no student data|name:string!,period_id:nullableuuid|

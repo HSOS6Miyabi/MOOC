@@ -159,3 +159,27 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `GET /api/v1/recycle-bin?kind=comment&offset=0`：读取当前账号有权限恢复的记录，每页 50 项。可省略 `kind` 以显示全部类型；支持 `collection`、`item`、`comment`、`assessment`、`question`、`faq`、`draft`、`conversation`、`asset`。返回 `items`、`has_more`、`retention_days`；每项包含类型、编号、名称、所属位置、删除时间、预计清理时间及可恢复状态。
 - `POST /api/v1/recycle-bin/{kind}/{id}/restore`：恢复当前账号有权限恢复的记录。上级集合或内容仍在回收站时须先恢复上级。到期清理后的记录无法恢复。安全考试期间禁止访问回收站。
 - 回收期限在管理员运行配置中通过 `ASSET_RECYCLE_DAYS` 设置，默认 90 天。已有内容删除接口将可恢复记录移入回收站。
+
+
+## 教务管理
+
+管理员可以导入机构账号、修改用户信息，以及维护组织机构和学年学期；教师和管理员可以管理其有权限的教学班。所有批量请求均在一个数据库事务中执行，任意记录校验失败时撤销该次请求的修改。
+
+| 方法与路径 | 参数及用途 |
+| --- | --- |
+| POST /admin/users/import | rows：账号、姓名、角色、身份来源、邮箱、学号、院系及组织机构编号；最多 1000 条 |
+| POST /admin/users/bulk | user_ids：账号编号列表；role、enabled、department、organization_id 为可选修改字段 |
+| GET /academic-catalog | 查询组织机构、学年与学期 |
+| POST /admin/academic-catalog | kind、name、parent_id、starts_on、ends_on；提供 id 可编辑，action=delete 可删除未被引用的记录 |
+| POST /classes/bulk | rows：name、description、owner_username、organization_id、period_id；最多 200 条 |
+| POST /classes/{id}/members/bulk | rows：username、role、status、approve_only；最多 1000 条 |
+| POST /classes/{id}/academic | organization_id、period_id；null 表示清除关联 |
+| POST /classes/{id}/copy | name、period_id；共享集合继续引用原内容，题库和活动复制为新记录，活动取消发布并清除开放时间 |
+| POST /classes/{id}/transfer | username：新负责人账号；原负责人保留协作教师身份 |
+| POST /collections/{id}/transfer | username、retain_collaboration：新负责人及是否保留原负责人的协作权限 |
+| POST /classes/{id}/delete | 负责人或管理员将教学班移入回收站 |
+| GET /recycle-bin?kind=class | 查询可恢复的教学班 |
+| POST /recycle-bin/class/{id}/restore | 恢复教学班及原成员关系 |
+| GET /classes/{id}/gradebook | 查询已发布活动的学生成绩、已评分总分和学习完成情况 |
+
+账号导入沿用现有 CAS/LDAP 认证，不设置额外密码。默认身份来源为 legacy；命名 CAS 来源使用其配置编号。停用账号会撤销登录会话及外部接入令牌。教学班自动清理使用系统设置中的回收站保留天数，独立共享集合及历史作答所需的记录继续保留。

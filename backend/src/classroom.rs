@@ -234,6 +234,15 @@ async fn update_role(
             .fetch_optional(&mut *tx)
             .await?;
     let (username, old_role) = old.ok_or(crate::domain::missing())?;
+    if role == "student" {
+        let owns: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM classes WHERE owner_id=$1 AND purged_at IS NULL) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=$1 AND purged_at IS NULL)")
+            .bind(target)
+            .fetch_one(&mut *tx)
+            .await?;
+        if owns {
+            return Err(bad("请先转移该账号负责的教学班和共享集合"));
+        }
+    }
     if username == "admin" {
         return Err(bad("不能修改系统初始管理员权限"));
     }

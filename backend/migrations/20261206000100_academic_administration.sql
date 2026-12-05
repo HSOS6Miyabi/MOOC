@@ -25,7 +25,7 @@ ALTER TABLE classes ADD COLUMN deleted_at timestamptz, ADD COLUMN purged_at time
 ALTER TABLE members ADD COLUMN recycle_status text;
 CREATE INDEX class_recycle_due ON classes(deleted_at) WHERE deleted_at IS NOT NULL AND purged_at IS NULL;
 
-CREATE OR REPLACE FUNCTION reset_member_joined_at() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION reset_member_joined_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status='active' AND NEW.role='student' AND (OLD.status <> 'active' OR OLD.role <> 'student')
        AND OLD.recycle_status IS NULL THEN
@@ -33,9 +33,9 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 
-CREATE FUNCTION guard_recycled_class_member() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE FUNCTION guard_recycled_class_member() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     removed_at timestamptz;
 BEGIN
@@ -45,11 +45,11 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER member_class_recycle_guard BEFORE INSERT OR UPDATE ON members
     FOR EACH ROW EXECUTE FUNCTION guard_recycled_class_member();
 
-CREATE FUNCTION guard_recycled_class_attempt() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE FUNCTION guard_recycled_class_attempt() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     removed_at timestamptz;
 BEGIN
@@ -60,7 +60,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER attempt_class_recycle_guard BEFORE INSERT ON attempts
     FOR EACH ROW EXECUTE FUNCTION guard_recycled_class_attempt();
 CREATE INDEX users_organization ON users(organization_id);
@@ -165,7 +165,7 @@ BEGIN
                 PERFORM management_error('不能修改当前账号或初始管理员的角色及状态');
             END IF;
             IF (role_name='student' OR body->>'enabled'='false') AND
-                (EXISTS(SELECT 1 FROM classes WHERE owner_id=target AND purged_at IS NULL) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=target AND NOT deleted)) THEN
+                (EXISTS(SELECT 1 FROM classes WHERE owner_id=target AND purged_at IS NULL) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=target AND purged_at IS NULL)) THEN
                 PERFORM management_error('请先转移该账号负责的教学班和共享集合');
             END IF;
             IF (role_name IS NOT NULL OR body->>'enabled'='false') AND active_restricted_exam(target) IS NOT NULL THEN
