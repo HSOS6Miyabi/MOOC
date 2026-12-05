@@ -4,6 +4,8 @@
 
 ## 站点与品牌配置（R45）
 
+公开首页轮播、平台介绍、教学场景以及登录表单使用统一的站点与品牌配置。
+
 - 管理员在系统管理的运行配置中管理站点名称、移动端简称、浏览器标题和描述、Logo、标签页图标、登录页和首页的标题及介绍、宣传语、登录按钮、工作区名称、页脚、MCP 与 OpenAPI 展示信息。
 - 配置存储于数据库；保存后当前页面更新，其他页面定期获取新配置。未登录用户只能读取公开品牌资料。图片经过格式、大小、解码尺寸检查并转换为无损 WebP，由本站提供访问。
 - 接口路径、资源标识、权限规则及固定业务操作名称保持稳定。验证入口为 Rust 单元测试和 `frontend/tests/branding_e2e.cjs`，当前状态为待测试。
@@ -194,3 +196,9 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 ## 多认证源与用户、课程管理（R39–R42）
 
 系统管理的运行配置提供传统 CAS、独立 CAS 认证源、单一 LDAP 目录和资料同步配置。CAS 认证源具有独立的登录入口、回调地址和账号标识；管理员可新增、编辑、启用、停用及检查连接。个人资料支持用户自行编辑及管理员维护，手动保存的字段不会被机构同步覆盖。系统管理员可进入非本人教学班的管理页面，并搜索和管理课程及资料集。专项验收入口为 tests/casdoor_identity_e2e.cjs，使用实际 Casdoor、OpenLDAP、PostgreSQL 和 Playwright。[CI #464 认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/job/145548106400) 通过 61 项应用检查及 2 项 OpenLDAP 初始化检查，并归档 28 张桌面与移动端截图。LDAP 允许分别保存和清除查询账号与密码，实际连接和登录时检查绑定凭据是否完整。
+
+## Docker Hub 镜像发布
+
+- `master` 分支 CI 的全部验证任务成功后，构建 Linux amd64 应用镜像并运行生产 Compose 部署测试。使用仓库 Secrets `DOCKER_USERNAME`、`DOCKER_PASSWORD` 发布 `mooc:latest` 和 `mooc:sha-<完整提交 SHA>`，重新拉取两个标签并检查镜像 ID。
+- API、存储初始化、媒体 Worker 及判题 Worker 共用 `SMARTCOURSE_IMAGE` 配置；本地源码构建默认使用 `smartcourse:local`，生产部署可直接拉取指定 Docker Hub 镜像。
+- 状态：待测试（首次 Docker Hub 发布与重新拉取验证）。部署命令见 [部署与恢复](DEPLOYMENT.md)。

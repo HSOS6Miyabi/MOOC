@@ -433,7 +433,7 @@ pub async fn handle(
     let capabilities =
         json!({"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}});
     let branding = crate::branding::load(&app).await?;
-    let site_name = branding["name"].as_str().unwrap_or("SmartCourse");
+    let site_name = branding["name"].as_str().unwrap_or("智慧课程平台");
     let mcp_name = branding["mcp_name"].as_str().unwrap_or(site_name);
     let logo_url = branding["logo_url"]
         .as_str()

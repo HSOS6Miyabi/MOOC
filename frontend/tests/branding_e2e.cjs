@@ -17,7 +17,7 @@ const config={
  SITE_LOGIN_TITLE:'探索知识\n启迪未来',SITE_LOGIN_DESCRIPTION:'课程、实践和交流汇聚于此。',SITE_LOGIN_BADGE:'求知 · 实践 · 创新',SITE_LOGIN_FORM_TITLE:'登录示范大学教学平台',SITE_LOGIN_FORM_DESCRIPTION:'请使用学校统一账号登录。',SITE_LOGIN_BUTTON:'进入平台',
  SITE_HOME_TITLE:'我的学习与教学',SITE_HOME_EYEBROW:'学习与实践',SITE_HOME_DESCRIPTION:'探索课程，开展教学与实践。',
  SITE_WORKSPACE_LABEL:'教学门户',SITE_WORKSPACE_TAGLINE:'教学相长',SITE_FOOTER:'© 示范大学 教学服务中心',
- SITE_API_TITLE:'示范大学教学 API',SITE_API_DESCRIPTION:'教学应用开放接口。',SITE_MCP_NAME:'Example University MCP',SITE_MCP_DESCRIPTION:'示范大学 AI 接入服务。'
+ SITE_LANDING_SLIDE_1_TITLE:'示范大学课程\n开启新旅程',SITE_LANDING_SLIDE_1_DESCRIPTION:'可配置的公开首页介绍。',SITE_LANDING_SLIDE_2_TITLE:'示范大学 AI\n智能学习',SITE_LANDING_FEATURES_TITLE:'平台教学能力\n覆盖教学过程',SITE_LANDING_FEATURE_1_TITLE:'示范大学课程资料',SITE_LANDING_EXPERIENCE_TITLE:'面向师生的教学场景',SITE_LANDING_STUDENT_TITLE:'学生学习服务',SITE_API_TITLE:'示范大学教学 API',SITE_API_DESCRIPTION:'教学应用开放接口。',SITE_MCP_NAME:'Example University MCP',SITE_MCP_DESCRIPTION:'示范大学 AI 接入服务。'
 };
 async function api(role,path,method='GET',body,expected=200,token){
  const response=await fetch(origin+'/api/v1'+path,{method,headers:{...(role?{cookie:'smartcourse_session='+sessions[role]}:{}),...(token?{authorization:'Bearer '+token}:{}),origin,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -45,7 +45,7 @@ async function main(){
  sql('BEGIN; INSERT INTO users(id,username,display_name,platform_role) VALUES '+roles.map(r=>"('"+users[r]+"','branding-"+users[r]+"','品牌测试"+r+"','"+r+"')").join(',')+'; INSERT INTO sessions(token,user_id,expires_at) VALUES '+roles.map(r=>"('"+sessions[r]+"','"+users[r]+"',now()+interval '1 day')").join(',')+'; COMMIT;');
  try{
   const initial=await api(null,'/auth/branding');
-  check(Object.keys(initial).length===22&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
+  check(Object.keys(initial).length===23&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
   await api(null,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},401);
   for(const role of ['teacher','student'])await api(role,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},403);
   for(const values of [{SITE_NAME:' '},{SITE_NAME:'a'.repeat(81)},{SITE_NAME:'bad\u0000value'},{SITE_LOGO:'https://example.invalid/logo.png'},{SITE_LOGO:'data:image/svg+xml;base64,PHN2Zz4='},{SITE_FAVICON:'data:image/png;base64,AAAA'}]){
@@ -62,7 +62,10 @@ async function main(){
    ['站点标识',['SITE_NAME','SITE_SHORT_NAME','SITE_BROWSER_TITLE','SITE_DESCRIPTION']],
    ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON']],
    ['教学工作区',['SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']],
-   ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']]
+   ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']],
+   ['公开首页轮播',['SITE_LANDING_SLIDE_1_TITLE','SITE_LANDING_SLIDE_1_DESCRIPTION','SITE_LANDING_SLIDE_2_TITLE']],
+   ['公开首页平台介绍',['SITE_LANDING_FEATURES_TITLE','SITE_LANDING_FEATURE_1_TITLE']],
+   ['公开首页教学场景',['SITE_LANDING_EXPERIENCE_TITLE','SITE_LANDING_STUDENT_TITLE']]
   ];
   for(const [section,keys] of sections){
    await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
@@ -99,18 +102,30 @@ async function main(){
    await snap(page,'settings-section-'+suffix+'-desktop',1440,900);
    await snap(page,'settings-section-'+suffix+'-mobile',390,844);
   }
-  const guest=await context(browser),login=await guest.newPage();
+  const guest=await context(browser),login=await guest.newPage();await login.emulateMedia({reducedMotion:'reduce'});
   await login.goto(origin);await login.getByRole('heading',{name:config.SITE_LOGIN_FORM_TITLE,exact:true}).waitFor();
   check(await login.title()===config.SITE_BROWSER_TITLE,'guest browser title');
   check(await login.locator('meta[name="description"]').getAttribute('content')===config.SITE_DESCRIPTION,'guest page description');
   check((await login.locator('link[rel="icon"]').getAttribute('href')).includes(publicData.favicon_url),'guest favicon');
   await login.waitForFunction(()=>{const img=document.querySelector('.site-logo');return img?.complete&&img.naturalWidth>0;});
-  check(await login.locator('.site-logo').evaluate(img=>img.complete&&img.naturalWidth>0),'guest logo renders');
+  check(await login.locator('.landing-header .site-logo').evaluate(img=>img.complete&&img.naturalWidth>0),'guest logo renders');
   check(await login.getByRole('heading',{name:'探索知识 启迪未来'}).count()===1,'guest login title');
+  check(await login.locator('.landing-header .site-brand-name').innerText()===config.SITE_NAME,'public homepage brand name');
+  check(await login.locator('.landing-footer .site-brand-name').innerText()===config.SITE_NAME,'public footer brand name');
+  check(await login.getByRole('heading',{name:'示范大学课程开启新旅程'}).count()===1,'public hero configurable title');
+  check(await login.getByText(config.SITE_LANDING_SLIDE_1_DESCRIPTION,{exact:true}).count()===1,'public hero configurable introduction');
+  await login.getByRole('button',{name:'下一张',exact:true}).click();
+  await login.getByRole('heading',{name:'示范大学 AI智能学习'}).waitFor();
+  await login.getByRole('button',{name:'上一张',exact:true}).click();
+  check(await login.getByRole('heading',{name:'平台教学能力覆盖教学过程'}).count()===1,'public features configurable title');
+  check(await login.getByRole('heading',{name:'示范大学课程资料'}).count()===1,'public feature configurable name');
+  check(await login.getByRole('heading',{name:'面向师生的教学场景'}).count()===1,'public experience configurable title');
+  check(await login.getByRole('heading',{name:'学生学习服务'}).count()===1,'public role configurable title');
   check(await login.getByText(config.SITE_LOGIN_BADGE,{exact:true}).isVisible(),'guest tagline');
   check(await login.getByRole('button',{name:config.SITE_LOGIN_BUTTON,exact:true}).isVisible(),'guest login button');
   check(await login.locator('.site-footer').innerText()===config.SITE_FOOTER,'guest footer');
   await snap(login,'login-desktop',1440,900);await snap(login,'login-mobile',390,844);await snap(login,'login-narrow',320,720);
+  await login.locator('#login').scrollIntoViewIfNeeded();await capture(login,'login-form-narrow');
   for(const role of ['teacher','student']){
    const user=await context(browser,role),p=await user.newPage();await p.goto(origin);
    await p.getByRole('heading',{name:config.SITE_HOME_TITLE,exact:true}).waitFor();

@@ -1,6 +1,6 @@
 services:
   storage-init:
-    image: smartcourse:local
+    image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     user: "0:0"
     entrypoint: ["chown"]
     command: ["-R", "10001:10001", "/data"]
@@ -9,7 +9,7 @@ services:
     restart: "no"
   api:
     build: .
-    image: smartcourse:local
+    image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     environment:
       DATABASE_URL: postgres://smartcourse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/smartcourse
       STORAGE_PATH: /data
@@ -67,7 +67,7 @@ services:
       retries: 10
     restart: unless-stopped
   worker:
-    image: smartcourse:local
+    image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     command: ["worker"]
     environment:
       DATABASE_URL: postgres://smartcourse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/smartcourse
