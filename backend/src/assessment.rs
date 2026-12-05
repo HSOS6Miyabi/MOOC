@@ -404,12 +404,12 @@ async fn normalize_question_attachments(
                     FROM assessments e
                     CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
                     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-                    WHERE e.class_id=$1 AND attachment->>'id'=$2
+                    WHERE e.class_id=$1 AND NOT e.deleted AND attachment->>'id'=$2
                 ) OR EXISTS(
                     SELECT 1
                     FROM question_bank b
                     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
-                    WHERE b.class_id=$1 AND attachment->>'id'=$2
+                    WHERE b.class_id=$1 AND b.deleted_at IS NULL AND attachment->>'id'=$2
                 )",
             )
             .bind(class)
@@ -545,7 +545,7 @@ async fn bank(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'spec',spec) FROM question_bank WHERE class_id=$1 AND ($2::text IS NULL OR spec->>'type'=$2) AND ($3::text IS NULL OR spec->>'difficulty'=$3) AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(COALESCE(spec->'topics','[]'::jsonb)) topic WHERE topic=$4)) ORDER BY created_at DESC")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'spec',spec) FROM question_bank WHERE class_id=$1 AND deleted_at IS NULL AND ($2::text IS NULL OR spec->>'type'=$2) AND ($3::text IS NULL OR spec->>'difficulty'=$3) AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(COALESCE(spec->'topics','[]'::jsonb)) topic WHERE topic=$4)) ORDER BY created_at DESC")
         .bind(class)
         .bind(options.question_type.as_deref())
         .bind(options.difficulty.as_deref())
@@ -585,7 +585,7 @@ async fn bank_update(
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
-    let result = sqlx::query("UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2")
+    let result = sqlx::query("UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL")
         .bind(class)
         .bind(id)
         .bind(spec)
@@ -603,7 +603,7 @@ async fn bank_delete(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    sqlx::query("DELETE FROM question_bank WHERE class_id=$1 AND id=$2")
+    sqlx::query("UPDATE question_bank SET deleted_at=now() WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL")
         .bind(class)
         .bind(id)
         .execute(&app.db)
@@ -625,7 +625,7 @@ async fn list(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
     let manager = auth::class_access(&app, &user, class, true).await.is_ok();
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'title',a.title,'mode',a.mode,'published',a.published,'deleted',a.deleted,'config',a.config,'question_count',jsonb_array_length(a.questions),'revision',a.revision,'attempt_count',(SELECT count(*) FROM attempts WHERE assessment_id=a.id AND user_id=$3)) FROM assessments a WHERE class_id=$1 AND (NOT deleted OR ($2 AND $4)) AND ($2 OR published) ORDER BY created_at DESC").bind(class).bind(manager).bind(user.id).bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'title',a.title,'mode',a.mode,'published',a.published,'deleted',a.deleted,'config',a.config,'question_count',jsonb_array_length(a.questions),'revision',a.revision,'attempt_count',(SELECT count(*) FROM attempts WHERE assessment_id=a.id AND user_id=$3)) FROM assessments a WHERE class_id=$1 AND purged_at IS NULL AND (NOT deleted OR ($2 AND $4)) AND ($2 OR published) ORDER BY created_at DESC").bind(class).bind(manager).bind(user.id).bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
     let rows: Vec<Value> = rows
         .into_iter()
         .map(|mut value| {
@@ -766,6 +766,9 @@ async fn detail(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let row = exam_access(&app, &user, id, false).await?;
+    if row.get::<Option<DateTime<Utc>>, _>("purged_at").is_some() {
+        return Err(missing());
+    }
     let manager = auth::class_access(&app, &user, row.get("class_id"), true)
         .await
         .is_ok();
