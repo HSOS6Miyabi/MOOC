@@ -28,6 +28,8 @@ fn build() -> Value {
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
         ("/admin/ai-settings", "get patch", "Administration"),
+        ("/admin/runtime-settings", "get patch", "Administration"),
+        ("/admin/runtime-settings/test", "post", "Administration"),
         ("/admin/storage", "get post", "Administration"),
         ("/admin/storage/default", "post", "Administration"),
         ("/admin/storage/{id}", "patch", "Administration"),

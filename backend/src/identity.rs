@@ -1,3 +1,4 @@
+use crate::runtime_settings::{self, RuntimeSettings};
 use crate::{
     App,
     auth::User,
@@ -22,11 +23,11 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/auth/cas", get(cas_start))
         .route("/auth/cas/callback", get(cas_callback))
 }
-fn configured(key: &str) -> bool {
-    std::env::var(key).is_ok_and(|s| !s.trim().is_empty())
-}
-async fn options() -> Json<Value> {
-    Json(json!({"cas":configured("CAS_URL"),"ldap":configured("LDAP_URL")}))
+async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
+    let config = runtime_settings::load(&app).await?;
+    Ok(Json(
+        json!({"cas":!config.text("CAS_URL").trim().is_empty(),"ldap":!config.text("LDAP_URL").trim().is_empty()}),
+    ))
 }
 
 pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
@@ -61,12 +62,14 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
 }
 
 async fn directory(
+    config: &RuntimeSettings,
     username: &str,
     password: Option<&str>,
 ) -> anyhow::Result<HashMap<String, Vec<String>>> {
     use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
-    let address = std::env::var("LDAP_URL")?;
-    let insecure = std::env::var("LDAP_ALLOW_INSECURE").as_deref() == Ok("true");
+    let address = config.text("LDAP_URL");
+    anyhow::ensure!(!address.trim().is_empty(), "LDAP is not configured");
+    let insecure = config.flag("LDAP_ALLOW_INSECURE");
     let starttls = !address.starts_with("ldaps://") && !insecure;
     let settings = LdapConnSettings::new()
         .set_conn_timeout(std::time::Duration::from_secs(10))
@@ -74,26 +77,28 @@ async fn directory(
     let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &address).await?;
     ldap3::drive!(connection);
     ldap.simple_bind(
-        &std::env::var("LDAP_BIND_DN").unwrap_or_default(),
-        &std::env::var("LDAP_BIND_PASSWORD").unwrap_or_default(),
+        &config.text("LDAP_BIND_DN"),
+        &config.text("LDAP_BIND_PASSWORD"),
     )
     .await?
     .success()?;
-    let login_attribute = std::env::var("LDAP_USER_ATTRIBUTE").unwrap_or("uid".into());
-    let identity_attribute = std::env::var("LDAP_IDENTITY_ATTRIBUTE").unwrap_or("uid".into());
-    let attribute = if password.is_some() {
-        login_attribute.clone()
+    let login_attribute = config.text("LDAP_USER_ATTRIBUTE");
+    let identity_attribute = config.text("LDAP_IDENTITY_ATTRIBUTE");
+    let cas_attribute = config.text("LDAP_CAS_ATTRIBUTE");
+    let attribute = if password.is_some() || cas_attribute.is_empty() {
+        login_attribute
     } else {
-        std::env::var("LDAP_CAS_ATTRIBUTE").unwrap_or(login_attribute)
+        cas_attribute
     };
     anyhow::ensure!(
-        attribute
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        !attribute.is_empty()
+            && attribute
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-'),
         "invalid LDAP attribute"
     );
     let filter = format!("({}={})", attribute, ldap3::ldap_escape(username));
-    let mappings = field_mappings("LDAP");
+    let mappings = field_mappings(config, "LDAP");
     let mut requested = vec![attribute.as_str(), identity_attribute.as_str(), "uid", "cn"];
     for (_, source) in &mappings {
         if !requested.contains(&source.as_str()) {
@@ -102,7 +107,7 @@ async fn directory(
     }
     let (entries, _) = ldap
         .search(
-            &std::env::var("LDAP_BASE_DN")?,
+            &config.text("LDAP_BASE_DN"),
             Scope::Subtree,
             &filter,
             requested,
@@ -116,18 +121,19 @@ async fn directory(
         ldap.simple_bind(&entry.dn, password).await?.success()?;
     }
     ldap.unbind().await?;
-    let mut attrs = normalize_fields(entry.attrs, "LDAP");
-    let canonical = attrs
+    let canonical = entry
+        .attrs
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(&identity_attribute))
         .and_then(|(_, v)| v.first())
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("LDAP stable identity attribute missing"))?;
+    let mut attrs = normalize_fields(entry.attrs, config, "LDAP");
     attrs.insert("_username".into(), vec![canonical]);
     Ok(attrs)
 }
 
-fn field_mappings(prefix: &str) -> Vec<(&'static str, String)> {
+fn field_mappings(config: &RuntimeSettings, prefix: &str) -> Vec<(&'static str, String)> {
     [
         ("displayName", "DISPLAY_NAME_ATTRIBUTE", "displayName"),
         ("mail", "EMAIL_ATTRIBUTE", "mail"),
@@ -139,19 +145,15 @@ fn field_mappings(prefix: &str) -> Vec<(&'static str, String)> {
         ),
     ]
     .into_iter()
-    .map(|(target, key, default)| {
-        (
-            target,
-            std::env::var(format!("{prefix}_{key}")).unwrap_or(default.into()),
-        )
-    })
+    .map(|(target, key, _)| (target, config.text(&format!("{prefix}_{key}"))))
     .collect()
 }
 fn normalize_fields(
     mut attrs: HashMap<String, Vec<String>>,
+    config: &RuntimeSettings,
     prefix: &str,
 ) -> HashMap<String, Vec<String>> {
-    for (target, source) in field_mappings(prefix) {
+    for (target, source) in field_mappings(config, prefix) {
         if let Some(value) = attrs
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(&source))
@@ -163,7 +165,10 @@ fn normalize_fields(
     attrs
 }
 
-fn cas_attributes(xml: &str) -> anyhow::Result<HashMap<String, Vec<String>>> {
+fn cas_attributes(
+    xml: &str,
+    config: &RuntimeSettings,
+) -> anyhow::Result<HashMap<String, Vec<String>>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -196,10 +201,15 @@ fn cas_attributes(xml: &str) -> anyhow::Result<HashMap<String, Vec<String>>> {
         }
     }
     attrs.remove("_username");
-    Ok(normalize_fields(attrs, "CAS"))
+    Ok(normalize_fields(attrs, config, "CAS"))
 }
 
-async fn upsert(app: &App, username: &str, attrs: HashMap<String, Vec<String>>) -> Result<User> {
+async fn upsert(
+    app: &App,
+    config: &RuntimeSettings,
+    username: &str,
+    attrs: HashMap<String, Vec<String>>,
+) -> Result<User> {
     let username = attrs
         .get("_username")
         .and_then(|v| v.first())
@@ -220,9 +230,7 @@ async fn upsert(app: &App, username: &str, attrs: HashMap<String, Vec<String>>) 
     if name.is_empty() {
         name = field("cn");
     }
-    let sync_mode = std::env::var("IDENTITY_SYNC_MODE")
-        .unwrap_or_else(|_| "refresh".into())
-        .to_ascii_lowercase();
+    let sync_mode = config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase();
     if !["refresh", "fill_missing", "preserve"].contains(&sync_mode.as_str()) {
         return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
     }
@@ -240,11 +248,14 @@ async fn ldap_login(
         return Err(forbidden());
     }
     let password = crate::domain::required(&body, "password")?;
-    let attrs = directory(username, Some(password)).await.map_err(|e| {
-        tracing::warn!(error=%e,"LDAP authentication failed");
-        forbidden()
-    })?;
-    let user = upsert(&app, username, attrs).await?;
+    let config = runtime_settings::load(&app).await?;
+    let attrs = directory(&config, username, Some(password))
+        .await
+        .map_err(|e| {
+            tracing::warn!(error=%e,"LDAP authentication failed");
+            forbidden()
+        })?;
+    let user = upsert(&app, &config, username, attrs).await?;
     session(&app, user).await
 }
 
@@ -273,8 +284,12 @@ async fn cas_start(
     State(app): State<Arc<App>>,
     Query(query): Query<CasStart>,
 ) -> Result<(HeaderMap, Redirect)> {
-    let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
-    let nonce = Uuid::new_v4().simple().to_string();
+    let config = runtime_settings::load(&app).await?;
+    let base = config.text("CAS_URL");
+    if base.trim().is_empty() {
+        return Err(bad("尚未配置 CAS"));
+    }
+    let nonce = format!("{}-{}", Uuid::new_v4().simple(), config.identity_revision());
     let return_to = cas_return_to(query.return_to.as_deref());
     let mut service_url = url::Url::parse(&format!(
         "{}/api/v1/auth/cas/callback",
@@ -322,6 +337,13 @@ async fn cas_callback(
     if cookie != Some(query.state.as_str()) {
         return Err(forbidden());
     }
+    let config = runtime_settings::load(&app).await?;
+    if !query
+        .state
+        .ends_with(&format!("-{}", config.identity_revision()))
+    {
+        return Err(forbidden());
+    }
     let service: Option<String> = sqlx::query_scalar(
         "DELETE FROM login_flows WHERE nonce=$1 AND expires_at>now() RETURNING service_url",
     )
@@ -337,8 +359,11 @@ async fn cas_callback(
                 .map(|(_, value)| cas_return_to(Some(value.as_ref())))
         })
         .unwrap_or_else(|| "/".into());
-    let base = std::env::var("CAS_URL").map_err(|_| bad("尚未配置 CAS"))?;
-    let endpoint = std::env::var("CAS_VALIDATION_PATH").unwrap_or("p3/serviceValidate".into());
+    let base = config.text("CAS_URL");
+    if base.trim().is_empty() {
+        return Err(bad("尚未配置 CAS"));
+    }
+    let endpoint = config.text("CAS_VALIDATION_PATH");
     let response = app
         .http
         .get(format!(
@@ -373,9 +398,9 @@ async fn cas_callback(
     if username == "admin" || username.is_empty() {
         return Err(forbidden());
     }
-    let mut attrs = cas_attributes(&xml).map_err(|_| forbidden())?;
-    if configured("LDAP_URL") {
-        match directory(&username, None).await {
+    let mut attrs = cas_attributes(&xml, &config).map_err(|_| forbidden())?;
+    if !config.text("LDAP_URL").trim().is_empty() {
+        match directory(&config, &username, None).await {
             Ok(directory) => {
                 for (key, value) in directory {
                     if attrs
@@ -389,7 +414,67 @@ async fn cas_callback(
             Err(error) => tracing::warn!(%error,"LDAP profile enrichment unavailable"),
         }
     }
-    let user = upsert(&app, &username, attrs).await?;
+    let user = upsert(&app, &config, &username, attrs).await?;
     let (headers, _) = session(&app, user).await?;
     Ok((headers, Redirect::to(&return_to)))
+}
+
+pub(crate) async fn test_ldap(config: &RuntimeSettings) -> bool {
+    use ldap3::{LdapConnAsync, LdapConnSettings, Scope};
+    let address = config.text("LDAP_URL");
+    if address.is_empty() || config.text("LDAP_BASE_DN").is_empty() {
+        return false;
+    }
+    let result = async {
+        let settings = LdapConnSettings::new()
+            .set_conn_timeout(std::time::Duration::from_secs(10))
+            .set_starttls(!address.starts_with("ldaps://") && !config.flag("LDAP_ALLOW_INSECURE"));
+        let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &address).await?;
+        ldap3::drive!(connection);
+        ldap.simple_bind(
+            &config.text("LDAP_BIND_DN"),
+            &config.text("LDAP_BIND_PASSWORD"),
+        )
+        .await?
+        .success()?;
+        let (entries, _) = ldap
+            .search(
+                &config.text("LDAP_BASE_DN"),
+                Scope::Base,
+                "(objectClass=*)",
+                vec!["1.1"],
+            )
+            .await?
+            .success()?;
+        ldap.unbind().await?;
+        Ok::<bool, anyhow::Error>(entries.len() == 1)
+    };
+    matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(15), result).await,
+        Ok(Ok(true))
+    )
+}
+
+pub(crate) async fn test_cas(app: &App, config: &RuntimeSettings) -> bool {
+    let base = config.text("CAS_URL");
+    if base.is_empty() {
+        return false;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    else {
+        return false;
+    };
+    let service = format!(
+        "{}/api/v1/auth/cas/callback",
+        app.public_url.trim_end_matches('/')
+    );
+    client
+        .get(format!("{}/login", base.trim_end_matches('/')))
+        .query(&[("service", service)])
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success() || response.status().is_redirection())
 }

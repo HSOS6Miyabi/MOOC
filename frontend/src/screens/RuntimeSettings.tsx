@@ -1,0 +1,120 @@
+import {useCallback,useEffect,useState,type FormEvent} from 'react';
+import {RefreshCw,Settings2,ShieldCheck} from 'lucide-react';
+import {request} from '../lib/api';
+import {Panel,ErrorMessage} from '../components/ui';
+import SettingsNavigation from '../components/SettingsNavigation';
+
+type Setting={key:string;group:string;label:string;kind:string;help:string;source:'saved'|'environment'|'default';value:string|number|boolean|null;configured?:boolean;min?:number;max?:number;options?:{value:string;label:string}[]};
+type RuntimeData={fields:Setting[];public_url:string};
+type Draft=Record<string,string|boolean>;
+const groups=[{id:'identity',label:'身份认证'},{id:'integrations',label:'外部服务'},{id:'ai',label:'AI 策略'},{id:'workers',label:'任务与并发'},{id:'retention',label:'资源保留'},{id:'deployment',label:'基础部署'}];
+const sourceLabels={saved:'已保存',environment:'部署环境',default:'程序默认'};
+const help:Record<string,string>={
+ identity:'配置机构单点登录、目录认证与资料同步。',
+ integrations:'配置 Dify 许可地址与 Java 判题服务。',
+ ai:'设置机构教学、代码审阅和模型请求策略。',
+ workers:'新请求和下一次任务调度采用保存后的设置。',
+ retention:'缩短保留期限可能永久删除已到期的资源，请先备份。'
+};
+
+export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
+ const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing;
+ useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
+ useEffect(()=>{onBusyChange(saving||!!testing);return()=>onBusyChange(false);},[saving,testing,onBusyChange]);
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  setLoading(true);setError('');setNotice('');
+  try{const value=await request<RuntimeData>('/admin/runtime-settings','GET',undefined,signal);if(!signal?.aborted){setData(value);setDraft({});setReset([]);}}
+  catch(e){if(!signal?.aborted)setError((e as Error).message);}
+  finally{if(!signal?.aborted)setLoading(false);}
+ },[]);
+ useEffect(()=>{const controller=new AbortController();void load(controller.signal);return()=>controller.abort();},[load]);
+ function discard(){setDraft({});setReset([]);setError('');setNotice('');}
+ function edit(field:Setting,value:string|boolean){
+  setReset(current=>current.filter(k=>k!==field.key));
+  setDraft(current=>{
+   const next={...current};
+   if((field.kind==='secret'&&value==='')||(field.kind==='boolean'?value===field.value:String(value)===String(field.value??'')))delete next[field.key];
+   else next[field.key]=value;
+   return next;
+  });
+  setNotice('');
+ }
+ function clearSecret(field:Setting){setReset(current=>current.filter(k=>k!==field.key));setDraft(current=>({...current,[field.key]:''}));setNotice('');}
+ function resetField(field:Setting){
+  setDraft(current=>{const next={...current};delete next[field.key];return next;});
+  setReset(current=>current.includes(field.key)||field.source!=='saved'?current.filter(k=>k!==field.key):[...current,field.key]);setNotice('');
+ }
+ async function save(event:FormEvent){
+  event.preventDefault();if(!data||!dirty||busy)return;
+  const values:Record<string,string|number|boolean>={};
+  for(const [key,value] of Object.entries(draft)){
+   const field=data.fields.find(f=>f.key===key)!;
+   if(field.kind==='integer'){
+    const number=Number(value);
+    if(String(value).trim()===''||!Number.isInteger(number)||number<(field.min??-Infinity)||number>(field.max??Infinity)){setError(field.label+'必须为规定范围内的整数。');return;}
+    values[key]=number;
+   }else values[key]=value;
+  }
+  if(group==='identity'&&!window.confirm('保存身份认证配置后，新登录将使用此配置。请确认服务地址及身份属性正确。'))return;
+  if(group==='retention'&&!window.confirm('资源清理将使用新的保留期限。请确认已备份需要保留的文件。'))return;
+  setSaving(true);setError('');setNotice('');
+  try{setData(await request<RuntimeData>('/admin/runtime-settings','PATCH',{values,reset}));setDraft({});setReset([]);setNotice('运行配置已保存。');}
+  catch(e){setError((e as Error).message);}finally{setSaving(false);}
+ }
+ async function test(service:string){
+  if(busy||dirty)return;
+  setTesting(service);setError('');setNotice('');
+  try{
+   const result=await request<{ok:boolean}>('/admin/runtime-settings/test','POST',{service});
+   const label=service==='cas'?'CAS':service==='ldap'?'LDAP':'Piston';
+   if(result.ok)setNotice(label+' 连接检查通过。');else setError(label+' 连接检查失败，请检查已保存的服务地址、认证参数及网络。');
+  }catch(e){setError((e as Error).message);}finally{setTesting('');}
+ }
+ const list=data?.fields.filter(field=>field.group===group)??[];
+ function control(field:Setting){
+  const hasDraft=Object.hasOwn(draft,field.key),resetting=reset.includes(field.key);
+  const value=hasDraft?draft[field.key]:field.kind==='secret'?'':field.value;
+  const id='runtime-'+field.key;
+  const described=id+'-help';
+  const disabled=busy||resetting;
+  const label=field.label;
+  return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
+   <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
+   {field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
+    field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
+    ['prompt','urls'].includes(field.kind)?<textarea id={id} aria-describedby={described} rows={field.kind==='urls'?4:5} maxLength={field.kind==='prompt'?4000:16384} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}/>:
+    <input id={id} aria-describedby={described} type={field.kind==='secret'?'password':field.kind==='integer'?'number':field.kind==='http_url'?'url':'text'} autoComplete={field.kind==='secret'?'new-password':'off'} min={field.min} max={field.max} step={field.kind==='integer'?1:undefined} required={field.kind==='integer'} value={String(value??'')} disabled={disabled} placeholder={field.kind==='secret'?(field.configured?'已配置，留空保持不变':'尚未配置'):undefined} onChange={e=>edit(field,e.target.value)}/>}
+   <div id={described} className="runtime-setting-help">{field.help}{field.kind==='integer'&&<span>允许范围：{field.min} 至 {field.max}。</span>}</div>
+   <div className="runtime-setting-footer"><code>{field.key}</code><div className="runtime-field-actions">
+    {field.kind==='secret'&&(field.configured||hasDraft)&&!resetting&&<button type="button" className="text-button" disabled={busy} aria-label={'清除 '+label} onClick={()=>clearSecret(field)}>清除密码</button>}
+    {(field.source==='saved'||hasDraft||resetting)&&<button type="button" className="text-button" disabled={busy} aria-label={(resetting?'取消恢复 ':'恢复部署配置 ')+label} onClick={()=>resetField(field)}>{resetting?'取消恢复':field.source==='saved'?'恢复部署配置':'撤销修改'}</button>}
+   </div></div>
+  </div>;
+ }
+ return <div className="runtime-settings">
+  <SettingsNavigation label="运行配置分类" disabled={busy} value={group} onChange={next=>{if(next===group||busy)return;if(dirty&&!window.confirm('当前分类有未保存的修改，是否放弃？'))return;discard();setGroup(next);}} items={groups}/>
+  <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  {loading?<Panel><p role="status">正在读取运行配置…</p></Panel>:!data?<Panel><button type="button" className="secondary" onClick={()=>void load()}>重新读取配置</button></Panel>:group==='deployment'?<Panel title="基础部署配置">
+   <p className="muted">以下参数决定程序启动、网络边界、数据存储及执行环境，应由部署人员管理。页面不会读取数据库密码、管理员密钥或节点文件路径。</p>
+   <dl className="runtime-deploy-list"><div><dt>当前公开访问地址</dt><dd>{data.public_url}</dd></div><div><dt>数据库与持久存储</dt><dd>数据库连接、数据库密码、存储目录及共享挂载</dd></div><div><dt>网络与 HTTPS</dt><dd>监听地址、反向代理、域名、证书及容器端口</dd></div><div><dt>应急登录与日志</dt><dd>应急管理员密钥、服务日志级别</dd></div><div><dt>执行节点</dt><dd>Worker 角色、容器镜像、FFmpeg、FFprobe、LibreOffice 安装路径及 GPU 设备</dd></div></dl>
+  </Panel>:<form onSubmit={save}>
+   <Panel title={groups.find(item=>item.id===group)?.label}>
+    <div className="runtime-intro"><p className="muted">{help[group]}</p><details><summary>配置说明</summary><p className="muted">已保存的配置优先于环境变量。恢复部署配置后，各节点使用自身环境变量或程序默认值。{group==='identity'?'修改身份配置后，尚未完成的 CAS 登录需要重新开始；应急管理员入口始终保留。':group==='integrations'?'Dify 许可地址供教师选择。判题服务须由各判题 Worker 访问，连接测试从 API 服务发起。':group==='ai'?'模型地址、名称、密钥和调用额度在 AI 服务页面配置。':group==='workers'?'正在执行的任务继续完成。未保存的参数仍可使用各节点环境变量。':''}</p></details></div>
+    {group==='identity'?<>
+     <div className="runtime-identity-nav" role="group" aria-label="身份认证分类">{[{id:'cas',label:'CAS 单点登录'},{id:'ldap',label:'LDAP 目录认证'},{id:'sync',label:'资料同步'}].map(item=><button type="button" key={item.id} className={identitySection===item.id?'':'secondary'} aria-pressed={identitySection===item.id} disabled={busy} onClick={()=>setIdentitySection(item.id)}>{item.label}</button>)}</div>
+     {identitySection==='cas'?<>
+      <div className="runtime-grid">{list.filter(f=>f.key.startsWith('CAS_')).map(control)}</div>
+      <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('cas')}>{testing==='cas'?'正在测试…':'测试已保存的 CAS 配置'}</button></div>
+     </>:identitySection==='ldap'?<>
+      <div className="runtime-grid">{list.filter(f=>f.key.startsWith('LDAP_')).map(control)}</div>
+      <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
+     </>:<div className="runtime-grid">{list.filter(f=>f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}
+    </>:<div className="runtime-grid">{list.map(control)}</div>}
+    {group==='integrations'&&<div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('piston')}>{testing==='piston'?'正在测试…':'测试已保存的判题配置'}</button></div>}
+   </Panel>
+   <div className={"runtime-save-bar"+(dirty?" runtime-save-bar-dirty":"")}><span className="muted">{dirty?'待保存 '+(Object.keys(draft).length+reset.length)+' 项配置':'配置已同步'}</span><div className="actions workspace-actions"><button type="button" className="secondary" disabled={busy||!dirty} onClick={discard}>取消修改</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void load()}><RefreshCw size={15}/>刷新</button><button type="submit" disabled={busy||!dirty}><Settings2 size={16}/>{saving?'正在保存…':'保存运行配置'}</button></div></div>
+   {group==='identity'&&<p className="runtime-safe-hint muted"><ShieldCheck size={16}/>应急管理员密钥不受本页配置影响。</p>}
+  </form>}
+ </div>;
+}

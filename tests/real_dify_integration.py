@@ -224,10 +224,25 @@ def ask(cid, question, context=None, who=fixture.student):
 
 def run_mooc(dataset, other_dataset, dataset_key, app, app_key):
     fixture.seed()
+    admin_id, admin_token = str(uuid.uuid4()), str(uuid.uuid4())
+    fixture.tokens[admin_id] = admin_token
+    fixture.sql(f"""
+INSERT INTO users(id,username,display_name,platform_role)
+ VALUES('{admin_id}','dify-admin-{admin_id}','Dify integration administrator','admin');
+INSERT INTO sessions(token,user_id,expires_at) VALUES('{admin_token}','{admin_id}',now()+interval '1 day');
+""")
+    runtime_path = "/admin/runtime-settings"
+    mooc(runtime_path, admin_id, "PATCH", {"values": {"DIFY_ALLOWED_BASE_URLS": ""}})
     cls = fixture.class_id
     path = "/classes/" + cls + "/dify"
     cfg = {"enabled": True, "base_url": DIFY + "/v1", "mode": "dataset", "dataset_id": dataset,
            "api_key": dataset_key, "inputs": {}}
+    check("Saved empty Dify approval list overrides the deployment environment",
+          mooc(path)["allowed_base_urls"] == [])
+    mooc(path, fixture.teacher, "PATCH", cfg, 400)
+    mooc(runtime_path, admin_id, "PATCH", {"values": {"DIFY_ALLOWED_BASE_URLS": DIFY + "/v1", "DIFY_CHAT_TIMEOUT_SECONDS": 300}})
+    check("Teacher sees the new Dify approval list without restarting",
+          mooc(path)["allowed_base_urls"] == [DIFY + "/v1"])
     mooc(path, fixture.student, expected=403)
     mooc(path, fixture.outsider, expected=403)
     mooc(path, fixture.student, "PATCH", cfg, 403)
@@ -235,6 +250,10 @@ def run_mooc(dataset, other_dataset, dataset_key, app, app_key):
     check("SmartCourse teacher-only configuration and allowed URL enforcement", True)
     saved = mooc(path, method="PATCH", body=cfg)
     check("real Dify key stored without being returned", saved["api_key_configured"] and dataset_key not in json.dumps(saved))
+    mooc(runtime_path, admin_id, "PATCH", {"values": {"DIFY_ALLOWED_BASE_URLS": ""}})
+    mooc(path + "/test", method="POST", body={"query": TOPIC}, expected=400)
+    check("Revoking Dify approval blocks an already saved connection", True)
+    mooc(runtime_path, admin_id, "PATCH", {"values": {"DIFY_ALLOWED_BASE_URLS": DIFY + "/v1"}})
     tested = mooc(path + "/test", method="POST", body={"query": TOPIC})
     check("SmartCourse connection test retrieves the actual indexed document",
           tested["count"] > 0 and any(MARKER in s["excerpt"] and DOC_NAME in s["title"] for s in tested["sources"]))

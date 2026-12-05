@@ -9,6 +9,8 @@ export type ApiPath =
   | "/admin/directory"
   | "/admin/jobs"
   | "/admin/overview"
+  | "/admin/runtime-settings"
+  | "/admin/runtime-settings/test"
   | "/admin/storage"
   | "/admin/storage/{id}"
   | "/admin/storage/{id}/test"
@@ -132,6 +134,8 @@ export interface ApiMethodMap {
   "/admin/directory": "GET";
   "/admin/jobs": "GET";
   "/admin/overview": "GET";
+  "/admin/runtime-settings": "GET" | "PATCH";
+  "/admin/runtime-settings/test": "POST";
   "/admin/storage": "GET" | "POST";
   "/admin/storage/{id}": "PATCH";
   "/admin/storage/{id}/test": "POST";
