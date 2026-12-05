@@ -15,6 +15,7 @@ mod evaluation;
 mod identity;
 mod insights;
 mod judging;
+mod knowledge;
 mod learning;
 mod llm;
 mod media;

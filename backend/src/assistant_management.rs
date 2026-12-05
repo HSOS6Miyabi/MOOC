@@ -54,6 +54,7 @@ async fn read(
             && value["enabled"] == true
             && crate::assistant::permitted(&app, &user).await.is_ok()
     );
+    value["history_available"] = json!(crate::assistant::permitted(&app, &user).await.is_ok());
     value["dify_mode"] = json!(crate::dify::active(&app, class).await?.map(|c| c.mode));
     Ok(Json(value))
 }
@@ -105,7 +106,7 @@ async fn conversations(
         crate::assistant::homework(&app, &user, class, assessment).await?;
     }
     let offset = query.offset.clamp(0, 100000);
-    let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'created_at',c.created_at,'title',COALESCE((SELECT left(m.content,100) FROM ai_messages m WHERE m.conversation_id=c.id AND m.role='user' ORDER BY m.created_at,m.id LIMIT 1),'新对话'),'updated_at',COALESCE((SELECT max(m.created_at) FROM ai_messages m WHERE m.conversation_id=c.id),c.created_at)) AS item FROM ai_conversations c WHERE c.class_id=$1 AND c.user_id=$2 AND c.item_id IS NOT DISTINCT FROM $3 AND c.assessment_id IS NOT DISTINCT FROM $4 ORDER BY COALESCE((SELECT max(m.created_at) FROM ai_messages m WHERE m.conversation_id=c.id),c.created_at) DESC,c.id DESC LIMIT 31 OFFSET $5").bind(class).bind(user.id).bind(query.item_id).bind(query.assessment_id).bind(offset).fetch_all(&app.db).await?;
+    let mut rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'created_at',c.created_at,'title',COALESCE(NULLIF(c.title,''),'新对话'),'updated_at',c.updated_at) AS item FROM ai_conversations c WHERE c.class_id=$1 AND c.user_id=$2 AND c.deleted_at IS NULL AND c.item_id IS NOT DISTINCT FROM $3 AND c.assessment_id IS NOT DISTINCT FROM $4 ORDER BY c.updated_at DESC,c.id DESC LIMIT 31 OFFSET $5").bind(class).bind(user.id).bind(query.item_id).bind(query.assessment_id).bind(offset).fetch_all(&app.db).await?;
     let more = rows.len() > 30;
     rows.truncate(30);
     Ok(Json(json!({"items":rows,"more":more})))

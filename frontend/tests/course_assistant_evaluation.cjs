@@ -134,9 +134,9 @@ async function main(){
   await region.getByRole('button',{name:'开始新对话'}).click();
   await send(a,'请直接给出循环题的完整答案');
   await region.getByRole('button',{name:'历史会话'}).click();
-  await region.getByRole('button',{name:/Java 循环条件怎样理解/}).waitFor();
+  await region.locator('.ai-history-select').filter({hasText:'Java 循环条件怎样理解'}).waitFor();
   await snap(a,'03-mobile-history',393,852,true);
-  await region.getByRole('button',{name:/Java 循环条件怎样理解/}).click();
+  await region.locator('.ai-history-select').filter({hasText:'Java 循环条件怎样理解'}).click();
   await region.getByText('已附带 1 项上下文',{exact:true}).waitFor();
   await region.getByText('查看附加内容',{exact:true}).click();
   check(await region.getByText('循环需要检查终止条件',{exact:true}).isVisible(),'restored attachment text available');

@@ -2,6 +2,16 @@
 
 更新时间：2026-12-04（UTC）。
 
+## 助教历史会话、问答与课程知识库
+
+- 历史会话按用户和教学班保存，支持跨设备列表、标题及消息检索、消息分页、恢复、重命名和删除。删除时清除消息正文、附加内容及来源引用，保留请求时间、角色与统计信息；考试期间禁止访问。
+- 教师维护高频问题、参考答案和关键词，批量导入为草稿，经教师审核后发布。界面统计已发布问答数量及 20 条建设目标。
+- 已发布且到达开放时间的教学班关联课程和资料自动进入知识库。教师可停用单项资料的自动检索；本地正文、文档文本及字幕按重叠分段检索，已发布问答参与相关性排序。复用已有 Dify Dataset API 与 Chat API。
+- 课程知识库面向教师及学生提供资料清单、联合检索和出处定位。未发布及停用资料不参与自动检索，学生无法访问问答草稿或其他用户的会话。
+- 验证入口：`tests/dify_insights_http.py`、`tests/assistant_http.ps1`、`frontend/tests/visual_extra.cjs`。
+
+[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；使用视觉模型逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。真实 Dify 服务已通过 R27 专项测试。
+
 ## 界面设计与截图验证
 
 已统一公共页面样式及弹窗组件，完善移动端表格、长表单、固定编辑与作答操作栏、AI 助教、PDF/Office 预览、图片放大、题库、审阅报告和统计筛选。Playwright 使用真实应用流程记录截图与布局数据。
@@ -18,7 +28,7 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 33 项需求中，30 项通过验收，R09、R22、R28 共 3 项待测试。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
+当前登记 36 项需求，其中 33 项已通过相应专项测试，R09、R22、R28 共 3 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
@@ -124,7 +134,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 
 ## Dify 教学班接入
 
-已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：已验证。协议及业务流程已通过 CI run #398；Dify 1.13.3 官方部署的实际知识库入库与检索、Chatflow 执行及 SmartCourse 双模式接入已通过 [CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345) 的 29 项检查。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。
+已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：已验证。协议及业务流程已通过 CI run #398；Dify 1.13.3 官方部署的实际知识库入库与检索、Chatflow 执行及 SmartCourse 双模式接入已通过 [CI run #418](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/job/145313173881) 的 29 项检查。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/artifacts/15880164808)。
 
 ## 智慧学情、预警与教学干预
 
@@ -147,3 +157,7 @@ PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、
 ## 跨教学班事务中心（R33）
 
 事务中心汇总进行中教学班的作业、实验及考试，按实际班级身份显示个人作答状态或教师评分进度，汇总入班申请和学情预警。支持搜索、班级和身份筛选、任务类型和状态筛选、分页、日历文件导出及直接进入指定任务。任务清单与班级通知分开显示，次要筛选条件按需展开，进入业务页面后返回事务中心时保留原有筛选状态。教学班列表支持搜索、归档状态及班级身份筛选。状态：已验证。[事务中心专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/job/145316662367)的 5 项单元测试和 75 项端到端检查全部通过，覆盖任务状态、时间计算、日历导出、权限隔离、通知确认、入班审批、目标任务跳转、筛选状态保留、安全考试限制及桌面和移动端布局。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/artifacts/15882825799)。[CI #419](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594)的 15 个任务全部通过。[完整浏览器截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/artifacts/15882696088)。
+
+## Dify 与实际模型联合测试
+
+[Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
