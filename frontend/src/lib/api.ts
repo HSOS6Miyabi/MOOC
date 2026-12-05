@@ -98,7 +98,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
  let state:DirectUpload|null=null;
  const existing=readUploadKey(key);
  if(existing){
-  try{state=await request<DirectUpload>('/storage/uploads/'+existing,'GET',undefined,signal);}
+  try{state=await request<DirectUpload>(`/storage/uploads/${existing}`,'GET',undefined,signal);}
   catch(error){if(signal?.aborted||!(error instanceof ApiError)||![403,404].includes(error.status))throw error;saveUploadKey(key,null);}
  }
  if(!state){
@@ -124,7 +124,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
   }
   onProgress?.(Math.min(file.size,(position+1)*state.chunk_size)/file.size*100);
  }
- const result=await request<Asset>('/storage/uploads/'+state.id+'/complete','POST',{},signal);
+ const result=await request<Asset>(`/storage/uploads/${state.id}/complete`,'POST',{},signal);
  saveUploadKey(key,null);return result;
 }
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{

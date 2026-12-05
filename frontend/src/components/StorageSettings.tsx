@@ -22,7 +22,7 @@ export default function StorageSettings(){
   await action(async()=>{
    const credentials={...(form.access_key?{access_key:form.access_key}:{}),...(form.secret_key?{secret_key:form.secret_key}:{}),...(form.session_token?{session_token:form.session_token}:{}),clear_session_token:form.clear_session_token};
    const options={name:form.name,direct_upload:form.direct_upload,direct_download:form.direct_download,student_direct_download:form.direct_download&&form.student_direct_download};
-   if(editing)await request('/admin/storage/'+editing,'PATCH',{...options,...credentials});
+   if(editing)await request(`/admin/storage/${editing}`,'PATCH',{...options,...credentials});
    else await request('/admin/storage','POST',{...options,...credentials,endpoint:form.endpoint,bucket:form.bucket,region:form.region,key_prefix:form.key_prefix,path_style:form.path_style});
    setForm(initial());setEditing(null);setShowForm(false);await load();setNotice('存储提供商已保存。');
   });
@@ -33,7 +33,7 @@ export default function StorageSettings(){
  }
  function test(provider:Provider){
   void action(async()=>{
-   const result=await request<{elapsed_ms:number;browser_url:string}>('/admin/storage/'+provider.id+'/test','POST',{});
+   const result=await request<{elapsed_ms:number;browser_url:string}>(`/admin/storage/${provider.id}/test`,'POST',{});
    try{
     const response=await fetch(result.browser_url,{mode:'cors',credentials:'omit',redirect:'follow',cache:'no-store'});
     if(!response.ok||await response.text()!=='smartcourse-browser-check')throw new Error('读取失败');

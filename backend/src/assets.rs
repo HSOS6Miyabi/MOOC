@@ -5,7 +5,7 @@ use crate::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::Response,
     routing::{get, post},
@@ -1010,18 +1010,25 @@ async fn metadata(
     Ok(Json(row.ok_or(crate::domain::missing())?))
 }
 
+#[derive(serde::Deserialize)]
+struct DownloadOptions { proxy: Option<u8> }
+
 async fn download(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(options): Query<DownloadOptions>,
 ) -> Result<Response> {
+    if options.proxy == Some(1) { headers.insert("x-smartcourse-proxy", "1".parse().unwrap()); }
     serve(app, headers, id, false).await
 }
 async fn preview(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(options): Query<DownloadOptions>,
 ) -> Result<Response> {
+    if options.proxy == Some(1) { headers.insert("x-smartcourse-proxy", "1".parse().unwrap()); }
     serve(app, headers, id, true).await
 }
 async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Result<Response> {
@@ -1086,7 +1093,7 @@ async fn file_response(
             && headers.get("x-smartcourse-proxy").is_none()
             && headers.get("sec-fetch-mode").and_then(|v|v.to_str().ok()) != Some("no-cors") {
             let signed=provider.presign(&reqwest::Method::GET,url,&region,
-                &[("response-content-type",&mime),("response-content-disposition","inline"),("response-cache-control","private, no-store")],120,None);
+                &[("response-content-type",&mime),("response-content-disposition","inline"),("response-cache-control","private, no-store")],if student {120} else {3600},None);
             return Response::builder().status(StatusCode::TEMPORARY_REDIRECT)
                 .header(header::LOCATION,signed.as_str())
                 .header(header::CACHE_CONTROL,"private, no-store")

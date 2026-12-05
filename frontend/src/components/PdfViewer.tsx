@@ -14,11 +14,13 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
   let disposed=false,task:any;
   searchVersion.current++;
   setPdf(null);setError('');setPage(1);setLoading(true);setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
-  void import('pdfjs-dist').then(api=>{
+  void import('pdfjs-dist').then(async api=>{
    if(disposed)return;
    api.GlobalWorkerOptions.workerSrc=workerURL;
-   task=api.getDocument({url,withCredentials:true,isEvalSupported:false});
-   return task.promise.then((document:PDFDocumentProxy)=>{if(!disposed)setPdf(document);});
+   const load=async (source:string)=>{task=api.getDocument({url:source,withCredentials:false,isEvalSupported:false});return await task.promise as PDFDocumentProxy;};
+   let document:PDFDocumentProxy;
+   try{document=await load(url);}catch(error){if(disposed||!url.startsWith('/api/v1/assets/')||url.includes('proxy=1'))throw error;await task?.destroy();if(disposed)return;document=await load(url+(url.includes('?')?'&':'?')+'proxy=1');}
+   if(!disposed)setPdf(document);
   }).catch(()=>{if(!disposed){setError('文档预览加载失败，请稍后重试。');setLoading(false);}});
   return()=>{disposed=true;searchVersion.current++;void task?.destroy();};
  },[url]);

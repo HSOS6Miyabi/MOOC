@@ -147,8 +147,10 @@ impl Provider {
 
     pub fn presign(&self, method: &Method, mut url: Url, region: &str,
         pairs: &[(&str,&str)], expires: u64, length: Option<u64>) -> Url {
-        url.set_query(None);
-        url.query_pairs_mut().extend_pairs(pairs.iter().copied());
+        let mut query=operation_pairs(&url);
+        query.retain(|(key,_)| !matches!(key.as_str(),"uploadId"|"partNumber"|"uploads") && !pairs.iter().any(|(name,_)| *name==key));
+        query.extend(pairs.iter().map(|(key,value)|(key.to_string(),value.to_string())));
+        url.set_query(Some(&canonical_query(&query)));
         self.sign(method,url,region,expires,length,Utc::now())
     }
 
