@@ -43,6 +43,8 @@ export default function Attempt({id,onBack,secure=false,classId,userId}:{id:stri
   void navigator.locks.request('smartcourse-exam-attempt:'+id,{ifAvailable:true},async lock=>{
    if(!active)return;
    if(!lock){setTabLock({id,state:'occupied'});return;}
+   try{await load();}catch(e){if(active){setError((e as Error).message);setTabLock({id,state:'occupied'});}return;}
+   if(!active)return;
    setTabLock({id,state:'owned'});
    await new Promise<void>(resolve=>{release=resolve;});
   }).catch(()=>{if(active)setTabLock({id,state:'unsupported'});});
@@ -76,7 +78,7 @@ export default function Attempt({id,onBack,secure=false,classId,userId}:{id:stri
   return()=>{cleanupControls();document.removeEventListener('visibilitychange',visibility);document.removeEventListener('fullscreenchange',fullscreen);window.removeEventListener('offline',offline);window.removeEventListener('online',online);window.removeEventListener('beforeunload',leave);};
  },[id,working,tabReady,clipboardRestricted,browserRestricted]);
  if(!data)return <Panel><ErrorMessage message={error}/><p>正在加载作答…</p></Panel>;
- if(working&&!tabReady)return <><PageHeading eyebrow="SECURE EXAM" title={data.title}/><Panel title={tabLock.id===id&&tabLock.state==='occupied'?'另一个标签页正在作答':'正在检查考试会话'}><p>同一次作答仅可在一个标签页中进行。请返回原标签页，或关闭原标签页后重试。</p><button className="secondary" onClick={()=>setLockRetry(n=>n+1)}>重新检查</button></Panel></>;
+ if(working&&!tabReady)return <><PageHeading eyebrow="SECURE EXAM" title={data.title}/><Panel title={tabLock.id===id&&tabLock.state==='occupied'?'另一个标签页正在作答':'正在检查考试会话'}><ErrorMessage message={error}/><p>同一次作答仅可在一个标签页中进行。请返回原标签页，或关闭原标签页后重试。</p><button className="secondary" onClick={()=>setLockRetry(n=>n+1)}>重新检查</button></Panel></>;
  const remaining=Math.max(0,Math.ceil((new Date(data.deadline).getTime()-now)/1000));
  const remainingLabel=remaining>=86400?`${Math.floor(remaining/86400)} 天 ${Math.floor(remaining%86400/3600)} 小时 ${Math.floor(remaining%3600/60)} 分`:remaining>=3600?`${Math.floor(remaining/3600)} 小时 ${Math.floor(remaining%3600/60)} 分 ${remaining%60} 秒`:`${Math.floor(remaining/60)} 分 ${String(remaining%60).padStart(2,'0')} 秒`;
  return <><PageHeading eyebrow={secure?'SECURE EXAM':'ASSESSMENT'} title={data.title} description={working?`剩余 ${remainingLabel}`:data.status==='working'?'学生正在作答':'作答已提交'}>{!secure&&data.status!=='working'&&<button className="secondary" onClick={()=>void load().catch(e=>setError(e.message))}>刷新评分</button>}{onBack&&!secure&&<button className="secondary" onClick={async()=>{try{await save();onBack();}catch(e){setError((e as Error).message);}}}>返回列表</button>}</PageHeading><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}{working&&(clipboardRestricted||browserRestricted)&&<p className="muted exam-security-note" role="note">考试期间{clipboardRestricted?'禁止复制、粘贴及拖放；':''}{browserRestricted?'限制开发者工具快捷键、右键菜单、保存网页和打印，窗口切换会被记录。':''}</p>}{working&&data.config.require_fullscreen&&!fullscreen&&<Panel><p>本次考试要求保持全屏，离开全屏会被记录。</p><button onClick={()=>{if(!document.fullscreenEnabled||!document.documentElement.requestFullscreen){setError('当前浏览器不支持全屏，请联系教师或更换浏览器。');return;}void document.documentElement.requestFullscreen().catch(e=>setError(e.message));}}>进入全屏</button></Panel>}
