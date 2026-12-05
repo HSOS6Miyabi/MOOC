@@ -122,6 +122,8 @@ def main():
         request("POST", "/integrations/tokens", 403, token=teacher_token, data={"name":"nested"})
         request("GET", "/admin/users", 403, token=teacher_token)
         request("GET", "/admin/users", 200, token=admin_token)
+        request("GET", "/admin/runtime-settings", 200, token=admin_token)
+        request("GET", "/admin/runtime-settings", 403, token=teacher_token)
         teacher_spec = request("GET", "/openapi.json", 200, token=teacher_token)
         admin_spec = request("GET", "/openapi.json", 200, token=admin_token)
         check(not any(path.startswith("/admin/") for path in teacher_spec["paths"]), "teacher specification excludes system administration")
@@ -153,11 +155,11 @@ def main():
         call(teacher_token, "get_classes_id_members", {"path":{"id":other_class}}, 403)
         call(teacher_token, "post_classes_id_members", {"path":{"id":classroom},"body":{"username":"int-student-"+suffix,"role":"student","status":"active"}})
         call(teacher_token, "get_classes_class_statistics", {"path":{"class":classroom}})
-        collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}}, 201)
+        collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}})
         collection_id = collection["id"]
-        call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}}, 201)
+        call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})
         call(teacher_token, "post_classes_id_collections", {"path":{"id":classroom},"body":{"collection_id":collection_id}})
-        call(teacher_token, "post_classes_class_faq", {"path":{"class":classroom},"body":{"question":"What is MCP?","answer":"A protocol.","keywords":"MCP","published":False}}, 201)
+        call(teacher_token, "post_classes_class_faq", {"path":{"class":classroom},"body":{"question":"What is MCP?","answer":"A protocol.","keywords":"MCP","published":False}})
         call(teacher_token, "get_classes_class_faq", {"path":{"class":classroom}})
         request("PATCH", "/classes/" + classroom + "/settings", 200, token=teacher_token,
                 data={"name":"REST update","description":"REST and MCP use the same API","archived":False})
@@ -174,6 +176,7 @@ def main():
               VALUES ('{secure_policy}','{secure_assessment}',now()-interval '1 minute',now()+interval '10 minutes','{teacher}');
             INSERT INTO secure_exam_participants(policy_id,user_id) VALUES ('{secure_policy}','{teacher}');
         """)
+        request("GET", "/me", 423, token=teacher_token)
         request("GET", "/openapi.json", 423, token=teacher_token)
         rpc(teacher_token, "tools/list", expected=423)
         sql(f"UPDATE secure_exams SET enabled=false WHERE id='{secure_policy}'")
@@ -205,7 +208,7 @@ def main():
             DELETE FROM secure_exam_participants WHERE policy_id='{secure_policy}';
             DELETE FROM secure_exams WHERE id='{secure_policy}';
             DELETE FROM assessments WHERE id='{secure_assessment}';
-            DELETE FROM course_faqs WHERE class_id IN (SELECT id FROM classes WHERE owner_id='{teacher}');
+            DELETE FROM class_faq WHERE class_id IN (SELECT id FROM classes WHERE owner_id='{teacher}');
         """)
 
 

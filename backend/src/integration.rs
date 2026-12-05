@@ -107,7 +107,7 @@ async fn create(
     let token = format!("sc_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let id = Uuid::new_v4();
     let expires_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-        "INSERT INTO integration_tokens(id,user_id,name,token_hash,expires_at) VALUES($1,$2,$3,$4,now()+$5*interval '1 day') RETURNING expires_at",
+        "INSERT INTO integration_tokens(id,user_id,name,token_hash,expires_at) VALUES($1,$2,$3,$4,now()+make_interval(days => $5::integer)) RETURNING expires_at",
     )
     .bind(id)
     .bind(user.id)
@@ -167,6 +167,9 @@ pub fn matches_path(template: &str, actual: &str) -> bool {
 }
 
 pub fn allowed_request(path: &str, method: &str, role: &str) -> bool {
+    if !matches!(role, "admin" | "teacher") {
+        return false;
+    }
     if matches!(path, "/mcp" | "/openapi.json") {
         return true;
     }

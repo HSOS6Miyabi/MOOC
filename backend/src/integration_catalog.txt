@@ -4,7 +4,7 @@ POST /classes|Create a teaching class owned by the current staff member|name:str
 GET /classes/{id}|Read a teaching class and the current member role||
 PATCH /classes/{id}/settings|Update class name, description and archive status|name:string!,description:string,archived:boolean|
 GET /classes/{id}/members|List class members and membership status; requires class management rights||
-POST /classes/{id}/members|Add a member by username or change their class role and status|username:string!,role:teacher/student,status:active/pending/disabled|
+POST /classes/{id}/members|Add a member by username or change their class role and status|username:string!,role:teacher/student,status:active/pending/removed|
 GET /classes/{id}/invites|List class invitation links and usage limits||
 POST /classes/{id}/invites|Create an invitation; optionally require approval and set expiry or usage limit|expires_at:datetime,max_uses:integer,approval:boolean|
 PATCH /classes/{id}/invites/{token}|Enable or disable a class invitation|enabled:boolean!|
@@ -145,3 +145,6 @@ PATCH /assistant/conversations/{id}|Rename the authenticated user's own conversa
 DELETE /assistant/conversations/{id}|Delete the authenticated user's own conversation and message contents||
 POST /assistant/conversations/{id}/messages|Send a message to the assistant and return the audited response and source references|content:string!,context:object|
 POST /assistant/conversations/{id}/messages/stream|Send a message and stream the audited response and source references over SSE|content:string!,context:object|
+GET /admin/runtime-settings|Read runtime configuration descriptors, current values, sources and validation constraints without exposing saved secrets||
+PATCH /admin/runtime-settings|Change selected runtime settings; first read current descriptors and validate values, confirm changes to identity or service configuration|values:object,reset:array|
+POST /admin/runtime-settings/test|Test the configured LDAP, CAS or Piston service|service:ldap/cas/piston!|

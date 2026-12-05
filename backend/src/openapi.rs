@@ -260,8 +260,21 @@ pub fn for_role(role: &str) -> Value {
     spec
 }
 
+pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
+    crate::integration::require_staff(user)?;
+    let mut spec = for_role(&user.platform_role);
+    spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
+    let classes: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    spec["x-smartcourse-access"] = json!({"platform_role":user.platform_role,"all_classes":user.platform_role=="admin","active_memberships":classes});
+    Ok(spec)
+}
+
 pub async fn document(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    crate::integration::require_staff(&user)?;
-    Ok(Json(for_role(&user.platform_role)))
+    Ok(Json(for_account(&app, &user).await?))
 }

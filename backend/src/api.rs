@@ -104,6 +104,12 @@ async fn write_guard(
             }
         }
         if let Some(exam) = auth::restricted_exam(&app, user.id).await? {
+            if bearer {
+                return Err(crate::domain::Error(
+                    StatusCode::LOCKED,
+                    "安全考试期间禁止外部接入".into(),
+                ));
+            }
             let mut allowed = path == "/me"
                 || path == "/access-events"
                 || path == format!("/assessments/{exam}")

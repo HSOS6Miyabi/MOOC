@@ -338,7 +338,7 @@ pub async fn handle(
         }
     }
     let params = &request["params"];
-    let spec = openapi::for_role(&user.platform_role);
+    let spec = openapi::for_account(&app, &user).await?;
     let result = match method {
         "initialize" => {
             let requested = params["protocolVersion"].as_str().unwrap_or("");
@@ -365,7 +365,17 @@ pub async fn handle(
         "resources/read" => {
             let uri = params["uri"].as_str().unwrap_or("");
             let (mime, text) = match uri {
-                "smartcourse://guide" => ("text/markdown", GUIDE.to_owned()),
+                "smartcourse://guide" => (
+                    "text/markdown",
+                    GUIDE
+                        .lines()
+                        .filter(|line| {
+                            user.platform_role == "admin"
+                                || !line.starts_with("- Platform administration")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
                 "smartcourse://openapi" => ("application/json", spec.to_string()),
                 _ => return Ok(rpc_error(id, -32602, "Unknown resource")),
             };
