@@ -54,6 +54,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R42 | 通过系统管理配置独立 CAS 认证源，统一保存身份认证配置，支持实际 LDAP 及 CAS 连接检查、停用与恢复部署配置 | 已通过专项测试（[CI #464 认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/job/145548106400)） | tests/casdoor_identity_e2e.cjs、frontend/tests/runtime_settings_e2e.cjs |
 | R43 | MCP Streamable HTTP、按账号权限筛选的 OpenAPI、AI 可读操作指南、个人接入令牌管理及撤销 | 已通过专项测试（[CI #474](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088)，200 项接入检查及三角色界面检查） | Rust 单元测试、tests/integrations_http.py、frontend/tests/integrations_e2e.cjs |
 | R44 | 学生考试安全：考试期间账号访问隔离、名单与开放时间检查、会话绑定、截止时间与答案版本校验、提前交卷保密、浏览器操作限制、标签页互斥、考试行为记录、Java 隐藏依赖隔离及外部接入限制 | 已验证（[CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47491887872) 全部 16 项任务通过；三角色浏览器测试 120 项通过，6 种浏览器配置通过，200 人并发考试通过；MCP 与 OpenAPI 联合测试通过） | tests/assessment_http.ps1、frontend/tests/ui_final_full_flow.js、tests/integrations_http.py |
+| R45 | 统一回收站、管理员可配置的 90 天默认清理期限、所有业务附件及派生文件的无引用清理、共享及历史引用保护 | 待测试 | tests/attachment_retention.sql、回收站 HTTP 与浏览器专项、S3 存储专项 |
 
 CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 
