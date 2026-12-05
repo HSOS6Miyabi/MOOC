@@ -474,7 +474,7 @@ pub async fn handle(
             let (mime, text) = match uri {
                 "smartcourse://guide" => (
                     "text/markdown",
-                    openapi::guide_for_role(&user.platform_role).replace("SmartCourse", site_name),
+                    openapi::branded_guide_for_role(&user.platform_role, site_name),
                 ),
                 "smartcourse://openapi" => ("application/json", spec.to_string()),
                 _ => return Ok(rpc_error(id, -32602, "Unknown resource")),
