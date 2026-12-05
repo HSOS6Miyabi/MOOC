@@ -156,7 +156,7 @@ async fn list(
     Path(class): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = manager(&app, &headers, class).await?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d)-'body'-'context' FROM teaching_drafts d WHERE class_id=$1 ORDER BY updated_at DESC,id LIMIT 200")
+    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d)-'body'-'context' FROM teaching_drafts d WHERE class_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT 200")
         .bind(class).fetch_all(&app.db).await?;
     let sources: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'collection',c.name) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,i.position,i.id")
         .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
@@ -174,7 +174,7 @@ async fn read(
 ) -> Result<Json<Value>> {
     manager(&app, &headers, class).await?;
     let data: Value =
-        sqlx::query_scalar("SELECT to_jsonb(d) FROM teaching_drafts d WHERE class_id=$1 AND id=$2")
+        sqlx::query_scalar("SELECT to_jsonb(d) FROM teaching_drafts d WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL")
             .bind(class)
             .bind(draft)
             .fetch_optional(&app.db)
@@ -339,13 +339,14 @@ async fn save(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     manager(&app, &headers, class).await?;
-    let kind: String =
-        sqlx::query_scalar("SELECT kind FROM teaching_drafts WHERE id=$1 AND class_id=$2")
-            .bind(draft)
-            .bind(class)
-            .fetch_optional(&app.db)
-            .await?
-            .ok_or(missing())?;
+    let kind: String = sqlx::query_scalar(
+        "SELECT kind FROM teaching_drafts WHERE id=$1 AND class_id=$2 AND deleted_at IS NULL",
+    )
+    .bind(draft)
+    .bind(class)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(missing())?;
     let text = body["body"].as_str().ok_or(bad("草稿内容无效"))?;
     let validated = checked_body(&kind, text)?;
     let text = if kind == "questions" {
@@ -354,7 +355,7 @@ async fn save(
     } else {
         text.to_owned()
     };
-    let data: Value = sqlx::query_scalar("UPDATE teaching_drafts SET title=$4,body=$5,version=version+1,updated_at=now() WHERE class_id=$1 AND id=$2 AND version=$3 AND applied IS NULL RETURNING to_jsonb(teaching_drafts)")
+    let data: Value = sqlx::query_scalar("UPDATE teaching_drafts SET title=$4,body=$5,version=version+1,updated_at=now() WHERE class_id=$1 AND id=$2 AND version=$3 AND applied IS NULL AND deleted_at IS NULL RETURNING to_jsonb(teaching_drafts)")
         .bind(class).bind(draft).bind(version(&body)?).bind(title(&body)?).bind(text).fetch_optional(&app.db).await?.ok_or_else(conflict)?;
     Ok(Json(data))
 }
@@ -366,7 +367,7 @@ async fn remove(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     manager(&app, &headers, class).await?;
-    let result = sqlx::query("DELETE FROM teaching_drafts WHERE class_id=$1 AND id=$2 AND applied IS NULL AND version=$3").bind(class).bind(draft).bind(version(&body)?).execute(&app.db).await?;
+    let result = sqlx::query("UPDATE teaching_drafts SET deleted_at=now(),version=version+1 WHERE class_id=$1 AND id=$2 AND applied IS NULL AND version=$3 AND deleted_at IS NULL").bind(class).bind(draft).bind(version(&body)?).execute(&app.db).await?;
     if result.rows_affected() == 0 {
         return Err(conflict());
     }
@@ -385,7 +386,7 @@ async fn apply(
     }
     let mut tx = app.db.begin().await?;
     let data: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(d) FROM teaching_drafts d WHERE class_id=$1 AND id=$2 FOR UPDATE",
+        "SELECT to_jsonb(d) FROM teaching_drafts d WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(class)
     .bind(draft)

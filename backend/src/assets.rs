@@ -184,13 +184,13 @@ async fn restore(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let result=sqlx::query("UPDATE assets SET recycle_at=NULL,purge_after=NULL,metadata=metadata-'retention' WHERE id=$1 AND recycle_at IS NOT NULL AND (owner_id=$2 OR $3)")
+    let restored: bool = sqlx::query_scalar("SELECT restore_asset_tree($1,$2,$3)")
         .bind(id)
         .bind(user.id)
-        .bind(user.platform_role=="admin")
-        .execute(&app.db)
+        .bind(user.platform_role == "admin")
+        .fetch_one(&app.db)
         .await?;
-    if result.rows_affected() == 0 {
+    if !restored {
         return Err(crate::domain::missing());
     }
     Ok(Json(json!({"ok":true})))
@@ -932,59 +932,20 @@ async fn access_with_download(
 }
 
 pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
-    let runtime = crate::runtime_settings::load(app)
-        .await
-        .map_err(|e| anyhow::anyhow!(e.1))?;
-    let grace_hours = runtime.number("ORPHAN_ASSET_GRACE_HOURS");
-    let recycle_days = runtime.number("ASSET_RECYCLE_DAYS");
-    let referenced = r#"
-        EXISTS(SELECT 1 FROM items i WHERE i.asset_id=a.id OR i.subtitle_asset_id=a.id)
-        OR EXISTS(SELECT 1 FROM item_images x WHERE x.asset_id=a.id)
-        OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.asset_id=a.id OR r.snapshot->>'asset_id'=a.id::text OR r.snapshot->>'subtitle_asset_id'=a.id::text)
-        OR EXISTS(SELECT 1 FROM item_revision_images r WHERE r.asset_id=a.id)
-        OR EXISTS(SELECT 1 FROM comment_images x WHERE x.asset_id=a.id)
-        OR EXISTS(
-            SELECT 1 FROM assessments e
-            CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
-            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-            WHERE attachment->>'id'=a.id::text
-        )
-        OR EXISTS(
-            SELECT 1 FROM attempts t
-            CROSS JOIN LATERAL jsonb_array_elements(t.questions) q
-            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-            WHERE attachment->>'id'=a.id::text
-        )
-        OR EXISTS(
-            SELECT 1 FROM question_bank b
-            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
-            WHERE attachment->>'id'=a.id::text
-        )
-        OR EXISTS(SELECT 1 FROM uploads u WHERE u.asset_id=a.id)
-        OR EXISTS(SELECT 1 FROM storage_uploads u WHERE u.asset_id=a.id)
-        OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
-        OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
-    "#;
-    let restore_sql = format!(
-        "UPDATE assets a SET recycle_at=NULL,purge_after=NULL,metadata=metadata-'retention' WHERE recycle_at IS NOT NULL AND ({referenced})"
-    );
-    sqlx::query(&restore_sql).execute(&app.db).await?;
-    let recycle_sql = format!(
-        "UPDATE assets a SET recycle_at=now(),purge_after=now()+($2::text||' days')::interval,metadata=metadata||jsonb_build_object('retention','unlinked') WHERE recycle_at IS NULL AND created_at<now()-($1::text||' hours')::interval AND state<>'processing' AND NOT ({referenced})"
-    );
-    sqlx::query(&recycle_sql)
-        .bind(grace_hours)
-        .bind(recycle_days)
-        .execute(&app.db)
+    let mut tx = app.db.begin().await?;
+    // Serialize policy reads and expiry with administrator setting changes.
+    sqlx::query("LOCK TABLE system_settings IN EXCLUSIVE MODE NOWAIT")
+        .execute(&mut *tx)
         .await?;
-    let purge_sql = format!(
-        "WITH removed AS (DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path)
-        INSERT INTO storage_deletions(path) SELECT path FROM removed UNION SELECT preview_path FROM removed WHERE preview_path IS NOT NULL ON CONFLICT DO NOTHING"
-    );
-    sqlx::query(&purge_sql).execute(&app.db).await?;
-    crate::direct_uploads::cleanup_deletions(app)
+    let runtime = crate::runtime_settings::load_on(&mut *tx)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
+    sqlx::query("SELECT maintain_asset_retention($1,$2)")
+        .bind(runtime.number("ORPHAN_ASSET_GRACE_HOURS"))
+        .bind(runtime.number("ASSET_RECYCLE_DAYS"))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 

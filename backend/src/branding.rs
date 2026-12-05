@@ -86,7 +86,53 @@ pub async fn load(app: &App) -> Result<Value> {
     let config = runtime_settings::load(app).await?;
     let name = config.text("SITE_NAME");
     let description = config.text("SITE_DESCRIPTION");
-    Ok(json!({
+    let mut landing = serde_json::Map::new();
+    for key in [
+        "slide_1_label",
+        "slide_1_short",
+        "slide_1_title",
+        "slide_1_description",
+        "slide_2_label",
+        "slide_2_short",
+        "slide_2_title",
+        "slide_2_description",
+        "slide_3_label",
+        "slide_3_short",
+        "slide_3_title",
+        "slide_3_description",
+        "hero_caption",
+        "hero_tagline",
+        "features_eyebrow",
+        "features_title",
+        "features_description",
+        "feature_1_title",
+        "feature_1_description",
+        "feature_2_title",
+        "feature_2_description",
+        "feature_3_title",
+        "feature_3_description",
+        "feature_4_title",
+        "feature_4_description",
+        "feature_5_title",
+        "feature_5_description",
+        "feature_6_title",
+        "feature_6_description",
+        "experience_eyebrow",
+        "experience_title",
+        "experience_description",
+        "experience_chip",
+        "student_title",
+        "student_description",
+        "teacher_title",
+        "teacher_description",
+        "login_note",
+        "invite_description",
+        "footer_tagline",
+    ] {
+        let setting = format!("SITE_LANDING_{}", key.to_ascii_uppercase());
+        landing.insert(key.to_owned(), json!(config.text(&setting)));
+    }
+    let mut branding = json!({
         "name": name,
         "short_name": fallback(config.text("SITE_SHORT_NAME"), &name),
         "browser_title": fallback(config.text("SITE_BROWSER_TITLE"), &name),
@@ -108,50 +154,10 @@ pub async fn load(app: &App) -> Result<Value> {
         "api_title": fallback(config.text("SITE_API_TITLE"), &format!("{name} API")),
         "api_description": fallback(config.text("SITE_API_DESCRIPTION"), &description),
         "mcp_name": fallback(config.text("SITE_MCP_NAME"), &name),
-        "mcp_description": fallback(config.text("SITE_MCP_DESCRIPTION"), &description),
-        "landing": {
-            "slide_1_label": config.text("SITE_LANDING_SLIDE_1_LABEL"),
-            "slide_1_short": config.text("SITE_LANDING_SLIDE_1_SHORT"),
-            "slide_1_title": config.text("SITE_LANDING_SLIDE_1_TITLE"),
-            "slide_1_description": config.text("SITE_LANDING_SLIDE_1_DESCRIPTION"),
-            "slide_2_label": config.text("SITE_LANDING_SLIDE_2_LABEL"),
-            "slide_2_short": config.text("SITE_LANDING_SLIDE_2_SHORT"),
-            "slide_2_title": config.text("SITE_LANDING_SLIDE_2_TITLE"),
-            "slide_2_description": config.text("SITE_LANDING_SLIDE_2_DESCRIPTION"),
-            "slide_3_label": config.text("SITE_LANDING_SLIDE_3_LABEL"),
-            "slide_3_short": config.text("SITE_LANDING_SLIDE_3_SHORT"),
-            "slide_3_title": config.text("SITE_LANDING_SLIDE_3_TITLE"),
-            "slide_3_description": config.text("SITE_LANDING_SLIDE_3_DESCRIPTION"),
-            "hero_caption": config.text("SITE_LANDING_HERO_CAPTION"),
-            "hero_tagline": config.text("SITE_LANDING_HERO_TAGLINE"),
-            "features_eyebrow": config.text("SITE_LANDING_FEATURES_EYEBROW"),
-            "features_title": config.text("SITE_LANDING_FEATURES_TITLE"),
-            "features_description": config.text("SITE_LANDING_FEATURES_DESCRIPTION"),
-            "feature_1_title": config.text("SITE_LANDING_FEATURE_1_TITLE"),
-            "feature_1_description": config.text("SITE_LANDING_FEATURE_1_DESCRIPTION"),
-            "feature_2_title": config.text("SITE_LANDING_FEATURE_2_TITLE"),
-            "feature_2_description": config.text("SITE_LANDING_FEATURE_2_DESCRIPTION"),
-            "feature_3_title": config.text("SITE_LANDING_FEATURE_3_TITLE"),
-            "feature_3_description": config.text("SITE_LANDING_FEATURE_3_DESCRIPTION"),
-            "feature_4_title": config.text("SITE_LANDING_FEATURE_4_TITLE"),
-            "feature_4_description": config.text("SITE_LANDING_FEATURE_4_DESCRIPTION"),
-            "feature_5_title": config.text("SITE_LANDING_FEATURE_5_TITLE"),
-            "feature_5_description": config.text("SITE_LANDING_FEATURE_5_DESCRIPTION"),
-            "feature_6_title": config.text("SITE_LANDING_FEATURE_6_TITLE"),
-            "feature_6_description": config.text("SITE_LANDING_FEATURE_6_DESCRIPTION"),
-            "experience_eyebrow": config.text("SITE_LANDING_EXPERIENCE_EYEBROW"),
-            "experience_title": config.text("SITE_LANDING_EXPERIENCE_TITLE"),
-            "experience_description": config.text("SITE_LANDING_EXPERIENCE_DESCRIPTION"),
-            "experience_chip": config.text("SITE_LANDING_EXPERIENCE_CHIP"),
-            "student_title": config.text("SITE_LANDING_STUDENT_TITLE"),
-            "student_description": config.text("SITE_LANDING_STUDENT_DESCRIPTION"),
-            "teacher_title": config.text("SITE_LANDING_TEACHER_TITLE"),
-            "teacher_description": config.text("SITE_LANDING_TEACHER_DESCRIPTION"),
-            "login_note": config.text("SITE_LANDING_LOGIN_NOTE"),
-            "invite_description": config.text("SITE_LANDING_INVITE_DESCRIPTION"),
-            "footer_tagline": config.text("SITE_LANDING_FOOTER_TAGLINE")
-        }
-    }))
+        "mcp_description": fallback(config.text("SITE_MCP_DESCRIPTION"), &description)
+    });
+    branding["landing"] = Value::Object(landing);
+    Ok(branding)
 }
 
 pub fn routes() -> Router<Arc<App>> {

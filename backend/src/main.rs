@@ -29,6 +29,7 @@ mod openapi;
 mod process;
 mod profile;
 mod quality;
+mod recycle;
 mod runtime_settings;
 mod s3;
 mod settings;

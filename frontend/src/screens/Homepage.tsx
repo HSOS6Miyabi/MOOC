@@ -2,6 +2,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ArrowDown,ArrowRight,BookOpen,ChartNoAxesCombined,ChevronLeft,ChevronRight,Code2,GraduationCap,Layers3,Pause,Play,ShieldCheck,Sparkles,UsersRound} from 'lucide-react';
 import {BrandMark,type Branding} from '../lib/branding';
 import './homepage.css';
+import {ProductShowcase,KnowledgeSpotlight,LearningJourney,RoleArtwork} from './HomepageShowcase';
 
 const slideImages=['/home/knowledge.svg','/home/intelligence.svg','/home/practice.svg'] as const;
 const featureIcons=[Layers3,Sparkles,Code2,ChartNoAxesCombined,UsersRound,ShieldCheck];
@@ -57,7 +58,7 @@ export default function Homepage({children,branding,invited=false}:{children:Rea
    <div className="landing-orbit" aria-hidden="true"><i/><i/><i/></div>
    <header className="landing-header">
     <a href="#home" className="landing-brand" aria-label={branding.name+"首页"}><BrandMark branding={branding}/></a>
-    <nav aria-label="首页导航"><a href="#home">首页</a><a href="#features">平台能力</a><a href="#experience">教学场景</a></nav>
+    <nav aria-label="首页导航"><a href="#home">首页</a><a href="#features">平台能力</a><a href="#showcase">产品体验</a><a href="#experience">教学场景</a></nav>
     <a className="landing-link landing-header-login" href="#login">登录平台 <ArrowRight size={16}/></a>
    </header>
    <div className="landing-hero-content">
@@ -88,8 +89,11 @@ export default function Homepage({children,branding,invited=false}:{children:Rea
     {features.map(({icon:Icon,title,description,detail},index)=><article className="landing-feature" key={detail}><div className="landing-feature-top"><span className="landing-feature-icon"><Icon size={27}/></span><span>0{index+1} / {detail}</span></div><h3>{title}</h3><p>{description}</p><span className="landing-feature-decoration" aria-hidden="true"/></article>)}
    </div>
   </section>
+  <ProductShowcase branding={branding}/>
+  <KnowledgeSpotlight/>
+  <LearningJourney/>
   <section id="experience" className="landing-experience landing-section" aria-labelledby="experience-title">
-   <div className="landing-experience-art" aria-hidden="true"><img src="/home/intelligence.svg" alt="" loading="lazy" width="1920" height="1080"/><div className="landing-experience-chip"><Sparkles size={20}/><span>{l.experience_chip}</span></div></div>
+   <RoleArtwork chip={l.experience_chip}/>
    <div className="landing-experience-copy"><span className="landing-eyebrow"><i/> {l.experience_eyebrow}</span><DisplayTitle id="experience-title" text={l.experience_title}/><p>{l.experience_description}</p><div className="landing-role"><BookOpen size={24}/><div><h3>{l.student_title}</h3><p>{l.student_description}</p></div></div><div className="landing-role"><GraduationCap size={24}/><div><h3>{l.teacher_title}</h3><p>{l.teacher_description}</p></div></div><a href="#login" className="landing-link landing-primary">开启智慧教学 <ArrowRight size={20}/></a></div>
   </section>
   <section ref={loginSection} id="login" className="landing-login" aria-labelledby="landing-login-title">

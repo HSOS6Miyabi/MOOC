@@ -17,7 +17,7 @@ const config={
  SITE_LOGIN_TITLE:'探索知识\n启迪未来',SITE_LOGIN_DESCRIPTION:'课程、实践和交流汇聚于此。',SITE_LOGIN_BADGE:'求知 · 实践 · 创新',SITE_LOGIN_FORM_TITLE:'登录示范大学教学平台',SITE_LOGIN_FORM_DESCRIPTION:'请使用学校统一账号登录。',SITE_LOGIN_BUTTON:'进入平台',
  SITE_HOME_TITLE:'我的学习与教学',SITE_HOME_EYEBROW:'学习与实践',SITE_HOME_DESCRIPTION:'探索课程，开展教学与实践。',
  SITE_WORKSPACE_LABEL:'教学门户',SITE_WORKSPACE_TAGLINE:'教学相长',SITE_FOOTER:'© 示范大学 教学服务中心',
- SITE_LANDING_SLIDE_1_TITLE:'示范大学课程\n开启新旅程',SITE_LANDING_SLIDE_1_DESCRIPTION:'可配置的公开首页介绍。',SITE_LANDING_SLIDE_2_TITLE:'示范大学 AI\n智能学习',SITE_LANDING_FEATURES_TITLE:'平台教学能力\n覆盖教学过程',SITE_LANDING_FEATURE_1_TITLE:'示范大学课程资料',SITE_LANDING_EXPERIENCE_TITLE:'面向师生的教学场景',SITE_LANDING_STUDENT_TITLE:'学生学习服务',SITE_API_TITLE:'示范大学教学 API',SITE_API_DESCRIPTION:'教学应用开放接口。',SITE_MCP_NAME:'Example University MCP',SITE_MCP_DESCRIPTION:'示范大学 AI 接入服务。'
+ SITE_LANDING_SLIDE_1_TITLE:'示范大学课程\n开启新旅程',SITE_LANDING_SLIDE_1_DESCRIPTION:'可配置的公开首页介绍。',SITE_LANDING_SLIDE_2_TITLE:'示范大学 AI\n智能学习',SITE_LANDING_FEATURES_TITLE:'平台教学能力\n覆盖教学过程',SITE_LANDING_FEATURE_1_TITLE:'示范大学课程资料',SITE_LANDING_EXPERIENCE_TITLE:'面向师生的教学场景',SITE_LANDING_EXPERIENCE_CHIP:'示范大学教学空间',SITE_LANDING_STUDENT_TITLE:'学生学习服务',SITE_API_TITLE:'示范大学教学 API',SITE_API_DESCRIPTION:'教学应用开放接口。',SITE_MCP_NAME:'Example University MCP',SITE_MCP_DESCRIPTION:'示范大学 AI 接入服务。'
 };
 async function api(role,path,method='GET',body,expected=200,token){
  const response=await fetch(origin+'/api/v1'+path,{method,headers:{...(role?{cookie:'smartcourse_session='+sessions[role]}:{}),...(token?{authorization:'Bearer '+token}:{}),origin,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -111,6 +111,8 @@ async function main(){
   check(await login.locator('.landing-header .site-logo').evaluate(img=>img.complete&&img.naturalWidth>0),'guest logo renders');
   check(await login.getByRole('heading',{name:'探索知识 启迪未来'}).count()===1,'guest login title');
   check(await login.locator('.landing-header .site-brand-name').innerText()===config.SITE_NAME,'public homepage brand name');
+  check(await login.locator('.hs-window-name').innerText()===config.SITE_NAME,'product showcase uses configured site name');
+  check(await login.locator('.hs-role-hub').innerText()===config.SITE_LANDING_EXPERIENCE_CHIP,'role artwork uses configured tagline');
   check(await login.locator('.landing-footer .site-brand-name').innerText()===config.SITE_NAME,'public footer brand name');
   check(await login.getByRole('heading',{name:'示范大学课程开启新旅程'}).count()===1,'public hero configurable title');
   check(await login.getByText(config.SITE_LANDING_SLIDE_1_DESCRIPTION,{exact:true}).count()===1,'public hero configurable introduction');

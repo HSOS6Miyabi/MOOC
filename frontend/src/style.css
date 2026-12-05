@@ -680,6 +680,10 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .insight-advice-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .insight-advice-heading h3{margin:0}
 .insight-advice-origin{font-size:12px;color:#1d4ed8;background:#dbeafe;border-radius:20px;padding:5px 9px}
+.insight-advice-action{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:8px}
+.insight-advice-action .muted{font-size:13px}
+.insight-advice-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:10px 0}
+.insight-advice-meta time{white-space:nowrap}
 .insight-advice>p{margin:10px 0}
 .insight-advice-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px;margin-top:12px}
 .insight-advice-item{min-width:0;border:1px solid #dbeafe;border-radius:9px;padding:13px;background:#fff;overflow-wrap:anywhere}

@@ -466,6 +466,8 @@ jobs:
           cat .local/identity-mock.log || true
           cat .local/core-api.log || true
           exit 1
+      - name: Verify recycle bin HTTP authorization and local object deletion
+        run: python3 tests/recycle_bin.integration.py http://127.0.0.1:18303 .local/storage-core target/debug/smartcourse
       - name: Run permission-aware MCP and OpenAPI HTTP integration
         run: python3 tests/integrations_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
@@ -489,6 +491,7 @@ jobs:
           include-hidden-files: true
           path: |
             .local/core-api.log
+            .local/recycle-worker.log
             .local/identity-mock.log
 
   analysis-regression:
@@ -783,6 +786,12 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/homepage_e2e.cjs
+      - name: Verify recycle bin recovery and responsive layout
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/recycle_bin_e2e.cjs
       - name: Run browser VP9 and upload regression
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

@@ -218,6 +218,32 @@ def test_worker(provider):
     assert not list(work.glob("document-*")), "remote conversion directories remain"
     print("S3 media: independent worker, real DOCX/PPTX/XLSX conversions, FFprobe, VP9 and H.264 compatibility passed.")
 
+    # Expiry releases both the uploaded document and its generated PDF preview.
+    # A separate item keeps another document and preview alive.
+    collection = call("/collections", "POST", {"kind": "resource", "name": "Recycle storage test"})["id"]
+    prefix = f"/collections/{collection}/items"
+    expired = documents["docx"]["id"]
+    retained = documents["pptx"]["id"]
+    item = call(prefix, "POST", {"title": "Expired DOCX", "kind": "document", "asset_id": expired})["id"]
+    call(prefix, "POST", {"title": "Retained PPTX", "kind": "document", "asset_id": retained})
+    keys = [sql(f"SELECT {column} FROM assets WHERE id='{expired}'").split("/", 2)[2]
+            for column in ("path", "preview_path")]
+    retained_keys = [sql(f"SELECT {column} FROM assets WHERE id='{retained}'").split("/", 2)[2]
+                     for column in ("path", "preview_path")]
+    call(prefix + "/" + item, "PATCH", {"deleted": True})
+    call(f"/recycle-bin/item/{item}/restore", "POST", {})
+    assert all(not missing_object("smartcourse-b", "course/" + key) for key in keys)
+    call(prefix + "/" + item, "PATCH", {"deleted": True})
+    # Expire the upload session as well; it is an independent temporary reference.
+    sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 days' WHERE asset_id='{expired}';"
+        f"UPDATE assets SET created_at=now()-interval '100 days' WHERE id='{expired}';"
+        f"UPDATE items SET deleted_at=now()-interval '91 days' WHERE id='{item}';")
+    wait_for("expired document and preview deletion from S3",
+             lambda: all(missing_object("smartcourse-b", "course/" + key) for key in keys), timeout=150)
+    assert sql(f"SELECT count(*) FROM assets WHERE id='{expired}'") == "0"
+    assert all(not missing_object("smartcourse-b", "course/" + key) for key in retained_keys)
+    print("S3 recycle: restored document, automatic original and preview removal, and referenced document preservation passed.")
+
 def missing_object(bucket, key):
     try:
         s3.head_object(Bucket=bucket, Key=key)

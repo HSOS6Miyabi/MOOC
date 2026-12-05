@@ -87,6 +87,8 @@ fn build() -> Value {
         ),
         ("/assets", "post", "Media"),
         ("/assets/recycle", "get", "Media"),
+        ("/recycle-bin", "get", "Content"),
+        ("/recycle-bin/{kind}/{id}/restore", "post", "Content"),
         ("/assets/{id}", "get", "Media"),
         ("/assets/{id}/metadata", "get", "Media"),
         ("/assets/{id}/preview", "get", "Media"),
@@ -369,8 +371,7 @@ pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
             .replacen("SmartCourse", site_name, 1)
     ));
     spec["info"]["x-logo"] = json!({"url":format!("{}{}",app.public_url.trim_end_matches('/'),branding["logo_url"].as_str().filter(|value| !value.is_empty()).unwrap_or("/favicon.svg"))});
-    spec["x-smartcourse-guide"] =
-        json!(branded_guide_for_role(&user.platform_role, site_name));
+    spec["x-smartcourse-guide"] = json!(branded_guide_for_role(&user.platform_role, site_name));
     spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
     let classes: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",

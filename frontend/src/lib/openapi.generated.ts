@@ -120,6 +120,8 @@ export type ApiPath =
   | "/me/profile"
   | "/media/encoders"
   | "/openapi.json"
+  | "/recycle-bin"
+  | "/recycle-bin/{kind}/{id}/restore"
   | "/storage/uploads"
   | "/storage/uploads/{id}"
   | "/storage/uploads/{id}/complete"
@@ -251,6 +253,8 @@ export interface ApiMethodMap {
   "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
+  "/recycle-bin": "GET";
+  "/recycle-bin/{kind}/{id}/restore": "POST";
   "/storage/uploads": "POST";
   "/storage/uploads/{id}": "GET" | "DELETE";
   "/storage/uploads/{id}/complete": "POST";

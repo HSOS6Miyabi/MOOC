@@ -28,7 +28,7 @@ export default function ConversationHistory({classId,selected,onSelect,onNew,onB
   catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  async function remove(id:string){
-  if(busy||!window.confirm('确定删除此会话？会话消息和引用将被清除，无法恢复。'))return;
+  if(busy||!window.confirm('确定将此会话移入回收站？在自动清理前可以恢复会话及其消息。'))return;
   setBusy(id);setError('');
   try{await request(('/assistant/conversations/'+id) as ApiRequestPath,'DELETE');onDelete(id);setEditing('');setVersion(v=>v+1);}
   catch(e){setError((e as Error).message);}finally{setBusy('');}
