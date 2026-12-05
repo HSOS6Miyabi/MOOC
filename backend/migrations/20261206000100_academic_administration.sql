@@ -119,7 +119,7 @@ BEGIN
 
     IF command='user_import' THEN
         rows_data := body->'rows';
-        IF jsonb_typeof(rows_data) IS DISTINCT FROM 'array' OR jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 THEN
+        IF (CASE WHEN jsonb_typeof(rows_data)='array' THEN jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 ELSE true END) THEN
             PERFORM management_error('每次导入 1 至 1000 个账号');
         END IF;
         FOR row_data IN SELECT value FROM jsonb_array_elements(rows_data) LOOP
@@ -150,7 +150,7 @@ BEGIN
         END LOOP;
     ELSIF command='user_bulk' THEN
         rows_data := body->'user_ids';
-        IF jsonb_typeof(rows_data) IS DISTINCT FROM 'array' OR jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 THEN
+        IF (CASE WHEN jsonb_typeof(rows_data)='array' THEN jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 ELSE true END) THEN
             PERFORM management_error('请选择 1 至 1000 个账号');
         END IF;
         SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid) INTO ids FROM jsonb_array_elements_text(rows_data);
@@ -166,7 +166,7 @@ BEGIN
             IF (target=actor OR account='admin') AND (role_name IS NOT NULL OR body ? 'enabled') THEN
                 PERFORM management_error('不能修改当前账号或初始管理员的角色及状态');
             END IF;
-            IF (role_name='student' OR body->>'enabled'='false') AND
+            IF body->>'enabled'='false' AND
                 (EXISTS(SELECT 1 FROM classes WHERE owner_id=target AND purged_at IS NULL) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=target AND purged_at IS NULL)) THEN
                 PERFORM management_error('请先转移该账号负责的教学班和共享集合');
             END IF;
@@ -250,7 +250,7 @@ BEGIN
         result_ids := jsonb_build_array(entity);
     ELSIF command='classes_bulk' THEN
         rows_data := body->'rows';
-        IF jsonb_typeof(rows_data) IS DISTINCT FROM 'array' OR jsonb_array_length(rows_data) NOT BETWEEN 1 AND 200 THEN
+        IF (CASE WHEN jsonb_typeof(rows_data)='array' THEN jsonb_array_length(rows_data) NOT BETWEEN 1 AND 200 ELSE true END) THEN
             PERFORM management_error('每次创建 1 至 200 个教学班');
         END IF;
         FOR row_data IN SELECT value FROM jsonb_array_elements(rows_data) LOOP
@@ -291,7 +291,7 @@ BEGIN
         END IF;
         IF command='members_bulk' THEN
             rows_data := body->'rows';
-            IF jsonb_typeof(rows_data) IS DISTINCT FROM 'array' OR jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 THEN
+            IF (CASE WHEN jsonb_typeof(rows_data)='array' THEN jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 ELSE true END) THEN
                 PERFORM management_error('请选择 1 至 1000 个成员');
             END IF;
             FOR row_data IN SELECT value FROM jsonb_array_elements(rows_data) LOOP
@@ -459,6 +459,7 @@ DECLARE
     cutoff timestamptz := now()-make_interval(days=>recycle_days::integer);
     expired uuid[];
 BEGIN
+    IF NOT EXISTS(SELECT 1 FROM classes WHERE deleted_at<=cutoff AND purged_at IS NULL) THEN RETURN; END IF;
     LOCK TABLE classes, members, class_collections, invites, assessments, comments, question_bank,
         class_faq, teaching_drafts, ai_conversations, attempts IN EXCLUSIVE MODE NOWAIT;
     SELECT ARRAY(SELECT id FROM classes WHERE deleted_at<=cutoff AND purged_at IS NULL) INTO expired;
@@ -480,6 +481,9 @@ BEGIN
     DELETE FROM class_knowledge_exclusions WHERE class_id=ANY(expired);
     DELETE FROM class_assistant_settings WHERE class_id=ANY(expired);
     DELETE FROM class_insight_settings WHERE class_id=ANY(expired);
+    DELETE FROM class_dify_settings WHERE class_id=ANY(expired);
+    DELETE FROM learning_alerts WHERE class_id=ANY(expired);
+    DELETE FROM learning_profile_snapshots WHERE class_id=ANY(expired);
     DELETE FROM construction_profiles WHERE class_id=ANY(expired);
     UPDATE classes SET purged_at=now(),archived_before_delete=NULL,description='',organization_id=NULL,period_id=NULL WHERE id=ANY(expired);
 END;
