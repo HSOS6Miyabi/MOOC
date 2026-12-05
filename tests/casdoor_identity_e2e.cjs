@@ -95,7 +95,7 @@ async function main(){
   await api(context,'/me/profile','PATCH',{student_no:'unauthorized'},403);
   await api(context,'/admin/users/'+alpha.id+'/profile','GET',undefined,403);
   await api(context,'/admin/collections','GET',undefined,403);
-  await api(context,'/auth/logout','POST',{});
+  await api(context,'/auth/logout','POST',{},204);
   await context.clearCookies();await signIn(context,page,sources[0]);
   profile=await api(context,'/me/profile');
   check('CAS refresh preserves manual profile changes',profile.display_name==='自定义姓名'&&profile.phone==='5551234'&&profile.bio==='个人资料集成测试');
@@ -113,6 +113,7 @@ async function main(){
   await adminPage.getByRole('button',{name:'系统管理',exact:true}).click();
   await adminPage.getByRole('tab',{name:'用户与角色',exact:true}).click();
   const row=adminPage.getByRole('row').filter({hasText:'cas:alpha:student'});
+  await row.waitFor();await snap(adminPage,'03-admin-users');
   await row.getByRole('button',{name:'编辑资料',exact:true}).click();
   const dialog=adminPage.getByRole('dialog',{name:'编辑用户资料'});
   await dialog.getByLabel('学号或工号').fill('2026001');
@@ -124,9 +125,10 @@ async function main(){
   check('Administrator edits institutional profile fields',(await api(context,'/me/profile')).student_no==='2026001');
   await adminPage.getByRole('tab',{name:'教学班管理',exact:true}).click();
   const classRow=adminPage.getByRole('row').filter({hasText:'非管理员创建的教学班'});
-  await classRow.getByRole('button',{name:'进入教学班',exact:true}).click();
+  await classRow.waitFor();await snap(adminPage,'04-admin-class-directory');
+  await classRow.getByRole('button',{name:'教学班设置',exact:true}).click();
   await adminPage.getByRole('heading',{name:'非管理员创建的教学班',exact:true}).waitFor();
-  await adminPage.getByRole('tab',{name:'教学班设置',exact:true}).click();
+  check('Direct settings entry selects classroom settings',await adminPage.getByRole('tab',{name:'教学班设置',exact:true}).getAttribute('aria-selected')==='true');
   await snap(adminPage,'04-admin-class-settings');
   check('Non-member administrator enters classroom management',await adminPage.getByRole('tab',{name:'成员与入班',exact:true}).isVisible());
   check('Administrator enters without classroom membership',(await api(admin,'/classes/'+classroom.id)).my_role==='');

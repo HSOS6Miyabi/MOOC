@@ -52,7 +52,7 @@ export default function ProfileForm({userId,onSaved,onCancel}:{userId?:string;on
   <div className="form-grid">
    {personalFields.map(field=><label key={field.key}>{field.label}<input type={field.type} required={field.key==='display_name'} maxLength={field.max} autoComplete={field.autoComplete} value={draft[field.key]} onChange={e=>change(field.key,e.target.value)}/></label>)}
   </div>
-  <label>个人简介<textarea rows={4} maxLength={2000} value={draft.bio} onChange={e=>change('bio',e.target.value)}/><small className="muted">{draft.bio.length}/2000</small></label>
+  <label>个人简介<textarea aria-label="个人简介" rows={4} maxLength={2000} value={draft.bio} onChange={e=>change('bio',e.target.value)}/><small className="muted">{draft.bio.length}/2000</small></label>
   <p className="muted">已手动保存的资料会保留，后续机构登录仍可同步尚未手动修改的字段。</p>
   <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
   <div className="actions workspace-actions"><button type="submit" disabled={busy||!changed}>{busy?'正在保存…':'保存个人资料'}</button><button type="button" className="secondary" disabled={busy||!changed} onClick={()=>{setDraft(original);setError('');setNotice('');}}>撤销未保存的修改</button>{onCancel&&<button type="button" className="secondary" disabled={busy} onClick={onCancel}>关闭</button>}</div>
