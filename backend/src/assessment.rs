@@ -1016,7 +1016,9 @@ async fn start(
         .fetch_one(&mut *tx)
         .await?;
         if overlap {
-            return Err(bad("本次作答时间与其他安全考试冲突，请联系教师调整考试安排"));
+            return Err(bad(
+                "本次作答时间与其他安全考试冲突，请联系教师调整考试安排",
+            ));
         }
     }
     let attempt = Uuid::new_v4();

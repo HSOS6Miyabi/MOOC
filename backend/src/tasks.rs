@@ -131,7 +131,9 @@ fn job_events(
                         "任务状态不可用"
                     };
                     return Some((
-                        Ok(Event::default().event("error").data(json!({"error":message}).to_string())),
+                        Ok(Event::default()
+                            .event("error")
+                            .data(json!({"error":message}).to_string())),
                         (app, id, headers, true),
                     ));
                 }
