@@ -93,6 +93,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: s3-storage-test
+          include-hidden-files: true
           path: |
             .local/s3-ui
             .local/s3-server.log

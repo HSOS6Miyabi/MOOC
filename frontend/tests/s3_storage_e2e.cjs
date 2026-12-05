@@ -9,18 +9,19 @@ const artifacts=path.resolve('.local/s3-ui');
 fs.mkdirSync(artifacts,{recursive:true});
 async function main(){
  const browser=await chromium.launch({headless:true});
+ let page;
  try{
   const response=await fetch(origin+'/api/v1/auth/admin',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({token:process.env.ADMIN_TOKEN})});
   assert.equal(response.status,200);
   const cookie=response.headers.get('set-cookie').match(/smartcourse_session=([^;]+)/)[1];
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   await context.addCookies([{name:'smartcourse_session',value:cookie,url:origin,httpOnly:true,sameSite:'Lax'}]);
-  const page=await context.newPage();
+  page=await context.newPage();
   page.setDefaultTimeout(20000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(origin);
   await page.getByRole('button',{name:'系统管理',exact:true}).click();
-  await page.getByRole('button',{name:'文件存储',exact:true}).click();
+  await page.getByRole('tab',{name:'文件存储',exact:true}).click();
   await page.getByRole('button',{name:'添加 S3 存储',exact:true}).click();
   await page.getByLabel('显示名称').fill('浏览器 S3 测试');
   await page.getByLabel('S3 服务地址').fill(endpoint);
@@ -62,6 +63,6 @@ async function main(){
   assert(requests.some(r=>r.method==='GET'&&r.url.startsWith(endpoint)&&r.url.includes('X-Amz-Signature')),'browser did not read directly from S3');
   assert.deepEqual(errors,[]);
   console.log('S3 UI: administration, desktop/mobile, actual browser multipart PUT and direct GET passed.');
- }finally{await browser.close();}
+ }catch(error){if(page)await page.screenshot({path:path.join(artifacts,'failure.png'),fullPage:true}).catch(()=>{});throw error;}finally{await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exit(1);});
