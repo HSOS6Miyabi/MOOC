@@ -290,6 +290,22 @@ def main():
     part(image_session, 0, png, "student", direct=False)
     image = finish(image_session, "student")
     assert image["media_type"] == "image/webp" and image["metadata"]["width"] == 12
+    # Parallel image completions must not require a second database connection.
+    call("/admin/runtime-settings", "PATCH", {"values": {"IMAGE_CONCURRENCY": 2}}, "admin")
+    sessions = [begin(f"parallel-{i}.png", png, "student") for i in range(32)]
+    for upload in sessions:
+        part(upload, 0, png, "student", direct=False)
+    completion_barrier = threading.Barrier(len(sessions))
+
+    def complete_image(upload):
+        completion_barrier.wait(timeout=30)
+        return finish(upload, "student")
+
+    with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
+        completed = list(executor.map(complete_image, sessions))
+    assert len({item["id"] for item in completed}) == len(sessions)
+    assert all(item["media_type"] == "image/webp" for item in completed)
+    call("/admin/runtime-settings", "PATCH", {"reset": ["IMAGE_CONCURRENCY"]}, "admin")
     result = call("/assets/" + image["id"], who="student", raw=True)
     assert result.content[:4] == b"RIFF" and result.content[8:12] == b"WEBP"
     invalid = begin("bad.png", b"not an image", "student")

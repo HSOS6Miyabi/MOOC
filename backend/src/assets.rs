@@ -20,11 +20,8 @@ use uuid::Uuid;
 static IMAGE_LIMIT: crate::runtime_settings::ActiveLimit =
     crate::runtime_settings::ActiveLimit::new();
 
-pub async fn image_permit(app: &App) -> Result<crate::runtime_settings::ActivePermit> {
-    let runtime = crate::runtime_settings::load(app).await?;
-    Ok(IMAGE_LIMIT
-        .acquire(runtime.number("IMAGE_CONCURRENCY") as usize)
-        .await)
+pub async fn image_permit(limit: usize) -> crate::runtime_settings::ActivePermit {
+    IMAGE_LIMIT.acquire(limit).await
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -86,7 +83,8 @@ async fn upload(
         return Err(forbidden());
     }
     let (data, extension, media_type, meta) = if image {
-        let permit = image_permit(&app).await?;
+        let runtime = crate::runtime_settings::load(&app).await?;
+        let permit = image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             encode_image(&bytes, lossless)

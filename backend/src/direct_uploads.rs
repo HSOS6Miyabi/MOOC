@@ -275,6 +275,8 @@ async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let runtime = crate::runtime_settings::load(&app).await?;
+    let image_limit = runtime.number("IMAGE_CONCURRENCY") as usize;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     if row.get::<bool, _>("completed") {
@@ -306,7 +308,7 @@ async fn complete(
         let input = app.storage.materialize_remote(&provider, &key).await?;
         let bytes = tokio::fs::read(input.path()).await?;
         let lossless = row.get::<bool, _>("lossless");
-        let permit = crate::assets::image_permit(&app).await?;
+        let permit = crate::assets::image_permit(image_limit).await;
         let (data, metadata) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             crate::assets::encode_image(&bytes, lossless)
