@@ -6,7 +6,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 42 项需求，其中 39 项已通过相应专项测试，R09、R22、R28 共 3 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
+当前登记 44 项需求，其中 42 项已通过相应专项测试，R09、R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 使用独立实际认证服务验收；移动端使用对应尺寸的 Playwright 设备配置验收。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R25 | 教学建设指标管理：学分、常规与较高标准、知识点登记、题库及资源关联、视频去重时长、教师培训及分工覆盖、AI 教学环节、典型案例字数与视频时长、预警规则登记、过程性评价覆盖、统计与 CSV 导出 | 已验证（CI run #398） | tests/teaching_workspace.integration.mjs、动态三角色 UI |
 | R26 | 系统管理：运行概览、账号分页搜索、角色设置、会话撤销、教学班管理、AI 配置及连接测试、任务监控、操作日志 | 已验证（CI run #398） | tests/teaching_workspace.integration.mjs、动态三角色 UI |
 | R27 | 教学班 Dify 知识库与对话应用接入、配置和连接测试 | 已验证（真实 Dify 1.13.3：29 项；Dify 1.14.2 与实际模型：23 项） | tests/real_dify_integration.py、tests/dify_insights_http.py、教师配置界面、[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/artifacts/15880164808) |
-| R28 | 智慧学情分析、课程和学生画像、知识点表现、每日记录、CSV 导出、AI 教学建议 | 待测试（AI 教学建议与实际指标的一致性；统计、权限、画像、导出及建议调用已通过 CI run #398 和真实模型专项） | 学情统计 HTTP、单元、浏览器 |
+| R28 | 智慧学情分析、课程和学生画像、知识点表现、每日记录、CSV 导出、AI 教学建议 | 已验证（[CI #415](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403905063) 全部 15 项任务通过；[真实模型专项 #2](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/job/145289239787) 12 项检查通过） | tests/dify_insights_http.py、tests/real_insight_advice.py、单元测试、教师及学生浏览器流程、[实际模型与学情指标测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/artifacts/15877259620) |
 | R29 | 自动预警、规则配置、响应时限、教师干预、学生通知确认及效果比较 | 已验证（CI run #398） | 预警完整流程 HTTP、单元、浏览器 |
 | R30 | 课程专属 AI 助教：教学班配置、课程上下文、Dify 接入、会话历史和学术诚信控制 | 已验证（CI #408，课程助教与评价专项 98 项检查通过；实际 Dify 1.13.3 接入验证见 R27） | frontend/tests/course_assistant_evaluation.cjs、tests/assistant_http.ps1、tests/dify_insights_http.py |
 | R31 | 助教使用统计：时段、每日趋势、人数、会话数、结果分类、上下文及成员统计、CSV | 已验证（CI #408，课程助教与评价专项 98 项检查通过） | frontend/tests/course_assistant_evaluation.cjs |

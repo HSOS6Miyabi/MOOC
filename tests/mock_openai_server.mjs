@@ -99,6 +99,9 @@ const server = http.createServer(async (request, response) => {
 
   if (systemText.includes("SmartCourse 教师备课工作台")) {
     content = systemText.includes("生成 JSON 对象") ? JSON.stringify({questions:[{type:"single",prompt:"Java 的基本类型是什么？",options:[{id:"A",text:"int"},{id:"B",text:"String"}],answer:"A",topics:["Java"],explanation:"int 是基本类型。"}]}) : "## 教学目标\n理解 Java 类型。\n## 教学活动\n通过实例练习并评价。";
+  } else if (systemText.includes("教学数据分析助手")) {
+    const input = JSON.parse(String(messages[1]?.content ?? "{}"));
+    content = JSON.stringify({plan: input.candidates.map(c=>({kind:c.kind,choice:"B"}))});
   } else if (systemText.includes("academic integrity classifier")) {
     stats.classifications += 1;
     let input = {};

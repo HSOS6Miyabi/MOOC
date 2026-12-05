@@ -72,6 +72,7 @@ function App(){
   return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);source?.close();channel?.close();clearInterval(timer);};
  },[user?.id]);
  useEffect(()=>{setNavOpen(false);},[exam,view,selected?.id]);
+ useEffect(()=>{const mobile=window.matchMedia('(max-width:760px)');const reset=()=>{if(!mobile.matches)setNavOpen(false);};mobile.addEventListener('change',reset);return()=>mobile.removeEventListener('change',reset);},[]);
  useEffect(()=>{if(!user&&!loading)void optionsQuery.refetch();},[user,loading]);
  useEffect(()=>{if(!user||exam)return;const match=location.pathname.match(/^\/join\/([a-zA-Z0-9-]+)$/);if(!match)return;void request(`/join/${match[1]}`,'POST',{}).then(data=>{setNotice(data.status==='pending'?'入班申请已提交，请等待教师审核。':'已成功加入教学班。');navigate('/',{replace:true});return refresh();}).catch(e=>setError(e.message));},[user?.id,exam,location.pathname,navigate]);
  async function login(e:React.FormEvent){e.preventDefault();setError('');try{if(loginMode==='ldap'&&options.ldap){await request('/auth/ldap','POST',{username,password});setPassword('');}else{await request('/auth/admin','POST',{token});setToken('');}await refresh(true);}catch(e){setError((e as Error).message);}}

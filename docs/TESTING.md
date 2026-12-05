@@ -121,7 +121,6 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 以下事项在通过相应完整流程前保持“待测试”：
 
-- AI 教学建议：专项核对模型生成的数值、事实和建议与实际学习指标的一致性。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
@@ -175,3 +174,9 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v4.34.0、OpenLDAP、PostgreSQL 17 和真实 Chromium 浏览器。验证 CAS 1.0/2.0/3.0 登录、同名账号隔离、属性映射、个人资料与管理员权限，以及通过统一运行配置新增和停用 CAS 认证源、保存 LDAP 连接、资料同步策略、密钥保护、重启后配置持久化。桌面和移动端截图随 casdoor-identity-regression 产物归档。
 
 [CI #464 认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/job/145548106400) 通过 61 项应用检查及 2 项 OpenLDAP 初始化检查，归档 [28 张截图与测试日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/artifacts/15915547990)。
+
+## AI 教学建议与学情指标一致性
+
+[真实模型专项 #2](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/job/145289239787) 使用实际 Ollama Qwen 2.5 7B Instruct Q4_K_M 模型及 PostgreSQL 学习记录，通过全部 12 项检查：核对实际完成率、得分率、预警阈值、知识点得分率及样本数，确认模型选择完整有效的辅导措施，检查缺失成绩、恢复学习进度、新成员宽限期和跨班权限。[实际模型与学情指标测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/artifacts/15877259620)。
+
+[CI #415](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403905063) 的 15 项任务全部通过。学情接口回归同时验证无效模型输出时使用规则建议、成绩缺失、风险解除、权限隔离和不向模型发送学生身份及知识点名称。浏览器流程检查结构化教学建议的实际指标、预警阈值、复查项目和桌面及移动端布局。执行入口：`.github/workflows/real-insight-advice.yml`、`tests/real_insight_advice.py`、`tests/dify_insights_http.py`、`frontend/tests/visual_extra.cjs`。R28 已验证。
