@@ -210,6 +210,23 @@ async function main(){
   await section('analysis-reports',async()=>{
   const teacher=await rolePage('teacher');await openClass(teacher);await tab(teacher,'作业与考试');
   await teacher.locator('.panel').filter({hasText:names.homeworkName}).getByRole('button',{name:'作答与安全模式'}).click();
+  await teacher.getByRole('button',{name:'返回全部作业与考试'}).click();
+  const delayedPattern='**/api/v1/assessments/*/attempts';
+  let releaseAttempt,seenAttempt;
+  const delayedAttempt=new Promise(resolve=>{releaseAttempt=resolve;});
+  const attemptSeen=new Promise(resolve=>{seenAttempt=resolve;});
+  const delayAttempt=async route=>{
+   seenAttempt();
+   await delayedAttempt;
+   await route.continue().catch(()=>{});
+  };
+  await teacher.route(delayedPattern,delayAttempt,{times:1});
+  await teacher.locator('.panel').filter({hasText:names.homeworkName}).getByRole('button',{name:'作答与安全模式'}).click();
+  await attemptSeen;
+  check('pending assessment does not show stale attempt rows',await teacher.getByRole('button',{name:'查看作答'}).count()===0);
+  await teacher.getByRole('button',{name:'返回全部作业与考试'}).click();
+  releaseAttempt();
+  await teacher.locator('.panel').filter({hasText:names.homeworkName}).getByRole('button',{name:'作答与安全模式'}).click();
   const similarity=teacher.getByRole('button',{name:'后台检查相似度'});
   await similarity.click();
   await teacher.getByText(/分析 \d+ 份有效代码/).waitFor({timeout:60000});
