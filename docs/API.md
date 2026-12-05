@@ -82,7 +82,7 @@ POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒�
 
 ## AI 与代码审阅
 
-GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除管理员保存的密钥。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
+GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除当前密钥（包括覆盖部署密钥）；reset_to_environment=true 恢复部署环境及程序默认值。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和带位置的 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
@@ -117,3 +117,9 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 | POST | /classes/{class}/knowledge/search | query 为 1–250 字；返回 items 与 dify_status（disabled、ok、unavailable、chat） |
 
 普通考试与安全考试期间均禁止访问这些接口。学生仅能检索所属教学班已发布且开放的资料和已发布问答。Dataset 模式可直接检索外部资料；Chat 模式通过助教进行问答。题库私有答案和测试数据不作为自动检索资料。
+
+## 系统运行配置
+
+- `GET /admin/runtime-settings`：仅系统管理员可访问。返回各配置项的分类、类型、范围、当前值及来源（saved、environment、default）；密钥字段的 value 为 null，只提供 configured 布尔值。
+- `PATCH /admin/runtime-settings`：接收 `values` 对象及可选的 `reset` 字符串数组。仅修改列出的配置项，恢复项移除数据库覆盖值；请求中的全部修改经过校验后在同一事务内保存。密钥的空字符串表示明确清除。身份认证设置变更时，使先前发起且未完成的 CAS 登录失效。
+- `POST /admin/runtime-settings/test`：参数 service 取 cas、ldap 或 piston，对已保存配置进行连接检查。CAS 检查登录地址可达性，LDAP 实际绑定并查询目录根，Piston 检查所配置的 Java 运行时。返回 ok 布尔值，不返回认证凭据或外部服务响应正文。

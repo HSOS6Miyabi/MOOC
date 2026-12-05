@@ -161,3 +161,7 @@ PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、
 ## Dify 与实际模型联合测试
 
 [Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
+
+## 系统运行配置（R37）
+
+管理员可通过“系统管理 / 运行配置”维护 CAS、LDAP、Dify 许可地址与超时、Piston 判题、机构 AI 策略、任务并发和资源保留期限。现有 AI 服务页面继续维护模型连接、密钥及额度。运行设置保存在 PostgreSQL，读取接口不返回密码或密钥，修改通过事务保存并记录操作日志。按配置项恢复部署默认值；显式空值用于清除密钥或停用可选服务。新请求和后续任务调度采用保存后的值。基础设施及节点执行环境由部署人员维护。验证入口：frontend/tests/runtime_settings_e2e.cjs、tests/real_identity_integration.py、tests/real_dify_integration.py。
