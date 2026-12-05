@@ -1,0 +1,178 @@
+use crate::{
+    App, auth,
+    domain::{Error, Result, bad, missing},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/recycle-bin", get(list))
+        .route("/recycle-bin/{kind}/{id}/restore", post(restore))
+}
+
+const VISIBLE: &str = r#"
+    (
+        (r.kind='asset' AND (r.owner_id=$1 OR $2))
+        OR (r.kind='conversation' AND r.owner_id=$1 AND ($2 OR EXISTS(
+            SELECT 1 FROM members m WHERE m.class_id=r.class_id AND m.user_id=$1 AND m.status='active'
+        )))
+        OR (r.collection_id IS NOT NULL AND ($2 OR r.owner_id=$1 OR EXISTS(
+            SELECT 1 FROM collaborators x WHERE x.collection_id=r.collection_id AND x.user_id=$1
+        )))
+        OR (r.class_id IS NOT NULL AND r.kind<>'conversation' AND ($2 OR EXISTS(
+            SELECT 1 FROM members m WHERE m.class_id=r.class_id AND m.user_id=$1 AND m.status='active'
+                AND (m.role='teacher' OR (r.kind='comment' AND r.owner_id=$1))
+        )))
+    )
+"#;
+
+const KINDS: &[&str] = &[
+    "collection",
+    "item",
+    "comment",
+    "assessment",
+    "question",
+    "faq",
+    "draft",
+    "conversation",
+    "asset",
+];
+
+async fn user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
+    let user = auth::current(app, headers).await?;
+    if auth::restricted_exam(app, user.id).await?.is_some() {
+        return Err(Error(
+            StatusCode::LOCKED,
+            "安全考试期间不能访问回收站".into(),
+        ));
+    }
+    Ok(user)
+}
+
+#[derive(Deserialize)]
+struct Options {
+    kind: Option<String>,
+    offset: Option<i64>,
+}
+
+async fn list(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(options): Query<Options>,
+) -> Result<Json<Value>> {
+    let user = user(&app, &headers).await?;
+    let kind = options.kind.as_deref().filter(|value| !value.is_empty());
+    if kind.is_some_and(|value| !KINDS.contains(&value)) {
+        return Err(bad("回收站内容类型无效"));
+    }
+    let days = crate::runtime_settings::load(&app)
+        .await?
+        .number("ASSET_RECYCLE_DAYS");
+    let offset = options.offset.unwrap_or(0).max(0);
+    let query = format!(
+        r#"SELECT jsonb_build_object(
+            'kind',r.kind,'id',r.id,'title',r.title,
+            'scope',COALESCE(c.name,k.name,'个人资源'),
+            'deleted_at',r.deleted_at,
+            'purge_after',r.deleted_at+make_interval(days=>$5::integer),
+            'restorable',r.restorable
+        )
+        FROM content_recycle_entries r
+        LEFT JOIN classes c ON c.id=r.class_id
+        LEFT JOIN collections k ON k.id=r.collection_id
+        WHERE ({VISIBLE}) AND ($3::text IS NULL OR r.kind=$3)
+        ORDER BY r.deleted_at DESC,r.kind,r.id LIMIT 51 OFFSET $4"#
+    );
+    let items: Vec<Value> = sqlx::query_scalar(&query)
+        .bind(user.id)
+        .bind(user.platform_role == "admin")
+        .bind(kind)
+        .bind(offset)
+        .bind(days)
+        .fetch_all(&app.db)
+        .await?;
+    Ok(Json(json!({
+        "has_more":items.len()>50,
+        "items":items.into_iter().take(50).collect::<Vec<_>>(),
+        "retention_days":days
+    })))
+}
+
+async fn restore(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((kind, id)): Path<(String, Uuid)>,
+) -> Result<Json<Value>> {
+    let user = user(&app, &headers).await?;
+    let admin = user.platform_role == "admin";
+    if kind == "asset" {
+        let restored: bool = sqlx::query_scalar("SELECT restore_asset_tree($1,$2,$3)")
+            .bind(id)
+            .bind(user.id)
+            .bind(admin)
+            .fetch_one(&app.db)
+            .await?;
+        if !restored {
+            return Err(missing());
+        }
+        return Ok(Json(json!({"ok":true})));
+    }
+    let (table, update) = match kind.as_str() {
+        "collection" => ("collections", "deleted=false"),
+        "item" => ("items", "deleted=false"),
+        "comment" => ("comments", "deleted=false"),
+        "assessment" => ("assessments", "deleted=false"),
+        "question" => ("question_bank", "deleted_at=NULL"),
+        "faq" => ("class_faq", "deleted_at=NULL,updated_at=now()"),
+        "draft" => (
+            "teaching_drafts",
+            "deleted_at=NULL,version=version+1,updated_at=now()",
+        ),
+        "conversation" => ("ai_conversations", "deleted_at=NULL,updated_at=now()"),
+        _ => return Err(bad("回收站内容类型无效")),
+    };
+    let visible = format!(
+        "SELECT r.restorable FROM content_recycle_entries r WHERE ({VISIBLE}) AND r.kind=$3 AND r.id=$4"
+    );
+    let restorable: bool = sqlx::query_scalar(&visible)
+        .bind(user.id)
+        .bind(admin)
+        .bind(&kind)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(missing)?;
+    if !restorable {
+        return Err(bad("请先恢复所属集合或内容，并确认教学班仍关联该集合"));
+    }
+    // The visibility and state predicates are repeated in the mutation itself.
+    // An expired or concurrently restored record cannot be restored twice.
+    let query = format!(
+        "UPDATE {table} t SET {update} WHERE t.id=$4 AND EXISTS(
+            SELECT 1 FROM content_recycle_entries r WHERE ({VISIBLE})
+                AND r.kind=$3 AND r.id=t.id AND r.restorable
+        )"
+    );
+    if sqlx::query(&query)
+        .bind(user.id)
+        .bind(admin)
+        .bind(&kind)
+        .bind(id)
+        .execute(&app.db)
+        .await?
+        .rows_affected()
+        == 0
+    {
+        return Err(missing());
+    }
+    Ok(Json(json!({"ok":true})))
+}
