@@ -113,6 +113,8 @@ def main():
         request("POST", "/classes", 503, cookie=cookies["teacher"], origin=ORIGIN,
                 data={"name": "must not exist"})
         request("GET", "/classes", 200, cookie=cookies["student"])
+        call(credential["token"], "get_classes", {}, 200)
+        call(credential["token"], "post_classes", {"body": {"name": "must not exist"}}, 503)
         change(maintenance_mode="blocked")
         request("GET", "/classes", 503, cookie=cookies["teacher"])
         request("GET", "/me", 200, cookie=cookies["teacher"])
@@ -138,7 +140,14 @@ def main():
         payload = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"blocked.mp4\"\r\nContent-Type: video/mp4\r\n\r\nabc\r\n--{boundary}--\r\n").encode()
         request("POST", "/assets", 403, cookie=cookies["teacher"], origin=ORIGIN,
                 raw=payload, extra_headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
-        old_token = credential["token"]
+        change(upload_roles=["admin", "teacher", "student"])
+        role("student", confirm_username=names["teacher"], expected_role="teacher")
+        request("PUT", "/uploads/" + upload_id + "/chunks/0", 403,
+                cookie=cookies["teacher"], origin=ORIGIN, raw=b"0123456789")
+        request("POST", "/uploads/" + upload_id + "/complete", 403,
+                cookie=cookies["teacher"], origin=ORIGIN, data={})
+        role("teacher", confirm_username=names["teacher"], expected_role="student")
+        old_token = issue(cookies["teacher"], "restored-" + suffix)["token"]
         account(False)
         request("GET", "/me", 401, cookie=cookies["teacher"])
         request("GET", "/classes", 401, token=old_token)
@@ -162,6 +171,10 @@ def main():
         admin("POST", "alerts/" + alert["id"], data={})
         check(sql(f"SELECT acknowledged_at IS NOT NULL FROM security_alerts WHERE id='{alert['id']}'") == "t",
               "administrator acknowledges alert")
+        request("POST", "/auth/ldap", 429, origin=ORIGIN,
+                data={"username": username, "password": password})
+        check(sql(f"SELECT count(*) FROM security_alerts WHERE kind='login_blocked' AND acknowledged_at IS NULL") != "0",
+              "a subsequent abnormal login is reported as unacknowledged")
 
         # A successful real login records the session metadata and no credential.
         change(login_account_limit=10000)

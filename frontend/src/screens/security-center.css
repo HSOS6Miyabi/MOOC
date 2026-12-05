@@ -10,11 +10,15 @@
 .security-center .security-check input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }
 .security-center .security-check span { overflow-wrap: anywhere; }
 .security-center .security-check-grid .security-check { margin: 0; }
-.security-save-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--border, #dce3eb); background: var(--card, #fff); border-radius: 12px; box-shadow: 0 -3px 12px #0f172a0d; margin-top: 16px; }
+.security-save-bar { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--border, #dce3eb); background: var(--card, #fff); border-radius: 12px; box-shadow: 0 -3px 12px #0f172a0d; margin-top: 16px; }
 .security-state { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: .85rem; background: #e8eef7; color: #30435d; }
 .security-state.active { background: #e7f5ed; color: #17643a; }
 .security-state.inactive { background: #fef0e7; color: #92400e; }
 .security-device { display: block; max-width: 300px; overflow-wrap: anywhere; white-space: normal; }
-.security-inline-form { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; margin: 16px 0; }
+.security-save-bar.dirty { position: sticky; bottom: 0; z-index: 2; }
+.security-toolbar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.security-warning { border: 1px solid #f1d197; background: #fff4df; color: #7c3e0c; border-radius: 8px; padding: 12px; }
+.security-role-identity { overflow-wrap: anywhere; }
+.security-alert-notice.security-warning { margin-bottom: 16px; }
 .security-alert-notice { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-@media (max-width: 760px) { .security-save-bar { position: static; } .security-device { max-width: 100%; } .security-check-grid { gap: 10px 16px; } }
+@media (max-width: 760px) { .security-save-bar.dirty { position: static; } .security-device { max-width: 100%; } .security-check-grid { gap: 10px 16px; } }

@@ -3,6 +3,7 @@ import {Bell,Clock,FileUp,KeyRound,RefreshCw,ShieldCheck,Trash2,Wrench} from 'lu
 import {request} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
 import SettingsNavigation from '../components/SettingsNavigation';
+import Modal from '../components/Modal';
 import './security-center.css';
 
 type Policy={
@@ -19,7 +20,7 @@ type SecurityRecord={
  created_at:string;expires_at?:string;revoked_at?:string|null;read_only?:boolean;active?:boolean;method?:string;outcome?:string;status?:number;
  kind?:string;message?:string;occurrences?:number;last_seen?:string;acknowledged_at?:string|null;current?:boolean;
 };
-type Page={items:SecurityRecord[];total:number;page:number;unread:number};
+type Page={items:SecurityRecord[];total:number;page:number;unread:number;token_max_days?:number|null};
 const roles:Record<string,string>={admin:'管理员',teacher:'教师',student:'学生'};
 const fileTypes=['jpg','jpeg','png','webp','pdf','docx','pptx','xlsx','mp4','webm','mov','vtt','java','txt','zip'];
 const methods:Record<string,string>={admin:'管理员密钥',ldap:'LDAP',cas:'CAS',cas_start:'CAS 登录入口'};
@@ -33,19 +34,19 @@ type NumberKey={ [K in keyof Policy]:Policy[K] extends number?K:never }[keyof Po
 type BooleanKey={ [K in keyof Policy]:Policy[K] extends boolean?K:never }[keyof Policy];
 type ListKey={ [K in keyof Policy]:Policy[K] extends string[]?K:never }[keyof Policy];
 
-export default function SecurityCenter({onDirtyChange,onBusyChange}:{onDirtyChange:(value:boolean)=>void;onBusyChange:(value:boolean)=>void}){
- const [tab,setTab]=useState<'policy'|RecordKind>('policy');
+export default function SecurityCenter({onDirtyChange,onBusyChange,initialTab='policy'}:{onDirtyChange:(value:boolean)=>void;onBusyChange:(value:boolean)=>void;initialTab?:'policy'|RecordKind}){
+ const [tab,setTab]=useState<'policy'|RecordKind>(initialTab);
  const [saved,setSaved]=useState<Policy|null>(null),[policy,setPolicy]=useState<Policy|null>(null),[proxyText,setProxyText]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const dirty=!!policy&&!!saved&&(JSON.stringify(policy)!==JSON.stringify(saved)||proxyText!==saved.trusted_proxies.join('\n'));
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
  useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
  async function loadPolicy(signal?:AbortSignal){
-  setBusy(true);setError('');
+  setBusy(true);setError('');setNotice('');
   try{const data=await request<Policy>('/admin/security/policy','GET',undefined,signal);if(!signal?.aborted){setPolicy(data);setSaved(data);setProxyText(data.trusted_proxies.join('\n'));}}
   catch(e){if(!signal?.aborted)setError((e as Error).message);}finally{if(!signal?.aborted)setBusy(false);}
  }
- useEffect(()=>{const controller=new AbortController();void loadPolicy(controller.signal);return()=>controller.abort();},[]);
+ useEffect(()=>{if(tab!=='policy')return;const controller=new AbortController();void loadPolicy(controller.signal);return()=>controller.abort();},[tab]);
  function change<K extends keyof Policy>(key:K,value:Policy[K]){setPolicy(p=>p?{...p,[key]:value}:p);}
  async function save(e:FormEvent){
   e.preventDefault();if(!policy||!saved||busy||!dirty)return;
@@ -61,7 +62,7 @@ export default function SecurityCenter({onDirtyChange,onBusyChange}:{onDirtyChan
   try{const result=await request<Record<string,number>>('/admin/security/cleanup','POST',{});setNotice('清理完成：操作日志 '+result.audit+' 条，登录日志 '+result.logins+' 条，告警 '+result.alerts+' 条，任务日志 '+result.job_logs+' 条，过期会话 '+result.expired_sessions+' 个。');}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
- const number=(key:NumberKey,label:string,min:number,max:number)=><label key={key}>{label}<input type="number" required min={min} max={max} step={1} value={policy?.[key]??''} onChange={e=>change(key,e.target.valueAsNumber)}/></label>;
+ const number=(key:NumberKey,label:string,min:number,max:number)=><label key={key}>{label}<input type="number" required min={min} max={max} step={1} value={Number.isFinite(policy?.[key])?policy![key]:''} onChange={e=>change(key,e.target.valueAsNumber)}/></label>;
  const toggle=(key:BooleanKey,label:string)=><label className="security-check" key={key}><input type="checkbox" checked={!!policy?.[key]} onChange={e=>change(key,e.target.checked)}/><span>{label}</span></label>;
  const checks=(key:ListKey,items:string[],names:Record<string,string>={})=><div className="security-check-grid">{items.map(item=><label className="security-check" key={item}><input type="checkbox" checked={!!policy?.[key].includes(item)} onChange={e=>change(key,e.target.checked?[...(policy?.[key]||[]),item]:(policy?.[key]||[]).filter(x=>x!==item))}/><span>{names[item]||item.toUpperCase()}</span></label>)}</div>;
  return <div className="security-center">
@@ -69,6 +70,7 @@ export default function SecurityCenter({onDirtyChange,onBusyChange}:{onDirtyChan
   <ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
   {tab==='policy'&&!policy&&<Panel title="安全策略"><p role="status">{busy?'正在读取安全策略…':'无法读取安全策略。'}</p><button className="secondary" disabled={busy} onClick={()=>void loadPolicy()}>重新加载</button></Panel>}
   {tab==='policy'&&policy&&<form onSubmit={save}>
+   <div className="security-toolbar"><button className="secondary" type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的修改并重新读取安全策略？'))void loadPolicy();}}><RefreshCw size={16}/>刷新安全策略</button></div>
    <fieldset className="security-fields" disabled={busy}>
     <Panel title="登录安全与账号权限"><div className="security-section-heading"><ShieldCheck size={22}/><p>限制来自同一网络地址及同一账号的登录尝试次数，管理员授权须明确确认目标账号。</p></div><div className="form-grid">
      {number('login_window_seconds','登录频率统计周期（秒）',10,3600)}{number('login_ip_limit','每个来源地址的尝试次数',1,100000)}{number('login_account_limit','每个账号的尝试次数',1,10000)}{number('session_hours','新登录会话有效期（小时）',1,168)}
@@ -81,7 +83,7 @@ export default function SecurityCenter({onDirtyChange,onBusyChange}:{onDirtyChan
     <Panel title="异常告警"><div className="security-section-heading"><Bell size={22}/><p>异常事件将显示在管理员工作台，并在确认处理前保留待处理标记。</p></div>{toggle('alerts_enabled','启用异常告警')}<div className="security-check-grid">{toggle('alert_login_blocked','登录频率异常')}{toggle('alert_server_errors','接口服务异常')}{toggle('alert_failed_jobs','后台任务失败')}</div></Panel>
     <Panel title="日志保留与自动清理"><div className="security-section-heading"><Clock size={22}/><p>按各类日志的保留期限自动清理记录。任务记录仍会保留，仅清除过期任务的执行日志。</p></div><div className="form-grid">{number('audit_retention_days','操作日志保留（天）',1,3650)}{number('login_retention_days','登录日志保留（天）',1,3650)}{number('alert_retention_days','异常告警保留（天）',1,3650)}{number('job_log_retention_days','任务执行日志保留（天）',1,3650)}{number('cleanup_interval_hours','自动清理间隔（小时）',1,8760)}</div><button className="secondary" type="button" disabled={dirty||busy} onClick={()=>void cleanup()}><Trash2 size={16}/>立即清理过期记录</button>{dirty&&<small className="muted">请先保存策略，再执行清理。</small>}</Panel>
    </fieldset>
-   <div className="security-save-bar"><span role="status">{dirty?'有未保存的修改':'安全策略已同步'}</span><div className="row-actions"><button type="button" className="secondary" disabled={!dirty||busy} onClick={()=>{if(saved){setPolicy(saved);setProxyText(saved.trusted_proxies.join('\n'));}}}>放弃修改</button><button type="submit" disabled={!dirty||busy}>{busy?'正在保存…':'保存安全策略'}</button></div></div>
+   <div className={'security-save-bar'+(dirty?' dirty':'')}><span role="status">{dirty?'有未保存的修改':'安全策略已同步'}</span><div className="row-actions"><button type="button" className="secondary" disabled={!dirty||busy} onClick={()=>{if(saved){setPolicy(saved);setProxyText(saved.trusted_proxies.join('\n'));}}}>放弃修改</button><button type="submit" disabled={!dirty||busy}>{busy?'正在保存…':'保存安全策略'}</button></div></div>
   </form>}
   {tab!=='policy'&&<SecurityRecords key={tab} kind={tab} onBusyChange={setBusy}/>}
  </div>;
@@ -94,12 +96,12 @@ function SecurityRecords({kind,onBusyChange}:{kind:RecordKind;onBusyChange:(v:bo
  useEffect(()=>{
   const controller=new AbortController();setBusy(true);setError('');
   const params=new URLSearchParams({search:query,filter,page:String(page)});
-  void request<Page>(`/admin/security/records/${kind}?${params}`,'GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setData(result);}).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+  void request<Page>(`/admin/security/records/${kind}?${params}`,'GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted){const last=Math.max(1,Math.ceil(result.total/50));if(page>last)setPage(last);else setData(result);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
   return()=>controller.abort();
  },[kind,query,filter,page,refresh]);
  async function mutate(action:()=>Promise<unknown>,message:string){
   setBusy(true);setError('');setNotice('');
-  try{await action();setNotice(message);setRefresh(r=>r+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  try{await action();setNotice(message);setRefresh(r=>r+1);if(kind==='alerts')window.dispatchEvent(new Event('security-alerts-updated'));return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}
  }
  const tokenAction=(r:SecurityRecord,body:object,message:string)=>mutate(()=>request(`/admin/security/tokens/${r.id}`,'PATCH',body),message);
  const columns=kind==='sessions'?['账号 / 设备','来源地址','登录时间 / 到期时间','操作']:kind==='tokens'?['账号 / 令牌','状态','创建时间 / 到期时间','操作']:kind==='logins'?['账号 / 登录方式','结果','来源地址 / 设备','时间']:['告警 / 详情','次数','时间 / 状态','操作'];
@@ -109,11 +111,11 @@ function SecurityRecords({kind,onBusyChange}:{kind:RecordKind;onBusyChange:(v:bo
   <form className="admin-filter-form" onSubmit={e=>{e.preventDefault();setQuery(search);setPage(1);setRefresh(r=>r+1);}}><label>搜索<input value={search} onChange={e=>setSearch(e.target.value)} placeholder={kind==='alerts'?'告警内容':'账号、名称或来源地址'}/></label><label>筛选<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(1);}}><option value="">全部</option>{Object.entries(filters[kind]).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><button disabled={busy}>查询</button><button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(r=>r+1)}><RefreshCw size={16}/>刷新</button></form>
   {busy&&!data.items.length?<p role="status">正在读取记录…</p>:!data.items.length?<Empty>暂无符合条件的记录。</Empty>:<div className="table-scroll admin-records" tabIndex={0} role="region" aria-label={labels[kind]+'表'}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row">{columns.map(c=><th key={c} role="columnheader">{c}</th>)}</tr></thead><tbody role="rowgroup">{data.items.map(r=><tr key={r.id} role="row">
    {kind==='sessions'?<><td role="cell" data-label={columns[0]}><strong>{r.display_name||r.username}</strong><small>{r.username} · {methods[r.login_method||'']||'历史会话'}</small><small className="security-device">{r.user_agent||'未知设备'}</small></td><td role="cell" data-label={columns[1]}>{r.ip||'未知'}</td><td role="cell" data-label={columns[2]}>{date(r.created_at)}<small>到期：{date(r.expires_at)}</small></td><td role="cell" data-label={columns[3]}><button type="button" className="text-button" disabled={busy||r.current} onClick={()=>{if(window.confirm('撤销 '+r.username+' 的此设备会话？'))void mutate(()=>request(`/admin/security/sessions/${r.id}`,'DELETE'),'已撤销设备会话。');}}>{r.current?'当前设备':'撤销会话'}</button></td></>:
-   kind==='tokens'?<><td role="cell" data-label={columns[0]}><strong>{r.name}</strong><small>{r.display_name} · {r.username}</small></td><td role="cell" data-label={columns[1]}><span className={'security-state '+(r.active?'active':'inactive')}>{r.revoked_at?'已撤销':r.active?'有效':'不可用'}</span><small>{r.read_only?'仅允许读取':'按账号权限访问'}</small></td><td role="cell" data-label={columns[2]}>{date(r.created_at)}<small>到期：{date(r.expires_at)}</small></td><td role="cell" data-label={columns[3]}><div className="row-actions"><button type="button" className="text-button" disabled={busy||!!r.revoked_at||r.read_only} onClick={()=>{if(window.confirm('将令牌“'+r.name+'”限制为只读？'))void tokenAction(r,{read_only:true},'已限制令牌为只读。');}}>限制只读</button><button type="button" className="text-button" disabled={busy||!!r.revoked_at} onClick={()=>{setShorten(r);setDays(1);}}>缩短有效期</button><button type="button" className="text-button" disabled={busy||!!r.revoked_at} onClick={()=>{if(window.confirm('撤销令牌“'+r.name+'”？'))void tokenAction(r,{revoke:true},'已撤销令牌。');}}>撤销</button></div></td></>:
+   kind==='tokens'?<><td role="cell" data-label={columns[0]}><strong>{r.name}</strong><small>{r.display_name} · {r.username}</small></td><td role="cell" data-label={columns[1]}><span className={'security-state '+(r.active?'active':'inactive')}>{r.revoked_at?'已撤销':r.active?'有效':'不可用'}</span><small>{r.read_only?'仅允许读取':'按账号权限访问'}</small></td><td role="cell" data-label={columns[2]}>{date(r.created_at)}<small>到期：{date(r.expires_at)}</small></td><td role="cell" data-label={columns[3]}><div className="row-actions"><button type="button" className="text-button" disabled={busy||!!r.revoked_at||r.read_only} onClick={()=>{if(window.confirm('将令牌“'+r.name+'”限制为只读？'))void tokenAction(r,{read_only:true},'已限制令牌为只读。');}}>限制只读</button><button type="button" className="text-button" disabled={busy||!!r.revoked_at} onClick={()=>{setError('');setShorten(r);setDays(1);}}>缩短有效期</button><button type="button" className="text-button" disabled={busy||!!r.revoked_at} onClick={()=>{if(window.confirm('撤销令牌“'+r.name+'”？'))void tokenAction(r,{revoke:true},'已撤销令牌。');}}>撤销</button></div></td></>:
    kind==='logins'?<><td role="cell" data-label={columns[0]}><strong>{r.username||'未知账号'}</strong><small>{methods[r.method||'']||r.method}</small></td><td role="cell" data-label={columns[1]}><span className={'security-state '+(r.outcome==='success'?'active':'inactive')}>{outcomes[r.outcome||'']||r.outcome}</span><small>HTTP {r.status}</small></td><td role="cell" data-label={columns[2]}>{r.ip||'未知'}<small className="security-device">{r.user_agent||'未知设备'}</small></td><td role="cell" data-label={columns[3]}>{date(r.created_at)}</td></>:
    <><td role="cell" data-label={columns[0]}><strong>{alertKinds[r.kind||'']||r.kind}</strong><small>{r.message}</small></td><td role="cell" data-label={columns[1]}>{r.occurrences}</td><td role="cell" data-label={columns[2]}>{date(r.last_seen)}<small>{r.acknowledged_at?'已确认：'+date(r.acknowledged_at):'待处理'}</small></td><td role="cell" data-label={columns[3]}><button type="button" className="text-button" disabled={busy||!!r.acknowledged_at} onClick={()=>void mutate(()=>request(`/admin/security/alerts/${r.id}`,'POST',{}),'已确认告警。')}>确认处理</button></td></>}
    </tr>)}</tbody></table></div>}
    <div className="workspace-pagination"><button type="button" className="secondary" disabled={busy||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {Math.max(1,Math.ceil(data.total/50))} 页 · {data.total} 条</span><button type="button" className="secondary" disabled={busy||page>=Math.ceil(data.total/50)} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
-   {shorten&&<form className="security-inline-form" onSubmit={e=>{e.preventDefault();if(!window.confirm('确认缩短令牌“'+shorten.name+'”的有效期？'))return;void tokenAction(shorten,{shorten_days:days},'已缩短令牌有效期。');setShorten(null);}}><label>从现在起最多有效（天）<input type="number" required min={1} max={90} value={days} onChange={e=>setDays(e.target.valueAsNumber)}/></label><div className="row-actions"><button className="secondary" type="button" onClick={()=>setShorten(null)}>取消</button><button disabled={busy} type="submit">确认缩短</button></div></form>}
+   {shorten&&<Modal title="缩短令牌有效期" onDismiss={()=>{if(!busy)setShorten(null);}}><div className="dialog profile-editor"><h2>缩短令牌有效期</h2><p className="security-device">{shorten.name}</p><p className="muted">当前到期时间：{date(shorten.expires_at)}。此操作仅会缩短有效期。</p><ErrorMessage message={error}/><form onSubmit={async e=>{e.preventDefault();if(busy)return;if(await tokenAction(shorten,{shorten_days:days},'已缩短令牌有效期。'))setShorten(null);}}><label>从现在起最多有效（天）<input type="number" required min={1} max={data.token_max_days??90} value={Number.isFinite(days)?days:''} onChange={e=>setDays(e.target.valueAsNumber)}/></label><div className="row-actions"><button className="secondary" type="button" disabled={busy} onClick={()=>setShorten(null)}>取消</button><button disabled={busy} type="submit">确认缩短</button></div></form></div></Modal>}
  </Panel>;
 }

@@ -157,6 +157,20 @@ impl Policy {
         Ok(())
     }
 
+    pub fn asset_upload(&self, role: &str, name: &str, size: u64) -> Result<()> {
+        self.upload(role, name, size)?;
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(role, "admin" | "teacher")
+            && !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
+        {
+            return Err(forbidden());
+        }
+        Ok(())
+    }
+
     pub fn effective_maintenance(&self, role: &str, exam: bool) -> &str {
         if !self.maintenance_roles.iter().any(|r| r == role)
             || (exam && self.maintenance_allow_active_exams)
@@ -174,8 +188,11 @@ impl Policy {
         {
             return Ok(());
         }
+        // MCP transports read and write calls over POST. Its nested API requests
+        // pass through the same maintenance guard using their actual HTTP methods.
+        let mcp_transport = path == "/mcp" && *method == Method::POST;
         if self.maintenance_mode == "blocked"
-            || !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+            || (!mcp_transport && !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS))
         {
             return Err(Error(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -192,6 +209,16 @@ pub async fn load(app: &App) -> Result<Policy> {
             .fetch_optional(&app.db)
             .await?;
     decode(value.unwrap_or_else(|| json!({})))
+}
+
+pub async fn load_locked(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<Policy> {
+    sqlx::query("INSERT INTO system_settings(key,value) VALUES('security','{}') ON CONFLICT(key) DO NOTHING")
+        .execute(&mut **tx).await?;
+    let value: Value =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='security' FOR SHARE")
+            .fetch_one(&mut **tx)
+            .await?;
+    decode(value)
 }
 
 fn decode(value: Value) -> Result<Policy> {
@@ -423,8 +450,13 @@ async fn records(
     } else {
         0
     };
+    let token_max_days = if kind == "tokens" {
+        Some(load(&app).await?.token_max_days)
+    } else {
+        None
+    };
     Ok(Json(
-        json!({"items":items,"total":total,"page":page,"unread":unread}),
+        json!({"items":items,"total":total,"page":page,"unread":unread,"token_max_days":token_max_days}),
     ))
 }
 
@@ -586,7 +618,7 @@ async fn rate(app: &App, bucket: &str, limit: i64, seconds: i64) -> Result<bool>
 }
 
 async fn alert(app: &App, kind: &str, key: &str, message: &str) -> Result<()> {
-    sqlx::query("INSERT INTO security_alerts(kind,dedup_key,message) VALUES($1,$2||':'||date_trunc('hour',now())::text,$3) ON CONFLICT(kind,dedup_key) DO UPDATE SET occurrences=security_alerts.occurrences+1,last_seen=now()")
+    sqlx::query("INSERT INTO security_alerts(kind,dedup_key,message) VALUES($1,$2||':'||date_trunc('hour',now())::text,$3) ON CONFLICT(kind,dedup_key) DO UPDATE SET occurrences=security_alerts.occurrences+1,last_seen=now(),acknowledged_at=NULL,acknowledged_by=NULL")
         .bind(kind).bind(key).bind(message).execute(&app.db).await?;
     Ok(())
 }
@@ -790,8 +822,9 @@ pub async fn observe(
     Ok(response)
 }
 
-async fn cleanup(app: &App, policy: &Policy, actor: Option<Uuid>) -> Result<Value> {
+async fn cleanup(app: &App, actor: Option<Uuid>) -> Result<Value> {
     let mut tx = app.db.begin().await?;
+    let policy = load_locked(&mut tx).await?;
     let due: bool = sqlx::query_scalar("SELECT last_cleanup<=now()-make_interval(hours=>$1) FROM security_cleanup_state WHERE singleton FOR UPDATE")
         .bind(policy.cleanup_interval_hours).fetch_one(&mut *tx).await?;
     if actor.is_none() && !due {
@@ -845,9 +878,7 @@ async fn cleanup(app: &App, policy: &Policy, actor: Option<Uuid>) -> Result<Valu
 
 async fn manual_cleanup(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let actor = admin(&app, &headers).await?;
-    Ok(Json(
-        cleanup(&app, &load(&app).await?, Some(actor.id)).await?,
-    ))
+    Ok(Json(cleanup(&app, Some(actor.id)).await?))
 }
 
 async fn scheduled(app: &App) -> Result<()> {
@@ -859,7 +890,7 @@ async fn scheduled(app: &App) -> Result<()> {
         sqlx::query("INSERT INTO security_alerts(kind,dedup_key,message,created_at,last_seen) SELECT 'job_failed',id::text||':'||updated_at::text,'后台任务失败：'||kind||' ('||id::text||')',updated_at,updated_at FROM jobs WHERE status='failed' AND updated_at>now()-interval '1 day' ON CONFLICT(kind,dedup_key) DO NOTHING")
             .execute(&app.db).await?;
     }
-    cleanup(app, &policy, None).await?;
+    cleanup(app, None).await?;
     Ok(())
 }
 
@@ -881,6 +912,9 @@ mod tests {
         let mut p = Policy::default();
         assert!(p.validate().is_ok());
         assert!(p.upload("student", "a.PNG", 100).is_ok());
+        assert!(p.asset_upload("student", "a.PNG", 100).is_ok());
+        assert!(p.asset_upload("student", "a.pdf", 100).is_err());
+        assert!(p.asset_upload("teacher", "a.pdf", 100).is_ok());
         assert!(p.upload("teacher", "a.exe", 100).is_err());
         assert!(p.upload("teacher", "a.pdf", 0).is_err());
         p.upload_max_mib = 1;
@@ -897,12 +931,14 @@ mod tests {
         p.maintenance_mode = "read_only".into();
         assert!(p.maintenance("student", "/classes", &Method::GET).is_ok());
         assert!(p.maintenance("teacher", "/classes", &Method::POST).is_err());
+        assert!(p.maintenance("teacher", "/mcp", &Method::POST).is_ok());
         assert!(
             p.maintenance("admin", "/admin/security/policy", &Method::PATCH)
                 .is_ok()
         );
         p.maintenance_mode = "blocked".into();
         assert!(p.maintenance("student", "/classes", &Method::GET).is_err());
+        assert!(p.maintenance("teacher", "/mcp", &Method::POST).is_err());
         assert!(p.maintenance("student", "/me", &Method::GET).is_ok());
     }
 }

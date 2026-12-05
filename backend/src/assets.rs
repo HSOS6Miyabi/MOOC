@@ -67,10 +67,10 @@ async fn upload(
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
-        policy.upload(&user.platform_role, &filename, 1)?;
+        policy.asset_upload(&user.platform_role, &filename, 1)?;
         let mut bytes = Vec::new();
         while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
-            policy.upload(
+            policy.asset_upload(
                 &user.platform_role,
                 &filename,
                 (bytes.len() + chunk.len()) as u64,
@@ -88,7 +88,7 @@ async fn upload(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    policy.upload(&user.platform_role, &filename, bytes.len() as u64)?;
+    policy.asset_upload(&user.platform_role, &filename, bytes.len() as u64)?;
     let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
     if !image && !["admin", "teacher"].contains(&user.platform_role.as_str()) {
         return Err(forbidden());

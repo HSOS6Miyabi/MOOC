@@ -114,7 +114,8 @@ async fn create(
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = browser_staff(&app, &headers).await?;
-    let policy = crate::security::load(&app).await?;
+    let mut tx = app.db.begin().await?;
+    let policy = crate::security::load_locked(&mut tx).await?;
     if !policy.tokens_enabled {
         return Err(forbidden());
     }
@@ -129,7 +130,6 @@ async fn create(
     {
         return Err(bad("请输入令牌名称，有效期不得超过系统策略限制"));
     }
-    let mut tx = app.db.begin().await?;
     let role: String =
         sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled FOR UPDATE")
             .bind(user.id)

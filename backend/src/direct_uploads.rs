@@ -84,7 +84,7 @@ async fn start(
     }
     crate::security::load(&app)
         .await?
-        .upload(&user.platform_role, name, size)?;
+        .asset_upload(&user.platform_role, name, size)?;
     let Some(provider) = app.storage.default_provider().await? else {
         return Ok(Json(json!({"mode":"proxy"})));
     };
@@ -219,7 +219,7 @@ async fn part_url(
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
-    policy.upload(
+    policy.asset_upload(
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
@@ -257,7 +257,7 @@ async fn proxy_part(
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
-    policy.upload(
+    policy.asset_upload(
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
@@ -299,7 +299,7 @@ async fn complete(
         let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
         return Ok(Json(existing_asset(&mut tx, asset).await?));
     }
-    policy.upload(
+    policy.asset_upload(
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,

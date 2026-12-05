@@ -219,6 +219,9 @@ async fn chunk(
     data: Bytes,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
+        return Err(forbidden());
+    }
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query(
@@ -277,6 +280,9 @@ async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
+        return Err(forbidden());
+    }
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
