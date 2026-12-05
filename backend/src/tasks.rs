@@ -89,47 +89,54 @@ async fn events(
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, false).await?;
-    Ok(job_events(app, id, Some(user.id)))
+    Ok(job_events(app, id, headers))
 }
-pub fn job_events(
+async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result<Value> {
+    let identity = auth::current_with_exam(app, headers).await?;
+    if identity.exam.is_some() {
+        return Err(crate::domain::Error(
+            axum::http::StatusCode::LOCKED,
+            "安全考试期间任务状态推送已停止".into(),
+        ));
+    }
+    let query = format!(
+        "{JOB_STATUS_SQL} AND ((kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND ($3 OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
+    );
+    sqlx::query_scalar(&query)
+        .bind(id)
+        .bind(identity.user.id)
+        .bind(identity.user.platform_role == "admin")
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(forbidden)
+}
+
+fn job_events(
     app: Arc<App>,
     id: Uuid,
-    guard_user: Option<Uuid>,
+    headers: HeaderMap,
 ) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
     let stream = stream::unfold(
-        (app, id, guard_user, false),
-        |(app, id, guard_user, finished)| async move {
+        (app, id, headers, false),
+        |(app, id, headers, finished)| async move {
             if finished {
                 return None;
             }
-            if let Some(user) = guard_user {
-                if auth::restricted_exam(&app, user)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
+            let value = match streaming_job_state(&app, &headers, id).await {
+                Ok(value) => value,
+                Err(error) => {
+                    let message = if error.0 == axum::http::StatusCode::LOCKED {
+                        "安全考试期间任务状态推送已停止"
+                    } else {
+                        "任务状态不可用"
+                    };
                     return Some((
                         Ok(Event::default()
                             .event("error")
-                            .data("{\"error\":\"安全考试期间任务状态推送已停止\"}")),
-                        (app, id, guard_user, true),
+                            .data(json!({"error":message}).to_string())),
+                        (app, id, headers, true),
                     ));
                 }
-            }
-            let value: Option<Value> = sqlx::query_scalar(JOB_STATUS_SQL)
-                .bind(id)
-                .fetch_optional(&app.db)
-                .await
-                .ok()
-                .flatten();
-            let Some(value) = value else {
-                return Some((
-                    Ok(Event::default()
-                        .event("error")
-                        .data("{\"error\":\"任务状态不可用\"}")),
-                    (app, id, guard_user, true),
-                ));
             };
             let finished = matches!(
                 value["status"].as_str(),
@@ -139,7 +146,7 @@ pub fn job_events(
             if !finished {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            Some((Ok(event), (app, id, guard_user, finished)))
+            Some((Ok(event), (app, id, headers, finished)))
         },
     );
     Sse::new(stream).keep_alive(
