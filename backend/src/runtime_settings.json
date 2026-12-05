@@ -11,9 +11,23 @@
     "group": "identity",
     "key": "CAS_VALIDATION_PATH",
     "label": "CAS 票据验证路径",
-    "kind": "path",
+    "kind": "choice",
     "default": "p3/serviceValidate",
-    "help": "CAS 1 使用 validate，CAS 2 使用 serviceValidate，CAS 3 使用 p3/serviceValidate。"
+    "help": "选择与认证服务兼容的票据验证协议。",
+    "options": [
+      {
+        "value": "p3/serviceValidate",
+        "label": "CAS 3.0 (p3/serviceValidate)"
+      },
+      {
+        "value": "serviceValidate",
+        "label": "CAS 2.0 (serviceValidate)"
+      },
+      {
+        "value": "validate",
+        "label": "CAS 1.0 (validate)"
+      }
+    ]
   },
   {
     "group": "identity",

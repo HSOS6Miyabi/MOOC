@@ -83,7 +83,7 @@ Casdoor 服务根地址使用 `https://认证服务域名/cas/组织标识/应�
 [{"id":"school","label":"学校统一认证","url":"https://id.example.org/cas/school/mooc","enabled":true,"validation_path":"p3/serviceValidate","attributes":{"employeeNumber":"studentId"}}]
 ```
 
-LDAP 仍使用一套目录连接配置。传统 CAS 入口在 CAS 单点登录分类维护，回调地址不带认证源标识。所有身份认证配置使用同一运行配置存储，保存后优先于部署环境。
+LDAP 仍使用一套目录连接配置。传统 CAS 入口在 CAS 单点登录分类维护，回调地址不带认证源标识。所有身份认证配置使用同一运行配置存储，保存后优先于部署环境。传统 CAS 入口与独立认证源分别检查配置有效性，其中一类配置无效时，另一类有效认证源仍可使用。
 
 ## 媒体 Worker
 

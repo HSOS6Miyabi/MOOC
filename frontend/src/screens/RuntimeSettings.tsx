@@ -77,7 +77,8 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
  const list=data?.fields.filter(field=>field.group===group)??[];
  function control(field:Setting){
   const hasDraft=Object.hasOwn(draft,field.key),resetting=reset.includes(field.key);
-  const value=hasDraft?draft[field.key]:field.kind==='secret'?'':field.value;
+  const rawValue=hasDraft?draft[field.key]:field.kind==='secret'?'':field.value;
+  const value=field.key==='CAS_VALIDATION_PATH'?String(rawValue??'').replace(/^\//,''):rawValue;
   const id='runtime-'+field.key;
   const described=id+'-help';
   const disabled=busy||resetting;
@@ -85,7 +86,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
    {field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
-    field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
+    field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{!field.options?.some(option=>option.value===String(value??''))&&<option value={String(value??'')} disabled>无效配置：{String(value??'')||'未设置'}</option>}{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
     ['prompt','urls'].includes(field.kind)?<textarea id={id} aria-describedby={described} rows={field.kind==='urls'?4:5} maxLength={field.kind==='prompt'?4000:16384} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}/>:
     <input id={id} aria-describedby={described} type={field.kind==='secret'?'password':field.kind==='integer'?'number':field.kind==='http_url'?'url':'text'} autoComplete={field.kind==='secret'?'new-password':'off'} min={field.min} max={field.max} step={field.kind==='integer'?1:undefined} required={field.kind==='integer'} value={String(value??'')} disabled={disabled} placeholder={field.kind==='secret'?(field.configured?'已配置，留空保持不变':'尚未配置'):undefined} onChange={e=>edit(field,e.target.value)}/>}
    <div id={described} className="runtime-setting-help">{field.help}{field.kind==='integer'&&<span>允许范围：{field.min} 至 {field.max}。</span>}</div>
