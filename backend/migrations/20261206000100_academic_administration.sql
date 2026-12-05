@@ -141,7 +141,9 @@ BEGIN
             INSERT INTO users(id,username,display_name,email,student_no,department,platform_role,external_id,identity_source,organization_id,profile_overrides)
             VALUES(gen_random_uuid(),account,name_value,COALESCE(row_data->>'email',''),COALESCE(row_data->>'student_no',''),
                 COALESCE((SELECT name FROM organization_units WHERE id=org),row_data->>'department',''),role_name,account,source,org,
-                ARRAY['display_name','email','student_no','department'])
+                ARRAY['display_name']||CASE WHEN COALESCE(row_data->>'email','')<>'' THEN ARRAY['email'] ELSE ARRAY[]::text[] END
+                    ||CASE WHEN COALESCE(row_data->>'student_no','')<>'' THEN ARRAY['student_no'] ELSE ARRAY[]::text[] END
+                    ||CASE WHEN org IS NOT NULL OR COALESCE(row_data->>'department','')<>'' THEN ARRAY['department'] ELSE ARRAY[]::text[] END)
             ON CONFLICT DO NOTHING RETURNING id INTO target;
             IF NOT FOUND THEN PERFORM management_error(format('第 %s 条记录的账号已存在：%s',affected+1,account)); END IF;
             affected := affected+1;
@@ -351,9 +353,13 @@ BEGIN
                 JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=scope AND NOT c.deleted;
             INSERT INTO question_bank(id,class_id,spec)
                 SELECT gen_random_uuid(),new_class,spec FROM question_bank WHERE class_id=scope AND deleted_at IS NULL;
-            INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
-                SELECT gen_random_uuid(),new_class,title,mode,config-ARRAY['opens_at','closes_at','late_until'],questions,false
-                FROM assessments WHERE class_id=scope AND NOT deleted;
+            FOR target IN SELECT id FROM assessments WHERE class_id=scope AND NOT deleted LOOP
+                INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+                    SELECT gen_random_uuid(),new_class,title,mode,config-ARRAY['opens_at','closes_at','late_until'],questions,false
+                    FROM assessments WHERE id=target RETURNING id INTO entity;
+                INSERT INTO evaluation_policies(assessment_id,weights,rubric,peer_count)
+                    SELECT entity,weights,rubric,peer_count FROM evaluation_policies WHERE assessment_id=target;
+            END LOOP;
             INSERT INTO class_faq(id,class_id,question,answer,keywords,published)
                 SELECT gen_random_uuid(),new_class,question,answer,keywords,published FROM class_faq WHERE class_id=scope AND deleted_at IS NULL;
             INSERT INTO class_knowledge_exclusions(class_id,item_id)
@@ -400,11 +406,14 @@ WITH activities AS (
     FROM attempts t JOIN activities a ON a.id=t.assessment_id JOIN students s ON s.id=t.user_id
     WHERE t.status IN ('submitted','graded')
 ), scores AS (
-    SELECT user_id,jsonb_object_agg(assessment_id,jsonb_build_object('score',score,'max_score',max_score,'status',status,'attempt_id',id)) AS grades,
-        sum(score) FILTER(WHERE status='graded') AS total_score,
-        sum(max_score) FILTER(WHERE status='graded') AS graded_max_score,
-        count(*) FILTER(WHERE status='graded') AS graded_count
-    FROM ranked WHERE rank=1 GROUP BY user_id
+    SELECT r.user_id,jsonb_object_agg(r.assessment_id,jsonb_build_object('score',r.score,'max_score',r.max_score,'status',r.status,'attempt_id',r.id,
+        'evaluation_score',CASE WHEN ep.state='published' THEN p.result->'final_score' END)) AS grades,
+        sum(r.score) FILTER(WHERE r.status='graded') AS total_score,
+        sum(r.max_score) FILTER(WHERE r.status='graded') AS graded_max_score,
+        count(*) FILTER(WHERE r.status='graded') AS graded_count
+    FROM ranked r LEFT JOIN evaluation_policies ep ON ep.assessment_id=r.assessment_id
+    LEFT JOIN evaluation_participants p ON p.assessment_id=r.assessment_id AND p.user_id=r.user_id
+    WHERE r.rank=1 GROUP BY r.user_id
 ), learning_items AS (
     SELECT i.id,i.revision FROM items i JOIN collections c ON c.id=i.collection_id
     JOIN class_collections cc ON cc.collection_id=c.id

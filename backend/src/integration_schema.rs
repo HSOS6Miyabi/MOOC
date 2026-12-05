@@ -20,9 +20,15 @@ fn field_type(kind: &str) -> Value {
         "uuidarray" => json!({"type":"array","items":{"type":"string","format":"uuid"}}),
         "userimportarray" | "classimportarray" | "memberarray" => {
             let (properties, required) = fields(match kind {
-                "userimportarray" => "username:string!,display_name:string!,role:teacher/student,identity_source:string,email:string,student_no:string,department:string,organization_id:nullableuuid",
-                "classimportarray" => "name:string!,description:string,owner_username:string,organization_id:nullableuuid,period_id:nullableuuid",
-                _ => "username:string!,role:teacher/student,status:active/pending/removed,approve_only:boolean",
+                "userimportarray" => {
+                    "username:string!,display_name:string!,role:teacher/student,identity_source:string,email:string,student_no:string,department:string,organization_id:nullableuuid"
+                }
+                "classimportarray" => {
+                    "name:string!,description:string,owner_username:string,organization_id:nullableuuid,period_id:nullableuuid"
+                }
+                _ => {
+                    "username:string!,role:teacher/student,status:active/pending/removed,approve_only:boolean"
+                }
             });
             json!({"type":"array","items":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
         }
