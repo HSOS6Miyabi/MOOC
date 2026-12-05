@@ -82,14 +82,14 @@ class Browser:
             urllib.request.HTTPCookieProcessor(self.cookies), NoRedirect()
         )
 
-    def request(self, url, body=None, *, form=False, headers=None):
+    def request(self, url, body=None, *, form=False, headers=None, method=None):
         fields = {"Accept": "application/json, text/html, application/xml"}
         fields.update(headers or {})
         data = None
         if body is not None:
             fields["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
             data = (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
-        req = urllib.request.Request(url, data=data, headers=fields)
+        req = urllib.request.Request(url, data=data, headers=fields, method=method)
         try:
             response = self.opener.open(req, timeout=30)
         except urllib.error.HTTPError as error:
@@ -97,8 +97,8 @@ class Browser:
         with response:
             return response.code, response.headers, response.read().decode("utf-8", "replace")
 
-    def api(self, path, body=None, expected=200):
-        status, _, text = self.request(APP + "/api/v1" + path, body, headers={"Origin": APP})
+    def api(self, path, body=None, expected=200, *, method=None):
+        status, _, text = self.request(APP + "/api/v1" + path, body, headers={"Origin": APP}, method=method)
         if status != expected:
             raise AssertionError(f"{path}: expected {expected}, received {status}: {text[:400]}")
         return json.loads(text)
@@ -380,6 +380,47 @@ ou: Updated Department
         admin = Browser()
         admin_user = admin.api("/auth/admin", {"token": os.environ["ADMIN_TOKEN"]})["user"]
         check("Local emergency administrator remains usable", admin_user["platform_role"] == "admin")
+
+        runtime_path = "/admin/runtime-settings"
+        values = {"CAS_URL": CAS, "CAS_VALIDATION_PATH": "p3/serviceValidate",
+                  "LDAP_URL": LDAP, "LDAP_BASE_DN": BASE, "LDAP_BIND_DN": READER,
+                  "LDAP_BIND_PASSWORD": READER_PASSWORD, "LDAP_ALLOW_INSECURE": True,
+                  "LDAP_USER_ATTRIBUTE": "mail", "LDAP_CAS_ATTRIBUTE": "cn",
+                  "LDAP_IDENTITY_ATTRIBUTE": "uid", "LDAP_DEPARTMENT_ATTRIBUTE": "ou",
+                  "IDENTITY_SYNC_MODE": "refresh"}
+        saved = admin.api(runtime_path, {"values": values}, method="PATCH")
+        fields = {field["key"]: field for field in saved["fields"]}
+        check("Identity settings are persisted without returning the bind password",
+              fields["LDAP_URL"]["source"] == "saved" and
+              fields["LDAP_BIND_PASSWORD"]["configured"] and
+              fields["LDAP_BIND_PASSWORD"]["value"] is None and
+              READER_PASSWORD not in json.dumps(saved))
+        check("Administrator CAS connectivity test reaches the real provider",
+              admin.api(runtime_path + "/test", {"service": "cas"})["ok"])
+        check("Administrator LDAP connectivity test binds and queries the real directory",
+              admin.api(runtime_path + "/test", {"service": "ldap"})["ok"])
+        check("Stored LDAP configuration is used by a new login without restarting",
+              ldap_login()[1]["id"] == user_id)
+        check("Stored CAS configuration is used by a new login without restarting",
+              cas_login()[1]["id"] == user_id)
+        pending = Browser()
+        callback, _ = cas_ticket(pending)
+        admin.api(runtime_path, {"values": {"IDENTITY_SYNC_MODE": "preserve"}}, method="PATCH")
+        check("Changing identity settings rejects an outstanding CAS callback",
+              pending.request(callback)[0] == 403)
+        sql(f"UPDATE users SET display_name='Runtime Local Name' WHERE id='{user_id}'")
+        check("The saved synchronization strategy takes effect without restart",
+              ldap_login()[1]["display_name"] == "Runtime Local Name")
+        admin.api(runtime_path, {"values": {"CAS_URL": "", "LDAP_URL": ""}}, method="PATCH")
+        check("Explicit empty identity addresses disable environment-configured providers",
+              Browser().api("/auth/options") == {"cas": False, "ldap": False})
+        Browser().api("/auth/ldap", {"username": ALIAS, "password": LDAP_PASSWORD}, expected=403)
+        check("Disabled CAS is rejected at the server",
+              Browser().request(APP + "/api/v1/auth/cas")[0] == 400)
+        admin.api(runtime_path, {"reset": list(values)}, method="PATCH")
+        check("Restoring deployment configuration reenables both identity providers",
+              Browser().api("/auth/options") == {"cas": True, "ldap": True})
+        profile(ldap_login()[1], expected, "Restored LDAP profile synchronization")
         class_id = str(uuid.UUID(admin.api("/classes", {"name": "Real identity integration"}, expected=201)["id"]))
         invite = admin.api(f"/classes/{class_id}/invites", {"approval": False, "max_uses": 2})["token"]
         invite_path = "/join/" + invite

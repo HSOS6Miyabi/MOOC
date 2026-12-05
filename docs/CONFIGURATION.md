@@ -1,10 +1,29 @@
 # 配置说明
 
-基础服务配置通过环境变量注入。对象存储提供商通过系统管理页面配置。不得将实际密钥提交到版本控制。
+首次部署通过环境变量设置基础设施参数。部署完成后，系统管理员在“系统管理”中的“AI 服务”、“运行配置”和“文件存储”页面维护日常业务设置。不得将实际密钥提交到版本控制。
+
+## Web 配置入口
+
+| 分类 | 可配置内容 |
+| --- | --- |
+| AI 服务 | OpenAI 兼容服务地址、模型、密钥、超时、助教请求频率及代码审阅调用额度 |
+| 运行配置 / 身份认证 | CAS 服务、票据验证路径及资料映射；LDAP 服务、查询根目录、查询账号及密码、属性映射、连接加密与资料同步策略 |
+| 运行配置 / 外部服务 | Dify API 许可地址、对话超时、Piston 判题服务地址及 Java 21 版本 |
+| 运行配置 / AI 策略 | 模型与助教请求并发、请求优先级、机构教学与审阅提示词 |
+| 运行配置 / 任务与并发 | Worker、图片、视频、文档、媒体信息、Java 判题、代码审阅及相似度任务的并发数和文档转换超时 |
+| 运行配置 / 资源保留 | 未关联资源宽限时间、回收区保留期限、未完成上传保留期限 |
+| 运行配置 / 基础部署 | 查看公开访问地址及部署参数说明 |
+| 文件存储 | S3 兼容提供商、凭据、连接测试、直接上传与读取、默认存储位置 |
+
+运行配置及 AI 服务设置存入 PostgreSQL 的 `system_settings` 表。对象存储配置独立保存。配置项可以恢复至部署环境或程序默认值；清空已保存的外部服务地址可停用对应接入，清除密钥可覆盖部署环境中的密钥。密码与 API 密钥不通过读取接口返回，操作日志仅记录修改的配置项。保存身份配置后，未完成的 CAS 登录需重新开始；应急管理员入口始终可用。连接测试使用已保存的设置。
+
+API 在处理新请求时读取最新设置；Worker 在下一轮调度与清理时使用新值。已执行的任务不会因并发限制降低而被强制终止。未保存的配置项保留各进程自己的环境变量默认值；对于分布式判题节点，统一保存 Piston 地址前须确认所有相关节点均可访问。Worker 的服务地址检测存在短暂的刷新间隔。
+
+数据库连接、应急管理员密钥、存储目录、公开访问地址、监听地址、代理、HTTPS、节点角色、可执行程序路径、容器镜像、GPU 设备及进程日志级别继续由部署人员配置。教师在教学班页面管理课程内容、成员、开放时间、作业与考试、AI 助教、Dify 知识库、评价、预警与干预规则等教学业务。
 
 ## 样例环境文件
 
-仓库根目录的 `.env.example` 列出应用、媒体 Worker、CAS/LDAP、AI、Java 判题和可选 TLS/远程判题配置。复制为部署环境文件后，必须填写 `ADMIN_TOKEN`；生产环境还应替换数据库密码、模型密钥、机构身份服务地址和域名。空的可选项表示停用对应外部服务，不应把真实密钥写回仓库。
+仓库根目录的 `.env.example` 列出应用、媒体 Worker、CAS/LDAP、AI、Java 判题和可选 TLS/远程判题配置。复制为部署环境文件后，必须填写 `ADMIN_TOKEN`；生产环境还应替换数据库密码及域名。模型密钥、机构身份服务地址等日常配置可在首次登录后通过 Web 界面填写。空的可选项表示停用对应外部服务，不应把真实密钥写回仓库。
 
 ## 基础服务
 
@@ -68,7 +87,7 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 系统管理员可在“系统管理”页面配置 OpenAI 兼容的服务地址、模型名称、API 密钥、请求超时、每名学生每分钟助教问题数和单次代码审阅模型调用上限。配置持久保存在服务器数据库中，API 密钥不会通过读取接口或前端页面返回。管理员保存的值优先于部署环境变量；未设置的项目使用 AI_BASE_URL、AI_MODEL、AI_API_KEY、AI_TIMEOUT_SECONDS、ASSISTANT_RATE_LIMIT_PER_MINUTE 和 QUALITY_MAX_CALLS_PER_JOB 作为初始值与回退值。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1；服务端在其后添加 /chat/completions。供应商须兼容 JSON 对象响应模式。
 
-AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。并发数、模型调用优先级和机构提示词属于部署容量与策略参数，继续通过环境变量配置。
+AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。并发数、模型调用优先级和机构提示词在“运行配置 / AI 策略”中设置，保存后优先于环境变量。
 
 助教只读取提问者有权访问的已发布内容和自己的最近对话，不读取标准答案、隐藏测试、其他学生作答或教师专用报告。对话指定课程时读取该课程；只指定教学班时按问题检索已开放的课程正文、文档文本和字幕，并在响应中返回资料出处。请求经过提问分类、提示生成和输出检查；代做、多轮拼接和提示词注入请求会在生成前或输出后拦截。学生在考试作答期间无法调用。
 
@@ -76,7 +95,7 @@ AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，�
 
 ## 判题与静态审阅 Worker
 
-WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，并可通过环境变量覆盖。JUDGE_CONCURRENCY 控制 Java 运行与判题并发，默认 4；QUALITY_CONCURRENCY 控制代码质量审阅并发，默认 2；SIMILARITY_CONCURRENCY 控制相似度分析并发，默认 1。这些限制在数据库任务领取阶段统一执行，多 Worker 实例共同遵守。运行环境配置见 JAVA_RUNTIME.md。
+WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，可通过“运行配置 / 外部服务”或部署环境配置。JUDGE_CONCURRENCY 控制 Java 运行与判题并发，默认 4；QUALITY_CONCURRENCY 控制代码质量审阅并发，默认 2；SIMILARITY_CONCURRENCY 控制相似度分析并发，默认 1。这些限制在数据库任务领取阶段统一执行，多 Worker 实例共同遵守。运行环境配置见 JAVA_RUNTIME.md。
 
 质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。QUALITY_PROMPT_PREFIX 可设置机构附加审阅提示词，系统固定的静态审阅、安全约束和评分格式要求始终保留。QUALITY_MAX_CALLS_PER_JOB 设置单个审阅任务最多可调用模型的次数，默认 20，可配置为 1 至 40；教师提交任务时可指定不超过该服务器上限且不少于审阅轮次的单任务额度。QUALITY_MODEL_PRIORITY 设置质量审阅模型调用优先级，默认 10。rounds 可选 1、3、5，默认 1；三轮或五轮时取总分中位数。首次请求优先要求结构化 JSON 结果，服务返回文本时兼容末行分数解析。格式无效时最多追加一次纠正请求，纠正结果仍无效则任务直接失败；模型服务网络错误由持久任务机制最多执行三次。分项满分合计为 100。代码文本上限 256 KiB。报告记录实际模型调用次数、额度和优先级，默认只供教师参考；教师可以显式选择 0% 至 100% 权重，将质量分与当前功能判题分合并。本系统保存原功能判题分、质量分、权重和报告编号，便于后续重新计算。
 
@@ -84,7 +103,7 @@ WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似�
 
 ## Dify 教学班接入
 
-管理员在部署环境设置 `DIFY_ALLOWED_BASE_URLS`，填写以逗号分隔、以 `/v1` 结尾的 Dify API 地址。例如 `https://dify.example.edu/v1,http://dify-api:5001/v1`。Docker Compose 会把该配置传给 API 服务。自托管 Dify 需要确保 MOOC API 容器能访问对应地址。
+管理员在“运行配置 / 外部服务”设置 Dify 许可地址，每行填写一个以 `/v1` 结尾的 Dify API 地址。部署变量 `DIFY_ALLOWED_BASE_URLS` 可提供逗号分隔的初始配置。例如 `https://dify.example.edu/v1,http://dify-api:5001/v1`。Docker Compose 会把该配置传给 API 服务。自托管 Dify 需要确保 MOOC API 容器能访问对应地址。
 
 Dify 对话应用的请求超时通过 `DIFY_CHAT_TIMEOUT_SECONDS` 配置，默认 300 秒，取值范围为 1 至 600 秒；知识库检索请求超时为 90 秒。Docker Compose 将该配置传给 API 服务。
 

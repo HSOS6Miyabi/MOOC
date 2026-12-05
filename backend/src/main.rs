@@ -23,6 +23,7 @@ mod media;
 mod openapi;
 mod process;
 mod quality;
+mod runtime_settings;
 mod s3;
 mod settings;
 mod similarity;

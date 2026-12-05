@@ -290,6 +290,22 @@ def main():
     part(image_session, 0, png, "student", direct=False)
     image = finish(image_session, "student")
     assert image["media_type"] == "image/webp" and image["metadata"]["width"] == 12
+    # Parallel image completions must not require a second database connection.
+    call("/admin/runtime-settings", "PATCH", {"values": {"IMAGE_CONCURRENCY": 2}}, "admin")
+    sessions = [begin(f"parallel-{i}.png", png, "student") for i in range(32)]
+    for upload in sessions:
+        part(upload, 0, png, "student", direct=False)
+    completion_barrier = threading.Barrier(len(sessions))
+
+    def complete_image(upload):
+        completion_barrier.wait(timeout=30)
+        return finish(upload, "student")
+
+    with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
+        completed = list(executor.map(complete_image, sessions))
+    assert len({item["id"] for item in completed}) == len(sessions)
+    assert all(item["media_type"] == "image/webp" for item in completed)
+    call("/admin/runtime-settings", "PATCH", {"reset": ["IMAGE_CONCURRENCY"]}, "admin")
     result = call("/assets/" + image["id"], who="student", raw=True)
     assert result.content[:4] == b"RIFF" and result.content[8:12] == b"WEBP"
     invalid = begin("bad.png", b"not an image", "student")
@@ -311,6 +327,13 @@ def main():
     s3.abort_multipart_upload(Bucket="smartcourse-b", Key=key, UploadId=upload_id)
     call("/storage/uploads/" + expired["id"], expected=404)
     call("/storage/uploads/" + expired["id"], "DELETE")
+    # Saved retention settings apply to both direct and server-side upload sessions.
+    call("/admin/runtime-settings", "PATCH", {"values": {"UPLOAD_SESSION_RETENTION_HOURS": 1}}, "admin")
+    stale = begin("stale-runtime.txt", b"old upload")
+    sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale['id']}'")
+    wait_for("configured S3 upload session retention",
+             lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+    call("/admin/runtime-settings", "PATCH", {"reset": ["UPLOAD_SESSION_RETENTION_HOURS"]}, "admin")
     # Legacy server-side multipart uploads retain their original S3 destination.
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": False}, "admin")
     assert begin("legacy.txt", b"abc")["mode"] == "proxy"

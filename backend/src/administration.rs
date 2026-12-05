@@ -64,9 +64,10 @@ async fn overview(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
     admin(&app, &headers).await?;
     let counts: Value = sqlx::query_scalar("SELECT jsonb_build_object('users',(SELECT count(*) FROM users),'teachers',(SELECT count(*) FROM users WHERE platform_role='teacher'),'students',(SELECT count(*) FROM users WHERE platform_role='student'),'admins',(SELECT count(*) FROM users WHERE platform_role='admin'),'classes',(SELECT count(*) FROM classes),'active_classes',(SELECT count(*) FROM classes WHERE NOT archived),'collections',(SELECT count(*) FROM collections WHERE NOT deleted),'assets',(SELECT count(*) FROM assets WHERE recycle_at IS NULL),'asset_bytes',(SELECT COALESCE(sum(size),0) FROM assets WHERE recycle_at IS NULL),'active_sessions',(SELECT count(*) FROM sessions WHERE expires_at>now()),'queued_jobs',(SELECT count(*) FROM jobs WHERE status='queued'),'running_jobs',(SELECT count(*) FROM jobs WHERE status='running'),'failed_jobs',(SELECT count(*) FROM jobs WHERE status='failed'))").fetch_one(&app.db).await?;
     let states: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('kind',kind,'status',status,'count',count(*)) FROM jobs GROUP BY kind,status ORDER BY kind,status").fetch_all(&app.db).await?;
-    let configured = |key: &str| std::env::var(key).is_ok_and(|v| !v.trim().is_empty());
+    let runtime = crate::runtime_settings::load(&app).await?;
+    let configured = |key: &str| !runtime.text(key).trim().is_empty();
     Ok(Json(
-        json!({"counts":counts,"jobs":states,"services":{"database":true,"ai_configured":llm::configured(&app).await,"cas_configured":configured("CAS_URL"),"ldap_configured":configured("LDAP_URL"),"public_url":app.public_url,"identity_sync_mode":std::env::var("IDENTITY_SYNC_MODE").unwrap_or_else(|_|"refresh".into())}}),
+        json!({"counts":counts,"jobs":states,"services":{"database":true,"ai_configured":llm::configured(&app).await,"cas_configured":configured("CAS_URL"),"ldap_configured":configured("LDAP_URL"),"public_url":app.public_url,"identity_sync_mode":runtime.text("IDENTITY_SYNC_MODE")}}),
     ))
 }
 

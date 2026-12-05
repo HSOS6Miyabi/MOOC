@@ -1449,7 +1449,7 @@ async (sourcePage, capture = async () => {}) => {
   await capture(admin, '52-mobile-admin');
   check('administrator role screen fits a mobile viewport', result.viewports.adminMobile.documentWidth <= result.viewports.adminMobile.viewport, result.viewports.adminMobile);
 
-  await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'教学班管理'});}else{await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();}
   await admin.getByLabel('搜索',{exact:true}).fill(className);
   await admin.getByRole('button',{name:'查询',exact:true}).click();
   await admin.getByText(className,{exact:true}).waitFor({state:'visible'});
@@ -1463,22 +1463,22 @@ async (sourcePage, capture = async () => {}) => {
   await classRow.getByRole('button',{name:'恢复',exact:true}).click();
   await classRow.getByRole('button',{name:'归档',exact:true}).waitFor();
   check('administrator archives and restores classroom from mobile record card',true);
-  await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'后台任务'});}else{await admin.getByRole('tab',{name:'后台任务',exact:true}).click();}
   await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor({state:'visible'});
   await admin.getByRole('button',{name:'详情',exact:true}).first().click();
   await admin.getByRole('heading',{name:'任务详情',exact:true}).waitFor();
   await capture(admin,'59-admin-jobs');
   await admin.getByRole('button',{name:'关闭详情',exact:true}).click();
-  await admin.getByRole('tab',{name:'操作日志',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'操作日志'});}else{await admin.getByRole('tab',{name:'操作日志',exact:true}).click();}
   await admin.getByText('修改系统角色',{exact:true}).first().waitFor({state:'visible'});
   check('mobile audit cards preserve timestamps',await admin.locator('.admin-records time').first().evaluate(e=>getComputedStyle(e).whiteSpace==='nowrap'&&e.getBoundingClientRect().width<=innerWidth));
   await capture(admin,'60-admin-audit');
   await admin.setViewportSize({width:1440,height:900});
   await capture(admin,'60b-desktop-admin-audit');
-  await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'后台任务'});}else{await admin.getByRole('tab',{name:'后台任务',exact:true}).click();}
   await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor();
   await capture(admin,'59b-desktop-admin-jobs');
-  await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'教学班管理'});}else{await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();}
   await admin.getByLabel('搜索',{exact:true}).fill(className);
   await admin.getByRole('button',{name:'查询',exact:true}).click();
   await admin.getByText(className,{exact:true}).waitFor({state:'visible'});

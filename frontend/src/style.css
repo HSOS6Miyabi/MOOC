@@ -607,3 +607,40 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .storage-provider-table td[data-label="操作"] .text-button{padding:8px 7px}
  .storage-provider-actions button{flex:1 1 auto;min-height:44px}
 }
+
+
+/* System runtime settings */
+.runtime-settings{min-width:0}
+.runtime-intro .muted{margin:0 0 8px;overflow-wrap:anywhere}
+.runtime-subtitle{font-size:15px;margin:20px 0 12px;color:var(--text-primary,#1e293b)}
+.runtime-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.runtime-setting{min-width:0;display:flex;flex-direction:column;padding:13px 14px;border:1px solid #dfe6ef;border-radius:10px;background:var(--panel,#fff);gap:8px}
+.runtime-setting-wide{grid-column:1/-1}
+.runtime-setting-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0}
+.runtime-setting-heading label{font-size:13px;font-weight:600;line-height:1.5;min-width:0;margin:0}
+.runtime-setting-source{font-size:11px;line-height:1.6;color:#64748b;background:#f1f5f9;border-radius:4px;padding:1px 6px;white-space:nowrap}
+.runtime-setting input:not([type=checkbox]),.runtime-setting select,.runtime-setting textarea{width:100%;min-width:0;margin:0;max-width:100%}
+.runtime-setting textarea{resize:vertical}
+.runtime-setting .runtime-toggle{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin:2px 0}
+.runtime-setting-help{font-size:12px;color:#64748b;line-height:1.5;min-width:0;overflow-wrap:anywhere}
+.runtime-setting-help span{display:block}
+.runtime-setting-footer{margin-top:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;min-width:0}
+.runtime-setting-footer code{font-size:10px;line-height:1.5;color:#64748b;overflow-wrap:anywhere;min-width:0}
+.runtime-field-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.runtime-field-actions button{font-size:12px;min-height:32px;padding:3px 5px}
+.runtime-test-actions{display:flex;justify-content:flex-end;margin:12px 0 20px}
+.runtime-save-bar{position:sticky;bottom:0;z-index:3;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding:12px 14px;border:1px solid #dbe3ee;border-radius:10px;background:#fff;box-shadow:0 -3px 16px #0f172a0b}
+.runtime-safe-hint{display:flex;gap:8px;align-items:center;margin-top:12px}
+.runtime-deploy-list{margin:12px 0 0;display:grid;gap:12px}
+.runtime-deploy-list>div{padding:10px 0;border-bottom:1px solid #e2e8f0;min-width:0}
+.runtime-deploy-list dt{font-size:13px;font-weight:600}
+.runtime-deploy-list dd{margin:5px 0 0;font-size:13px;color:#64748b;overflow-wrap:anywhere}
+@media(max-width:760px){.runtime-grid{grid-template-columns:minmax(0,1fr);gap:8px}.runtime-setting{padding:11px}.runtime-settings .panel{padding:12px}.runtime-save-bar{position:static;padding:10px}.runtime-save-bar .actions{width:100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}.runtime-save-bar .actions button{font-size:12px;min-height:40px;padding:8px 10px}.runtime-test-actions button{min-height:40px}.runtime-setting-footer code{max-width:100%}}
+
+.runtime-identity-nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 16px}.runtime-identity-nav button{font-size:13px;min-height:40px;padding:8px 12px}.runtime-setting-help:empty{display:none}.runtime-save-bar .workspace-actions{margin:0}.runtime-setting-source{flex-shrink:0}.runtime-settings .runtime-grid{align-items:stretch}@media(max-width:760px){.runtime-identity-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.runtime-identity-nav button{font-size:12px;padding:6px 3px;min-width:0;white-space:normal}.runtime-settings .runtime-save-bar{position:sticky;bottom:54px;z-index:3}.runtime-setting-footer code{font-size:11px}}
+
+/* Compact navigation and edit actions for system settings. */
+.admin-settings-shell{min-width:0}.settings-navigation{min-width:0}.settings-navigation-desktop .tabs{margin-bottom:12px}.settings-navigation-mobile{display:none}.runtime-intro{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:14px}.runtime-intro p{margin:0}.runtime-intro details{font-size:13px;color:#526479}.runtime-intro summary{cursor:pointer;min-height:28px;display:list-item;color:#245eae}.runtime-intro details[open]{width:100%}.runtime-intro details p{margin:6px 0}.runtime-setting{padding:12px}.runtime-setting-heading{margin-bottom:2px}.runtime-save-bar{position:static;box-shadow:none;padding:10px 12px}.runtime-save-bar-dirty{position:sticky;bottom:0;z-index:3;box-shadow:0 -3px 16px #0f172a12}.runtime-settings :is(input,select,textarea,button){scroll-margin-block:80px 100px}.runtime-setting-footer .text-button{min-height:32px}.runtime-identity-nav{margin:8px 0 12px}.runtime-identity-nav button{min-height:40px}.runtime-settings .panel>h2{margin-bottom:12px}
+@media(max-width:760px){.admin-settings-shell>.page-heading{margin:12px 0 10px}.admin-settings-shell>.page-heading .eyebrow,.admin-settings-shell>.page-heading .muted{display:none}.settings-navigation-desktop{display:none}.settings-navigation-mobile{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:6px 10px;background:#fff;border:1px solid #dbe3ee;border-radius:8px;font-size:13px}.settings-navigation-mobile span{flex:0 0 auto;color:#526479}.settings-navigation-mobile select{flex:1;min-width:0;max-width:100%;width:auto;margin:0;min-height:38px;padding:7px 10px;background:#f8fafc}.runtime-settings .panel{padding:12px}.runtime-intro{display:block;margin:0 0 10px}.runtime-intro p{font-size:12px;line-height:1.6}.runtime-intro summary{font-size:12px;min-height:28px;padding-top:4px}.runtime-identity-nav{margin:6px 0 10px}.runtime-setting{padding:10px}.runtime-settings .runtime-save-bar{position:static;bottom:auto}.runtime-settings .runtime-save-bar-dirty{position:sticky;bottom:54px}.runtime-settings .runtime-save-bar-dirty>span{font-size:12px}.runtime-settings .runtime-save-bar-dirty .actions{margin:0;gap:6px}.runtime-settings .runtime-save-bar-dirty .actions button{min-height:40px}.runtime-setting-footer code{font-size:10px}.runtime-settings :is(input,select,textarea,button){scroll-margin-block:75px 160px}.runtime-settings .runtime-setting-footer .text-button{min-height:36px}}
+
+.settings-fields{border:0;padding:0;margin:0;min-width:0}.settings-fields:disabled{opacity:.75}

@@ -275,6 +275,8 @@ async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let runtime = crate::runtime_settings::load(&app).await?;
+    let image_limit = runtime.number("IMAGE_CONCURRENCY") as usize;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     if row.get::<bool, _>("completed") {
@@ -306,16 +308,14 @@ async fn complete(
         let input = app.storage.materialize_remote(&provider, &key).await?;
         let bytes = tokio::fs::read(input.path()).await?;
         let lossless = row.get::<bool, _>("lossless");
-        let permit = crate::assets::image_semaphore()
-            .acquire_owned()
-            .await
-            .map_err(|_| bad("图片处理服务不可用"))?;
-        let (data, metadata) =
-            tokio::task::spawn_blocking(move || crate::assets::encode_image(&bytes, lossless))
-                .await
-                .map_err(anyhow::Error::from)?
-                .map_err(invalid_content)?;
-        drop(permit);
+        let permit = crate::assets::image_permit(image_limit).await;
+        let (data, metadata) = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            crate::assets::encode_image(&bytes, lossless)
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(invalid_content)?;
         let destination_key = format!("{id}.webp");
         destination = app.storage.related_path(&source, &destination_key)?;
         media = "image/webp";
@@ -423,11 +423,9 @@ async fn cancel(
 }
 
 pub async fn cleanup_expired(app: &App) -> Result<()> {
-    let hours = std::env::var("UPLOAD_SESSION_RETENTION_HOURS")
-        .ok()
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 720);
+    let hours = crate::runtime_settings::load(app)
+        .await?
+        .number("UPLOAD_SESSION_RETENTION_HOURS");
     let ids:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 50")
         .bind(hours).fetch_all(&app.db).await?;
     for id in ids {

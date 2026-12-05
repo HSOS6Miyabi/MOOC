@@ -13,26 +13,15 @@ use axum::{
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{
-    io::Cursor,
-    sync::{Arc, OnceLock},
-};
+use std::{io::Cursor, sync::Arc};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-pub fn image_semaphore() -> Arc<Semaphore> {
-    static SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    SEMAPHORE
-        .get_or_init(|| {
-            let count = std::env::var("IMAGE_CONCURRENCY")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(2)
-                .clamp(1, 16);
-            Arc::new(Semaphore::new(count))
-        })
-        .clone()
+static IMAGE_LIMIT: crate::runtime_settings::ActiveLimit =
+    crate::runtime_settings::ActiveLimit::new();
+
+pub async fn image_permit(limit: usize) -> crate::runtime_settings::ActivePermit {
+    IMAGE_LIMIT.acquire(limit).await
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -94,15 +83,15 @@ async fn upload(
         return Err(forbidden());
     }
     let (data, extension, media_type, meta) = if image {
-        let permit = image_semaphore()
-            .acquire_owned()
-            .await
-            .map_err(|_| bad("图片处理服务不可用"))?;
-        let result = tokio::task::spawn_blocking(move || encode_image(&bytes, lossless))
-            .await
-            .map_err(anyhow::Error::from)?
-            .map_err(|e| bad(&e.to_string()))?;
-        drop(permit);
+        let runtime = crate::runtime_settings::load(&app).await?;
+        let permit = image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
+        let result = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            encode_image(&bytes, lossless)
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(|e| bad(&e.to_string()))?;
         (
             result.0,
             "webp".to_string(),
@@ -943,16 +932,11 @@ async fn access_with_download(
 }
 
 pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
-    let grace_hours = std::env::var("ORPHAN_ASSET_GRACE_HOURS")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 24 * 30);
-    let recycle_days = std::env::var("ASSET_RECYCLE_DAYS")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(7)
-        .clamp(1, 90);
+    let runtime = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let grace_hours = runtime.number("ORPHAN_ASSET_GRACE_HOURS");
+    let recycle_days = runtime.number("ASSET_RECYCLE_DAYS");
     let referenced = r#"
         EXISTS(SELECT 1 FROM items i WHERE i.asset_id=a.id OR i.subtitle_asset_id=a.id)
         OR EXISTS(SELECT 1 FROM item_images x WHERE x.asset_id=a.id)
