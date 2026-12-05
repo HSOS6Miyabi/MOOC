@@ -1,6 +1,7 @@
 use crate::{
-    App, auth, integration_schema, openapi,
+    App, auth,
     domain::{Result, bad},
+    integration_schema, openapi,
 };
 use axum::{
     Json,
@@ -150,7 +151,9 @@ fn request_for(
                 .or_else(|| value.as_u64().map(|n| n.to_string()))
                 .ok_or_else(|| bad(&format!("Missing path parameter {name}")))?;
             if value.is_empty()
-                || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             {
                 return Err(bad("Invalid path parameter"));
             }
@@ -162,9 +165,11 @@ fn request_for(
     if let Some(query) = args["query"].as_object() {
         let mut encoder = url::form_urlencoded::Serializer::new(String::new());
         for (key, value) in query {
-            let allowed = op["parameters"].as_array().into_iter().flatten().any(|p| {
-                p["in"] == "query" && p["name"].as_str() == Some(key.as_str())
-            });
+            let allowed = op["parameters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|p| p["in"] == "query" && p["name"].as_str() == Some(key.as_str()));
             if !allowed {
                 return Err(bad("Unknown query parameter"));
             }
@@ -191,7 +196,9 @@ fn request_for(
         let filename = body["filename"].as_str().ok_or(bad("Missing filename"))?;
         if filename.is_empty()
             || filename.len() > 255
-            || filename.chars().any(|c| c.is_control() || matches!(c, '"' | '\\' | '/'))
+            || filename
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '\\' | '/'))
         {
             return Err(bad("Invalid filename"));
         }
@@ -217,7 +224,9 @@ fn request_for(
             body.to_string().into_bytes()
         }
     };
-    let authorization = headers.get("authorization").ok_or(bad("Bearer token required"))?;
+    let authorization = headers
+        .get("authorization")
+        .ok_or(bad("Bearer token required"))?;
     Request::builder()
         .method(method.to_ascii_uppercase().as_str())
         .uri(path)
@@ -233,12 +242,7 @@ fn decode(value: &Value) -> Result<Vec<u8>> {
         .map_err(|_| bad("Invalid base64 file content"))
 }
 
-async fn call(
-    app: Arc<App>,
-    headers: &HeaderMap,
-    spec: &Value,
-    params: &Value,
-) -> Value {
+async fn call(app: Arc<App>, headers: &HeaderMap, spec: &Value, params: &Value) -> Value {
     let name = params["name"].as_str().unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     for (path, methods) in spec["paths"].as_object().into_iter().flatten() {
@@ -255,19 +259,39 @@ async fn call(
                 Err(error) => match error {},
             };
             let status = response.status();
-            let location = response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_owned);
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             if status.is_redirection() {
-                return tool_result(status.as_u16(), json!({"location":location,"instruction":"Use the authorized REST download endpoint or its signed URL. Never forward your Bearer token to a storage provider."}), false);
+                return tool_result(
+                    status.as_u16(),
+                    json!({"location":location,"instruction":"Use the authorized REST download endpoint or its signed URL. Never forward your Bearer token to a storage provider."}),
+                    false,
+                );
             }
-            let mime = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_owned();
+            let mime = response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream")
+                .to_owned();
             let bytes = match to_bytes(response.into_body(), MAX_RESULT).await {
                 Ok(bytes) => bytes,
-                Err(_) => return tool_result(413, json!({"error":"Result exceeds the MCP size limit; use the OpenAPI endpoint or smaller pages."}), true),
+                Err(_) => {
+                    return tool_result(
+                        413,
+                        json!({"error":"Result exceeds the MCP size limit; use the OpenAPI endpoint or smaller pages."}),
+                        true,
+                    );
+                }
             };
             let data = if bytes.is_empty() {
                 Value::Null
             } else if mime.starts_with("application/json") {
-                serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({"error":"Invalid JSON response"}))
+                serde_json::from_slice(&bytes)
+                    .unwrap_or_else(|_| json!({"error":"Invalid JSON response"}))
             } else if mime.starts_with("text/") {
                 json!({"text":String::from_utf8_lossy(&bytes)})
             } else {
@@ -276,7 +300,11 @@ async fn call(
             return tool_result(status.as_u16(), data, !status.is_success());
         }
     }
-    tool_result(403, json!({"error":"Unknown or unauthorized tool. Refresh tools/list."}), true)
+    tool_result(
+        403,
+        json!({"error":"Unknown or unauthorized tool. Refresh tools/list."}),
+        true,
+    )
 }
 
 pub async fn handle(
@@ -301,7 +329,10 @@ pub async fn handle(
     if request.get("id").is_none() {
         return Ok(StatusCode::ACCEPTED.into_response());
     }
-    if let Some(version) = headers.get("mcp-protocol-version").and_then(|v| v.to_str().ok()) {
+    if let Some(version) = headers
+        .get("mcp-protocol-version")
+        .and_then(|v| v.to_str().ok())
+    {
         if !VERSIONS.contains(&version) {
             return Ok(rpc_error(id, -32602, "Unsupported protocol version"));
         }
@@ -311,7 +342,11 @@ pub async fn handle(
     let result = match method {
         "initialize" => {
             let requested = params["protocolVersion"].as_str().unwrap_or("");
-            let version = if VERSIONS.contains(&requested) { requested } else { VERSIONS[0] };
+            let version = if VERSIONS.contains(&requested) {
+                requested
+            } else {
+                VERSIONS[0]
+            };
             json!({
                 "protocolVersion":version,
                 "capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}},
@@ -354,7 +389,25 @@ mod tests {
         let op = &spec["paths"]["/classes/{id}"]["get"];
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "Bearer test".parse().unwrap());
-        assert!(request_for("get", "/classes/{id}", op, &json!({"path":{"id":"../admin/users"}}), &headers).is_err());
-        assert!(request_for("get", "/classes/{id}", op, &json!({"path":{"id":"ab-12"}}), &headers).is_ok());
+        assert!(
+            request_for(
+                "get",
+                "/classes/{id}",
+                op,
+                &json!({"path":{"id":"../admin/users"}}),
+                &headers
+            )
+            .is_err()
+        );
+        assert!(
+            request_for(
+                "get",
+                "/classes/{id}",
+                op,
+                &json!({"path":{"id":"ab-12"}}),
+                &headers
+            )
+            .is_ok()
+        );
     }
 }

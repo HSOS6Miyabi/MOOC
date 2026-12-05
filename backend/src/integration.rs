@@ -117,7 +117,10 @@ async fn create(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(json!({"id":id,"token":token,"expires_at":expires_at}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":id,"token":token,"expires_at":expires_at})),
+    ))
 }
 
 async fn revoke(
@@ -190,7 +193,13 @@ mod tests {
         assert!(!allowed_request("/classes", "GET", "student"));
         assert!(!allowed_request("/auth/admin", "POST", "admin"));
         assert!(!allowed_request("/integrations/tokens", "POST", "admin"));
-        assert!(matches_path("/classes/{id}/members", "/classes/abc/members"));
-        assert!(!matches_path("/classes/{id}/members", "/classes/abc/members/extra"));
+        assert!(matches_path(
+            "/classes/{id}/members",
+            "/classes/abc/members"
+        ));
+        assert!(!matches_path(
+            "/classes/{id}/members",
+            "/classes/abc/members/extra"
+        ));
     }
 }

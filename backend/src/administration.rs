@@ -140,14 +140,18 @@ async fn revoke(
         .execute(&mut *tx)
         .await?
         .rows_affected();
-    let tokens = sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
-        .bind(target)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let tokens = sqlx::query(
+        "UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(target)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_sessions_revoked',$3)").bind(Uuid::new_v4()).bind(user.id).bind(json!({"user_id":target,"sessions":count,"integration_tokens":tokens})).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(json!({"revoked":count,"integration_tokens_revoked":tokens})))
+    Ok(Json(
+        json!({"revoked":count,"integration_tokens_revoked":tokens}),
+    ))
 }
 
 async fn test_ai(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {

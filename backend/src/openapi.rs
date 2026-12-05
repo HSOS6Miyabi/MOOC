@@ -1,7 +1,7 @@
 use crate::{App, auth, domain::Result};
 use axum::{Json, extract::State, http::HeaderMap};
-use std::sync::{Arc, OnceLock};
 use serde_json::{Value, json};
+use std::sync::{Arc, OnceLock};
 pub fn spec() -> Value {
     static SPEC: OnceLock<Value> = OnceLock::new();
     SPEC.get_or_init(build).clone()
@@ -250,16 +250,15 @@ pub fn for_role(role: &str) -> Value {
         .as_object_mut()
         .unwrap()
         .retain(|path, _| crate::integration::exposed(path, role));
-    spec["info"]["description"] = json!("SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions.");
+    spec["info"]["description"] = json!(
+        "SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
+    );
     spec["security"] = json!([{"bearer":[]},{"session":[]}]);
     spec["components"]["securitySchemes"]["bearer"] = json!({"type":"http","scheme":"bearer","description":"Personal, revocable integration token"});
     spec
 }
 
-pub async fn document(
-    State(app): State<Arc<App>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>> {
+pub async fn document(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     crate::integration::require_staff(&user)?;
     Ok(Json(for_role(&user.platform_role)))

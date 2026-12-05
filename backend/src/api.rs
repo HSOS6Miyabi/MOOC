@@ -21,7 +21,10 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/me", get(me))
         .route("/access-events", get(access_events))
         .route("/openapi.json", get(crate::openapi::document))
-        .route("/mcp", post(crate::mcp::handle).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
+        .route(
+            "/mcp",
+            post(crate::mcp::handle).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .merge(crate::integration::routes())
         .route("/classes", get(classes).post(create_class))
         .route("/workspace/tasks", get(workspace_tasks))
@@ -80,10 +83,17 @@ async fn write_guard(
     }
     if !public {
         let user = auth::current(&app, request.headers()).await?;
-        if bearer || path == "/openapi.json" || path == "/mcp" || path.starts_with("/integrations/") {
+        if bearer || path == "/openapi.json" || path == "/mcp" || path.starts_with("/integrations/")
+        {
             crate::integration::require_staff(&user)?;
         }
-        if bearer && !crate::integration::allowed_request(path, request.method().as_str(), &user.platform_role) {
+        if bearer
+            && !crate::integration::allowed_request(
+                path,
+                request.method().as_str(),
+                &user.platform_role,
+            )
+        {
             return Err(forbidden());
         }
         if path == "/mcp" {

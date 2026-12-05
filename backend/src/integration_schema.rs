@@ -64,7 +64,7 @@ pub fn enrich(spec: &mut Value) {
         op["x-platform-roles"] = if path.starts_with("/admin/") {
             json!(["admin"])
         } else {
-            json!(["admin","teacher"])
+            json!(["admin", "teacher"])
         };
         let (properties, required) = fields(columns[2]);
         if !properties.is_empty() {
@@ -100,11 +100,10 @@ pub fn enrich(spec: &mut Value) {
                 parameters.push(json!({"name":name,"in":"query","required":query_required.contains(&name),"schema":schema}));
             }
         }
-        let mime = if path.ends_with("/events") && method == "GET"
-            || path.ends_with("/stream")
-        {
+        let mime = if path.ends_with("/events") && method == "GET" || path.ends_with("/stream") {
             "text/event-stream"
-        } else if (path.starts_with("/assets/") && (path.ends_with("/{id}") || path.ends_with("/preview")))
+        } else if (path.starts_with("/assets/")
+            && (path.ends_with("/{id}") || path.ends_with("/preview")))
             || (path.starts_with("/attempts/") && path.contains("/assets/"))
         {
             "application/octet-stream"
@@ -119,7 +118,8 @@ pub fn enrich(spec: &mut Value) {
             json!({})
         };
         op["responses"]["200"]["content"] = json!({(mime):{"schema":response_schema}});
-        op["responses"]["204"] = json!({"description":"Operation completed without a response body"});
+        op["responses"]["204"] =
+            json!({"description":"Operation completed without a response body"});
     }
 }
 
@@ -128,7 +128,7 @@ pub fn mcp_schema(schema: &Value) -> Value {
     if let Some(object) = schema.as_object_mut() {
         if object.remove("nullable") == Some(json!(true)) {
             if let Some(kind) = object.get("type").cloned() {
-                object.insert("type".into(), json!([kind,"null"]));
+                object.insert("type".into(), json!([kind, "null"]));
             }
         }
         if object.get("format") == Some(&json!("binary")) {
@@ -162,9 +162,9 @@ mod tests {
                 continue;
             }
             for (method, operation) in methods.as_object().unwrap() {
-                let id = operation["operationId"].as_str().unwrap_or_else(|| {
-                    panic!("missing catalog entry: {method} {path}")
-                });
+                let id = operation["operationId"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("missing catalog entry: {method} {path}"));
                 assert!(ids.insert(id), "duplicate operation ID: {id}");
                 assert!(operation["description"].is_string());
             }
