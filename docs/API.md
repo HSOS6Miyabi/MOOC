@@ -159,3 +159,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `GET /api/v1/recycle-bin?kind=comment&offset=0`：读取当前账号有权限恢复的记录，每页 50 项。可省略 `kind` 以显示全部类型；支持 `collection`、`item`、`comment`、`assessment`、`question`、`faq`、`draft`、`conversation`、`asset`。返回 `items`、`has_more`、`retention_days`；每项包含类型、编号、名称、所属位置、删除时间、预计清理时间及可恢复状态。
 - `POST /api/v1/recycle-bin/{kind}/{id}/restore`：恢复当前账号有权限恢复的记录。上级集合或内容仍在回收站时须先恢复上级。到期清理后的记录无法恢复。安全考试期间禁止访问回收站。
 - 回收期限在管理员运行配置中通过 `ASSET_RECYCLE_DAYS` 设置，默认 90 天。已有内容删除接口将可恢复记录移入回收站。
+
+## 多因素认证
+
+GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护会话仅能读取本人认证状态并完成认证。GET /me/mfa 返回当前账号的认证方式元数据、恢复码剩余数量及登记条件。POST /me/mfa/totp/start 与 /finish 用于登记动态验证码；POST /me/mfa/passkey/start 与 /finish 执行 WebAuthn 登记。验证入口为 POST /me/mfa/verify/totp、/verify/passkey/start、/verify/passkey/finish 和 /verify/recovery。挑战绑定当前会话，5 分钟内仅可使用一次。POST /me/mfa/recovery 重新生成一次性恢复码，DELETE /me/mfa/factors/{id} 移除指定认证方式；两者要求近期验证。受保护会话的管理操作缺少近期验证时返回 HTTP 428，客户端可完成验证后重试。认证接口仅使用浏览器会话，写操作要求与 PUBLIC_URL 一致的 Origin。

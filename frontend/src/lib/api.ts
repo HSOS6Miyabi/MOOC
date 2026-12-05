@@ -12,9 +12,17 @@ export function notifyAccessModeChanged(){
  try{const channel=new BroadcastChannel('smartcourse-access-mode');channel.postMessage('changed');channel.close();}catch{}
 }
 
+let mfaChallengeHandler:(()=>Promise<void>)|null=null;
+export function setMfaChallengeHandler(handler:(()=>Promise<void>)|null){mfaChallengeHandler=handler;}
+
 export async function request<T=any>(path:ApiRequestPath,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
  const form=body instanceof FormData;
- const response=await fetch('/api/v1'+path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
+ const send=()=>fetch('/api/v1'+path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
+ let response=await send();
+ if(response.status===428&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
+  await mfaChallengeHandler();
+  response=await send();
+ }
  if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
