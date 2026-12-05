@@ -758,6 +758,12 @@ COMMIT;
     $strictStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$strictExamId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
     Assert-Status $strictStart 200 'student starts strict examination'
     $strictAttemptId = [string]$strictStart.Json.attempt_id
+    $strictMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-True ($strictMe.Json.required_exam_id -eq $strictExamId) 'ordinary strict examination automatically restricts the account during an active attempt'
+    $strictClass = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
+    Assert-Status $strictClass 423 'ordinary strict examination blocks unrelated classroom access'
+    $strictAlternateClass = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBAltCookie
+    Assert-Status $strictAlternateClass 423 'strict examination restrictions apply to all login sessions of the student'
     $strictDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$strictAttemptId" -Cookie $studentBCookie
     Assert-True ($strictDetail.Json.config.restrict_browser -eq $true -and $strictDetail.Json.config.disable_copy_paste -eq $true -and $strictDetail.Json.config.require_fullscreen -eq $true -and $strictDetail.Json.config.single_session -eq $true) 'new examination defaults enable all browser and session protections'
     $strictJava = @($strictDetail.Json.questions | Where-Object { $_.id -eq 'private-java' })[0]
@@ -768,6 +774,8 @@ COMMIT;
     Assert-Status $strictImport 403 'direct ZIP import is forbidden when examination clipboard restrictions apply'
     $strictSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/submit" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{version=0;answers=@{}}
     Assert-Status $strictSubmit 200 'strict examination still permits normal submission'
+    $strictAfterSubmit = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-True ($null -eq $strictAfterSubmit.Json.required_exam_id) 'ordinary examination releases the account after submission when no roster restriction exists'
 
     $privateAnswers = @{
         'private-choice' = 'private-choice-option-a'
