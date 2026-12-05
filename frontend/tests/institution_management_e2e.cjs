@@ -102,7 +102,10 @@ async function main(){
  check(!!record,'created local account appears in directory');
  await row.getByRole('button',{name:'合并账号',exact:true}).click();
  await p.getByLabel('查找保留账号',{exact:true}).fill(studentName);
+ const lookup=p.waitForResponse(r=>r.url().includes('/api/v1/admin/directory?')&&r.url().includes('filter=student'));
  await p.getByRole('button',{name:'查找',exact:true}).click();
+ const candidates=await lookup;check(candidates.status()===200,'merge account search succeeds');
+ check((await candidates.json()).items.some(u=>u.id===users.student),'search finds the retained account');
  await p.getByLabel('保留账号',{exact:true}).selectOption(users.student);
  await p.getByLabel(/确认将 .*合并至/).check();
  await snap(p,'04-merge');

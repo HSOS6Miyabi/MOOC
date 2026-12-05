@@ -406,7 +406,10 @@ ou: Updated Department
             admin.api(f"/admin/identity-providers/{pid}", {"enabled": True}, method="PATCH")
             external = Browser()
             result = external.api(f"/auth/ldap/{pid}", {"username": ALIAS, "password": LDAP_PASSWORD})["user"]
-            profile(result, expected, "Independent LDAP maps authenticated directory attributes")
+            check("Independent LDAP maps authenticated directory attributes",
+                  tuple(result[key] for key in ("display_name", "email", "student_no", "department")) == expected)
+            check("Independent LDAP uses the provider-specific account name",
+                  result["username"] == f"ldap:{pid}:{CANONICAL}")
             check("Independent LDAP creates a usable session", external.api("/me")["user"]["id"] == result["id"])
             check("Independent LDAP identity is isolated from the legacy account", result["id"] != user_id)
             independent.append(result["id"])
