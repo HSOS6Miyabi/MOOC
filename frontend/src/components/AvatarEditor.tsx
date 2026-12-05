@@ -1,0 +1,69 @@
+import {useEffect,useRef,useState,type PointerEvent} from 'react';
+import {ImagePlus,RotateCcw} from 'lucide-react';
+import Modal from './Modal';
+import {ErrorMessage} from './ui';
+import {avatarFile,cropRect,initialCrop,renderCrop,type Crop} from '../lib/avatarCrop';
+
+export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(file:File)=>Promise<void>}){
+ const [image,setImage]=useState<HTMLImageElement|null>(null),[crop,setCrop]=useState<Crop>(initialCrop);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
+ const generation=useRef(0),preview=useRef<HTMLCanvasElement>(null);
+ const drag=useRef<{id:number;x:number;y:number;crop:Crop}|null>(null);
+ const alive=useRef(true);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;generation.current++;};},[]);
+ useEffect(()=>{if(!image||!preview.current)return;try{renderCrop(image,crop,preview.current);}catch(e){setError((e as Error).message);}},[image,crop]);
+ async function select(file?:File){
+  if(!file||busy)return;
+  const token=++generation.current;
+  setError('');setLoading(true);setImage(null);
+  try{
+   if(!['image/jpeg','image/png','image/webp'].includes(file.type)&&!(/\.(jpe?g|png|webp)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG 或 WebP 图片。');
+   if(!file.size||file.size>20*1024*1024)throw new Error('原始图片大小必须在 20 MiB 以内。');
+   const url=URL.createObjectURL(file);
+   try{
+    const next=new Image();next.src=url;await next.decode();
+    if(next.naturalWidth<1||next.naturalHeight<1||next.naturalWidth*next.naturalHeight>32_000_000)throw new Error('图片像素数量超出限制。');
+    if(alive.current&&generation.current===token){setImage(next);setCrop(initialCrop);}
+   }finally{URL.revokeObjectURL(url);}
+  }catch(e){if(alive.current&&generation.current===token)setError((e as Error).message||'无法读取图片。');}
+  finally{if(alive.current&&generation.current===token)setLoading(false);}
+ }
+ function begin(e:PointerEvent<HTMLCanvasElement>){
+  if(!image||busy||e.button!==0)return;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,crop};e.preventDefault();
+ }
+ function move(e:PointerEvent<HTMLCanvasElement>){
+  const start=drag.current;
+  if(!image||!start||start.id!==e.pointerId||busy)return;
+  const rect=e.currentTarget.getBoundingClientRect(),{side}=cropRect(image.naturalWidth,image.naturalHeight,start.crop);
+  const dx=(e.clientX-start.x)*side/rect.width,dy=(e.clientY-start.y)*side/rect.height;
+  const clamp=(n:number)=>Math.max(0,Math.min(100,n));
+  setCrop({...start.crop,x:image.naturalWidth>side?clamp(start.crop.x-dx*100/(image.naturalWidth-side)):50,y:image.naturalHeight>side?clamp(start.crop.y-dy*100/(image.naturalHeight-side)):50});
+ }
+ async function save(){
+  if(!image||busy||loading)return;
+  setBusy(true);setError('');
+  try{await onSave(await avatarFile(image,crop));if(alive.current)onClose();}
+  catch(e){if(alive.current)setError((e as Error).message);}
+  finally{if(alive.current)setBusy(false);}
+ }
+ return <Modal title="裁剪头像" className="avatar-editor-modal" onDismiss={()=>{if(!busy)onClose();}}>
+  <div className="dialog avatar-editor">
+   <h2>裁剪头像</h2><p className="muted">选择照片，调整缩放和位置。圆形区域为头像显示范围。</p>
+   <label className="avatar-picker" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files[0]);}}>
+    <ImagePlus size={20}/>选择或拖放图片<input aria-label="选择头像图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{void select(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
+   </label>
+   {loading&&<p role="status">正在读取图片…</p>}
+   {image&&<><div className="avatar-crop-stage"><canvas ref={preview} width={512} height={512} aria-label="头像裁剪预览" onPointerDown={begin} onPointerMove={move} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}}/></div>
+    <div className="avatar-crop-controls">
+     <label>缩放 ({crop.zoom.toFixed(2)} 倍)<input type="range" min={1} max={4} step={.01} value={crop.zoom} disabled={busy} onChange={e=>setCrop(v=>({...v,zoom:Number(e.target.value)}))}/></label>
+     <label>水平位置<input type="range" min={0} max={100} value={crop.x} disabled={busy} onChange={e=>setCrop(v=>({...v,x:Number(e.target.value)}))}/></label>
+     <label>垂直位置<input type="range" min={0} max={100} value={crop.y} disabled={busy} onChange={e=>setCrop(v=>({...v,y:Number(e.target.value)}))}/></label>
+    </div><button type="button" className="text-button" disabled={busy} onClick={()=>setCrop(initialCrop)}><RotateCcw size={15}/>重置裁剪</button>
+   </>}
+   <ErrorMessage message={error}/>
+   <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="button" disabled={!image||busy||loading} onClick={()=>void save()}>{busy?'正在保存…':'保存头像'}</button></div>
+  </div>
+ </Modal>;
+}
