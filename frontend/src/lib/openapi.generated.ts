@@ -1,6 +1,8 @@
 // Generated from /api/v1/openapi.json by scripts/generate-api-types.mjs. Do not edit.
 
 export type ApiPath =
+  | "/recycle-bin"
+  | "/recycle-bin/{kind}/{id}/restore"
   | "/access-events"
   | "/admin/ai-settings"
   | "/admin/ai-test"
@@ -247,6 +249,8 @@ export interface ApiMethodMap {
   "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
+  "/recycle-bin": "GET";
+  "/recycle-bin/{kind}/{id}/restore": "POST";
   "/storage/uploads": "POST";
   "/storage/uploads/{id}": "GET" | "DELETE";
   "/storage/uploads/{id}/complete": "POST";
