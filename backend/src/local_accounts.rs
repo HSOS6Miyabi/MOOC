@@ -66,6 +66,7 @@ async fn password_work(password: String, existing: Option<String>) -> Result<(bo
         )
     })?;
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<(bool, String)> {
+        let _permit = permit;
         let count = NonZeroU32::new(ITERATIONS).unwrap();
         if let Some(stored) = existing {
             let (salt, hash) = stored
@@ -104,7 +105,6 @@ async fn password_work(password: String, existing: Option<String>) -> Result<(bo
     })
     .await
     .map_err(anyhow::Error::from)?;
-    drop(permit);
     Ok(result?)
 }
 
@@ -243,9 +243,12 @@ async fn change(
     }
     let replacement = new_password(&body)?;
     let mut tx = app.db.begin().await?;
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM local_credentials WHERE login_name=$1 AND user_id=$2 FOR UPDATE")
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM local_credentials WHERE login_name=$1 AND user_id=$2 AND COALESCE(locked_until<=now(),true) FOR UPDATE")
         .bind(&name).bind(actor.id).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
     if !password_work(previous.to_owned(), Some(hash)).await?.0 {
+        sqlx::query("UPDATE local_credentials SET failed_attempts=CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END, locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=8 THEN now()+interval '10 minutes' ELSE NULL END WHERE login_name=$1")
+            .bind(&name).execute(&mut *tx).await?;
+        tx.commit().await?;
         return Err(forbidden());
     }
     let (_, hash) = password_work(replacement, None).await?;

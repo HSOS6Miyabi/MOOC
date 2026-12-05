@@ -167,14 +167,15 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let cas = !enabled.is_empty();
     let ldap = !config.text("LDAP_URL").trim().is_empty();
     let providers = crate::federation::public_sources(&app).await?;
+    let local: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM local_credentials)").fetch_one(&app.db).await?;
     if enabled.iter().any(|source| source.id != "default") {
         let entries: Vec<_> = enabled
             .iter()
             .map(|source| json!({"id":source.id,"label":source.label}))
             .collect();
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":true,"providers":providers})))
+        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":local,"providers":providers})))
     } else {
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"local":true,"providers":providers})))
+        Ok(Json(json!({"cas":cas,"ldap":ldap,"local":local,"providers":providers})))
     }
 }
 

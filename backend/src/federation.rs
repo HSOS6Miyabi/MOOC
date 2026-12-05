@@ -174,10 +174,15 @@ async fn update(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<
 }
 
 fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
-        .build()
+        .timeout(Duration::from_secs(20));
+    if let Ok(path) = std::env::var("IDENTITY_CA_FILE") {
+        let pem = std::fs::read(path).map_err(anyhow::Error::from)?;
+        let certificate = reqwest::Certificate::from_pem(&pem).map_err(anyhow::Error::from)?;
+        builder = builder.add_root_certificate(certificate);
+    }
+    builder.build()
         .map_err(anyhow::Error::from)
         .map_err(Into::into)
 }
@@ -344,7 +349,7 @@ fn validate_token(token: &str, keys: &Value, issuer: &str, client_id: &str, nonc
         || issued > now + 60
         || issued < now - 600
         || claims["nbf"].as_i64().is_some_and(|v| v > now + 60)
-        || subject.is_empty() || subject.len() > 255
+        || subject.is_empty() || subject.len() > 255 || !subject.is_ascii() || subject.chars().any(char::is_control)
     {
         return Err(forbidden());
     }

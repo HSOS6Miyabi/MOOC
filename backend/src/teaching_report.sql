@@ -39,7 +39,7 @@ assessment_set AS MATERIALIZED (
     FROM assessments a JOIN class_scope c ON c.id=a.class_id
     WHERE NOT a.deleted AND a.created_at<$2 AND
     (a.created_at>=$1 OR EXISTS(SELECT 1 FROM chosen t WHERE t.assessment_id=a.id)
-       OR (a.config->>'closes_at' IS NOT NULL AND (a.config->>'closes_at')::timestamptz>=$1 AND (a.config->>'closes_at')::timestamptz<$2))
+       OR (a.config->>'closes_at' IS NOT NULL AND NULLIF(a.config->>'closes_at','')::timestamptz>=$1 AND NULLIF(a.config->>'closes_at','')::timestamptz<$2))
 ),
 assessment_rows AS (
     SELECT a.id,a.class_id,a.title,a.mode,a.published,
@@ -137,7 +137,7 @@ students AS (
 ),
 student_learning AS (
     SELECT user_id,sum(seconds) AS active_seconds,count(DISTINCT (class_id,item_id,revision)) FILTER(WHERE completed) AS completed_items,
-        count(DISTINCT (created_at AT TIME ZONE $4)::date) AS active_days FROM learning GROUP BY user_id
+        count(DISTINCT (created_at AT TIME ZONE $4::text)::date) AS active_days FROM learning GROUP BY user_id
 ),
 student_assessments AS (
     SELECT user_id,count(*) AS submissions,count(score_pct) AS graded,round(avg(score_pct)::numeric,2) AS average_score_pct
@@ -179,12 +179,12 @@ resource_rows AS (
     FROM class_resources r LEFT JOIN resource_learning l ON l.class_id=r.class_id AND l.item_id=r.item_id
 ),
 days AS (
-    SELECT day::date AS day FROM generate_series(($1 AT TIME ZONE $4)::date::timestamp,(($2 AT TIME ZONE $4)::date-1)::timestamp,interval '1 day') day
+    SELECT day::date AS day FROM generate_series(($1::timestamptz AT TIME ZONE $4::text)::date::timestamp,(($2::timestamptz AT TIME ZONE $4::text)::date-1)::timestamp,interval '1 day') day
 ),
-daily_learning AS (SELECT (created_at AT TIME ZONE $4)::date AS day,count(DISTINCT user_id) AS active_students,sum(seconds) AS active_seconds FROM learning GROUP BY 1),
-daily_submissions AS (SELECT (submitted_at AT TIME ZONE $4)::date AS day,count(*) AS submissions FROM ranked GROUP BY 1),
-daily_ai AS (SELECT (created_at AT TIME ZONE $4)::date AS day,count(*) AS questions FROM ai GROUP BY 1),
-daily_alerts AS (SELECT (opened_at AT TIME ZONE $4)::date AS day,count(*) AS alerts FROM alerts GROUP BY 1),
+daily_learning AS (SELECT (created_at AT TIME ZONE $4::text)::date AS day,count(DISTINCT user_id) AS active_students,sum(seconds) AS active_seconds FROM learning GROUP BY 1),
+daily_submissions AS (SELECT (submitted_at AT TIME ZONE $4::text)::date AS day,count(*) AS submissions FROM ranked GROUP BY 1),
+daily_ai AS (SELECT (created_at AT TIME ZONE $4::text)::date AS day,count(*) AS questions FROM ai GROUP BY 1),
+daily_alerts AS (SELECT (opened_at AT TIME ZONE $4::text)::date AS day,count(*) AS alerts FROM alerts GROUP BY 1),
 daily_rows AS (
     SELECT d.day,COALESCE(l.active_students,0) AS active_students,COALESCE(l.active_seconds,0) AS active_seconds,
         COALESCE(s.submissions,0) AS submissions,COALESCE(a.questions,0) AS ai_questions,COALESCE(al.alerts,0) AS alerts

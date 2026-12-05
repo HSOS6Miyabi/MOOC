@@ -19,7 +19,7 @@ export default function AccountManagement({action,onClose,onSaved}:{action:Accou
  useEffect(()=>{
   if(!source)return;
   const controller=new AbortController();
-  void request<{items:Identity[]}>(('/admin/users/'+source.id+'/identities') as const,'GET',undefined,controller.signal).then(value=>{
+  void request<{items:Identity[]}>(`/admin/users/${source.id}/identities`,'GET',undefined,controller.signal).then(value=>{
    if(controller.signal.aborted)return;setIdentities(value.items);setIdentityLoaded(true);setLocalName(value.items.find(i=>i.identity_source==='local_password')?.account_name??'');
   }).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
   return()=>controller.abort();
@@ -27,14 +27,14 @@ export default function AccountManagement({action,onClose,onSaved}:{action:Accou
  async function search(){
   if(!source||!query.trim())return;
   setBusy(true);setError('');setTarget(null);setTargetIdentities([]);setConfirmMerge(false);
-  try{const value=await request<{items:AccountRecord[]}>('/admin/directory?'+new URLSearchParams({search:query,filter:source.platform_role,page:'1'}));setCandidates(value.items.filter(u=>u.id!==source.id&&u.platform_role===source.platform_role));setSearched(true);}
+  try{const value=await request<{items:AccountRecord[]}>(`/admin/directory?${new URLSearchParams({search:query,filter:source.platform_role,page:'1'})}`);setCandidates(value.items.filter(u=>u.id!==source.id&&u.platform_role===source.platform_role));setSearched(true);}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  async function choose(id:string){
   const selected=candidates.find(u=>u.id===id)??null;
   setTarget(selected);setTargetIdentities([]);setConfirmMerge(false);if(!selected)return;
   setBusy(true);setError('');
-  try{setTargetIdentities((await request<{items:Identity[]}>(('/admin/users/'+id+'/identities') as const)).items);}
+  try{setTargetIdentities((await request<{items:Identity[]}>(`/admin/users/${id}/identities`)).items);}
   catch(e){setTarget(null);setError((e as Error).message);}finally{setBusy(false);}
  }
  async function save(event:FormEvent){
@@ -43,7 +43,7 @@ export default function AccountManagement({action,onClose,onSaved}:{action:Accou
   setBusy(true);
   try{
    if(action.kind==='create'){await request('/admin/local-accounts','POST',{username,display_name:display,role,password});onSaved('本地账号已创建。');}
-   else if(action.kind==='identities'){if(!localName||!window.confirm('重置此登录账号的密码并撤销现有会话及接入令牌？'))return;await request(('/admin/local-accounts/'+encodeURIComponent(localName)+'/password') as const,'POST',{password});onSaved('密码已重置。');}
+   else if(action.kind==='identities'){if(!localName||!window.confirm('重置此登录账号的密码并撤销现有会话及接入令牌？'))return;await request(`/admin/local-accounts/${encodeURIComponent(localName)}/password`,'POST',{password});onSaved('密码已重置。');}
    else{if(!target||!confirmMerge||!identityLoaded)return;await request('/admin/identity-merge','POST',{source_id:action.user.id,target_id:target.id,confirm:true});onSaved('账号已合并，所有已绑定身份使用保留账号登录。');}
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }

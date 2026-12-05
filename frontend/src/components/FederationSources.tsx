@@ -34,10 +34,10 @@ export default function FederationSources({disabled=false}:{disabled?:boolean}){
  }
  async function save(e:FormEvent){e.preventDefault();e.stopPropagation();if(!draft||busy)return;setBusy(true);setDialogError('');
   try{const settings=Object.fromEntries(Object.entries(draft.settings).filter(([key])=>!key.endsWith('_configured')&&(draft.protocol==='ldap'?key.startsWith('LDAP_'):!key.startsWith('LDAP_'))));
-   const body={protocol:draft.protocol,label:draft.label,settings};if(draft.id)await request('/admin/identity-providers/'+draft.id,'PATCH',body);else await request('/admin/identity-providers','POST',body);setDraft(null);setNotice('认证源已保存。请测试连接后启用。');await load();
+   const body={protocol:draft.protocol,label:draft.label,settings};if(draft.id)await request(`/admin/identity-providers/${draft.id}`,'PATCH',body);else await request('/admin/identity-providers','POST',body);setDraft(null);setNotice('认证源已保存。请测试连接后启用。');await load();
   }catch(e){setDialogError((e as Error).message);}finally{setBusy(false);}
  }
- async function operation(row:Provider,command:'test'|'toggle'){setBusy(true);setError('');setNotice('');try{if(command==='test'){await request('/admin/identity-providers/'+row.id+'/test','POST',{});setNotice(row.label+' 的连接检查通过。');}else{if(!window.confirm((row.enabled?'停用':'启用')+'认证源 '+row.label+'？'))return;await request('/admin/identity-providers/'+row.id,'PATCH',{enabled:!row.enabled});setNotice('认证源状态已更新。');await load();}}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ async function operation(row:Provider,command:'test'|'toggle'){setBusy(true);setError('');setNotice('');try{if(command==='test'){await request(`/admin/identity-providers/${row.id}/test`,'POST',{});setNotice(row.label+' 的连接检查通过。');}else{if(!window.confirm((row.enabled?'停用':'启用')+'认证源 '+row.label+'？'))return;await request(`/admin/identity-providers/${row.id}`,'PATCH',{enabled:!row.enabled});setNotice('认证源状态已更新。');await load();}}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  return <section aria-label="OIDC、SAML 与独立 LDAP 认证源">
   <div className="section-actions"><p className="muted">每个认证源独立管理身份及登录配置。SAML 通过支持 SAML 2.0 的 Keycloak 身份代理接入。</p><button type="button" disabled={busy||disabled} onClick={()=>edit()}><Plus size={16}/>添加认证源</button></div>
   <ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
