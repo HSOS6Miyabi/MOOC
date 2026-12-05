@@ -65,6 +65,7 @@ pub fn public_config(config: &Value) -> Value {
                 "single_session",
                 "disable_copy_paste",
                 "require_fullscreen",
+                "restrict_browser",
                 "random_count",
                 "score_policy",
                 "release_scores",
@@ -647,6 +648,12 @@ fn exam_body(body: &mut Value) -> Result<()> {
         body["config"] = json!({});
     }
     validate_config(&body["config"], &mode)?;
+    if mode == "exam" {
+        let config = body["config"].as_object_mut().unwrap();
+        for key in ["single_session", "disable_copy_paste", "require_fullscreen", "restrict_browser", "shuffle_questions", "shuffle_options"] {
+            config.entry(key).or_insert(json!(true));
+        }
+    }
     let published = body["published"].as_bool().unwrap_or(false);
     let random_count = body["config"]["random_count"].as_u64();
     let questions = body["questions"]
@@ -815,6 +822,7 @@ async fn start(
         .bind(user.id)
         .fetch_one(&mut *tx)
         .await?;
+    let secure_end = secure_window(&mut tx, id, user.id).await?;
     let working=sqlx::query("SELECT id,deadline,session_token FROM attempts WHERE assessment_id=$1 AND user_id=$2 AND status='working' FOR UPDATE").bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
     if let Some(working) = working {
         let attempt: Uuid = working.get("id");
@@ -834,7 +842,7 @@ async fn start(
                 json!({"attempt_id":attempt,"resumed":true,"late":late}),
             ));
         }
-        if config["single_session"].as_bool().unwrap_or(mode == "exam")
+        if (secure_end.is_some() || config["single_session"].as_bool().unwrap_or(mode == "exam"))
             && working.get::<String, _>("session_token") != session_token(&headers)
         {
             sqlx::query("INSERT INTO exam_events(id,attempt_id,kind,details) VALUES($1,$2,'device_conflict',$3)")
@@ -901,7 +909,6 @@ async fn start(
     if let Some(end) = effective_end {
         deadline = deadline.min(end);
     }
-    let secure_end:Option<DateTime<Utc>>=sqlx::query_scalar("SELECT min(s.ends_at) FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=now() AND s.ends_at>now()").bind(id).bind(user.id).fetch_one(&mut *tx).await?;
     if let Some(end) = secure_end {
         deadline = deadline.min(end);
     }
@@ -911,6 +918,38 @@ async fn start(
     Ok(Json(
         json!({"attempt_id":attempt,"deadline":deadline,"resumed":false,"late":late}),
     ))
+}
+
+// An enabled roster defines who may open the paper and its examination window.
+async fn secure_window(
+    connection: &mut PgConnection,
+    assessment: Uuid,
+    user: Uuid,
+) -> Result<Option<DateTime<Utc>>> {
+    let (configured, end): (bool, Option<DateTime<Utc>>) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM secure_exams WHERE assessment_id=$1 AND enabled), (SELECT min(s.ends_at) FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=now() AND s.ends_at>now())",
+    )
+    .bind(assessment)
+    .bind(user)
+    .fetch_one(connection)
+    .await?;
+    if configured && end.is_none() {
+        return Err(forbidden());
+    }
+    Ok(end)
+}
+
+fn check_bound_session(row: &sqlx::postgres::PgRow, required: bool, headers: &HeaderMap) -> Result<()> {
+    if required && row.get::<String, _>("session_token") != session_token(headers) {
+        return Err(Error(StatusCode::CONFLICT, "当前会话没有这次作答的编辑权限".into()));
+    }
+    Ok(())
+}
+
+async fn session_required(row: &sqlx::postgres::PgRow, app: &App, user: Uuid) -> Result<bool> {
+    let config: Value = row.get("config");
+    Ok(config["single_session"].as_bool().unwrap_or(row.get::<String, _>("mode") == "exam")
+        || auth::restricted_exam(app, user).await?.is_some())
 }
 
 async fn attempt_access(
@@ -928,11 +967,17 @@ async fn attempt_access(
     if row.get::<Uuid, _>("user_id") != user.id {
         auth::class_access(app, user, row.get("class_id"), true).await?;
     } else if row.get::<String, _>("status") == "working" {
+        let mut connection = app.db.acquire().await?;
+        let secure_end = if row.get::<DateTime<Utc>, _>("deadline") > Utc::now() {
+            secure_window(&mut connection, row.get("assessment_id"), user.id).await?
+        } else {
+            None
+        };
+        drop(connection);
         let config: Value = row.get("config");
-        if config["single_session"]
+        if check_bound_session(&row, secure_end.is_some() || config["single_session"]
             .as_bool()
-            .unwrap_or(row.get::<String, _>("mode") == "exam")
-            && row.get::<String, _>("session_token") != session_token(headers)
+            .unwrap_or(row.get::<String, _>("mode") == "exam"), headers).is_err()
         {
             sqlx::query("INSERT INTO exam_events(id,attempt_id,kind,details) VALUES($1,$2,'device_conflict',$3)")
                 .bind(Uuid::new_v4())
@@ -968,9 +1013,11 @@ async fn attempt_asset_response(
 ) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
     let row = attempt_access(&app, &user, attempt, &headers, false).await?;
-    if auth::restricted_exam(&app, user.id).await?.is_some()
-        && row.get::<Uuid, _>("user_id") == user.id
-        && row.get::<String, _>("status") != "working"
+    if row.get::<Uuid, _>("user_id") == user.id
+        && ((row.get::<String, _>("status") == "working"
+            && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now())
+            || (auth::restricted_exam(&app, user.id).await?.is_some()
+                && row.get::<String, _>("status") != "working"))
     {
         return Err(forbidden());
     }
@@ -1002,11 +1049,20 @@ async fn attempt_detail(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let row = attempt_access(&app, &user, id, &headers, false).await?;
+    let mut row = attempt_access(&app, &user, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") == user.id
+        && row.get::<String, _>("status") == "working"
+        && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
+    {
+        let mut tx = app.db.begin().await?;
+        finalize(&mut tx, id).await?;
+        tx.commit().await?;
+        row = attempt_access(&app, &user, id, &headers, false).await?;
+    }
     let manager = auth::class_access(&app, &user, row.get("class_id"), true)
         .await
         .is_ok();
-    let config: Value = row.get("config");
+    let mut config: Value = row.get("config");
     let status: String = row.get("status");
     let late = if let Some(close) = timestamp(&config, "closes_at")? {
         row.get::<Option<DateTime<Utc>>, _>("submitted_at")
@@ -1016,14 +1072,30 @@ async fn attempt_detail(
         false
     };
     let secure = auth::restricted_exam(&app, user.id).await?.is_some();
+    let mode: String = row.get("mode");
+    if secure && !manager {
+        config["single_session"] = json!(true);
+        config["disable_copy_paste"] = json!(true);
+        config["restrict_browser"] = json!(true);
+    }
+    let embargo = !manager && results_embargoed(&app, row.get("assessment_id"), &mode, &config).await?;
     let scores = manager
-        || (!secure && status != "working" && config["release_scores"].as_bool().unwrap_or(false));
+        || (!secure && !embargo && status != "working" && config["release_scores"].as_bool().unwrap_or(false));
     let reveal = manager
-        || (!secure
+        || (!secure && !embargo
             && status != "working"
             && timestamp(&config, "answer_release_at")?.is_some_and(|v| v <= Utc::now()));
     let questions: Value = row.get("questions");
     let mut visible_questions = crate::domain::public_questions(&questions, manager);
+    if !manager && mode == "exam" {
+        if let (Some(original), Some(visible)) = (questions.as_array(), visible_questions.as_array_mut()) {
+            for (original, visible) in original.iter().zip(visible) {
+                if original["type"] == "java" && has_private_dependencies(original) {
+                    visible["public_run_allowed"] = json!(false);
+                }
+            }
+        }
+    }
     if reveal && !manager {
         if let (Some(original), Some(visible)) =
             (questions.as_array(), visible_questions.as_array_mut())
@@ -1065,6 +1137,26 @@ async fn attempt_detail(
     Ok(Json(
         json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
+}
+
+async fn results_embargoed(app: &App, assessment: Uuid, mode: &str, config: &Value) -> Result<bool> {
+    if mode != "exam" {
+        return Ok(false);
+    }
+    let end = if config["allow_late"].as_bool().unwrap_or(false) {
+        timestamp(config, "late_until")?.or(timestamp(config, "closes_at")?)
+    } else {
+        timestamp(config, "closes_at")?
+    };
+    if end.is_some_and(|end| end > Utc::now()) {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM secure_exams WHERE assessment_id=$1 AND enabled AND ends_at>now())")
+        .bind(assessment).fetch_one(&app.db).await?)
+}
+
+fn has_private_dependencies(question: &Value) -> bool {
+    question["dependencies"].as_array().is_some_and(|files| !files.is_empty())
 }
 
 fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
@@ -1131,15 +1223,17 @@ async fn save(
         return Err(forbidden());
     }
     validate_answers(&row.get::<Value, _>("questions"), &body["answers"])?;
+    let required = session_required(&row, &app, user.id).await?;
     let mut tx = app.db.begin().await?;
     let current =
-        sqlx::query("SELECT status,deadline,version FROM attempts WHERE id=$1 FOR UPDATE")
+        sqlx::query("SELECT status,deadline,version,session_token FROM attempts WHERE id=$1 FOR UPDATE")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
     if current.get::<String, _>("status") != "working" {
         return Err(bad("本次作答已经提交"));
     }
+    check_bound_session(&current, required, &headers)?;
     if current.get::<DateTime<Utc>, _>("deadline") <= Utc::now() {
         finalize(&mut tx, id).await?;
         tx.commit().await?;
@@ -1259,12 +1353,14 @@ async fn submit(
     if prior.get::<Uuid, _>("user_id") != user.id {
         return Err(forbidden());
     }
+    let required = session_required(&prior, &app, user.id).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM attempts WHERE id=$1 FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
     if row.get::<String, _>("status") == "working" {
+        check_bound_session(&row, required, &headers)?;
         if row.get::<DateTime<Utc>, _>("deadline") > Utc::now() && body.get("answers").is_some() {
             validate_answers(&row.get::<Value, _>("questions"), &body["answers"])?;
             if body["version"].as_i64() != Some(row.get::<i32, _>("version") as i64) {
@@ -1307,11 +1403,13 @@ async fn attempts(
         .await
         .is_ok();
     let config: Value = exam.get("config");
+    let secure = auth::restricted_exam(&app, user.id).await?.is_some();
+    let mode: String = exam.get("mode");
+    let embargo = !manager && results_embargoed(&app, id, &mode, &config).await?;
     let scores = manager
-        || (config["release_scores"].as_bool().unwrap_or(false)
-            && auth::restricted_exam(&app, user.id).await?.is_none());
+        || (config["release_scores"].as_bool().unwrap_or(false) && !secure && !embargo);
     let closes = timestamp(&config, "closes_at")?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',(SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published'),'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',CASE WHEN $6 THEN NULL ELSE (SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published') END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).bind(secure || embargo).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 async fn manual_grade(
@@ -1583,9 +1681,11 @@ async fn secure_set(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let exam = exam_access(&app, &user, id, true).await?;
-    let class: Uuid = exam.get("class_id");
+    exam_access(&app, &user, id, true).await?;
     let mut tx = app.db.begin().await?;
+    let exam = sqlx::query("SELECT * FROM assessments WHERE id=$1 AND NOT deleted FOR UPDATE")
+        .bind(id).fetch_optional(&mut *tx).await?.ok_or(missing())?;
+    let class: Uuid = exam.get("class_id");
     sqlx::query("LOCK TABLE secure_exams IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
@@ -1652,6 +1752,8 @@ async fn secure_set(
             .execute(&mut *tx)
             .await?;
     }
+    sqlx::query("UPDATE attempts SET deadline=LEAST(deadline,$2) WHERE assessment_id=$1 AND user_id=ANY($3) AND status='working'")
+        .bind(id).bind(end).bind(&participant_ids).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_enabled',$4)")
         .bind(Uuid::new_v4())
         .bind(user.id)
