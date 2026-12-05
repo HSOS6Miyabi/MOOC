@@ -36,6 +36,35 @@ async fn remove_workspace(app: &App, id: Uuid) {
     }
 }
 
+async fn cleanup_unpublished_local_file(app: &App, id: Uuid) -> anyhow::Result<()> {
+    let marker = format!("{}/local-destination", workspace(id));
+    let destination = match tokio::fs::read_to_string(app.storage.local_path(marker)?).await {
+        Ok(destination) => destination,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let Some(extension) = destination.strip_prefix(&format!("{id}.")) else {
+        return Ok(());
+    };
+    if !extension.bytes().all(|b| b.is_ascii_lowercase()) || media_type(&destination).is_none() {
+        return Ok(());
+    }
+    let referenced: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM assets WHERE path=$1 OR preview_path=$1) OR EXISTS(SELECT 1 FROM uploads WHERE destination=$1 AND state='uploading')",
+    )
+    .bind(&destination)
+    .fetch_one(&app.db)
+    .await?;
+    if !referenced {
+        match app.storage.remove_file(&destination).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 async fn cleanup_workspace_batch(app: &App, ids: &[Uuid]) -> anyhow::Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -50,6 +79,10 @@ async fn cleanup_workspace_batch(app: &App, ids: &[Uuid]) -> anyhow::Result<()> 
     .collect();
     for &id in ids {
         if !active.contains(&id) {
+            if let Err(error) = cleanup_unpublished_local_file(app, id).await {
+                tracing::warn!(error=?error,"unpublished local upload cleanup deferred");
+                continue;
+            }
             remove_workspace(app, id).await;
         }
     }
@@ -69,7 +102,9 @@ async fn cleanup_workspaces(app: &App) -> anyhow::Result<()> {
         }
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Ok(id) = name.parse::<Uuid>() else { continue };
+        let Ok(id) = name.parse::<Uuid>() else {
+            continue;
+        };
         if id.to_string() != name {
             continue;
         }
@@ -314,6 +349,11 @@ async fn complete(
         .get::<Option<String>, _>("destination")
         .unwrap_or_else(|| format!("{asset}.{extension}"));
     let remote = app.storage.provider_using(&destination, &mut *tx).await?;
+    if remote.is_none() {
+        app.storage
+            .write(format!("{work}/local-destination"), destination.as_bytes())
+            .await?;
+    }
     app.storage
         .publish_resolved(&path, &destination, mime, remote)
         .await?;
