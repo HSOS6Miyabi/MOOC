@@ -742,3 +742,24 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .academic-account-preview { border: 1px solid #e2e8f0; padding: 12px; border-radius: 8px; }
 .academic-account-preview ul { margin: 8px 0 0; padding-left: 20px; max-height: 150px; overflow-y: auto; overflow-wrap: anywhere; }
 .academic-account-preview li { padding: 3px 0; }
+
+.modal.academic-import-modal { width: min(860px, calc(100vw - 28px)); }
+.academic-import-modal .dialog { max-width: 100%; }
+.academic-import-modal .table-scroll { max-height: min(320px, 38vh); }
+.academic-import-modal td { overflow-wrap: anywhere; }
+.academic-select-cell { width: 44px; }
+.academic-member-form textarea { flex: 1 1 300px; min-width: 0; resize: vertical; }
+.academic-member-form select { width: auto; flex: 0 1 180px; }
+.academic-gradebook { overflow: auto; }
+.academic-gradebook td:first-child, .academic-gradebook th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; box-shadow: 1px 0 #e5eaf2; }
+.academic-gradebook th:first-child { top: 0; background: #f5f7fb; z-index: 2; }
+.academic-gradebook th { overflow-wrap: anywhere; max-width: 220px; }
+@media(min-width:1101px) { .class-directory-filters { grid-template-columns: minmax(220px,2fr) repeat(4,minmax(116px,1fr)); } .class-directory-filters>span { grid-column:1/-1; padding:0; } }
+@media(max-width:760px) {
+ .modal.academic-import-modal .dialog { padding: 16px; }
+ .admin-records .responsive-record-table td.academic-select-cell { display: flex; align-items:center; gap:10px; width:100%; }
+ .academic-member-form { align-items:stretch; }
+ .academic-member-form textarea { flex:1 1 100%; width:100%; }
+ .academic-member-form select { flex:1 1 140px; }
+ .academic-gradebook td:first-child,.academic-gradebook th:first-child { min-width:115px; max-width:140px; overflow-wrap:anywhere; }
+}

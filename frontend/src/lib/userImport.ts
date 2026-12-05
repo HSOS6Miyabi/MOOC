@@ -31,17 +31,18 @@ export function normalizeImportRows(table:string[][]):ImportRow[]{
  const nonempty=table.filter(row=>row.some(value=>value.trim()));
  if(nonempty.length<2)throw new Error('文件应包含表头及至少一条账号记录。');
  if(nonempty.length>1001)throw new Error('每次最多导入 1000 个账号。');
- const keys=nonempty[0].map(value=>aliases[value.trim().toLowerCase()]);
+ const keys=nonempty[0].map(value=>{const key=value.trim().toLowerCase();return Object.hasOwn(aliases,key)?aliases[key]:undefined;});
  if(!keys.includes('username')||!keys.includes('display_name'))throw new Error('表头必须包含账号和姓名。');
  const known=keys.filter(Boolean);
  if(new Set(known).size!==known.length)throw new Error('表头存在重复字段。');
  const seen=new Set<string>();
  return nonempty.slice(1).map((cells,i)=>{
+  if(cells.slice(keys.length).some(value=>value.trim()))throw new Error('第 '+(i+2)+' 行含有表头之外的数据。');
   const row:ImportRow={username:'',display_name:'',role:'student',identity_source:'legacy',email:'',student_no:'',department:''};
   keys.forEach((key,index)=>{if(key&&cells[index]?.trim())row[key]=cells[index].trim();});
   row.role=({'学生':'student','教师':'teacher'} as Record<string,string>)[row.role]||row.role.toLowerCase();
   if(row.identity_source==='default')row.identity_source='legacy';
-  if(!row.username||!row.display_name||!['student','teacher'].includes(row.role)||!/^[A-Za-z0-9_-]{1,40}$/.test(row.identity_source))throw new Error('第 '+(i+2)+' 行的账号、姓名、角色或身份来源无效。');
+  if(!row.username||new TextEncoder().encode(row.username).length>200||/[\x00-\x1f\x7f]/.test(row.username)||/^admin$|^cas:/i.test(row.username)||!row.display_name||row.display_name.length>200||!['student','teacher'].includes(row.role)||!/^[A-Za-z0-9_-]{1,40}$/.test(row.identity_source))throw new Error('第 '+(i+2)+' 行的账号、姓名、角色或身份来源无效。');
   const account=row.identity_source==='legacy'?row.username:'cas:'+row.identity_source+':'+row.username;
   if(seen.has(account))throw new Error('第 '+(i+2)+' 行包含重复账号：'+account);
   seen.add(account);return row;
