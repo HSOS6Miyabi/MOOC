@@ -1,4 +1,4 @@
-# SmartCourse AI integration guide
+# 智慧课程平台 (SmartCourse) AI integration guide
 
 Use the authenticated `tools/list` response or the OpenAPI document for the current set of operations. The platform role is checked on every request, and each business endpoint applies its own class membership, resource ownership, exam and grading rules. Refresh discovery when permissions change. Never use another account's token or invent identifiers.
 
