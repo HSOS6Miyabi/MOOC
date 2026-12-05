@@ -173,3 +173,5 @@ PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、
 ## 系统运行配置（R38）
 
 管理员可通过“系统管理 / 运行配置”维护 CAS、LDAP、Dify 许可地址与超时、Piston 判题、机构 AI 策略、任务并发和资源保留期限。现有 AI 服务页面继续维护模型连接、密钥及额度。运行设置保存在 PostgreSQL，读取接口不返回密码或密钥，修改通过事务保存并记录操作日志。按配置项恢复部署默认值；显式空值用于清除密钥或停用可选服务。新请求和后续任务调度采用保存后的值。基础设施及节点执行环境由部署人员维护。验证入口：frontend/tests/runtime_settings_e2e.cjs、tests/real_identity_integration.py、tests/real_dify_integration.py。
+
+R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319) 全部 15 个任务通过。113 项运行配置检查通过，覆盖 41 项新增运行配置、现有 AI 服务设置、管理员权限、配置保存与恢复、密钥保护、连接测试、取消页面切换与保留未保存修改。核查 1440×900、393×852、320×720 的 22 个页面场景，页面宽度及控件布局检查全部通过。[运行配置截图及测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319/artifacts/15915181421)。三角色完整流程 117 项检查、媒体 20 项检查、六种浏览器配置及 136 项补充界面检查通过。[完整浏览器截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319/artifacts/15915217134)。[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790410) 验证真实 S3 上传读取、32 路图片并发完成、上传保留期限及媒体处理，全部通过。[S3 截图及服务日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790410/artifacts/15915236564)。
