@@ -1,0 +1,67 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const origin=process.env.PUBLIC_URL||'http://127.0.0.1:5174';
+const endpoint=process.env.S3_TEST_ENDPOINT||'http://127.0.0.1:19000';
+const artifacts=path.resolve('.local/s3-ui');
+fs.mkdirSync(artifacts,{recursive:true});
+async function main(){
+ const browser=await chromium.launch({headless:true});
+ try{
+  const response=await fetch(origin+'/api/v1/auth/admin',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({token:process.env.ADMIN_TOKEN})});
+  assert.equal(response.status,200);
+  const cookie=response.headers.get('set-cookie').match(/smartcourse_session=([^;]+)/)[1];
+  const context=await browser.newContext({viewport:{width:1440,height:900}});
+  await context.addCookies([{name:'smartcourse_session',value:cookie,url:origin,httpOnly:true,sameSite:'Lax'}]);
+  const page=await context.newPage();
+  page.setDefaultTimeout(20000);
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'系统管理',exact:true}).click();
+  await page.getByRole('button',{name:'文件存储',exact:true}).click();
+  await page.getByRole('button',{name:'添加 S3 存储',exact:true}).click();
+  await page.getByLabel('显示名称').fill('浏览器 S3 测试');
+  await page.getByLabel('S3 服务地址').fill(endpoint);
+  await page.getByLabel('Bucket',{exact:true}).fill('smartcourse-ui');
+  await page.getByLabel('Access Key ID',{exact:true}).fill(process.env.S3_TEST_ACCESS);
+  await page.getByLabel('Secret Access Key',{exact:true}).fill(process.env.S3_TEST_SECRET);
+  await page.getByRole('button',{name:'保存提供商'}).click();
+  await page.getByText('存储提供商已保存。').waitFor();
+  const row=page.getByRole('row').filter({hasText:'浏览器 S3 测试'});
+  await row.getByRole('button',{name:'测试连接'}).click();
+  await page.getByText(/浏览器跨域读取检查成功/).waitFor();
+  page.once('dialog',dialog=>dialog.accept());
+  await row.getByRole('button',{name:'设为默认'}).click();
+  await page.getByText('默认存储已切换。').waitFor();
+  await page.screenshot({path:path.join(artifacts,'01-providers-desktop.png'),fullPage:true});
+  await row.getByRole('button',{name:'编辑'}).click();
+  await page.getByLabel('显示名称').waitFor();
+  assert.equal(await page.getByLabel('Secret Access Key',{exact:true}).inputValue(),'');
+  assert.equal(await page.getByLabel('Bucket',{exact:true}).isDisabled(),true);
+  await page.screenshot({path:path.join(artifacts,'02-provider-edit-desktop.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile horizontal overflow');
+  await page.screenshot({path:path.join(artifacts,'03-provider-edit-mobile.png'),fullPage:true});
+  await page.getByRole('button',{name:'取消',exact:true}).click();
+  await page.setViewportSize({width:1440,height:900});
+  const requests=[];page.on('request',req=>requests.push({url:req.url(),method:req.method()}));
+  const uploaded=await page.evaluate(async()=>{
+   const {upload}=await import('/src/lib/api.ts');
+   const data=new Uint8Array(17*1024*1024).fill(65);
+   const file=new File([data],'browser-direct.txt',{type:'text/plain'});
+   const asset=await upload(file);
+   const response=await fetch(asset.url,{credentials:'same-origin'});
+   return {asset,status:response.status,length:(await response.arrayBuffer()).byteLength};
+  });
+  assert.equal(uploaded.length,17*1024*1024);
+  assert.equal(uploaded.status,200);
+  assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.startsWith(endpoint)).length,2,'browser must PUT both parts directly');
+  assert.equal(requests.filter(r=>r.method==='PUT'&&r.url.includes('/api/v1/storage/uploads/')).length,0,'browser used server proxy unexpectedly');
+  assert(requests.some(r=>r.method==='GET'&&r.url.startsWith(endpoint)&&r.url.includes('X-Amz-Signature')),'browser did not read directly from S3');
+  assert.deepEqual(errors,[]);
+  console.log('S3 UI: administration, desktop/mobile, actual browser multipart PUT and direct GET passed.');
+ }finally{await browser.close();}
+}
+main().catch(error=>{console.error(error);process.exit(1);});
