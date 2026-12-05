@@ -21,6 +21,7 @@ mod media;
 mod openapi;
 mod process;
 mod quality;
+mod runtime_settings;
 mod settings;
 mod similarity;
 mod statistics;

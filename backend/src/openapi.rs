@@ -22,6 +22,8 @@ pub fn spec() -> Value {
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
         ("/admin/ai-settings", "get patch", "Administration"),
+        ("/admin/runtime-settings", "get patch", "Administration"),
+        ("/admin/runtime-settings/test", "post", "Administration"),
         ("/admin/users", "get post", "Classrooms"),
         ("/admin/ai-test", "post", "Administration"),
         ("/admin/audit", "get", "Administration"),
