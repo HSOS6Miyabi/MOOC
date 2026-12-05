@@ -62,7 +62,7 @@ async fn list(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     check(&app, &user, class, &context.target_kind, context.item_id).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'parent_id',c.parent_id,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM comments c JOIN users u ON u.id=c.author_id WHERE c.class_id=$1 AND c.target_kind=$2 AND c.item_id IS NOT DISTINCT FROM $3 ORDER BY c.created_at,c.id LIMIT $4 OFFSET $5")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'parent_id',c.parent_id,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'purged',c.purged_at IS NOT NULL,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM comments c JOIN users u ON u.id=c.author_id WHERE c.class_id=$1 AND c.target_kind=$2 AND c.item_id IS NOT DISTINCT FROM $3 ORDER BY c.created_at,c.id LIMIT $4 OFFSET $5")
  .bind(class).bind(&context.target_kind).bind(context.item_id).bind(context.limit.unwrap_or(100).clamp(1,200)).bind(context.offset.unwrap_or(0).max(0)).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -161,7 +161,7 @@ async fn update(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
     let comment = sqlx::query(
-        "SELECT author_id,target_kind,item_id FROM comments WHERE id=$1 AND class_id=$2",
+        "SELECT author_id,target_kind,item_id FROM comments WHERE id=$1 AND class_id=$2 AND purged_at IS NULL",
     )
     .bind(id)
     .bind(class)

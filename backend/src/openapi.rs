@@ -85,6 +85,8 @@ fn build() -> Value {
         ),
         ("/assets", "post", "Media"),
         ("/assets/recycle", "get", "Media"),
+        ("/recycle-bin", "get", "Content"),
+        ("/recycle-bin/{kind}/{id}/restore", "post", "Content"),
         ("/assets/{id}", "get", "Media"),
         ("/assets/{id}/metadata", "get", "Media"),
         ("/assets/{id}/preview", "get", "Media"),
@@ -245,7 +247,7 @@ fn build() -> Value {
         }
         paths.insert(path.into(), Value::Object(operations));
     }
-    let mut spec = json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
+    let mut spec = json!({"openapi":"3.0.3","info":{"title":"智慧课程平台 API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
     crate::integration_schema::enrich(&mut spec);
     spec
 }
@@ -265,7 +267,7 @@ pub fn for_role(role: &str) -> Value {
         .unwrap()
         .retain(|path, _| crate::integration::exposed(path, role));
     spec["info"]["description"] = json!(
-        "SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
+        "智慧课程平台 (SmartCourse) staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
     );
     spec["x-smartcourse-guide"] = json!(guide_for_role(role));
     spec["security"] = json!([{"bearer":[]},{"session":[]}]);

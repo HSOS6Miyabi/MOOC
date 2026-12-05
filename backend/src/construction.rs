@@ -124,7 +124,7 @@ async fn snapshot(app: &App, class: Uuid) -> Result<Value> {
             .unwrap_or(json!({"credits":null,"strict":false,"version":0,"records":[]}));
     let resources: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'kind',i.kind,'collection',c.name,'asset_id',i.asset_id,'duration',CASE WHEN a.state='ready' AND a.recycle_at IS NULL AND jsonb_typeof(a.metadata->'duration')='number' THEN a.metadata->'duration' ELSE NULL END) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id WHERE cc.class_id=$1 AND NOT c.deleted AND NOT i.deleted ORDER BY cc.position,i.position,i.id")
         .bind(class).fetch_all(&app.db).await?;
-    let tags: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('topic',topic,'count',count(DISTINCT b.id)) FROM question_bank b CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.spec->'topics','[]'::jsonb)) topic WHERE b.class_id=$1 GROUP BY topic ORDER BY topic")
+    let tags: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('topic',topic,'count',count(DISTINCT b.id)) FROM question_bank b CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(b.spec->'topics','[]'::jsonb)) topic WHERE b.class_id=$1 AND b.deleted_at IS NULL GROUP BY topic ORDER BY topic")
         .bind(class).fetch_all(&app.db).await?;
     let counts: BTreeMap<String, u64> = tags
         .iter()

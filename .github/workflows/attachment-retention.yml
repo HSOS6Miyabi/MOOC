@@ -1,0 +1,51 @@
+name: Attachment retention integration
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'tests/attachment_retention.sql'
+      - '.github/workflows/attachment-retention.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'backend/**'
+      - 'tests/attachment_retention.sql'
+      - '.github/workflows/attachment-retention.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retention:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: retention-ci
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://smartcourse:retention-ci@127.0.0.1:5432/smartcourse
+    steps:
+      - uses: actions/checkout@v6
+      - name: Apply PostgreSQL schema
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          for migration in backend/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Test recycle expiry and reference protection
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/attachment_retention.sql

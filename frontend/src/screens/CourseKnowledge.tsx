@@ -55,9 +55,9 @@ export default function CourseKnowledge({classId,manage,onOpenItem}:{classId:str
   catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  async function remove(item:Faq){
-  if(busy||!window.confirm('确定删除这条问答？'))return;
+  if(busy||!window.confirm('确定将这条问答移入回收站？'))return;
   setBusy(item.id);setError('');setNotice('');
-  try{await request((base+'/faq/'+item.id) as ApiRequestPath,'DELETE');if(editing===item.id){setEditing(null);setDraft(null);}setNotice('问答已删除。');setRevision(v=>v+1);}
+  try{await request((base+'/faq/'+item.id) as ApiRequestPath,'DELETE');if(editing===item.id){setEditing(null);setDraft(null);}setNotice('问答已移入回收站。');setRevision(v=>v+1);}
   catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  async function importFaq(){

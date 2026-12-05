@@ -1,6 +1,8 @@
-# SmartCourse
+# 智慧课程平台（SmartCourse）
 
-面向学校及培训机构的智慧教学系统。后端使用 Rust/Axum/Tokio/SQLx/PostgreSQL，前端使用 React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS 和 shadcn 风格公共组件，部署使用 Docker Compose。
+面向学校及培训机构的智慧课程平台。后端使用 Rust/Axum/Tokio/SQLx/PostgreSQL，前端使用 React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS 和 shadcn 风格公共组件，部署使用 Docker Compose。
+
+首页以全屏主题轮播介绍课程资源、AI 教学助手、实践考核与学情分析，支持移动端访问及减少动态效果的系统偏好。登录后进入原有教学空间。
 
 ## 项目文档
 
@@ -43,7 +45,19 @@ smartcourse worker
 
 ## 容器部署
 
-设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN` 和 `PUBLIC_URL` 后，原生 Linux 可直接运行：
+### 使用 Docker Hub 镜像
+
+`master` 分支的 CI 全部通过后，自动发布 Linux amd64 应用镜像 `<Docker Hub 用户名>/mooc:latest` 和 `sha-<完整提交 SHA>`。在 `.env` 中设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN`、`PUBLIC_URL` 和 `SMARTCOURSE_IMAGE`（替换为实际 Docker Hub 用户名及镜像标签），然后运行：
+
+```bash
+docker compose -f compose.yaml -f compose.app.yaml up -d --no-build --pull always
+```
+
+API、存储初始化和媒体 Worker 共用该镜像；判题 Worker 也使用同一镜像。生产环境可以指定提交 SHA 标签，固定应用版本。
+
+### 从源码构建
+
+设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN` 和 `PUBLIC_URL` 后，保持 `SMARTCOURSE_IMAGE=smartcourse:local`，原生 Linux 可直接运行：
 
 ```bash
 docker compose -f compose.yaml -f compose.app.yaml up -d --build

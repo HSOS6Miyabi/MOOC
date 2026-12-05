@@ -180,3 +180,7 @@ CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v
 [真实模型专项 #2](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/job/145289239787) 使用实际 Ollama Qwen 2.5 7B Instruct Q4_K_M 模型及 PostgreSQL 学习记录，通过全部 12 项检查：核对实际完成率、得分率、预警阈值、知识点得分率及样本数，确认模型选择完整有效的辅导措施，检查缺失成绩、恢复学习进度、新成员宽限期和跨班权限。[实际模型与学情指标测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/artifacts/15877259620)。
 
 [CI #415](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403905063) 的 15 项任务全部通过。学情接口回归同时验证无效模型输出时使用规则建议、成绩缺失、风险解除、权限隔离和不向模型发送学生身份及知识点名称。浏览器流程检查结构化教学建议的实际指标、预警阈值、复查项目、统计时间、请求执行及失败后的重试交互，并检查桌面及移动端布局。执行入口：`.github/workflows/real-insight-advice.yml`、`tests/real_insight_advice.py`、`tests/dify_insights_http.py`、`frontend/tests/visual_extra.cjs`。R28 已验证。
+
+## 回收站与附件清理专项（R45）
+
+`.github/workflows/attachment-retention.yml` 在 PostgreSQL 17 中应用全部迁移并执行 `tests/attachment_retention.sql`，验证默认期限、内容恢复、权限、课程集与资料集的下级内容及修订、评论回复、题库与作答快照、问答及备课草稿、AI 会话、共享路径、媒体循环引用、上传和处理任务保护以及原文件与预览的持久删除队列。HTTP 和浏览器专项覆盖各类回收站操作及权限，S3 专项验证实际对象清理。结果：[PostgreSQL 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754813)通过；[HTTP 与浏览器专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754840)中 87 项 HTTP 与本地文件检查全部通过，教师和学生回收站浏览器检查及 AI 会话恢复、到期清理回归通过；[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501363188)完整通过，验证实际文档原件及 PDF 预览的删除与共享对象保留。

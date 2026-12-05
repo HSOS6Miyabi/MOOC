@@ -1,6 +1,6 @@
 services:
   judge-worker:
-    image: smartcourse:local
+    image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     command: ["worker"]
     environment:
       DATABASE_URL: postgres://smartcourse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/smartcourse

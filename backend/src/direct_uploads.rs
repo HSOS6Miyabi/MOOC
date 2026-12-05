@@ -462,6 +462,20 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
         {
             continue;
         }
+        let referenced: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE path=$1 OR preview_path=$1)",
+        )
+        .bind(&path)
+        .fetch_one(&mut *tx)
+        .await?;
+        if referenced {
+            sqlx::query("DELETE FROM storage_deletions WHERE path=$1")
+                .bind(&path)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            continue;
+        }
         let remote = app.storage.provider_using(&path, &mut *tx).await;
         let result = match remote {
             Ok(remote) => app.storage.remove_resolved(&path, remote).await,
