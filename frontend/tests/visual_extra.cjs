@@ -378,10 +378,11 @@ async function main(){
    for(const width of [390,360]){
     await teacher.setViewportSize({width,height:720});
     await geometry(teacher,'statistics record cards '+width);
-    const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>!!cell.dataset.label&&getComputedStyle(cell,'::before').content!=='none'),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
+    const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>{const label=cell.querySelector('.statistics-cell-label');return label?.textContent===cell.dataset.label&&label.getAttribute('aria-hidden')==='true'&&getComputedStyle(label).display!=='none';}),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
     check('statistics records display all fields without horizontal scrolling at '+width,cards.length===3&&cards.every(card=>card.fits&&card.rows.length>0&&card.rows.every(row=>row.grid&&row.labels&&row.fits)));
    }
    await teacher.setViewportSize({width:390,height:720});
+   check('mobile statistics preserves accessible activity cell names',await attemptTable.getByRole('cell',{name:names.examName,exact:true}).count()>0);
    await attemptRow.scrollIntoViewIfNeeded();
    await mobile(teacher,'32d-assessment-record-card');await inspectImage(teacher,'32d-assessment-record-card-mobile');
    const filterButton=teacher.getByRole('button',{name:/筛选条件/});
