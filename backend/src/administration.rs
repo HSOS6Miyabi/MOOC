@@ -19,6 +19,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/overview", get(overview))
         .route("/admin/directory", get(directory))
         .route("/admin/classrooms", get(classrooms))
+        .route("/admin/collections", get(collections))
         .route("/admin/jobs", get(jobs))
         .route("/admin/audit", get(audit))
         .route("/admin/users/{user}/revoke-sessions", post(revoke))
@@ -91,6 +92,20 @@ async fn classrooms(
     let (search, filter, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM classes c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.archived=($2='archived')) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0").bind(&search).bind(&filter).fetch_one(&app.db).await?;
     let items: Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'students',(SELECT count(*) FROM members m WHERE m.class_id=c.id AND m.role='student' AND m.status='active')) FROM classes c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.archived=($2='archived')) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0 ORDER BY c.created_at DESC,c.id LIMIT 50 OFFSET $3").bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":items,"total":total})))
+}
+
+async fn collections(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(filters): Query<Filters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let (search, filter, offset) = filters.values();
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM collections c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.kind=$2) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0")
+        .bind(&search).bind(&filter).fetch_one(&app.db).await?;
+    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'class_count',(SELECT count(*) FROM class_collections cc WHERE cc.collection_id=c.id),'item_count',(SELECT count(*) FROM items i WHERE i.collection_id=c.id AND NOT i.deleted)) FROM collections c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.kind=$2) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0 ORDER BY c.created_at DESC,c.id LIMIT 50 OFFSET $3")
+        .bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 

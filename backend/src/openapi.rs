@@ -27,6 +27,7 @@ pub fn spec() -> Value {
         ("/admin/ai-test", "post", "Administration"),
         ("/admin/audit", "get", "Administration"),
         ("/admin/classrooms", "get", "Administration"),
+        ("/admin/collections", "get", "Administration"),
         ("/admin/directory", "get", "Administration"),
         ("/admin/jobs", "get", "Administration"),
         ("/admin/overview", "get", "Administration"),

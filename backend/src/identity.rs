@@ -55,6 +55,7 @@ fn parse_sources(raw: &str) -> anyhow::Result<Vec<CasSource>> {
             !source.id.is_empty()
                 && source.id.len() <= 40
                 && source.id != "default"
+                && source.id != "legacy"
                 && source.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
                 && ids.insert(&source.id),
             "invalid or duplicate CAS source ID"
@@ -241,6 +242,7 @@ fn field_mappings(prefix: &str) -> Vec<(&'static str, String)> {
     [
         ("displayName", "DISPLAY_NAME_ATTRIBUTE", "displayName"),
         ("mail", "EMAIL_ATTRIBUTE", "mail"),
+        ("phone", "PHONE_ATTRIBUTE", "telephoneNumber"),
         ("employeeNumber", "STUDENT_NO_ATTRIBUTE", "employeeNumber"),
         (
             "departmentNumber",
@@ -278,6 +280,7 @@ fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<Strin
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut stack: Vec<String> = Vec::new();
     let mut active: Option<(String, String, usize)> = None;
+    let mut named_attrs: HashMap<String, Vec<String>> = HashMap::new();
     let mut attrs: HashMap<String, Vec<String>> = HashMap::new();
     loop {
         match reader.read_event()? {
@@ -317,7 +320,8 @@ fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<Strin
             Event::End(_) => {
                 if active.as_ref().is_some_and(|(_, _, depth)| *depth == stack.len()) {
                     let (key, value, _) = active.take().unwrap();
-                    attrs.entry(key).or_default().push(value.trim().into());
+                    let destination = if stack.len() == 5 { &mut named_attrs } else { &mut attrs };
+                    destination.entry(key).or_default().push(value.trim().into());
                 }
                 stack.pop();
             }
@@ -343,6 +347,7 @@ fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<Strin
             _ => {}
         }
     }
+    attrs.extend(named_attrs);
     attrs.remove("_username");
     for (target, aliases) in [
         ("displayName", &["displayName", "cn", "name"][..]),

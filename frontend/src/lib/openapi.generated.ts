@@ -6,6 +6,7 @@ export type ApiPath =
   | "/admin/ai-test"
   | "/admin/audit"
   | "/admin/classrooms"
+  | "/admin/collections"
   | "/admin/directory"
   | "/admin/jobs"
   | "/admin/overview"
@@ -123,6 +124,7 @@ export interface ApiMethodMap {
   "/admin/ai-test": "POST";
   "/admin/audit": "GET";
   "/admin/classrooms": "GET";
+  "/admin/collections": "GET";
   "/admin/directory": "GET";
   "/admin/jobs": "GET";
   "/admin/overview": "GET";
