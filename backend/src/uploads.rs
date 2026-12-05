@@ -46,7 +46,7 @@ async fn cleanup_unpublished_local_file(app: &App, id: Uuid) -> anyhow::Result<(
     let Some(extension) = destination.strip_prefix(&format!("{id}.")) else {
         return Ok(());
     };
-    if !extension.bytes().all(|b| b.is_ascii_lowercase()) || media_type(&destination).is_none() {
+    if !extension.bytes().all(|b| b.is_ascii_alphanumeric()) || media_type(&destination).is_none() {
         return Ok(());
     }
     let referenced: bool = sqlx::query_scalar(
