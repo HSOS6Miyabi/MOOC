@@ -92,12 +92,16 @@ async fn status(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let row = owned(&app, user.id, id).await?;
-    let received: Vec<i32> = sqlx::query_scalar(
-        "SELECT position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
-    )
-    .bind(id)
-    .fetch_all(&app.db)
-    .await?;
+    let received: Vec<i32> = if row.get::<String, _>("state") == "completed" {
+        (0..row.get::<i32, _>("chunks")).collect()
+    } else {
+        sqlx::query_scalar(
+            "SELECT position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
+        )
+        .bind(id)
+        .fetch_all(&app.db)
+        .await?
+    };
     Ok(Json(
         json!({"id":id,"size":row.get::<i64,_>("size"),"chunk_size":row.get::<i32,_>("chunk_size"),"chunks":row.get::<i32,_>("chunks"),"state":row.get::<String,_>("state"),"asset_id":row.get::<Option<Uuid>,_>("asset_id"),"received":received}),
     ))
