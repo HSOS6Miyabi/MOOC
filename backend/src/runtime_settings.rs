@@ -113,15 +113,39 @@ pub async fn load(app: &App) -> Result<RuntimeSettings> {
 pub async fn load_on<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
 ) -> Result<RuntimeSettings> {
+    let values: Option<Value> = sqlx::query_scalar(
+        "SELECT value - 'SITE_LOGO' - 'SITE_FAVICON' FROM system_settings WHERE key='runtime'",
+    )
+    .fetch_optional(executor)
+    .await?;
+    Ok(from_values(values))
+}
+
+fn from_values(values: Option<Value>) -> RuntimeSettings {
+    RuntimeSettings {
+        values: match values {
+            Some(Value::Object(values)) => values,
+            _ => Map::new(),
+        },
+    }
+}
+
+pub async fn load_with_images(app: &App) -> Result<RuntimeSettings> {
     let values: Option<Value> =
         sqlx::query_scalar("SELECT value FROM system_settings WHERE key='runtime'")
-            .fetch_optional(executor)
+            .fetch_optional(&app.db)
             .await?;
-    Ok(RuntimeSettings {
-        values: values
-            .and_then(|value| value.as_object().cloned())
-            .unwrap_or_default(),
-    })
+    Ok(from_values(values))
+}
+
+pub async fn load_brand_image(app: &App, key: &str) -> Result<String> {
+    let values: Option<Value> = sqlx::query_scalar(
+        "SELECT CASE WHEN value ? $1 THEN jsonb_build_object($1,value->$1) ELSE '{}'::jsonb END FROM system_settings WHERE key='runtime'",
+    )
+    .bind(key)
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(from_values(values).text(key))
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -140,7 +164,7 @@ async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
 
 async fn read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    Ok(Json(load(&app).await?.public(&app)))
+    Ok(Json(load_with_images(&app).await?.public(&app)))
 }
 
 fn normalized_url(value: &str, schemes: &[&str]) -> Option<String> {

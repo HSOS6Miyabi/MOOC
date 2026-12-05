@@ -777,19 +777,19 @@ async fn linked_access(
     require_download: bool,
 ) -> Result<bool> {
     Ok(sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(
+        r#"WITH referenced_items AS (
+            SELECT id FROM items WHERE asset_id=$1 AND NOT deleted
+            UNION
+            SELECT id FROM items WHERE subtitle_asset_id=$1 AND NOT deleted
+            UNION
+            SELECT item_id FROM item_images WHERE asset_id=$1
+        )
+        SELECT EXISTS(
             SELECT 1
-            FROM items i
+            FROM referenced_items r
+            JOIN items i ON i.id=r.id
             JOIN collections c ON c.id=i.collection_id
             WHERE NOT i.deleted
-              AND (
-                i.asset_id=$1
-                OR i.subtitle_asset_id=$1
-                OR EXISTS(
-                    SELECT 1 FROM item_images x
-                    WHERE x.item_id=i.id AND x.asset_id=$1
-                )
-              )
               AND (
                 c.owner_id=$2
                 OR EXISTS(

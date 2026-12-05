@@ -2,9 +2,13 @@ use crate::{App, auth, domain::Result};
 use axum::{Json, extract::State, http::HeaderMap};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
-pub fn spec() -> Value {
+pub fn spec_ref() -> &'static Value {
     static SPEC: OnceLock<Value> = OnceLock::new();
-    SPEC.get_or_init(build).clone()
+    SPEC.get_or_init(build)
+}
+
+pub fn spec() -> Value {
+    spec_ref().clone()
 }
 
 fn build() -> Value {

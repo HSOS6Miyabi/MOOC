@@ -83,7 +83,7 @@ fn image_url(config: &RuntimeSettings, key: &str, kind: &str) -> String {
 }
 
 pub async fn load(app: &App) -> Result<Value> {
-    let config = runtime_settings::load(app).await?;
+    let config = runtime_settings::load_with_images(app).await?;
     let name = config.text("SITE_NAME");
     let description = config.text("SITE_DESCRIPTION");
     let mut landing = serde_json::Map::new();
@@ -179,8 +179,7 @@ async fn asset(
         "favicon" => "SITE_FAVICON",
         _ => return Err(missing()),
     };
-    let config = runtime_settings::load(&app).await?;
-    let value = config.text(key);
+    let value = runtime_settings::load_brand_image(&app, key).await?;
     let bytes = STANDARD
         .decode(value.strip_prefix(PREFIX).ok_or_else(missing)?)
         .map_err(|_| missing())?;

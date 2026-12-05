@@ -1978,15 +1978,30 @@ async fn secure_set(
             .as_str()
             .and_then(|v| v.parse::<Uuid>().ok())
             .ok_or(bad("考试名单编号无效"))?;
-        let member:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND role='student' AND status='active')").bind(class).bind(target).fetch_one(&mut *tx).await?;
-        if !member {
-            return Err(bad("考试名单只能包含本班已加入的学生"));
-        }
-        let conflict:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=$1 AND s.enabled AND s.assessment_id<>$2 AND s.starts_at<$4 AND s.ends_at>$3)").bind(target).bind(id).bind(start).bind(end).fetch_one(&mut *tx).await?;
-        if conflict {
-            return Err(bad("名单中有学生的安全考试时间冲突"));
-        }
         ids.insert(target);
+    }
+    let participant_ids: Vec<Uuid> = ids.into_iter().collect();
+    let active_members: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM members WHERE class_id=$1 AND user_id=ANY($2) AND role='student' AND status='active' ORDER BY user_id FOR SHARE",
+    )
+    .bind(class)
+    .bind(&participant_ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    if active_members.len() != participant_ids.len() {
+        return Err(bad("考试名单只能包含本班已加入的学生"));
+    }
+    let conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=ANY($1) AND s.enabled AND s.assessment_id<>$2 AND s.starts_at<$4 AND s.ends_at>$3)",
+    )
+    .bind(&participant_ids)
+    .bind(id)
+    .bind(start)
+    .bind(end)
+    .fetch_one(&mut *tx)
+    .await?;
+    if conflict {
+        return Err(bad("名单中有学生的安全考试时间冲突"));
     }
     let replaced: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id",
@@ -1996,14 +2011,13 @@ async fn secure_set(
     .await?;
     let policy = Uuid::new_v4();
     sqlx::query("INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by) VALUES($1,$2,$3,$4,$5)").bind(policy).bind(id).bind(start).bind(end).bind(user.id).execute(&mut *tx).await?;
-    let participant_ids: Vec<Uuid> = ids.into_iter().collect();
-    for target in &participant_ids {
-        sqlx::query("INSERT INTO secure_exam_participants(policy_id,user_id) VALUES($1,$2)")
-            .bind(policy)
-            .bind(*target)
-            .execute(&mut *tx)
-            .await?;
-    }
+    sqlx::query(
+        "INSERT INTO secure_exam_participants(policy_id,user_id) SELECT $1,member_id FROM unnest($2::uuid[]) AS member(member_id)",
+    )
+    .bind(policy)
+    .bind(&participant_ids)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE attempts SET deadline=LEAST(deadline,$2) WHERE assessment_id=$1 AND user_id=ANY($3) AND status='working'")
         .bind(id).bind(end).bind(&participant_ids).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'secure_exam_enabled',$4)")

@@ -47,10 +47,7 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
     Ok(user)
 }
 
-const RESTRICTED_EXAM_SQL: &str = "SELECT COALESCE(
-            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id JOIN assessments a ON a.id=s.assessment_id JOIN members m ON m.class_id=a.class_id AND m.user_id=p.user_id AND m.status='active' WHERE p.user_id=$1 AND a.mode='exam' AND a.published AND NOT a.deleted AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
-            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=$1 AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=a.class_id AND m.user_id=t.user_id AND m.status='active') OR EXISTS(SELECT 1 FROM users u WHERE u.id=t.user_id AND u.platform_role='admin')) AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
-        )";
+const RESTRICTED_EXAM_SQL: &str = "SELECT active_restricted_exam($1)";
 
 pub async fn restricted_exam(app: &App, user: Uuid) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL)
@@ -71,10 +68,7 @@ pub async fn restricted_exam_on(
 
 pub async fn session_exam(app: &App, headers: &HeaderMap) -> Result<Option<Uuid>> {
     let row: Option<(Option<Uuid>,)> = sqlx::query_as(
-        "SELECT COALESCE(
-            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id JOIN assessments a ON a.id=s.assessment_id JOIN members m ON m.class_id=a.class_id AND m.user_id=p.user_id AND m.status='active' WHERE p.user_id=login_session.user_id AND a.mode='exam' AND a.published AND NOT a.deleted AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
-            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=login_session.user_id AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=a.class_id AND m.user_id=t.user_id AND m.status='active') OR EXISTS(SELECT 1 FROM users u WHERE u.id=t.user_id AND u.platform_role='admin')) AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
-        ) FROM sessions login_session WHERE login_session.token=$1 AND login_session.expires_at>now()",
+        "SELECT active_restricted_exam(user_id) FROM sessions WHERE token=$1 AND expires_at>now()",
     )
     .bind(session_token(headers))
     .fetch_optional(&app.db)
@@ -84,7 +78,14 @@ pub async fn session_exam(app: &App, headers: &HeaderMap) -> Result<Option<Uuid>
 }
 
 pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> Result<()> {
-    if restricted_exam(app, user.id).await?.is_some() {
+    let (exam, role): (Option<Uuid>, Option<String>) = sqlx::query_as(
+        "SELECT active_restricted_exam($1), (SELECT role FROM members WHERE class_id=$2 AND user_id=$1 AND status='active')",
+    )
+    .bind(user.id)
+    .bind(class)
+    .fetch_one(&app.db)
+    .await?;
+    if exam.is_some() {
         return Err(Error(
             StatusCode::LOCKED,
             "安全考试期间仅可访问指定考试".into(),
@@ -93,13 +94,6 @@ pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> 
     if user.platform_role == "admin" {
         return Ok(());
     }
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT role FROM members WHERE class_id=$1 AND user_id=$2 AND status='active'",
-    )
-    .bind(class)
-    .bind(user.id)
-    .fetch_optional(&app.db)
-    .await?;
     if role.as_deref() == Some("teacher") || (!manage && role.is_some()) {
         Ok(())
     } else {
