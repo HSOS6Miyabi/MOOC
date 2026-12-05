@@ -1247,7 +1247,21 @@ COMMIT;
         Assert-Status $timeoutSave 200 'student saves an answer before timeout'
         $forceExpiredId = Invoke-DbSql -Sql "UPDATE attempts SET deadline=now()-interval '1 second' WHERE id='$timeoutAttemptId' RETURNING id;"
         Assert-True ($forceExpiredId -eq $timeoutAttemptId) 'test marks only its own attempt as expired'
+        $leaseStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$privateId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
+        Assert-Status $leaseStart 200 'student starts a separate attempt for final judging lease recovery'
+        $leaseAttempt = [string]$leaseStart.Json.attempt_id
+        $leaseSubmission = Invoke-Api -Method POST -Path "/api/v1/attempts/$leaseAttempt/submit" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{ version = 0; answers = $privateAnswers }
+        Assert-Status $leaseSubmission 200 'student submits the judging recovery fixture'
+        $leaseJobId = [string]$leaseSubmission.Json.jobs[0].job_id
+        Invoke-DbSql -Sql "UPDATE jobs SET status='running',tries=3,lease_id=gen_random_uuid(),locked_at=now()-interval '5 minutes',heartbeat_at=now()-interval '5 minutes' WHERE id='$leaseJobId';" | Out-Null
         Ensure-TestWorker -TestAttemptId $timeoutAttemptId
+        $leaseDeadline = [DateTimeOffset]::UtcNow.AddSeconds(20)
+        do {
+            $leaseState = Invoke-DbSql -Sql "SELECT j.status||'|'||(t.grading->'private-java'->>'status') FROM jobs j JOIN attempts t ON t.id='$leaseAttempt' WHERE j.id='$leaseJobId';"
+            if ($leaseState -eq 'failed|error') { break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTimeOffset]::UtcNow -lt $leaseDeadline)
+        Assert-True ($leaseState -eq 'failed|error') 'final expired judging lease and related grade fail atomically'
         $timeoutStatus = 'working'
         for ($poll = 0; $poll -lt 30; $poll++) {
             $timeoutStatus = Invoke-DbSql -Sql "SELECT status FROM attempts WHERE id='$timeoutAttemptId';"

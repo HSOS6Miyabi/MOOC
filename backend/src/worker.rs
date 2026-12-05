@@ -10,12 +10,21 @@ use uuid::Uuid;
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let worker = Uuid::new_v4().to_string();
-    let mut capabilities = capabilities().await;
-    capabilities["java"] = json!(crate::judging::available(&app).await);
     let role = std::env::var("WORKER_ROLE").unwrap_or("all".into());
+    anyhow::ensure!(
+        matches!(role.as_str(), "media" | "judge" | "all"),
+        "invalid WORKER_ROLE"
+    );
     let media = role == "media" || role == "all";
     let java = role == "judge" || role == "all";
+    let mut capabilities = if media {
+        capabilities().await
+    } else {
+        json!({"encoders":[],"documents":false,"probe":false})
+    };
+    capabilities["java"] = json!(java && crate::judging::available(&app).await);
     let mut capability_checked = std::time::Instant::now();
+    let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
     let mut tasks = tokio::task::JoinSet::new();
     let mut maintenance = tokio::task::JoinSet::new();
     if media {
@@ -40,14 +49,17 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         let quality_limit = runtime.number("QUALITY_CONCURRENCY");
         let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
         if capability_checked.elapsed().as_secs() >= 15 {
-            capabilities["java"] = json!(crate::judging::available(&app).await);
+            capabilities["java"] = json!(java && crate::judging::available(&app).await);
             capability_checked = std::time::Instant::now();
         }
         if let Err(error) = crate::assessment::submit_expired(&app).await {
             tracing::warn!(error=?error,"automatic submission deferred");
         }
-        sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
-   .bind(&worker).bind(&capabilities).execute(&app.db).await?;
+        if advertised_at.elapsed() >= Duration::from_secs(5) {
+            sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
+                .bind(&worker).bind(&capabilities).execute(&app.db).await?;
+            advertised_at = std::time::Instant::now();
+        }
         if let Err(error) = recover_expired_jobs(&app).await {
             tracing::warn!(%error, "job recovery deferred");
         }
@@ -526,9 +538,12 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .await?;
     let result = json!({"asset_id":asset,"preview_ready":true});
     complete_job(&mut tx, id, lease, &result).await?;
-    tx.commit().await?;
+    // Preserve a published local file if the commit result is uncertain.
     if !destination.starts_with("s3/") {
         temporary.retain();
+    }
+    tx.commit().await?;
+    if !destination.starts_with("s3/") {
         let _ = tokio::fs::remove_dir_all(work.join("profile")).await;
     }
     Ok(result)
@@ -714,9 +729,9 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         .await?;
     let result = json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":sample_seconds.is_none()&&size<(original_size as u64),"sample_seconds":sample_seconds,"encoding":options});
     complete_job(&mut tx, id, lease, &result).await?;
-    tx.commit().await?;
     if !destination.starts_with("s3/") {
         temporary.retain();
     }
+    tx.commit().await?;
     Ok(result)
 }
