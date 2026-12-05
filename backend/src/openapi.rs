@@ -74,7 +74,11 @@ fn build() -> Value {
         ("/storage/uploads/{id}/complete", "post", "Media"),
         ("/admin/users", "get post", "Classrooms"),
         ("/admin/users/{user}/profile", "get patch", "Administration"),
-        ("/admin/users/{user}/profile/avatar", "post delete", "Administration"),
+        (
+            "/admin/users/{user}/profile/avatar",
+            "post delete",
+            "Administration",
+        ),
         ("/admin/ai-test", "post", "Administration"),
         ("/admin/audit", "get", "Administration"),
         ("/admin/classrooms", "get", "Administration"),
