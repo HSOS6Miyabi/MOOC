@@ -837,6 +837,18 @@ WEBVTT
             $null = Invoke-Docker -DockerArgs @('rm', '--force', $secondWorkerName) -IgnoreFailure
         }
 
+        $null = Invoke-Docker -DockerArgs @('stop', $script:WorkerContainer)
+        $expiredUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
+        Assert-Status $expiredUpload 200 'upload document for expired final lease recovery'
+        $expiredAsset = [string]$expiredUpload.Json.id
+        $expiredJob = Get-JobIdForAsset -AssetId $expiredAsset
+        $null = Invoke-Docker -DockerArgs ($psqlArgs + @("UPDATE jobs SET status='running',tries=3,lease_id=gen_random_uuid(),locked_at=now()-interval '5 minutes',heartbeat_at=now()-interval '5 minutes' WHERE id='$expiredJob';"))
+        $null = Invoke-Docker -DockerArgs @('start', $script:WorkerContainer)
+        $expiredState = Wait-JobStatus -JobId $expiredJob -ExpectedStatus @('failed') -TimeoutSeconds 30
+        Assert-True ($expiredState.tries -eq 3 -and $expiredState.error -match '任务执行失败') 'expired final lease produces a terminal failure'
+        $expiredMetadata = Get-AssetMetadata -AssetId $expiredAsset
+        Assert-True ($expiredMetadata.state -eq 'failed') 'expired final lease also marks the media asset failed'
+
         $runningCancelUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
         Assert-Status $runningCancelUpload 200 'upload valid document for running cancellation'
         $runningCancelAssetId = [string]$runningCancelUpload.Json.id
@@ -870,6 +882,8 @@ WEBVTT
             Start-Sleep -Milliseconds 500
         }
         Assert-True (-not $sofficeStillRunning) 'cancelled wrapper and sleep process group has no remaining process'
+        $cancelWork = @(Get-ChildItem -LiteralPath $storageDirectory -Directory -Filter "document-$runningCancelJobId-*")
+        Assert-True ($cancelWork.Count -eq 0) 'cancelled document conversion removes its temporary directory'
 
         Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
         Write-Host 'INFO cancellation retry uses the real LibreOffice binary.'
@@ -910,6 +924,10 @@ WEBVTT
     Assert-True (-not [string]::IsNullOrWhiteSpace($failedJob.error)) 'failed document task reports an error'
     $timeoutProcessRows = Invoke-Docker -DockerArgs @('top', $script:WorkerContainer)
     Assert-True (($timeoutProcessRows -join ' ') -notmatch '(?i)(libreoffice|soffice|sleep(?:\s|$))') 'failed conversion attempts leave no LibreOffice wrapper or sleep child process'
+    $failedWork = @(Get-ChildItem -LiteralPath $storageDirectory -Directory -Filter "document-$failedJobId-*")
+    Assert-True ($failedWork.Count -eq 0) 'failed conversions leave no temporary work directories'
+    $failedMetadata = Get-AssetMetadata -AssetId $invalidAssetId
+    Assert-True ($failedMetadata.state -eq 'failed') 'failed job and asset have consistent terminal states'
 
     if ($WorkerLifecycleOnly) {
         Set-Content -LiteralPath $modePath -Value 'normal' -NoNewline -Encoding ascii
