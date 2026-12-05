@@ -38,15 +38,21 @@ async function login(page,context){
 async function cookie(context){return (await context.cookies(origin)).find(c=>c.name==='smartcourse_session')?.value;}
 async function state(context){const r=await api(context,'/me/mfa');assert.equal(r.status(),200);return r.json();}
 (async()=>{
+ sql(`INSERT INTO system_settings(key,value) VALUES('security','{"session_hours":2}'::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`);
  const browser=await chromium.launch({headless:true});
  try{
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   const page=await context.newPage();page.setDefaultTimeout(25000);
   const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');
   const auth=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  let prematureAdminRequests=0;
+  const observePending=request=>{if(new URL(request.url()).pathname.startsWith('/api/v1/admin/'))prematureAdminRequests++;};
+  page.on('request',observePending);
   await login(page,context);
   await page.getByRole('heading',{name:'设置多因素认证'}).waitFor();
   const oldSession=await cookie(context);
+  const originalDevice=sql("SELECT id::text||':'||expires_at::text||':'||login_method FROM sessions WHERE token="+quoted(oldSession));
+  check('security policy limits initial cookie duration',(await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires-Math.floor(Date.now()/1000)<=7201);
   const pending=await state(context);
   check('admin first-factor session restricted',pending.required&&!pending.verified&&pending.factors.length===0);
   await expectStatus(await api(context,'/classes'),428,'unverified admin cannot read classes');
@@ -54,6 +60,8 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await expectStatus(await api(context,'/me/mfa/passkey/start','POST',{name:'Test',enrollment_token:'incorrect'}),403,'enrollment secret required');
   await expectStatus(await api(context,'/me/mfa/passkey/start','POST',{name:'Test',enrollment_token:enrollment},{Origin:'https://invalid.example'}),403,'foreign origin denied');
   await capture(page,'enroll');
+  check('pending MFA UI makes no premature administration requests',prematureAdminRequests===0);
+  page.off('request',observePending);
   await page.getByLabel('管理员 MFA 登记密钥').fill(enrollment);
   await page.getByLabel('认证方式名称（可选）').fill('工作电脑 Passkey');
   await page.getByRole('button',{name:'添加 Passkey',exact:true}).click();
@@ -62,6 +70,10 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   check('real WebAuthn registration with user verification',current.verified&&current.fresh&&current.factors.length===1&&current.factors[0].kind==='passkey');
   check('authenticator generated credential',(await cdp.send('WebAuthn.getCredentials',{authenticatorId:auth.authenticatorId})).credentials.length===1);
   check('initial verification rotates session',await cookie(context)!==oldSession);
+  check('session rotation preserves device identity and original expiry',sql("SELECT id::text||':'||expires_at::text||':'||login_method FROM sessions WHERE token="+quoted(await cookie(context)))===originalDevice);
+  check('rotated cookie respects configured session duration',(await context.cookies(origin)).find(c=>c.name==='smartcourse_session').expires-Math.floor(Date.now()/1000)<=7201);
+  const loginRecords=await (await api(context,'/admin/security/records/logins?search=admin')).json();
+  check('security center records first factor and verified passkey separately',loginRecords.items.some(x=>x.method==='admin'&&x.outcome==='success')&&loginRecords.items.some(x=>x.method==='mfa_passkey'&&x.outcome==='success'));
   const old=await fetch(origin+'/api/v1/me',{headers:{Cookie:'smartcourse_session='+oldSession}});
   check('old session revoked',old.status===401);
   await expectStatus(await api(context,'/me/mfa/factors/'+current.factors[0].id,'DELETE'),400,'last factor cannot be removed');
@@ -93,6 +105,11 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   const bearer='sc_'+randomBytes(32).toString('hex');
   sql("INSERT INTO integration_tokens(id,user_id,name,token_hash,expires_at) VALUES ("+quoted(randomUUID())+","+quoted(me.user.id)+",'MFA test',"+quoted(createHash('sha256').update(bearer).digest('hex'))+",now()+interval '1 hour')");
   check('existing bearer cannot bypass MFA',(await fetch(origin+'/api/v1/classes',{headers:{Authorization:'Bearer '+bearer}})).status===403);
+  await page.getByRole('button',{name:'外部接入',exact:true}).click();
+  await page.getByText('当前账号受多因素认证保护，不能签发或使用外部接入令牌。仍可查看及撤销已有令牌。',{exact:true}).waitFor();
+  await page.getByText('MFA test',{exact:true}).waitFor();
+  check('protected integration UI prevents issuance but retains revocation',await page.getByRole('button',{name:'创建令牌',exact:true}).count()===0&&await page.getByRole('button',{name:'撤销',exact:true}).isEnabled());
+  await capture(page,'protected-integrations','.integration-page');
   await api(context,'/auth/logout','POST',{});
   await login(page,context);
   await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
@@ -146,6 +163,7 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await dialog.waitFor({state:'hidden'});
   await page.getByRole('heading',{name:title,exact:true}).waitFor();
   check('step-up resumes management operation exactly once',Number(sql('SELECT count(*) FROM classes WHERE name='+quoted(title)))===1);
+  check('step-up rotates the session on privilege renewal',await cookie(context)!==session);
   await api(context,'/auth/logout','POST',{});
   await login(page,context);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
   const future=Math.floor(Date.now()/30000)+1;
@@ -164,6 +182,8 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   let limited=false;
   for(let i=0;i<13;i++){const response=await api(context,'/me/mfa/verify/recovery','POST',{code:'x'.repeat(22)});if(response.status()===429){limited=true;break;}assert.equal(response.status(),400);}
   check('repeated failures rate limited',limited);
+  check('MFA failures and rate limiting are recorded',Number(sql("SELECT count(*) FROM security_login_events WHERE method='mfa_recovery' AND outcome IN ('failure','blocked')"))>=2);
+  check('MFA rate limiting produces security alert',Number(sql("SELECT count(*) FROM security_alerts WHERE kind='login_blocked' AND message='多因素认证尝试超过限制'"))>=1);
   execFileSync('target/debug/smartcourse',['mfa-reset',me.user.username],{stdio:'pipe'});
   await expectStatus(await api(context,'/me'),401,'operator reset revokes sessions');
   await login(page,context);await page.getByRole('heading',{name:'设置多因素认证'}).waitFor();
@@ -191,6 +211,22 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await teacherVerify.getByRole('button',{name:'确认登记',exact:true}).click();
   await teacherPage.getByRole('heading',{name:'教师管理认证测试',exact:true}).waitFor();
   check('teacher first enrollment resumes protected management operation',(await state(teacher)).verified&&Number(sql("SELECT count(*) FROM classes WHERE name='教师管理认证测试'"))===1);
+  const classId=sql("SELECT id FROM classes WHERE name='教师管理认证测试'");
+  const roleId=randomUUID(),roleSession=randomUUID();
+  sql("INSERT INTO users(id,username,display_name,platform_role) VALUES("+quoted(roleId)+",'mfa-class-teacher','班级教师','student'); INSERT INTO sessions(token,user_id,expires_at,primary_authenticated_at) VALUES("+quoted(roleSession)+","+quoted(roleId)+",now()+interval '1 hour',now()); INSERT INTO members(class_id,user_id,role,status) VALUES("+quoted(classId)+","+quoted(roleId)+",'teacher','active')");
+  const roleContext=await browser.newContext();
+  await roleContext.addCookies([{name:'smartcourse_session',value:roleSession,url:origin}]);
+  await expectStatus(await api(roleContext,'/classes/'+classId+'/members','POST',{username:'mfa-test-teacher',role:'teacher',status:'active'}),428,'class management requires recent MFA regardless of platform role');
+  await roleContext.close();
+  sql("UPDATE system_settings SET value=jsonb_set(value,'{maintenance_mode}',to_jsonb('read_only'::text)) WHERE key='security'");
+  await expectStatus(await api(teacher,'/me/mfa'),200,'authentication state accessible during maintenance');
+  await expectStatus(await api(teacher,'/classes','POST',{name:'维护期间的测试'}),503,'maintenance restrictions remain effective after verification');
+  sql("UPDATE system_settings SET value=jsonb_set(value,'{maintenance_mode}',to_jsonb('blocked'::text)) WHERE key='security'");
+  await teacherPage.reload();
+  await teacherPage.getByRole('heading',{name:'系统维护中'}).waitFor();
+  await expectStatus(await api(teacher,'/classes'),503,'blocked maintenance remains effective');
+  await capture(teacherPage,'maintenance');
+  sql("UPDATE system_settings SET value=jsonb_set(value,'{maintenance_mode}',to_jsonb('off'::text)) WHERE key='security'");
   await teacher.close();
   console.log('MFA checks: '+results.length);
  }finally{await browser.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({passed:results.length,checks:results},null,2));}

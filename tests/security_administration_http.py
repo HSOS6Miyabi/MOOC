@@ -1,0 +1,252 @@
+"""Security administration regression over HTTP and PostgreSQL."""
+import json
+import os
+import subprocess
+import uuid
+from http.cookies import SimpleCookie
+import urllib.request
+
+from integrations_http import ROOT, ORIGIN, sql, request, check, issue, call
+
+
+def main():
+    suffix = uuid.uuid4().hex
+    ids = {r: str(uuid.uuid4()) for r in ("admin", "teacher", "student")}
+    cookies = {r: uuid.uuid4().hex for r in ids}
+    names = {r: "security-" + r + "-" + suffix for r in ids}
+    second = uuid.uuid4().hex
+    old_log = str(uuid.uuid4())
+    old_audit = str(uuid.uuid4())
+    upload_id = None
+    initial = None
+    sql("INSERT INTO users(id,username,display_name,platform_role) VALUES " +
+        ",".join(f"('{ids[r]}','{names[r]}','{names[r]}','{r}')" for r in ids) + ";"
+        "INSERT INTO sessions(token,user_id,expires_at) VALUES " +
+        ",".join(f"('{cookies[r]}','{ids[r]}',now()+interval '1 day')" for r in ids) +
+        f",('{second}','{ids['teacher']}',now()+interval '1 day');")
+
+    def admin(method, path, expected=200, data=None):
+        return request(method, "/admin/security/" + path, expected,
+                       cookie=cookies["admin"], origin=ORIGIN, data=data)
+
+    def change(**kwargs):
+        before = admin("GET", "policy")
+        after = dict(before, **kwargs)
+        result = admin("PATCH", "policy", data={"previous": before, "policy": after})
+        check(result == after, "policy saved and returned atomically")
+        return result
+
+    def role(role, expected=200, **kwargs):
+        return request("POST", "/admin/users", expected, cookie=cookies["admin"], origin=ORIGIN,
+                       data={"user_id": ids["teacher"], "role": role, **kwargs})
+
+    def account(enabled, expected=200, username=None):
+        return admin("PATCH", "accounts/" + ids["teacher"], expected,
+                     {"enabled": enabled, "confirm_username": username or names["teacher"]})
+
+    try:
+        initial = admin("GET", "policy")
+        for r in ("teacher", "student"):
+            request("GET", "/admin/security/policy", 403, cookie=cookies[r])
+            request("PATCH", "/admin/security/accounts/" + ids["teacher"], 403,
+                    cookie=cookies[r], origin=ORIGIN,
+                    data={"enabled": False, "confirm_username": names["teacher"]})
+        request("GET", "/admin/security/policy", 401)
+        admin("PATCH", "policy", 400, {"previous": initial,
+                                     "policy": dict(initial, login_window_seconds=0)})
+        check(admin("GET", "policy") == initial, "invalid policy does not change settings")
+
+        change(confirm_all_roles=True, login_account_limit=2, login_ip_limit=100000,
+               login_window_seconds=60, trusted_proxies=[], alerts_enabled=True,
+               alert_login_blocked=True)
+        admin("PATCH", "policy", 409, {"previous": initial, "policy": initial})
+        role("admin", 400)
+        role("admin", 400, confirm_username="wrong")
+        role("admin", confirm_username=names["teacher"], expected_role="teacher")
+        role("teacher", 409, confirm_username=names["teacher"], expected_role="student")
+        role("teacher", confirm_username=names["teacher"], expected_role="admin")
+        account(False, 400, "wrong")
+        admin("PATCH", "accounts/" + ids["admin"], 400,
+              {"enabled": False, "confirm_username": names["admin"]})
+
+        sessions = admin("GET", "records/sessions?search=" + names["teacher"])["items"]
+        check(len(sessions) == 2 and all("token" not in item for item in sessions),
+              "session list shows two devices without session secrets")
+        session_id = sql(f"SELECT id FROM sessions WHERE token='{second}'")
+        admin("DELETE", "sessions/" + session_id)
+        request("GET", "/me", 401, cookie=second)
+        request("GET", "/me", 200, cookie=cookies["teacher"])
+
+        # Security-policy readers must remain compatible with asset retention's
+        # exclusive settings-table lock.
+        locker = subprocess.Popen(
+            ["psql", os.environ["DATABASE_URL"], "-X", "-Atq", "-v", "ON_ERROR_STOP=1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            locker.stdin.write("BEGIN; LOCK TABLE system_settings IN EXCLUSIVE MODE; SELECT 'locked';\n")
+            locker.stdin.flush()
+            check(locker.stdout.readline().strip() == "locked", "retention settings lock acquired")
+            credential = issue(cookies["teacher"], "security-" + suffix)
+            admin("POST", "cleanup", data={})
+            check(True, "token issuance and security cleanup coexist with storage retention")
+        finally:
+            if locker.poll() is None:
+                locker.stdin.write("ROLLBACK;\n")
+                locker.stdin.flush()
+                locker.stdin.close()
+                try:
+                    locker.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    locker.kill()
+                    locker.wait()
+            locker.stdout.close()
+        token = credential["token"]
+        tid = credential["id"]
+        listed = admin("GET", "records/tokens?search=security-" + suffix)["items"]
+        check(len(listed) == 1 and token not in json.dumps(listed)
+              and "token_hash" not in listed[0], "central token list excludes secrets")
+        request("GET", "/classes", 200, token=token)
+        admin("PATCH", "tokens/" + tid, data={"read_only": True})
+        request("POST", "/classes", 403, token=token, data={"name": "must not exist"})
+        request("GET", "/classes", 200, token=token)
+        call(token, "post_classes", {"body": {"name": "must not exist"}}, 403)
+        change(tokens_enabled=False)
+        request("GET", "/classes", 401, token=token)
+        check(admin("GET", "records/tokens?filter=valid&search=security-" + suffix)["total"] == 0,
+              "disabled credentials are excluded from active filter")
+        request("POST", "/integrations/tokens", 403, cookie=cookies["teacher"],
+                origin=ORIGIN, data={"name": "blocked", "days": 1})
+        change(tokens_enabled=True)
+        request("GET", "/classes", 200, token=token)
+        admin("PATCH", "tokens/" + tid, data={"shorten_days": 1})
+        admin("PATCH", "tokens/" + tid, data={"revoke": True})
+        request("GET", "/classes", 401, token=token)
+
+        change(token_max_per_user=1, token_max_days=2)
+        credential = request("POST", "/integrations/tokens", 201, cookie=cookies["teacher"],
+                             origin=ORIGIN, data={"name": "second-" + suffix, "days": 2})
+        request("POST", "/integrations/tokens", 400, cookie=cookies["teacher"],
+                origin=ORIGIN, data={"name": "too many", "days": 1})
+        change(token_max_days=1)
+        check(sql(f"SELECT expires_at<=created_at+interval '1 day' FROM integration_tokens WHERE id='{credential['id']}'") == "t",
+              "reducing maximum duration shortens existing expiry")
+
+        change(maintenance_mode="read_only", maintenance_roles=["teacher"])
+        request("GET", "/classes", 200, cookie=cookies["teacher"])
+        request("POST", "/classes", 503, cookie=cookies["teacher"], origin=ORIGIN,
+                data={"name": "must not exist"})
+        request("GET", "/classes", 200, cookie=cookies["student"])
+        call(credential["token"], "get_classes", {}, 200)
+        call(credential["token"], "post_classes", {"body": {"name": "must not exist"}}, 503)
+        change(maintenance_mode="blocked")
+        request("GET", "/classes", 503, cookie=cookies["teacher"])
+        request("GET", "/me", 200, cookie=cookies["teacher"])
+        admin("GET", "policy")
+        change(maintenance_mode="off", upload_max_mib=1, upload_extensions=["mp4"],
+               upload_roles=["teacher"])
+        for path in ("/uploads", "/storage/uploads"):
+            request("POST", path, 400, cookie=cookies["teacher"], origin=ORIGIN,
+                    data={"name": "blocked.pdf", "size": 10})
+            request("POST", path, 413, cookie=cookies["teacher"], origin=ORIGIN,
+                    data={"name": "large.mp4", "size": 1048577})
+            request("POST", path, 403, cookie=cookies["admin"], origin=ORIGIN,
+                    data={"name": "blocked.mp4", "size": 10})
+        upload = request("POST", "/uploads", 200, cookie=cookies["teacher"],
+                         origin=ORIGIN, data={"name": "test.mp4", "size": 10})
+        upload_id = upload["id"]
+        change(upload_roles=["admin"])
+        request("POST", "/uploads/" + upload_id + "/complete", 403,
+                cookie=cookies["teacher"], origin=ORIGIN, data={})
+
+        # Multipart requests also honor the configured upload role and type.
+        boundary = "SecurityTest" + suffix
+        payload = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"blocked.mp4\"\r\nContent-Type: video/mp4\r\n\r\nabc\r\n--{boundary}--\r\n").encode()
+        request("POST", "/assets", 403, cookie=cookies["teacher"], origin=ORIGIN,
+                raw=payload, extra_headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+        change(upload_roles=["admin", "teacher", "student"])
+        role("student", confirm_username=names["teacher"], expected_role="teacher")
+        request("PUT", "/uploads/" + upload_id + "/chunks/0", 403,
+                cookie=cookies["teacher"], origin=ORIGIN, raw=b"0123456789")
+        request("POST", "/uploads/" + upload_id + "/complete", 403,
+                cookie=cookies["teacher"], origin=ORIGIN, data={})
+        role("teacher", confirm_username=names["teacher"], expected_role="student")
+        old_token = issue(cookies["teacher"], "restored-" + suffix)["token"]
+        account(False)
+        request("GET", "/me", 401, cookie=cookies["teacher"])
+        request("GET", "/classes", 401, token=old_token)
+        account(True)
+        request("GET", "/me", 401, cookie=cookies["teacher"])
+        request("GET", "/classes", 401, token=old_token)
+
+        password = "invalid-" + suffix
+        username = "absent-" + suffix
+        for status in (403, 403, 429):
+            request("POST", "/auth/ldap", status, origin=ORIGIN,
+                    data={"username": username, "password": password},
+                    extra_headers={"X-Forwarded-For": "203.0.113.99", "User-Agent": "security-test"})
+        logs = admin("GET", "records/logins?search=" + username)["items"]
+        check(len(logs) == 3 and {v["outcome"] for v in logs} == {"failure", "blocked"},
+              "failed and blocked login attempts recorded")
+        check(all(v["ip"] != "203.0.113.99" for v in logs) and password not in json.dumps(logs),
+              "untrusted proxy headers and passwords excluded")
+        alerts = admin("GET", "records/alerts?filter=unread")["items"]
+        alert = next(a for a in alerts if a["kind"] == "login_blocked")
+        admin("POST", "alerts/" + alert["id"], data={})
+        check(sql(f"SELECT acknowledged_at IS NOT NULL FROM security_alerts WHERE id='{alert['id']}'") == "t",
+              "administrator acknowledges alert")
+        request("POST", "/auth/ldap", 429, origin=ORIGIN,
+                data={"username": username, "password": password})
+        check(sql(f"SELECT count(*) FROM security_alerts WHERE kind='login_blocked' AND acknowledged_at IS NULL") != "0",
+              "a subsequent abnormal login is reported as unacknowledged")
+
+        # A successful real login records the session metadata and no credential.
+        change(login_account_limit=10000)
+        req = urllib.request.Request(ROOT + "/auth/admin",
+                                     data=json.dumps({"token": os.environ["ADMIN_TOKEN"]}).encode(),
+                                     headers={"Origin": ORIGIN, "Content-Type": "application/json",
+                                              "User-Agent": "security-test-login"}, method="POST")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            jar = SimpleCookie()
+            jar.load(resp.headers["Set-Cookie"])
+            session = jar["smartcourse_session"].value
+        check(any(v["outcome"] == "success" for v in
+                  admin("GET", "records/logins?search=security-test-login")["items"]),
+              "successful login recorded")
+        request("POST", "/auth/logout", 204, cookie=session, origin=ORIGIN, data={})
+        check(sql(f"SELECT count(*) FROM audit_log WHERE details->>'user_id'='{ids['teacher']}' AND details ? 'before' AND details ? 'after'") != "0",
+              "account and role audit contains before and after")
+        old_alert, old_job = str(uuid.uuid4()), str(uuid.uuid4())
+        change(audit_retention_days=1, login_retention_days=1, alert_retention_days=1,
+               job_log_retention_days=1)
+        sql(f"INSERT INTO security_alerts(id,kind,dedup_key,message,created_at,last_seen) VALUES ('{old_alert}','security_test','{old_alert}','old alert',now()-interval '2 days',now()-interval '2 days');"
+            f"INSERT INTO jobs(id,kind,payload,status,log,updated_at) VALUES ('{old_job}','security_test','{{}}','completed','old log',now()-interval '2 days');")
+        sql(f"INSERT INTO audit_log(id,actor_id,action,details,created_at) VALUES ('{old_audit}','{ids['admin']}','security_test','{{}}',now()-interval '2 days');"
+            f"INSERT INTO security_login_events(id,username,method,outcome,status,created_at) VALUES ('{old_log}','{username}','ldap','failure',403,now()-interval '2 days');")
+        admin("POST", "cleanup", data={})
+        check(sql(f"SELECT count(*) FROM audit_log WHERE id='{old_audit}'") == "0" and
+              sql(f"SELECT count(*) FROM security_login_events WHERE id='{old_log}'") == "0",
+              "retention cleanup removes expired audit and login records")
+        check(sql(f"SELECT count(*) FROM security_alerts WHERE id='{old_alert}'") == "0" and
+              sql(f"SELECT log IS NULL FROM jobs WHERE id='{old_job}'") == "t",
+              "retention cleanup removes old alerts and clears job logs while retaining job records")
+        sql(f"DELETE FROM jobs WHERE id='{old_job}'")
+        print("PASS security administration HTTP regression", flush=True)
+    finally:
+        if initial is not None:
+            before = admin("GET", "policy")
+            admin("PATCH", "policy", data={"previous": before, "policy": initial})
+        if upload_id:
+            sql(f"DELETE FROM uploads WHERE id='{upload_id}'")
+        joined = ",".join("'" + x + "'" for x in ids.values())
+        sql(f"DELETE FROM sessions WHERE user_id IN ({joined});"
+            f"DELETE FROM integration_tokens WHERE user_id IN ({joined});"
+            f"DELETE FROM audit_log WHERE actor_id IN ({joined});"
+            f"DELETE FROM security_login_events WHERE user_id IN ({joined}) OR username='absent-{suffix}';"
+            f"DELETE FROM security_login_limits WHERE bucket='account:absent-{suffix}';"
+            f"UPDATE system_settings SET updated_by=NULL WHERE updated_by IN ({joined});"
+            f"DELETE FROM users WHERE id IN ({joined});")
+
+
+if __name__ == "__main__":
+    main()

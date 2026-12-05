@@ -15,10 +15,12 @@ export function notifyAccessModeChanged(){
 let mfaChallengeHandler:(()=>Promise<void>)|null=null;
 export function setMfaChallengeHandler(handler:(()=>Promise<void>)|null){mfaChallengeHandler=handler;}
 
-async function authorizedFetch(path:string,init:RequestInit):Promise<Response>{
+export async function authorizedFetch(path:string,init:RequestInit):Promise<Response>{
  const send=()=>fetch('/api/v1'+path,init);
  let response=await send();
- if(response.status===428&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
+ if(response.status===428&&['GET','HEAD','OPTIONS'].includes((init.method||'GET').toUpperCase())){
+  notifyAccessModeChanged();
+ }else if(response.status===428&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
   await mfaChallengeHandler();
   if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
   response=await send();

@@ -320,6 +320,27 @@ def main():
         assert "secret_key" not in str(result) and "access_key" not in str(result)
     call("/admin/storage/" + a["id"], "PATCH", {"bucket": "other"}, "admin", expected=400)
     activate(a["id"])
+    original_policy = call("/admin/security/policy", who="admin")
+    policy = dict(original_policy, upload_max_mib=1, upload_extensions=["txt"], upload_roles=["teacher"])
+    call("/admin/security/policy", "PATCH", {"previous": original_policy, "policy": policy}, "admin")
+    restricted = None
+    try:
+        call("/storage/uploads", "POST", {"name": "too-large.txt", "size": 1048577}, expected=413)
+        call("/storage/uploads", "POST", {"name": "blocked.png", "size": 100}, expected=400)
+        call("/storage/uploads", "POST", {"name": "blocked.txt", "size": 3}, "admin", expected=403)
+        call("/assets", "POST", files={"file": ("large.txt", b"x" * 1048577)}, expected=413)
+        restricted = begin("restricted.txt", b"abc")
+        assert restricted["mode"] == "s3"
+        updated = dict(policy, upload_roles=["admin"])
+        call("/admin/security/policy", "PATCH", {"previous": policy, "policy": updated}, "admin")
+        policy = updated
+        call(f"/storage/uploads/{restricted['id']}/parts/0", "POST", {}, expected=403)
+        finish(restricted, expected=403)
+        print("S3 upload policy: size, file type, role and existing upload restrictions verified")
+    finally:
+        call("/admin/security/policy", "PATCH", {"previous": policy, "policy": original_policy}, "admin")
+        if restricted:
+            call("/storage/uploads/" + restricted["id"], "DELETE")
     # Requests for the same session serialize on its row while sharing one database
     # connection each, even when the number of requests exceeds the pool size.
     concurrent = begin("concurrent.txt", b"abc")

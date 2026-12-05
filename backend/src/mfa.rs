@@ -133,12 +133,14 @@ fn sensitive_management(path: &str) -> bool {
                     | "invites"
                     | "collections"
                     | "assessments"
-                    | "dify",
+                    | "dify"
+                    | "academic",
                 ..
             ]
+            | ["collections", _]
             | ["collections", _, "collaborators" | "transfer", ..]
             | ["assessments", _]
-            | ["assessments", _, "secure" | "evaluation", ..]
+            | ["assessments", _, "secure" | "evaluation"]
             | ["attempts", _, "grade" | "regrade" | "reset-session"]
             | ["attempts", _, "quality", _, "apply"]
             | ["recycle-bin", ..]
@@ -146,7 +148,7 @@ fn sensitive_management(path: &str) -> bool {
     )
 }
 
-pub fn guard(
+pub async fn guard(
     app: &App,
     identity: &auth::IdentityWithExam,
     path: &str,
@@ -155,9 +157,22 @@ pub fn guard(
 ) -> Result<()> {
     let protected = required(app, identity);
     let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let staff_management = write
-        && sensitive_management(path)
-        && identity.user.platform_role == "teacher"
+    let management = write && sensitive_management(path);
+    let class_manager = if management
+        && identity.exam.is_none()
+        && !protected
+        && admin_required(app)
+        && identity.user.platform_role == "student"
+    {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM members WHERE user_id=$1 AND role='teacher' AND status='active') OR EXISTS(SELECT 1 FROM collaborators WHERE user_id=$1) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=$1 AND NOT deleted)")
+            .bind(identity.user.id)
+            .fetch_one(&app.db)
+            .await?
+    } else {
+        false
+    };
+    let staff_management = management
+        && (identity.user.platform_role == "teacher" || class_manager)
         && (protected || admin_required(app));
     if bearer && (protected || staff_management || route_is_mfa(path)) {
         return Err(forbidden());
@@ -210,10 +225,12 @@ async fn context(
     user: Uuid,
     token: &str,
 ) -> Result<(String, Context)> {
-    let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 FOR UPDATE")
-        .bind(user)
-        .fetch_one(&mut *connection)
-        .await?;
+    let role: String =
+        sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled FOR UPDATE")
+            .bind(user)
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or_else(forbidden)?;
     let ctx = sqlx::query_as(
         "SELECT COALESCE(primary_authenticated_at>now()-interval '10 minutes',false) AS primary_recent,
          mfa_verified_at IS NOT NULL AS verified,
@@ -451,20 +468,20 @@ async fn promote(
             .execute(&mut *connection)
             .await?;
         let new_token = URL_SAFE_NO_PAD.encode(random::<32>()?);
-        sqlx::query(
-            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3",
+        let remaining: i64 = sqlx::query_scalar(
+            "UPDATE sessions SET token=$2,mfa_verified_at=now() WHERE token=$1 AND user_id=$3 RETURNING GREATEST(0,floor(extract(epoch FROM expires_at-clock_timestamp())))::bigint",
         )
         .bind(token)
         .bind(&new_token)
         .bind(user)
-        .execute(&mut *connection)
+        .fetch_one(&mut *connection)
         .await?;
         let secure = if app.public_url.starts_with("https://") {
             "; Secure"
         } else {
             ""
         };
-        headers.insert("set-cookie",HeaderValue::from_str(&format!("smartcourse_session={new_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800{secure}"))
+        headers.insert("set-cookie",HeaderValue::from_str(&format!("smartcourse_session={new_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={remaining}{secure}"))
             .map_err(|_| bad("会话创建失败"))?);
     } else {
         sqlx::query("UPDATE sessions SET mfa_verified_at=now() WHERE token=$1 AND user_id=$2")
@@ -705,7 +722,7 @@ async fn authenticate_finish(
     }
     sqlx::query("UPDATE mfa_factors SET credential=$3,last_counter=$4,last_used_at=now() WHERE user_id=$1 AND credential_id=$2")
         .bind(user.id).bind(id).bind(as_json(key)?).bind(counter).execute(&mut *tx).await?;
-    let out = promote(&mut tx, user.id, token, !ctx.verified, false, &app).await?;
+    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app).await?;
     audit(&mut tx, user.id, "mfa_passkey_verified").await?;
     tx.commit().await?;
     Ok((out, Json(json!({"ok":true}))))
@@ -737,7 +754,7 @@ async fn verify_totp(
         .bind(counter)
         .execute(&mut *tx)
         .await?;
-    let out = promote(&mut tx, user.id, token, !ctx.verified, false, &app).await?;
+    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app).await?;
     audit(&mut tx, user.id, "mfa_totp_verified").await?;
     tx.commit().await?;
     Ok((out, Json(json!({"ok":true}))))
@@ -793,7 +810,7 @@ async fn verify_recovery(
     if result.rows_affected() != 1 {
         return Err(bad("恢复码无效或已使用"));
     }
-    let out = promote(&mut tx, user.id, token, !ctx.verified, false, &app).await?;
+    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app).await?;
     audit(&mut tx, user.id, "mfa_recovery_verified").await?;
     tx.commit().await?;
     Ok((out, Json(json!({"ok":true}))))
@@ -883,6 +900,8 @@ mod tests {
             "/classes",
             "/classes/123/members/bulk",
             "/classes/123/invites/456",
+            "/classes/123/academic",
+            "/collections/123",
             "/collections/123/collaborators",
             "/assessments/123/secure",
             "/attempts/123/grade",
@@ -893,6 +912,7 @@ mod tests {
         }
         for path in [
             "/attempts/123/answers",
+            "/assessments/123/evaluation/reviews",
             "/attempts/123/submit",
             "/classes/123/items/456/learning",
             "/assistant/conversations/123/messages/stream",

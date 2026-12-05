@@ -177,19 +177,36 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     }
 }
 
-pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
+pub async fn session(
+    app: &App,
+    user: User,
+    request_headers: &HeaderMap,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let policy = crate::security::load(app).await?;
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
-    let mut connection = app.db.acquire().await?;
+    let mut connection = app.db.begin().await?;
+    let enabled: bool = sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !enabled {
+        return Err(forbidden());
+    }
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at,primary_authenticated_at) VALUES($1,$2,now()+interval '8 hours',now())",
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now())",
     )
     .bind(&token)
     .bind(user.id)
+    .bind(policy.session_hours)
+    .bind(crate::security::session_ip(request_headers))
+    .bind(crate::security::session_agent(request_headers))
+    .bind(crate::security::session_method(request_headers))
     .execute(&mut *connection)
     .await?;
+    connection.commit().await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
     let secure = if app.public_url.starts_with("https://") {
         "; Secure"
@@ -200,7 +217,8 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     headers.insert(
         "set-cookie",
         HeaderValue::from_str(&format!(
-            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800{secure}"
+            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+            policy.session_hours * 3600
         ))
         .map_err(|_| bad("会话创建失败"))?,
     );
@@ -511,6 +529,7 @@ async fn upsert(
 
 async fn ldap_login(
     State(app): State<Arc<App>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
     let username = crate::domain::required(&body, "username")?;
@@ -537,7 +556,7 @@ async fn ldap_login(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    session(&app, user).await
+    session(&app, user, &headers).await
 }
 
 #[derive(Deserialize, Default)]
@@ -725,7 +744,7 @@ async fn complete_cas(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    let (headers, _) = session(app, user).await?;
+    let (headers, _) = session(app, user, headers).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
 

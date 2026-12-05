@@ -2084,6 +2084,7 @@ async fn import_code(
 ) -> Result<Json<Value>> {
     use std::io::Read;
     let user = auth::current(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
     let row = attempt_access(&app, &user, id, &headers, false).await?;
     if row.get::<Uuid, _>("user_id") != user.id
         || row.get::<String, _>("status") != "working"
@@ -2118,6 +2119,7 @@ async fn import_code(
         }
         let name = field.file_name().unwrap_or("").to_string();
         let bytes = field.bytes().await.map_err(|_| bad("代码文件读取失败"))?;
+        policy.upload(&user.platform_role, &name, bytes.len() as u64)?;
         if name.to_ascii_lowercase().ends_with(".zip") {
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
                 .map_err(|_| bad("ZIP 文件无效"))?;
@@ -2139,6 +2141,7 @@ async fn import_code(
                 if content.len() > 2 * 1024 * 1024 {
                     return Err(bad("源文件过长"));
                 }
+                policy.upload(&user.platform_role, &name, content.len() as u64)?;
                 let content =
                     String::from_utf8(content).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
                 files.push(json!({"name":name,"content":content}));
