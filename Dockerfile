@@ -17,6 +17,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY backend/ backend/
+COPY docs/AI_INTEGRATION_GUIDE.md docs/AI_INTEGRATION_GUIDE.md
 RUN --mount=type=cache,id=smartcourse-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=smartcourse-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=smartcourse-cargo-target,target=/build/target \

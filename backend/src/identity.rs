@@ -121,8 +121,14 @@ pub(crate) fn normalize_cas_sources(raw: &str) -> Result<String> {
     serde_json::to_string(&sources).map_err(|error| anyhow::Error::from(error).into())
 }
 
-fn cas_sources(config: &RuntimeSettings) -> anyhow::Result<Vec<CasSource>> {
-    let mut sources = parse_sources(&config.text("CAS_SOURCES_JSON"))?;
+fn cas_sources(config: &RuntimeSettings) -> Vec<CasSource> {
+    let mut sources = match parse_sources(&config.text("CAS_SOURCES_JSON")) {
+        Ok(sources) => sources,
+        Err(_) => {
+            tracing::warn!("Invalid independent CAS provider configuration");
+            Vec::new()
+        }
+    };
     let url = config.text("CAS_URL");
     if !url.trim().is_empty() {
         let source = CasSource {
@@ -136,16 +142,19 @@ fn cas_sources(config: &RuntimeSettings) -> anyhow::Result<Vec<CasSource>> {
                 .map(|(key, value)| (key.to_string(), value))
                 .collect(),
         };
-        validate_source(&source)?;
-        sources.insert(0, source);
+        if validate_source(&source).is_ok() {
+            sources.insert(0, source);
+        } else {
+            tracing::warn!("Invalid default CAS provider configuration");
+        }
     }
-    Ok(sources)
+    sources
 }
 
 pub async fn service_status(app: &App) -> Result<(bool, bool, String)> {
     let config = runtime_settings::load(app).await?;
     Ok((
-        cas_sources(&config).is_ok_and(|sources| sources.iter().any(|source| source.enabled)),
+        cas_sources(&config).iter().any(|source| source.enabled),
         !config.text("LDAP_URL").trim().is_empty(),
         config.text("IDENTITY_SYNC_MODE"),
     ))
@@ -153,7 +162,7 @@ pub async fn service_status(app: &App) -> Result<(bool, bool, String)> {
 
 async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let config = runtime_settings::load(&app).await?;
-    let sources = cas_sources(&config).unwrap_or_default();
+    let sources = cas_sources(&config);
     let enabled: Vec<_> = sources.iter().filter(|source| source.enabled).collect();
     let cas = !enabled.is_empty();
     let ldap = !config.text("LDAP_URL").trim().is_empty();
@@ -558,7 +567,7 @@ async fn cas_start(
     Query(query): Query<CasStart>,
 ) -> Result<(HeaderMap, Redirect)> {
     let config = runtime_settings::load(&app).await?;
-    let all_sources = cas_sources(&config)?;
+    let all_sources = cas_sources(&config);
     let sources: Vec<_> = all_sources.iter().filter(|s| s.enabled).collect();
     let source = if let Some(id) = query.source.as_deref() {
         sources.iter().find(|source| source.id == id)
@@ -660,7 +669,7 @@ async fn complete_cas(
     .await?;
     let (service, return_to) = flow.ok_or_else(forbidden)?;
     let return_to = cas_return_to(Some(&return_to));
-    let sources = cas_sources(&config)?;
+    let sources = cas_sources(&config);
     let source = sources
         .iter()
         .find(|source| source.enabled && source.id == source_id)
@@ -760,9 +769,7 @@ pub(crate) async fn test_ldap(config: &RuntimeSettings) -> bool {
 }
 
 pub(crate) async fn test_cas(app: &App, config: &RuntimeSettings, source_id: Option<&str>) -> bool {
-    let Ok(sources) = cas_sources(config) else {
-        return false;
-    };
+    let sources = cas_sources(config);
     let selected: Vec<_> = sources
         .iter()
         .filter(|source| source.enabled && source_id.is_none_or(|id| id == source.id))

@@ -778,6 +778,15 @@ async fn detail(
 }
 
 fn session_token(headers: &HeaderMap) -> String {
+    if let Some(token) = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+        .map(|(_, token)| token)
+    {
+        return format!("integration:{}", crate::integration::hash(token));
+    }
     headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
@@ -836,6 +845,11 @@ async fn start(
         return Err(forbidden());
     }
     let secure_end = secure_window(&mut tx, id, user.id).await?;
+    if headers.contains_key("authorization")
+        && (secure_end.is_some() || strict_exam(&mode, &config))
+    {
+        return Err(forbidden());
+    }
     let working=sqlx::query("SELECT id,deadline,session_token FROM attempts WHERE assessment_id=$1 AND user_id=$2 AND status='working' FOR UPDATE").bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
     if let Some(working) = working {
         let attempt: Uuid = working.get("id");

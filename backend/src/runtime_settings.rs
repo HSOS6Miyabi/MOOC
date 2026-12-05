@@ -173,6 +173,14 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
     } else {
         raw.trim()
     };
+    if descriptor["key"] == "CAS_VALIDATION_PATH" {
+        let path = value.strip_prefix('/').unwrap_or(value);
+        return if matches!(path, "validate" | "serviceValidate" | "p3/serviceValidate") {
+            Ok(json!(path))
+        } else {
+            Err(invalid())
+        };
+    }
     if value.chars().count() > if kind == "urls" { 16384 } else { 4096 } {
         return Err(invalid());
     }
@@ -404,6 +412,16 @@ mod tests {
     fn settings_validation_and_secret_handling() {
         assert!(validate(field("IMAGE_CONCURRENCY").unwrap(), &json!(0)).is_err());
         assert!(validate(field("LDAP_USER_ATTRIBUTE").unwrap(), &json!("uid)(*")).is_err());
+        let cas_path = field("CAS_VALIDATION_PATH").unwrap();
+        for path in ["validate", "serviceValidate", "p3/serviceValidate"] {
+            assert_eq!(validate(cas_path, &json!(path)).unwrap(), path);
+        }
+        assert_eq!(
+            validate(cas_path, &json!("/serviceValidate")).unwrap(),
+            "serviceValidate"
+        );
+        assert!(validate(cas_path, &json!("unsupported")).is_err());
+        assert!(validate(cas_path, &json!("//serviceValidate")).is_err());
         assert!(
             validate(
                 field("PISTON_URL").unwrap(),
