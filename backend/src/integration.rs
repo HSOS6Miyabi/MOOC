@@ -227,6 +227,10 @@ pub fn exposed(path: &str, role: &str) -> bool {
         && !path.starts_with("/auth/")
         && !crate::mfa::route_is_mfa(path)
         && !path.starts_with("/admin/security/")
+        && !path.starts_with("/admin/local-accounts")
+        && !path.starts_with("/admin/identity-providers")
+        && path != "/admin/identity-merge"
+        && !path.starts_with("/me/local-credentials")
         && !matches!(path, "/access-events" | "/health" | "/openapi.json")
 }
 

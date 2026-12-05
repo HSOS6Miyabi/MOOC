@@ -175,3 +175,14 @@ POST /admin/ai-providers/{id}/test|Test the selected AI model provider||
 PATCH /admin/ai-assignments|Assign a provider to a feature or restore the default selection with null|feature:default/assistant/teaching/quality/insights!,provider_id:nullableuuid!|
 POST /admin/ai-quotas|Save a UTC daily quota for a role user class or course; omit both limits to remove the quota|scope:role/user/class/course!,subject:string!,requests:nullableinteger,tokens:nullableinteger|
 GET /admin/ai-usage|Read model requests and token usage for a specified period of 1 to 90 days||days:integer
+GET /admin/users/{user}/identities|List bound identities for a specified account||
+GET /course-templates|List reusable course templates visible to the current staff account||
+POST /course-templates|Create a reusable snapshot of teaching content from a managed class; excludes student records|class_id:uuid!,name:string!,description:string,shared:boolean|
+PATCH /course-templates/{id}|Edit or archive a reusable course template|name:string,description:string,shared:boolean,archived:boolean|
+POST /course-templates/{id}/instantiate|Create a new teaching class from a reusable template; confirm the chosen content and name|name:string!,include_collections:boolean,include_questions:boolean,include_assessments:boolean,include_faq:boolean|
+GET /admin/report-schedules|List teaching report schedules and next period||
+POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|
+PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!|
+GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer
+POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
+GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||

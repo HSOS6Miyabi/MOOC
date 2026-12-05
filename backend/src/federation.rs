@@ -1,0 +1,629 @@
+use crate::{
+    App,
+    domain::{Result, bad, forbidden, missing, required},
+    local_accounts::{admin, audit},
+    runtime_settings::RuntimeSettings,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue},
+    response::Redirect,
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::Utc;
+use ring::signature;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use url::Url;
+use uuid::Uuid;
+
+#[derive(sqlx::FromRow)]
+struct Provider {
+    id: Uuid,
+    protocol: String,
+    label: String,
+    enabled: bool,
+    settings: Value,
+    revision: Uuid,
+}
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/admin/identity-providers", get(list).post(create))
+        .route(
+            "/admin/identity-providers/{id}",
+            axum::routing::patch(update),
+        )
+        .route("/admin/identity-providers/{id}/test", post(test))
+        .route("/auth/ldap/{id}", post(ldap_login))
+        .route("/auth/oidc/{id}", get(start))
+        .route("/auth/oidc/{id}/callback", get(callback))
+}
+
+fn endpoint(value: &str) -> Result<Url> {
+    let url = Url::parse(value).map_err(|_| bad("认证服务地址无效"))?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(bad("OIDC 服务须使用 HTTPS 地址"));
+    }
+    Ok(url)
+}
+
+fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
+    if !settings.is_object() {
+        return Err(bad("认证源配置无效"));
+    }
+    match protocol {
+        "ldap" => {
+            let config = RuntimeSettings::isolated_ldap(settings)?;
+            if config.text("LDAP_URL").is_empty()
+                || config.text("LDAP_BASE_DN").is_empty()
+                || config.flag("LDAP_ALLOW_INSECURE")
+                || config.text("LDAP_BIND_DN").is_empty()
+                    != config.text("LDAP_BIND_PASSWORD").is_empty()
+            {
+                return Err(bad(
+                    "LDAP 须配置目录地址、查询根目录和完整的查询凭据，并使用 TLS",
+                ));
+            }
+        }
+        "oidc" | "saml" => {
+            let issuer = endpoint(required(settings, "issuer")?)?;
+            if issuer.query().is_some() {
+                return Err(bad("Issuer 不得包含查询参数"));
+            }
+            required(settings, "client_id")?;
+            required(settings, "client_secret")?;
+            if protocol == "saml" {
+                required(settings, "idp_hint")?;
+            }
+            let method = settings["token_auth_method"]
+                .as_str()
+                .unwrap_or("client_secret_basic");
+            if !matches!(method, "client_secret_basic" | "client_secret_post") {
+                return Err(bad("不支持此令牌端点认证方式"));
+            }
+        }
+        _ => return Err(bad("认证协议无效")),
+    }
+    Ok(())
+}
+
+fn sanitized(provider: &Provider, app: &App) -> Value {
+    let mut settings = provider.settings.clone();
+    if let Some(values) = settings.as_object_mut() {
+        for name in ["LDAP_BIND_PASSWORD", "client_secret"] {
+            let configured = values
+                .remove(name)
+                .and_then(|v| v.as_str().map(|s| !s.is_empty()))
+                .unwrap_or(false);
+            values.insert(format!("{name}_configured"), json!(configured));
+        }
+    }
+    json!({"id":provider.id,"protocol":provider.protocol,"label":provider.label,"enabled":provider.enabled,"settings":settings,"callback_url":format!("{}/api/v1/auth/oidc/{}/callback",app.public_url.trim_end_matches('/'),provider.id)})
+}
+
+async fn providers(app: &App) -> Result<Vec<Provider>> {
+    Ok(sqlx::query_as("SELECT id,protocol,label,enabled,settings,revision FROM identity_providers ORDER BY created_at,id").fetch_all(&app.db).await?)
+}
+
+async fn provider(app: &App, id: Uuid) -> Result<Provider> {
+    sqlx::query_as(
+        "SELECT id,protocol,label,enabled,settings,revision FROM identity_providers WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)
+}
+
+pub(crate) async fn public_sources(app: &App) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'label',label,'protocol',protocol) FROM identity_providers WHERE enabled ORDER BY created_at,id").fetch_all(&app.db).await?)
+}
+
+async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let items = providers(&app)
+        .await?
+        .iter()
+        .map(|p| sanitized(p, &app))
+        .collect::<Vec<_>>();
+    Ok(Json(json!({"items":items})))
+}
+
+async fn create(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let actor = admin(&app, &headers).await?;
+    let protocol = required(&body, "protocol")?;
+    let label = required(&body, "label")?;
+    if label.chars().count() > 100 {
+        return Err(bad("认证源名称过长"));
+    }
+    let raw = &body["settings"];
+    validate_settings(protocol, raw)?;
+    let settings = if protocol == "ldap" {
+        RuntimeSettings::ldap_provider_values(raw)?
+    } else {
+        raw.clone()
+    };
+    let id = Uuid::new_v4();
+    let mut tx = app.db.begin().await?;
+    sqlx::query("INSERT INTO identity_providers(id,protocol,label,settings,revision) VALUES($1,$2,$3,$4,$5)")
+        .bind(id).bind(protocol).bind(label).bind(&settings).bind(Uuid::new_v4()).execute(&mut *tx).await?;
+    audit(
+        &mut tx,
+        actor.id,
+        "identity_provider_created",
+        json!({"provider_id":id,"protocol":protocol}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(sanitized(&provider(&app, id).await?, &app)))
+}
+
+async fn update(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let actor = admin(&app, &headers).await?;
+    let old = provider(&app, id).await?;
+    let label = body["label"].as_str().unwrap_or(&old.label).trim();
+    if label.is_empty() || label.chars().count() > 100 {
+        return Err(bad("认证源名称无效"));
+    }
+    let enabled = body["enabled"].as_bool().unwrap_or(old.enabled);
+    let mut settings = if old.protocol == "ldap" {
+        RuntimeSettings::ldap_provider_values(&old.settings)?
+    } else {
+        old.settings.clone()
+    };
+    if let Some(patch) = body["settings"].as_object() {
+        for (key, value) in patch {
+            if key.ends_with("_configured") {
+                continue;
+            }
+            if matches!(
+                key.as_str(),
+                "issuer"
+                    | "client_id"
+                    | "LDAP_URL"
+                    | "LDAP_BASE_DN"
+                    | "LDAP_IDENTITY_ATTRIBUTE"
+                    | "idp_hint"
+            ) && settings.get(key) != Some(value)
+            {
+                return Err(bad("认证源身份标识配置不可修改，请新建认证源"));
+            }
+            if matches!(key.as_str(), "client_secret" | "LDAP_BIND_PASSWORD")
+                && value.as_str() == Some("")
+            {
+                continue;
+            }
+            settings[key] = value.clone();
+        }
+    }
+    validate_settings(&old.protocol, &settings)?;
+    let mut tx = app.db.begin().await?;
+    let updated = sqlx::query("UPDATE identity_providers SET label=$2,enabled=$3,settings=$4,revision=$5 WHERE id=$1 AND revision=$6")
+        .bind(id).bind(label).bind(enabled).bind(settings).bind(Uuid::new_v4()).bind(old.revision).execute(&mut *tx).await?;
+    if updated.rows_affected() != 1 {
+        return Err(bad("认证源已被修改，请刷新页面"));
+    }
+    audit(
+        &mut tx,
+        actor.id,
+        "identity_provider_updated",
+        json!({"provider_id":id,"enabled":enabled}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(sanitized(&provider(&app, id).await?, &app)))
+}
+
+fn client() -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20));
+    if let Ok(path) = std::env::var("IDENTITY_CA_FILE") {
+        let pem = std::fs::read(path).map_err(anyhow::Error::from)?;
+        let certificate = reqwest::Certificate::from_pem(&pem).map_err(anyhow::Error::from)?;
+        builder = builder.add_root_certificate(certificate);
+    }
+    builder
+        .build()
+        .map_err(anyhow::Error::from)
+        .map_err(Into::into)
+}
+
+async fn discovery(http: &reqwest::Client, settings: &Value) -> Result<Value> {
+    let issuer = required(settings, "issuer")?;
+    endpoint(issuer)?;
+    let response = http
+        .get(format!(
+            "{}/.well-known/openid-configuration",
+            issuer.trim_end_matches('/')
+        ))
+        .send()
+        .await
+        .map_err(anyhow::Error::from)?
+        .error_for_status()
+        .map_err(anyhow::Error::from)?;
+    let data: Value = response.json().await.map_err(anyhow::Error::from)?;
+    if data["issuer"].as_str() != Some(issuer) {
+        return Err(bad("OIDC Issuer 与发现文档不一致"));
+    }
+    for key in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
+        endpoint(required(&data, key)?)?;
+    }
+    if let Some(algorithms) = data["id_token_signing_alg_values_supported"].as_array() {
+        if !algorithms.iter().any(|alg| alg == "RS256") {
+            return Err(bad("认证服务必须支持 RS256 签名"));
+        }
+    }
+    if let Some(methods) = data["code_challenge_methods_supported"].as_array() {
+        if !methods.iter().any(|m| m == "S256") {
+            return Err(bad("认证服务必须支持 PKCE S256"));
+        }
+    }
+    Ok(data)
+}
+
+async fn test(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let source = provider(&app, id).await?;
+    validate_settings(&source.protocol, &source.settings)?;
+    if source.protocol == "ldap" {
+        if !crate::identity::test_ldap(&RuntimeSettings::isolated_ldap(&source.settings)?).await {
+            return Err(bad("LDAP 连接或目录查询失败"));
+        }
+    } else {
+        let http = client()?;
+        let info = discovery(&http, &source.settings).await?;
+        let keys: Value = http
+            .get(required(&info, "jwks_uri")?)
+            .send()
+            .await
+            .map_err(anyhow::Error::from)?
+            .error_for_status()
+            .map_err(anyhow::Error::from)?
+            .json()
+            .await
+            .map_err(anyhow::Error::from)?;
+        if !keys["keys"]
+            .as_array()
+            .is_some_and(|k| k.iter().any(|v| v["kty"] == "RSA"))
+        {
+            return Err(bad("OIDC 服务未公布 RSA 公钥"));
+        }
+    }
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn ldap_login(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let source = provider(&app, id).await?;
+    if !source.enabled || source.protocol != "ldap" {
+        return Err(forbidden());
+    }
+    let username = required(&body, "username")?;
+    let password = body["password"].as_str().unwrap_or("");
+    if username.len() > 200 || password.is_empty() || password.len() > 1024 {
+        return Err(forbidden());
+    }
+    let config = RuntimeSettings::isolated_ldap(&source.settings)?;
+    let attrs = tokio::time::timeout(
+        Duration::from_secs(20),
+        crate::identity::directory(&config, username, Some(password)),
+    )
+    .await
+    .map_err(|_| forbidden())?
+    .map_err(|_| forbidden())?;
+    let canonical = attrs
+        .get("_username")
+        .and_then(|v| v.first())
+        .ok_or_else(forbidden)?;
+    if canonical.is_empty() || canonical.len() > 200 || canonical.chars().any(char::is_control) {
+        return Err(forbidden());
+    }
+    let namespace = format!("ldap:{id}");
+    let account = format!("{namespace}:{canonical}");
+    let current = provider(&app, id).await?;
+    if current.revision != source.revision || !current.enabled {
+        return Err(forbidden());
+    }
+    let user =
+        crate::identity::upsert_account(&app, &account, &namespace, username, attrs, "refresh")
+            .await?;
+    crate::identity::session(&app, user, &headers).await
+}
+
+fn random() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+#[derive(Deserialize)]
+struct Start {
+    return_to: Option<String>,
+}
+
+async fn start(
+    State(app): State<Arc<App>>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<Start>,
+) -> Result<(HeaderMap, Redirect)> {
+    let source = provider(&app, id).await?;
+    if !source.enabled || !matches!(source.protocol.as_str(), "oidc" | "saml") {
+        return Err(forbidden());
+    }
+    let http = client()?;
+    let info = discovery(&http, &source.settings).await?;
+    let state = random();
+    let nonce = random();
+    let verifier = random();
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let callback = format!(
+        "{}/api/v1/auth/oidc/{id}/callback",
+        app.public_url.trim_end_matches('/')
+    );
+    let return_to = crate::identity::cas_return_to(query.return_to.as_deref());
+    sqlx::query("DELETE FROM oidc_login_flows WHERE expires_at<=now()")
+        .execute(&app.db)
+        .await?;
+    sqlx::query("INSERT INTO oidc_login_flows(state,provider_id,revision,verifier,nonce,return_to,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes')")
+        .bind(&state).bind(id).bind(source.revision).bind(&verifier).bind(&nonce).bind(return_to).execute(&app.db).await?;
+    let mut url = endpoint(required(&info, "authorization_endpoint")?)?;
+    url.query_pairs_mut()
+        .append_pair("client_id", required(&source.settings, "client_id")?)
+        .append_pair("response_type", "code")
+        .append_pair("scope", "openid profile email")
+        .append_pair("redirect_uri", &callback)
+        .append_pair("state", &state)
+        .append_pair("nonce", &nonce)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    if source.protocol == "saml" {
+        url.query_pairs_mut()
+            .append_pair("kc_idp_hint", required(&source.settings, "idp_hint")?);
+    }
+    let mut headers = HeaderMap::new();
+    let secure = if app.public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    headers.insert("set-cookie", HeaderValue::from_str(&format!("smartcourse_oidc={state}; Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=300{secure}")).map_err(|_| bad("登录状态创建失败"))?);
+    Ok((headers, Redirect::to(url.as_str())))
+}
+
+fn validate_token(
+    token: &str,
+    keys: &Value,
+    issuer: &str,
+    client_id: &str,
+    nonce: &str,
+) -> Result<Value> {
+    let parts: Vec<&str> = token.split('.').collect();
+    if parts.len() != 3 || token.len() > 65536 {
+        return Err(forbidden());
+    }
+    let decode = |value: &str| URL_SAFE_NO_PAD.decode(value).map_err(|_| forbidden());
+    let header: Value = serde_json::from_slice(&decode(parts[0])?).map_err(|_| forbidden())?;
+    if header["alg"] != "RS256" || header.get("crit").is_some() {
+        return Err(forbidden());
+    }
+    let kid = header["kid"].as_str().ok_or_else(forbidden)?;
+    let mut candidates = keys["keys"]
+        .as_array()
+        .ok_or_else(forbidden)?
+        .iter()
+        .filter(|key| {
+            key["kid"].as_str() == Some(kid)
+                && key["kty"] == "RSA"
+                && key["use"].as_str().is_none_or(|v| v == "sig")
+                && key["alg"].as_str().is_none_or(|v| v == "RS256")
+        });
+    let key = candidates.next().ok_or_else(forbidden)?;
+    if candidates.next().is_some() {
+        return Err(forbidden());
+    }
+    let n = decode(key["n"].as_str().ok_or_else(forbidden)?)?;
+    let e = decode(key["e"].as_str().ok_or_else(forbidden)?)?;
+    let signed = format!("{}.{}", parts[0], parts[1]);
+    signature::RsaPublicKeyComponents { n: &n, e: &e }
+        .verify(
+            &signature::RSA_PKCS1_2048_8192_SHA256,
+            signed.as_bytes(),
+            &decode(parts[2])?,
+        )
+        .map_err(|_| forbidden())?;
+    let claims: Value = serde_json::from_slice(&decode(parts[1])?).map_err(|_| forbidden())?;
+    let audiences = match &claims["aud"] {
+        Value::String(s) => vec![s.as_str()],
+        Value::Array(values) => values
+            .iter()
+            .map(|v| v.as_str().ok_or_else(forbidden))
+            .collect::<Result<Vec<_>>>()?,
+        _ => return Err(forbidden()),
+    };
+    let now = Utc::now().timestamp();
+    let expires = claims["exp"].as_i64().ok_or_else(forbidden)?;
+    let issued = claims["iat"].as_i64().ok_or_else(forbidden)?;
+    let subject = claims["sub"].as_str().ok_or_else(forbidden)?;
+    if claims["iss"].as_str() != Some(issuer)
+        || !audiences.contains(&client_id)
+        || (audiences.len() > 1 && claims["azp"].as_str() != Some(client_id))
+        || claims["azp"].as_str().is_some_and(|azp| azp != client_id)
+        || claims["nonce"].as_str() != Some(nonce)
+        || expires <= now
+        || issued > now + 60
+        || issued < now - 600
+        || claims["nbf"].as_i64().is_some_and(|v| v > now + 60)
+        || subject.is_empty()
+        || subject.len() > 255
+        || !subject.is_ascii()
+        || subject.chars().any(char::is_control)
+    {
+        return Err(forbidden());
+    }
+    Ok(claims)
+}
+
+#[derive(Deserialize)]
+struct Callback {
+    state: String,
+    code: String,
+}
+
+async fn callback(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(query): Query<Callback>,
+) -> Result<(HeaderMap, Redirect)> {
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            v.split(';')
+                .find_map(|s| s.trim().strip_prefix("smartcourse_oidc="))
+        });
+    if cookie != Some(query.state.as_str()) || query.code.len() > 4096 {
+        return Err(forbidden());
+    }
+    let source = provider(&app, id).await?;
+    if !source.enabled || !matches!(source.protocol.as_str(), "oidc" | "saml") {
+        return Err(forbidden());
+    }
+    let (verifier, nonce, return_to): (String, String, String) = sqlx::query_as("DELETE FROM oidc_login_flows WHERE state=$1 AND provider_id=$2 AND revision=$3 AND expires_at>now() RETURNING verifier,nonce,return_to")
+        .bind(&query.state).bind(id).bind(source.revision).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
+    let http = client()?;
+    let info = discovery(&http, &source.settings).await?;
+    let client_id = required(&source.settings, "client_id")?;
+    let secret = required(&source.settings, "client_secret")?;
+    let callback = format!(
+        "{}/api/v1/auth/oidc/{id}/callback",
+        app.public_url.trim_end_matches('/')
+    );
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("code", query.code.as_str()),
+        ("redirect_uri", callback.as_str()),
+        ("code_verifier", verifier.as_str()),
+    ];
+    let mut request = http.post(required(&info, "token_endpoint")?);
+    if source.settings["token_auth_method"] == "client_secret_post" {
+        form.push(("client_id", client_id));
+        form.push(("client_secret", secret));
+    } else {
+        let encode =
+            |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+        request = request.basic_auth(encode(client_id), Some(encode(secret)));
+    }
+    let token: Value = request
+        .form(&form)
+        .send()
+        .await
+        .map_err(anyhow::Error::from)?
+        .error_for_status()
+        .map_err(anyhow::Error::from)?
+        .json()
+        .await
+        .map_err(anyhow::Error::from)?;
+    let keys: Value = http
+        .get(required(&info, "jwks_uri")?)
+        .send()
+        .await
+        .map_err(anyhow::Error::from)?
+        .error_for_status()
+        .map_err(anyhow::Error::from)?
+        .json()
+        .await
+        .map_err(anyhow::Error::from)?;
+    let claims = validate_token(
+        required(&token, "id_token")?,
+        &keys,
+        required(&source.settings, "issuer")?,
+        client_id,
+        &nonce,
+    )?;
+    let subject = claims["sub"].as_str().ok_or_else(forbidden)?;
+    // The provider and immutable subject identify the account. Email and display name never authorize linking.
+    let namespace = format!("oidc:{id}");
+    let account = format!("{namespace}:{}", URL_SAFE_NO_PAD.encode(subject));
+    let mut attrs = HashMap::new();
+    for (claim, field) in [
+        ("name", "displayName"),
+        ("email", "mail"),
+        ("phone_number", "phone"),
+        ("student_no", "employeeNumber"),
+        ("department", "departmentNumber"),
+    ] {
+        if claim == "email" && claims["email_verified"] != true {
+            continue;
+        }
+        if let Some(value) = claims[claim]
+            .as_str()
+            .filter(|s| s.chars().count() <= 200 && !s.chars().any(char::is_control))
+        {
+            attrs.insert(field.to_owned(), vec![value.to_owned()]);
+        }
+    }
+    let label = claims["preferred_username"]
+        .as_str()
+        .filter(|s| s.len() <= 200 && !s.chars().any(char::is_control))
+        .unwrap_or(subject);
+    let current = provider(&app, id).await?;
+    if current.revision != source.revision || !current.enabled {
+        return Err(forbidden());
+    }
+    let user = crate::identity::upsert_account(&app, &account, &namespace, label, attrs, "refresh")
+        .await?;
+    let (headers, _) = crate::identity::session(&app, user, &headers).await?;
+    Ok((
+        headers,
+        Redirect::to(&crate::identity::cas_return_to(Some(&return_to))),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn federation_rejects_insecure_and_invalid_urls() {
+        assert!(endpoint("https://identity.example/realms/school").is_ok());
+        assert!(endpoint("http://identity.example").is_err());
+        assert!(endpoint("https://user:secret@identity.example").is_err());
+        assert!(
+            validate_token(
+                "a.b.c",
+                &json!({}),
+                "https://identity.example",
+                "app",
+                "nonce"
+            )
+            .is_err()
+        );
+    }
+}

@@ -8,6 +8,16 @@
 
 验证：[认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/job/145745822985)通过 65 项浏览器与 HTTP 检查及 3 项 Rust 单元测试；专项是主 CI 发布前的必要测试。
 
+## 机构认证、课程模板及教学报表
+
+- 本地教师和学生账号、加盐密码验证、登录失败限制、密码修改与管理员重置。
+- 独立 LDAP 认证源、OIDC 授权码认证及 Keycloak SAML 身份代理；账号合并、原身份绑定及审计记录。
+- 个人和机构共享课程模板、教学内容快照、选择性复用、附件引用保留。
+- 自动生成周报、月报和学期报告，支持自定义日期、时区、教学班范围、全校统计、分维度表格和导出。
+- 配置说明见 [机构账号、课程模板与教学报表](INSTITUTION_MANAGEMENT.md)。专项测试入口：`tests/institution_management.integration.py`。
+- 验证：机构管理 HTTP 专项 85 项、OIDC 与 SAML 身份代理协议专项 98 项、浏览器专项 64 项全部通过；已检查桌面端和移动端的 26 张实际运行截图。两个独立 OpenLDAP 认证源的 StartTLS 登录和身份隔离、多因素认证、账号合并、模板复用及定时报表均通过测试。
+- 验证记录：[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349846)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349817)、[附件引用与保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349882)、[界面截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349846/artifacts/15946623779)。合并记录见 [PR #73](https://github.com/HSOS6Miyabi/MOOC/pull/73)。
+
 ## 成绩计算、AI 管理与消息通知（2026-12-05）
 
 - 教学班统计页面支持作业、实验、考试的权重设置、缺考处理、等级转换、综合成绩及 CSV 导出。

@@ -14,6 +14,7 @@
 - [交接说明](docs/HANDOVER.md)
 - [部署与恢复](docs/DEPLOYMENT.md)
 - [接口说明](docs/API.md)
+- [机构账号、课程模板与教学报表](docs/INSTITUTION_MANAGEMENT.md)
 
 系统包含教学班、CAS/LDAP、共享课程与资料、Markdown 编辑、图片和 Office 预览、视频处理、讨论、作业考试、异步 Java 21 判题、代码质量审阅、相似度分析、AI 助教、Dify 知识库接入、智慧学情分析、智能预警与教学干预、AI 教师工作台、课程建设指标、系统管理、跨教学班事务中心和安全考试。实际测试状态以实施台账和测试记录为准。
 

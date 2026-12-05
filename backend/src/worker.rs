@@ -28,6 +28,15 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut tasks = tokio::task::JoinSet::new();
     let mut maintenance = tokio::task::JoinSet::new();
     if media {
+        let report_app = app.clone();
+        maintenance.spawn(async move {
+            loop {
+                if let Err(error) = crate::teaching_reports::generate_due(&report_app).await {
+                    tracing::warn!(error=?error, "scheduled teaching report generation deferred");
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
         let retention_app = app.clone();
         maintenance.spawn(async move {
             loop {

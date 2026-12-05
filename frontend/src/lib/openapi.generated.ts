@@ -17,8 +17,18 @@ export type ApiPath =
   | "/admin/classrooms"
   | "/admin/collections"
   | "/admin/directory"
+  | "/admin/identity-merge"
+  | "/admin/identity-providers"
+  | "/admin/identity-providers/{id}"
+  | "/admin/identity-providers/{id}/test"
   | "/admin/jobs"
+  | "/admin/local-accounts"
+  | "/admin/local-accounts/{name}/password"
   | "/admin/overview"
+  | "/admin/report-schedules"
+  | "/admin/report-schedules/{id}"
+  | "/admin/reports"
+  | "/admin/reports/{id}"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
   | "/admin/security/accounts/{id}"
@@ -36,6 +46,7 @@ export type ApiPath =
   | "/admin/storage/default"
   | "/admin/users"
   | "/admin/users/{user}/details"
+  | "/admin/users/{user}/identities"
   | "/admin/users/{user}/profile"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
@@ -82,7 +93,11 @@ export type ApiPath =
   | "/auth/cas/callback"
   | "/auth/cas/callback/{source}"
   | "/auth/ldap"
+  | "/auth/ldap/{id}"
+  | "/auth/local"
   | "/auth/logout"
+  | "/auth/oidc/{id}"
+  | "/auth/oidc/{id}/callback"
   | "/auth/options"
   | "/classes"
   | "/classes/{class}/assessment-statistics"
@@ -130,6 +145,9 @@ export type ApiPath =
   | "/collections/{id}/items"
   | "/collections/{id}/items/{item}"
   | "/collections/{id}/items/{item}/revisions"
+  | "/course-templates"
+  | "/course-templates/{id}"
+  | "/course-templates/{id}/instantiate"
   | "/health"
   | "/jobs/{id}"
   | "/jobs/{id}/cancel"
@@ -137,6 +155,8 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/local-credentials"
+  | "/me/local-credentials/password"
   | "/me/mfa"
   | "/me/mfa/factors/{id}"
   | "/me/mfa/passkey/finish"
@@ -184,8 +204,18 @@ export interface ApiMethodMap {
   "/admin/classrooms": "GET";
   "/admin/collections": "GET";
   "/admin/directory": "GET";
+  "/admin/identity-merge": "POST";
+  "/admin/identity-providers": "GET" | "POST";
+  "/admin/identity-providers/{id}": "PATCH";
+  "/admin/identity-providers/{id}/test": "POST";
   "/admin/jobs": "GET";
+  "/admin/local-accounts": "GET" | "POST";
+  "/admin/local-accounts/{name}/password": "POST";
   "/admin/overview": "GET";
+  "/admin/report-schedules": "GET" | "POST";
+  "/admin/report-schedules/{id}": "PATCH";
+  "/admin/reports": "GET" | "POST";
+  "/admin/reports/{id}": "GET";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
   "/admin/security/accounts/{id}": "PATCH";
@@ -203,6 +233,7 @@ export interface ApiMethodMap {
   "/admin/storage/default": "POST";
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/details": "GET";
+  "/admin/users/{user}/identities": "GET";
   "/admin/users/{user}/profile": "GET" | "PATCH";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
@@ -249,7 +280,11 @@ export interface ApiMethodMap {
   "/auth/cas/callback": "GET";
   "/auth/cas/callback/{source}": "GET";
   "/auth/ldap": "POST";
+  "/auth/ldap/{id}": "POST";
+  "/auth/local": "POST";
   "/auth/logout": "POST";
+  "/auth/oidc/{id}": "GET";
+  "/auth/oidc/{id}/callback": "GET";
   "/auth/options": "GET";
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
@@ -297,6 +332,9 @@ export interface ApiMethodMap {
   "/collections/{id}/items": "GET" | "POST";
   "/collections/{id}/items/{item}": "PATCH";
   "/collections/{id}/items/{item}/revisions": "GET";
+  "/course-templates": "GET" | "POST";
+  "/course-templates/{id}": "PATCH";
+  "/course-templates/{id}/instantiate": "POST";
   "/health": "GET";
   "/jobs/{id}": "GET";
   "/jobs/{id}/cancel": "POST";
@@ -304,6 +342,8 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/local-credentials": "GET";
+  "/me/local-credentials/password": "POST";
   "/me/mfa": "GET";
   "/me/mfa/factors/{id}": "DELETE";
   "/me/mfa/passkey/finish": "POST";
