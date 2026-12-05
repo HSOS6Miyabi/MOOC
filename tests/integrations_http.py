@@ -29,8 +29,9 @@ def sql(statement):
     ).strip()
 
 
-def request(method, path, expected, *, cookie=None, token=None, data=None, origin=None, raw=None):
+def request(method, path, expected, *, cookie=None, token=None, data=None, origin=None, raw=None, extra_headers=None):
     headers = {"Accept": "application/json, text/event-stream"}
+    headers.update(extra_headers or {})
     if cookie:
         headers["Cookie"] = "smartcourse_session=" + cookie
     if token:
@@ -57,6 +58,23 @@ def rpc(token, method, params=None, expected=200):
     return request("POST", "/mcp", expected, token=token, data={
         "jsonrpc": "2.0", "id": 1, "method": method, "params": params or {},
     })
+
+
+def modern_rpc(token, method, params=None, expected=200, version="2026-07-28", overrides=None):
+    params = dict(params or {})
+    params["_meta"] = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientInfo": {"name":"integration-test","version":"1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    headers = {"MCP-Protocol-Version":version,"Mcp-Method":method}
+    if method == "tools/call":
+        headers["Mcp-Name"] = params["name"]
+    elif method == "resources/read":
+        headers["Mcp-Name"] = params["uri"]
+    headers.update(overrides or {})
+    return request("POST", "/mcp", expected, token=token, extra_headers=headers,
+                   data={"jsonrpc":"2.0","id":2,"method":method,"params":params})
 
 
 def call(token, name, arguments, expected=200):
@@ -138,6 +156,15 @@ def main():
         names = {t["name"] for t in tools}
         check("get_classes" in names and "post_classes" in names and not any("admin_" in n for n in names), "teacher MCP tool discovery")
         check(len(names) == len(tools), "unique MCP names")
+        check("get_classes_id_members" not in names, "unavailable class management hidden from new teacher")
+        check("x-smartcourse-guide" in teacher_spec, "OpenAPI includes AI workflow guide")
+        modern = modern_rpc(teacher_token, "server/discover")["result"]
+        check("2026-07-28" in modern["supportedVersions"] and modern["resultType"] == "complete", "modern MCP discovery")
+        check({t["name"] for t in modern_rpc(teacher_token, "tools/list")["result"]["tools"]} == names, "modern and legacy discovery agree")
+        check(modern_rpc(teacher_token, "ping", expected=400, version="2027-01-01")["error"]["code"] == -32022, "unsupported version error")
+        check(modern_rpc(teacher_token, "tools/list", expected=400, overrides={"Mcp-Method":"ping"})["error"]["code"] == -32020, "header mismatch rejected")
+        check(modern_rpc(teacher_token, "tools/call", {"name":"get_classes"}, expected=400, overrides={"Mcp-Name":"get_admin_users"})["error"]["code"] == -32020, "tool name header mismatch rejected")
+        check(modern_rpc(teacher_token, "tools/call", {"name":"get_classes"})["result"]["structuredContent"]["status"] == 200, "modern MCP tool invocation")
         check({t["name"] for t in rpc(admin_token, "tools/list")["result"]["tools"]} > names, "administrator tools include teacher operations")
         guide = rpc(teacher_token, "resources/read", {"uri":"smartcourse://guide"})["result"]["contents"][0]
         check("Workflows" in guide["text"], "AI-readable workflow guide")
@@ -146,15 +173,23 @@ def main():
         check(rpc(teacher_token, "missing")["error"]["code"] == -32601, "unknown RPC method")
         check(request("POST", "/mcp", 200, token=teacher_token, raw=b"{")["error"]["code"] == -32700, "malformed JSON")
         call(teacher_token, "get_admin_users", {}, 403)
-        call(teacher_token, "get_classes_id", {"path":{"id":"../admin/users"}}, 400)
         call(teacher_token, "post_classes", {}, 400)
         created = call(teacher_token, "post_classes", {"body":{"name":"MCP teaching class"}}, 201)
         classroom = created["id"]
+        current_spec = request("GET", "/openapi.json", 200, token=teacher_token)
+        manager_op = current_spec["paths"]["/classes/{id}/members"]["get"]
+        check(manager_op["parameters"][0]["schema"]["enum"] == [classroom], "class scope follows newly acquired membership")
+        call(teacher_token, "get_classes_id", {"path":{"id":"../admin/users"}}, 400)
         result = call(teacher_token, "get_classes", {})
         check(any(c["id"] == classroom for c in result["items"]), "MCP created class is visible")
         call(teacher_token, "get_classes_id_members", {"path":{"id":other_class}}, 403)
         call(teacher_token, "post_classes_id_members", {"path":{"id":classroom},"body":{"username":"int-student-"+suffix,"role":"student","status":"active"}})
         call(teacher_token, "get_classes_class_statistics", {"path":{"class":classroom}})
+        sql(f"UPDATE members SET role='student' WHERE class_id='{classroom}' AND user_id='{teacher}'")
+        check("get_classes_id_members" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "class role change removes management tools")
+        request("GET", "/classes/"+classroom+"/members", 403, token=teacher_token)
+        sql(f"UPDATE members SET role='teacher' WHERE class_id='{classroom}' AND user_id='{teacher}'")
+        check("get_classes_id_members" in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "restored class role restores management tools")
         collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}})
         collection_id = collection["id"]
         call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})
@@ -169,6 +204,16 @@ def main():
         request("GET", "/admin/users", 200, token=teacher_token)
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"teacher"})
         request("GET", "/admin/users", 403, token=teacher_token)
+        # Each personal credential has a distinct assessment session identity.
+        second = issue(teacher_cookie, "second session")
+        ordinary_exam = call(teacher_token, "post_classes_class_assessments", {"path":{"class":classroom},"body":{
+            "title":"MCP session isolation","mode":"exam","published":True,
+            "config":{"single_session":True,"duration_minutes":30},
+            "questions":[{"id":"q1","type":"open","prompt":"Explain the protocol","points":10}],
+        }})["id"]
+        call(teacher_token, "post_assessments_id_start", {"path":{"id":ordinary_exam}})
+        call(second["token"], "post_assessments_id_start", {"path":{"id":ordinary_exam}}, 409)
+        call(teacher_token, "post_assessments_id_start", {"path":{"id":ordinary_exam}})
         # A secure exam blocks even an otherwise-authorized staff credential.
         sql(f"""
             INSERT INTO assessments(id,class_id,title,mode) VALUES ('{secure_assessment}','{classroom}','Secure','exam');

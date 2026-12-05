@@ -129,11 +129,11 @@ async fn revoke(
         return Err(bad("请使用退出登录结束当前会话"));
     }
     let mut tx = app.db.begin().await?;
-    let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)")
+    let found: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE id=$1 FOR UPDATE")
         .bind(target)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-    if !found {
+    if found.is_none() {
         return Err(missing());
     }
     let count = sqlx::query("DELETE FROM sessions WHERE user_id=$1")

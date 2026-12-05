@@ -764,6 +764,15 @@ async fn detail(
 }
 
 fn session_token(headers: &HeaderMap) -> String {
+    if let Some(token) = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+        .map(|(_, token)| token)
+    {
+        return format!("integration:{}", crate::integration::hash(token));
+    }
     headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())

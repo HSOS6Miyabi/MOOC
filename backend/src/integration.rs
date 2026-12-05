@@ -31,7 +31,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/integrations/tokens/{id}", axum::routing::delete(revoke))
 }
 
-fn hash(token: &str) -> String {
+pub fn hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
@@ -68,7 +68,7 @@ async fn browser_staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = browser_staff(&app, &headers).await?;
     let items: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at,'active',revoked_at IS NULL AND expires_at>now()) FROM integration_tokens WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",
+        "SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at,'active',revoked_at IS NULL AND expires_at>now()) FROM integration_tokens WHERE user_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC, created_at DESC LIMIT 100",
     )
     .bind(user.id)
     .fetch_all(&app.db)
@@ -116,6 +116,12 @@ async fn create(
     .bind(days as i32)
     .fetch_one(&mut *tx)
     .await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'integration_token_created',$3)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(json!({"token_id":id,"name":name,"expires_at":expires_at}))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
@@ -129,16 +135,24 @@ async fn revoke(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
     let user = browser_staff(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
     let result = sqlx::query(
         "UPDATE integration_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND user_id=$2",
     )
     .bind(id)
     .bind(user.id)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'integration_token_revoked',$3)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(json!({"token_id":id}))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
