@@ -1021,7 +1021,7 @@ async (sourcePage, capture = async () => {}) => {
     singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked(),
     clipboard: await teacher.getByLabel('禁用复制粘贴').isChecked(),
     fullscreen: await teacher.getByLabel('要求全屏作答').isChecked(),
-    browser: await teacher.getByLabel('限制浏览器操作').isChecked()
+    browser: await teacher.getByLabel('限制浏览器操作及教学空间访问').isChecked()
   };
   check('switching to exam applies the one-attempt timed single-session defaults',
     examDefaults.duration === '60' && examDefaults.attempts === '1' && examDefaults.singleSession &&
