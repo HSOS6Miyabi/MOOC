@@ -4,9 +4,11 @@ use sqlx::Row;
 use uuid::Uuid;
 
 pub async fn available(app: &App) -> bool {
-    let Ok(base) = std::env::var("PISTON_URL") else {
+    let Ok(config) = crate::runtime_settings::load(app).await else {
         return false;
     };
+    let base = config.text("PISTON_URL");
+    let version = config.text("JAVA_RUNTIME_VERSION");
     if base.is_empty() {
         return false;
     }
@@ -21,7 +23,7 @@ pub async fn available(app: &App) -> bool {
             return runtimes.as_array().is_some_and(|values| {
                 values.iter().any(|v| {
                     v["language"] == "java"
-                        && v["version"].as_str().is_some_and(|s| s.starts_with("21."))
+                        && v["version"].as_str() == Some(version.as_str())
                 })
             });
         }
@@ -65,8 +67,12 @@ async fn execute(
     time: i64,
     memory: i64,
 ) -> anyhow::Result<Value> {
-    let base = std::env::var("PISTON_URL")?;
-    let version = std::env::var("JAVA_RUNTIME_VERSION").unwrap_or("21.0.0".into());
+    let config = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let base = config.text("PISTON_URL");
+    anyhow::ensure!(!base.is_empty(), "尚未配置判题服务");
+    let version = config.text("JAVA_RUNTIME_VERSION");
     let request = json!({"language":"java","version":version,"files":source,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
     let response = app
         .http

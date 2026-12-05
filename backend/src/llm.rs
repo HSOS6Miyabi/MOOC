@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 enum GateCommand {
     Acquire {
         priority: i32,
+        limit: usize,
         grant: oneshot::Sender<ModelPermit>,
     },
     Release,
@@ -64,20 +65,17 @@ static MODEL_GATE: OnceLock<mpsc::UnboundedSender<GateCommand>> = OnceLock::new(
 fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
     MODEL_GATE
         .get_or_init(|| {
-            let limit = std::env::var("AI_MODEL_CONCURRENCY")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(4)
-                .clamp(1, 32);
             let (sender, mut receiver) = mpsc::unbounded_channel::<GateCommand>();
             let scheduler_sender = sender.clone();
             tokio::spawn(async move {
                 let mut active = 0usize;
+                let mut limit = 1usize;
                 let mut sequence = 0u64;
                 let mut waiting = BinaryHeap::<Waiter>::new();
                 while let Some(command) = receiver.recv().await {
                     match command {
-                        GateCommand::Acquire { priority, grant } => {
+                        GateCommand::Acquire { priority, limit: configured_limit, grant } => {
+                            limit = configured_limit;
                             waiting.push(Waiter {
                                 priority,
                                 sequence,
@@ -110,12 +108,13 @@ fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
         .clone()
 }
 
-async fn model_permit(priority: i32) -> Result<ModelPermit> {
+async fn model_permit(priority: i32, limit: usize) -> Result<ModelPermit> {
     let sender = model_gate();
     let (grant, receiver) = oneshot::channel();
     sender
         .send(GateCommand::Acquire {
             priority: priority.clamp(-100, 100),
+            limit,
             grant,
         })
         .map_err(|_| unavailable())?;
@@ -151,7 +150,8 @@ pub async fn complete_with_priority(
     tokens: u32,
     priority: i32,
 ) -> Result<String> {
-    let _permit = model_permit(priority).await?;
+    let runtime = crate::runtime_settings::load(app).await?;
+    let _permit = model_permit(priority, runtime.number("AI_MODEL_CONCURRENCY") as usize).await?;
     let config = crate::settings::ai_runtime(app).await?;
     if config.base_url.trim().is_empty() {
         return Err(bad("尚未配置 AI 服务"));

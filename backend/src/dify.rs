@@ -45,12 +45,13 @@ fn normalize(raw: &str) -> Option<String> {
     Some(url.as_str().trim_end_matches('/').to_owned())
 }
 
-fn allowed_urls() -> Vec<String> {
-    std::env::var("DIFY_ALLOWED_BASE_URLS")
-        .unwrap_or_default()
-        .split(',')
+async fn allowed_urls(app: &App) -> Result<Vec<String>> {
+    Ok(crate::runtime_settings::load(app)
+        .await?
+        .text("DIFY_ALLOWED_BASE_URLS")
+        .split([',', '\n', '\r'])
         .filter_map(normalize)
-        .collect()
+        .collect())
 }
 
 async fn stored(app: &App, class: Uuid) -> Result<Option<Config>> {
@@ -84,7 +85,7 @@ async fn read(
     if let Some(config) = config {
         value = json!({"enabled":config.enabled,"base_url":config.base_url,"mode":config.mode,"dataset_id":config.dataset_id,"api_key_configured":!config.api_key.is_empty(),"inputs":config.inputs});
     }
-    value["allowed_base_urls"] = json!(allowed_urls());
+    value["allowed_base_urls"] = json!(allowed_urls(&app).await?);
     Ok(Json(value))
 }
 
@@ -104,13 +105,14 @@ async fn update(
         return Err(bad("Dify 接入方式无效"));
     }
     let previous = stored(&app, class).await?;
+    let allowed = allowed_urls(&app).await?;
     let raw_url = body["base_url"].as_str().unwrap_or("");
     let base_url = if !enabled && raw_url.is_empty() {
         String::new()
     } else {
         normalize(raw_url)
             .filter(|url| {
-                allowed_urls().contains(url)
+                allowed.contains(url)
                     || (!enabled && previous.as_ref().is_some_and(|old| old.base_url == *url))
             })
             .ok_or(bad("请选择管理员批准的 Dify API 地址"))?
@@ -152,8 +154,8 @@ fn upstream_error(message: &str) -> Error {
     Error(StatusCode::BAD_GATEWAY, message.into())
 }
 
-async fn call(config: &Config, endpoint: &str, body: Value) -> Result<Value> {
-    if !allowed_urls().contains(&config.base_url) || config.api_key.is_empty() {
+async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result<Value> {
+    if !allowed_urls(app).await?.contains(&config.base_url) || config.api_key.is_empty() {
         return Err(bad("Dify 地址未获批准或尚未配置密钥"));
     }
     let client = reqwest::Client::builder()
@@ -206,10 +208,11 @@ fn retrieval_sources(value: &Value) -> Result<Vec<Value>> {
     }).collect())
 }
 
-pub async fn retrieve(config: &Config, query: &str) -> Result<Vec<Value>> {
+pub async fn retrieve(app: &App, config: &Config, query: &str) -> Result<Vec<Value>> {
     let dataset = config.dataset_id.ok_or(bad("尚未配置 Dify 知识库"))?;
     let query: String = query.chars().take(250).collect();
     let value = call(
+        app,
         config,
         &format!("/datasets/{dataset}/retrieve"),
         json!({"query":query}),
@@ -219,11 +222,12 @@ pub async fn retrieve(config: &Config, query: &str) -> Result<Vec<Value>> {
 }
 
 pub async fn chat(
+    app: &App,
     config: &Config,
     query: &str,
     conversation: Uuid,
 ) -> Result<(String, Vec<Value>)> {
-    let value = call(config, "/chat-messages", json!({"query":query,"inputs":config.inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
+    let value = call(app, config, "/chat-messages", json!({"query":query,"inputs":config.inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
     let answer = value["answer"]
         .as_str()
         .filter(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
@@ -245,12 +249,12 @@ async fn test(
         .ok_or(bad("请先保存 Dify 配置"))?;
     let query = crate::domain::required(&body, "query")?;
     if config.mode == "dataset" {
-        let sources = retrieve(&config, query).await?;
+        let sources = retrieve(&app, &config, query).await?;
         Ok(Json(
             json!({"ok":true,"count":sources.len(),"sources":sources.iter().map(|source| json!({"title":source["title"],"excerpt":clipped(&source["text"],180)})).collect::<Vec<_>>()}),
         ))
     } else {
-        let (answer, sources) = chat(&config, query, Uuid::new_v4()).await?;
+        let (answer, sources) = chat(&app, &config, query, Uuid::new_v4()).await?;
         Ok(Json(json!({"ok":true,"answer":answer,"sources":sources})))
     }
 }

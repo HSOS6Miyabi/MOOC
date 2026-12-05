@@ -273,11 +273,10 @@ async fn complete(
 }
 
 pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
-    let hours = std::env::var("UPLOAD_SESSION_RETENTION_HOURS")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 24 * 30);
+    let hours = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?
+        .number("UPLOAD_SESSION_RETENTION_HOURS");
     let mut tx = app.db.begin().await?;
     let paths:Vec<String>=sqlx::query_scalar("SELECT c.path FROM upload_chunks c JOIN uploads u ON u.id=c.upload_id WHERE u.updated_at<now()-($1::text||' hours')::interval")
         .bind(hours)
