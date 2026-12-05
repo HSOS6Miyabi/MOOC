@@ -38,9 +38,13 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                             .downcast_ref::<sqlx::Error>()
                             .and_then(sqlx::Error::as_database_error)
                             .and_then(|db| db.code())
-                            .is_some_and(|code| matches!(code.as_ref(), "55P03" | "40P01" | "40001"));
+                            .is_some_and(|code| {
+                                matches!(code.as_ref(), "55P03" | "40P01" | "40001")
+                            });
                         if contention {
-                            tracing::info!("recycle bin cleanup postponed due to database contention");
+                            tracing::info!(
+                                "recycle bin cleanup postponed due to database contention"
+                            );
                             Duration::from_secs(2)
                         } else {
                             tracing::warn!(error=?error,"recycle bin cleanup deferred");
