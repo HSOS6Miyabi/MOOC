@@ -1,5 +1,8 @@
 """Real S3 integration: redirects, provider routing, multipart and access."""
 import io
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 import os
 import pathlib
 import subprocess
@@ -12,6 +15,8 @@ import boto3
 import requests
 from PIL import Image
 from botocore.config import Config
+from botocore.exceptions import ClientError
+from generate_media_fixtures import make_fixtures, check_pdf
 
 ORIGIN = os.environ.get("PUBLIC_URL", "http://127.0.0.1:5174")
 ROOT = os.environ.get("SMARTCOURSE_API_ROOT", "http://127.0.0.1:18314")
@@ -112,10 +117,115 @@ def download(asset, data, direct=True):
         assert response.headers["Location"].startswith(ENDPOINT + "/")
         result = requests.get(response.headers["Location"], timeout=30)
         assert result.ok and result.content == data
+    result = call(path, method="HEAD", raw=True)
+    assert int(result.headers["Content-Length"]) == len(data) and not result.content
     result = call(path + "?proxy=1", raw=True)
     assert result.content == data
     result = call(path + "?proxy=1", raw=True, expected=206, headers={"Range": "bytes=1-3"})
     assert result.content == data[1:4]
+
+
+def wait_for(description, predicate, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.5)
+    raise AssertionError(f"Timeout waiting for {description}")
+
+
+def upload_bytes(name, data):
+    session = begin(name, data)
+    for position in range(session["chunks"]):
+        offset = position * session["chunk_size"]
+        part(session, position, data[offset:offset + session["chunk_size"]])
+    return finish(session)
+
+
+def ready(asset):
+    value = call("/assets/" + asset["id"] + "/metadata")
+    assert value["state"] != "failed", value
+    return value if value["state"] == "ready" else None
+
+
+def object_bytes(asset, provider, bucket, column="path"):
+    path = sql(f"SELECT {column} FROM assets WHERE id='{asset['id']}'")
+    assert path.startswith(f"s3/{provider}/"), path
+    key = "course/" + path.split("/", 2)[2]
+    return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+
+
+def test_worker(provider):
+    # The worker has a separate local storage directory and can only obtain
+    # these source files through the S3 interface.
+    fixtures = pathlib.Path(".local/s3-media-fixtures")
+    make_fixtures(fixtures)
+    activate(provider["id"])
+    documents = {}
+    for extension in ("docx", "pptx", "xlsx"):
+        name = f"sample.{extension}"
+        documents[extension] = upload_bytes(name, (fixtures / name).read_bytes())
+    source_file = fixtures / "source.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "testsrc2=size=160x120:rate=12", "-t", "2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source_file)], check=True)
+    video = upload_bytes(source_file.name, source_file.read_bytes())
+    # Subsequent jobs must use the original provider even if the default changes.
+    activate(None)
+    for extension, asset in documents.items():
+        value = wait_for(extension + " conversion", lambda: ready(asset))
+        assert value["preview_ready"], value
+        preview = call(f"/assets/{asset['id']}/preview?proxy=1", raw=True).content
+        assert preview.startswith(b"%PDF-")
+        assert preview == object_bytes(asset, provider["id"], "smartcourse-b", "preview_path")
+        target = fixtures / f"converted-{extension}.pdf"
+        target.write_bytes(preview)
+        check_pdf(target, fixtures / "manifest.json", extension)
+        assert object_bytes(asset, provider["id"], "smartcourse-b") == (fixtures / f"sample.{extension}").read_bytes()
+    meta = wait_for("video metadata", lambda: ready(video))
+    assert meta["metadata"]["width"] == 160 and meta["metadata"]["height"] == 120, meta
+    download(video, source_file.read_bytes())
+    job = call(f"/assets/{video['id']}/encode", "POST", {"encoder": "libvpx-vp9", "crf": 30, "cpu_used": 4})
+
+    def job_done():
+        value = call("/jobs/" + job["job_id"])
+        assert value["status"] not in ("failed", "cancelled"), value
+        return value if value["status"] == "completed" else None
+
+    wait_for("VP9 encoding", job_done)
+    derived = {"id": job["asset_id"]}
+    data = object_bytes(derived, provider["id"], "smartcourse-b")
+    assert data[:4] == b"\x1a\x45\xdf\xa3"
+    download(derived, data)
+    target = fixtures / "encoded.webm"
+    target.write_bytes(data)
+    probe = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                     "stream=codec_name,width,height", "-of", "json", str(target)], text=True)
+    stream = json.loads(probe)["streams"][0]
+    assert stream == {"codec_name": "vp9", "width": 160, "height": 120}, stream
+    compatibility = call(f"/assets/{video['id']}/compatibility", "POST", {})
+    assert compatibility["status"] in ("processing", "ready")
+    value = wait_for("H.264 compatibility asset", lambda: (
+        result if (result := call(f"/assets/{video['id']}/compatibility"))["status"] == "ready" else None
+    ))
+    compatible = {"id": value["asset_id"]}
+    data = object_bytes(compatible, provider["id"], "smartcourse-b")
+    assert data[4:8] == b"ftyp"
+    download(compatible, data)
+    work = pathlib.Path(os.environ["S3_WORKER_STORAGE_PATH"])
+    assert not list(work.glob("object-work-*")), "remote input temporary directories remain"
+    assert not list(work.glob("document-*")), "remote conversion directories remain"
+    print("S3 media: independent worker, real DOCX/PPTX/XLSX conversions, FFprobe, VP9 and H.264 compatibility passed.")
+
+def missing_object(bucket, key):
+    try:
+        s3.head_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+            return True
+        raise
+    return False
 
 
 def main():
@@ -139,6 +249,16 @@ def main():
         assert "secret_key" not in str(result) and "access_key" not in str(result)
     call("/admin/storage/" + a["id"], "PATCH", {"bucket": "other"}, "admin", expected=400)
     activate(a["id"])
+    # Requests for the same session serialize on its row while sharing one database
+    # connection each, even when the number of requests exceeds the pool size.
+    concurrent = begin("concurrent.txt", b"abc")
+    barrier = threading.Barrier(36)
+    def check_status(_):
+        barrier.wait(timeout=15)
+        return call("/storage/uploads/" + concurrent["id"])["received"]
+    with ThreadPoolExecutor(max_workers=36) as executor:
+        assert list(executor.map(check_status, range(36))) == [[]] * 36
+    call("/storage/uploads/" + concurrent["id"], "DELETE")
     content = b"a" * (16 * 1024 * 1024) + b"second-part"
     session = begin("multipart.txt", content)
     assert session["mode"] == "s3" and session["chunks"] == 2
@@ -174,7 +294,7 @@ def main():
     assert result.content[:4] == b"RIFF" and result.content[8:12] == b"WEBP"
     invalid = begin("bad.png", b"not an image", "student")
     part(invalid, 0, b"not an image", "student")
-    finish(invalid, "student", expected=400)
+    finish(invalid, "student", expected=422)
     call("/storage/uploads/" + invalid["id"], "DELETE", who="student")
     pdf = pathlib.Path("frontend/tests/fixtures/pdfjs-preview-sample.pdf").read_bytes()
     pdf_session = begin("preview.pdf", pdf)
@@ -183,6 +303,30 @@ def main():
     result = call("/assets/" + pdf_asset["id"] + "/preview?proxy=1", raw=True)
     assert result.content == pdf
     call("/assets/" + first["id"], who=None, expected=401)
+    # An incomplete session whose multipart upload was removed externally must
+    # return 404 so the browser can start again.
+    expired = begin("expired.txt", b"expired")
+    upload_id = sql(f"SELECT multipart_id FROM storage_uploads WHERE id='{expired['id']}'")
+    key = "course/" + expired["id"] + ".txt"
+    s3.abort_multipart_upload(Bucket="smartcourse-b", Key=key, UploadId=upload_id)
+    call("/storage/uploads/" + expired["id"], expected=404)
+    call("/storage/uploads/" + expired["id"], "DELETE")
+    # Legacy server-side multipart uploads retain their original S3 destination.
+    call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": False}, "admin")
+    assert begin("legacy.txt", b"abc")["mode"] == "proxy"
+    legacy_data = b"b" * (8 * 1024 * 1024) + b"legacy"
+    legacy = call("/uploads", "POST", {"name": "legacy.txt", "size": len(legacy_data)})
+    for position in range(legacy["chunks"]):
+        offset = position * legacy["chunk_size"]
+        call(f"/uploads/{legacy['id']}/chunks/{position}", "PUT",
+             data=legacy_data[offset:offset+legacy["chunk_size"]],
+             headers={"Content-Type": "application/octet-stream"})
+    activate(None)
+    legacy_asset = call(f"/uploads/{legacy['id']}/complete", "POST", {})
+    assert stored(legacy_asset).startswith("s3/" + b["id"] + "/")
+    download(legacy_asset, legacy_data)
+    call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": True}, "admin")
+    test_worker(b)
     activate(None)
     download(local, local_data, direct=False)
     download(first, content)
@@ -192,7 +336,10 @@ def main():
     second_key = "course/" + stored(second).split("/", 2)[2]
     assert s3.get_object(Bucket="smartcourse-a", Key=first_key)["Body"].read() == content
     assert s3.get_object(Bucket="smartcourse-b", Key=second_key)["Body"].read() == second_data
-    print("S3 integration: multipart, redirects, provider switching, authorization, Range and image validation passed.")
+    # The worker must eventually delete rejected image uploads from the actual bucket.
+    invalid_key = "course/" + invalid["id"] + "-source.png"
+    wait_for("cancelled object deletion", lambda: missing_object("smartcourse-b", invalid_key), timeout=90)
+    print("S3 integration: concurrent sessions, multipart, redirects, provider switching, authorization, HEAD, Range, image validation and object deletion passed.")
 
 
 try:
