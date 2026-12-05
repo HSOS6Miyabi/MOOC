@@ -1052,8 +1052,36 @@ COMMIT;
     Invoke-DbSql -Sql "INSERT INTO jobs(id,kind,payload,status,owner_id,locked_at,heartbeat_at,lease_id) VALUES('$sseJobId','video','{}'::jsonb,'running','$studentAId',now(),now(),gen_random_uuid());" | Out-Null
     $sseHandler = [System.Net.Http.HttpClientHandler]::new()
     $sseHandler.AllowAutoRedirect = $false
+    $sseHandler.UseCookies = $false
     $sseClient = [System.Net.Http.HttpClient]::new($sseHandler)
     $sseClient.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    $revokedStreamToken = "assessment-stream-$suffix"
+    Invoke-DbSql -Sql "INSERT INTO sessions(token,user_id,expires_at) VALUES('$revokedStreamToken','$studentAId',now()+interval '1 hour');" | Out-Null
+    $revokedStreamRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/jobs/$sseJobId/events")
+    $null = $revokedStreamRequest.Headers.TryAddWithoutValidation('Cookie', "smartcourse_session=$revokedStreamToken")
+    $revokedStreamResponse = $sseClient.SendAsync($revokedStreamRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    Assert-True ([int]$revokedStreamResponse.StatusCode -eq 200) 'temporary authenticated session opens a task event stream'
+    $revokedStreamReader = [System.IO.StreamReader]::new($revokedStreamResponse.Content.ReadAsStream())
+    try {
+        $first = Read-SseEvent -Reader $revokedStreamReader
+        Assert-True ($first.Event -eq 'job') 'temporary session receives the initial job state'
+        Invoke-DbSql -Sql "DELETE FROM sessions WHERE token='$revokedStreamToken';" | Out-Null
+        $terminated = $false
+        for ($index = 0; $index -lt 4; $index++) {
+            $entry = Read-SseEvent -Reader $revokedStreamReader -TimeoutSeconds 4
+            if ($entry.Event -eq 'error' -or [string]::IsNullOrEmpty($entry.Event)) {
+                $terminated = $true
+                break
+            }
+        }
+        Assert-True $terminated 'job event stream terminates when the authenticated session is revoked'
+    }
+    finally {
+        $revokedStreamReader.Dispose()
+        $revokedStreamResponse.Dispose()
+        $revokedStreamRequest.Dispose()
+        Invoke-DbSql -Sql "DELETE FROM sessions WHERE token='$revokedStreamToken';" | Out-Null
+    }
     $sseRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/jobs/$sseJobId/events")
     $null = $sseRequest.Headers.TryAddWithoutValidation('Cookie', $studentACookie)
     $sseResponse = $sseClient.SendAsync($sseRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
