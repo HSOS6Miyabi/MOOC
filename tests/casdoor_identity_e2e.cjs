@@ -95,8 +95,9 @@ async function main(){
   await casDialog.getByLabel('CAS 服务根地址',{exact:true}).fill(sources[2].url);
   await casDialog.getByLabel('CAS 协议',{exact:true}).selectOption('validate');
   check('CAS editor calculates the exact provider callback',await casDialog.getByLabel('CAS 回调地址',{exact:true}).inputValue()===app+'/api/v1/auth/cas/callback/legacy-v1');
+  await snap(adminPage,'00b-cas-source-edit',casDialog.getByLabel('认证源名称',{exact:true}));
   await casDialog.getByText('个人资料属性映射',{exact:true}).click();
-  await snap(adminPage,'00b-cas-source-edit',casDialog.getByLabel('电子邮箱属性',{exact:true}));
+  await snap(adminPage,'00b2-cas-mapping',casDialog.getByLabel('电子邮箱属性',{exact:true}));
   await adminPage.setViewportSize({width:390,height:844});
   await casDialog.getByRole('button',{name:'保存认证源',exact:true}).click();
   await adminPage.getByText('CAS 认证源已保存。',{exact:true}).waitFor();
@@ -130,6 +131,13 @@ async function main(){
   await ldapDialog.getByRole('button',{name:'保存 LDAP 配置',exact:true}).click();
   await adminPage.getByText('LDAP 配置已保存。',{exact:true}).waitFor();
   await adminPage.setViewportSize({width:1440,height:900});
+  await adminPage.getByLabel('登录时同步策略',{exact:true}).selectOption('preserve');
+  await adminPage.getByRole('button',{name:'保存同步策略',exact:true}).click();
+  await adminPage.getByText('同步策略已保存。',{exact:true}).waitFor();
+  check('Synchronization strategy is stored through the administration UI',(await api(admin,'/admin/identity-settings')).sync_mode==='preserve');
+  await adminPage.getByLabel('登录时同步策略',{exact:true}).selectOption('refresh');
+  await adminPage.getByRole('button',{name:'保存同步策略',exact:true}).click();
+  await adminPage.getByText('同步策略已保存。',{exact:true}).waitFor();
   await adminPage.getByRole('button',{name:'测试 LDAP 连接',exact:true}).click();
   await adminPage.getByText(/LDAP 连接及查询成功/).waitFor();
   const configured=await api(admin,'/admin/identity-settings');
