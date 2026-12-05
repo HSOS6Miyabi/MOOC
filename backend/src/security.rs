@@ -690,8 +690,17 @@ pub async fn observe(
             } else {
                 "failure"
             };
-            if let Err(error) =
-                log_login(&app, Some(user), &username, method, outcome, &ip, &agent, status).await
+            if let Err(error) = log_login(
+                &app,
+                Some(user),
+                &username,
+                method,
+                outcome,
+                &ip,
+                &agent,
+                status,
+            )
+            .await
             {
                 tracing::warn!(?error, "could not persist multifactor authentication event");
             }

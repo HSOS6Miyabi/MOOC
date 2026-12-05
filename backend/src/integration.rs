@@ -139,10 +139,11 @@ async fn create(
     if !matches!(role.as_str(), "teacher" | "admin") {
         return Err(forbidden());
     }
-    let has_mfa: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id=$1)")
-        .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let has_mfa: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id=$1)")
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
     if has_mfa || (role == "admin" && crate::mfa::admin_required(&app)) {
         return Err(bad("已启用多因素认证的账号不能签发外部接入令牌"));
     }
