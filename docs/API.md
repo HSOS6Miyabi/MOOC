@@ -39,7 +39,13 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | Dify | /classes/{class}/dify、/classes/{class}/dify/test |
 | 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
 
-学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
+学习进度 `GET /classes/{class}/progress` 支持可选的 `item_id` 参数。指定条目编号时仅返回该条目的可访问进度。
+
+学习统计 `GET /classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
+
+设置 `summary=true` 获取服务端汇总结果，支持附加的 `chapter`（章节名称）和 `search`（学生姓名或学号）筛选。返回 `students`、`courses`、`daily`、`total_courses`、`can_manage` 和可访问的 `student_choices`、`course_choices`。默认返回原有明细格式。学生仅能读取个人统计，教师和管理员按教学班权限读取统计。
+
+相似度报告 `GET /assessments/{id}/similarity?summary=true` 返回任务摘要；完整报告通过原接口读取。
 
 ## 创建作业或考试
 

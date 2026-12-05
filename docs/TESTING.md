@@ -2,6 +2,42 @@
 
 更新时间：2026-12-05（UTC）。
 
+## 大规模性能与并发验证（2026-12-05）
+
+| 专项 | 测试规模 | 实测结果 |
+| --- | --- | --- |
+| [学习统计](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535195686) | 1,000 名学生、100 个课程条目、100,000 条进度及 300,000 条学习事件 | HTTP 耗时 1,296.65 ms；响应 331,215 字节；统计总数、筛选与访问权限检查通过 |
+| [学情预警](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535584666/job/145722907536) | 1,000 名学生、2,000 项预警 | 首次扫描 426.70 ms，重复扫描 351.78 ms，解除预警 1,311.85 ms；2,000 条建立记录及 2,000 条解除记录准确且无重复 |
+| [代码相似度](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535584666/job/145722908370) | 1,000 份同题 Java 提交、499,500 组精确匹配 | 6,784.23 ms；Worker 峰值工作集 51,548,160 字节；报告保留前 1,000 项 |
+| [考试容量](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47536340856/job/145724806681) | 200、500 名学生分别完成考试；并发作答流程上限分别为 200、500 | 两轮全部通过；500 路访问状态 SSE 均收到启用及解除通知，500 份作答及成绩一致，HTTP 与传输错误均为 0 |
+
+500 人名单启用、解除分别耗时 19.74 ms、9.43 ms。两轮考试测试的接口 P95 如下：
+
+| 操作 | 200 人 | 500 人 |
+| --- | ---: | ---: |
+| 普通身份查询 | 2.32 ms | 3.73 ms |
+| 集中登录会话查询 | 97.93 ms | 96.41 ms |
+| 开始考试 | 125.55 ms | 131.50 ms |
+| 保存答案 | 133.78 ms | 142.14 ms |
+| 提交考试 | 147.63 ms | 154.79 ms |
+
+测试采用预建登录会话、单道客观题及托管 CI 的隔离 PostgreSQL/API 环境。普通身份查询延迟在名单解除后测量。上述数据属于相应测试环境及数据集的实际测量结果。
+
+## 并发状态、分片恢复及完整流程
+
+| 范围 | 验证记录 |
+| --- | --- |
+| 考试连续性、身份查询及 SSE 会话撤销 | [#60 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47518242989)、[S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47518243028)、[附件保留](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47518242990) |
+| 助教检索、字幕索引及附件生命周期 | [#61 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47519743037)、[S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47519743038)、[附件保留](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47519743098) |
+| 分片上传中断、临时目录及重复完成请求 | [#64 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47527576101)、[S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47527576047)、[附件保留](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47527576020) |
+| 学习统计与进度 | [#65 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535195686)、[S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535195717)、[附件保留](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535195697) |
+| 考核切换、考试名单导入及过期请求取消 | [#66 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535730570)、[S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535730551)、[浏览器截图与布局记录](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535730570/artifacts/15940105355) |
+| 批量预警及相似度分析 | [#67 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535584666)、[S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535584660)、[附件保留](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47535584595) |
+| S3 分片分页、签名及对象内容 | [#68 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47536180594)、[实际 S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47536180570)、[附件保留](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47536180589) |
+| 200 人与 500 人考试容量常规验证 | [#69 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47536340856) |
+
+上述工作流全部通过。S3 分页测试使用真实 S3 服务，强制每页返回一个分片，验证三页清单、续传和完成对象的内容一致性。签发单个分片地址仅发出一次限定一项的清单查询。
+
 ## Worker 异常恢复与相似度分析专项（2026-12-05）
 
 | 验证范围 | 测试结果 |
@@ -10,7 +46,7 @@
 | 相似度有界排序、阈值、跨题目隔离、取消检查、摘要接口及报告读取权限 | [PR #63 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526635278) 通过；45 项 Rust 单元测试通过 |
 | S3 对象存储及附件回收 | [#62 S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526573080)、[#62 回收](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526573068)、[#63 S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526635303)、[#63 回收](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526635283) 全部通过 |
 
-相似度单元测试包含 60 份同题提交，核对全部 1770 个匹配组合、前 1000 项的精确排序及任务取消。候选组合保存上限为 1000 项，实际匹配计算次数仍取决于同题提交数量与内容。1000 名学生提交同一道题时，最多需要检查 499500 个组合；内存与耗时的实际负载测量保持待测试。
+相似度单元测试包含 60 份同题提交，核对全部 1770 个匹配组合、前 1000 项的精确排序及任务取消。候选组合保存上限为 1000 项，实际匹配计算次数仍取决于同题提交数量与内容。1000 名学生提交同一道题的实际负载及内存测量见本文件的大规模性能与并发验证。
 
 ## 200 人考试容量与接口性能验证（2026-12-05）
 

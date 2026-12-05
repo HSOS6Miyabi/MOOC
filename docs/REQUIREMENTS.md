@@ -29,9 +29,9 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、实际模型信息留存、教师计分权重、相似度及相似行位置 | 已验证（CI run #398、真实模型专项 #1） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1、tests/real_model_integration.py |
 | R18 | 全站 AI 助教入口及教学班选择、课程/作业/实验上下文、班级资料检索以及集合/章节/正文/文档/字幕引用位置、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 已验证（CI run #398、真实模型专项 #1） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI、tests/real_model_integration.py |
 | R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #398） | 资产接口、媒体/浏览器流程 |
-| R20 | 安全考试访问状态 SSE、名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 已验证（CI run #398） | tests/assessment_http.ps1、200 人访问状态 SSE 容量测试、动态 UI |
+| R20 | 安全考试访问状态 SSE、名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 已验证（CI run #398） | tests/assessment_http.ps1、200 人及 500 人访问状态 SSE 容量测试、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #398） | 动态 UI |
-| R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（WSL2 Ubuntu2/cgroup v2；托管 Linux 部署、容量和备份恢复已通过 CI run #398） | Compose、备份恢复、200 人容量、Full validation、tests/wsl2-integration.ps1 |
+| R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（WSL2 Ubuntu2/cgroup v2；托管 Linux 部署、容量和备份恢复已通过 CI run #398） | Compose、备份恢复、200 人及 500 人容量、Full validation、tests/wsl2-integration.ps1 |
 | R23 | 统一文件存储接口、相对存储键校验、分片流式读写、媒体工具本地路径 | 已验证（CI run #398） | Rust 存储单元测试、上传、内容、媒体、回收、备份恢复集成 |
 | R24 | AI 教师工作台：教案、课件、题库、教学活动、指定日期范围的汇总学情报告；引用课程资料、编辑审核、导出、导入题库或共享课程资源 | 已验证（CI run #398、真实模型教案生成） | tests/teaching_workspace.integration.mjs、动态三角色 UI、tests/real_model_integration.py |
 | R25 | 教学建设指标管理：学分、常规与较高标准、知识点登记、题库及资源关联、视频去重时长、教师培训及分工覆盖、AI 教学环节、典型案例字数与视频时长、预警规则登记、过程性评价覆盖、统计与 CSV 导出 | 已验证（CI run #398） | tests/teaching_workspace.integration.mjs、动态三角色 UI |
@@ -57,7 +57,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R45 | 统一回收站、管理员可配置的 90 天默认清理期限、所有业务附件及派生文件的无引用清理、共享及历史引用保护 | 已通过专项测试（[PostgreSQL 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754813)、[HTTP 与浏览器专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754840)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501363188)） | tests/attachment_retention.sql、回收站 HTTP 与浏览器专项、S3 存储专项 |
 | R46 | 站点与品牌配置：全站品牌名称、Logo、浏览器图标和标题、登录页及首页文案、页脚、MCP 与 OpenAPI 展示信息 | 已通过[品牌专项 97 项检查](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47507219556/job/145634981733) | Rust 单元测试、frontend/tests/branding_e2e.cjs、[截图与布局记录](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47507219556/artifacts/15927576711) |
 
-CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
+本轮大规模学习统计、预警与考试验证见 [测试记录](TESTING.md)。CI run #398 为历史托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 
 课程助教与多主体评价专项：[CI #408](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47388116704)，98 项检查通过；[浏览器截图及检查报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47388116704/artifacts/15867169996)。
 
