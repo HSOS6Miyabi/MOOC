@@ -62,6 +62,24 @@ impl FileStorage {
     }
 
     pub async fn provider(&self, path: &str) -> io::Result<Option<(Provider, String)>> {
+        if !path.starts_with("s3/") {
+            return Ok(None);
+        }
+        let db = self
+            .db
+            .as_ref()
+            .ok_or_else(|| io::Error::other("storage configuration unavailable"))?;
+        self.provider_using(path, db).await
+    }
+
+    pub async fn provider_using<'e, E>(
+        &self,
+        path: &str,
+        executor: E,
+    ) -> io::Result<Option<(Provider, String)>>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
         let Some(value) = path.strip_prefix("s3/") else {
             return Ok(None);
         };
@@ -69,13 +87,9 @@ impl FileStorage {
             .split_once('/')
             .ok_or_else(|| io::Error::other("invalid S3 path"))?;
         let id: Uuid = id.parse().map_err(io::Error::other)?;
-        let db = self
-            .db
-            .as_ref()
-            .ok_or_else(|| io::Error::other("storage configuration unavailable"))?;
         let provider: Provider = sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1")
             .bind(id)
-            .fetch_optional(db)
+            .fetch_optional(executor)
             .await
             .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other("storage provider not found"))?;
@@ -95,10 +109,23 @@ impl FileStorage {
 
     /// Publish a completed local staging file, retaining its assigned provider.
     pub async fn publish(&self, staging: &str, destination: &str, mime: &str) -> io::Result<()> {
+        let remote = self.provider(destination).await?;
+        self.publish_resolved(staging, destination, mime, remote).await
+    }
+
+    pub async fn publish_resolved(
+        &self,
+        staging: &str,
+        destination: &str,
+        mime: &str,
+        remote: Option<(Provider, String)>,
+    ) -> io::Result<()> {
         let local = self.local_path(staging)?;
-        if let Some((provider, key)) = self.provider(destination).await? {
+        if let Some((provider, key)) = remote {
             provider.put_file(&key, &local, mime).await?;
-            fs::remove_file(local).await?;
+            if let Err(error) = fs::remove_file(local).await {
+                tracing::warn!(error=?error, "failed to remove published staging file");
+            }
         } else if staging != destination {
             fs::rename(local, self.local_path(destination)?).await?;
         }
@@ -114,6 +141,14 @@ impl FileStorage {
                 temporary: None,
             });
         };
+        self.materialize_remote(&provider, &key).await
+    }
+
+    pub async fn materialize_remote(
+        &self,
+        provider: &Provider,
+        key: &str,
+    ) -> io::Result<LocalFile> {
         let name = key
             .rsplit('/')
             .next()
@@ -125,7 +160,7 @@ impl FileStorage {
             temporary: Some(dir),
         };
         let mut file = File::create(&local.path).await?;
-        let mut response = provider.get(&key, None).await?;
+        let mut response = provider.get(key, None).await?;
         while let Some(chunk) = response
             .chunk()
             .await
@@ -188,10 +223,19 @@ impl FileStorage {
             .as_ref()
             .to_str()
             .ok_or_else(|| io::Error::other("invalid storage key"))?;
-        if let Some((provider, key)) = self.provider(key).await? {
+        let remote = self.provider(key).await?;
+        self.remove_resolved(key, remote).await
+    }
+
+    pub async fn remove_resolved(
+        &self,
+        path: &str,
+        remote: Option<(Provider, String)>,
+    ) -> io::Result<()> {
+        if let Some((provider, key)) = remote {
             provider.delete(&key).await
         } else {
-            fs::remove_file(self.local_path(key)?).await
+            fs::remove_file(self.local_path(path)?).await
         }
     }
 

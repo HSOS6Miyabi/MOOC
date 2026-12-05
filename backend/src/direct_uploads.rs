@@ -7,7 +7,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use serde_json::{Value, json};
@@ -121,14 +121,30 @@ async fn locked(
         .await?
         .ok_or_else(forbidden)
 }
-async fn locate(app: &App, row: &PgRow) -> Result<(Provider, String, String)> {
+async fn locate(
+    app: &App,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    row: &PgRow,
+) -> Result<(Provider, String, String)> {
     let path: String = row.get("storage_path");
     let (provider, key) = app
         .storage
-        .provider(&path)
+        .provider_using(&path, &mut **tx)
         .await?
         .ok_or_else(|| bad("存储位置无效"))?;
     Ok((provider, key, row.get("multipart_id")))
+}
+
+fn upload_error(error: std::io::Error) -> crate::domain::Error {
+    if error.kind() == ErrorKind::NotFound {
+        missing()
+    } else {
+        error.into()
+    }
+}
+
+fn invalid_content(error: anyhow::Error) -> crate::domain::Error {
+    crate::domain::Error(StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
 }
 
 fn expected(row: &PgRow, position: u32) -> Result<u64> {
@@ -150,10 +166,13 @@ async fn status(
     let size = row.get::<i64, _>("size") as u64;
     let chunks = size.div_ceil(PART_SIZE);
     let completed = row.get::<bool, _>("completed");
+    if completed && row.get::<Option<Uuid>, _>("asset_id").is_none() {
+        return Err(missing());
+    }
     let received: Vec<u64> = if completed {
         (0..chunks).collect()
     } else {
-        let (provider, key, upload) = locate(&app, &row).await?;
+        let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
         match provider.list_parts(&key, &upload).await {
             Ok((parts, _, _)) => parts
                 .into_iter()
@@ -167,7 +186,7 @@ async fn status(
                 })
                 .collect(),
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                let (actual, _, _) = provider.head(&key).await?;
+                let (actual, _, _) = provider.head(&key).await.map_err(upload_error)?;
                 if actual != size {
                     return Err(bad("S3 对象大小不匹配"));
                 }
@@ -197,8 +216,8 @@ async fn part_url(
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     let size = expected(&row, position)?;
-    let (provider, key, upload) = locate(&app, &row).await?;
-    let (_, url, region) = provider.list_parts(&key, &upload).await?;
+    let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
+    let (_, url, region) = provider.list_parts(&key, &upload).await.map_err(upload_error)?;
     let number = (position + 1).to_string();
     let signed = provider.presign(
         &reqwest::Method::PUT,
@@ -228,10 +247,11 @@ async fn proxy_part(
     if data.len() as u64 != expected(&row, position)? {
         return Err(bad("分片大小不正确"));
     }
-    let (provider, key, upload) = locate(&app, &row).await?;
+    let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
     provider
         .upload_part(&key, &upload, position + 1, data)
-        .await?;
+        .await
+        .map_err(upload_error)?;
     sqlx::query("UPDATE storage_uploads SET updated_at=now() WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
@@ -258,7 +278,7 @@ async fn complete(
         let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
         return Ok(Json(existing_asset(&mut tx, asset).await?));
     }
-    let (provider, key, upload) = locate(&app, &row).await?;
+    let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
     let size = row.get::<i64, _>("size") as u64;
     match provider.list_parts(&key, &upload).await {
         Ok((mut parts, _, _)) => {
@@ -269,7 +289,7 @@ async fn complete(
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let (actual, _, _) = provider.head(&key).await?;
+    let (actual, _, _) = provider.head(&key).await.map_err(upload_error)?;
     if actual != size {
         return Err(bad("S3 对象大小不匹配"));
     }
@@ -280,7 +300,7 @@ async fn complete(
     let mut media = mime(&ext).ok_or_else(|| bad("文件格式无效"))?;
     let mut stored_size = size;
     let metadata = if image(&ext) {
-        let input = app.storage.materialize(&source).await?;
+        let input = app.storage.materialize_remote(&provider, &key).await?;
         let bytes = tokio::fs::read(input.path()).await?;
         let lossless = row.get::<bool, _>("lossless");
         let permit = crate::assets::image_semaphore()
@@ -291,19 +311,20 @@ async fn complete(
             tokio::task::spawn_blocking(move || crate::assets::encode_image(&bytes, lossless))
                 .await
                 .map_err(anyhow::Error::from)?
-                .map_err(|e| bad(&e.to_string()))?;
+                .map_err(invalid_content)?;
         drop(permit);
-        destination = app.storage.related_path(&source, &format!("{id}.webp"))?;
+        let destination_key = format!("{id}.webp");
+        destination = app.storage.related_path(&source, &destination_key)?;
         media = "image/webp";
         stored_size = data.len() as u64;
-        app.storage.write_typed(&destination, &data, media).await?;
+        provider.put(&destination_key, Bytes::from(data), media).await?;
         sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
             .bind(&source)
             .execute(&mut *tx)
             .await?;
         metadata
     } else if document(&ext) {
-        let input = app.storage.materialize(&source).await?;
+        let input = app.storage.materialize_remote(&provider, &key).await?;
         let ext = ext.clone();
         tokio::task::spawn_blocking(move || {
             crate::assets::validate_document(std::fs::File::open(input.path())?, &ext)?;
@@ -311,11 +332,11 @@ async fn complete(
         })
         .await
         .map_err(anyhow::Error::from)?
-        .map_err(|e| bad(&e.to_string()))?
+        .map_err(invalid_content)?
     } else if ext == "vtt" {
-        let input = app.storage.materialize(&source).await?;
+        let input = app.storage.materialize_remote(&provider, &key).await?;
         crate::assets::validate_webvtt(&tokio::fs::read(input.path()).await?)
-            .map_err(|e| bad(&e.to_string()))?;
+            .map_err(invalid_content)?;
         json!({})
     } else {
         json!({})
@@ -358,7 +379,7 @@ async fn remove_session(
 ) -> Result<()> {
     let id: Uuid = row.get("id");
     if !row.get::<bool, _>("completed") {
-        let (provider, key, upload) = locate(app, row).await?;
+        let (provider, key, upload) = locate(app, tx, row).await?;
         provider.abort(&key, &upload).await?;
         let source: String = row.get("storage_path");
         sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
@@ -429,7 +450,7 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
     for path in paths {
         let mut tx = app.db.begin().await?;
         if sqlx::query_scalar::<_, String>(
-            "SELECT path FROM storage_deletions WHERE path=$1 FOR UPDATE SKIP LOCKED",
+            "SELECT path FROM storage_deletions WHERE path=$1 AND created_at<=now() FOR UPDATE SKIP LOCKED",
         )
         .bind(&path)
         .fetch_optional(&mut *tx)
@@ -438,7 +459,12 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
         {
             continue;
         }
-        match app.storage.remove_file(&path).await {
+        let remote = app.storage.provider_using(&path, &mut *tx).await;
+        let result = match remote {
+            Ok(remote) => app.storage.remove_resolved(&path, remote).await,
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {

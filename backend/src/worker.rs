@@ -516,11 +516,13 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     anyhow::ensure!(active, "任务已取消");
     let metadata = video_metadata(&app.storage.local_path(&output)?).await?;
     let destination = app.storage.related_path(&path, &output)?;
+    let remote = app.storage.provider_using(&destination, &mut *tx).await?;
     app.storage
-        .publish(
+        .publish_resolved(
             &output,
             &destination,
             if webm { "video/webm" } else { "video/mp4" },
+            remote,
         )
         .await?;
     sqlx::query(
