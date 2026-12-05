@@ -82,6 +82,8 @@ WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似�
 
 管理员在部署环境设置 `DIFY_ALLOWED_BASE_URLS`，填写以逗号分隔、以 `/v1` 结尾的 Dify API 地址。例如 `https://dify.example.edu/v1,http://dify-api:5001/v1`。Docker Compose 会把该配置传给 API 服务。自托管 Dify 需要确保 MOOC API 容器能访问对应地址。
 
+Dify 对话应用的请求超时通过 `DIFY_CHAT_TIMEOUT_SECONDS` 配置，默认 300 秒，取值范围为 1 至 600 秒；知识库检索请求超时为 90 秒。Docker Compose 将该配置传给 API 服务。
+
 教师进入教学班设置，启用 Dify，选择已批准的地址及接入方式：
 
 - Dataset API：填写知识库 UUID 和知识库 API Key。助教通过 `POST /datasets/{dataset_id}/retrieve` 检索 Dify 知识库，并将返回分段交给现有模型生成答复。
