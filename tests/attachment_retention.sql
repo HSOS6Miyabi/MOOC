@@ -1,0 +1,210 @@
+-- Run against a freshly migrated PostgreSQL database. All fixtures are rolled back.
+BEGIN;
+DO $$
+DECLARE
+    v_owner uuid := gen_random_uuid();
+    v_student uuid := gen_random_uuid();
+    v_class uuid := gen_random_uuid();
+    v_collection uuid := gen_random_uuid();
+    v_live_collection uuid := gen_random_uuid();
+    v_item uuid := gen_random_uuid();
+    v_live_item uuid := gen_random_uuid();
+    v_comment uuid := gen_random_uuid();
+    v_reply uuid := gen_random_uuid();
+    v_exam uuid := gen_random_uuid();
+    v_attempt uuid := gen_random_uuid();
+    v_question uuid := gen_random_uuid();
+    v_faq uuid := gen_random_uuid();
+    v_draft uuid := gen_random_uuid();
+    v_chat uuid := gen_random_uuid();
+    v_shared uuid := gen_random_uuid();
+    v_file uuid := gen_random_uuid();
+    v_subtitle uuid := gen_random_uuid();
+    v_image uuid := gen_random_uuid();
+    v_revision uuid := gen_random_uuid();
+    v_comment_image uuid := gen_random_uuid();
+    v_exam_file uuid := gen_random_uuid();
+    v_attempt_file uuid := gen_random_uuid();
+    v_bank_file uuid := gen_random_uuid();
+    v_faq_file uuid := gen_random_uuid();
+    v_draft_file uuid := gen_random_uuid();
+    v_chat_file uuid := gen_random_uuid();
+    v_source uuid := gen_random_uuid();
+    v_compatible uuid := gen_random_uuid();
+    v_orphan uuid := gen_random_uuid();
+    v_job_file uuid := gen_random_uuid();
+    v_new uuid := gen_random_uuid();
+    v_upload_file uuid := gen_random_uuid();
+    v_path_alias uuid := gen_random_uuid();
+    v_assets uuid[];
+    v_expired uuid[];
+    v_questions jsonb;
+    v_now timestamptz := now();
+BEGIN
+    INSERT INTO users(id,username,display_name,platform_role)
+    VALUES (v_owner,'retention-teacher','Retention teacher','teacher'),
+           (v_student,'retention-student','Retention student','student');
+    INSERT INTO classes(id,owner_id,name) VALUES(v_class,v_owner,'Retention class');
+    INSERT INTO members(class_id,user_id,role) VALUES(v_class,v_owner,'teacher'),(v_class,v_student,'student');
+    INSERT INTO collections(id,owner_id,kind,name,published)
+    VALUES(v_collection,v_owner,'resource','Deleted collection',true),
+          (v_live_collection,v_owner,'course','Live collection',true);
+    INSERT INTO class_collections(class_id,collection_id)
+    VALUES(v_class,v_collection),(v_class,v_live_collection);
+
+    v_assets := ARRAY[v_shared,v_file,v_subtitle,v_image,v_revision,v_comment_image,
+        v_exam_file,v_attempt_file,v_bank_file,v_faq_file,v_draft_file,v_chat_file,
+        v_source,v_compatible,v_orphan,v_job_file,v_new,v_upload_file,v_path_alias];
+    INSERT INTO assets(id,owner_id,name,path,preview_path,media_type,state,created_at)
+    SELECT a,v_owner,a::text,'retention/'||a::text,
+        CASE WHEN a=v_file THEN 's3/provider/preview.pdf' END,
+        'text/plain','ready',CASE WHEN a=v_new THEN v_now ELSE v_now-interval '100 days' END
+    FROM unnest(v_assets) AS a;
+    UPDATE assets SET path='s3/provider/'||id::text WHERE id=v_file;
+    UPDATE assets SET path=(SELECT path FROM assets WHERE id=v_shared) WHERE id=v_path_alias;
+    UPDATE assets SET metadata=jsonb_build_object('compatibility_asset_id',v_compatible) WHERE id=v_source;
+    UPDATE assets SET metadata=jsonb_build_object('source_asset_id',v_source) WHERE id=v_compatible;
+    UPDATE assets SET state='processing' WHERE id=v_job_file;
+    INSERT INTO jobs(id,kind,payload,owner_id) VALUES(gen_random_uuid(),'document',jsonb_build_object('asset_id',v_job_file),v_owner);
+    INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,state,asset_id)
+    VALUES(gen_random_uuid(),v_owner,'upload',1,1,1,'completed',v_upload_file);
+
+    INSERT INTO items(id,collection_id,title,kind,asset_id,subtitle_asset_id,body_markdown)
+    VALUES(v_item,v_collection,'Deleted item','file',v_file,v_subtitle,'[Shared](/api/v1/assets/'||v_shared::text||')'),
+          (v_live_item,v_live_collection,'Live item','file',v_shared,NULL,'');
+    INSERT INTO item_images(item_id,asset_id) VALUES(v_item,v_image);
+    INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot)
+    VALUES(v_item,1,v_revision,'',jsonb_build_object('subtitle_asset_id',v_subtitle));
+    INSERT INTO item_revision_images(item_id,revision,asset_id) VALUES(v_item,1,v_image);
+    INSERT INTO comments(id,class_id,author_id,body,target_kind)
+    VALUES(v_comment,v_class,v_student,'Deleted comment','class');
+    INSERT INTO comment_images(comment_id,asset_id) VALUES(v_comment,v_comment_image);
+    INSERT INTO comments(id,class_id,author_id,parent_id,body,target_kind)
+    VALUES(v_reply,v_class,v_student,v_comment,'Retained reply','class');
+
+    v_questions := jsonb_build_array(jsonb_build_object('id','q','attachments',jsonb_build_array(
+        jsonb_build_object('id',v_exam_file),jsonb_build_object('id',v_attempt_file))));
+    INSERT INTO assessments(id,class_id,title,mode,questions)
+    VALUES(v_exam,v_class,'Deleted exam','exam',v_questions);
+    INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,session_token)
+    VALUES(v_attempt,v_exam,v_student,'submitted',jsonb_build_array(jsonb_build_object('id','q','attachments',
+        jsonb_build_array(jsonb_build_object('id',v_attempt_file)))),v_now,'retention-test');
+    INSERT INTO question_bank(id,class_id,spec)
+    VALUES(v_question,v_class,jsonb_build_object('prompt','Deleted question','attachments',
+        jsonb_build_array(jsonb_build_object('id',v_bank_file))));
+    INSERT INTO class_faq(id,class_id,question,answer)
+    VALUES(v_faq,v_class,'Deleted FAQ','[File](/api/v1/assets/'||v_faq_file::text||')');
+    INSERT INTO teaching_drafts(id,class_id,author_id,kind,title,body)
+    VALUES(v_draft,v_class,v_owner,'lesson','Deleted draft','![File](/api/v1/assets/'||v_draft_file::text||')');
+    INSERT INTO ai_conversations(id,user_id,class_id,title) VALUES(v_chat,v_student,v_class,'Deleted chat');
+    INSERT INTO ai_messages(id,conversation_id,role,content)
+    VALUES(gen_random_uuid(),v_chat,'user','[File](/api/v1/assets/'||v_chat_file::text||')');
+
+    UPDATE collections SET deleted=true WHERE id=v_collection;
+    UPDATE collections SET deleted_at=v_now-interval '89 days' WHERE id=v_collection;
+    UPDATE comments SET deleted=true WHERE id=v_comment;
+    UPDATE comments SET deleted_at=v_now-interval '89 days' WHERE id=v_comment;
+    UPDATE assessments SET deleted=true WHERE id=v_exam;
+    UPDATE assessments SET deleted_at=v_now-interval '89 days' WHERE id=v_exam;
+    UPDATE question_bank SET deleted_at=v_now-interval '89 days' WHERE id=v_question;
+    UPDATE class_faq SET deleted_at=v_now-interval '89 days' WHERE id=v_faq;
+    UPDATE teaching_drafts SET deleted_at=v_now-interval '89 days' WHERE id=v_draft;
+    UPDATE ai_conversations SET deleted_at=v_now-interval '89 days' WHERE id=v_chat;
+    PERFORM maintain_asset_retention(24,90);
+
+    IF EXISTS(SELECT 1 FROM assets WHERE id=ANY(ARRAY[v_shared,v_file,v_subtitle,v_image,v_revision,
+        v_comment_image,v_exam_file,v_attempt_file,v_bank_file,v_faq_file,v_draft_file,v_chat_file,
+        v_job_file,v_new,v_upload_file]) AND recycle_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'Live, recoverable, historical or in-flight references must protect their assets';
+    END IF;
+    IF (SELECT count(*) FROM content_recycle_entries WHERE id=ANY(ARRAY[
+        v_collection,v_comment,v_exam,v_question,v_faq,v_draft,v_chat]))<>7 THEN
+        RAISE EXCEPTION 'All recoverable content types must appear before the retention cutoff';
+    END IF;
+    IF (SELECT count(*) FROM assets WHERE id=ANY(ARRAY[v_source,v_compatible,v_orphan,v_path_alias]) AND recycle_at IS NOT NULL)<>4 THEN
+        RAISE EXCEPTION 'Unreachable cyclic assets and orphan uploads must enter the recycle bin';
+    END IF;
+
+    -- Restore a comment and a media dependency tree. The restored files receive a fresh association grace period.
+    UPDATE comments SET deleted=false WHERE id=v_comment;
+    IF NOT restore_asset_tree(v_source,v_owner,false) THEN RAISE EXCEPTION 'Asset restoration failed'; END IF;
+    IF restore_asset_tree(v_orphan,v_student,false) THEN RAISE EXCEPTION 'Unauthorized asset restoration succeeded'; END IF;
+    PERFORM maintain_asset_retention(24,90);
+    IF EXISTS(SELECT 1 FROM assets WHERE id=ANY(ARRAY[v_source,v_compatible,v_comment_image]) AND recycle_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'Restoration must retain attachments and media dependencies';
+    END IF;
+    IF EXISTS(SELECT 1 FROM content_recycle_entries WHERE id=v_comment) THEN RAISE EXCEPTION 'Restored comment still appears in recycle bin'; END IF;
+
+    -- A stale concurrent attachment validation must not introduce a recycled reference.
+    BEGIN
+        INSERT INTO item_images(item_id,asset_id) VALUES(v_live_item,v_orphan);
+        RAISE EXCEPTION 'Expected rejected recycled attachment';
+    EXCEPTION WHEN SQLSTATE 'MO002' THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO question_bank(id,class_id,spec)
+        VALUES(gen_random_uuid(),v_class,jsonb_build_object('attachments',jsonb_build_array(jsonb_build_object('id',v_orphan))));
+        RAISE EXCEPTION 'Expected rejected recycled JSON attachment';
+    EXCEPTION WHEN SQLSTATE 'MO002' THEN NULL;
+    END;
+
+    -- Move the previously restored comment back to the recycle bin and advance past the retention cutoff.
+    UPDATE comments SET deleted=true WHERE id=v_comment;
+    UPDATE comments SET deleted_at=v_now-interval '91 days' WHERE id=v_comment;
+    UPDATE collections SET deleted_at=v_now-interval '91 days' WHERE id=v_collection;
+    UPDATE assessments SET deleted_at=v_now-interval '91 days' WHERE id=v_exam;
+    UPDATE question_bank SET deleted_at=v_now-interval '91 days' WHERE id=v_question;
+    UPDATE class_faq SET deleted_at=v_now-interval '91 days' WHERE id=v_faq;
+    UPDATE teaching_drafts SET deleted_at=v_now-interval '91 days' WHERE id=v_draft;
+    UPDATE ai_conversations SET deleted_at=v_now-interval '91 days' WHERE id=v_chat;
+    UPDATE assets SET retention_grace_at=v_now-interval '100 days',recycle_at=v_now-interval '91 days',
+        purge_after=v_now-interval '1 day' WHERE id=ANY(ARRAY[v_source,v_compatible,v_orphan,v_path_alias]);
+    PERFORM maintain_asset_retention(24,90);
+
+    v_expired := ARRAY[v_file,v_subtitle,v_image,v_revision,v_comment_image,v_exam_file,v_bank_file,
+        v_faq_file,v_draft_file,v_chat_file,v_source,v_compatible,v_orphan,v_path_alias];
+    IF EXISTS(SELECT 1 FROM assets WHERE id=ANY(v_expired)) THEN
+        RAISE EXCEPTION 'Expired unreferenced assets must be removed in the same sweep';
+    END IF;
+    IF (SELECT count(*) FROM assets WHERE id=ANY(ARRAY[v_shared,v_attempt_file,v_job_file,v_new,v_upload_file]))<>5 THEN
+        RAISE EXCEPTION 'Shared, historical, active-job and upload assets must survive expiry';
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM storage_deletions WHERE path='s3/provider/'||v_file::text)
+        OR NOT EXISTS(SELECT 1 FROM storage_deletions WHERE path='s3/provider/preview.pdf') THEN
+        RAISE EXCEPTION 'The original and preview must be queued for storage deletion';
+    END IF;
+    IF EXISTS(SELECT 1 FROM storage_deletions WHERE path='retention/'||v_shared::text) THEN
+        RAISE EXCEPTION 'A storage path still referenced by another asset must be retained';
+    END IF;
+    IF EXISTS(SELECT 1 FROM content_recycle_entries WHERE id=ANY(ARRAY[
+        v_collection,v_item,v_comment,v_exam,v_question,v_faq,v_draft,v_chat])) THEN
+        RAISE EXCEPTION 'Expired content must no longer appear in the recycle bin';
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM comments WHERE id=v_reply AND parent_id=v_comment AND NOT deleted) THEN
+        RAISE EXCEPTION 'Deleting a parent comment must preserve its active replies';
+    END IF;
+    IF EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=v_chat) THEN
+        RAISE EXCEPTION 'Expired conversation messages must be erased';
+    END IF;
+    IF EXISTS(SELECT 1 FROM item_revisions WHERE item_id=v_item)
+        OR EXISTS(SELECT 1 FROM item_revision_images WHERE item_id=v_item)
+        OR EXISTS(SELECT 1 FROM item_images WHERE item_id=v_item) THEN
+        RAISE EXCEPTION 'Expired collection descendants must release all revision references';
+    END IF;
+    BEGIN
+        UPDATE collections SET deleted=false WHERE id=v_collection;
+        RAISE EXCEPTION 'Expected rejected expired content restoration';
+    EXCEPTION WHEN SQLSTATE 'MO001' THEN NULL;
+    END;
+
+    -- A shorter administrator setting applies to existing recycle entries.
+    UPDATE assets SET recycle_at=v_now-interval '2 days',purge_after=v_now+interval '88 days'
+        WHERE id=v_new;
+    PERFORM maintain_asset_retention(24,1);
+    IF EXISTS(SELECT 1 FROM assets WHERE id=v_new) THEN
+        RAISE EXCEPTION 'Changing the administrator retention period must update existing expiry';
+    END IF;
+    RAISE NOTICE 'Recycle retention: shared references, history, expiry, restoration, permissions, dependencies and deletion queue passed';
+END;
+$$;
+ROLLBACK;
