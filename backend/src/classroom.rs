@@ -35,8 +35,12 @@ async fn update(
         return Err(bad("名称过长"));
     }
     let mut tx = app.db.begin().await?;
-    let before: Value = sqlx::query_scalar("SELECT to_jsonb(classes) FROM classes WHERE id=$1 FOR UPDATE")
-        .bind(class).fetch_optional(&mut *tx).await?.ok_or_else(crate::domain::missing)?;
+    let before: Value =
+        sqlx::query_scalar("SELECT to_jsonb(classes) FROM classes WHERE id=$1 FOR UPDATE")
+            .bind(class)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(crate::domain::missing)?;
     let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=$3,archived=$4 WHERE id=$1 RETURNING to_jsonb(classes)")
       .bind(class).bind(name).bind(body["description"].as_str().unwrap_or("")).bind(body["archived"].as_bool().unwrap_or(false)).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'class_settings_updated',$4)")
@@ -242,7 +246,10 @@ async fn update_role(
     }
     if let Some(expected) = body["expected_role"].as_str() {
         if expected != old_role {
-            return Err(crate::domain::Error(axum::http::StatusCode::CONFLICT, "目标账号的角色已变更，请刷新后重试".into()));
+            return Err(crate::domain::Error(
+                axum::http::StatusCode::CONFLICT,
+                "目标账号的角色已变更，请刷新后重试".into(),
+            ));
         }
     }
     if old_role != role

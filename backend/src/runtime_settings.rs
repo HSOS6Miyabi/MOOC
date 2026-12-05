@@ -379,12 +379,15 @@ async fn update(
         let mut snapshot = Map::new();
         for key in &names {
             let value = values.get(key);
-            let safe = if field(key).is_some_and(|d| d["kind"] == "secret") || key.contains("URL") || key.contains("JSON") {
+            let safe = if field(key).is_some_and(|d| d["kind"] == "secret")
+                || key.contains("URL")
+                || key.contains("JSON")
+            {
                 json!({"configured":value.is_some_and(|v| !v.is_null() && v.as_str()!=Some(""))})
             } else {
                 value.cloned().unwrap_or(Value::Null)
             };
-            snapshot.insert(key.clone(),safe);
+            snapshot.insert(key.clone(), safe);
         }
         Value::Object(snapshot)
     };

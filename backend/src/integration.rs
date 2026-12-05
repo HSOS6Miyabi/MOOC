@@ -120,15 +120,19 @@ async fn create(
         None => i64::from(policy.token_max_days.min(30)),
         Some(value) => value.as_i64().ok_or_else(|| bad("有效期必须为整数"))?,
     };
-    if name.is_empty() || name.chars().count() > 100 || !(1..=i64::from(policy.token_max_days)).contains(&days) {
+    if name.is_empty()
+        || name.chars().count() > 100
+        || !(1..=i64::from(policy.token_max_days)).contains(&days)
+    {
         return Err(bad("请输入令牌名称，有效期不得超过系统策略限制"));
     }
     let mut tx = app.db.begin().await?;
-    let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled FOR UPDATE")
-        .bind(user.id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(forbidden)?;
+    let role: String =
+        sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled FOR UPDATE")
+            .bind(user.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(forbidden)?;
     if !matches!(role.as_str(), "teacher" | "admin") {
         return Err(forbidden());
     }

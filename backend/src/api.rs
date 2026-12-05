@@ -99,7 +99,10 @@ async fn write_guard(
         }
         if bearer
             && path != "/mcp"
-            && !matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS)
+            && !matches!(
+                *request.method(),
+                axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+            )
             && crate::integration::token_read_only(&app, request.headers()).await?
         {
             return Err(forbidden());
@@ -166,11 +169,17 @@ async fn login(
     let expected = std::env::var("ADMIN_TOKEN").unwrap_or_default();
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
-    let mut expected_mac = Hmac::<Sha256>::new_from_slice(b"smartcourse-admin-login").expect("HMAC key");
+    let mut expected_mac =
+        Hmac::<Sha256>::new_from_slice(b"smartcourse-admin-login").expect("HMAC key");
     expected_mac.update(expected.as_bytes());
-    let mut supplied_mac = Hmac::<Sha256>::new_from_slice(b"smartcourse-admin-login").expect("HMAC key");
+    let mut supplied_mac =
+        Hmac::<Sha256>::new_from_slice(b"smartcourse-admin-login").expect("HMAC key");
     supplied_mac.update(body["token"].as_str().unwrap_or("").as_bytes());
-    if expected.len() < 32 || supplied_mac.verify_slice(&expected_mac.finalize().into_bytes()).is_err() {
+    if expected.len() < 32
+        || supplied_mac
+            .verify_slice(&expected_mac.finalize().into_bytes())
+            .is_err()
+    {
         return Err(forbidden());
     }
     let user: auth::User=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE username='admin'").fetch_one(&app.db).await?;

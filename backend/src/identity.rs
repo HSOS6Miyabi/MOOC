@@ -177,14 +177,20 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     }
 }
 
-pub async fn session(app: &App, user: User, request_headers: &HeaderMap) -> Result<(HeaderMap, Json<Value>)> {
+pub async fn session(
+    app: &App,
+    user: User,
+    request_headers: &HeaderMap,
+) -> Result<(HeaderMap, Json<Value>)> {
     let policy = crate::security::load(app).await?;
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
     let mut connection = app.db.begin().await?;
     let enabled: bool = sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
-        .bind(user.id).fetch_one(&mut *connection).await?;
+        .bind(user.id)
+        .fetch_one(&mut *connection)
+        .await?;
     if !enabled {
         return Err(forbidden());
     }
