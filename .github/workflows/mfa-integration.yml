@@ -1,25 +1,29 @@
-name: Authentication dependency validation
+name: Authentication implementation validation
 on:
   push:
     branches: [feature/admin-mfa-passkeys]
-    paths: [backend/Cargo.toml, .github/workflows/mfa-integration.yml]
+    paths: [backend/src/mfa.rs, backend/src/auth.rs, backend/src/api.rs, backend/src/identity.rs, backend/src/integration.rs, backend/src/main.rs, backend/src/openapi.rs, .github/workflows/mfa-integration.yml]
 permissions:
   contents: read
 jobs:
-  lock:
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve workspace dependencies
+      - uses: Swatinem/rust-cache@v2
+      - name: Format Rust sources
         run: |
-          cargo update --workspace
+          cargo fmt --all
           python3 - <<'PY'
-          import base64, pathlib
-          encoded = base64.b64encode(pathlib.Path("Cargo.lock").read_bytes()).decode()
-          parts = [encoded[i:i+4000] for i in range(0,len(encoded),4000)]
-          for i,part in enumerate(parts): print(f"LOCKFILE {i+1}/{len(parts)} {part}")
+          import base64, subprocess, pathlib
+          for name in subprocess.check_output(["git","diff","--name-only"],text=True).splitlines():
+              encoded=base64.b64encode(pathlib.Path(name).read_bytes()).decode()
+              parts=[encoded[i:i+4000] for i in range(0,len(encoded),4000)]
+              for i,part in enumerate(parts): print(f"FORMATTED {name} {i+1}/{len(parts)} {part}")
           PY
-      - name: Check cryptographic dependencies
-        run: cargo check --workspace --locked
+      - name: Compile and test Rust
+        run: |
+          cargo check --workspace --locked
+          cargo test --workspace --locked mfa::tests

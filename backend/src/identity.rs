@@ -184,7 +184,7 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     let mut connection = app.db.acquire().await?;
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at) VALUES($1,$2,now()+interval '8 hours')",
+        "INSERT INTO sessions(token,user_id,expires_at,primary_authenticated_at) VALUES($1,$2,now()+interval '8 hours',now())",
     )
     .bind(&token)
     .bind(user.id)

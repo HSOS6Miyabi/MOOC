@@ -99,6 +99,9 @@ pub fn guard(app: &App, identity: &auth::IdentityWithExam, path: &str, method: &
     if bearer && (protected || route_is_mfa(path)) {
         return Err(forbidden());
     }
+    if protected && path == "/integrations/tokens" && method == Method::POST {
+        return Err(bad("已启用多因素认证的账号不能签发外部接入令牌"));
+    }
     if route_is_mfa(path) || (path == "/me" && method == Method::GET) {
         return Ok(());
     }
@@ -362,7 +365,7 @@ async fn totp_start(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Json
     if exists { return Err(bad("已登记动态验证码认证方式")); }
     let secret=random::<20>()?;
     let encrypted=seal(&encryption_key()?,user.id,&secret)?;
-    let id=challenge(&mut tx,token,"totp",json!({"secret":URL_SAFE_NO_PAD.encode(encrypted),"name":label(&body,"动态验证码")?})).await?;
+    let id=challenge(&mut tx,token,"totp",json!({"secret":URL_SAFE_NO_PAD.encode(encrypted),"name":label(&body,"动态验证码")?,"admin_bootstrap":role=="admin"&&ctx.factors==0})).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"secret":base32(&secret)})))
 }
@@ -379,7 +382,7 @@ async fn totp_finish(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):Jso
         .ok_or_else(|| bad("动态验证码不正确，请重新登记"))?;
     let mut tx=app.db.begin().await?;
     let (role,ctx)=context(&mut tx,user.id,token).await?;
-    enrollment_allowed(&role,&ctx,true)?;
+    enrollment_allowed(&role,&ctx,value["admin_bootstrap"]==true)?;
     let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,secret,last_counter,last_used_at) VALUES($1,$2,'totp',$3,$4,$5,now()) ON CONFLICT DO NOTHING")
         .bind(Uuid::new_v4()).bind(user.id).bind(label(&value,"动态验证码")?).bind(encrypted).bind(counter)
         .execute(&mut *tx).await?;
@@ -406,7 +409,7 @@ async fn passkey_start(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):J
     let keys=passkeys(&mut tx,user.id).await?;
     let (options,state)=webauthn(&app)?.start_passkey_registration(user.id,&user.username,&user.display_name,
         Some(keys.iter().map(|key|key.cred_id().clone()).collect())).map_err(|_|bad("无法创建 Passkey 登记请求"))?;
-    let id=challenge(&mut tx,token,"register",json!({"state":as_json(state)?,"name":label(&body,"Passkey")?})).await?;
+    let id=challenge(&mut tx,token,"register",json!({"state":as_json(state)?,"name":label(&body,"Passkey")?,"admin_bootstrap":role=="admin"&&ctx.factors==0})).await?;
     tx.commit().await?;
     Ok(Json(json!({"challenge_id":id,"options":as_json(options)?})))
 }
@@ -422,7 +425,7 @@ async fn passkey_finish(State(app):State<Arc<App>>,headers:HeaderMap,Json(body):
     let credential_id: &[u8]=key.cred_id().as_ref();
     let mut tx=app.db.begin().await?;
     let (role,ctx)=context(&mut tx,user.id,token).await?;
-    enrollment_allowed(&role,&ctx,true)?;
+    enrollment_allowed(&role,&ctx,value["admin_bootstrap"]==true)?;
     let result=sqlx::query("INSERT INTO mfa_factors(id,user_id,kind,name,credential_id,credential,last_counter) VALUES($1,$2,'passkey',$3,$4,$5,0) ON CONFLICT DO NOTHING")
         .bind(Uuid::new_v4()).bind(user.id).bind(label(&value,"Passkey")?).bind(credential_id).bind(as_json(&key)?)
         .execute(&mut *tx).await?;
@@ -543,7 +546,8 @@ async fn remove_factor(State(app):State<Arc<App>>,headers:HeaderMap,Path(id):Pat
     if result.rows_affected()!=1 { return Err(missing()); }
     sqlx::query("DELETE FROM mfa_challenges WHERE session_token IN (SELECT token FROM sessions WHERE user_id=$1)")
         .bind(user.id).execute(&mut *tx).await?;
-    promote(&mut tx,user.id,token,false,true,&app).await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token<>$2").bind(user.id).bind(token).execute(&mut *tx).await?;
+    sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL").bind(user.id).execute(&mut *tx).await?;
     audit(&mut tx,user.id,"mfa_factor_removed").await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
