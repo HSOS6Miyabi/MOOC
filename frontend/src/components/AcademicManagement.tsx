@@ -1,0 +1,133 @@
+import {useEffect,useState,type FormEvent} from 'react';
+import {request,type ApiRequestPath} from '../lib/api';
+import {csv} from '../lib/export';
+import {readUserImport,importHeaders,type ImportRow} from '../lib/userImport';
+import Modal from './Modal';
+import {Panel,Empty,ErrorMessage} from './ui';
+
+type Entry={id:string;kind:string;name:string;parent_id:string|null;starts_on?:string;ends_on?:string};
+type Catalog={organizations:Entry[];periods:Entry[]};
+const kinds:Record<string,string>={college:'学院',department:'系',major:'专业',grade:'年级',administrative_class:'行政班',year:'学年',term:'学期'};
+const parents:Record<string,string>={department:'college',major:'department',grade:'major',administrative_class:'grade',term:'year'};
+const emptyCatalog:Catalog={organizations:[],periods:[]};
+function useCatalog(){
+ const [data,setData]=useState<Catalog>(emptyCatalog),[error,setError]=useState(''),[loading,setLoading]=useState(true);
+ async function reload(){setLoading(true);setError('');try{setData(await request<Catalog>('/academic-catalog'));}catch(e){setError((e as Error).message);}finally{setLoading(false);}}
+ useEffect(()=>{void reload();},[]);
+ return {data,error,loading,reload};
+}
+function label(entry:Entry,items:Entry[]):string{
+ const names=[entry.name];let parent=entry.parent_id;
+ for(let i=0;i<5&&parent;i++){const value=items.find(x=>x.id===parent);if(!value)break;names.unshift(value.name);parent=value.parent_id;}
+ return names.join(' / ');
+}
+function SelectEntry({items,value,onChange,title,empty='未指定',required=false}:{items:Entry[];value:string;onChange:(value:string)=>void;title:string;empty?:string;required?:boolean}){
+ return <label>{title}<select value={value} required={required} onChange={e=>onChange(e.target.value)}><option value="">{empty}</option>{items.map(item=><option value={item.id} key={item.id}>{label(item,items)}</option>)}</select></label>;
+}
+function useMutation(onDone:()=>void){
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ async function submit(path:ApiRequestPath,body:unknown){
+  if(busy)return;
+  setBusy(true);setError('');
+  try{await request(path,'POST',body);onDone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ }
+ return {busy,error,submit};
+}
+function Buttons({busy,disabled,onClose,submitLabel='保存'}:{busy:boolean;disabled?:boolean;onClose:()=>void;submitLabel?:string}){
+ return <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="submit" disabled={busy||disabled}>{busy?'正在处理…':submitLabel}</button></div>;
+}
+
+export function UserImportDialog({onClose,onDone}:{onClose:()=>void;onDone:()=>void}){
+ const [rows,setRows]=useState<ImportRow[]>([]),[reading,setReading]=useState(false),[parseError,setParseError]=useState('');
+ const mutation=useMutation(onDone);
+ const catalog=useCatalog();
+ const [organization,setOrganization]=useState('');
+ async function read(file:File){setReading(true);setRows([]);setParseError('');try{setRows(await readUserImport(file));}catch(e){setParseError((e as Error).message);}finally{setReading(false);}}
+ return <Modal title="批量导入用户" onDismiss={()=>{if(!mutation.busy&&!reading)onClose();}}><form className="dialog academic-dialog" onSubmit={e=>{e.preventDefault();if(rows.length)void mutation.submit('/admin/users/import',{rows:rows.map(row=>({...row,...(organization?{organization_id:organization}:{})}))});}}>
+  <h2>批量导入用户</h2><p className="muted">支持 Excel 第一张工作表（.xlsx）和 CSV。账号及学号建议设置为文本格式。身份来源填写 legacy（LDAP 或默认 CAS）或已配置的 CAS 来源编号。导入后使用机构账号登录。</p>
+  <button type="button" className="secondary" onClick={()=>csv('用户导入模板',importHeaders,[['student001','示例学生','学生','legacy','','20260001','计算机学院']])}>下载 CSV 模板</button>
+  <label>选择导入文件<input type="file" accept=".xlsx,.csv" disabled={reading||mutation.busy} onChange={e=>{const file=e.target.files?.[0];if(file)void read(file);}}/></label>
+  <SelectEntry items={catalog.data.organizations} value={organization} onChange={setOrganization} title="统一所属组织机构" empty="沿用文件中的院系"/>
+  <ErrorMessage message={parseError||mutation.error||catalog.error}/>
+  {reading&&<p role="status">正在读取文件…</p>}{rows.length>0&&<><p role="status">共 {rows.length} 条记录，预览前 {Math.min(20,rows.length)} 条。已有账号或无效记录将使本次导入取消。</p><div className="table-scroll"><table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>学号</th><th>院系</th></tr></thead><tbody>{rows.slice(0,20).map((row,i)=><tr key={i}><td>{row.username}</td><td>{row.display_name}</td><td>{row.role==='teacher'?'教师':'学生'}</td><td>{row.student_no}</td><td>{row.department}</td></tr>)}</tbody></table></div></>}
+  <Buttons busy={mutation.busy||reading} disabled={!rows.length} onClose={onClose} submitLabel="确认导入"/>
+ </form></Modal>;
+}
+
+export function UserBulkDialog({ids,onClose,onDone}:{ids:string[];onClose:()=>void;onDone:()=>void}){
+ const [role,setRole]=useState(''),[enabled,setEnabled]=useState(''),[organization,setOrganization]=useState(''),[department,setDepartment]=useState(''),[changeDepartment,setChangeDepartment]=useState(false);
+ const catalog=useCatalog(),mutation=useMutation(onDone);
+ function submit(e:FormEvent){e.preventDefault();if(!window.confirm('确认修改已选择的 '+ids.length+' 个账号？'))return;
+  void mutation.submit('/admin/users/bulk',{user_ids:ids,...(role?{role}:{}),...(enabled?{enabled:enabled==='enabled'}:{}),...(organization?{organization_id:organization==='clear'?null:organization}:{}),...(changeDepartment&&!organization?{department}:{})});
+ }
+ return <Modal title="批量修改用户" onDismiss={()=>{if(!mutation.busy)onClose();}}><form className="dialog" onSubmit={submit}><h2>批量修改 {ids.length} 个用户</h2><p className="muted">只修改选定的字段。停用账号或修改角色后，相关登录会话将失效。</p>
+  <label>系统角色<select value={role} onChange={e=>setRole(e.target.value)}><option value="">保持不变</option><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select></label>
+  <label>账号状态<select value={enabled} onChange={e=>setEnabled(e.target.value)}><option value="">保持不变</option><option value="enabled">启用</option><option value="disabled">停用</option></select></label>
+  <SelectEntry title="所属组织机构" items={[...catalog.data.organizations,{id:'clear',kind:'',name:'清除组织机构',parent_id:null}]} value={organization} onChange={setOrganization} empty="保持不变"/>
+  {!organization&&<><label className="checkbox"><input type="checkbox" checked={changeDepartment} onChange={e=>setChangeDepartment(e.target.checked)}/>修改院系文本</label>{changeDepartment&&<label>院系<input value={department} onChange={e=>setDepartment(e.target.value)}/></label>}</>}
+  <ErrorMessage message={mutation.error||catalog.error}/><Buttons busy={mutation.busy} disabled={!role&&!enabled&&!organization&&!changeDepartment} onClose={onClose}/>
+ </form></Modal>;
+}
+
+export function BulkClassDialog({admin,onClose,onDone}:{admin:boolean;onClose:()=>void;onDone:()=>void}){
+ const [names,setNames]=useState(''),[owner,setOwner]=useState(''),[organization,setOrganization]=useState(''),[period,setPeriod]=useState(''),[description,setDescription]=useState('');
+ const catalog=useCatalog(),mutation=useMutation(onDone);
+ const rows=names.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ return <Modal title="批量创建教学班" onDismiss={()=>{if(!mutation.busy)onClose();}}><form className="dialog" onSubmit={e=>{e.preventDefault();if(rows.length&&rows.length<=200)void mutation.submit('/classes/bulk',{rows:rows.map(name=>({name,description,owner_username:owner,organization_id:organization||null,period_id:period||null}))});}}>
+  <h2>批量创建教学班</h2><label>教学班名称（每行一个）<textarea rows={8} required value={names} onChange={e=>setNames(e.target.value)} placeholder={'Java 程序设计一班\nJava 程序设计二班'}/></label>
+  {admin&&<label>负责人账号（留空为当前账号）<input value={owner} onChange={e=>setOwner(e.target.value)}/></label>}
+  <SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization}/>
+  <SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} value={period} onChange={setPeriod}/>
+  <label>统一教学班介绍<textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+  <p className="muted" role="status">共 {rows.length} 个教学班，每次最多创建 200 个。</p><ErrorMessage message={mutation.error||catalog.error}/>
+  <Buttons busy={mutation.busy} disabled={!rows.length||rows.length>200||new Set(rows).size!==rows.length} onClose={onClose} submitLabel="创建教学班"/>
+ </form></Modal>;
+}
+
+export function AcademicCatalog(){
+ const {data,error,loading,reload}=useCatalog();
+ const [category,setCategory]=useState('organization'),[editing,setEditing]=useState<Entry|null>(null),[draft,setDraft]=useState(false),[notice,setNotice]=useState('');
+ const items=category==='organization'?data.organizations:data.periods;
+ const mutation=useMutation(()=>{setEditing(null);setDraft(false);setNotice('已保存。');void reload();});
+ const [kind,setKind]=useState('college'),[name,setName]=useState(''),[parent,setParent]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState('');
+ function open(entry?:Entry){setEditing(entry||null);setKind(entry?.kind||(category==='organization'?'college':'year'));setName(entry?.name||'');setParent(entry?.parent_id||'');setStart(entry?.starts_on||'');setEnd(entry?.ends_on||'');setDraft(true);setNotice('');}
+ return <Panel title="组织机构与教学周期">
+  <div className="section-actions"><div className="actions"><button className={category==='organization'?'':'secondary'} onClick={()=>setCategory('organization')}>组织机构</button><button className={category==='period'?'':'secondary'} onClick={()=>setCategory('period')}>学年与学期</button></div><div className="actions"><button className="secondary" disabled={loading} onClick={()=>void reload()}>刷新</button><button onClick={()=>open()}>添加{category==='organization'?'组织机构':'教学周期'}</button></div></div>
+  <ErrorMessage message={error||(!draft?mutation.error:'')}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  {loading?<p role="status">正在加载…</p>:items.length===0?<Empty>尚未配置{category==='organization'?'组织机构':'学年与学期'}。</Empty>:<div className="table-scroll admin-records"><table className="responsive-record-table"><thead><tr><th>名称</th><th>类型</th><th>{category==='organization'?'所属机构':'起止日期'}</th><th>操作</th></tr></thead><tbody>{items.map(item=><tr key={item.id}><td data-label="名称">{item.name}</td><td data-label="类型">{kinds[item.kind]}</td><td data-label={category==='organization'?'所属机构':'起止日期'}>{category==='organization'?label(item,items):item.starts_on+' 至 '+item.ends_on}</td><td data-label="操作"><div className="row-actions"><button className="text-button" disabled={mutation.busy} onClick={()=>open(item)}>编辑</button><button className="text-button" disabled={mutation.busy} onClick={()=>{if(window.confirm('删除“'+item.name+'”？仍被引用的记录无法删除。'))void mutation.submit('/admin/academic-catalog',{id:item.id,kind:item.kind,action:'delete'});}}>删除</button></div></td></tr>)}</tbody></table></div>}
+  {draft&&<Modal title={editing?'编辑':'添加'} onDismiss={()=>{if(!mutation.busy)setDraft(false);}}><form className="dialog" onSubmit={e=>{e.preventDefault();void mutation.submit('/admin/academic-catalog',{id:editing?.id,kind,name,parent_id:parent||null,starts_on:start||undefined,ends_on:end||undefined,action:'save'});}}>
+   <h2>{editing?'编辑':'添加'}{kinds[kind]}</h2><label>类型<select disabled={!!editing} value={kind} onChange={e=>{setKind(e.target.value);setParent('');}}>{Object.entries(kinds).filter(([key])=>category==='organization'?!['year','term'].includes(key):['year','term'].includes(key)).map(([key,value])=><option value={key} key={key}>{value}</option>)}</select></label>
+   <label>名称<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
+   {parents[kind]&&<SelectEntry required title={kinds[parents[kind]]} items={items.filter(x=>x.kind===parents[kind])} value={parent} onChange={setParent} empty="请选择上级"/>}
+   {category==='period'&&<><label>开始日期<input type="date" required value={start} onChange={e=>setStart(e.target.value)}/></label><label>结束日期<input type="date" required min={start} value={end} onChange={e=>setEnd(e.target.value)}/></label></>}
+   <ErrorMessage message={mutation.error}/><Buttons busy={mutation.busy} onClose={()=>setDraft(false)}/>
+  </form></Modal>}
+ </Panel>;
+}
+
+export function ClassAcademicSettings({classroom,owner,onChange,onBack}:{classroom:{id:string;name:string;organization_id?:string|null;period_id?:string|null};owner:boolean;onChange:()=>void;onBack:()=>void}){
+ const catalog=useCatalog(),[organization,setOrganization]=useState(classroom.organization_id||''),[period,setPeriod]=useState(classroom.period_id||''),[notice,setNotice]=useState(''),[dialog,setDialog]=useState<'copy'|'transfer'|null>(null);
+ const [name,setName]=useState(classroom.name+'（副本）'),[copyPeriod,setCopyPeriod]=useState(''),[username,setUsername]=useState('');
+ const metadata=useMutation(()=>{setNotice('教学周期及组织机构已保存。');onChange();});
+ const lifecycle=useMutation(()=>{setDialog(null);setNotice(dialog==='copy'?'教学班已复制。':'所有权已转移。');onChange();});
+ return <Panel title="组织机构、教学周期与教学班管理">
+  <form onSubmit={e=>{e.preventDefault();void metadata.submit('/classes/'+classroom.id+'/academic' as ApiRequestPath,{organization_id:organization||null,period_id:period||null});}}>
+   <div className="form-grid"><SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization}/><SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} value={period} onChange={setPeriod}/></div>
+   <button type="submit" disabled={metadata.busy||catalog.loading}>保存教学周期及组织机构</button>
+  </form><ErrorMessage message={catalog.error||metadata.error||(!dialog?lifecycle.error:'')}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  <div className="section-actions"><p className="muted">复制教学班时保留共享集合的关联、题库、活动草稿及教学配置。</p><div className="actions"><button className="secondary" disabled={lifecycle.busy} onClick={()=>setDialog('copy')}>复制教学班</button>{owner&&<button className="secondary" disabled={lifecycle.busy} onClick={()=>setDialog('transfer')}>转移所有权</button>}</div></div>
+  {dialog&&<Modal title={dialog==='copy'?'复制教学班':'转移教学班所有权'} onDismiss={()=>{if(!lifecycle.busy)setDialog(null);}}><form className="dialog" onSubmit={e=>{e.preventDefault();if(dialog==='copy')void lifecycle.submit('/classes/'+classroom.id+'/copy' as ApiRequestPath,{name,period_id:copyPeriod||null});else if(window.confirm('确认将教学班所有权转移给 '+username+'？'))void lifecycle.submit('/classes/'+classroom.id+'/transfer' as ApiRequestPath,{username});}}>
+   <h2>{dialog==='copy'?'复制教学班':'转移教学班所有权'}</h2>
+   {dialog==='copy'?<><label>新教学班名称<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label><SelectEntry title="新学期" items={catalog.data.periods.filter(x=>x.kind==='term')} value={copyPeriod} onChange={setCopyPeriod}/><p className="muted">共享课程和资料继续使用原集合，作业与考试为独立草稿，原学生、学习记录与成绩不会复制。请在新教学班中重新安排开放时间。</p></>:<><label>新负责人账号<input required value={username} onChange={e=>setUsername(e.target.value)}/></label><p className="muted">转移后原负责人保留协作教师身份。</p></>}
+   <ErrorMessage message={lifecycle.error}/><Buttons busy={lifecycle.busy} onClose={()=>setDialog(null)} submitLabel={dialog==='copy'?'创建副本':'确认转移'}/>
+  </form></Modal>}
+  <button type="button" className="text-button" onClick={onBack}>返回教学班列表</button>
+ </Panel>;
+}
+export function CollectionTransfer({id,onDone}:{id:string;onDone:()=>void}){
+ const [open,setOpen]=useState(false),[username,setUsername]=useState(''),[retain,setRetain]=useState(false);
+ const mutation=useMutation(()=>{setOpen(false);onDone();});
+ return <><button type="button" className="secondary" onClick={()=>setOpen(true)}>转移所有权</button>{open&&<Modal title="转移集合所有权" onDismiss={()=>{if(!mutation.busy)setOpen(false);}}><form className="dialog" onSubmit={e=>{e.preventDefault();if(window.confirm('确认将集合所有权转移给 '+username+'？'))void mutation.submit('/collections/'+id+'/transfer' as ApiRequestPath,{username,retain_collaboration:retain});}}>
+  <h2>转移集合所有权</h2><label>新负责人账号<input required value={username} onChange={e=>setUsername(e.target.value)}/></label><label className="checkbox"><input type="checkbox" checked={retain} onChange={e=>setRetain(e.target.checked)}/>原负责人保留协作教师身份</label><ErrorMessage message={mutation.error}/><Buttons busy={mutation.busy} onClose={()=>setOpen(false)} submitLabel="确认转移"/>
+ </form></Modal>}</>;
+}

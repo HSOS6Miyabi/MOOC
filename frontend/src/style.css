@@ -729,3 +729,12 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:760px){.branding-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}.branding-sections button{padding:8px 6px;font-size:12px;min-height:40px}.site-breadcrumb-desktop,.site-description-desktop{display:none}.site-breadcrumb-mobile,.site-description-mobile{display:inline}.site-description-mobile{display:block;margin-bottom:12px}.site-breadcrumb{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.intro .site-brand-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}}
 @media(max-width:420px){.intro{padding:22px 20px}.intro .site-login-title{margin:18px 0 10px;font-size:clamp(25px,7vw,32px)}.intro .site-description{line-height:1.65;margin-bottom:12px}.intro .site-logo{width:42px;height:42px}.intro .site-login-badge{font-size:12px}.login-form{padding:26px 20px}.login-form h2{font-size:24px}.login-form>form>svg{margin-bottom:10px}.login-form .site-description{line-height:1.6}}
 
+
+/* Academic administration */
+.academic-dialog { max-width: 860px; width: min(860px, 100%); }
+.academic-dialog .table-scroll { max-height: 320px; }
+.academic-gradebook { max-height: 65vh; }
+.academic-gradebook th { position: sticky; top: 0; z-index: 1; }
+.academic-gradebook td, .academic-gradebook th { min-width: 112px; white-space: normal; }
+.academic-gradebook td:first-child, .academic-gradebook th:first-child { min-width: 150px; }
+.academic-gradebook td small { display: block; }

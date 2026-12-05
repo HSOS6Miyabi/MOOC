@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {request} from '../lib/api';
 import {csv} from '../lib/export';
 import Chart from '../components/Chart';
+import Gradebook from '../components/Gradebook';
 import {Panel,Tabs,ErrorMessage,Empty} from '../components/ui';
 
 const axis=(labels:string[],values:number[],name:string)=>({
@@ -22,6 +23,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  const activeLoad=useRef<AbortController|null>(null);
  useEffect(()=>{const timer=setTimeout(()=>setFilterSearch(search),200);return()=>clearTimeout(timer);},[search]);
  async function load(){
+  if(tab==='gradebook')return;
   activeLoad.current?.abort();
   const controller=new AbortController();activeLoad.current=controller;
   setError('');setLoading(true);
@@ -118,7 +120,8 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  const absentTotal=assessmentRows.reduce((sum,row)=>sum+row.absent,0);
 
  return <>
-  <Tabs value={tab} onChange={value=>{setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'}]:[])]}/>
+  <Tabs value={tab} onChange={value=>{setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},{id:'gradebook',label:'综合成绩册'}]:[])]}/>
+  {tab==='gradebook'&&manage?<Gradebook classId={classId}/>:<>
   <ErrorMessage message={error}/>
   <div className="section-actions"><h2>{tab==='learning'?'学习情况':'作答与评分情况'}</h2><button className="secondary" onClick={()=>void load()}>刷新数据</button></div>
   <section className="panel statistics-filters"><div className="section-actions"><button type="button" className="secondary filter-toggle" aria-expanded={filtersOpen} aria-controls="statistics-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>筛选条件{activeFilters?`（${activeFilters} 项）`:""} <span aria-hidden="true">{filtersOpen?"▴":"▾"}</span></button>{activeFilters>0&&<button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}</div><div id="statistics-filter-fields" hidden={!filtersOpen}>
@@ -171,5 +174,5 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
    <Panel title="作答明细"><button className="secondary" onClick={()=>csv('作答统计',['作业、实验或考试','姓名','学号','状态','迟交','分数','满分','用时分钟','提交时间'],attempts.map((a:any)=>[a.title,a.name,a.student_no,a.status,a.late?'是':'否',a.score,a.max_score,(a.duration_seconds/60).toFixed(1),a.submitted_at]))}>导出 CSV</button><div className="table-scroll"><table><thead><tr><th>作业、实验或考试</th><th>学生</th><th>状态</th><th>分数</th><th>用时</th><th>提交时间</th></tr></thead><tbody>{attempts.map((a:any)=><tr key={a.id}><td>{a.title}</td><td>{a.name}<small>{a.student_no}</small></td><td>{a.late?'迟交':({working:'作答中',submitted:'待评分',graded:'已评分'} as Record<string,string>)[a.status]||a.status}</td><td>{a.score??'待评分'} / {a.max_score}</td><td>{(a.duration_seconds/60).toFixed(1)} 分钟</td><td>{new Date(a.submitted_at).toLocaleString()}</td></tr>)}</tbody></table></div></Panel>
    <Panel title="题目明细"><button className="secondary" onClick={()=>csv('题目统计',['题目','题型','知识点','已评分份数','平均得分率'],questionRows.map(q=>[q.prompt,q.type,(q.topics||[]).join('、'),q.count,q.rate.toFixed(1)]))}>导出题目 CSV</button><div className="table-scroll"><table><thead><tr><th>题目</th><th>题型</th><th>知识点</th><th>已评分份数</th><th>平均得分率</th></tr></thead><tbody>{questionRows.map(q=><tr key={q.id}><td>{q.prompt}</td><td>{({single:'单项选择',multiple:'多项选择',fill:'填空',open:'开放性答题',java:'Java 编程'} as Record<string,string>)[q.type]||q.type}</td><td>{(q.topics||[]).join('、')}</td><td>{q.count}</td><td>{q.rate.toFixed(1)}%</td></tr>)}</tbody></table></div></Panel>
   </>}
- </>;
+ </>}</>;
 }
