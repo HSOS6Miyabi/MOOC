@@ -232,7 +232,9 @@ async fn complete(
         .get::<Option<String>, _>("destination")
         .unwrap_or_else(|| path.clone());
     let remote = app.storage.provider_using(&destination, &mut *tx).await?;
-    app.storage.publish_resolved(&path, &destination, mime, remote).await?;
+    app.storage
+        .publish_resolved(&path, &destination, mime, remote)
+        .await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"

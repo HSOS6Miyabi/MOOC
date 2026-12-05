@@ -1071,16 +1071,7 @@ async fn serve(
         .bind(user.id)
         .fetch_one(&app.db)
         .await?;
-    file_response(
-        app,
-        headers,
-        id,
-        preview,
-        Some(user.id),
-        student,
-        head_only,
-    )
-    .await
+    file_response(app, headers, id, preview, Some(user.id), student, head_only).await
 }
 
 pub async fn authorized_response(

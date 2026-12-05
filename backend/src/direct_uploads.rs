@@ -217,7 +217,10 @@ async fn part_url(
     let row = locked(&mut tx, user.id, id).await?;
     let size = expected(&row, position)?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
-    let (_, url, region) = provider.list_parts(&key, &upload).await.map_err(upload_error)?;
+    let (_, url, region) = provider
+        .list_parts(&key, &upload)
+        .await
+        .map_err(upload_error)?;
     let number = (position + 1).to_string();
     let signed = provider.presign(
         &reqwest::Method::PUT,
@@ -317,7 +320,9 @@ async fn complete(
         destination = app.storage.related_path(&source, &destination_key)?;
         media = "image/webp";
         stored_size = data.len() as u64;
-        provider.put(&destination_key, Bytes::from(data), media).await?;
+        provider
+            .put(&destination_key, Bytes::from(data), media)
+            .await?;
         sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
             .bind(&source)
             .execute(&mut *tx)
