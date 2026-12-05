@@ -255,6 +255,34 @@ impl Provider {
         Ok(next)
     }
 
+    fn redirect_endpoint(&self, url: &Url, endpoint: &str, key: &str) -> io::Result<Url> {
+        let endpoint = endpoint.trim();
+        let address = if endpoint.contains("://") {
+            endpoint.to_owned()
+        } else {
+            format!("{}://{endpoint}", url.scheme())
+        };
+        let mut next = Url::parse(&address).map_err(|_| invalid("invalid S3 redirect endpoint"))?;
+        check_url(&next)?;
+        let bucket_host = format!("{}.", self.bucket);
+        let mut path = next.path().trim_end_matches('/').to_owned();
+        if !next
+            .host_str()
+            .is_some_and(|host| host.starts_with(&bucket_host))
+        {
+            path.push('/');
+            path.push_str(&self.bucket);
+        }
+        if !self.key_prefix.is_empty() {
+            path.push('/');
+            path.push_str(&self.key_prefix);
+        }
+        path.push('/');
+        path.push_str(key);
+        next.set_path(&path);
+        Ok(next)
+    }
+
     async fn request(
         &self,
         method: Method,
@@ -307,10 +335,36 @@ impl Provider {
                             .map_err(|_| invalid("invalid S3 redirect"))?,
                     )
                     .map_err(|_| invalid("invalid S3 redirect"))?
-                } else if next_region != region {
-                    self.region_url(&url, &next_region)?
                 } else {
-                    return Err(io::Error::other("S3 redirect has no destination"));
+                    #[derive(Default, Deserialize)]
+                    #[serde(rename_all = "PascalCase")]
+                    struct Redirect {
+                        endpoint: Option<String>,
+                        region: Option<String>,
+                    }
+                    let redirect = if method == Method::HEAD {
+                        Redirect::default()
+                    } else {
+                        let xml = response.text().await.map_err(remote_error)?;
+                        quick_xml::de::from_str::<Redirect>(&xml).unwrap_or_default()
+                    };
+                    if let Some(value) = redirect.region {
+                        if !value.is_empty()
+                            && value
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        {
+                            next_region = value;
+                        }
+                    }
+                    if let Some(endpoint) = redirect.endpoint.filter(|value| !value.trim().is_empty())
+                    {
+                        self.redirect_endpoint(&url, &endpoint, key)?
+                    } else if next_region != region {
+                        self.region_url(&url, &next_region)?
+                    } else {
+                        return Err(io::Error::other("S3 redirect has no destination"));
+                    }
                 };
                 check_url(&next)?;
                 let mut pairs = operation_pairs(&next);

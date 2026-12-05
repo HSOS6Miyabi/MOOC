@@ -33,14 +33,23 @@ def sql(statement):
                           text=True, check=True, capture_output=True).stdout.strip()
 
 
-def redirect_server(port, code, destination):
+def redirect_server(port, code, destination, xml_endpoint=False):
     class Redirect(BaseHTTPRequestHandler):
         def handle_request(self):
             redirects.append((code, self.command))
             self.send_response(code)
-            self.send_header("Location", destination + urlsplit(self.path).path)
-            self.send_header("Content-Length", "0")
+            if xml_endpoint and self.command != "HEAD":
+                body = ("<Error><Code>PermanentRedirect</Code><Endpoint>"
+                        + urlsplit(destination).netloc
+                        + "</Endpoint><Region>us-east-1</Region></Error>").encode()
+                self.send_header("Content-Type", "application/xml")
+            else:
+                body = b""
+                self.send_header("Location", destination + urlsplit(self.path).path)
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            if body:
+                self.wfile.write(body)
 
         do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = handle_request
 
@@ -114,7 +123,8 @@ def main():
         s3.create_bucket(Bucket=bucket)
     for index, code in enumerate([301, 302, 303, 307, 308]):
         port = 19001 + index
-        redirect_server(port, code, ENDPOINT if index == 4 else f"http://127.0.0.1:{port+1}")
+        redirect_server(port, code, f"http://127.0.0.1:{port+1}")
+    redirect_server(19006, 301, ENDPOINT, xml_endpoint=True)
     for role, user in users.items():
         sql(f"INSERT INTO users(id,username,display_name,platform_role) VALUES('{user}','s3-{user}','S3 {role}','{role}');"
             f"INSERT INTO sessions(token,user_id,expires_at) VALUES('{tokens[role]}','{user}',now()+interval '1 day');")
