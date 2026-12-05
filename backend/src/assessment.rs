@@ -1124,7 +1124,7 @@ async fn attempt_detail(
         }
     }
     let grading: Value = row.get("grading");
-    let judge_jobs = if !secure && status != "working" {
+    let judge_jobs = if !secure && !embargo && status != "working" {
         grading
             .as_object()
             .into_iter()
@@ -1149,7 +1149,7 @@ async fn attempt_detail(
         Vec::new()
     };
     Ok(Json(
-        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"version":row.get::<i32,_>("version"),"questions":if secure&&status!="working"{json!([])}else{visible_questions},"answers":if secure&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
+        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
 }
 
