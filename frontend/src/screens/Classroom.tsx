@@ -60,7 +60,7 @@ export default function Classroom({classroom,userId,admin,onBack,initialTab,init
  {tab==='assistant'&&manage&&<AssistantCenter key={info.id} classId={info.id} onDirtyChange={changeDirty}/>}
  {tab==='teaching'&&manage&&<TeachingWorkspace key={info.id} classId={info.id} onDirtyChange={changeDirty}/>}
   {tab==='construction'&&manage&&<Construction key={info.id} classId={info.id}/>}
-  {tab==='statistics'&&<Statistics classId={info.id} manage={manage}/>}
+  {tab==='statistics'&&<Statistics classId={info.id} manage={manage} onDirtyChange={changeDirty}/>}
  {tab==='insights'&&<LearningInsights key={info.id} classId={info.id} initialTab={initialInsightsTab}/>}
  {tab==='assessments'&&<Assessments classId={info.id} manage={manage} userId={userId} initialAssessmentId={assessmentTarget}/>}
  {tab==='discussion'&&<Panel><Discussion classId={info.id} userId={userId} manage={manage}/></Panel>}
