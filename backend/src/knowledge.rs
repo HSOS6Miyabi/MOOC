@@ -412,7 +412,7 @@ async fn search(
     let mut dify_status = "disabled";
     if let Some(config) = crate::dify::active(&app, class).await? {
         if config.mode == "dataset" {
-            match crate::dify::retrieve(&config, query).await {
+            match crate::dify::retrieve(&app, &config, query).await {
                 Ok(sources) => {
                     dify_status = "ok";
                     results.extend(

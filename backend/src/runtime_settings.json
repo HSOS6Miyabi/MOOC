@@ -176,6 +176,16 @@
   },
   {
     "group": "integrations",
+    "key": "DIFY_CHAT_TIMEOUT_SECONDS",
+    "label": "Dify 对话请求超时（秒）",
+    "kind": "integer",
+    "default": 300,
+    "help": "适用于对话应用；知识库检索保留独立超时限制。",
+    "min": 1,
+    "max": 600
+  },
+  {
+    "group": "integrations",
     "key": "PISTON_URL",
     "label": "Piston 判题服务地址",
     "kind": "http_url",

@@ -154,6 +154,7 @@ fn upstream_error(message: &str) -> Error {
     Error(StatusCode::BAD_GATEWAY, message.into())
 }
 
+#[cfg(test)]
 fn chat_timeout_seconds(value: Option<&str>) -> u64 {
     value
         .and_then(|seconds| seconds.parse::<u64>().ok())
@@ -161,9 +162,9 @@ fn chat_timeout_seconds(value: Option<&str>) -> u64 {
         .clamp(1, 600)
 }
 
-fn request_timeout(endpoint: &str) -> Duration {
+fn request_timeout(endpoint: &str, chat_seconds: u64) -> Duration {
     let seconds = if endpoint == "/chat-messages" {
-        chat_timeout_seconds(std::env::var("DIFY_CHAT_TIMEOUT_SECONDS").ok().as_deref())
+        chat_seconds
     } else {
         90
     };
@@ -174,9 +175,10 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
     if !allowed_urls(app).await?.contains(&config.base_url) || config.api_key.is_empty() {
         return Err(bad("Dify 地址未获批准或尚未配置密钥"));
     }
+    let runtime = crate::runtime_settings::load(app).await?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(request_timeout(endpoint))
+        .timeout(request_timeout(endpoint, runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64))
         .build()
         .map_err(|_| upstream_error("无法初始化 Dify 客户端"))?;
     let mut response = client
@@ -287,7 +289,7 @@ mod tests {
         assert_eq!(chat_timeout_seconds(Some("0")), 1);
         assert_eq!(chat_timeout_seconds(Some("900")), 600);
         assert_eq!(
-            request_timeout("/datasets/id/retrieve"),
+            request_timeout("/datasets/id/retrieve", 300),
             Duration::from_secs(90)
         );
     }

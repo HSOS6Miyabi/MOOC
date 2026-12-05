@@ -17,7 +17,7 @@ const help:Record<string,string>={
 };
 
 export default function RuntimeSettings({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void}){
- const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing;
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
  useEffect(()=>{
@@ -105,11 +105,14 @@ export default function RuntimeSettings({onDirtyChange}:{onDirtyChange:(dirty:bo
    <Panel title={groups.find(item=>item.id===group)?.label}>
     <div className="runtime-intro"><p className="muted">{help[group]}</p><p className="muted">已保存的配置优先于环境变量。恢复部署配置后，各节点使用自身环境变量或程序默认值。</p></div>
     {group==='identity'?<>
-     <h3 className="runtime-subtitle">CAS 单点登录</h3><div className="runtime-grid">{list.filter(f=>f.key.startsWith('CAS_')).map(control)}</div>
-     <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('cas')}>{testing==='cas'?'正在测试…':'测试已保存的 CAS 配置'}</button></div>
-     <h3 className="runtime-subtitle">LDAP 目录认证</h3><div className="runtime-grid">{list.filter(f=>f.key.startsWith('LDAP_')).map(control)}</div>
-     <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
-     <h3 className="runtime-subtitle">机构资料同步</h3><div className="runtime-grid">{list.filter(f=>f.key==='IDENTITY_SYNC_MODE').map(control)}</div>
+     <div className="runtime-identity-nav" role="group" aria-label="身份认证分类">{[{id:'cas',label:'CAS 单点登录'},{id:'ldap',label:'LDAP 目录认证'},{id:'sync',label:'资料同步'}].map(item=><button type="button" key={item.id} className={identitySection===item.id?'':'secondary'} aria-pressed={identitySection===item.id} disabled={busy} onClick={()=>setIdentitySection(item.id)}>{item.label}</button>)}</div>
+     {identitySection==='cas'?<>
+      <div className="runtime-grid">{list.filter(f=>f.key.startsWith('CAS_')).map(control)}</div>
+      <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('cas')}>{testing==='cas'?'正在测试…':'测试已保存的 CAS 配置'}</button></div>
+     </>:identitySection==='ldap'?<>
+      <div className="runtime-grid">{list.filter(f=>f.key.startsWith('LDAP_')).map(control)}</div>
+      <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
+     </>:<div className="runtime-grid">{list.filter(f=>f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}
     </>:<div className="runtime-grid">{list.map(control)}</div>}
     {group==='integrations'&&<div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('piston')}>{testing==='piston'?'正在测试…':'测试已保存的判题配置'}</button></div>}
    </Panel>

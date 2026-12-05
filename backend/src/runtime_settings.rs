@@ -303,7 +303,10 @@ async fn update(
         values.insert("_identity_revision".into(), json!(Uuid::new_v4().simple().to_string()));
     }
     let config = RuntimeSettings { values };
-    if !config.text("LDAP_URL").is_empty() && config.text("LDAP_BASE_DN").trim().is_empty() {
+    if names.iter().any(|key| key.starts_with("LDAP_"))
+        && !config.text("LDAP_URL").is_empty()
+        && config.text("LDAP_BASE_DN").trim().is_empty()
+    {
         return Err(bad("启用 LDAP 时必须填写查询根目录"));
     }
     sqlx::query(
