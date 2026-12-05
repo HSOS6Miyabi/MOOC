@@ -481,6 +481,21 @@ fn validate_config(config: &Value, mode: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_secure_window(config: &Value, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<()> {
+    let closes = timestamp(config, "closes_at")?;
+    let effective_end = if config["allow_late"].as_bool().unwrap_or(false) {
+        timestamp(config, "late_until")?.or(closes)
+    } else {
+        closes
+    };
+    if timestamp(config, "opens_at")?.is_some_and(|opens| start < opens)
+        || effective_end.is_some_and(|closes| end > closes)
+    {
+        return Err(bad("安全考试时段必须位于考试开放时间与最终截止时间之间"));
+    }
+    Ok(())
+}
+
 async fn exam_access(
     app: &App,
     user: &auth::User,
@@ -712,10 +727,11 @@ async fn update(
     let exam = exam_access(&app, &user, id, true).await?;
     let class: Uuid = exam.get("class_id");
     let mut tx = app.db.begin().await?;
-    sqlx::query("SELECT id FROM assessments WHERE id=$1 FOR UPDATE")
+    let locked_exam = sqlx::query("SELECT mode,config FROM assessments WHERE id=$1 FOR UPDATE")
         .bind(id)
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(missing())?;
     let evaluation_open:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).fetch_one(&mut *tx).await?;
     if evaluation_open {
         return Err(bad("评价开放后不能修改或删除作业"));
@@ -753,6 +769,50 @@ async fn update(
         return Ok(Json(json!({"ok":true})));
     }
     exam_body(&mut body)?;
+    let secure_windows: Vec<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT starts_at,ends_at FROM secure_exams WHERE assessment_id=$1 AND enabled AND ends_at>now()",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !secure_windows.is_empty() {
+        if body["mode"] != "exam" || body["published"].as_bool() != Some(true) {
+            return Err(bad("请先解除安全考试模式，再更改考试类型或取消发布"));
+        }
+        for (start, end) in secure_windows {
+            validate_secure_window(&body["config"], start, end)?;
+        }
+    }
+    let working: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE assessment_id=$1 AND status='working' AND deadline>now())",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if working {
+        let mode: String = locked_exam.get("mode");
+        let config: Value = locked_exam.get("config");
+        if body["mode"].as_str() != Some(mode.as_str()) {
+            return Err(bad("仍有学生作答，不能更改考核类型"));
+        }
+        if mode == "exam" {
+            if body["published"].as_bool() != Some(true) {
+                return Err(bad("仍有学生作答，不能取消发布考试"));
+            }
+            for key in [
+                "single_session",
+                "disable_copy_paste",
+                "require_fullscreen",
+                "restrict_browser",
+            ] {
+                if config[key].as_bool().unwrap_or(true)
+                    != body["config"][key].as_bool().unwrap_or(true)
+                {
+                    return Err(bad("仍有学生作答，不能更改考试安全设置"));
+                }
+            }
+        }
+    }
     normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
     let updated=sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&mut *tx).await?;
     if updated.rows_affected() == 0 {
@@ -1905,6 +1965,7 @@ async fn secure_set(
     if end <= start || end <= Utc::now() {
         return Err(bad("安全考试结束时间无效"));
     }
+    validate_secure_window(&exam.get::<Value, _>("config"), start, end)?;
     let participants = body["participants"]
         .as_array()
         .ok_or(bad("请选择考试名单"))?;
