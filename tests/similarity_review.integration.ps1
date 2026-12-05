@@ -465,6 +465,38 @@ VALUES('$($script:AssessmentId)'::uuid,'$($script:ClassId)'::uuid,'Synthetic sim
     Assert-True ($afterScore -eq $beforeScore) 'similarity review leaves the attempt score unchanged'
     Assert-True ($afterGrading -eq $beforeGrading) 'similarity review leaves judged grading data unchanged'
 
+    $scaleAssessmentId = [Guid]::NewGuid().ToString()
+    $scaleQuestionSql = ConvertTo-JsonSql -Value @($q1)
+    $scaleAnswerSql = ConvertTo-JsonSql -Value (New-Answer -QuestionId $q1.id -Source $sourceA)
+    $null = Invoke-TestSql -Sql @"
+BEGIN;
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$scaleAssessmentId','$($script:ClassId)','Scale similarity','homework','{}'::jsonb,$scaleQuestionSql,true);
+INSERT INTO users(id,username,display_name,student_no)
+SELECT gen_random_uuid(),'similarity-scale-$suffix-'||n,'Scale student '||n,n::text FROM generate_series(1,1000) n;
+INSERT INTO members(class_id,user_id,role,status)
+SELECT '$($script:ClassId)',id,'student','active' FROM users WHERE username LIKE 'similarity-scale-$suffix-%';
+INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,grading,deadline,session_token,submitted_at)
+SELECT gen_random_uuid(),'$scaleAssessmentId',id,'submitted',$scaleQuestionSql,$scaleAnswerSql,'{}'::jsonb,now()+interval '1 day',gen_random_uuid()::text,now()
+FROM users WHERE username LIKE 'similarity-scale-$suffix-%';
+COMMIT;
+"@
+    $scaleTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    $scaleTask = Invoke-Api -Method POST -Path "/assessments/$scaleAssessmentId/similarity" -Cookie $script:TeacherCookie -Body @{ threshold = 1.0 }
+    Assert-True ($scaleTask.Status -eq 200) 'teacher submits a 1000-student similarity task'
+    $scaleResult = Wait-Job -JobId ([string]$scaleTask.Json.job_id) -TimeoutSeconds 60
+    $scaleTimer.Stop()
+    Assert-True ($scaleResult.status -eq 'completed' -and [int]$scaleResult.result.submissions -eq 1000) '1000-student similarity task completes'
+    Assert-True ([int]$scaleResult.result.total_pairs -eq 499500 -and @($scaleResult.result.pairs).Count -eq 1000) 'large comparison counts all 499500 pairs and retains 1000 reports'
+    Assert-True (@($scaleResult.result.pairs | Where-Object { [double]$_.similarity -ne 1.0 }).Count -eq 0) 'all retained normalized clones have exact similarity one'
+    $workerProcess = Get-Process -Id $script:WorkerProcess.Id
+    $peakBytes = $workerProcess.PeakWorkingSet64
+    Assert-True ($scaleTimer.Elapsed.TotalSeconds -lt 45) '1000-student similarity completes within 45 seconds in CI'
+    if ($peakBytes -gt 0) {
+        Assert-True ($peakBytes -lt 536870912) 'worker peak resident memory stays below 512 MiB for the scale fixture'
+    }
+    Write-Output ("Similarity scale: students=1000 pairs=499500 reports=1000 latency_ms={0:N2} peak_worker_bytes={1}" -f $scaleTimer.Elapsed.TotalMilliseconds,$peakBytes)
+
     Write-Output 'All similarity review integration checks passed.'
 }
 catch {
