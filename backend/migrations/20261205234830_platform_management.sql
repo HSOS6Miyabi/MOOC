@@ -83,3 +83,31 @@ BEGIN
 END $$;
 CREATE TRIGGER notify_attempt_grade AFTER INSERT OR UPDATE OF status,score,grading_revision ON attempts
  FOR EACH ROW EXECUTE FUNCTION notify_attempt_grade();
+
+CREATE FUNCTION notify_discussion_reply() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.parent_id IS NULL OR NEW.deleted THEN RETURN NEW; END IF;
+ INSERT INTO user_notifications(user_id,event_key,kind,title,body,class_id,email_status)
+ SELECT p.author_id,'reply:'||NEW.id,'discussion','讨论收到新回复',
+ '请登录教学班查看回复。',NEW.class_id,notification_email_status()
+ FROM comments p JOIN members m ON m.class_id=NEW.class_id AND m.user_id=p.author_id AND m.status='active'
+ WHERE p.id=NEW.parent_id AND p.class_id=NEW.class_id AND p.author_id<>NEW.author_id AND NOT p.deleted
+ ON CONFLICT(user_id,event_key) DO NOTHING;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER notify_discussion_reply AFTER INSERT ON comments
+ FOR EACH ROW EXECUTE FUNCTION notify_discussion_reply();
+
+CREATE FUNCTION notify_learning_intervention() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF btrim(NEW.student_message)='' THEN RETURN NEW; END IF;
+ INSERT INTO user_notifications(user_id,event_key,kind,title,body,class_id,email_status)
+ SELECT a.student_id,'learning:'||NEW.id,'learning','收到学情辅导通知',
+ '请登录教学班查看教师的辅导通知。',a.class_id,notification_email_status()
+ FROM learning_alerts a JOIN members m ON m.class_id=a.class_id AND m.user_id=a.student_id AND m.status='active'
+ WHERE a.id=NEW.alert_id
+ ON CONFLICT(user_id,event_key) DO NOTHING;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER notify_learning_intervention AFTER INSERT ON learning_interventions
+ FOR EACH ROW EXECUTE FUNCTION notify_learning_intervention();

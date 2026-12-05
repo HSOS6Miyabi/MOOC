@@ -465,8 +465,13 @@ async fn message(
     sqlx::query("UPDATE ai_conversations SET title=CASE WHEN title='' THEN left($2,120) ELSE title END,updated_at=now() WHERE id=$1")
         .bind(id).bind(text).execute(&mut *tx).await?;
     tx.commit().await?;
-    let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM ai_conversations c JOIN items i ON i.id=c.item_id JOIN collections co ON co.id=i.collection_id WHERE c.id=$1 AND co.kind='course'")
-        .bind(id).fetch_all(&app.db).await?;
+    let source_ids: Vec<Uuid> = sources
+        .iter()
+        .filter_map(|v| v["item_id"].as_str().or_else(|| v["id"].as_str()))
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM items i JOIN collections co ON co.id=i.collection_id JOIN class_collections cc ON cc.collection_id=co.id WHERE cc.class_id=$1 AND co.kind='course' AND NOT co.deleted AND (i.id=ANY($2) OR i.id=(SELECT item_id FROM ai_conversations WHERE id=$3))")
+        .bind(class).bind(&source_ids).bind(id).fetch_all(&app.db).await?;
     let result = crate::ai_management::scoped(
         crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
         tutor(&app, &previous, text, &context, &sources, class, id),
@@ -498,6 +503,13 @@ async fn message(
                 "answered"
             };
             (answer, external, outcome)
+        }
+        Err(error) if error.0 == StatusCode::TOO_MANY_REQUESTS => {
+            sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1")
+                .bind(request_id)
+                .execute(&app.db)
+                .await?;
+            return Err(error);
         }
         Err(_) => ("AI 服务暂不可用，请稍后重新提问。".into(), vec![], "failed"),
     };

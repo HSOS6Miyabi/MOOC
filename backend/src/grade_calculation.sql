@@ -3,7 +3,7 @@ SELECT jsonb_build_object(
  'activities',COALESCE((
    SELECT jsonb_agg(jsonb_build_object('mode',a.mode,
      'percentage',CASE WHEN t.status='graded' AND t.score IS NOT NULL AND t.maximum>0 THEN 100.0*t.score/t.maximum END,
-     'absent',t.id IS NULL AND a.config->>'closes_at' IS NOT NULL AND (a.config->>'closes_at')::timestamptz<=now()))
+     'absent',t.id IS NULL AND COALESCE(CASE WHEN a.config->'allow_late'='true'::jsonb THEN (a.config->>'late_until')::timestamptz END,(a.config->>'closes_at')::timestamptz)<=now()))
    FROM assessments a
    LEFT JOIN LATERAL (
      SELECT t.id,t.status,t.score,(SELECT sum((q->>'points')::double precision) FROM jsonb_array_elements(t.questions) q) AS maximum

@@ -324,6 +324,7 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
             | "/questions"
             | "/questions/{id}"
             | "/assistant-usage"
+            | "/grade-calculation"
             | "/dify"
             | "/dify/test"
             | "/faq/import"

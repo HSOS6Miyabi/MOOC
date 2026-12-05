@@ -163,7 +163,7 @@ async fn list(
     let collections: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'kind',c.kind,'published',c.published,'can_manage',($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT c.deleted ORDER BY c.name")
         .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(
-        json!({"items":items,"sources":sources,"collections":collections,"configured":llm::configured(&app).await}),
+        json!({"items":items,"sources":sources,"collections":collections,"configured":crate::ai_management::configured(&app, "teaching").await}),
     ))
 }
 
