@@ -175,6 +175,7 @@ async fn create(
 
 async fn login(
     State(app): State<Arc<App>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
     let name = login_name(body["username"].as_str().unwrap_or("")).map_err(|_| forbidden())?;
@@ -182,7 +183,23 @@ async fn login(
     if password.is_empty() || password.len() > 1024 {
         return Err(forbidden());
     }
+    let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
+    let candidate: Option<Uuid> =
+        sqlx::query_scalar("SELECT user_id FROM local_credentials WHERE login_name=$1")
+            .bind(&name)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some(user_id) = candidate {
+        let enabled: Option<bool> =
+            sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+                .bind(user_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if enabled != Some(true) {
+            return Err(forbidden());
+        }
+    }
     let row: Option<(Uuid, String, bool)> = sqlx::query_as("SELECT user_id,password_hash,COALESCE(locked_until>now(),false) FROM local_credentials WHERE login_name=$1 FOR UPDATE")
         .bind(&name).fetch_optional(&mut *tx).await?;
     let Some((user_id, hash, locked)) = row else {
@@ -190,7 +207,7 @@ async fn login(
         let _ = password_work(password.to_owned(), None).await?;
         return Err(forbidden());
     };
-    if locked {
+    if locked || candidate != Some(user_id) {
         return Err(forbidden());
     }
     let (valid, _) = password_work(password.to_owned(), Some(hash)).await?;
@@ -208,7 +225,8 @@ async fn login(
     .await?;
     let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE id=$1")
         .bind(user_id).fetch_one(&mut *tx).await?;
-    let response = crate::identity::session_on(&app, user, &mut tx).await?;
+    let response =
+        crate::identity::session_on(&app, user, &headers, &mut tx, policy.session_hours).await?;
     tx.commit().await?;
     Ok(response)
 }
@@ -240,8 +258,13 @@ async fn reset(
     let name = login_name(&name)?;
     let (_, hash) = password_work(new_password(&body)?, None).await?;
     let mut tx = app.db.begin().await?;
-    let user: Uuid = sqlx::query_scalar("UPDATE local_credentials c SET password_hash=$2,failed_attempts=0,locked_until=NULL,updated_at=now() FROM users u WHERE c.login_name=$1 AND u.id=c.user_id AND u.platform_role<>'admin' RETURNING c.user_id")
-        .bind(&name).bind(hash).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
+    let user: Uuid = sqlx::query_scalar("SELECT u.id FROM users u JOIN local_credentials c ON c.user_id=u.id WHERE c.login_name=$1 AND u.platform_role<>'admin' FOR UPDATE OF u")
+        .bind(&name).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
+    let updated = sqlx::query("UPDATE local_credentials c SET password_hash=$2,failed_attempts=0,locked_until=NULL,updated_at=now() FROM users u WHERE c.login_name=$1 AND u.id=c.user_id AND u.platform_role<>'admin' AND c.user_id=$3")
+        .bind(&name).bind(hash).bind(user).execute(&mut *tx).await?;
+    if updated.rows_affected() != 1 {
+        return Err(missing());
+    }
     revoke_access(&mut tx, user).await?;
     audit(
         &mut tx,
@@ -270,6 +293,11 @@ async fn change(
     }
     let replacement = new_password(&body)?;
     let mut tx = app.db.begin().await?;
+    let enabled: Option<bool> = sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+        .bind(actor.id).fetch_optional(&mut *tx).await?;
+    if enabled != Some(true) {
+        return Err(forbidden());
+    }
     let hash: String = sqlx::query_scalar(
         "SELECT password_hash FROM local_credentials WHERE login_name=$1 AND user_id=$2 AND COALESCE(locked_until<=now(),true) FOR UPDATE",
     )
@@ -335,10 +363,13 @@ async fn merge(
     sqlx::query("SELECT pg_advisory_xact_lock(1935897187, 32)")
         .execute(&mut *tx)
         .await?;
-    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as("SELECT id,username,identity_source,platform_role FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE")
+    let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as("SELECT id,username,identity_source,platform_role,enabled FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE")
         .bind(source).bind(target).fetch_all(&mut *tx).await?;
     let from = rows.iter().find(|r| r.0 == source).ok_or_else(missing)?;
     let to = rows.iter().find(|r| r.0 == target).ok_or_else(missing)?;
+    if !from.4 || !to.4 {
+        return Err(bad("仅可合并已启用的账号"));
+    }
     if from.3 != to.3 || from.3 == "admin" {
         return Err(bad("仅可合并系统角色相同的非管理员账号"));
     }

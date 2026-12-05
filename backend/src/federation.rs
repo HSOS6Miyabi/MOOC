@@ -309,6 +309,7 @@ async fn test(
 
 async fn ldap_login(
     State(app): State<Arc<App>>,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
@@ -345,7 +346,7 @@ async fn ldap_login(
     let user =
         crate::identity::upsert_account(&app, &account, &namespace, username, attrs, "refresh")
             .await?;
-    crate::identity::session(&app, user).await
+    crate::identity::session(&app, user, &headers).await
 }
 
 fn random() -> String {
@@ -589,7 +590,7 @@ async fn callback(
     }
     let user = crate::identity::upsert_account(&app, &account, &namespace, label, attrs, "refresh")
         .await?;
-    let (headers, _) = crate::identity::session(&app, user).await?;
+    let (headers, _) = crate::identity::session(&app, user, &headers).await?;
     Ok((
         headers,
         Redirect::to(&crate::identity::cas_return_to(Some(&return_to))),

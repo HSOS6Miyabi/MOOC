@@ -388,6 +388,24 @@ async fn update(
     {
         return Err(bad("启用 LDAP 时必须填写查询根目录"));
     }
+    let snapshot = |values: &Map<String, Value>| {
+        let mut snapshot = Map::new();
+        for key in &names {
+            let value = values.get(key);
+            let safe = if field(key).is_some_and(|d| d["kind"] == "secret")
+                || key.contains("URL")
+                || key.contains("JSON")
+            {
+                json!({"configured":value.is_some_and(|v| !v.is_null() && v.as_str()!=Some(""))})
+            } else {
+                value.cloned().unwrap_or(Value::Null)
+            };
+            snapshot.insert(key.clone(), safe);
+        }
+        Value::Object(snapshot)
+    };
+    let before = snapshot(&current.as_object().cloned().unwrap_or_default());
+    let after = snapshot(&config.values);
     sqlx::query(
         "UPDATE system_settings SET value=$1,updated_by=$2,updated_at=now() WHERE key='runtime'",
     )
@@ -400,7 +418,7 @@ async fn update(
     )
     .bind(Uuid::new_v4())
     .bind(user.id)
-    .bind(json!({"fields":names}))
+    .bind(json!({"fields":names,"before":before,"after":after}))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

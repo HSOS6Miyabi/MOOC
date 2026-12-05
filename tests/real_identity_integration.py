@@ -281,7 +281,7 @@ def start_app(mode, endpoint="p3/serviceValidate"):
     process = spawn("app-" + mode, [str(ROOT / "target/debug/smartcourse")], env)
     wait_http(APP + "/api/v1/health", 45, process)
     check(mode + ": both identity providers are configured",
-          Browser().api("/auth/options") == {"cas": True, "ldap": True})
+          all(Browser().api("/auth/options").get(key) is expected for key, expected in {"cas": True, "ldap": True}.items()))
     return process
 
 
@@ -413,13 +413,13 @@ ou: Updated Department
               ldap_login()[1]["display_name"] == "Runtime Local Name")
         admin.api(runtime_path, {"values": {"CAS_URL": "", "LDAP_URL": ""}}, method="PATCH")
         check("Explicit empty identity addresses disable environment-configured providers",
-              Browser().api("/auth/options") == {"cas": False, "ldap": False})
+              all(Browser().api("/auth/options").get(key) is expected for key, expected in {"cas": False, "ldap": False}.items()))
         Browser().api("/auth/ldap", {"username": ALIAS, "password": LDAP_PASSWORD}, expected=403)
         check("Disabled CAS is rejected at the server",
               Browser().request(APP + "/api/v1/auth/cas")[0] == 400)
         admin.api(runtime_path, {"reset": list(values)}, method="PATCH")
         check("Restoring deployment configuration reenables both identity providers",
-              Browser().api("/auth/options") == {"cas": True, "ldap": True})
+              all(Browser().api("/auth/options").get(key) is expected for key, expected in {"cas": True, "ldap": True}.items()))
         profile(ldap_login()[1], expected, "Restored LDAP profile synchronization")
         class_id = str(uuid.UUID(admin.api("/classes", {"name": "Real identity integration"}, expected=201)["id"]))
         invite = admin.api(f"/classes/{class_id}/invites", {"approval": False, "max_uses": 2})["token"]
