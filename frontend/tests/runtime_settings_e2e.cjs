@@ -77,7 +77,8 @@ async function main(){
  const context=await browser.newContext({viewport:{width:1440,height:900}});
  await context.addCookies([{name:'smartcourse_session',value:tokens.admin,url:origin,httpOnly:true,sameSite:'Lax'}]);
  const page=await context.newPage();page.setDefaultTimeout(25000);page.on('pageerror',e=>errors.push(e.message));
- page.on('dialog',dialog=>dialog.accept());
+ let dismissNext=false;
+ page.on('dialog',dialog=>{if(dismissNext){dismissNext=false;void dialog.dismiss();}else void dialog.accept();});
  await page.goto(origin);await page.getByRole('heading',{name:'我的教学班',exact:true}).waitFor();
  await page.getByRole('button',{name:'系统管理',exact:true}).click();
  await tab(page,'运行配置');
@@ -151,12 +152,21 @@ async function main(){
  const dirtyBar=page.locator('.runtime-save-bar-dirty');
  check(await dirtyBar.count()===1,'dirty save bar appears only after editing');
  await snap(page,'19-workers-unsaved-mobile',393,852);
+ dismissNext=true;await tab(page,'资源保留');
+ check(await page.locator(setting('IMAGE_CONCURRENCY')).inputValue()==='5','cancelled category navigation retains edit');
+ check(await page.getByLabel('运行配置分类',{exact:true}).inputValue()==='workers','cancelled category selection remains selected');
+ await page.getByRole('button',{name:'打开导航'}).click();
+ dismissNext=true;await page.getByRole('button',{name:'我的教学班',exact:true}).click();
+ check(await page.locator(setting('IMAGE_CONCURRENCY')).inputValue()==='5','cancelled sidebar navigation retains edit');
+ await page.locator('.mobile-nav-close').click();
  await tab(page,'资源保留');
  await tab(page,'任务与并发');
  check(await page.locator(setting('IMAGE_CONCURRENCY')).inputValue()==='3','confirmed navigation discards unsaved edits');
  await page.getByRole('button',{name:'恢复部署配置 每个 API 进程的图片处理并发数',exact:true}).click();await save(page);
  check(field(await api('admin',endpoint),'IMAGE_CONCURRENCY').source!=='saved','restore default through UI');
  await tab(page,'AI 服务');await page.getByLabel('模型名称',{exact:true}).waitFor();await capture(page,'20-ai-service-mobile');
+ await tab(page,'文件存储');await page.getByRole('heading',{name:'文件存储',exact:true}).waitFor();await capture(page,'21-storage-mobile');
+ await page.setViewportSize({width:1440,height:900});await capture(page,'22-storage-desktop');
  check(errors.length===0,'no browser runtime errors');
  console.log('RUNTIME_SETTINGS_CHECKS:'+checks);
 }

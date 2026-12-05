@@ -421,11 +421,9 @@ async fn cancel(
 }
 
 pub async fn cleanup_expired(app: &App) -> Result<()> {
-    let hours = std::env::var("UPLOAD_SESSION_RETENTION_HOURS")
-        .ok()
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 720);
+    let hours = crate::runtime_settings::load(app)
+        .await?
+        .number("UPLOAD_SESSION_RETENTION_HOURS");
     let ids:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 50")
         .bind(hours).fetch_all(&app.db).await?;
     for id in ids {

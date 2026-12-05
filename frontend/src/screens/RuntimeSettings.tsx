@@ -17,15 +17,11 @@ const help:Record<string,string>={
  retention:'缩短保留期限可能永久删除已到期的资源，请先备份。'
 };
 
-export default function RuntimeSettings({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void}){
+export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing;
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
- useEffect(()=>{
-  if(!dirty)return;
-  const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
-  window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);
- },[dirty]);
+ useEffect(()=>{onBusyChange(saving||!!testing);return()=>onBusyChange(false);},[saving,testing,onBusyChange]);
  const load=useCallback(async(signal?:AbortSignal)=>{
   setLoading(true);setError('');setNotice('');
   try{const value=await request<RuntimeData>('/admin/runtime-settings','GET',undefined,signal);if(!signal?.aborted){setData(value);setDraft({});setReset([]);}}
@@ -47,7 +43,7 @@ export default function RuntimeSettings({onDirtyChange}:{onDirtyChange:(dirty:bo
  function clearSecret(field:Setting){setReset(current=>current.filter(k=>k!==field.key));setDraft(current=>({...current,[field.key]:''}));setNotice('');}
  function resetField(field:Setting){
   setDraft(current=>{const next={...current};delete next[field.key];return next;});
-  setReset(current=>current.includes(field.key)?current.filter(k=>k!==field.key):[...current,field.key]);setNotice('');
+  setReset(current=>current.includes(field.key)||field.source!=='saved'?current.filter(k=>k!==field.key):[...current,field.key]);setNotice('');
  }
  async function save(event:FormEvent){
   event.preventDefault();if(!data||!dirty||busy)return;
@@ -92,7 +88,7 @@ export default function RuntimeSettings({onDirtyChange}:{onDirtyChange:(dirty:bo
    <div id={described} className="runtime-setting-help">{field.help}{field.kind==='integer'&&<span>允许范围：{field.min} 至 {field.max}。</span>}</div>
    <div className="runtime-setting-footer"><code>{field.key}</code><div className="runtime-field-actions">
     {field.kind==='secret'&&(field.configured||hasDraft)&&!resetting&&<button type="button" className="text-button" disabled={busy} aria-label={'清除 '+label} onClick={()=>clearSecret(field)}>清除密码</button>}
-    {(field.source==='saved'||hasDraft||resetting)&&<button type="button" className="text-button" disabled={busy} aria-label={(resetting?'取消恢复 ':'恢复部署配置 ')+label} onClick={()=>resetField(field)}>{resetting?'取消恢复':'恢复部署配置'}</button>}
+    {(field.source==='saved'||hasDraft||resetting)&&<button type="button" className="text-button" disabled={busy} aria-label={(resetting?'取消恢复 ':'恢复部署配置 ')+label} onClick={()=>resetField(field)}>{resetting?'取消恢复':field.source==='saved'?'恢复部署配置':'撤销修改'}</button>}
    </div></div>
   </div>;
  }

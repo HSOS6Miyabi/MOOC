@@ -311,6 +311,13 @@ def main():
     s3.abort_multipart_upload(Bucket="smartcourse-b", Key=key, UploadId=upload_id)
     call("/storage/uploads/" + expired["id"], expected=404)
     call("/storage/uploads/" + expired["id"], "DELETE")
+    # Saved retention settings apply to both direct and server-side upload sessions.
+    call("/admin/runtime-settings", "PATCH", {"values": {"UPLOAD_SESSION_RETENTION_HOURS": 1}}, "admin")
+    stale = begin("stale-runtime.txt", b"old upload")
+    sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale['id']}'")
+    wait_for("configured S3 upload session retention",
+             lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+    call("/admin/runtime-settings", "PATCH", {"reset": ["UPLOAD_SESSION_RETENTION_HOURS"]}, "admin")
     # Legacy server-side multipart uploads retain their original S3 destination.
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": False}, "admin")
     assert begin("legacy.txt", b"abc")["mode"] == "proxy"
