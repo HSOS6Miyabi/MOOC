@@ -281,6 +281,13 @@ async fn replace_avatar(
     target: Uuid,
     image: Option<(Vec<u8>, Value)>,
 ) -> Result<Json<Value>> {
+    let prepared = if let Some((data, metadata)) = image {
+        let id = Uuid::new_v4();
+        let path = app.storage.allocate(&format!("{id}.webp")).await?;
+        Some((id, path, data, metadata))
+    } else {
+        None
+    };
     let mut tx = app.db.begin().await?;
     // Match the asset retention lock order so expiry cannot race a reference change.
     sqlx::query("LOCK TABLE assets IN ROW EXCLUSIVE MODE")
@@ -293,11 +300,12 @@ async fn replace_avatar(
         .ok_or_else(missing)?;
     let mut stored_path = None;
     let result: Result<Value> = async {
-        let avatar = if let Some((data, metadata)) = image {
-            let id = Uuid::new_v4();
-            let path = app.storage.allocate(&format!("{id}.webp")).await?;
+        let avatar = if let Some((id, path, data, metadata)) = prepared {
+            let remote = app.storage.provider_using(&path, &mut *tx).await?;
             stored_path = Some(path.clone());
-            app.storage.write_typed(&path, &data, "image/webp").await?;
+            app.storage
+                .write_typed_resolved(&path, &data, "image/webp", remote)
+                .await?;
             sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,'avatar.webp',$3,'image/webp',$4,'ready',$5)")
                 .bind(id)
                 .bind(target)

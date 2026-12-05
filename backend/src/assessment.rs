@@ -1315,8 +1315,16 @@ async fn attempt_detail(
     } else {
         Vec::new()
     };
+    let student: Option<Value> = if manager && !secure {
+        sqlx::query_scalar("SELECT jsonb_build_object('name',display_name,'student_no',student_no,'avatar_asset_id',avatar_asset_id) FROM users WHERE id=$1")
+            .bind(row.get::<Uuid, _>("user_id"))
+            .fetch_optional(&app.db)
+            .await?
+    } else {
+        None
+    };
     Ok(Json(
-        json!({"id":id,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
+        json!({"id":id,"student":student,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
 }
 

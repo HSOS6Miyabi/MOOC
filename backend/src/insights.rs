@@ -483,7 +483,7 @@ async fn alert_detail(
     let manage = auth::class_access(&app, &user, class, true).await.is_ok();
     if manage {
         let item: Value = sqlx::query_scalar(
-            "SELECT to_jsonb(a) FROM learning_alerts a WHERE id=$1 AND class_id=$2",
+            "SELECT to_jsonb(a)||jsonb_build_object('name',u.display_name,'student_no',u.student_no,'avatar_asset_id',u.avatar_asset_id) FROM learning_alerts a JOIN users u ON u.id=a.student_id WHERE a.id=$1 AND a.class_id=$2",
         )
         .bind(alert)
         .bind(class)
