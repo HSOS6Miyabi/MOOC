@@ -26,7 +26,7 @@ function App(){
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
- const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean;cas_sources?:{id:string;label:string}[]}>('/auth/options'),staleTime:5*60_000,retry:1});
+ const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean;cas_sources?:{id:string;label:string}[]}>('/auth/options'),staleTime:0,retry:1,refetchOnWindowFocus:true});
  const options=optionsQuery.data??{cas:false,ldap:false};
  function enterRestrictedMode(id:string){setWorkspacePreferences(defaultWorkspacePreferences());setExam(id);setSelected(null);setDestination(null);setView('classes');setCreating(false);setClasses([]);setNotice('');}
  async function refresh(initial=false){
