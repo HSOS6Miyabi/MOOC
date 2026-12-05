@@ -217,8 +217,8 @@ async fn part_url(
     let row = locked(&mut tx, user.id, id).await?;
     let size = expected(&row, position)?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
-    let (_, url, region) = provider
-        .list_parts(&key, &upload)
+    let (url, region) = provider
+        .multipart_endpoint(&key, &upload)
         .await
         .map_err(upload_error)?;
     let number = (position + 1).to_string();
