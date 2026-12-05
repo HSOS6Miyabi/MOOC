@@ -38,6 +38,9 @@ fn session_token(headers: &HeaderMap) -> &str {
 }
 
 pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
+    if headers.contains_key("authorization") {
+        return crate::integration::bearer_user(app, headers).await;
+    }
     let token = session_token(headers);
     let user=sqlx::query_as::<_,User>("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now()")
         .bind(token).fetch_optional(&app.db).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"请先登录".into()))?;

@@ -2232,6 +2232,7 @@ dependencies = [
  "ammonia",
  "anyhow",
  "axum",
+ "base64",
  "chrono",
  "dotenvy",
  "futures-util",

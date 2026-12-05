@@ -21,6 +21,8 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/me", get(me))
         .route("/access-events", get(access_events))
         .route("/openapi.json", get(crate::openapi::document))
+        .route("/mcp", post(crate::mcp::handle))
+        .merge(crate::integration::routes())
         .route("/classes", get(classes).post(create_class))
         .route("/workspace/tasks", get(workspace_tasks))
         .route("/classes/{id}", get(class_detail))
@@ -72,8 +74,24 @@ async fn write_guard(
         .strip_prefix("/api/v1")
         .unwrap_or(request.uri().path());
     let public = path.starts_with("/auth/");
+    let bearer = request.headers().contains_key("authorization");
+    if public && bearer {
+        return Err(forbidden());
+    }
     if !public {
         let user = auth::current(&app, request.headers()).await?;
+        if bearer || path == "/openapi.json" || path == "/mcp" || path.starts_with("/integrations/") {
+            crate::integration::require_staff(&user)?;
+        }
+        if bearer && !crate::integration::allowed_request(path, request.method().as_str(), &user.platform_role) {
+            return Err(forbidden());
+        }
+        if path == "/mcp" {
+            check_origin(&app, request.headers())?;
+            if !bearer {
+                return Err(forbidden());
+            }
+        }
         if let Some(exam) = auth::restricted_exam(&app, user.id).await? {
             let mut allowed = path == "/me"
                 || path == "/access-events"
