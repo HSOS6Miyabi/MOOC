@@ -387,6 +387,8 @@ BEGIN
                 SELECT new_class,enabled,name,welcome,instructions FROM class_assistant_settings WHERE class_id=scope;
             INSERT INTO class_insight_settings(class_id,enabled,rules)
                 SELECT new_class,enabled,rules FROM class_insight_settings WHERE class_id=scope;
+            INSERT INTO class_grade_rules(class_id,rules,updated_by)
+                SELECT new_class,rules,actor FROM class_grade_rules WHERE class_id=scope;
             INSERT INTO construction_profiles(class_id,credits,strict,updated_by)
                 SELECT new_class,credits,strict,actor FROM construction_profiles WHERE class_id=scope;
             result_ids := jsonb_build_array(new_class);
@@ -504,6 +506,8 @@ BEGIN
     DELETE FROM learning_alerts WHERE class_id=ANY(expired);
     DELETE FROM learning_profile_snapshots WHERE class_id=ANY(expired);
     DELETE FROM construction_profiles WHERE class_id=ANY(expired);
+    DELETE FROM class_grade_rules WHERE class_id=ANY(expired);
+    DELETE FROM ai_daily_quotas WHERE scope='class' AND subject=ANY(ARRAY(SELECT unnest(expired)::text));
     UPDATE classes SET purged_at=now(),archived_before_delete=NULL,description='',organization_id=NULL,period_id=NULL WHERE id=ANY(expired);
 END;
 $$;

@@ -47,7 +47,7 @@ async fn read(
     if !manager {
         value.as_object_mut().unwrap().remove("instructions");
     }
-    let configured = crate::llm::configured(&app).await;
+    let configured = crate::ai_management::configured(&app, "assistant").await;
     value["configured"] = json!(configured);
     value["available"] = json!(
         configured

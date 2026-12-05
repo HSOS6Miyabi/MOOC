@@ -35,6 +35,26 @@ fn build() -> Value {
         ("/classes/{id}/invites", "get post", "Classrooms"),
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
+        (
+            "/classes/{class}/grade-calculation",
+            "get patch",
+            "Statistics",
+        ),
+        ("/notifications", "get", "Notifications"),
+        ("/notifications/{id}/read", "post", "Notifications"),
+        ("/notifications/read-all", "post", "Notifications"),
+        ("/admin/announcement-audiences", "get", "Administration"),
+        ("/admin/announcements", "get post", "Administration"),
+        ("/admin/smtp", "get patch", "Administration"),
+        ("/admin/smtp/test", "post", "Administration"),
+        ("/admin/users/{user}/details", "get", "Administration"),
+        ("/admin/ai-management", "get", "Administration"),
+        ("/admin/ai-providers", "post", "Administration"),
+        ("/admin/ai-providers/{id}", "patch delete", "Administration"),
+        ("/admin/ai-providers/{id}/test", "post", "Administration"),
+        ("/admin/ai-assignments", "patch", "Administration"),
+        ("/admin/ai-quotas", "post", "Administration"),
+        ("/admin/ai-usage", "get", "Administration"),
         ("/admin/ai-settings", "get patch", "Administration"),
         ("/admin/runtime-settings", "get patch", "Administration"),
         ("/admin/runtime-settings/test", "post", "Administration"),
@@ -329,6 +349,7 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
             | "/questions"
             | "/questions/{id}"
             | "/assistant-usage"
+            | "/grade-calculation"
             | "/dify"
             | "/dify/test"
             | "/faq/import"

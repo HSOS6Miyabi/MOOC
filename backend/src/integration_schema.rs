@@ -14,6 +14,7 @@ fn field_type(kind: &str) -> Value {
     match kind {
         "uuid" => json!({"type":"string","format":"uuid"}),
         "nullableuuid" => json!({"type":"string","format":"uuid","nullable":true}),
+        "nullableinteger" => json!({"type":"integer","nullable":true}),
         "datetime" => json!({"type":"string","format":"date-time"}),
         "object" => json!({"type":"object","additionalProperties":true}),
         "array" => json!({"type":"array","items":{}}),
@@ -108,7 +109,7 @@ pub fn enrich(spec: &mut Value) {
         if let Some(parameters) = op["parameters"].as_array_mut() {
             for p in parameters.iter_mut() {
                 let name = p["name"].as_str().unwrap_or("");
-                p["schema"] = if name == "position" {
+                p["schema"] = if name == "position" || path == "/notifications/{id}/read" {
                     json!({"type":"integer","minimum":0})
                 } else if name == "token" {
                     json!({"type":"string"})

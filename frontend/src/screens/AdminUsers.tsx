@@ -4,6 +4,8 @@ import AdminOperations,{AdminOverview} from './AdminOperations';
 import type {Profile} from '../components/ProfileForm';
 import AdminCourses from './AdminCourses';
 import {AcademicCatalog} from '../components/AcademicManagement';
+import AiManagement from './AiManagement';
+import AdminNotifications from './AdminNotifications';
 import SecurityCenter from './SecurityCenter';
 import RuntimeSettings from './RuntimeSettings';
 import StorageSettings from '../components/StorageSettings';
@@ -26,7 +28,8 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
  const [savedAi,setSavedAi]=useState<AiSettings|null>(null);
  const [ai,setAi]=useState<AiSettings|null>(null),[apiKey,setApiKey]=useState(''),[clearApiKey,setClearApiKey]=useState(false),[savingAi,setSavingAi]=useState(false);
  const aiDirty=JSON.stringify(ai)!==JSON.stringify(savedAi)||!!apiKey||clearApiKey;
- const dirty=runtimeDirty||securityDirty||(tab==='ai'&&aiDirty),busy=runtimeBusy||securityBusy||savingAi||testing;
+ const [advancedDirty,setAdvancedDirty]=useState(false),[advancedBusy,setAdvancedBusy]=useState(false);
+ const dirty=runtimeDirty||securityDirty||advancedDirty||(tab==='ai'&&aiDirty),busy=runtimeBusy||securityBusy||advancedBusy||savingAi||testing;
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
  useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
  useEffect(()=>{if(tab!=='ai')return;const controller=new AbortController();setAi(null);setSavedAi(null);setApiKey('');setClearApiKey(false);void request<AiSettings>('/admin/ai-settings','GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted){setAi(value);setSavedAi(value);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[tab]);
@@ -52,7 +55,8 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
   setSavingAi(true);setError('');setNotice('');
   try{const value=await request<AiSettings>('/admin/ai-settings','PATCH',{reset_to_environment:true});setAi(value);setSavedAi(value);setApiKey('');setClearApiKey(false);setNotice('已恢复 AI 服务的部署配置。');}catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><SettingsNavigation label="系统管理页面" disabled={busy} value={tab} onChange={v=>{if(v===tab||busy)return;if((dirty)&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;setTab(v);setError('');setNotice('');}} items={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'academic',label:'组织机构与教学周期'},{id:'security',label:'安全管理'},{id:'classrooms',label:'教学班管理'},{id:'courses',label:'课程与资料管理'},{id:'ai',label:'AI 服务'},{id:'runtime',label:'运行配置'},{id:'storage',label:'文件存储'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><SettingsNavigation label="系统管理页面" disabled={busy} value={tab} onChange={v=>{if(v===tab||busy)return;if((dirty)&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;setTab(v);setError('');setNotice('');}} items={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'academic',label:'组织机构与教学周期'},{id:'security',label:'安全管理'},{id:'classrooms',label:'教学班管理'},{id:'courses',label:'课程与资料管理'},{id:'ai',label:'AI 服务'},{id:'ai-management',label:'AI 模型与用量'},{id:'announcements',label:'公告与邮件'},{id:'runtime',label:'运行配置'},{id:'storage',label:'文件存储'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ {tab==='ai-management'&&<AiManagement onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>} {tab==='announcements'&&<AdminNotifications onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>}
  {tab==='overview'&&<AdminOverview/>}{tab==='academic'&&<AcademicCatalog/>}{tab==='security'&&<SecurityCenter initialTab={initialAlerts?'alerts':'policy'} onDirtyChange={setSecurityDirty} onBusyChange={setSecurityBusy}/>}{tab==='storage'&&<StorageSettings/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty} onBusyChange={setRuntimeBusy}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass} onProfileSaved={onProfileSaved}/>}{tab==='courses'&&<AdminCourses/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
   <fieldset disabled={busy} className="settings-fields"><div className="form-grid">
    <label>兼容接口地址<input type="url" placeholder="https://provider.example/v1" value={ai.base_url} onChange={e=>setAi({...ai,base_url:e.target.value})}/></label>
