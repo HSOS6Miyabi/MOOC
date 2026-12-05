@@ -65,9 +65,10 @@ async fn overview(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
     admin(&app, &headers).await?;
     let counts: Value = sqlx::query_scalar("SELECT jsonb_build_object('users',(SELECT count(*) FROM users),'teachers',(SELECT count(*) FROM users WHERE platform_role='teacher'),'students',(SELECT count(*) FROM users WHERE platform_role='student'),'admins',(SELECT count(*) FROM users WHERE platform_role='admin'),'classes',(SELECT count(*) FROM classes),'active_classes',(SELECT count(*) FROM classes WHERE NOT archived),'collections',(SELECT count(*) FROM collections WHERE NOT deleted),'assets',(SELECT count(*) FROM assets WHERE recycle_at IS NULL),'asset_bytes',(SELECT COALESCE(sum(size),0) FROM assets WHERE recycle_at IS NULL),'active_sessions',(SELECT count(*) FROM sessions WHERE expires_at>now()),'queued_jobs',(SELECT count(*) FROM jobs WHERE status='queued'),'running_jobs',(SELECT count(*) FROM jobs WHERE status='running'),'failed_jobs',(SELECT count(*) FROM jobs WHERE status='failed'))").fetch_one(&app.db).await?;
     let states: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('kind',kind,'status',status,'count',count(*)) FROM jobs GROUP BY kind,status ORDER BY kind,status").fetch_all(&app.db).await?;
-    let configured = |key: &str| std::env::var(key).is_ok_and(|v| !v.trim().is_empty());
+    let (cas_configured, ldap_configured, identity_sync_mode) =
+        crate::identity::service_status(&app).await?;
     Ok(Json(
-        json!({"counts":counts,"jobs":states,"services":{"database":true,"ai_configured":llm::configured(&app).await,"cas_configured":crate::identity::cas_configured(),"ldap_configured":configured("LDAP_URL"),"public_url":app.public_url,"identity_sync_mode":std::env::var("IDENTITY_SYNC_MODE").unwrap_or_else(|_|"refresh".into())}}),
+        json!({"counts":counts,"jobs":states,"services":{"database":true,"ai_configured":llm::configured(&app).await,"cas_configured":cas_configured,"ldap_configured":ldap_configured,"public_url":app.public_url,"identity_sync_mode":identity_sync_mode}}),
     ))
 }
 
@@ -129,7 +130,7 @@ async fn audit(
     admin(&app, &headers).await?;
     let (search, _, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0").bind(&search).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action IN ('admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried') THEN a.details ELSE '{}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 ORDER BY a.created_at DESC,a.id LIMIT 50 OFFSET $2").bind(search).bind(offset).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action IN ('admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_identity_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried') THEN a.details ELSE '{}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 ORDER BY a.created_at DESC,a.id LIMIT 50 OFFSET $2").bind(search).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 

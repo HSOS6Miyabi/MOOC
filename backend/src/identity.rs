@@ -1,6 +1,6 @@
 use crate::{
     App,
-    auth::User,
+    auth::{self, User},
     domain::{Result, bad, forbidden},
 };
 use axum::{
@@ -10,7 +10,7 @@ use axum::{
     response::Redirect,
     routing::{get, post},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -25,20 +25,28 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/auth/cas", get(cas_start))
         .route("/auth/cas/callback", get(cas_callback))
         .route("/auth/cas/callback/{source}", get(cas_source_callback))
+        .route("/admin/identity-settings", get(read_settings).put(save_settings))
+        .route("/admin/identity-settings/ldap-test", post(test_ldap))
 }
 fn configured(key: &str) -> bool {
     std::env::var(key).is_ok_and(|s| !s.trim().is_empty())
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct CasSource {
     id: String,
     label: String,
     url: String,
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
     #[serde(default = "default_validation_path")]
     validation_path: String,
     #[serde(default)]
     attributes: HashMap<String, String>,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 fn default_validation_path() -> String {
@@ -83,7 +91,8 @@ fn validate_source(source: &CasSource) -> anyhow::Result<()> {
             && url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()
-            && url.fragment().is_none(),
+            && url.fragment().is_none()
+            && source.url.len() <= 2048,
         "invalid CAS base URL"
     );
     anyhow::ensure!(
@@ -106,13 +115,14 @@ fn validate_source(source: &CasSource) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn cas_sources() -> anyhow::Result<Vec<CasSource>> {
+fn environment_cas_sources() -> anyhow::Result<Vec<CasSource>> {
     let mut sources = parse_sources(&std::env::var("CAS_SOURCES_JSON").unwrap_or_default())?;
     if configured("CAS_URL") {
         let legacy = CasSource {
             id: "default".into(),
             label: "统一身份认证登录".into(),
             url: std::env::var("CAS_URL")?,
+            enabled: true,
             validation_path: std::env::var("CAS_VALIDATION_PATH")
                 .unwrap_or_else(|_| default_validation_path()),
             attributes: field_mappings("CAS")
@@ -126,19 +136,292 @@ fn cas_sources() -> anyhow::Result<Vec<CasSource>> {
     Ok(sources)
 }
 
-pub fn validate_configuration() -> anyhow::Result<()> {
-    cas_sources()?;
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LdapConfig {
+    enabled: bool,
+    url: String,
+    base_dn: String,
+    bind_dn: String,
+    #[serde(default)]
+    bind_password: Option<String>,
+    allow_insecure: bool,
+    user_attribute: String,
+    identity_attribute: String,
+    cas_attribute: String,
+    attributes: HashMap<String, String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct IdentityConfig {
+    revision: Option<Uuid>,
+    cas_sources: Vec<CasSource>,
+    ldap: LdapConfig,
+    sync_mode: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsUpdate {
+    revision: Option<Uuid>,
+    cas_sources: Vec<CasSource>,
+    ldap: LdapConfig,
+    sync_mode: String,
+    #[serde(default)]
+    clear_ldap_password: bool,
+}
+
+fn environment_config() -> anyhow::Result<IdentityConfig> {
+    let user_attribute = std::env::var("LDAP_USER_ATTRIBUTE").unwrap_or_else(|_| "uid".into());
+    Ok(IdentityConfig {
+        revision: None,
+        cas_sources: environment_cas_sources()?,
+        ldap: LdapConfig {
+            enabled: configured("LDAP_URL"),
+            url: std::env::var("LDAP_URL").unwrap_or_default(),
+            base_dn: std::env::var("LDAP_BASE_DN").unwrap_or_default(),
+            bind_dn: std::env::var("LDAP_BIND_DN").unwrap_or_default(),
+            bind_password: std::env::var("LDAP_BIND_PASSWORD")
+                .ok()
+                .filter(|value| !value.is_empty()),
+            allow_insecure: std::env::var("LDAP_ALLOW_INSECURE").as_deref() == Ok("true"),
+            cas_attribute: std::env::var("LDAP_CAS_ATTRIBUTE")
+                .unwrap_or_else(|_| user_attribute.clone()),
+            user_attribute,
+            identity_attribute: std::env::var("LDAP_IDENTITY_ATTRIBUTE")
+                .unwrap_or_else(|_| "uid".into()),
+            attributes: field_mappings("LDAP")
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect(),
+        },
+        sync_mode: std::env::var("IDENTITY_SYNC_MODE")
+            .unwrap_or_else(|_| "refresh".into())
+            .to_ascii_lowercase(),
+    })
+}
+
+fn decode_config(value: Option<Value>) -> Result<IdentityConfig> {
+    match value {
+        Some(value) => Ok(serde_json::from_value(value).map_err(anyhow::Error::from)?),
+        None => Ok(environment_config()?),
+    }
+}
+
+async fn runtime(app: &App) -> Result<IdentityConfig> {
+    let stored: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='identity'")
+            .fetch_optional(&app.db)
+            .await?;
+    decode_config(stored)
+}
+
+pub async fn validate_configuration(app: &App) -> anyhow::Result<()> {
+    runtime(app)
+        .await
+        .map_err(|error| anyhow::anyhow!("{}", error.1))?;
     Ok(())
 }
 
-pub fn cas_configured() -> bool {
-    cas_sources().is_ok_and(|sources| !sources.is_empty())
+pub async fn service_status(app: &App) -> Result<(bool, bool, String)> {
+    let config = runtime(app).await?;
+    Ok((
+        config.cas_sources.iter().any(|source| source.enabled),
+        config.ldap.enabled,
+        config.sync_mode,
+    ))
 }
 
-async fn options() -> Result<Json<Value>> {
-    let sources = cas_sources()?;
-    let mut value = json!({"cas":!sources.is_empty(),"ldap":configured("LDAP_URL")});
-    if sources.iter().any(|source| source.id != "default") {
+fn ldap_attribute(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+fn validate_ldap(config: &LdapConfig) -> Result<()> {
+    if !config.enabled && config.url.is_empty() {
+        return Ok(());
+    }
+    let url = url::Url::parse(&config.url).map_err(|_| bad("LDAP 服务地址无效"))?;
+    if !matches!(url.scheme(), "ldap" | "ldaps")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "" | "/")
+        || config.url.len() > 2048
+    {
+        return Err(bad("LDAP 服务地址必须为 ldap:// 或 ldaps:// 地址"));
+    }
+    if config.base_dn.trim().is_empty()
+        || config.base_dn.len() > 2048
+        || config.bind_dn.len() > 2048
+        || config.bind_password.as_ref().is_some_and(|v| v.len() > 4096)
+    {
+        return Err(bad("LDAP 查询根目录或绑定信息无效"));
+    }
+    if !config.bind_dn.is_empty()
+        && config.bind_password.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(bad("使用绑定账号时必须设置绑定密码"));
+    }
+    if config.bind_dn.is_empty() && config.bind_password.is_some() {
+        return Err(bad("请同时设置 LDAP 绑定账号和密码"));
+    }
+    if !ldap_attribute(&config.user_attribute)
+        || !ldap_attribute(&config.identity_attribute)
+        || !ldap_attribute(&config.cas_attribute)
+        || !config.attributes.iter().all(|(key, value)| {
+            matches!(
+                key.as_str(),
+                "displayName" | "mail" | "employeeNumber" | "departmentNumber" | "phone"
+            ) && ldap_attribute(value)
+        })
+    {
+        return Err(bad("LDAP 属性名称无效"));
+    }
+    Ok(())
+}
+
+fn validate_update(config: &IdentityConfig, previous: &IdentityConfig) -> Result<()> {
+    let mut ids = HashSet::new();
+    if config.cas_sources.len() > 21 {
+        return Err(bad("最多可配置 21 个 CAS 认证源"));
+    }
+    for source in &config.cas_sources {
+        if source.id.is_empty()
+            || source.id.len() > 40
+            || source.id == "legacy"
+            || !source.id.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'
+            })
+            || !ids.insert(source.id.as_str())
+            || (source.id == "default"
+                && !previous.cas_sources.iter().any(|item| item.id == "default"))
+        {
+            return Err(bad("CAS 认证源标识无效或重复"));
+        }
+        if source.label.trim().is_empty()
+            || source.label.chars().count() > 80
+            || source.label.chars().any(char::is_control)
+        {
+            return Err(bad("CAS 认证源名称无效"));
+        }
+        validate_source(source).map_err(|_| bad("CAS 服务地址、验证路径或属性映射无效"))?;
+    }
+    if previous.cas_sources.iter().any(|source| !ids.contains(source.id.as_str())) {
+        return Err(bad("已保存的 CAS 认证源必须保留原标识；可停用不再使用的认证源"));
+    }
+    if !["refresh", "fill_missing", "preserve"].contains(&config.sync_mode.as_str()) {
+        return Err(bad("身份资料同步策略无效"));
+    }
+    validate_ldap(&config.ldap)
+}
+
+fn public_settings(config: &IdentityConfig, public_url: &str) -> Value {
+    let ldap = &config.ldap;
+    json!({
+        "revision":config.revision,
+        "cas_sources":config.cas_sources,
+        "sync_mode":config.sync_mode,
+        "public_url":public_url,
+        "ldap":{
+            "enabled":ldap.enabled,"url":ldap.url,"base_dn":ldap.base_dn,
+            "bind_dn":ldap.bind_dn,"bind_password_configured":ldap.bind_password.is_some(),
+            "allow_insecure":ldap.allow_insecure,"user_attribute":ldap.user_attribute,
+            "identity_attribute":ldap.identity_attribute,"cas_attribute":ldap.cas_attribute,
+            "attributes":ldap.attributes
+        }
+    })
+}
+
+async fn administrator(app: &App, headers: &HeaderMap) -> Result<User> {
+    let user = auth::current(app, headers).await?;
+    if user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    Ok(user)
+}
+
+async fn read_settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    administrator(&app, &headers).await?;
+    Ok(Json(public_settings(&runtime(&app).await?, &app.public_url)))
+}
+
+async fn save_settings(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<SettingsUpdate>,
+) -> Result<Json<Value>> {
+    let user = administrator(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1270032162)")
+        .execute(&mut *tx)
+        .await?;
+    let stored: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='identity'")
+            .fetch_optional(&mut *tx)
+            .await?;
+    let previous = decode_config(stored)?;
+    if previous.revision != body.revision {
+        return Err(crate::domain::Error(
+            axum::http::StatusCode::CONFLICT,
+            "认证配置已被修改，请重新加载".into(),
+        ));
+    }
+    let mut config = IdentityConfig {
+        revision: Some(Uuid::new_v4()),
+        cas_sources: body.cas_sources,
+        ldap: body.ldap,
+        sync_mode: body.sync_mode,
+    };
+    for source in &mut config.cas_sources {
+        source.label = source.label.trim().into();
+        source.url = source.url.trim().trim_end_matches('/').into();
+    }
+    config.ldap.url = config.ldap.url.trim().into();
+    config.ldap.base_dn = config.ldap.base_dn.trim().into();
+    config.ldap.bind_dn = config.ldap.bind_dn.trim().into();
+    if body.clear_ldap_password {
+        config.ldap.bind_password = None;
+    } else if config.ldap.bind_password.as_deref().is_none_or(str::is_empty) {
+        config.ldap.bind_password = if config.ldap.url == previous.ldap.url
+            && config.ldap.bind_dn == previous.ldap.bind_dn
+        {
+            previous.ldap.bind_password.clone()
+        } else {
+            None
+        };
+    }
+    validate_update(&config, &previous)?;
+    let stored = serde_json::to_value(&config).map_err(anyhow::Error::from)?;
+    sqlx::query("INSERT INTO system_settings(key,value,updated_by) VALUES('identity',$1,$2) ON CONFLICT(key) DO UPDATE SET value=$1,updated_by=$2,updated_at=now()")
+        .bind(stored)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM login_flows").execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_identity_settings_updated',$3)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(json!({"cas_source_ids":config.cas_sources.iter().map(|s| &s.id).collect::<Vec<_>>(),"ldap_enabled":config.ldap.enabled,"sync_mode":config.sync_mode}))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(public_settings(&config, &app.public_url)))
+}
+
+async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
+    let config = runtime(&app).await?;
+    let sources: Vec<_> = config.cas_sources.iter().filter(|s| s.enabled).collect();
+    let mut value = json!({"cas":!sources.is_empty(),"ldap":config.ldap.enabled});
+    if sources
+        .iter()
+        .any(|s| s.id != "default" || s.label != "统一身份认证登录")
+    {
         value["cas_sources"] = json!(
             sources
                 .iter()
@@ -180,53 +463,79 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     Ok((headers, Json(json!({"user":user}))))
 }
 
-async fn directory(
-    username: &str,
-    password: Option<&str>,
-) -> anyhow::Result<HashMap<String, Vec<String>>> {
-    use ldap3::{LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
-    let address = std::env::var("LDAP_URL")?;
-    let insecure = std::env::var("LDAP_ALLOW_INSECURE").as_deref() == Ok("true");
-    let starttls = !address.starts_with("ldaps://") && !insecure;
+async fn open_directory(config: &LdapConfig) -> anyhow::Result<ldap3::Ldap> {
+    use ldap3::{LdapConnAsync, LdapConnSettings};
+    anyhow::ensure!(config.enabled, "LDAP is disabled");
+    let starttls = !config.url.starts_with("ldaps://") && !config.allow_insecure;
     let settings = LdapConnSettings::new()
         .set_conn_timeout(std::time::Duration::from_secs(10))
         .set_starttls(starttls);
-    let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &address).await?;
+    let (connection, mut ldap) = LdapConnAsync::with_settings(settings, &config.url).await?;
     ldap3::drive!(connection);
-    ldap.simple_bind(
-        &std::env::var("LDAP_BIND_DN").unwrap_or_default(),
-        &std::env::var("LDAP_BIND_PASSWORD").unwrap_or_default(),
-    )
-    .await?
-    .success()?;
-    let login_attribute = std::env::var("LDAP_USER_ATTRIBUTE").unwrap_or("uid".into());
-    let identity_attribute = std::env::var("LDAP_IDENTITY_ATTRIBUTE").unwrap_or("uid".into());
-    let attribute = if password.is_some() {
-        login_attribute.clone()
-    } else {
-        std::env::var("LDAP_CAS_ATTRIBUTE").unwrap_or(login_attribute)
-    };
+    let password = config.bind_password.as_deref().unwrap_or("");
     anyhow::ensure!(
-        attribute
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        config.bind_dn.is_empty() || !password.is_empty(),
+        "LDAP bind password is required"
+    );
+    ldap.simple_bind(&config.bind_dn, password).await?.success()?;
+    Ok(ldap)
+}
+
+async fn test_ldap(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    administrator(&app, &headers).await?;
+    let config = runtime(&app).await?.ldap;
+    if !config.enabled {
+        return Err(bad("请先启用并保存 LDAP 配置"));
+    }
+    let started = std::time::Instant::now();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        let mut ldap = open_directory(&config).await?;
+        let (entries, _) = ldap
+            .search(
+                &config.base_dn,
+                ldap3::Scope::Base,
+                "(objectClass=*)",
+                vec!["objectClass"],
+            )
+            .await?
+            .success()?;
+        anyhow::ensure!(entries.len() == 1, "LDAP base entry not found");
+        ldap.unbind().await?;
+        anyhow::Ok(())
+    })
+    .await;
+    if !matches!(result, Ok(Ok(()))) {
+        return Err(bad("LDAP 连接或查询失败，请检查地址、TLS、绑定账号及查询根目录"));
+    }
+    Ok(Json(json!({"ok":true,"elapsed_ms":started.elapsed().as_millis()})))
+}
+
+async fn directory(
+    config: &LdapConfig,
+    username: &str,
+    password: Option<&str>,
+) -> anyhow::Result<HashMap<String, Vec<String>>> {
+    use ldap3::{Scope, SearchEntry};
+    let mut ldap = open_directory(config).await?;
+    let attribute = if password.is_some() {
+        &config.user_attribute
+    } else {
+        &config.cas_attribute
+    };
+    let identity_attribute = &config.identity_attribute;
+    anyhow::ensure!(
+        ldap_attribute(attribute) && ldap_attribute(identity_attribute),
         "invalid LDAP attribute"
     );
     let filter = format!("({}={})", attribute, ldap3::ldap_escape(username));
-    let mappings = field_mappings("LDAP");
     let mut requested = vec![attribute.as_str(), identity_attribute.as_str(), "uid", "cn"];
-    for (_, source) in &mappings {
+    for source in config.attributes.values() {
         if !requested.contains(&source.as_str()) {
             requested.push(source);
         }
     }
     let (entries, _) = ldap
-        .search(
-            &std::env::var("LDAP_BASE_DN")?,
-            Scope::Subtree,
-            &filter,
-            requested,
-        )
+        .search(&config.base_dn, Scope::Subtree, &filter, requested)
         .await?
         .success()?;
     anyhow::ensure!(entries.len() == 1, "LDAP identity not found or ambiguous");
@@ -236,13 +545,22 @@ async fn directory(
         ldap.simple_bind(&entry.dn, password).await?.success()?;
     }
     ldap.unbind().await?;
-    let mut attrs = normalize_fields(entry.attrs, "LDAP");
+    let mut attrs = entry.attrs;
     let canonical = attrs
         .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(&identity_attribute))
+        .find(|(key, _)| key.eq_ignore_ascii_case(identity_attribute))
         .and_then(|(_, v)| v.first())
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("LDAP stable identity attribute missing"))?;
+    for (target, source) in &config.attributes {
+        if let Some(value) = attrs
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(source))
+            .map(|(_, v)| v.clone())
+        {
+            attrs.insert(target.clone(), value);
+        }
+    }
     attrs.insert("_username".into(), vec![canonical]);
     Ok(attrs)
 }
@@ -268,22 +586,6 @@ fn field_mappings(prefix: &str) -> Vec<(&'static str, String)> {
     })
     .collect()
 }
-fn normalize_fields(
-    mut attrs: HashMap<String, Vec<String>>,
-    prefix: &str,
-) -> HashMap<String, Vec<String>> {
-    for (target, source) in field_mappings(prefix) {
-        if let Some(value) = attrs
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(&source))
-            .map(|(_, v)| v.clone())
-        {
-            attrs.insert(target.into(), value);
-        }
-    }
-    attrs
-}
-
 fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<String, Vec<String>>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
@@ -438,6 +740,7 @@ async fn upsert(
     username: &str,
     attrs: HashMap<String, Vec<String>>,
     source: Option<&str>,
+    sync_mode: &str,
 ) -> Result<User> {
     let username = attrs
         .get("_username")
@@ -468,10 +771,7 @@ async fn upsert(
     if name.is_empty() {
         name = field("cn");
     }
-    let sync_mode = std::env::var("IDENTITY_SYNC_MODE")
-        .unwrap_or_else(|_| "refresh".into())
-        .to_ascii_lowercase();
-    if !["refresh", "fill_missing", "preserve"].contains(&sync_mode.as_str()) {
+    if !["refresh", "fill_missing", "preserve"].contains(&sync_mode) {
         return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
     }
     let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id,identity_source,phone) VALUES($1,$2,COALESCE(NULLIF($3,''),$8),$4,$5,$6,$2,$9,$10) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN 'display_name'=ANY(users.profile_overrides) OR $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN 'email'=ANY(users.profile_overrides) OR $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN 'student_no'=ANY(users.profile_overrides) OR $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN 'department'=ANY(users.profile_overrides) OR $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END,phone=CASE WHEN 'phone'=ANY(users.profile_overrides) OR $7='preserve' THEN users.phone WHEN $7='fill_missing' AND users.phone<>'' THEN users.phone WHEN EXCLUDED.phone='' THEN users.phone ELSE EXCLUDED.phone END WHERE users.identity_source=EXCLUDED.identity_source RETURNING id,username,display_name,email,student_no,department,platform_role")
@@ -488,11 +788,18 @@ async fn ldap_login(
         return Err(forbidden());
     }
     let password = crate::domain::required(&body, "password")?;
-    let attrs = directory(username, Some(password)).await.map_err(|e| {
-        tracing::warn!(error=%e,"LDAP authentication failed");
-        forbidden()
-    })?;
-    let user = upsert(&app, username, attrs, None).await?;
+    let config = runtime(&app).await?;
+    if !config.ldap.enabled {
+        return Err(forbidden());
+    }
+    let attrs = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        directory(&config.ldap, username, Some(password)),
+    )
+    .await
+    .map_err(|_| forbidden())?
+    .map_err(|_| forbidden())?;
+    let user = upsert(&app, username, attrs, None, &config.sync_mode).await?;
     session(&app, user).await
 }
 
@@ -522,7 +829,8 @@ async fn cas_start(
     State(app): State<Arc<App>>,
     Query(query): Query<CasStart>,
 ) -> Result<(HeaderMap, Redirect)> {
-    let sources = cas_sources()?;
+    let config = runtime(&app).await?;
+    let sources: Vec<_> = config.cas_sources.iter().filter(|s| s.enabled).collect();
     let source = if let Some(id) = query.source.as_deref() {
         sources.iter().find(|source| source.id == id)
     } else {
@@ -552,7 +860,7 @@ async fn cas_start(
     .map_err(|_| bad("PUBLIC_URL 配置无效"))?;
     service_url.query_pairs_mut().append_pair("state", &nonce);
     let service = service_url.to_string();
-    sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at,source_id,return_to) VALUES($1,$2,now()+interval '5 minutes',$3,$4)").bind(&nonce).bind(&service).bind(&source.id).bind(&return_to).execute(&app.db).await?;
+    sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at,source_id,return_to,config_revision) VALUES($1,$2,now()+interval '5 minutes',$3,$4,$5)").bind(&nonce).bind(&service).bind(&source.id).bind(&return_to).bind(config.revision).execute(&app.db).await?;
     let mut url = url::Url::parse(&format!("{}/login", source.url.trim_end_matches('/')))
         .map_err(|_| bad("CAS 地址无效"))?;
     url.query_pairs_mut().append_pair("service", &service);
@@ -607,19 +915,21 @@ async fn complete_cas(
     if cookie != Some(query.state.as_str()) {
         return Err(forbidden());
     }
+    let config = runtime(app).await?;
     let flow: Option<(String, String)> = sqlx::query_as(
-        "DELETE FROM login_flows WHERE nonce=$1 AND source_id=$2 AND expires_at>now() RETURNING service_url,return_to",
+        "DELETE FROM login_flows WHERE nonce=$1 AND source_id=$2 AND expires_at>now() AND config_revision IS NOT DISTINCT FROM $3 RETURNING service_url,return_to",
     )
     .bind(&query.state)
     .bind(source_id)
+    .bind(config.revision)
     .fetch_optional(&app.db)
     .await?;
     let (service, return_to) = flow.ok_or_else(forbidden)?;
     let return_to = cas_return_to(Some(&return_to));
-    let sources = cas_sources()?;
-    let source = sources
+    let source = config
+        .cas_sources
         .iter()
-        .find(|source| source.id == source_id)
+        .find(|source| source.enabled && source.id == source_id)
         .ok_or_else(forbidden)?;
     let endpoint = &source.validation_path;
     let response = app
@@ -643,9 +953,14 @@ async fn complete_cas(
     if username.eq_ignore_ascii_case("admin") || username.trim().is_empty() {
         return Err(forbidden());
     }
-    if source.id == "default" && configured("LDAP_URL") {
-        match directory(&username, None).await {
-            Ok(directory) => {
+    if source.id == "default" && config.ldap.enabled {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            directory(&config.ldap, &username, None),
+        )
+        .await
+        {
+            Ok(Ok(directory)) => {
                 for (key, value) in directory {
                     if attrs
                         .get(&key)
@@ -655,11 +970,11 @@ async fn complete_cas(
                     }
                 }
             }
-            Err(error) => tracing::warn!(%error,"LDAP profile enrichment unavailable"),
+            _ => tracing::warn!("LDAP profile enrichment unavailable"),
         }
     }
     let namespace = (source.id != "default").then_some(source.id.as_str());
-    let user = upsert(app, &username, attrs, namespace).await?;
+    let user = upsert(app, &username, attrs, namespace, &config.sync_mode).await?;
     let (headers, _) = session(app, user).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
