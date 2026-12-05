@@ -1,6 +1,13 @@
-use axum::Json;
+use crate::{App, auth, domain::Result};
+use axum::{Json, extract::State, http::HeaderMap};
 use serde_json::{Value, json};
+use std::sync::{Arc, OnceLock};
 pub fn spec() -> Value {
+    static SPEC: OnceLock<Value> = OnceLock::new();
+    SPEC.get_or_init(build).clone()
+}
+
+fn build() -> Value {
     let mut paths = serde_json::Map::new();
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
@@ -238,9 +245,123 @@ pub fn spec() -> Value {
         }
         paths.insert(path.into(), Value::Object(operations));
     }
-    json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}})
+    let mut spec = json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
+    crate::integration_schema::enrich(&mut spec);
+    spec
 }
 
-pub async fn document() -> Json<Value> {
-    Json(spec())
+pub fn guide_for_role(role: &str) -> String {
+    include_str!("../../docs/AI_INTEGRATION_GUIDE.md")
+        .lines()
+        .filter(|line| role == "admin" || !line.starts_with("- Platform administration"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn for_role(role: &str) -> Value {
+    let mut spec = spec();
+    spec["paths"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|path, _| crate::integration::exposed(path, role));
+    spec["info"]["description"] = json!(
+        "SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
+    );
+    spec["x-smartcourse-guide"] = json!(guide_for_role(role));
+    spec["security"] = json!([{"bearer":[]},{"session":[]}]);
+    spec["components"]["securitySchemes"]["bearer"] = json!({"type":"http","scheme":"bearer","description":"Personal, revocable integration token"});
+    spec
+}
+
+fn manager_operation(method: &str, suffix: &str) -> bool {
+    matches!(
+        suffix,
+        "/settings"
+            | "/members"
+            | "/invites"
+            | "/invites/{token}"
+            | "/collections/{collection}"
+            | "/construction"
+            | "/teaching-drafts"
+            | "/teaching-drafts/{draft}"
+            | "/teaching-drafts/{draft}/apply"
+            | "/teaching-render"
+            | "/questions"
+            | "/questions/{id}"
+            | "/assistant-usage"
+            | "/dify"
+            | "/dify/test"
+            | "/faq/import"
+            | "/faq/{id}"
+            | "/knowledge/items/{item}"
+            | "/insights/rules"
+            | "/insights/scan"
+            | "/insights/advice"
+    ) || matches!(
+        (method, suffix),
+        ("post", "/collections" | "/assessments" | "/faq")
+            | ("patch", "/assistant" | "/insights/alerts/{alert}")
+    )
+}
+
+fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
+    let all: Vec<Value> = memberships
+        .iter()
+        .map(|row| row["class_id"].clone())
+        .collect();
+    let managed: Vec<Value> = memberships
+        .iter()
+        .filter(|row| row["role"] == "teacher")
+        .map(|row| row["class_id"].clone())
+        .collect();
+    spec["paths"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|path, methods| {
+            let Some(rest) = path.strip_prefix("/classes/{") else {
+                return true;
+            };
+            let Some((name, suffix)) = rest.split_once('}') else {
+                return true;
+            };
+            methods.as_object_mut().unwrap().retain(|method, op| {
+                let manages = manager_operation(method, suffix);
+                let ids = if manages { &managed } else { &all };
+                if ids.is_empty() {
+                    return false;
+                }
+                op["x-smartcourse-class-access"] = json!(if manages { "manage" } else { "member" });
+                if let Some(parameters) = op["parameters"].as_array_mut() {
+                    for parameter in parameters {
+                        if parameter["in"] == "path" && parameter["name"] == name {
+                            parameter["schema"]["enum"] = json!(ids);
+                        }
+                    }
+                }
+                true
+            });
+            !methods.as_object().unwrap().is_empty()
+        });
+}
+
+pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
+    crate::integration::require_staff(user)?;
+    let mut spec = for_role(&user.platform_role);
+    spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
+    let classes: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    if user.platform_role != "admin" {
+        restrict_classes(&mut spec, &classes);
+    }
+    spec["x-smartcourse-access"] = json!({"platform_role":user.platform_role,"all_classes":user.platform_role=="admin","active_memberships":classes});
+    Ok(spec)
+}
+
+pub async fn document(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    Ok(Json(for_account(&app, &user).await?))
 }

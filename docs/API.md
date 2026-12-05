@@ -1,6 +1,6 @@
 # 接口说明
 
-API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.json 获取路径、方法、认证及错误响应目录。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
+API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可读取 /api/v1/openapi.json，获取按当前角色筛选的操作目录、参数、认证及错误响应。外部客户端通过个人接入令牌认证，详见 [外部接入](INTEGRATIONS.md)。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
 
 ## 权限与访问状态
 

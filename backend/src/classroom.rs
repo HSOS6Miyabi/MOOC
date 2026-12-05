@@ -245,6 +245,12 @@ async fn update_role(
     if result.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
+    if role == "student" {
+        sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
+            .bind(target)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_role_updated',$3)",
     )

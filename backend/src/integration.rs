@@ -1,0 +1,235 @@
+use crate::{
+    App, auth,
+    domain::{Error, Result, bad, forbidden, missing},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub fn eligible(user: &auth::User) -> bool {
+    matches!(user.platform_role.as_str(), "admin" | "teacher")
+}
+
+pub fn require_staff(user: &auth::User) -> Result<()> {
+    if eligible(user) {
+        Ok(())
+    } else {
+        Err(forbidden())
+    }
+}
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/integrations/tokens", get(list).post(create))
+        .route("/integrations/tokens/{id}", axum::routing::delete(revoke))
+}
+
+pub fn hash(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+pub async fn bearer_user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
+    let unauthorized = || Error(StatusCode::UNAUTHORIZED, "无效或已失效的接入令牌".into());
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+        .map(|(_, token)| token)
+        .filter(|token| token.starts_with("sc_") && token.len() == 67)
+        .ok_or_else(unauthorized)?;
+    let user = sqlx::query_as::<_, auth::User>(
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()",
+    )
+    .bind(hash(token))
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(unauthorized)?;
+    require_staff(&user)?;
+    Ok(user)
+}
+
+async fn browser_staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {
+    if headers.contains_key("authorization") {
+        return Err(forbidden());
+    }
+    let user = auth::current(app, headers).await?;
+    require_staff(&user)?;
+    Ok(user)
+}
+
+async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = browser_staff(&app, &headers).await?;
+    let items: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at,'active',revoked_at IS NULL AND expires_at>now()) FROM integration_tokens WHERE user_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC, created_at DESC LIMIT 100",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!({"items":items})))
+}
+
+async fn create(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let user = browser_staff(&app, &headers).await?;
+    let name = body["name"].as_str().unwrap_or("").trim();
+    let days = match body.get("days") {
+        None => 30,
+        Some(value) => value.as_i64().ok_or_else(|| bad("有效期必须为整数"))?,
+    };
+    if name.is_empty() || name.chars().count() > 100 || !(1..=90).contains(&days) {
+        return Err(bad("请输入令牌名称，有效期须为 1 至 90 天"));
+    }
+    let mut tx = app.db.begin().await?;
+    let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !matches!(role.as_str(), "teacher" | "admin") {
+        return Err(forbidden());
+    }
+    let valid_session: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>now())",
+    )
+    .bind(auth::session_token(&headers))
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !valid_session {
+        return Err(Error(StatusCode::UNAUTHORIZED, "请先登录".into()));
+    }
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM integration_tokens WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now()",
+    )
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if count >= 20 {
+        return Err(bad("每个账号最多保留 20 个有效接入令牌"));
+    }
+    let token = format!("sc_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let id = Uuid::new_v4();
+    let expires_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "INSERT INTO integration_tokens(id,user_id,name,token_hash,expires_at) VALUES($1,$2,$3,$4,now()+make_interval(days => $5::integer)) RETURNING expires_at",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(name)
+    .bind(hash(&token))
+    .bind(days as i32)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'integration_token_created',$3)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(json!({"token_id":id,"name":name,"expires_at":expires_at}))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id":id,"token":token,"expires_at":expires_at})),
+    ))
+}
+
+async fn revoke(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    let user = browser_staff(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    let result = sqlx::query(
+        "UPDATE integration_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND user_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(missing());
+    }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'integration_token_revoked',$3)")
+        .bind(Uuid::new_v4())
+        .bind(user.id)
+        .bind(json!({"token_id":id}))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub fn exposed(path: &str, role: &str) -> bool {
+    matches!(role, "admin" | "teacher")
+        && (!path.starts_with("/admin/") || role == "admin")
+        && !path.starts_with("/auth/")
+        && !matches!(path, "/access-events" | "/health" | "/openapi.json")
+}
+
+pub fn matches_path(template: &str, actual: &str) -> bool {
+    let mut parts = actual.split('/');
+    for part in template.split('/') {
+        let Some(value) = parts.next() else {
+            return false;
+        };
+        if part.starts_with('{') && part.ends_with('}') {
+            if value.is_empty() {
+                return false;
+            }
+        } else if value != part {
+            return false;
+        }
+    }
+    parts.next().is_none()
+}
+
+pub fn allowed_request(path: &str, method: &str, role: &str) -> bool {
+    if !matches!(role, "admin" | "teacher") {
+        return false;
+    }
+    if matches!(path, "/mcp" | "/openapi.json") {
+        return true;
+    }
+    crate::openapi::spec()["paths"]
+        .as_object()
+        .is_some_and(|paths| {
+            paths.iter().any(|(template, operations)| {
+                exposed(template, role)
+                    && matches_path(template, path)
+                    && operations.get(method.to_ascii_lowercase()).is_some()
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_permissions() {
+        assert!(allowed_request("/classes", "GET", "teacher"));
+        assert!(allowed_request("/admin/users", "GET", "admin"));
+        assert!(!allowed_request("/admin/users", "GET", "teacher"));
+        assert!(!allowed_request("/classes", "GET", "student"));
+        assert!(!allowed_request("/auth/admin", "POST", "admin"));
+        assert!(!allowed_request("/integrations/tokens", "POST", "admin"));
+        assert!(matches_path(
+            "/classes/{id}/members",
+            "/classes/abc/members"
+        ));
+        assert!(!matches_path(
+            "/classes/{id}/members",
+            "/classes/abc/members/extra"
+        ));
+    }
+}
