@@ -173,3 +173,5 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 ### 多认证源与用户、课程管理专项
 
 CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v4.34.0、OpenLDAP、PostgreSQL 17 和真实 Chromium 浏览器。验证 CAS 1.0/2.0/3.0 登录、同名账号隔离、属性映射、个人资料与管理员权限，以及通过统一运行配置新增和停用 CAS 认证源、保存 LDAP 连接、资料同步策略、密钥保护、重启后配置持久化。桌面和移动端截图随 casdoor-identity-regression 产物归档。
+
+[CI #464 认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/job/145548106400) 通过 61 项应用检查及 2 项 OpenLDAP 初始化检查，归档 [28 张截图与测试日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/artifacts/15915547990)。

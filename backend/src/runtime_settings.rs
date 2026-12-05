@@ -317,12 +317,6 @@ async fn update(
     {
         return Err(bad("启用 LDAP 时必须填写查询根目录"));
     }
-    if names.iter().any(|key| key.starts_with("LDAP_"))
-        && !config.text("LDAP_URL").trim().is_empty()
-        && config.text("LDAP_BIND_DN").is_empty() != config.text("LDAP_BIND_PASSWORD").is_empty()
-    {
-        return Err(bad("LDAP 查询账号与密码必须同时设置或同时留空"));
-    }
     sqlx::query(
         "UPDATE system_settings SET value=$1,updated_by=$2,updated_at=now() WHERE key='runtime'",
     )
