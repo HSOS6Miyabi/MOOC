@@ -24,8 +24,8 @@
  .mobile-topbar{position:sticky;top:0;z-index:50;display:flex;height:58px;align-items:center;gap:10px;padding:0 14px;background:#fff;border-bottom:1px solid #e5eaf2}
  .mobile-topbar .icon{margin:0}.mobile-topbar .brand{font-size:17px}.mobile-user{margin-left:auto;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#64748b;font-size:12px}
  .mobile-nav-backdrop{display:block;position:fixed;inset:0;z-index:55;width:100%;height:100%;padding:0;border:0;border-radius:0;background:#0f172a66}
- aside{position:fixed;z-index:60;inset:0 auto 0 0;width:min(320px,86vw);padding:22px;background:#fff;border-right:1px solid #e5eaf2;border-bottom:0;display:flex;flex-direction:column;align-items:stretch;transform:translateX(-105%);transition:transform .2s ease;box-shadow:0 20px 50px #0f172a22}
- aside.mobile-open{transform:translateX(0)}
+ aside{position:fixed;z-index:60;inset:0 auto 0 0;width:min(320px,86vw);padding:22px;background:#fff;border-right:1px solid #e5eaf2;border-bottom:0;display:flex;flex-direction:column;align-items:stretch;transform:translateX(-105%);visibility:hidden;pointer-events:none;transition:transform .2s ease;box-shadow:0 20px 50px #0f172a22}
+ aside.mobile-open{transform:translateX(0);visibility:visible;pointer-events:auto}
  .desktop-brand{display:none}.mobile-nav-heading{display:flex;align-items:center;justify-content:space-between}.mobile-nav-heading .brand{font-size:18px}.mobile-nav-heading .icon{margin:0}
  .nav-label{display:block;margin:34px 12px 12px}.nav{display:flex;width:100%;font-size:14px;padding:12px 14px;margin:0 0 6px;order:initial}
  .profile{order:initial;margin-top:auto;display:flex}.profile .avatar{display:grid}.profile>div{display:block}.profile small{display:block}
@@ -584,6 +584,30 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:760px){.knowledge-summary{padding:12px;gap:12px}.knowledge-summary>div:first-child{min-width:0;width:100%;flex:auto}.knowledge-summary .knowledge-actions{width:100%}.knowledge-card,.knowledge-editor{padding:12px}.knowledge-material{grid-template-columns:auto minmax(0,1fr);gap:10px}.knowledge-material .knowledge-actions{grid-column:2;justify-content:flex-start}.knowledge-search button{padding:10px}.knowledge-actions button{min-height:42px}.ai-history{padding:12px 14px max(12px,env(safe-area-inset-bottom))}}
 @media(max-width:360px){.knowledge-search button{font-size:12px;padding:9px}.ai-history-actions button{padding:8px;min-width:36px}.knowledge-pagination{gap:8px}}
 
+/* Storage provider administration */
+.storage-provider-table td{vertical-align:middle}
+.storage-provider-table td small{display:block;font-size:12px;line-height:1.5;color:#53667e;overflow-wrap:anywhere}
+.storage-default-label{display:inline-flex;margin-left:8px;font-size:12px;font-weight:600;color:#1d4ed8;background:#edf3ff;border-radius:5px;padding:2px 6px}
+.storage-transfer-mode{display:block;font-size:13px;line-height:1.6}
+.storage-provider-table .row-actions{justify-content:flex-start}
+.storage-provider-table .text-button{min-height:36px}
+.modal.storage-provider-modal{width:min(760px,calc(100vw - 28px));padding:0}
+.storage-provider-modal .dialog{padding:24px}
+.storage-provider-modal .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.storage-provider-fields{border:0;padding:0;margin:0;min-width:0}
+.storage-provider-fields label{min-width:0}
+.storage-provider-fields input,.storage-provider-fields select{min-width:0;max-width:100%}
+.storage-provider-fields .checkbox{line-height:1.5;margin:10px 0}
+.storage-provider-actions{position:sticky;bottom:0;background:#fff;justify-content:flex-end;padding:12px 0 0;border-top:1px solid #e5eaf2}
+@media(max-width:760px){
+ .storage-provider-modal .dialog{padding:16px}
+ .storage-provider-modal .form-grid{grid-template-columns:minmax(0,1fr)}
+ .storage-provider-table .text-button{min-height:40px}
+ .storage-provider-table td[data-label="操作"] .row-actions{gap:4px}
+ .storage-provider-table td[data-label="操作"] .text-button{padding:8px 7px}
+ .storage-provider-actions button{flex:1 1 auto;min-height:44px}
+}
+
 /* Personal profile and authentication source controls */
 .cas-source-list{display:grid;gap:8px;margin-bottom:16px}.cas-source-list .sso-link{margin:0;overflow-wrap:anywhere}.cas-source-list .sso-link svg{flex:none}
 .profile-form{display:grid;gap:16px;max-width:900px}.profile-form h3{margin:4px 0 0;font-size:1rem}.profile-form .form-grid{margin:0}.profile-summary{display:flex;align-items:center;gap:12px;padding:0 0 14px;border-bottom:1px solid var(--border,#e2e8f0)}.profile-summary .avatar{width:46px;height:46px;flex:none;font-size:20px}.profile-summary p{margin:4px 0 0}.profile-form input[readonly]{background:var(--muted-bg,#f8fafc);color:var(--muted-foreground,#64748b)}.profile-form textarea{resize:vertical}.profile-form .actions{flex-wrap:wrap}.profile-form label small{font-weight:400}.profile .icon[aria-label="个人资料"]{flex:none}
@@ -591,9 +615,11 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 .profile>div{min-width:0;overflow-wrap:anywhere}.profile .avatar{flex-shrink:0}.profile-form label{margin:0}.profile-form .form-grid{gap:14px 22px}.cas-source-list .sso-link svg{margin:0}.profile-form .muted{margin:0}.profile-form .actions{margin-top:6px}
 
-.modal:has(.profile-editor){width:min(760px,calc(100vw - 28px))}
+.modal.profile-modal{width:min(760px,calc(100vw - 28px))}
 .modal .profile-editor{padding:24px}
 .profile-editor h2{margin-top:0}
 .profile-editor .profile-form{gap:12px}
 @media(max-width:640px){.modal .profile-editor{padding:16px}}
-@media(max-width:760px){.shell aside:not(.mobile-open){visibility:hidden}.shell aside.mobile-open{visibility:visible}}
+
+
+@media(max-width:760px){.profile-modal .profile-form .actions{position:sticky;bottom:0;background:white;padding:12px 0 4px;border-top:1px solid #e5eaf2;gap:8px;justify-content:flex-start}.profile-modal .profile-form .actions button{min-height:44px}}

@@ -126,3 +126,9 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 | POST | /classes/{class}/knowledge/search | query 为 1–250 字；返回 items 与 dify_status（disabled、ok、unavailable、chat） |
 
 普通考试与安全考试期间均禁止访问这些接口。学生仅能检索所属教学班已发布且开放的资料和已发布问答。Dataset 模式可直接检索外部资料；Chat 模式通过助教进行问答。题库私有答案和测试数据不作为自动检索资料。
+
+## 对象存储管理与直接上传
+
+管理员可以通过 `GET /api/v1/admin/storage` 查看默认提供商和各提供商的文件数量，通过 `POST /api/v1/admin/storage` 添加提供商，通过 `PATCH /api/v1/admin/storage/{id}` 更新名称、凭据及直接传输选项，通过 `POST /api/v1/admin/storage/{id}/test` 检查连接，通过 `POST /api/v1/admin/storage/default` 选择默认提供商。凭据不出现在查询响应中。
+
+浏览器通过 `/api/v1/storage/uploads` 创建或恢复直接上传会话、获取分片预签名地址并提交完成请求；具体字段及权限见 [对象存储配置](OBJECT_STORAGE.md) 和 OpenAPI 描述。已有资源仍通过稳定的 `/api/v1/assets/{id}` 和预览接口读取。启用直接读取时，经过授权的请求可能返回 HTTP 307；指定 `?proxy=1` 可使用服务器传输。

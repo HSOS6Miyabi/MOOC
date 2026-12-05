@@ -1,0 +1,105 @@
+name: S3 storage integration
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'tests/s3_storage.integration.py'
+      - '.github/workflows/s3-storage-integration.yml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: smartcourse
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-s3-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://smartcourse:smartcourse-s3-ci@127.0.0.1:5432/smartcourse
+      ADMIN_TOKEN: smartcourse-s3-integration-admin-token
+      PUBLIC_URL: http://127.0.0.1:5174
+      BIND_ADDRESS: 127.0.0.1:18314
+      SMARTCOURSE_API_ROOT: http://127.0.0.1:18314
+      SMARTCOURSE_API_TARGET: http://127.0.0.1:18314
+      S3_TEST_ENDPOINT: http://127.0.0.1:19000
+      S3_TEST_ACCESS: smartcourse-ci
+      S3_TEST_SECRET: smartcourse-ci-test-only
+      STORAGE_PATH: .local/s3-storage
+      S3_WORKER_STORAGE_PATH: .local/s3-worker-storage
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smartcourse-ci
+          cache-on-failure: true
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Build and test Rust
+        run: |
+          cargo check --locked --workspace
+          cargo test --locked --workspace
+          cargo build --locked --workspace
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Validate frontend and OpenAPI
+        run: |
+          mkdir -p .local
+          target/debug/smartcourse openapi > .local/openapi.json
+          node frontend/scripts/generate-api-types.mjs .local/openapi.json frontend/src/lib/openapi.generated.ts --check
+          cd frontend
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit
+      - name: Start real S3 and application
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libreoffice-writer libreoffice-calc libreoffice-impress fonts-noto-cjk
+          python -m pip install boto3 requests -r tests/requirements-media.txt
+          docker run -d --name smartcourse-s3 -p 19000:9000 -e MINIO_ROOT_USER="$S3_TEST_ACCESS" -e MINIO_ROOT_PASSWORD="$S3_TEST_SECRET" -e MINIO_API_CORS_ALLOW_ORIGIN='*' ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68 server /data
+          for i in $(seq 1 90); do curl -fsS "$S3_TEST_ENDPOINT/minio/health/live" && break; sleep 1; done
+          mkdir -p .local
+          target/debug/smartcourse > .local/s3-server.log 2>&1 &
+          for i in $(seq 1 90); do curl -fsS "$SMARTCOURSE_API_ROOT/api/v1/health" && break; sleep 1; done
+          curl -fsS "$SMARTCOURSE_API_ROOT/api/v1/health"
+          env WORKER_ROLE=media STORAGE_PATH="$S3_WORKER_STORAGE_PATH" target/debug/smartcourse worker > .local/s3-worker.log 2>&1 &
+          python tests/s3_storage.integration.py
+      - name: Browser storage administration and real direct transfer
+        run: |
+          npm install --prefix .local/playwright playwright@1.65.2
+          .local/playwright/node_modules/.bin/playwright install --with-deps chromium
+          (cd frontend && pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort) > .local/s3-vite.log 2>&1 &
+          for i in $(seq 1 90); do curl -fsS "$PUBLIC_URL" >/dev/null && break; sleep 1; done
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE="$PWD/.local/playwright/node_modules/playwright" node frontend/tests/s3_storage_e2e.cjs
+      - name: Upload storage test screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: s3-storage-test
+          include-hidden-files: true
+          path: |
+            .local/s3-ui
+            .local/s3-server.log
+            .local/s3-vite.log
+            .local/s3-worker.log

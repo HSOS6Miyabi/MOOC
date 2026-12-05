@@ -119,9 +119,11 @@ async function main(){
   await dialog.getByLabel('学号或工号').fill('2026001');
   await dialog.getByLabel('院系或部门').fill('计算机学院');
   await snap(adminPage,'03-admin-user-edit');
+  await adminPage.setViewportSize({width:390,height:844});
   await dialog.getByRole('button',{name:'保存个人资料'}).click();
   await dialog.getByText('个人资料已保存。').waitFor();
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await adminPage.setViewportSize({width:1440,height:900});
   check('Administrator edits institutional profile fields',(await api(context,'/me/profile')).student_no==='2026001');
   await adminPage.getByRole('tab',{name:'教学班管理',exact:true}).click();
   const classRow=adminPage.getByRole('row').filter({hasText:'非管理员创建的教学班'});
