@@ -13,7 +13,7 @@ RUN pnpm build
 FROM rust:1.92-bookworm AS rust
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends cmake pkg-config
+    apt-get update && apt-get install -y --no-install-recommends cmake pkg-config libssl-dev
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY backend/ backend/
@@ -26,7 +26,7 @@ RUN --mount=type=cache,id=smartcourse-cargo-registry,target=/usr/local/cargo/reg
 FROM debian:bookworm-slim AS runtime
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libreoffice-writer libreoffice-impress libreoffice-calc fonts-noto-cjk fonts-liberation
+    apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 curl ffmpeg libreoffice-writer libreoffice-impress libreoffice-calc fonts-noto-cjk fonts-liberation
 RUN useradd --create-home --uid 10001 smartcourse && mkdir -p /app/frontend /data && chown -R smartcourse:smartcourse /app /data
 WORKDIR /app
 COPY --from=rust /build/smartcourse /usr/local/bin/smartcourse

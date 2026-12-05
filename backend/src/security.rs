@@ -185,6 +185,7 @@ impl Policy {
         if self.maintenance_mode == "off"
             || !self.maintenance_roles.iter().any(|r| r == role)
             || matches!(path, "/me" | "/access-events")
+            || crate::mfa::route_is_mfa(path)
         {
             return Ok(());
         }
@@ -661,6 +662,64 @@ pub async fn observe(
     request.headers_mut().remove(IP_HEADER);
     request.headers_mut().remove(METHOD_HEADER);
     let path = route_path(&request).to_owned();
+    let mfa_method = match path.as_str() {
+        "/me/mfa/passkey/finish" | "/me/mfa/verify/passkey/finish" => Some("mfa_passkey"),
+        "/me/mfa/totp/finish" | "/me/mfa/verify/totp" => Some("mfa_totp"),
+        "/me/mfa/verify/recovery" => Some("mfa_recovery"),
+        _ => None,
+    };
+    if let Some(method) = mfa_method.filter(|_| request.method() == Method::POST) {
+        let identity: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT u.id,u.username FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled",
+        )
+        .bind(auth::session_token(request.headers()))
+        .fetch_optional(&app.db)
+        .await?;
+        if let Some((user, username)) = identity {
+            let policy = load(&app).await?;
+            let ip = peer(&request, &policy);
+            let agent = session_agent(request.headers());
+            let response = next.run(request).await;
+            let status = response.status();
+            let outcome = if status.is_success() {
+                "success"
+            } else if status == StatusCode::TOO_MANY_REQUESTS {
+                "blocked"
+            } else if status.is_server_error() {
+                "error"
+            } else {
+                "failure"
+            };
+            if let Err(error) = log_login(
+                &app,
+                Some(user),
+                &username,
+                method,
+                outcome,
+                &ip,
+                &agent,
+                status,
+            )
+            .await
+            {
+                tracing::warn!(?error, "could not persist multifactor authentication event");
+            }
+            if outcome == "blocked" && policy.alerts_enabled && policy.alert_login_blocked {
+                if let Err(error) = alert(
+                    &app,
+                    "login_blocked",
+                    &format!("mfa:{user}"),
+                    "多因素认证尝试超过限制",
+                )
+                .await
+                {
+                    tracing::warn!(?error, "could not persist multifactor authentication alert");
+                }
+            }
+            return Ok(response);
+        }
+        return Ok(next.run(request).await);
+    }
     let login = match (request.method().as_str(), path.as_str()) {
         ("POST", "/auth/admin") => Some("admin"),
         ("POST", "/auth/ldap") => Some("ldap"),
