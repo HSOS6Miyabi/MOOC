@@ -1,6 +1,22 @@
 # 测试记录
 
-更新时间：2026-12-04。
+更新时间：2026-12-05（UTC）。
+
+## 200 人考试容量与接口性能验证（2026-12-05）
+
+[PR #59 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47517209249) 的 16 项验证任务全部通过。[容量测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47517209249/job/145665873964) 在托管 CI 环境中，通过实际 HTTP 接口启用和解除 200 人安全考试名单，检查名单去重、全部访问状态 SSE 通知、集中登录、作答保存及提交。200 名学生全部完成考试，HTTP 与传输错误均为 0，200 个 SSE 连接全部收到启用和解除通知。
+
+| 操作 | 耗时 |
+| --- | ---: |
+| 启用 200 人安全考试名单 | 23.42 ms |
+| 解除安全考试 | 11.35 ms |
+| 普通身份查询 P95 | 5.07 ms |
+| 登录 P95 | 195.02 ms |
+| 开始考试 P95 | 141.46 ms |
+| 保存答案 P95 | 146.63 ms |
+| 提交考试 P95 | 161.88 ms |
+
+名单启用与解除的测试目标分别为低于 2,000 ms，普通身份查询 P95 目标为低于 500 ms。测试入口为 `tests/exam-capacity/exam-capacity.integration.ps1`。同一版本的 [S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47517209238) 和 [附件清理专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47517209258) 均通过。上述耗时对应本次 CI 的测试数据及运行环境。
 
 ## 助教历史会话与课程知识库专项
 
