@@ -15,7 +15,8 @@
 - 个人和机构共享课程模板、教学内容快照、选择性复用、附件引用保留。
 - 自动生成周报、月报和学期报告，支持自定义日期、时区、教学班范围、全校统计、分维度表格和导出。
 - 配置说明见 [机构账号、课程模板与教学报表](INSTITUTION_MANAGEMENT.md)。专项测试入口：`tests/institution_management.integration.py`。
-- 状态：开发分支已提交，待完整 CI、认证服务及浏览器流程验证。[PR #73](https://github.com/HSOS6Miyabi/MOOC/pull/73)。
+- 验证：机构管理 HTTP 专项 85 项、OIDC 与 SAML 身份代理协议专项 98 项、浏览器专项 64 项全部通过；已检查桌面端和移动端的 26 张实际运行截图。两个独立 OpenLDAP 认证源的 StartTLS 登录和身份隔离、多因素认证、账号合并、模板复用及定时报表均通过测试。
+- 验证记录：[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349846)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349817)、[附件引用与保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349882)、[界面截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349846/artifacts/15946623779)。合并记录见 [PR #73](https://github.com/HSOS6Miyabi/MOOC/pull/73)。
 
 ## 成绩计算、AI 管理与消息通知（2026-12-05）
 
