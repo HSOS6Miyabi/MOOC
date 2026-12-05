@@ -11,6 +11,10 @@ export type ApiPath =
   | "/admin/overview"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
+  | "/admin/storage"
+  | "/admin/storage/{id}"
+  | "/admin/storage/{id}/test"
+  | "/admin/storage/default"
   | "/admin/users"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
@@ -110,6 +114,10 @@ export type ApiPath =
   | "/me"
   | "/media/encoders"
   | "/openapi.json"
+  | "/storage/uploads"
+  | "/storage/uploads/{id}"
+  | "/storage/uploads/{id}/complete"
+  | "/storage/uploads/{id}/parts/{position}"
   | "/uploads"
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
@@ -128,6 +136,10 @@ export interface ApiMethodMap {
   "/admin/overview": "GET";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
+  "/admin/storage": "GET" | "POST";
+  "/admin/storage/{id}": "PATCH";
+  "/admin/storage/{id}/test": "POST";
+  "/admin/storage/default": "POST";
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
@@ -227,6 +239,10 @@ export interface ApiMethodMap {
   "/me": "GET";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
+  "/storage/uploads": "POST";
+  "/storage/uploads/{id}": "GET" | "DELETE";
+  "/storage/uploads/{id}/complete": "POST";
+  "/storage/uploads/{id}/parts/{position}": "POST" | "PUT";
   "/uploads": "POST";
   "/uploads/{id}": "GET";
   "/uploads/{id}/chunks/{position}": "PUT";

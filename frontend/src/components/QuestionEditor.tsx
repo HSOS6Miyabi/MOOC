@@ -1,3 +1,4 @@
+import {retryAssetMedia} from '../lib/assetMedia';
 import {memo,useEffect,useRef,useState} from 'react';
 import JavaFileWorkspace,{uniqueJavaFile,type JavaFile} from './JavaFileWorkspace';
 import {Paperclip,Plus,Trash2,X} from 'lucide-react';
@@ -81,7 +82,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>
-    {attachment.media_type.startsWith('image/')?<img src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:<Paperclip size={22}/>}
+    {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:<Paperclip size={22}/>}
     <span title={attachment.name}>{attachment.name}</span>
     <button type="button" className="icon" aria-label={`移除附件 ${attachment.name}`} onClick={()=>change('attachments',attachments.filter(value=>value.id!==attachment.id))}><X size={14}/></button>
    </div>)}</div>}

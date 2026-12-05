@@ -58,8 +58,11 @@ async fn start(
     }
     let chunks = (size + CHUNK - 1) / CHUNK;
     let id = Uuid::new_v4();
+    let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let destination = app.storage.allocate(&format!("{id}.{extension}")).await?;
+    let destination = destination.starts_with("s3/").then_some(destination);
     sqlx::query(
-        "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks) VALUES($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination) VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(id)
     .bind(user.id)
@@ -67,6 +70,7 @@ async fn start(
     .bind(size)
     .bind(CHUNK as i32)
     .bind(chunks as i32)
+    .bind(destination)
     .execute(&app.db)
     .await?;
     Ok(Json(
@@ -224,6 +228,13 @@ async fn complete(
     } else {
         json!({})
     };
+    let destination = row
+        .get::<Option<String>, _>("destination")
+        .unwrap_or_else(|| path.clone());
+    let remote = app.storage.provider_using(&destination, &mut *tx).await?;
+    app.storage
+        .publish_resolved(&path, &destination, mime, remote)
+        .await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
@@ -232,7 +243,7 @@ async fn complete(
     } else {
         "ready"
     };
-    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(asset).bind(user.id).bind(name).bind(path).bind(mime).bind(total as i64).bind(state).bind(&metadata).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(asset).bind(user.id).bind(name).bind(destination).bind(mime).bind(total as i64).bind(state).bind(&metadata).execute(&mut *tx).await?;
     if state == "processing" {
         sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
             .bind(Uuid::new_v4())
@@ -278,16 +289,30 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!(e.1))?
         .number("UPLOAD_SESSION_RETENTION_HOURS");
     let mut tx = app.db.begin().await?;
-    let paths:Vec<String>=sqlx::query_scalar("SELECT c.path FROM upload_chunks c JOIN uploads u ON u.id=c.upload_id WHERE u.updated_at<now()-($1::text||' hours')::interval")
-        .bind(hours)
-        .fetch_all(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM upload_chunks c USING uploads u WHERE c.upload_id=u.id AND u.updated_at<now()-($1::text||' hours')::interval")
-        .bind(hours)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval")
-        .bind(hours)
+    let expired = sqlx::query("SELECT id,destination,state FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED")
+        .bind(hours).fetch_all(&mut *tx).await?;
+    let ids: Vec<Uuid> = expired.iter().map(|row| row.get("id")).collect();
+    let paths: Vec<String> =
+        sqlx::query_scalar("DELETE FROM upload_chunks WHERE upload_id=ANY($1) RETURNING path")
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await?;
+    for row in expired {
+        // A previous completion may have published the object before its
+        // database transaction failed. Remove it when the session expires.
+        if row.get::<String, _>("state") == "uploading" {
+            if let Some(path) = row.get::<Option<String>, _>("destination") {
+                sqlx::query(
+                    "INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING",
+                )
+                .bind(path)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+    sqlx::query("DELETE FROM uploads WHERE id=ANY($1)")
+        .bind(&ids)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

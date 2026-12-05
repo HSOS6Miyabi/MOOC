@@ -23,6 +23,18 @@ pub fn spec() -> Value {
         ("/admin/ai-settings", "get patch", "Administration"),
         ("/admin/runtime-settings", "get patch", "Administration"),
         ("/admin/runtime-settings/test", "post", "Administration"),
+        ("/admin/storage", "get post", "Administration"),
+        ("/admin/storage/default", "post", "Administration"),
+        ("/admin/storage/{id}", "patch", "Administration"),
+        ("/admin/storage/{id}/test", "post", "Administration"),
+        ("/storage/uploads", "post", "Media"),
+        ("/storage/uploads/{id}", "get delete", "Media"),
+        (
+            "/storage/uploads/{id}/parts/{position}",
+            "post put",
+            "Media",
+        ),
+        ("/storage/uploads/{id}/complete", "post", "Media"),
         ("/admin/users", "get post", "Classrooms"),
         ("/admin/ai-test", "post", "Administration"),
         ("/admin/audit", "get", "Administration"),
@@ -206,7 +218,8 @@ pub fn spec() -> Value {
             if ["post", "patch", "put"].contains(&method) {
                 let mime = if path == "/assets" || path.ends_with("/import-code") {
                     "multipart/form-data"
-                } else if path.contains("/chunks/") {
+                } else if (path.contains("/chunks/") || path.contains("/parts/")) && method == "put"
+                {
                     "application/octet-stream"
                 } else {
                     "application/json"

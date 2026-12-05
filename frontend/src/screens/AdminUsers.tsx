@@ -2,6 +2,7 @@ import {useEffect,useState,type FormEvent} from 'react';
 import {request} from '../lib/api';
 import AdminOperations,{AdminOverview} from './AdminOperations';
 import RuntimeSettings from './RuntimeSettings';
+import StorageSettings from '../components/StorageSettings';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
 import SettingsNavigation from '../components/SettingsNavigation';
 
@@ -43,8 +44,8 @@ export default function AdminUsers({currentUserId,onOpenClass}:{currentUserId:st
   setSavingAi(true);setError('');setNotice('');
   try{const value=await request<AiSettings>('/admin/ai-settings','PATCH',{reset_to_environment:true});setAi(value);setSavedAi(value);setApiKey('');setClearApiKey(false);setNotice('已恢复 AI 服务的部署配置。');}catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、后台任务与操作日志。"/><SettingsNavigation label="系统管理页面" disabled={savingAi||testing} value={tab} onChange={v=>{if(v===tab||savingAi||testing)return;if((runtimeDirty||tab==='ai'&&aiDirty)&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;setTab(v);setError('');setNotice('');}} items={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'ai',label:'AI 服务'},{id:'runtime',label:'运行配置'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
- {tab==='overview'&&<AdminOverview/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
+ return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><SettingsNavigation label="系统管理页面" disabled={savingAi||testing} value={tab} onChange={v=>{if(v===tab||savingAi||testing)return;if((runtimeDirty||tab==='ai'&&aiDirty)&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;setTab(v);setError('');setNotice('');}} items={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'ai',label:'AI 服务'},{id:'runtime',label:'运行配置'},{id:'storage',label:'文件存储'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ {tab==='overview'&&<AdminOverview/>}{tab==='storage'&&<StorageSettings/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
   <div className="form-grid">
    <label>兼容接口地址<input type="url" placeholder="https://provider.example/v1" value={ai.base_url} onChange={e=>setAi({...ai,base_url:e.target.value})}/></label>
    <label>模型名称<input maxLength={200} placeholder="model-name" value={ai.model} onChange={e=>setAi({...ai,model:e.target.value})}/></label>
