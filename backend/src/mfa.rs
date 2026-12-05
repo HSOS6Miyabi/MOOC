@@ -116,6 +116,30 @@ pub fn route_is_mfa(path: &str) -> bool {
     path == "/me/mfa" || path.starts_with("/me/mfa/")
 }
 
+fn sensitive_management(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["admin", ..]
+            | ["classes"]
+            | ["classes", "bulk"]
+            | [
+                "classes",
+                _,
+                "settings" | "transfer" | "copy" | "members" | "invites" | "collections"
+                    | "assessments" | "dify",
+                ..
+            ]
+            | ["collections", _, "collaborators" | "transfer", ..]
+            | ["assessments", _]
+            | ["assessments", _, "secure" | "evaluation", ..]
+            | ["attempts", _, "grade" | "regrade" | "reset-session"]
+            | ["attempts", _, "quality", _, "apply"]
+            | ["recycle-bin", ..]
+            | ["assets", _, "restore"]
+    )
+}
+
 pub fn guard(
     app: &App,
     identity: &auth::IdentityWithExam,
@@ -124,7 +148,12 @@ pub fn guard(
     bearer: bool,
 ) -> Result<()> {
     let protected = required(app, identity);
-    if bearer && (protected || route_is_mfa(path)) {
+    let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    let staff_management = write
+        && sensitive_management(path)
+        && identity.user.platform_role == "teacher"
+        && (protected || admin_required(app));
+    if bearer && (protected || staff_management || route_is_mfa(path)) {
         return Err(forbidden());
     }
     if protected && path == "/integrations/tokens" && method == Method::POST {
@@ -136,19 +165,18 @@ pub fn guard(
     if protected && identity.mfa_verified_at.is_none() {
         return Err(needed());
     }
-    // All administrator writes require a recent verification, including new routes
-    // added by management modules. Authentication routes are handled separately.
-    let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let sensitive = identity.user.platform_role == "admin"
-        || path.starts_with("/integrations/")
-        || path.starts_with("/admin/")
-        || path.starts_with("/recycle/")
-        || path.ends_with("/transfer")
-        || path.ends_with("/members")
-        || path.ends_with("/members/bulk")
-        || path.ends_with("/settings")
-        || path.ends_with("/invites");
-    if protected && write && sensitive && !fresh_at(identity.mfa_verified_at) {
+    // Exam access restrictions are enforced separately. A verified session must
+    // be able to save answers and submit an ongoing examination.
+    if identity.exam.is_some() {
+        return Ok(());
+    }
+    let admin_write = protected && write && identity.user.platform_role == "admin";
+    let protected_write = protected
+        && write
+        && (sensitive_management(path) || path.starts_with("/integrations/"));
+    if (admin_write || staff_management || protected_write)
+        && !fresh_at(identity.mfa_verified_at)
+    {
         return Err(needed());
     }
     Ok(())
@@ -846,6 +874,29 @@ pub async fn reset(app: &App, username: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sensitive_routes_cover_staff_management_and_not_student_answers() {
+        for path in [
+            "/classes",
+            "/classes/123/members/bulk",
+            "/classes/123/invites/456",
+            "/collections/123/collaborators",
+            "/assessments/123/secure",
+            "/attempts/123/grade",
+            "/recycle-bin/asset/123/restore",
+            "/admin/users",
+        ] {
+            assert!(sensitive_management(path), "{path}");
+        }
+        for path in [
+            "/attempts/123/answers",
+            "/attempts/123/submit",
+            "/classes/123/items/456/learning",
+            "/assistant/conversations/123/messages/stream",
+        ] {
+            assert!(!sensitive_management(path), "{path}");
+        }
+    }
     #[test]
     fn rfc_totp_and_replay() {
         let secret = b"12345678901234567890";

@@ -117,7 +117,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
     <label>6 位动态验证码<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6}/></label>
     <div className="mfa-methods"><button type="submit" disabled={busy}>{busy?'正在验证…':'确认登记'}</button><button type="button" className="secondary" disabled={busy} onClick={()=>{setSetup(null);setCode('');}}>取消</button></div>
    </form>:<>
-    {status.admin_enrollment_token_required&&<label>管理员 MFA 登记密钥<input type="password" autoComplete="off" value={bootstrap} onChange={e=>setBootstrap(e.target.value)} placeholder="由部署管理员提供"/></label>}
+    {status.admin_enrollment_token_required&&<><p className="muted">首次登记管理员认证方式时，请使用部署管理员提供的独立登记密钥。</p><label>管理员 MFA 登记密钥<input type="password" autoComplete="off" value={bootstrap} onChange={e=>setBootstrap(e.target.value)} placeholder="由部署管理员提供"/></label></>}
     <label>{nameLabel}<input value={name} maxLength={100} onChange={e=>setName(e.target.value)} placeholder="例如：工作电脑或手机"/></label>
     <div className="mfa-methods"><button disabled={busy||!availablePasskey||(status.admin_enrollment_token_required&&!bootstrap)} onClick={()=>void addPasskey()}><Fingerprint size={18}/>添加 Passkey</button>
     {!hasTotp&&<button className="secondary" disabled={busy||!status.totp_available||(status.admin_enrollment_token_required&&!bootstrap)} onClick={()=>void startTotp()}><Smartphone size={18}/>添加动态验证码</button>}</div>
@@ -127,6 +127,6 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
   </div>}
   {mode==='manage'&&enrolled&&<div className="mfa-block"><h3>已登记的认证方式</h3><div className="mfa-factor-list">{status.factors.map(f=><div key={f.id} className="mfa-factor"><span className="mfa-factor-icon">{f.kind==='passkey'?<Fingerprint size={21}/>:<Smartphone size={21}/>}</span><div><strong>{f.name}</strong><p className="muted">{f.kind==='passkey'?'Passkey':'动态验证码'} · 登记于 {new Date(f.created_at).toLocaleDateString('zh-CN')}</p></div><button type="button" className="secondary" aria-label={'移除 '+f.name} disabled={!canManage||busy||status.factors.length<=1} onClick={()=>void remove(f.id,f.name)}><Trash2 size={16}/>移除</button></div>)}</div>{status.factors.length===1&&<p className="muted">建议登记备用认证方式。至少保留一种有效的认证方式。</p>}</div>}
   {mode==='manage'&&enrolled&&<div className="mfa-block"><h3>一次性恢复码</h3><p className="muted">认证设备无法使用时，可使用恢复码进行验证。剩余 {status.recovery_remaining} 个。</p><button disabled={!canManage||busy} className="secondary" onClick={()=>void generateRecovery()}><KeyRound size={16}/>{status.recovery_remaining?'重新生成恢复码':'生成恢复码'}</button>{codes.length>0&&<div className="mfa-recovery"><strong>请立即将恢复码保存在安全的位置，离开页面后无法再次查看。</strong><div className="mfa-code-grid">{codes.map(value=><code key={value}>{value}</code>)}</div><div className="mfa-methods"><button type="button" className="secondary" onClick={()=>void copy(codes.join('\n'))}><Copy size={16}/>复制全部</button><button type="button" onClick={()=>setCodes([])}>已保存</button></div></div>}</div>}
-  {onLogout&&<button className="secondary mfa-logout" disabled={busy} onClick={onLogout}>退出登录</button>}
+  {onLogout&&!expired&&<button className="secondary mfa-logout" disabled={busy} onClick={onLogout}>退出登录</button>}
  </section>;
 }

@@ -33,8 +33,8 @@ function App(){
  const mfaPending=!!mfa?.required&&!mfa.verified;
  function finishStepup(ok:boolean){
   const current=challenge.current;challenge.current=null;setStepup(false);
-  if(ok){current?.resolve();setMfa(value=>value?{...value,verified:true,fresh:true}:value);}
-  else current?.reject(new Error('已取消身份验证。'));
+  if(ok){current?.resolve();setMfa(value=>value?{...value,required:true,verified:true,fresh:true}:value);}
+  else current?.reject(new ApiError('已取消身份验证。',428));
  }
  useEffect(()=>{
   setMfaChallengeHandler(()=>{
@@ -111,7 +111,7 @@ function App(){
  {exam?<Suspense fallback={<div className="center">正在加载考试…</div>}><SecureExam id={exam}/></Suspense>:<Suspense fallback={<div className="center">正在加载内容…</div>}>{view==='integrations'&&teacher?(mfa?.required?<div className="panel"><h2>外部接入</h2><p>当前账号已启用多因素认证，不能签发外部接入令牌。自动化服务应使用独立的最小权限账号。</p></div>:<Integrations key={user.id}/>):view==='library'&&teacher?<Library/>:view==='recycle'?<RecycleBin key={user.id}/>:view==='profile'?<ProfileSettings onSecurityChanged={()=>void refresh()} onSaved={value=>setUser(current=>current?.id===value.id?{...current,display_name:value.display_name}:current)}/>:view==='admin'&&user.platform_role==='admin'?<AdminUsers currentUserId={user.id} onProfileSaved={value=>setUser(current=>current?.id===value.id?{...current,display_name:value.display_name}:current)} onDirtyChange={setAdminDirty} onBusyChange={setAdminBusy} onOpenClass={async (id,tab)=>{if(!mayLeaveAdmin())return;try{setSelected(await request<Class>(`/classes/${id}`));setDestination(tab?{tab}:null);setView('classes');}catch(e){setError((e as Error).message);}}}/>:selected?<Classroom key={selected.id} classroom={selected} userId={user.id} admin={user.platform_role==='admin'} initialTab={destination?.tab} initialAssessmentId={destination?.assessmentId} initialInsightsTab={destination?.insightsTab} backLabel={view==='tasks'?'返回事务中心':'返回教学班'} onBack={()=>{setSelected(null);setDestination(null);void refresh();}}/>:view==='tasks'?<TaskWorkspace key={user.id} preferences={workspacePreferences} setPreferences={setWorkspacePreferences} onOpen={(c,target)=>{setDestination(target);setSelected(c);}}/>:<ClassDirectory branding={branding} classes={classes} teacher={teacher} admin={user.platform_role==='admin'} onCreate={()=>setCreating(true)} onOpen={c=>{setDestination(null);setSelected(c);}}/>}</Suspense>}
  {!exam&&<BrandFooter text={branding.footer}/>}
  {!exam&&!selected&&view!=='integrations'&&view!=='admin'&&view!=='recycle'&&<Suspense fallback={null}><AskAI key={user.id} classOptions={classes} userId={user.id}/></Suspense>}
- {stepup&&<Modal title="确认身份" className="mfa-dialog" onDismiss={()=>finishStepup(false)}><div className="dialog"><MfaSecurity mode="stepup" onVerified={()=>finishStepup(true)} onLogout={()=>void logoutForMfa()}/><button type="button" className="secondary" onClick={()=>finishStepup(false)}>取消操作</button></div></Modal>}
+ {stepup&&<Modal title="确认身份" className="mfa-dialog" onDismiss={()=>finishStepup(false)}><div className="dialog"><MfaSecurity mode="stepup" onVerified={()=>finishStepup(true)}/><button type="button" className="secondary mfa-cancel" onClick={()=>finishStepup(false)}>取消操作</button></div></Modal>}
  {!exam&&creating&&<Modal title="创建教学班" onDismiss={()=>setCreating(false)}><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><label>教学班介绍<textarea value={description} onChange={e=>setDescription(e.target.value)} rows={4}/></label><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" onClick={()=>setCreating(false)}>取消</button><button type="submit">创建教学班</button></div></form></Modal>}</main></div>;
 }
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});

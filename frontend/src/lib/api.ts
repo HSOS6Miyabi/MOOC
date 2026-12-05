@@ -15,14 +15,20 @@ export function notifyAccessModeChanged(){
 let mfaChallengeHandler:(()=>Promise<void>)|null=null;
 export function setMfaChallengeHandler(handler:(()=>Promise<void>)|null){mfaChallengeHandler=handler;}
 
-export async function request<T=any>(path:ApiRequestPath,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
- const form=body instanceof FormData;
- const send=()=>fetch('/api/v1'+path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
+async function authorizedFetch(path:string,init:RequestInit):Promise<Response>{
+ const send=()=>fetch('/api/v1'+path,init);
  let response=await send();
  if(response.status===428&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
   await mfaChallengeHandler();
+  if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
   response=await send();
  }
+ return response;
+}
+
+export async function request<T=any>(path:ApiRequestPath,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
+ const form=body instanceof FormData;
+ const response=await authorizedFetch(path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
  if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
  return response.status===204?null:response.json();
 }
@@ -32,7 +38,7 @@ export async function streamAssistant(
  onEvent:(event:string,data:any)=>void,
  signal?:AbortSignal
 ):Promise<void>{
- const response=await fetch('/api/v1'+path,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const response=await authorizedFetch(path,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(!response.ok){
   if(response.status===423)notifyAccessModeChanged();
   const value=await response.json().catch(()=>({}));
@@ -126,7 +132,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
      await directPart(signed.url,part,n=>onProgress?.((start+n*part.size)/file.size*100),signal);
     }catch(error){
      if(signal?.aborted)throw error;
-     if(error instanceof ApiError&&[401,403,404,410,423].includes(error.status)){
+     if(error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status)){
       if([404,410].includes(error.status))saveUploadKey(key,null);
       throw error;
      }
@@ -134,7 +140,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
     }
    }
    if(proxyOnly){
-    const response=await fetch('/api/v1'+path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
+    const response=await authorizedFetch(path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
     if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));if([404,410].includes(response.status))saveUploadKey(key,null);throw new ApiError(value.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);}
    }
   }
@@ -176,7 +182,7 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
    if(session.state!=='completed'){
     for(let position=0;position<session.chunks;position++){
      if(!received.has(position)){
-      const response=await fetch(`/api/v1/uploads/${session.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*session.chunk_size,Math.min(file.size,(position+1)*session.chunk_size))});
+      const response=await authorizedFetch(`/uploads/${session.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*session.chunk_size,Math.min(file.size,(position+1)*session.chunk_size))});
       if(!response.ok){
        if(response.status===423)notifyAccessModeChanged();
        const error=await response.json().catch(()=>({}));
@@ -195,6 +201,14 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
    throw error;
   }
  }
- if(onProgress)return multipartUpload(file,lossless,onProgress,signal);
+ if(onProgress){
+  try{return await multipartUpload(file,lossless,onProgress,signal);}
+  catch(error){
+   if(!(error instanceof ApiError)||error.status!==428||!mfaChallengeHandler||signal?.aborted)throw error;
+   await mfaChallengeHandler();
+   if(signal?.aborted)throw new DOMException('操作已取消','AbortError');
+   return multipartUpload(file,lossless,onProgress,signal);
+  }
+ }
  const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);return request<Asset>('/assets','POST',data,signal);
 }

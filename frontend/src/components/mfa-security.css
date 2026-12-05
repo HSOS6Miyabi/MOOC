@@ -22,3 +22,4 @@
 .mfa-logout{justify-self:start}
 .mfa-dialog{max-width:min(520px,calc(100vw - 24px))}
 @media(max-width:500px){.mfa-entry{align-content:start;padding-top:24px}.mfa-factor{grid-template-columns:auto minmax(0,1fr)}.mfa-factor button{grid-column:2;justify-self:start}.mfa-methods>button{flex:1 1 auto}}
+.mfa-dialog .mfa-cancel{display:block;width:100%;margin-top:12px}
