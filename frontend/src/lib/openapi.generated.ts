@@ -137,6 +137,17 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/mfa"
+  | "/me/mfa/factors/{id}"
+  | "/me/mfa/passkey/finish"
+  | "/me/mfa/passkey/start"
+  | "/me/mfa/recovery"
+  | "/me/mfa/totp/finish"
+  | "/me/mfa/totp/start"
+  | "/me/mfa/verify/passkey/finish"
+  | "/me/mfa/verify/passkey/start"
+  | "/me/mfa/verify/recovery"
+  | "/me/mfa/verify/totp"
   | "/me/profile"
   | "/media/encoders"
   | "/notifications"
@@ -293,6 +304,17 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/mfa": "GET";
+  "/me/mfa/factors/{id}": "DELETE";
+  "/me/mfa/passkey/finish": "POST";
+  "/me/mfa/passkey/start": "POST";
+  "/me/mfa/recovery": "POST";
+  "/me/mfa/totp/finish": "POST";
+  "/me/mfa/totp/start": "POST";
+  "/me/mfa/verify/passkey/finish": "POST";
+  "/me/mfa/verify/passkey/start": "POST";
+  "/me/mfa/verify/recovery": "POST";
+  "/me/mfa/verify/totp": "POST";
   "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/notifications": "GET";

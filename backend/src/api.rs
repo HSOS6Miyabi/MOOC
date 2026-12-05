@@ -31,6 +31,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
         .merge(crate::identity::routes())
+        .merge(crate::mfa::routes())
         .merge(crate::branding::routes())
         .merge(crate::profile::routes())
         .merge(crate::content::routes())
@@ -94,8 +95,11 @@ async fn write_guard(
         return Err(forbidden());
     }
     if !public {
-        let auth::IdentityWithExam { user, exam } =
-            auth::current_with_exam(&app, request.headers()).await?;
+        let identity = auth::current_with_exam(&app, request.headers()).await?;
+        crate::mfa::guard(&app, &identity, path, request.method(), bearer).await?;
+        let pending_mfa =
+            crate::mfa::required(&app, &identity) && identity.mfa_verified_at.is_none();
+        let auth::IdentityWithExam { user, exam, .. } = identity;
         let security = crate::security::load(&app).await?;
         if security.effective_maintenance(&user.platform_role, exam.is_some()) != "off" {
             security.maintenance(&user.platform_role, path, request.method())?;
@@ -140,7 +144,9 @@ async fn write_guard(
                 || path == "/access-events"
                 || path == format!("/assessments/{exam}")
                 || path == format!("/assessments/{exam}/start");
-            allowed = allowed || path == format!("/assessments/{exam}/attempts");
+            allowed = allowed
+                || path == format!("/assessments/{exam}/attempts")
+                || (pending_mfa && (path == "/me/mfa" || path.starts_with("/me/mfa/verify/")));
             let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
             if parts.len() >= 2 && parts[0] == "attempts" {
                 if let Ok(attempt) = parts[1].parse::<Uuid>() {
@@ -225,11 +231,13 @@ async fn logout(
 }
 
 async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
-    let auth::IdentityWithExam { user, exam } = auth::current_with_exam(&app, &headers).await?;
+    let identity = auth::current_with_exam(&app, &headers).await?;
+    let mfa = crate::mfa::session_status(&app, &identity);
+    let auth::IdentityWithExam { user, exam, .. } = identity;
     let security = crate::security::load(&app).await?;
     let maintenance_mode = security.effective_maintenance(&user.platform_role, exam.is_some());
     Ok(Json(
-        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
+        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
     ))
 }
 
