@@ -560,7 +560,8 @@ try {
         '--volume', "${storageDockerPath}:/data",
         '--env', "DATABASE_URL=$($script:DbUrl)",
         '--env', 'STORAGE_PATH=/data',
-        '--env', 'WORKER_CONCURRENCY=1'
+        '--env', 'WORKER_CONCURRENCY=1',
+        '--env', 'RUST_LOG=smartcourse=info'
     )
     if ($WorkerLifecycleOnly) {
         $workerCommand += @(
@@ -746,15 +747,48 @@ WEBVTT
         'exec',$script:DbContainer,'psql','-U',$script:DbUser,'-d',$script:DbName,
         '-v','ON_ERROR_STOP=1','-q','-c',"UPDATE assets SET created_at=now()-interval '48 hours' WHERE id='$orphanId';"
     )
-    $null = Invoke-Docker -DockerArgs @('restart', $script:WorkerContainer)
+    $null = Invoke-Docker -DockerArgs @('stop', $script:WorkerContainer)
+    $retentionLockName = "retention-contention-$runId"
+    $retentionSql = @('exec',$script:DbContainer,'psql','-U',$script:DbUser,'-d',$script:DbName,'-v','ON_ERROR_STOP=1','-Atq','-c')
+    try {
+        $null = Invoke-Docker -DockerArgs @(
+            'exec','-d',$script:DbContainer,'psql','-U',$script:DbUser,'-d',$script:DbName,
+            '-v','ON_ERROR_STOP=1','-c',
+            "SET application_name='$retentionLockName'; BEGIN; LOCK TABLE items IN ROW EXCLUSIVE MODE; SELECT pg_sleep(60); COMMIT;"
+        )
+        $lockDeadline = [DateTimeOffset]::UtcNow.AddSeconds(15)
+        $lockHeld = $false
+        do {
+            $held = (Invoke-Docker -DockerArgs ($retentionSql + @("SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE a.application_name='$retentionLockName' AND l.relation='items'::regclass AND l.mode='RowExclusiveLock' AND l.granted;"))) -join ''
+            if ($held.Trim() -eq '1') { $lockHeld = $true; break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTimeOffset]::UtcNow -lt $lockDeadline)
+        Assert-True $lockHeld 'hold a business write lock during media worker startup'
+        $since = [DateTimeOffset]::UtcNow.ToString('O')
+        $null = Invoke-Docker -DockerArgs @('start', $script:WorkerContainer)
+        $deferred = $false
+        $deferDeadline = [DateTimeOffset]::UtcNow.AddSeconds(20)
+        do {
+            $logs = Invoke-Docker -DockerArgs @('logs','--since',$since,$script:WorkerContainer)
+            if (($logs -join ' ') -match 'recycle bin cleanup postponed due to database contention') { $deferred = $true; break }
+            Start-Sleep -Milliseconds 300
+        } while ([DateTimeOffset]::UtcNow -lt $deferDeadline)
+        Assert-True $deferred 'retention scan detects the held database write lock'
+        $stillLive = (Invoke-Docker -DockerArgs ($retentionSql + @("SELECT count(*) FROM assets WHERE id='$orphanId' AND recycle_at IS NULL;"))) -join ''
+        Assert-True ($stillLive.Trim() -eq '1') 'contended retention transaction does not partially modify resources'
+    }
+    finally {
+        $null = Invoke-Docker -DockerArgs ($retentionSql + @("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='$retentionLockName';")) -IgnoreFailure
+    }
     $recycled = $null
-    for ($attempt = 0; $attempt -lt 20; $attempt++) {
-        Start-Sleep -Milliseconds 500
+    $recycleDeadline = [DateTimeOffset]::UtcNow.AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 300
         $recycled = Invoke-Api -Method GET -Path '/assets/recycle' -Session $script:Session
         if ($recycled.Status -eq 200 -and @($recycled.Json.items | Where-Object { $_.id -eq $orphanId }).Count -eq 1) { break }
-    }
+    } while ([DateTimeOffset]::UtcNow -lt $recycleDeadline)
     Assert-Status $recycled 200 'read the unlinked upload recycle area'
-    Assert-True (@($recycled.Json.items | Where-Object { $_.id -eq $orphanId }).Count -eq 1) 'old unlinked upload enters the recycle area when the media worker starts'
+    Assert-True (@($recycled.Json.items | Where-Object { $_.id -eq $orphanId }).Count -eq 1) 'old unlinked upload enters the recycle area promptly after lock release'
     $restoreOrphan = Invoke-Api -Method POST -Path "/assets/$orphanId/restore" -Session $script:Session -Body @{}
     Assert-Status $restoreOrphan 200 'restore an unlinked upload from the recycle area'
     $restoredOrphan = Get-AssetMetadata -AssetId $orphanId
