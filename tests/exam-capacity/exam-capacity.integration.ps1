@@ -274,6 +274,7 @@ function New-TestFixture {
     $classId = [guid]::NewGuid().ToString()
     $assessmentId = [guid]::NewGuid().ToString()
     $teacherName = "capacity-teacher-$($script:RunId)"
+    $teacherToken = "capacity-session-$($script:RunId)-teacher"
 
     $students = [System.Collections.Generic.List[object]]::new()
     $userRows = [System.Collections.Generic.List[string]]::new()
@@ -282,6 +283,7 @@ function New-TestFixture {
 
     $userRows.Add(("({0},{1},{2},{3},'teacher')" -f (ConvertTo-SqlLiteral $teacherId), (ConvertTo-SqlLiteral $teacherName), (ConvertTo-SqlLiteral 'Capacity Validation Teacher'), (ConvertTo-SqlLiteral "$teacherName@example.test")))
     $memberRows.Add(("({0},{1},'teacher','active')" -f (ConvertTo-SqlLiteral $classId), (ConvertTo-SqlLiteral $teacherId)))
+    $sessionRows.Add(("({0},{1},now()+interval '4 hours')" -f (ConvertTo-SqlLiteral $teacherToken), (ConvertTo-SqlLiteral $teacherId)))
 
     for ($index = 1; $index -le $script:StudentCount; $index++) {
         $ordinal = '{0:D3}' -f $index
@@ -321,6 +323,7 @@ COMMIT;
     return [pscustomobject]@{
         RunId = $script:RunId
         TeacherId = $teacherId
+        TeacherToken = $teacherToken
         ClassId = $classId
         AssessmentId = $assessmentId
         Students = $students.ToArray()
@@ -422,6 +425,50 @@ function Measure-OrdinaryApiLatency {
         p50_ms = Get-Percentile -Values $latencies.ToArray() -Percentile 0.50
         p95_ms = Get-Percentile -Values $latencies.ToArray() -Percentile 0.95
         max_ms = [Math]::Round(($latencies | Measure-Object -Maximum).Maximum, 2)
+    }
+}
+
+function Set-SecureRoster {
+    param(
+        [Parameter(Mandatory)][object]$Fixture,
+        [Parameter(Mandatory)][hashtable]$Body
+    )
+
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseCookies = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(10)
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::Post,
+        "$($script:ServerRoot)/api/v1/assessments/$($Fixture.AssessmentId)/secure"
+    )
+    $null = $request.Headers.TryAddWithoutValidation('Cookie', "smartcourse_session=$($Fixture.TeacherToken)")
+    $null = $request.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+    $request.Content = [System.Net.Http.StringContent]::new(
+        (ConvertTo-Json -InputObject $Body -Depth 4 -Compress),
+        [System.Text.Encoding]::UTF8,
+        'application/json'
+    )
+    try {
+        $timer = [System.Diagnostics.Stopwatch]::StartNew()
+        $response = $client.Send($request)
+        $timer.Stop()
+        try {
+            $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ([int]$response.StatusCode -ne 200) {
+                throw "Secure roster request returned HTTP $([int]$response.StatusCode): $content"
+            }
+            return [pscustomobject]@{
+                Json = ConvertFrom-Json -InputObject $content -AsHashtable
+                LatencyMs = [Math]::Round($timer.Elapsed.TotalMilliseconds, 2)
+            }
+        }
+        finally { $response.Dispose() }
+    }
+    finally {
+        $request.Dispose()
+        $client.Dispose()
+        $handler.Dispose()
     }
 }
 
@@ -719,23 +766,25 @@ $streamStats = [ordered]@{
     activated = 0
     released = 0
 }
-$policyId = [guid]::NewGuid().ToString()
+$rosterMs = $null
 try {
-    Invoke-DbSql -Sql @"
-BEGIN;
-INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by)
-VALUES($(ConvertTo-SqlLiteral $policyId),$(ConvertTo-SqlLiteral $fixture.AssessmentId),now()-interval '1 minute',now()+interval '30 minutes',$(ConvertTo-SqlLiteral $fixture.TeacherId));
-INSERT INTO secure_exam_participants(policy_id,user_id)
-SELECT $(ConvertTo-SqlLiteral $policyId),user_id FROM members
-WHERE class_id=$(ConvertTo-SqlLiteral $fixture.ClassId) AND role='student' AND status='active';
-COMMIT;
-"@ | Out-Null
+    $roster = Set-SecureRoster -Fixture $fixture -Body @{
+        starts_at = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('O')
+        ends_at = [DateTimeOffset]::UtcNow.AddMinutes(30).ToString('O')
+        participants = @($fixture.Students | ForEach-Object { $_.UserId }) + @($fixture.Students[0].UserId)
+    }
+    $rosterMs = $roster.LatencyMs
+    $policyId = [string]$roster.Json.id
+    $rosterSize = [int](Invoke-DbSql -Sql "SELECT count(*) FROM secure_exam_participants WHERE policy_id=$(ConvertTo-SqlLiteral $policyId);")
+    if ($rosterSize -ne $script:StudentCount) {
+        throw "Expected $($script:StudentCount) distinct roster members, found $rosterSize."
+    }
     foreach ($entry in $accessStreams.Entries) {
         Assert-AccessState -Reader $entry.Reader -ExpectedExam $fixture.AssessmentId
         $streamStats.activated++
     }
     $load = Invoke-ConcurrentLoad -Fixture $fixture
-    Invoke-DbSql -Sql "UPDATE secure_exams SET enabled=false WHERE id=$(ConvertTo-SqlLiteral $policyId);" | Out-Null
+    $release = Set-SecureRoster -Fixture $fixture -Body @{ enabled = $false }
     foreach ($entry in $accessStreams.Entries) {
         Assert-AccessState -Reader $entry.Reader -ExpectedExam $null
         $streamStats.released++
@@ -764,6 +813,8 @@ WHERE assessment_id=$(ConvertTo-SqlLiteral $fixture.AssessmentId);
 "@
 $dbSummary = ConvertFrom-Json -InputObject $dbSummaryText -AsHashtable
 $passed = [double]$ordinaryApi.p95_ms -lt 500 -and
+    [double]$rosterMs -lt 2000 -and
+    [double]$release.LatencyMs -lt 2000 -and
     $streamStats.connected -eq $script:StudentCount -and
     $streamStats.activated -eq $script:StudentCount -and
     $streamStats.released -eq $script:StudentCount -and
@@ -790,6 +841,7 @@ $summary = [ordered]@{
     stages = $stageSummary
     ordinary_api = $ordinaryApi
     access_streams = $streamStats
+    secure_roster = [ordered]@{ members = $rosterSize; enable_ms = $rosterMs; release_ms = $release.LatencyMs; target_ms = 2000 }
     database = $dbSummary
     passed = $passed
 }
@@ -798,6 +850,7 @@ $summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $summaryPath -Enc
 Write-Output "Run: $($script:RunId)"
 Write-Output "Completed students: $($load.CompletedStudents)/$($script:StudentCount)"
 Write-Output "Access-mode SSE: connected=$($streamStats.connected) activated=$($streamStats.activated) released=$($streamStats.released)"
+Write-Output "Secure roster API: members=$rosterSize enable=$($rosterMs)ms release=$($release.LatencyMs)ms target<2000ms"
 Write-Output ("Ordinary API /api/v1/me: p50={0}ms p95={1}ms max={2}ms target_p95<500ms" -f $ordinaryApi.p50_ms, $ordinaryApi.p95_ms, $ordinaryApi.max_ms)
 foreach ($stage in $stageSummary.Keys) {
     $s = $stageSummary[$stage]
@@ -808,5 +861,5 @@ Write-Output "Summary: $summaryPath"
 Write-Output "Results: $resultPath"
 
 if (-not $passed) {
-    throw 'Capacity validation did not meet the 200-student completion, access-mode notification, scoring, or ordinary API P95 target.'
+    throw 'Capacity validation did not meet the 200-student completion, access-mode notification, scoring, roster latency, or ordinary API P95 target.'
 }

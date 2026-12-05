@@ -200,13 +200,14 @@ pub fn allowed_request(path: &str, method: &str, role: &str) -> bool {
     if matches!(path, "/mcp" | "/openapi.json") {
         return true;
     }
-    crate::openapi::spec()["paths"]
+    let method = method.to_ascii_lowercase();
+    crate::openapi::spec_ref()["paths"]
         .as_object()
         .is_some_and(|paths| {
             paths.iter().any(|(template, operations)| {
                 exposed(template, role)
                     && matches_path(template, path)
-                    && operations.get(method.to_ascii_lowercase()).is_some()
+                    && operations.get(&method).is_some()
             })
         })
 }
