@@ -171,6 +171,12 @@ def test_worker(provider):
                     "-i", "testsrc2=size=160x120:rate=12", "-t", "2",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source_file)], check=True)
     video = upload_bytes(source_file.name, source_file.read_bytes())
+    caption_data = b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nS3_SUBTITLE_SEARCH_MARKER\n"
+    caption = upload_bytes("captions.vtt", caption_data)
+    assert caption["media_type"] == "text/vtt" and caption["state"] == "ready"
+    assert caption["metadata"] == {}, caption
+    assert sql(f"SELECT strpos(content,'S3_SUBTITLE_SEARCH_MARKER')>0 FROM asset_subtitle_text WHERE asset_id='{caption['id']}'") == "t"
+    assert object_bytes(caption, provider["id"], "smartcourse-b") == caption_data
     # Subsequent jobs must use the original provider even if the default changes.
     activate(None)
     for extension, asset in documents.items():

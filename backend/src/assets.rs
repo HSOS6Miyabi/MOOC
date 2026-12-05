@@ -146,6 +146,14 @@ async fn upload(
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
  .bind(id).bind(user.id).bind(&filename).bind(relative).bind(&media_type).bind(data.len() as i64).bind(state).bind(&meta).execute(&mut *tx).await?;
+    if media_type == "text/vtt" {
+        let text = std::str::from_utf8(&data).map_err(|_| bad("字幕编码无效"))?;
+        sqlx::query("INSERT INTO asset_subtitle_text(asset_id,content) VALUES($1,$2)")
+            .bind(id)
+            .bind(text)
+            .execute(&mut *tx)
+            .await?;
+    }
     if state == "processing" {
         sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
             .bind(Uuid::new_v4())
@@ -313,6 +321,33 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
         "文档内容与所选文件格式不匹配"
     );
     Ok(())
+}
+
+pub(crate) async fn subtitle_search_text(
+    app: &App,
+    id: Option<Uuid>,
+    path: Option<String>,
+    cached: Option<String>,
+) -> Result<String> {
+    if let Some(text) = cached {
+        return Ok(text);
+    }
+    let (Some(id), Some(path)) = (id, path) else {
+        return Ok(String::new());
+    };
+    let Ok(text) = app.storage.read_to_string(&path).await else {
+        return Ok(String::new());
+    };
+    if validate_webvtt(text.as_bytes()).is_err() {
+        return Ok(String::new());
+    }
+    sqlx::query("INSERT INTO asset_subtitle_text(asset_id,content) SELECT id,$2 FROM assets WHERE id=$1 AND path=$3 AND media_type='text/vtt' AND state='ready' ON CONFLICT(asset_id) DO NOTHING")
+        .bind(id)
+        .bind(&text)
+        .bind(path)
+        .execute(&app.db)
+        .await?;
+    Ok(text)
 }
 
 pub fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {

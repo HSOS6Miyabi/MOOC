@@ -189,7 +189,7 @@ async fn inventory(
     let user = authorize(&app, &headers, class, false).await?;
     let manager = auth::class_access(&app, &user, class, true).await.is_ok();
     let offset = validate_list(&options)?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'collection_id',i.collection_id,'title',i.title,'chapter',i.chapter,'collection_name',c.name,'kind',i.kind,'included',x.item_id IS NULL,'has_text',i.body_markdown<>'' OR COALESCE(a.metadata->>'text','')<>'','has_subtitle',COALESCE(s.state='ready',false)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN class_knowledge_exclusions x ON x.class_id=cc.class_id AND x.item_id=i.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($2 OR x.item_id IS NULL) AND ($3='' OR strpos(lower(i.title||' '||i.chapter||' '||c.name),lower($3))>0) ORDER BY cc.position,i.position,i.id LIMIT 51 OFFSET $4")
+    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'collection_id',i.collection_id,'title',i.title,'chapter',i.chapter,'collection_name',c.name,'kind',i.kind,'included',x.item_id IS NULL,'has_text',i.body_markdown<>'' OR COALESCE(a.metadata->>'text','')<>'','has_subtitle',COALESCE(s.state='ready',false)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN class_knowledge_exclusions x ON x.class_id=cc.class_id AND x.item_id=i.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.media_type='text/vtt' LEFT JOIN asset_subtitle_text st ON st.asset_id=s.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($2 OR x.item_id IS NULL) AND ($3='' OR strpos(lower(i.title||' '||i.chapter||' '||c.name),lower($3))>0) ORDER BY cc.position,i.position,i.id LIMIT 51 OFFSET $4")
         .bind(class).bind(manager).bind(options.q.trim()).bind(offset).fetch_all(&app.db).await?;
     let has_more = items.len() > 50;
     let dify = crate::dify::active(&app, class)
@@ -226,18 +226,53 @@ async fn set_inclusion(
     Ok(Json(json!({"id":item,"included":included})))
 }
 
-fn excerpt(query: &str, text: &str) -> String {
+struct SearchTerms {
+    terms: Vec<(String, usize)>,
+    pairs: Vec<String>,
+}
+
+impl SearchTerms {
+    fn new(query: &str) -> Self {
+        let query = query.to_lowercase();
+        let terms = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter_map(|term| {
+                let weight = term.chars().count();
+                (weight >= 2).then(|| (term.to_owned(), weight))
+            })
+            .collect();
+        let chars: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+        let pairs = chars.windows(2).map(|pair| pair.iter().collect()).collect();
+        Self { terms, pairs }
+    }
+
+    fn score(&self, text: &str) -> usize {
+        let lower = text.to_lowercase();
+        let words: usize = self
+            .terms
+            .iter()
+            .map(|(term, weight)| lower.matches(term.as_str()).count() * weight)
+            .sum();
+        words
+            + self
+                .pairs
+                .iter()
+                .filter(|term| lower.contains(term.as_str()))
+                .count()
+    }
+}
+
+fn excerpt(query: &SearchTerms, text: &str) -> String {
     let line = text
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .max_by_key(|line| assistant::relevance(query, &json!({"text":line})))
+        .max_by_key(|line| query.score(line))
         .unwrap_or(text);
     let lower = line.to_lowercase();
-    let q = query.to_lowercase();
-    let matched = q
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|term| term.chars().count() >= 2)
-        .filter_map(|term| lower.find(term))
+    let matched = query
+        .terms
+        .iter()
+        .filter_map(|(term, _)| lower.find(term.as_str()))
         .min();
     let start = matched
         .and_then(|position| lower.get(..position))
@@ -246,9 +281,13 @@ fn excerpt(query: &str, text: &str) -> String {
     line.chars().skip(start).take(180).collect()
 }
 
-fn best_chunk(query: &str, source: &Value, sections: &[(&str, &str)]) -> Option<(usize, Value)> {
-    let mut best = None;
-    let title_score = assistant::relevance(query, &json!({"title":source["title"]}));
+fn best_chunk(
+    query: &SearchTerms,
+    source: &Value,
+    sections: &[(&str, &str)],
+) -> Option<(usize, Value)> {
+    let mut best: Option<(usize, &str, String)> = None;
+    let title_score = query.score(source["title"].as_str().unwrap_or(""));
     for (section, text) in sections {
         let chars: Vec<char> = text.chars().collect();
         for start in (0..chars.len()).step_by(1040) {
@@ -258,34 +297,37 @@ fn best_chunk(query: &str, source: &Value, sections: &[(&str, &str)]) -> Option<
             if chunk.trim().is_empty() {
                 continue;
             }
-            let score = assistant::relevance(query, &json!({"text":chunk})) + title_score;
-            if score == 0 || best.as_ref().is_some_and(|(old, _)| score <= *old) {
+            let score = query.score(&chunk) + title_score;
+            if score == 0 || best.as_ref().is_some_and(|(old, _, _)| score <= *old) {
                 continue;
             }
-            let mut result = source.clone();
-            result["text"] = json!(chunk);
-            result["excerpt"] = json!(excerpt(query, &chunk));
-            let location = [
-                source["collection_name"].as_str().unwrap_or(""),
-                source["chapter"].as_str().unwrap_or(""),
-                section,
-            ]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
-            result["location"] = json!(location);
-            best = Some((score, result));
+            best = Some((score, section, chunk));
         }
     }
-    if best.is_none() && title_score > 0 {
+    if let Some((score, section, chunk)) = best {
+        let mut result = source.clone();
+        result["excerpt"] = json!(excerpt(query, &chunk));
+        result["text"] = json!(chunk);
+        let location = [
+            source["collection_name"].as_str().unwrap_or(""),
+            source["chapter"].as_str().unwrap_or(""),
+            section,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        result["location"] = json!(location);
+        Some((score, result))
+    } else if title_score > 0 {
         let mut result = source.clone();
         result["text"] = json!("");
         result["excerpt"] = json!("");
         result["location"] = json!(source["collection_name"]);
-        best = Some((title_score, result));
+        Some((title_score, result))
+    } else {
+        None
     }
-    best
 }
 
 fn retain_best(ranked: &mut Vec<(usize, Value)>, candidate: (usize, Value), limit: usize) {
@@ -303,10 +345,11 @@ pub async fn local_search(
 ) -> Result<Vec<Value>> {
     auth::class_access(app, user, class, false).await?;
     let query: String = query.chars().take(500).collect();
+    let terms = SearchTerms::new(&query);
     let mut ranked = Vec::new();
     let mut cursor: Option<Uuid> = None;
     loop {
-        let rows = sqlx::query("SELECT i.id,i.collection_id,i.title,i.chapter,i.body_markdown,c.name AS collection_name,COALESCE(a.metadata->>'text','') AS document,s.path AS subtitle FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$1 AND x.item_id=i.id) AND ($2::uuid IS NULL OR i.id>$2) ORDER BY i.id LIMIT 32")
+        let rows = sqlx::query("SELECT i.id,i.collection_id,i.title,i.chapter,i.body_markdown,c.name AS collection_name,COALESCE(a.metadata->>'text','') AS document,s.id AS subtitle_id,s.path AS subtitle,st.content AS subtitle_text FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$1 AND x.item_id=i.id) AND ($2::uuid IS NULL OR i.id>$2) ORDER BY i.id LIMIT 32")
             .bind(class).bind(cursor).fetch_all(&app.db).await?;
         if rows.is_empty() {
             break;
@@ -316,15 +359,16 @@ pub async fn local_search(
             cursor = Some(id);
             let body: String = row.get("body_markdown");
             let document: String = row.get("document");
-            let subtitle: Option<String> = row.get("subtitle");
-            let captions = if let Some(path) = subtitle {
-                app.storage.read_to_string(path).await.unwrap_or_default()
-            } else {
-                String::new()
-            };
+            let captions = crate::assets::subtitle_search_text(
+                app,
+                row.get("subtitle_id"),
+                row.get("subtitle"),
+                row.get("subtitle_text"),
+            )
+            .await?;
             let source = json!({"id":id,"item_id":id,"collection_id":row.get::<Uuid,_>("collection_id"),"source_id":id,"title":row.get::<String,_>("title"),"collection_name":row.get::<String,_>("collection_name"),"chapter":row.get::<String,_>("chapter")});
             if let Some(candidate) = best_chunk(
-                &query,
+                &terms,
                 &source,
                 &[
                     ("课程正文", &body),
@@ -350,9 +394,9 @@ pub async fn local_search(
             let answer: String = row.get("answer");
             let keywords: String = row.get("keywords");
             let source = json!({"id":format!("faq:{id}"),"faq_id":id,"source_id":format!("faq:{id}"),"title":question,"collection_name":"高频问答"});
-            let keyword_score = assistant::relevance(&query, &json!({"text":keywords}));
+            let keyword_score = terms.score(&keywords);
             let search_title = format!("{query} {keywords}");
-            if let Some((score, mut result)) = best_chunk(&query, &source, &[("", &answer)]) {
+            if let Some((score, mut result)) = best_chunk(&terms, &source, &[("", &answer)]) {
                 result["text"] = json!(format!(
                     "{}\n{}",
                     question,
@@ -363,7 +407,7 @@ pub async fn local_search(
                 let mut result = source;
                 result["text"] = json!(answer.chars().take(1200).collect::<String>());
                 result["location"] = json!("高频问答");
-                result["excerpt"] = json!(excerpt(&search_title, &answer));
+                result["excerpt"] = json!(excerpt(&SearchTerms::new(&search_title), &answer));
                 retain_best(&mut ranked, (keyword_score, result), limit);
             }
         }
@@ -444,7 +488,8 @@ mod tests {
     fn searches_late_document_segments_and_preserves_citation() {
         let body = format!("{}独特知识检索标记", "前文内容。".repeat(10000));
         let source = json!({"title":"课程","collection_name":"资料集","chapter":"章节"});
-        let (_, result) = best_chunk("独特知识检索标记", &source, &[("文档", &body)]).unwrap();
+        let terms = SearchTerms::new("独特知识检索标记");
+        let (_, result) = best_chunk(&terms, &source, &[("文档", &body)]).unwrap();
         assert!(
             result["text"]
                 .as_str()
@@ -458,6 +503,14 @@ mod tests {
                 .unwrap()
                 .contains("独特知识检索标记")
         );
+    }
+
+    #[test]
+    fn preserves_relevance_for_repeated_terms_and_unicode() {
+        assert_eq!(SearchTerms::new("AA aa").score("aa aa"), 11);
+        assert_eq!(SearchTerms::new("课程 课程").score("课程"), 6);
+        assert_eq!(SearchTerms::new("ab!").score("AB!"), 4);
+        assert_eq!(SearchTerms::new("missing").score("unrelated"), 0);
     }
 
     #[test]

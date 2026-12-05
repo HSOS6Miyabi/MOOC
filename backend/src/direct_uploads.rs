@@ -304,6 +304,7 @@ async fn complete(
     let mut destination = source.clone();
     let mut media = mime(&ext).ok_or_else(|| bad("文件格式无效"))?;
     let mut stored_size = size;
+    let mut subtitle_text = None;
     let metadata = if image(&ext) {
         let input = app.storage.materialize_remote(&provider, &key).await?;
         let bytes = tokio::fs::read(input.path()).await?;
@@ -340,8 +341,9 @@ async fn complete(
         .map_err(invalid_content)?
     } else if ext == "vtt" {
         let input = app.storage.materialize_remote(&provider, &key).await?;
-        crate::assets::validate_webvtt(&tokio::fs::read(input.path()).await?)
-            .map_err(invalid_content)?;
+        let bytes = tokio::fs::read(input.path()).await?;
+        crate::assets::validate_webvtt(&bytes).map_err(invalid_content)?;
+        subtitle_text = Some(String::from_utf8(bytes).map_err(|_| bad("字幕编码无效"))?);
         json!({})
     } else {
         json!({})
@@ -354,6 +356,13 @@ async fn complete(
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(id).bind(user.id).bind(&name).bind(&destination).bind(media).bind(stored_size as i64)
         .bind(state).bind(&metadata).execute(&mut *tx).await?;
+    if let Some(text) = subtitle_text {
+        sqlx::query("INSERT INTO asset_subtitle_text(asset_id,content) VALUES($1,$2)")
+            .bind(id)
+            .bind(text)
+            .execute(&mut *tx)
+            .await?;
+    }
     if state == "processing" {
         sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
             .bind(Uuid::new_v4())
