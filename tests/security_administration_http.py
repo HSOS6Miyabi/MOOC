@@ -133,6 +133,11 @@ def main():
         request("POST", "/uploads/" + upload_id + "/complete", 403,
                 cookie=cookies["teacher"], origin=ORIGIN, data={})
 
+        # Multipart requests also honor the configured upload role and type.
+        boundary = "SecurityTest" + suffix
+        payload = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"blocked.mp4\"\r\nContent-Type: video/mp4\r\n\r\nabc\r\n--{boundary}--\r\n").encode()
+        request("POST", "/assets", 403, cookie=cookies["teacher"], origin=ORIGIN,
+                raw=payload, extra_headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
         old_token = credential["token"]
         account(False)
         request("GET", "/me", 401, cookie=cookies["teacher"])
@@ -174,13 +179,21 @@ def main():
         request("POST", "/auth/logout", 204, cookie=session, origin=ORIGIN, data={})
         check(sql(f"SELECT count(*) FROM audit_log WHERE details->>'user_id'='{ids['teacher']}' AND details ? 'before' AND details ? 'after'") != "0",
               "account and role audit contains before and after")
-        change(audit_retention_days=1, login_retention_days=1)
+        old_alert, old_job = str(uuid.uuid4()), str(uuid.uuid4())
+        change(audit_retention_days=1, login_retention_days=1, alert_retention_days=1,
+               job_log_retention_days=1)
+        sql(f"INSERT INTO security_alerts(id,kind,dedup_key,message,created_at,last_seen) VALUES ('{old_alert}','security_test','{old_alert}','old alert',now()-interval '2 days',now()-interval '2 days');"
+            f"INSERT INTO jobs(id,kind,payload,status,log,updated_at) VALUES ('{old_job}','security_test','{{}}','completed','old log',now()-interval '2 days');")
         sql(f"INSERT INTO audit_log(id,actor_id,action,details,created_at) VALUES ('{old_audit}','{ids['admin']}','security_test','{{}}',now()-interval '2 days');"
             f"INSERT INTO security_login_events(id,username,method,outcome,status,created_at) VALUES ('{old_log}','{username}','ldap','failure',403,now()-interval '2 days');")
         admin("POST", "cleanup", data={})
         check(sql(f"SELECT count(*) FROM audit_log WHERE id='{old_audit}'") == "0" and
               sql(f"SELECT count(*) FROM security_login_events WHERE id='{old_log}'") == "0",
               "retention cleanup removes expired audit and login records")
+        check(sql(f"SELECT count(*) FROM security_alerts WHERE id='{old_alert}'") == "0" and
+              sql(f"SELECT log IS NULL FROM jobs WHERE id='{old_job}'") == "t",
+              "retention cleanup removes old alerts and clears job logs while retaining job records")
+        sql(f"DELETE FROM jobs WHERE id='{old_job}'")
         print("PASS security administration HTTP regression", flush=True)
     finally:
         if initial is not None:

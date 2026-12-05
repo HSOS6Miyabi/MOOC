@@ -72,7 +72,9 @@ async function main(){
   await page.getByRole('tab',{name:'安全管理',exact:true}).click();
   for(const label of ['设备会话','API 令牌','登录日志','异常告警']){
    await page.getByRole('tab',{name:label,exact:true}).click();
-   await page.getByRole('button',{name:'查询',exact:true}).waitFor();
+   const query=page.getByRole('button',{name:'查询',exact:true});
+   await query.waitFor();
+   await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='查询'&&!b.disabled));
    await capture(page,'records-'+label);
   }
   assert.deepEqual(errors,[]);

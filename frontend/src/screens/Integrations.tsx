@@ -76,7 +76,7 @@ export default function Integrations(){
   </div>
   <Panel title="令牌管理">
    <div className="section-actions"><h3>我的令牌</h3><button type="button" className="secondary" disabled={busy} onClick={()=>void load()}><RefreshCw size={15}/>刷新</button></div>
-   {tokens.length===0?<p className="integration-empty muted">{busy?'正在加载令牌…':'暂无接入令牌。'}</p>:<div className="table-scroll"><table className="responsive-record-table"><thead><tr><th>名称</th><th>创建时间</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{tokens.map(token=><tr key={token.id}><td data-label="名称">{token.name}</td><td data-label="创建时间">{date(token.created_at)}</td><td data-label="到期时间">{date(token.expires_at)}</td><td data-label="状态">{token.revoked_at?'已撤销':token.active?'有效':'已过期'}</td><td data-label="操作">{token.active&&<button type="button" className="secondary" disabled={busy} onClick={()=>void revoke(token)}><Trash2 size={15}/>撤销</button>}</td></tr>)}</tbody></table></div>}
+   {tokens.length===0?<p className="integration-empty muted">{busy?'正在加载令牌…':'暂无接入令牌。'}</p>:<div className="table-scroll"><table className="responsive-record-table"><thead><tr><th>名称</th><th>创建时间</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{tokens.map(token=><tr key={token.id}><td data-label="名称">{token.name}</td><td data-label="创建时间">{date(token.created_at)}</td><td data-label="到期时间">{date(token.expires_at)}</td><td data-label="状态">{token.revoked_at?'已撤销':token.active?(token.read_only?'有效 · 只读':'有效'):'不可用或已过期'}</td><td data-label="操作">{!token.revoked_at&&<button type="button" className="secondary" disabled={busy} onClick={()=>void revoke(token)}><Trash2 size={15}/>撤销</button>}</td></tr>)}</tbody></table></div>}
   </Panel>
   </div>
  </>;

@@ -48,7 +48,7 @@ async fn upload(
     let mut file = None;
     let mut filename = String::new();
     let mut lossless = false;
-    while let Some(field) = multipart
+    while let Some(mut field) = multipart
         .next_field()
         .await
         .map_err(|_| bad("上传格式无效"))?
@@ -67,11 +67,20 @@ async fn upload(
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
-        let bytes = field.bytes().await.map_err(|_| bad("读取上传文件失败"))?;
+        policy.upload(&user.platform_role, &filename, 1)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
+            policy.upload(
+                &user.platform_role,
+                &filename,
+                (bytes.len() + chunk.len()) as u64,
+            )?;
+            bytes.extend_from_slice(&chunk);
+        }
         if bytes.is_empty() {
             return Err(bad("文件不能为空"));
         }
-        file = Some(bytes.to_vec());
+        file = Some(bytes);
     }
     let bytes = file.ok_or(bad("请选择文件"))?;
     let extension = filename

@@ -103,7 +103,9 @@ async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
     .fetch_all(&app.db)
     .await?;
     let policy = crate::security::load(&app).await?;
-    Ok(Json(json!({"items":items,"policy":{"enabled":policy.tokens_enabled,"max_days":policy.token_max_days,"max_per_user":policy.token_max_per_user}})))
+    Ok(Json(
+        json!({"items":items,"policy":{"enabled":policy.tokens_enabled,"max_days":policy.token_max_days,"max_per_user":policy.token_max_per_user}}),
+    ))
 }
 
 async fn create(

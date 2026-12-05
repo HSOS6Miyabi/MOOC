@@ -289,6 +289,8 @@ async fn complete(
         let value:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1").bind(asset).fetch_one(&mut *tx).await?;
         return Ok(Json(value));
     }
+    let name: String = row.get("name");
+    policy.upload(&user.platform_role, &name, row.get::<i64, _>("size") as u64)?;
     let parts = sqlx::query(
         "SELECT path,size,position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
     )
@@ -298,8 +300,6 @@ async fn complete(
     if parts.len() != row.get::<i32, _>("chunks") as usize {
         return Err(bad("仍有分片尚未上传"));
     }
-    let name: String = row.get("name");
-    policy.upload(&user.platform_role, &name, row.get::<i64, _>("size") as u64)?;
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let mime = media_type(&name).ok_or(bad("文件格式无效"))?;
     let asset = id;
