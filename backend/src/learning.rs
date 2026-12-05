@@ -172,7 +172,13 @@ async fn statistics(
     }
     let manage = auth::class_access(&app, &user, class, true).await.is_ok();
     if filters.summary {
-        let search: String = filters.search.unwrap_or_default().trim().chars().take(200).collect();
+        let search: String = filters
+            .search
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
         let summary: Value = sqlx::query_scalar(include_str!("learning_statistics_summary.sql"))
             .bind(class)
             .bind(manage)
