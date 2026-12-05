@@ -37,6 +37,7 @@ export type ApiPath =
   | "/admin/users"
   | "/admin/users/{user}/details"
   | "/admin/users/{user}/profile"
+  | "/admin/users/{user}/profile/avatar"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
@@ -84,6 +85,7 @@ export type ApiPath =
   | "/auth/ldap"
   | "/auth/logout"
   | "/auth/options"
+  | "/avatars/{id}"
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
@@ -138,6 +140,7 @@ export type ApiPath =
   | "/join/{token}"
   | "/me"
   | "/me/profile"
+  | "/me/profile/avatar"
   | "/media/encoders"
   | "/notifications"
   | "/notifications/{id}/read"
@@ -193,6 +196,7 @@ export interface ApiMethodMap {
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/details": "GET";
   "/admin/users/{user}/profile": "GET" | "PATCH";
+  "/admin/users/{user}/profile/avatar": "POST" | "DELETE";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
@@ -240,6 +244,7 @@ export interface ApiMethodMap {
   "/auth/ldap": "POST";
   "/auth/logout": "POST";
   "/auth/options": "GET";
+  "/avatars/{id}": "GET";
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
@@ -294,6 +299,7 @@ export interface ApiMethodMap {
   "/join/{token}": "POST";
   "/me": "GET";
   "/me/profile": "GET" | "PATCH";
+  "/me/profile/avatar": "POST" | "DELETE";
   "/media/encoders": "GET";
   "/notifications": "GET";
   "/notifications/{id}/read": "POST";

@@ -185,7 +185,7 @@ async fn login(
     {
         return Err(forbidden());
     }
-    let user: auth::User=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE username='admin'").fetch_one(&app.db).await?;
+    let user: auth::User=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users WHERE username='admin'").fetch_one(&app.db).await?;
     crate::identity::session(&app, user, &headers).await
 }
 
@@ -283,7 +283,7 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END) FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE $2 OR m.user_id IS NOT NULL ORDER BY c.created_at DESC LIMIT 200")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE $2 OR m.user_id IS NOT NULL ORDER BY c.created_at DESC LIMIT 200")
         .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -349,6 +349,6 @@ async fn class_detail(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, id, false).await?;
-    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),'')) FROM classes c WHERE id=$1").bind(id).bind(user.id).fetch_optional(&app.db).await?;
+    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),''),'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).fetch_optional(&app.db).await?;
     Ok(Json(data.ok_or(crate::domain::missing())?))
 }

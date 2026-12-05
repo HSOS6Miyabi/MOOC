@@ -12,6 +12,9 @@ pub struct User {
     pub id: Uuid,
     pub username: String,
     pub display_name: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub avatar_asset_id: Option<Uuid>,
     pub email: String,
     pub student_no: String,
     pub department: String,
@@ -49,7 +52,7 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
         return crate::integration::bearer_user(app, headers).await;
     }
     let token = session_token(headers);
-    let user=sqlx::query_as::<_,User>("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled")
+    let user=sqlx::query_as::<_,User>("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled")
         .bind(token).fetch_optional(&app.db).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"请先登录".into()))?;
     Ok(user)
 }
@@ -59,7 +62,7 @@ pub async fn current_with_exam(app: &App, headers: &HeaderMap) -> Result<Identit
         return crate::integration::bearer_user_with_exam(app, headers).await;
     }
     sqlx::query_as::<_, IdentityWithExam>(
-        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,active_restricted_exam(u.id) AS exam FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled",
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id,active_restricted_exam(u.id) AS exam FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled",
     )
     .bind(session_token(headers))
     .fetch_optional(&app.db)
