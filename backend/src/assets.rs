@@ -1083,7 +1083,8 @@ async fn file_response(
     let size=if let Some((provider,key))=&remote {
         let (size,url,region)=provider.head(key).await?;
         if guard_user.is_some() && provider.direct_download && (!student || provider.student_direct_download)
-            && headers.get("x-smartcourse-proxy").is_none() {
+            && headers.get("x-smartcourse-proxy").is_none()
+            && headers.get("sec-fetch-mode").and_then(|v|v.to_str().ok()) != Some("no-cors") {
             let signed=provider.presign(&reqwest::Method::GET,url,&region,
                 &[("response-content-type",&mime),("response-content-disposition","inline"),("response-cache-control","private, no-store")],120,None);
             return Response::builder().status(StatusCode::TEMPORARY_REDIRECT)
