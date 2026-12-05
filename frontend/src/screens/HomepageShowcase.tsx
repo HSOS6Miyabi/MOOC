@@ -1,6 +1,7 @@
 import {useEffect,useId,useRef,useState,type KeyboardEvent,type ReactNode} from 'react';
 import {Activity,ArrowDown,ArrowRight,BarChart3,BookOpen,Check,CheckCircle2,ChevronRight,ClipboardCheck,Code2,FileText,GraduationCap,Layers3,Lightbulb,MessageSquare,PlayCircle,Search,ShieldCheck,Sparkles,UsersRound} from 'lucide-react';
 import './homepage-showcase.css';
+import KnowledgeUniverse from './KnowledgeUniverse';
 import type {Branding} from '../lib/branding';
 
 const tabs=[
@@ -68,11 +69,12 @@ function InsightsDemo(){
  </div>;
 }
 const demos=[CourseDemo,AssistantDemo,PracticeDemo,InsightsDemo] as const;
-export function ProductShowcase({branding}:{branding:Branding}){
+export function ProductShowcase({branding,selection}:{branding:Branding;selection?:{index:number;nonce:number}}){
  const [selected,setSelected]=useState(0);
  const tabsRef=useRef<Array<HTMLButtonElement|null>>([]);
  const id=useId();
  const item=tabs[selected],Demo=demos[selected];
+ useEffect(()=>{if(selection&&selection.index>=0&&selection.index<tabs.length)setSelected(selection.index);},[selection]);
  function keyboard(e:KeyboardEvent<HTMLButtonElement>,index:number){
   let next=index;
   if(e.key==='ArrowRight')next=(index+1)%tabs.length;
@@ -102,33 +104,26 @@ const nodes=[
 ] as const;
 function useInView(){
  const ref=useRef<HTMLElement>(null);
- const [inView,setInView]=useState(true);
+ const [inView,setInView]=useState(false);
  useEffect(()=>{
-  if(typeof IntersectionObserver==='undefined'||!ref.current)return;
+  if(!ref.current)return;
+  if(typeof IntersectionObserver==='undefined'){setInView(true);return;}
   const observer=new IntersectionObserver(([entry])=>setInView(entry.isIntersecting),{threshold:0});
   observer.observe(ref.current);return()=>observer.disconnect();
  },[]);
  return {ref,inView};
 }
-export function KnowledgeSpotlight(){
+export function KnowledgeSpotlight({motion}:{motion:boolean}){
  const {ref,inView}=useInView();
  const id=useId();
+ const [mode,setMode]=useState<'universe'|'relation'>('universe');
  return <section ref={ref} data-visible={inView} className="hs-network-section" id="knowledge" aria-labelledby="hs-knowledge-title"><div className="hs-network-inner"><div className="hs-network-copy"><span className="landing-eyebrow"><i/> CONNECTED INTELLIGENCE</span><h2 id="hs-knowledge-title">让课程知识，<br/><span>在问题与答案之间流动。</span></h2><p>课程正文、文档文本、视频字幕和已发布问答共同构成可检索的课程知识。配置 AI 服务后，学生可围绕学习内容开展问答。</p><div className="hs-network-detail"><span><Search size={19} aria-hidden="true"/> 检索课程资料</span><span><FileText size={19} aria-hidden="true"/> 定位原始出处</span><span><Sparkles size={19} aria-hidden="true"/> 辅助理解知识</span></div><a href="#showcase" className="landing-link landing-outline">探索产品体验 <ArrowRight size={17} aria-hidden="true"/></a></div>
- <div className="hs-network-visual"><div className="hs-network-map" role="img" aria-label="课程正文、文档文本、视频字幕、高频问答汇聚至课程知识库，供智能问答和资料检索使用"><div className="hs-network-grid" aria-hidden="true"/><svg className="hs-network-lines" viewBox="0 0 640 420" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id={id}><stop stopColor="#76b0ff" stopOpacity=".35"/><stop offset=".5" stopColor="#80f7e0"/><stop offset="1" stopColor="#a79dff" stopOpacity=".65"/></linearGradient></defs>{[65,162,258,355].map((y,i)=><g key={y}><path d={'M96 '+y+' C210 '+y+' 218 210 320 210'} stroke={'url(#'+id+')'} strokeWidth="1.7" fill="none"/><path className="hs-network-pulse" style={{animationDelay:-(i*.55)+'s'}} d={'M96 '+y+' C210 '+y+' 218 210 320 210'} stroke="#d4fff4" strokeWidth="2.6" fill="none" strokeDasharray="4 125" strokeLinecap="round"/></g>)}{[134,286].map((y,i)=><g key={y}><path d={'M320 210 C420 210 428 '+y+' 544 '+y} stroke={'url(#'+id+')'} strokeWidth="1.7" fill="none"/><path className="hs-network-pulse" style={{animationDelay:-(i*.6)+'s'}} d={'M320 210 C420 210 428 '+y+' 544 '+y} stroke="#c0c5ff" strokeWidth="2.6" fill="none" strokeDasharray="4 125" strokeLinecap="round"/></g>)}</svg>
+ <div className="hs-network-visual"><div className="hu-view-switch" role="group" aria-label="知识空间显示方式"><button type="button" aria-pressed={mode==='universe'} onClick={()=>setMode('universe')}>三维知识空间</button><button type="button" aria-pressed={mode==='relation'} onClick={()=>setMode('relation')}>知识关系示意</button></div>
+ {mode==='universe'?<KnowledgeUniverse motion={motion} inView={inView}/>:<><div className="hs-network-map" role="img" aria-label="课程正文、文档文本、视频字幕、高频问答汇聚至课程知识库，供智能问答和资料检索使用"><div className="hs-network-grid" aria-hidden="true"/><svg className="hs-network-lines" viewBox="0 0 640 420" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id={id}><stop stopColor="#76b0ff" stopOpacity=".35"/><stop offset=".5" stopColor="#80f7e0"/><stop offset="1" stopColor="#a79dff" stopOpacity=".65"/></linearGradient></defs>{[65,162,258,355].map((y,i)=><g key={y}><path d={'M96 '+y+' C210 '+y+' 218 210 320 210'} stroke={'url(#'+id+')'} strokeWidth="1.7" fill="none"/><path className="hs-network-pulse" style={{animationDelay:-(i*.55)+'s'}} d={'M96 '+y+' C210 '+y+' 218 210 320 210'} stroke="#d4fff4" strokeWidth="2.6" fill="none" strokeDasharray="4 125" strokeLinecap="round"/></g>)}{[134,286].map((y,i)=><g key={y}><path d={'M320 210 C420 210 428 '+y+' 544 '+y} stroke={'url(#'+id+')'} strokeWidth="1.7" fill="none"/><path className="hs-network-pulse" style={{animationDelay:-(i*.6)+'s'}} d={'M320 210 C420 210 428 '+y+' 544 '+y} stroke="#c0c5ff" strokeWidth="2.6" fill="none" strokeDasharray="4 125" strokeLinecap="round"/></g>)}</svg>
  <div className="hs-network-core" aria-hidden="true"><span className="hs-core-orbit"/><span className="hs-core-orbit hs-core-orbit-alt"/><div><Layers3 size={33}/><strong>课程知识库</strong><small>COURSE KNOWLEDGE</small></div></div>
  {nodes.map(node=><div className={'hs-network-node hs-node-'+node.position} key={node.title} aria-hidden="true"><node.icon size={19}/><span>{node.title}</span></div>)}
- </div><div className="hs-network-caption"><span><i/> 知识来源</span><span>课程知识检索与应用示意</span><span><i/> 学习应用</span></div></div>
- </div></section>;
-}
-const stages=[
- {icon:Layers3,name:'课程建设',en:'DESIGN',text:'组织教学资源与课程内容，规划课堂学习和考核安排。'},
- {icon:BookOpen,name:'学习与交流',en:'LEARN',text:'阅读课程、观看视频、参与讨论，获得学习辅导。'},
- {icon:ClipboardCheck,name:'实践与评价',en:'PRACTICE',text:'完成实验、作业与考试，获取评测结果和教师反馈。'},
- {icon:Activity,name:'分析与改进',en:'IMPROVE',text:'观察学习进展和教学反馈，制定后续教学与学习计划。'}
-];
-export function LearningJourney(){
- const {ref,inView}=useInView();
- return <section ref={ref} data-visible={inView} id="journey" className="hs-journey landing-section" aria-labelledby="hs-journey-title"><div className="landing-section-heading"><span className="landing-eyebrow"><i/> THE LEARNING JOURNEY</span><h2 id="hs-journey-title">从课程建设到持续改进，<span>完整的教学过程。</span></h2><p>教师与学生在同一空间中完成相互关联的教学任务，让学习与反馈持续发生。</p></div><div className="hs-journey-track"><div className="hs-journey-line" aria-hidden="true"><i/></div>{stages.map(({icon:Icon,name,en,text},i)=><article className="hs-stage" key={name}><div className="hs-stage-node"><Icon size={26}/><span>0{i+1}</span></div><div className="hs-stage-body"><small>{en}</small><h3>{name}</h3><p>{text}</p></div>{i<stages.length-1&&<ChevronRight className="hs-stage-arrow" size={20} aria-hidden="true"/>}</article>)}</div><div className="hs-journey-return"><span className="hs-return-line"/><span><Activity size={16}/> 根据学习反馈持续完善课程与教学安排</span><span className="hs-return-line"/></div></section>;
+ </div><div className="hs-network-caption"><span><i/> 知识来源</span><span>课程知识检索与应用示意</span><span><i/> 学习应用</span></div></>}
+ </div></div></section>;
 }
 export function RoleArtwork({chip}:{chip:string}){
  return <div className="hs-role-artwork" aria-label="教师与学生共同使用教学空间" role="img"><div className="hs-role-connection" aria-hidden="true"/><div className="hs-role-device hs-role-teacher" aria-hidden="true"><div className="hs-role-device-heading"><GraduationCap size={18}/> 教师工作台</div><div className="hs-role-mini-grid"><span><Layers3 size={22}/><small>课程建设</small></span><span><ClipboardCheck size={22}/><small>考核管理</small></span><span><Activity size={22}/><small>学情分析</small></span><span><Sparkles size={22}/><small>AI 教学</small></span></div><div className="hs-role-mini-chart">{[32,46,41,57,51,68,80,73,88].map((v,i)=><i key={i} style={{height:v+'%'}}/>)}</div></div><div className="hs-role-device hs-role-student" aria-hidden="true"><div className="hs-role-device-heading"><BookOpen size={17}/> 学生空间</div><div className="hs-role-mini-course"><PlayCircle size={29}/><span>课程学习<small>PROGRAMMING</small></span></div>{['阅读课程','完成实验','参与讨论'].map((v,i)=><div className="hs-role-mini-task" key={v}><span>{i===0?<CheckCircle2 size={15}/>:i===1?<Code2 size={15}/>:<MessageSquare size={15}/>}</span>{v}</div>)}</div>{chip&&<div className="hs-role-hub" aria-hidden="true"><UsersRound size={21}/><span>{chip}</span></div>}</div>;
