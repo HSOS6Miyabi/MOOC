@@ -1286,8 +1286,9 @@ async (sourcePage, capture = async () => {}) => {
   await capture(teacher, '47-learning-statistics');
   check('teacher filters learning statistics by collection course student and time through the UI',
     filteredLearningResponse.status()===200 &&
-    filteredLearningPayload.activity?.every(item=>item.item_id===result.ids.itemId),
-    { status: filteredLearningResponse.status(), activity: filteredLearningPayload.activity });
+    filteredLearningPayload.summary===true && filteredLearningPayload.courses.length===1 &&
+    filteredLearningPayload.courses[0].id===result.ids.itemId && filteredLearningPayload.students.length===1,
+    { status: filteredLearningResponse.status(), courses: filteredLearningPayload.courses });
   await teacher.getByRole('tab', { name: '作业、实验与考试统计' }).click();
   await teacher.waitForFunction(() => document.querySelectorAll('canvas').length >= 4);
   const statsText = await teacher.locator('body').innerText();

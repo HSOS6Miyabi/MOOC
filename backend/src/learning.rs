@@ -8,18 +8,28 @@ use axum::{
     http::HeaderMap,
     routing::{get, post},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::sync::Arc;
 use uuid::Uuid;
 
-#[derive(serde::Deserialize, Default)]
+#[derive(Deserialize, Default)]
+struct ProgressFilters {
+    item_id: Option<Uuid>,
+}
+
+#[derive(Deserialize, Default)]
 struct StatisticsFilters {
     from: Option<chrono::DateTime<chrono::Utc>>,
     until: Option<chrono::DateTime<chrono::Utc>>,
     collection_id: Option<Uuid>,
     item_id: Option<Uuid>,
     student_id: Option<Uuid>,
+    chapter: Option<String>,
+    search: Option<String>,
+    #[serde(default)]
+    summary: bool,
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -36,7 +46,7 @@ async fn item_access(
     item: Uuid,
 ) -> Result<sqlx::postgres::PgRow> {
     auth::class_access(app, user, class, false).await?;
-    let row=sqlx::query("SELECT i.*,a.metadata AS asset_metadata FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id LEFT JOIN assets a ON a.id=i.asset_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted")
+    let row=sqlx::query("SELECT i.collection_id,i.revision,i.kind,i.reading_seconds,i.completion_ratio,CASE WHEN jsonb_typeof(a.metadata->'duration')='number' THEN (a.metadata->>'duration')::double precision END AS duration FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id LEFT JOIN assets a ON a.id=i.asset_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted")
  .bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(forbidden())?;
     content::read(app, user, row.get("collection_id"), Some(class)).await?;
     Ok(row)
@@ -69,11 +79,7 @@ async fn record(
     let elapsed = (chrono::Utc::now() - previous_time).num_milliseconds() as f64 / 1000.0;
     let accepted = seconds.min(elapsed.clamp(0.0, 30.0));
     let kind: String = course.get("kind");
-    let asset: Option<Value> = course.get("asset_metadata");
-    let duration = asset
-        .as_ref()
-        .and_then(|v| v["duration"].as_f64())
-        .unwrap_or(0.0);
+    let duration = course.get::<Option<f64>, _>("duration").unwrap_or(0.0);
     let mut watched: Vec<[f64; 2]> =
         serde_json::from_value(prior.get("watched")).unwrap_or_default();
     let from = body["from"].as_f64().unwrap_or(0.0);
@@ -139,11 +145,12 @@ async fn progress(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(filters): Query<ProgressFilters>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(p) FROM progress p JOIN items i ON i.id=p.item_id AND i.revision=p.revision WHERE p.class_id=$1 AND p.user_id=$2 AND NOT i.deleted")
- .bind(class).bind(user.id).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(p) FROM progress p JOIN items i ON i.id=p.item_id AND i.revision=p.revision JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id AND cc.class_id=p.class_id WHERE p.class_id=$1 AND p.user_id=$2 AND ($3::uuid IS NULL OR p.item_id=$3) AND NOT i.deleted AND NOT c.deleted AND (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) OR $4 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))")
+ .bind(class).bind(user.id).bind(filters.item_id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
@@ -164,6 +171,29 @@ async fn statistics(
         return Err(bad("学习统计开始时间不能晚于结束时间"));
     }
     let manage = auth::class_access(&app, &user, class, true).await.is_ok();
+    if filters.summary {
+        let search: String = filters
+            .search
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        let summary: Value = sqlx::query_scalar(include_str!("learning_statistics_summary.sql"))
+            .bind(class)
+            .bind(manage)
+            .bind(user.id)
+            .bind(filters.collection_id)
+            .bind(filters.item_id)
+            .bind(filters.student_id)
+            .bind(filters.chapter)
+            .bind(search)
+            .bind(filters.from)
+            .bind(filters.until)
+            .fetch_one(&app.db)
+            .await?;
+        return Ok(Json(summary));
+    }
     let total:i64=sqlx::query_scalar("SELECT count(DISTINCT i.id) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now())")
  .bind(class).fetch_one(&app.db).await?;
     let students:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'name',u.display_name,'student_no',u.student_no,'completed',count(p.item_id) FILTER(WHERE p.completed),'active_seconds',COALESCE(sum(p.active_seconds),0),'last_active',max(p.updated_at)) FROM members m JOIN users u ON u.id=m.user_id LEFT JOIN progress p ON p.user_id=u.id AND p.class_id=m.class_id AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE i.id=p.item_id AND i.revision=p.revision AND NOT i.deleted AND NOT c.deleted AND c.published AND cc.class_id=m.class_id AND (cc.open_at IS NULL OR cc.open_at<=now())) WHERE m.class_id=$1 AND m.status='active' AND m.role='student' AND ($2 OR u.id=$3) GROUP BY u.id ORDER BY u.display_name")

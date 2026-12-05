@@ -514,6 +514,9 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $studentProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
     Assert-Status $studentProgress 200 'student reads their learning progress'
     Assert-True (@($studentProgress.Json.items).Count -eq 3) 'student progress lists only the students own item records'
+    $singleProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress?item_id=$videoItemId" -Cookie $studentACookie
+    Assert-Status $singleProgress 200 'student reads progress for one item'
+    Assert-True (@($singleProgress.Json.items).Count -eq 1 -and $singleProgress.Json.items[0].item_id -eq $videoItemId) 'item filter omits all other progress records'
     $studentBProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentBCookie
     Assert-Status $studentBProgress 200 'another student reads their own progress'
     Assert-True (@($studentBProgress.Json.items).Count -eq 0) 'student progress does not expose another students records'
@@ -533,6 +536,14 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-Status $filteredLearningStatistics 200 'teacher filters learning activity by collection course student and time'
     Assert-True (@($filteredLearningStatistics.Json.activity).Count -eq 1 -and $filteredLearningStatistics.Json.activity[0].user_id -eq $studentAId -and $filteredLearningStatistics.Json.activity[0].item_id -eq $videoItemId) 'learning activity filter returns only the selected student and course'
     $futureFrom = [Uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddDays(1).ToString('O'))
+    $compact = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?summary=true&collection_id=$collectionId&item_id=$videoItemId&student_id=$studentAId&from=$activityFrom&until=$activityUntil" -Cookie $teacherCookie
+    Assert-Status $compact 200 'teacher reads compact learning statistics'
+    Assert-True ($compact.Json.summary -eq $true -and @($compact.Json.students).Count -eq 1 -and @($compact.Json.courses).Count -eq 1 -and @($compact.Json.student_choices).Count -eq 2 -and @($compact.Json.course_choices).Count -eq 4) 'summary aggregates follow filters while preserving all filter choices'
+    Assert-True ([double]$compact.Json.students[0].active_seconds -eq [double]$filteredLearningStatistics.Json.activity[0].active_seconds -and [double]$compact.Json.courses[0].active_seconds -eq [double]$compact.Json.students[0].active_seconds) 'summary activity equals detailed activity totals'
+    Assert-True (-not $compact.Json.ContainsKey('details') -and -not $compact.Json.ContainsKey('activity')) 'summary avoids transferring individual progress and activity records'
+    $compactStudent = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?summary=true&student_id=$studentBId" -Cookie $studentACookie
+    Assert-Status $compactStudent 200 'student requests another student in compact statistics'
+    Assert-True (@($compactStudent.Json.students).Count -eq 0 -and @($compactStudent.Json.student_choices).Count -eq 1 -and $compactStudent.Json.student_choices[0].id -eq $studentAId) 'compact statistics preserve student privacy'
     $futureLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?collection_id=$collectionId&student_id=$studentAId&from=$futureFrom" -Cookie $teacherCookie
     Assert-Status $futureLearningStatistics 200 'teacher applies a future learning activity time filter'
     Assert-True (@($futureLearningStatistics.Json.activity).Count -eq 0 -and @($futureLearningStatistics.Json.daily).Count -eq 0) 'learning activity time filter excludes events outside the selected period'
@@ -662,6 +673,9 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-Status $deletedAsset 403 'student cannot access an asset directly after its collection is deleted'
     $deletedImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
     Assert-Status $deletedImage 403 'student cannot directly access a current illustration while its collection is deleted'
+    $deletedProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
+    Assert-Status $deletedProgress 200 'student reads progress after collection deletion'
+    Assert-True (@($deletedProgress.Json.items).Count -eq 0) 'deleted collection progress is excluded'
     $deletedCollectionStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $studentACookie
     Assert-Status $deletedCollectionStatistics 200 'student reads class statistics after collection deletion'
     Assert-True ([int]$deletedCollectionStatistics.Json.total_courses -eq 0 -and @($deletedCollectionStatistics.Json.courses).Count -eq 0) 'deleted collection items disappear from student learning statistics'
@@ -692,6 +706,59 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     }
     Assert-Status $removedCollaboratorEdit 403 'removed collaborator cannot edit an existing media item'
 
+    # Generate a realistic large class independently of the preceding functional fixtures.
+    $scaleClass = [guid]::NewGuid().ToString()
+    $scaleCollection = [guid]::NewGuid().ToString()
+    try {
+        Invoke-DbSql -Sql @"
+BEGIN;
+INSERT INTO classes(id,owner_id,name) VALUES('$scaleClass','$teacherId','Statistics scale test');
+INSERT INTO members(class_id,user_id,role,status) VALUES('$scaleClass','$teacherId','teacher','active');
+INSERT INTO users(id,username,display_name,student_no)
+SELECT gen_random_uuid(),'it-scale-$suffix-'||n,'Scale Student '||n,n::text FROM generate_series(1,1000) n;
+INSERT INTO members(class_id,user_id,role,status)
+SELECT '$scaleClass',id,'student','active' FROM users WHERE username LIKE 'it-scale-$suffix-%';
+INSERT INTO collections(id,owner_id,kind,name,published) VALUES('$scaleCollection','$teacherId','course','Scale collection',true);
+INSERT INTO class_collections(class_id,collection_id) VALUES('$scaleClass','$scaleCollection');
+INSERT INTO items(id,collection_id,title,kind,position,chapter)
+SELECT gen_random_uuid(),'$scaleCollection','Scale course '||n,'content',n,CASE WHEN n<=50 THEN 'First' ELSE 'Second' END FROM generate_series(1,100) n;
+INSERT INTO progress(class_id,user_id,item_id,revision,completed,active_seconds)
+SELECT '$scaleClass',m.user_id,i.id,i.revision,i.position%2=0,120 FROM members m CROSS JOIN items i
+WHERE m.class_id='$scaleClass' AND m.role='student' AND i.collection_id='$scaleCollection';
+INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload,created_at)
+SELECT gen_random_uuid(),p.class_id,p.user_id,p.item_id,p.revision,'{"active_seconds":30}'::jsonb,now()-n*interval '1 day'
+FROM progress p CROSS JOIN generate_series(1,3) n WHERE p.class_id='$scaleClass';
+COMMIT;
+"@ | Out-Null
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $large = Invoke-Api -Method GET -Path "/api/v1/classes/$scaleClass/statistics?summary=true" -Cookie $teacherCookie
+        $watch.Stop()
+        Assert-Status $large 200 'compact statistics for 1000 students and 100 courses'
+        Assert-True (@($large.Json.students).Count -eq 1000 -and @($large.Json.courses).Count -eq 100) 'all selected students and courses are aggregated'
+        Assert-True (@($large.Json.students | Where-Object { $_.completed -ne 50 -or $_.started -ne 100 -or $_.active_seconds -ne 9000 }).Count -eq 0) 'all student completion and activity totals match 300000 events'
+        Assert-True (@($large.Json.courses | Where-Object { $_.started -ne 1000 -or $_.active_seconds -ne 90000 }).Count -eq 0) 'all course activity totals are exact'
+        Assert-True (@($large.Json.daily).Count -eq 3 -and [double]$large.Json.daily[0].active_seconds -eq 3000000) 'daily aggregation counts each activity event once'
+        $payloadBytes = [System.Text.Encoding]::UTF8.GetByteCount($large.Text)
+        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $payloadBytes -lt 1048576) 'large statistics response stays below five seconds and one MiB'
+        Write-Output ("Learning statistics scale: students=1000 courses=100 progress=100000 events=300000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$payloadBytes)
+        $filtered = Invoke-Api -Method GET -Path "/api/v1/classes/$scaleClass/statistics?summary=true&chapter=First&search=Scale%20Student%201000" -Cookie $teacherCookie
+        Assert-Status $filtered 200 'large statistics apply chapter and student search together'
+        Assert-True (@($filtered.Json.students).Count -eq 1 -and @($filtered.Json.courses).Count -eq 50 -and $filtered.Json.students[0].active_seconds -eq 4500 -and $filtered.Json.students[0].completed -eq 25 -and $filtered.Json.daily[0].active_seconds -eq 1500) 'all summaries and daily activity honor the same filters'
+    }
+    finally {
+        Invoke-DbSql -Sql @"
+BEGIN;
+DELETE FROM learning_events WHERE class_id='$scaleClass';
+DELETE FROM progress WHERE class_id='$scaleClass';
+DELETE FROM items WHERE collection_id='$scaleCollection';
+DELETE FROM class_collections WHERE class_id='$scaleClass';
+DELETE FROM collections WHERE id='$scaleCollection';
+DELETE FROM members WHERE class_id='$scaleClass';
+DELETE FROM classes WHERE id='$scaleClass';
+DELETE FROM users WHERE username LIKE 'it-scale-$suffix-%';
+COMMIT;
+"@ | Out-Null
+    }
     Write-Output 'Learning, content, and statistics HTTP integration checks completed.'
 }
 finally {

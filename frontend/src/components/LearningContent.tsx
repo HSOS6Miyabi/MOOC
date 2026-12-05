@@ -41,7 +41,7 @@ export default function LearningContent({course,classId,allowDownload=true}:{cou
   const loadProgress=async()=>{
    if(loadingProgress||disposed)return;loadingProgress=true;
    try{
-    const data=await request(`/classes/${classId}/progress`);
+    const data=await request(`/classes/${classId}/progress?item_id=${course.id}`);
     if(disposed)return;
     const old=data.items.find((p:any)=>p.item_id===course.id&&p.revision===course.revision);
     if(old){setProgress(p=>({...p,...old}));if(element&&old.last_position>0){
