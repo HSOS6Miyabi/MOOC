@@ -43,7 +43,7 @@ async function snap(page,name){
 }
 function startCasdoor(){
  const organizations=['alpha','beta'].map(key=>({owner:'admin',name:'mooc-'+key,displayName:'MOOC '+key,passwordType:'bcrypt',passwordOptions:['AtLeast6'],languages:['en'],defaultApplication:'mooc-'+key,accountItems:[{name:'Name',visible:true,viewRule:'Public',modifyRule:'Admin'},{name:'Display name',visible:true,viewRule:'Public',modifyRule:'Self'},{name:'Email',visible:true,viewRule:'Public',modifyRule:'Self'},{name:'Phone',visible:true,viewRule:'Public',modifyRule:'Self'},{name:'Affiliation',visible:true,viewRule:'Public',modifyRule:'Self'}]}));
- const applications=['alpha','beta'].map(key=>({owner:'admin',name:'mooc-'+key,organization:'mooc-'+key,displayName:'MOOC '+key,category:'Default',type:'CAS',enablePassword:true,enableSignUp:false,signinMethods:[{name:'Password',displayName:'Password',rule:'All'}],clientId:'mooc-'+key+'-integration',clientSecret:'mooc-'+key+'-test-client-secret',cert:'cert-built-in',redirectUris:[app+'/api/v1/auth/cas/callback'],tokenFormat:'JWT',expireInHours:24,grantTypes:['authorization_code']}));
+ const applications=['alpha','beta'].map(key=>({owner:'admin',name:'mooc-'+key,organization:'mooc-'+key,displayName:'MOOC '+key,category:'Default',type:'CAS',enablePassword:true,enableSignUp:false,signinMethods:[{name:'Password',displayName:'Password',rule:'All'}],clientId:'mooc-'+key+'-integration',clientSecret:'mooc-'+key+'-test-client-secret',cert:'cert-built-in',redirectUris:(key==='alpha'?['alpha','legacy-v1']:['beta']).map(source=>app+'/api/v1/auth/cas/callback/'+source),tokenFormat:'JWT',expireInHours:24,grantTypes:['authorization_code']}));
  const users=['alpha','beta'].map(key=>({owner:'mooc-'+key,name:'student',type:'normal-user',password,displayName:key==='alpha'?'Alpha Student':'Beta Student',email:key+'@example.test',phone:'1234567890',affiliation:'Engineering',signupApplication:'mooc-'+key,isAdmin:false}));
  const file=path.join(out,'init_data.json');fs.writeFileSync(file,JSON.stringify({organizations,applications,users}),{mode:0o644});
  execFileSync('docker',['run','-d','--name',container,'-p','127.0.0.1:18426:8000','-e','driverName=sqlite','-e','dataSourceName=file:/tmp/casdoor.db?cache=shared','-e','dbName=casdoor','-e','runmode=prod','-e','origin='+door,'-e','initAdminPassword=CasdoorTestAdministrator2026!','-e','initDataFile=/init_data.json','--mount','type=bind,src='+file+',dst=/init_data.json,readonly','casbin/casdoor:v4.34.0'],{stdio:'inherit'});
@@ -146,6 +146,11 @@ async function main(){
   await api(admin,'/collections/'+collection.id,'PATCH',{name:'非管理员创建的课程集',description:'管理员修改课程集',published:true});
   check('Administrator can publish a non-owned collection',(await api(context,'/collections')).items.some(item=>item.id===collection.id&&item.published&&item.description==='管理员修改课程集'));
   await api(betaContext,'/collections/'+collection.id+'/items','GET',undefined,403);
+  const flow=await betaContext.request.get(app+'/api/v1/auth/cas?source=beta',{maxRedirects:0});
+  const callback=new URL(new URL(flow.headers().location).searchParams.get('service'));
+  check('CAS source has dedicated callback path',callback.pathname==='/api/v1/auth/cas/callback/beta');
+  const invalidCallback=await betaContext.request.get(app+'/api/v1/auth/cas/callback/alpha?state='+callback.searchParams.get('state')+'&ticket=ST-invalid',{maxRedirects:0});
+  check('Callback source cannot be switched after starting authentication',invalidCallback.status()===403);
   const invalid=await context.request.get(app+'/api/v1/auth/cas?source=not-configured',{maxRedirects:0});
   check('Unknown CAS source rejected',invalid.status()===400);
   fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:checks.length,checks},null,2));

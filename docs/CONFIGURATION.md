@@ -43,7 +43,7 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 | CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 2.0 使用 serviceValidate，CAS 1.0 使用 validate |
 | CAS_SOURCES_JSON | 多个独立 CAS 认证源的 JSON 数组；每项包含 id、label、url，可选 validation_path 和 attributes |
 
-Casdoor 的 CAS 服务根地址为 `https://<Casdoor 域名>/cas/<组织名称>/<应用名称>`。在 Casdoor 应用的 Redirect URLs 中登记 `PUBLIC_URL/api/v1/auth/cas/callback`，使用 CAS 应用类型或允许 CAS 的应用。登录流程在服务端保存认证源、邀请返回地址和一次性状态；CAS service 只携带 state 参数，有效期为 5 分钟。
+Casdoor 的 CAS 服务根地址为 `https://<Casdoor 域名>/cas/<组织名称>/<应用名称>`。在 Casdoor 应用的 Redirect URLs 中登记对应认证源的 `PUBLIC_URL/api/v1/auth/cas/callback/<认证源 ID>`；原有 CAS_URL 使用 `PUBLIC_URL/api/v1/auth/cas/callback`。每个应用仅登记该应用所属认证源的回调地址，避免多个机构共用允许范围过大的回调地址。使用 CAS 应用类型或允许 CAS 的应用。登录流程在服务端保存认证源、邀请返回地址和一次性状态；CAS service 只携带 state 参数，有效期为 5 分钟。
 
 多认证源示例：
 

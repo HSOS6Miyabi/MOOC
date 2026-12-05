@@ -44,7 +44,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 
 GET /me/profile 返回当前账号资料。PATCH /me/profile 接受 display_name、email、phone、bio，未提交字段保持原值。系统管理员可通过 GET/PATCH /admin/users/{user}/profile 读取和修改指定账号的资料，并额外修改 student_no、department。手动修改的字段在后续机构登录时保持原值。认证源、登录账号及平台角色使用独立的管理规则。
 
-GET /auth/options 在配置多个 CAS 认证源时返回 cas_sources，其中每项包含 id 和 label。GET /auth/cas?source=<认证源 ID> 启动相应认证流程，可同时传入 return_to 保留入班地址。LDAP 登录继续使用单一 /auth/ldap 入口。
+GET /auth/options 在配置多个 CAS 认证源时返回 cas_sources，其中每项包含 id 和 label。GET /auth/cas?source=<认证源 ID> 启动相应认证流程，可同时传入 return_to 保留入班地址。独立认证源使用 /auth/cas/callback/{source} 回调，原有 CAS_URL 使用 /auth/cas/callback。LDAP 登录继续使用单一 /auth/ldap 入口。
 
 GET /admin/collections 仅供系统管理员查询全部课程集与资料集，支持 search、filter、page 参数，每页 50 条记录，filter 可设为 course 或 resource。系统管理员可在不加入教学班或共享集合的情况下进入并管理相应内容。
 

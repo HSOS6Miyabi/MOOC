@@ -53,6 +53,7 @@ export type ApiPath =
   | "/auth/admin"
   | "/auth/cas"
   | "/auth/cas/callback"
+  | "/auth/cas/callback/{source}"
   | "/auth/ldap"
   | "/auth/logout"
   | "/auth/options"
@@ -171,6 +172,7 @@ export interface ApiMethodMap {
   "/auth/admin": "POST";
   "/auth/cas": "GET";
   "/auth/cas/callback": "GET";
+  "/auth/cas/callback/{source}": "GET";
   "/auth/ldap": "POST";
   "/auth/logout": "POST";
   "/auth/options": "GET";

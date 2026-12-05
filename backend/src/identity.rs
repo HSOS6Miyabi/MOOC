@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue},
     response::Redirect,
     routing::{get, post},
@@ -24,6 +24,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/auth/ldap", post(ldap_login))
         .route("/auth/cas", get(cas_start))
         .route("/auth/cas/callback", get(cas_callback))
+        .route("/auth/cas/callback/{source}", get(cas_source_callback))
 }
 fn configured(key: &str) -> bool {
     std::env::var(key).is_ok_and(|s| !s.trim().is_empty())
@@ -539,8 +540,13 @@ async fn cas_start(
     .ok_or_else(|| bad("请选择有效的 CAS 认证源"))?;
     let nonce = Uuid::new_v4().simple().to_string();
     let return_to = cas_return_to(query.return_to.as_deref());
+    let suffix = if source.id == "default" {
+        String::new()
+    } else {
+        format!("/{}", source.id)
+    };
     let mut service_url = url::Url::parse(&format!(
-        "{}/api/v1/auth/cas/callback",
+        "{}/api/v1/auth/cas/callback{suffix}",
         app.public_url.trim_end_matches('/')
     ))
     .map_err(|_| bad("PUBLIC_URL 配置无效"))?;
@@ -570,6 +576,27 @@ async fn cas_callback(
     headers: HeaderMap,
     Query(query): Query<Callback>,
 ) -> Result<(HeaderMap, Redirect)> {
+    complete_cas(&app, &headers, query, "default").await
+}
+
+async fn cas_source_callback(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(source): Path<String>,
+    Query(query): Query<Callback>,
+) -> Result<(HeaderMap, Redirect)> {
+    if source == "default" {
+        return Err(forbidden());
+    }
+    complete_cas(&app, &headers, query, &source).await
+}
+
+async fn complete_cas(
+    app: &App,
+    headers: &HeaderMap,
+    query: Callback,
+    source_id: &str,
+) -> Result<(HeaderMap, Redirect)> {
     let cookie = headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
@@ -580,13 +607,14 @@ async fn cas_callback(
     if cookie != Some(query.state.as_str()) {
         return Err(forbidden());
     }
-    let flow: Option<(String, String, String)> = sqlx::query_as(
-        "DELETE FROM login_flows WHERE nonce=$1 AND expires_at>now() RETURNING service_url,source_id,return_to",
+    let flow: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM login_flows WHERE nonce=$1 AND source_id=$2 AND expires_at>now() RETURNING service_url,return_to",
     )
     .bind(&query.state)
+    .bind(source_id)
     .fetch_optional(&app.db)
     .await?;
-    let (service, source_id, return_to) = flow.ok_or_else(forbidden)?;
+    let (service, return_to) = flow.ok_or_else(forbidden)?;
     let return_to = cas_return_to(Some(&return_to));
     let sources = cas_sources()?;
     let source = sources
@@ -631,8 +659,8 @@ async fn cas_callback(
         }
     }
     let namespace = (source.id != "default").then_some(source.id.as_str());
-    let user = upsert(&app, &username, attrs, namespace).await?;
-    let (headers, _) = session(&app, user).await?;
+    let user = upsert(app, &username, attrs, namespace).await?;
+    let (headers, _) = session(app, user).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
 

@@ -8,6 +8,7 @@ pub fn spec() -> Value {
         ("/auth/ldap", "post", "Identity"),
         ("/auth/cas", "get", "Identity"),
         ("/auth/cas/callback", "get", "Identity"),
+        ("/auth/cas/callback/{source}", "get", "Identity"),
         ("/auth/logout", "post", "Identity"),
         ("/me", "get", "Identity"),
         ("/me/profile", "get patch", "Identity"),
