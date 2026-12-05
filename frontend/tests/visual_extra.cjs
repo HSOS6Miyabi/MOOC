@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -392,12 +392,36 @@ async function main(){
    await snap(teacher,'26-insight-rules');
    await tab(teacher,'学情分析');
    await teacher.getByRole('row').filter({hasText:config.users.student.displayName}).getByRole('button',{name:'查看画像'}).click();
-   const adviceResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/insights/advice'));
-   await teacher.getByRole('button',{name:'生成 AI 教学建议'}).click();
-   const actualAdvice=await (await adviceResponse).json();
+   const advicePath='**/insights/advice';
+   const adviceButton=teacher.getByRole('button',{name:'生成 AI 教学建议',exact:true});
+   await teacher.route(advicePath,route=>route.abort('failed'),{times:1});
+   await adviceButton.click();
+   const adviceError=teacher.locator('.insight-detail-anchor').getByRole('alert').filter({hasText:'无法连接服务器，请重试。'});
+   await adviceError.waitFor();
+   check('advice network failure is visible beside the action and can be retried',await adviceButton.isEnabled());
+   await snap(teacher,'26a-advice-error',adviceError);
+   let releaseAdvice;
+   const gate=new Promise(resolve=>{releaseAdvice=resolve;});
+   const holdAdvice=async route=>{await gate;await route.continue();};
+   await teacher.route(advicePath,holdAdvice);
+   let actualAdvice;
+   try{
+    const adviceResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/insights/advice'));
+    await adviceButton.click();
+    const pendingButton=teacher.getByRole('button',{name:'正在生成教学建议…',exact:true});
+    await pendingButton.waitFor();
+    check('advice generation shows a disabled busy action and an accessible status',await pendingButton.isDisabled()&&await pendingButton.getAttribute('aria-busy')==='true'&&await teacher.locator('.insight-advice-action').getByRole('status').filter({hasText:'正在根据当前学情指标生成辅导措施。'}).isVisible());
+    await snap(teacher,'26c-advice-pending',teacher.locator('.insight-advice-action'));
+    releaseAdvice();
+    actualAdvice=await (await adviceResponse).json();
+   }finally{
+    releaseAdvice();
+    await teacher.unroute(advicePath,holdAdvice);
+   }
    check('grounded advice returns completion risk at configured threshold',actualAdvice.source==='model'&&actualAdvice.items.some(i=>i.kind==='completion'&&i.threshold===100));
    const adviceCard=teacher.locator('.insight-advice-item[data-risk-kind="completion"]');
    await adviceCard.waitFor();
+   check('completed advice restores the action and shows the metric observation time',await adviceButton.isEnabled()&&await adviceButton.getAttribute('aria-busy')==='false'&&await teacher.locator('.insight-advice-meta time').getAttribute('datetime')===actualAdvice.observed_at&&await teacher.locator('.insight-advice-meta').getByText('统计时间：',{exact:false}).isVisible()&&await adviceError.count()===0);
    check('rendered advice includes actual value, threshold and follow-up',await adviceCard.getByText('100.0%',{exact:true}).isVisible()&&await adviceCard.getByText('复查项目：',{exact:true}).isVisible());
    await snap(teacher,'26b-grounded-advice',adviceCard);
    for(const width of [1440,390]){

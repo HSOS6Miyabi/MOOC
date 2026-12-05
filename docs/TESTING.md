@@ -179,7 +179,7 @@ CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v
 
 [真实模型专项 #2](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/job/145289239787) 使用实际 Ollama Qwen 2.5 7B Instruct Q4_K_M 模型及 PostgreSQL 学习记录，通过全部 12 项检查：核对实际完成率、得分率、预警阈值、知识点得分率及样本数，确认模型选择完整有效的辅导措施，检查缺失成绩、恢复学习进度、新成员宽限期和跨班权限。[实际模型与学情指标测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403896971/artifacts/15877259620)。
 
-[CI #415](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403905063) 的 15 项任务全部通过。学情接口回归同时验证无效模型输出时使用规则建议、成绩缺失、风险解除、权限隔离和不向模型发送学生身份及知识点名称。浏览器流程检查结构化教学建议的实际指标、预警阈值、复查项目和桌面及移动端布局。执行入口：`.github/workflows/real-insight-advice.yml`、`tests/real_insight_advice.py`、`tests/dify_insights_http.py`、`frontend/tests/visual_extra.cjs`。R28 已验证。
+[CI #415](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47403905063) 的 15 项任务全部通过。学情接口回归同时验证无效模型输出时使用规则建议、成绩缺失、风险解除、权限隔离和不向模型发送学生身份及知识点名称。浏览器流程检查结构化教学建议的实际指标、预警阈值、复查项目、统计时间、请求执行及失败后的重试交互，并检查桌面及移动端布局。执行入口：`.github/workflows/real-insight-advice.yml`、`tests/real_insight_advice.py`、`tests/dify_insights_http.py`、`frontend/tests/visual_extra.cjs`。R28 已验证。
 
 ## 回收站与附件清理专项（R45）
 
