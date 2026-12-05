@@ -166,22 +166,27 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let enabled: Vec<_> = sources.iter().filter(|source| source.enabled).collect();
     let cas = !enabled.is_empty();
     let ldap = !config.text("LDAP_URL").trim().is_empty();
+    let providers = crate::federation::public_sources(&app).await?;
     if enabled.iter().any(|source| source.id != "default") {
         let entries: Vec<_> = enabled
             .iter()
             .map(|source| json!({"id":source.id,"label":source.label}))
             .collect();
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":true})))
+        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":true,"providers":providers})))
     } else {
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"local":true})))
+        Ok(Json(json!({"cas":cas,"ldap":ldap,"local":true,"providers":providers})))
     }
 }
 
 pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
+    let mut connection = app.db.acquire().await?;
+    session_on(app, user, &mut connection).await
+}
+
+pub(crate) async fn session_on(app: &App, user: User, connection: &mut sqlx::PgConnection) -> Result<(HeaderMap, Json<Value>)> {
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
-    let mut connection = app.db.acquire().await?;
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
         "INSERT INTO sessions(token,user_id,expires_at) VALUES($1,$2,now()+interval '8 hours')",
@@ -208,7 +213,7 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     Ok((headers, Json(json!({"user":user}))))
 }
 
-async fn directory(
+pub(crate) async fn directory(
     config: &RuntimeSettings,
     username: &str,
     password: Option<&str>,
@@ -568,7 +573,7 @@ struct CasStart {
     source: Option<String>,
 }
 
-fn cas_return_to(value: Option<&str>) -> String {
+pub(crate) fn cas_return_to(value: Option<&str>) -> String {
     let Some(path) = value else {
         return "/".into();
     };

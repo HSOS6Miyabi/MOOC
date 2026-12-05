@@ -16,6 +16,12 @@ fn build() -> Value {
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
         ("/auth/admin", "post", "Identity"),
+        ("/admin/identity-providers", "get post", "Administration"),
+        ("/admin/identity-providers/{id}", "patch", "Administration"),
+        ("/admin/identity-providers/{id}/test", "post", "Administration"),
+        ("/auth/ldap/{id}", "post", "Identity"),
+        ("/auth/oidc/{id}", "get", "Identity"),
+        ("/auth/oidc/{id}/callback", "get", "Identity"),
         ("/auth/local", "post", "Identity"),
         ("/admin/local-accounts", "get post", "Administration"),
         ("/admin/local-accounts/{name}/password", "post", "Administration"),

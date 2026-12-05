@@ -14,6 +14,7 @@ mod direct_uploads;
 mod discussion;
 mod domain;
 mod evaluation;
+mod federation;
 mod identity;
 mod insight_advice;
 mod insights;

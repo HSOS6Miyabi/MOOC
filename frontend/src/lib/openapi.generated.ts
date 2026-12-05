@@ -9,6 +9,9 @@ export type ApiPath =
   | "/admin/collections"
   | "/admin/directory"
   | "/admin/identity-merge"
+  | "/admin/identity-providers"
+  | "/admin/identity-providers/{id}"
+  | "/admin/identity-providers/{id}/test"
   | "/admin/jobs"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
@@ -67,8 +70,11 @@ export type ApiPath =
   | "/auth/cas/callback"
   | "/auth/cas/callback/{source}"
   | "/auth/ldap"
+  | "/auth/ldap/{id}"
   | "/auth/local"
   | "/auth/logout"
+  | "/auth/oidc/{id}"
+  | "/auth/oidc/{id}/callback"
   | "/auth/options"
   | "/classes"
   | "/classes/{class}/assessment-statistics"
@@ -149,6 +155,9 @@ export interface ApiMethodMap {
   "/admin/collections": "GET";
   "/admin/directory": "GET";
   "/admin/identity-merge": "POST";
+  "/admin/identity-providers": "GET" | "POST";
+  "/admin/identity-providers/{id}": "PATCH";
+  "/admin/identity-providers/{id}/test": "POST";
   "/admin/jobs": "GET";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
@@ -207,8 +216,11 @@ export interface ApiMethodMap {
   "/auth/cas/callback": "GET";
   "/auth/cas/callback/{source}": "GET";
   "/auth/ldap": "POST";
+  "/auth/ldap/{id}": "POST";
   "/auth/local": "POST";
   "/auth/logout": "POST";
+  "/auth/oidc/{id}": "GET";
+  "/auth/oidc/{id}/callback": "GET";
   "/auth/options": "GET";
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";

@@ -194,8 +194,9 @@ async fn login(
         .bind(&name).execute(&mut *tx).await?;
     let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE id=$1")
         .bind(user_id).fetch_one(&mut *tx).await?;
+    let response = crate::identity::session_on(&app, user, &mut tx).await?;
     tx.commit().await?;
-    crate::identity::session(&app, user).await
+    Ok(response)
 }
 
 async fn revoke_access(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid) -> Result<()> {
@@ -305,11 +306,16 @@ async fn merge(
     if from.3 != to.3 || from.3 == "admin" {
         return Err(bad("仅可合并系统角色相同的非管理员账号"));
     }
-    let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2)) OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND state NOT IN ('completed','cancelled'))")
+    let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed)")
         .bind(source).bind(target).fetch_one(&mut *tx).await?;
     if busy {
         return Err(bad("账号存在进行中的考试、上传或任务，请先完成相关操作"));
     }
+    sqlx::query("SET CONSTRAINTS ALL DEFERRED").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM members a USING members b WHERE a.user_id=$1 AND b.user_id=$2 AND a.class_id=b.class_id AND a.role=b.role AND a.status=b.status").bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM collaborators a USING collaborators b WHERE a.user_id=$1 AND b.user_id=$2 AND a.collection_id=b.collection_id").bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM secure_exam_participants a USING secure_exam_participants b WHERE a.user_id=$1 AND b.user_id=$2 AND a.policy_id=b.policy_id").bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("UPDATE audit_log SET details=details||jsonb_build_object('original_actor_id',$1::uuid) WHERE actor_id=$1").bind(source).execute(&mut *tx).await?;
     revoke_access(&mut tx, source).await?;
     revoke_access(&mut tx, target).await?;
     sqlx::query("INSERT INTO identity_aliases(account_name,identity_source,user_id) VALUES($1,$2,$3)")
