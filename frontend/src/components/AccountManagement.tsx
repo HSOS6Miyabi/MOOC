@@ -3,7 +3,7 @@ import {request} from '../lib/api';
 import Modal from './Modal';
 import {Empty,ErrorMessage} from './ui';
 
-export type AccountRecord={id:string;username:string;display_name:string;platform_role:string;department?:string;student_no?:string};
+export type AccountRecord={id:string;username:string;display_name:string;platform_role:string;department?:string;student_no?:string;enabled?:boolean};
 export type AccountAction={kind:'create'}|{kind:'identities'|'merge';user:AccountRecord};
 type Identity={account_name:string;identity_source:string};
 const roles:Record<string,string>={student:'学生',teacher:'教师',admin:'管理员'};
@@ -27,7 +27,7 @@ export default function AccountManagement({action,onClose,onSaved}:{action:Accou
  async function search(){
   if(!source||!query.trim())return;
   setBusy(true);setError('');setTarget(null);setTargetIdentities([]);setConfirmMerge(false);
-  try{const value=await request<{items:AccountRecord[]}>(`/admin/directory?${new URLSearchParams({search:query,filter:source.platform_role,page:'1'})}`);setCandidates(value.items.filter(u=>u.id!==source.id&&u.platform_role===source.platform_role));setSearched(true);}
+  try{const value=await request<{items:AccountRecord[]}>(`/admin/directory?${new URLSearchParams({search:query,filter:source.platform_role,page:'1'})}`);setCandidates(value.items.filter(u=>u.id!==source.id&&u.platform_role===source.platform_role&&u.enabled!==false));setSearched(true);}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  async function choose(id:string){

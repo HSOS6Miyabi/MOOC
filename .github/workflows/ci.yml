@@ -470,7 +470,7 @@ jobs:
           mkdir -p .local/storage-core
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout .local/smtp-key.pem -out .local/smtp-cert.pem -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"
           nohup python3 tests/mock_identity_providers.py --cas-port 18316 --ldap-port 18317 --username "$SMARTCOURSE_TEST_LDAP_USER" >.local/identity-mock.log 2>&1 &
-          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18303 CURL_CA_BUNDLE="$GITHUB_WORKSPACE/.local/smtp-cert.pem" PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-core" CAS_URL="$CAS_URL" LDAP_URL="$LDAP_URL" LDAP_BASE_DN="$LDAP_BASE_DN" LDAP_ALLOW_INSECURE="$LDAP_ALLOW_INSECURE" LDAP_CAS_ATTRIBUTE="$LDAP_CAS_ATTRIBUTE" RUST_LOG=warn target/debug/smartcourse >.local/core-api.log 2>&1 &
+          nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" BIND_ADDRESS=127.0.0.1:18303 CURL_CA_BUNDLE="$GITHUB_WORKSPACE/.local/smtp-cert.pem" IDENTITY_CA_FILE="$GITHUB_WORKSPACE/.local/smtp-cert.pem" PUBLIC_URL=http://localhost:5173 STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-core" CAS_URL="$CAS_URL" LDAP_URL="$LDAP_URL" LDAP_BASE_DN="$LDAP_BASE_DN" LDAP_ALLOW_INSECURE="$LDAP_ALLOW_INSECURE" LDAP_CAS_ATTRIBUTE="$LDAP_CAS_ATTRIBUTE" RUST_LOG=warn target/debug/smartcourse >.local/core-api.log 2>&1 &
           for i in {1..90}; do
             if curl -fsS http://127.0.0.1:18316/login >/dev/null && curl -fsS http://127.0.0.1:18303/api/v1/health >/dev/null && curl -fsS http://127.0.0.1:18303/ >/dev/null; then
               exit 0
@@ -505,6 +505,8 @@ jobs:
         run: ./tests/assessment_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL -WorkerExecutable 'target/debug/smartcourse'
       - name: Verify institution accounts, templates and scheduled reports
         run: python3 tests/institution_management.integration.py http://127.0.0.1:18303 target/debug/smartcourse
+      - name: Verify signed OIDC authentication and SAML broker protocol
+        run: python3 tests/federation_oidc.integration.py http://127.0.0.1:18303 .local/smtp-cert.pem .local/smtp-key.pem
       - name: Upload core HTTP logs
         if: always()
         uses: actions/upload-artifact@v6
@@ -710,6 +712,12 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/platform_management_e2e.cjs
+      - name: Verify institutional account, identity, template and report interfaces
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/institution_management_e2e.cjs
       - name: Upload course assistant and evaluation screenshots
         if: always()
         uses: actions/upload-artifact@v6

@@ -1,0 +1,163 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {createCapture}=require('./visual_capture.cjs');
+const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
+const db=process.env.DATABASE_URL;
+const capture=createCapture('institution-management');
+const roles=['admin','teacher','student'];
+const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
+const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
+const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID();
+const suffix=classId.slice(0,8),className='机构教学班 '+suffix,studentName='机构测试学生 '+suffix,localName='local-ui-'+suffix;
+const password='Institution-ui-2026!';
+const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
+let browser,checks=0;
+function check(condition,message){assert(condition,message);checks++;console.log('[check] '+message);}
+async function api(role,path,method='GET',data){
+ const response=await fetch(origin+'/api/v1'+path,{method,headers:{cookie:'smartcourse_session='+cookies[role],origin,'content-type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
+ const raw=await response.text();assert.equal(response.status,200,method+' '+path+' '+raw);return JSON.parse(raw);
+}
+async function open(role){
+ const context=await browser.newContext({viewport:{width:1440,height:900}});
+ if(role)await context.addCookies([{name:'smartcourse_session',value:cookies[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
+ const page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(25000);page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>void d.accept());
+ await page.goto(origin);
+ if(role)await page.locator('.shell').waitFor();
+ return {page,context,errors};
+}
+async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
+async function searchUser(page,name){
+ await page.getByPlaceholder('姓名、账号、学号或院系').fill(name);
+ await page.getByRole('button',{name:'查询',exact:true}).click();
+ return page.getByRole('row').filter({hasText:name});
+}
+async function snap(page,name){
+ for(const [width,height] of [[1440,900],[390,844]]){
+  await page.setViewportSize({width,height});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+  const geometry=await page.evaluate(()=>{
+   const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';};
+   const controls=[...document.querySelectorAll('main input,main textarea,main select,main button')].filter(e=>visible(e)&&!e.closest('.table-scroll,.tabs,dialog,.ai-window'));
+   return {width:document.documentElement.scrollWidth,viewport:innerWidth,overflow:controls.filter(e=>{const r=e.getBoundingClientRect();return r.left<-2||r.right>innerWidth+2;}).map(e=>e.getAttribute('aria-label')||e.textContent||e.tagName)};
+  });
+  check(geometry.width<=width+1,name+' fits '+width+'px viewport: '+JSON.stringify(geometry));
+  check(geometry.overflow.length===0,name+' form controls remain visible: '+JSON.stringify(geometry.overflow));
+  await capture(page,name+'-'+width);
+  // Compact viewport images supplement full-page screenshot artifacts for visual review.
+  const image=await page.screenshot({type:'jpeg',quality:43,animations:'disabled',scale:'css'});
+  const thumbnail=await page.evaluate(async source=>{
+   const im=new Image();im.src='data:image/jpeg;base64,'+source;await im.decode();
+   const canvas=document.createElement('canvas'),scale=Math.min(1,800/im.width);
+   canvas.width=Math.round(im.width*scale);canvas.height=Math.round(im.height*scale);
+   canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
+   return canvas.toDataURL('image/webp',0.55).split(',')[1];
+  },image.toString('base64'));
+  const parts=thumbnail.match(/.{1,3500}/g)||[];
+  parts.forEach((part,index)=>console.log('INSTITUTION_IMAGE '+name+'-'+width+' '+index+'/'+parts.length+' '+part));
+ }
+ await page.setViewportSize({width:1440,height:900});
+}
+async function main(){
+ assert(db);
+ const end=new Date().toISOString().slice(0,10),start=new Date(Date.now()-3*86400000).toISOString().slice(0,10),when=start+'T10:00:00Z';
+ sql(roles.map(role=>"INSERT INTO users(id,username,display_name,platform_role,department,student_no) VALUES ('"+users[role]+"','institution-ui-"+role+"-"+suffix+"','"+(role==='student'?studentName:'机构测试 '+role)+"','"+role+"','软件学院','IM"+suffix+"'); INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+cookies[role]+"','"+users[role]+"',now()+interval '1 hour');").join('\n')+
+ "INSERT INTO classes(id,owner_id,name,created_at) VALUES ('"+classId+"','"+users.teacher+"','"+className+"','"+when+"');"+
+ "INSERT INTO members(class_id,user_id,role,status,joined_at) VALUES ('"+classId+"','"+users.teacher+"','teacher','active','"+when+"'),('"+classId+"','"+users.student+"','student','active','"+when+"');"+
+ "INSERT INTO assessments(id,class_id,title,mode,published,config,created_at) VALUES ('"+assessmentId+"','"+classId+"','机构考核','homework',true,jsonb_build_object('closes_at',now()-interval '1 day'),'"+when+"');"+
+ "INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"points\":100}]',86,now()-interval '1 day','"+when+"','institution-ui');");
+ browser=await chromium.launch({headless:true});
+ const admin=await open('admin'),p=admin.page;
+ await p.getByRole('button',{name:'系统管理',exact:true}).click();
+ await tab(p,'用户与角色');
+ await p.getByRole('button',{name:'新增本地账号',exact:true}).click();
+ await p.getByLabel('登录账号',{exact:true}).fill(localName);
+ await p.getByLabel('姓名',{exact:true}).fill('本地学生 '+suffix);
+ await p.getByLabel('新密码',{exact:true}).fill(password);
+ await p.getByLabel('确认新密码',{exact:true}).fill(password);
+ await snap(p,'01-local-create');
+ await p.getByRole('button',{name:'创建账号',exact:true}).click();
+ await p.getByText('本地账号已创建。',{exact:true}).waitFor();
+ const row=await searchUser(p,localName);
+ await row.getByRole('button',{name:'登录身份',exact:true}).click();
+ await p.getByRole('heading',{name:'重置本地密码',exact:true}).waitFor();
+ await snap(p,'02-identities');
+ await p.getByRole('button',{name:'关闭',exact:true}).click();
+ const anon=await open(null),a=anon.page;
+ await a.getByLabel('本地账号',{exact:true}).waitFor({timeout:10000}).catch(async()=>{await a.getByRole('button',{name:'使用本地账号登录',exact:true}).click();});
+ await a.getByLabel('本地账号',{exact:true}).fill(localName);
+ await a.getByLabel('密码',{exact:true}).fill(password);
+ await snap(a,'03-local-login');
+ await a.locator('form').getByRole('button',{name:/登录/}).filter({hasText:/登录/}).first().click();
+ await a.locator('.shell').waitFor();
+ check(await a.getByRole('button',{name:'系统管理',exact:true}).count()===0,'local student cannot see administrator navigation');
+ const record=(await api('admin','/admin/directory?search='+encodeURIComponent(localName))).items.find(u=>u.username==='local:'+localName);
+ check(!!record,'created local account appears in directory');
+ await row.getByRole('button',{name:'合并账号',exact:true}).click();
+ await p.getByLabel('查找保留账号',{exact:true}).fill(studentName);
+ await p.getByRole('button',{name:'查找',exact:true}).click();
+ await p.getByLabel('保留账号',{exact:true}).selectOption(users.student);
+ await p.getByLabel(/确认将 .*合并至/).check();
+ await snap(p,'04-merge');
+ await p.getByRole('button',{name:'确认合并',exact:true}).click();
+ await p.getByText('账号已合并，所有已绑定身份使用保留账号登录。',{exact:true}).waitFor();
+ await tab(p,'运行配置');
+ await p.getByRole('button',{name:'OIDC / SAML / 独立 LDAP',exact:true}).click();
+ await p.getByRole('button',{name:'添加认证源',exact:true}).click();
+ await p.getByLabel('认证源名称',{exact:true}).fill('OIDC UI '+suffix);
+ await p.getByLabel('OIDC Issuer',{exact:true}).fill('https://id.example.test/'+suffix);
+ await p.getByLabel('客户端 ID',{exact:true}).fill('school');
+ await p.getByLabel('客户端密钥',{exact:true}).fill('fixture-only');
+ await snap(p,'05-oidc-source');
+ await p.getByRole('button',{name:'保存认证源',exact:true}).click();
+ const providerRow=p.getByRole('row').filter({hasText:'OIDC UI '+suffix});
+ await providerRow.getByRole('button',{name:'编辑',exact:true}).click();
+ check(await p.getByLabel('客户端密钥',{exact:true}).inputValue()==='','saved client secret remains hidden');
+ await p.getByRole('button',{name:'取消',exact:true}).click();
+ await snap(p,'06-identity-list');
+ const teacher=await open('teacher'),t=teacher.page;
+ await t.getByRole('button',{name:'课程模板',exact:true}).click();
+ await t.getByRole('button',{name:'创建模板',exact:true}).click();
+ await t.getByLabel('模板名称',{exact:true}).fill('标准课程 '+suffix);
+ await t.getByLabel('来源教学班',{exact:true}).selectOption(classId);
+ await t.getByLabel('说明',{exact:true}).fill('保留教学资源及考核配置');
+ await snap(t,'07-template-create');
+ await t.getByRole('button',{name:'保存模板',exact:true}).click();
+ await t.getByText('课程模板已创建。',{exact:true}).waitFor();
+ await t.getByRole('row').filter({hasText:'标准课程 '+suffix}).getByRole('button',{name:'使用模板',exact:true}).click();
+ await t.getByLabel('新教学班名称',{exact:true}).fill('复制教学班 '+suffix);
+ await snap(t,'08-template-use');
+ await t.getByRole('button',{name:'创建新教学班',exact:true}).click();
+ await t.getByText('新教学班已创建，考核以草稿状态保存。',{exact:true}).waitFor();
+ check(sql("SELECT count(*) FROM classes WHERE owner_id='"+users.teacher+"' AND name='复制教学班 "+suffix+"'")==='1','template instantiates a new class');
+ await snap(t,'09-template-list');
+ await tab(p,'教学报表');
+ await p.getByRole('button',{name:'生成自定义报表',exact:true}).click();
+ await p.getByLabel('名称',{exact:true}).fill('教学报告 '+suffix);
+ await p.getByLabel('开始日期',{exact:true}).fill(start);
+ await p.getByLabel('结束日期（不含当天）',{exact:true}).fill(end);
+ await p.getByLabel('统计时区',{exact:true}).fill('UTC');
+ await p.getByLabel('搜索教学班',{exact:true}).fill(className);
+ await p.getByRole('button',{name:'搜索',exact:true}).click();
+ await p.getByLabel('统计范围',{exact:true}).selectOption(classId);
+ await snap(p,'10-report-create');
+ await p.getByRole('button',{name:'生成报表',exact:true}).click();
+ await p.getByRole('button',{name:'返回报表列表',exact:true}).waitFor();
+ await snap(p,'11-report-overview');
+ await tab(p,'考核与成绩');
+ await p.getByRole('region',{name:'各项考核统计',exact:true}).waitFor();
+ check(await p.getByRole('region',{name:'各项考核统计',exact:true}).getByText('机构考核',{exact:true}).count()===1,'assessment appears in generated report');
+ await snap(p,'12-report-assessment');
+ await tab(p,'AI 助教');
+ await snap(p,'13-report-ai');
+ const download=p.waitForEvent('download');
+ await p.getByRole('button',{name:'导出完整报表 JSON',exact:true}).click();
+ check((await download).suggestedFilename().endsWith('.json'),'complete report download works');
+ for(const c of [admin,teacher,anon]){check(c.errors.length===0,'no browser runtime errors: '+c.errors.join(';'));await c.context.close();}
+ console.log('INSTITUTION_MANAGEMENT_CHECKS:'+checks);
+}
+main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{await browser?.close();});

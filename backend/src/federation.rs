@@ -150,12 +150,17 @@ async fn create(
     if label.chars().count() > 100 {
         return Err(bad("认证源名称过长"));
     }
-    let settings = &body["settings"];
-    validate_settings(protocol, settings)?;
+    let raw = &body["settings"];
+    validate_settings(protocol, raw)?;
+    let settings = if protocol == "ldap" {
+        RuntimeSettings::ldap_provider_values(raw)?
+    } else {
+        raw.clone()
+    };
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO identity_providers(id,protocol,label,settings,revision) VALUES($1,$2,$3,$4,$5)")
-        .bind(id).bind(protocol).bind(label).bind(settings).bind(Uuid::new_v4()).execute(&mut *tx).await?;
+        .bind(id).bind(protocol).bind(label).bind(&settings).bind(Uuid::new_v4()).execute(&mut *tx).await?;
     audit(
         &mut tx,
         actor.id,
@@ -180,7 +185,11 @@ async fn update(
         return Err(bad("认证源名称无效"));
     }
     let enabled = body["enabled"].as_bool().unwrap_or(old.enabled);
-    let mut settings = old.settings.clone();
+    let mut settings = if old.protocol == "ldap" {
+        RuntimeSettings::ldap_provider_values(&old.settings)?
+    } else {
+        old.settings.clone()
+    };
     if let Some(patch) = body["settings"].as_object() {
         for (key, value) in patch {
             if key.ends_with("_configured") {
@@ -194,7 +203,7 @@ async fn update(
                     | "LDAP_BASE_DN"
                     | "LDAP_IDENTITY_ATTRIBUTE"
                     | "idp_hint"
-            ) && old.settings.get(key) != Some(value)
+            ) && settings.get(key) != Some(value)
             {
                 return Err(bad("认证源身份标识配置不可修改，请新建认证源"));
             }

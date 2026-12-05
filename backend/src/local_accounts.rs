@@ -382,7 +382,9 @@ async fn merge(
     let busy: bool = sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL OR active_restricted_exam($2) IS NOT NULL OR EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed) OR EXISTS(SELECT 1 FROM ai_model_usage WHERE user_id IN ($1,$2) AND status='pending' AND created_at>now()-interval '15 minutes') OR EXISTS(SELECT 1 FROM user_notifications WHERE user_id IN ($1,$2) AND email_status='sending')")
         .bind(source).bind(target).fetch_one(&mut *tx).await?;
     if busy {
-        return Err(bad("账号存在进行中的考试、上传、AI 请求或后台任务，请先完成相关操作"));
+        return Err(bad(
+            "账号存在进行中的考试、上传、AI 请求或后台任务，请先完成相关操作",
+        ));
     }
     sqlx::query("SET CONSTRAINTS ALL DEFERRED")
         .execute(&mut *tx)
@@ -391,8 +393,13 @@ async fn merge(
     sqlx::query("DELETE FROM collaborators a USING collaborators b WHERE a.user_id=$1 AND b.user_id=$2 AND a.collection_id=b.collection_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM secure_exam_participants a USING secure_exam_participants b WHERE a.user_id=$1 AND b.user_id=$2 AND a.policy_id=b.policy_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("UPDATE audit_log SET details=details||jsonb_build_object('original_actor_id',$1::uuid) WHERE actor_id=$1").bind(source).execute(&mut *tx).await?;
-    sqlx::query("SELECT id FROM user_notifications WHERE user_id IN ($1,$2) ORDER BY id FOR UPDATE")
-        .bind(source).bind(target).fetch_all(&mut *tx).await?;
+    sqlx::query(
+        "SELECT id FROM user_notifications WHERE user_id IN ($1,$2) ORDER BY id FOR UPDATE",
+    )
+    .bind(source)
+    .bind(target)
+    .fetch_all(&mut *tx)
+    .await?;
     let sending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_notifications WHERE user_id IN ($1,$2) AND email_status='sending')")
         .bind(source).bind(target).fetch_one(&mut *tx).await?;
     if sending {
@@ -405,7 +412,9 @@ async fn merge(
     sqlx::query("INSERT INTO ai_daily_quotas(scope,subject,requests,tokens) SELECT scope,$2::uuid::text,requests,tokens FROM ai_daily_quotas WHERE scope='user' AND subject=$1::uuid::text ON CONFLICT(scope,subject) DO UPDATE SET requests=LEAST(ai_daily_quotas.requests,EXCLUDED.requests),tokens=LEAST(ai_daily_quotas.tokens,EXCLUDED.tokens)")
         .bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM ai_daily_quotas WHERE scope='user' AND subject=$1::uuid::text")
-        .bind(source).execute(&mut *tx).await?;
+        .bind(source)
+        .execute(&mut *tx)
+        .await?;
     revoke_access(&mut tx, source).await?;
     revoke_access(&mut tx, target).await?;
     sqlx::query(

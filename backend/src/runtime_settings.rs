@@ -45,6 +45,10 @@ impl RuntimeSettings {
         Ok(Self { values })
     }
 
+    pub(crate) fn ldap_provider_values(raw: &Value) -> Result<Value> {
+        Ok(Value::Object(Self::isolated_ldap(raw)?.values))
+    }
+
     fn value(&self, key: &str) -> Value {
         let descriptor = field(key).expect("known runtime setting");
         if let Some(value) = self.values.get(key) {
