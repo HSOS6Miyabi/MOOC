@@ -37,16 +37,25 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 
 ## CAS
 
-| 变量 | 用途 |
-| --- | --- |
-| CAS_URL | CAS 服务根地址 |
-| CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 2 可配置 serviceValidate |
+| 配置项 | 含义 |
+|---|---|
+| CAS_URL | 原有 CAS 认证源的服务根地址 |
+| CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 2.0 使用 serviceValidate，CAS 1.0 使用 validate |
+| CAS_SOURCES_JSON | 多个独立 CAS 认证源的 JSON 数组；每项包含 id、label、url，可选 validation_path 和 attributes |
 
-CAS 应注册 PUBLIC_URL 下的 /api/v1/auth/cas/callback 服务地址，并兼容 state 查询参数。登录流程记录一次性状态，有效期 5 分钟；票据由后端向配置的 CAS 验证。
+Casdoor 的 CAS 服务根地址为 `https://<Casdoor 域名>/cas/<组织名称>/<应用名称>`。在 Casdoor 应用的 Redirect URLs 中登记 `PUBLIC_URL/api/v1/auth/cas/callback`，使用 CAS 应用类型或允许 CAS 的应用。登录流程在服务端保存认证源、邀请返回地址和一次性状态；CAS service 只携带 state 参数，有效期为 5 分钟。
 
-CAS 资料映射使用 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE，默认属性名与 LDAP 一致。优先保留 CAS 已提供的资料，LDAP 补充缺失项。LDAP 查询暂时不可用时保留本站既有资料。
+多认证源示例：
 
-LDAP 和 CAS 使用相同的机构账号标识，本站 admin 名称保留给应急管理员。IDENTITY_SYNC_MODE 默认 refresh；机构需要保留本站人工维护资料时可选 fill_missing 或 preserve。生产部署前仍需使用目标目录与 CAS 完成实际接入验证。
+```dotenv
+CAS_SOURCES_JSON='[{"id":"university","label":"大学统一身份认证","url":"https://id.example.edu/cas/university/smartcourse","validation_path":"p3/serviceValidate","attributes":{"employeeNumber":"studentId","departmentNumber":"affiliation"}},{"id":"institute","label":"研究所统一身份认证","url":"https://sso.example.org/cas","validation_path":"serviceValidate"}]'
+```
+
+认证源 ID 必须唯一且保持稳定，可使用小写英文字母、数字和连字符。新增认证源的账号按认证源 ID 与 CAS principal 区分，账号形式为 `cas:university:alice`；不同认证源的同名用户具有独立内部账号和权限。原有 CAS_URL 配置与 LDAP 保持原有账号关联方式。LDAP 只设置一组连接配置。
+
+CAS 属性默认识别 displayName、mail/email、employeeNumber/studentNo/studentNumber、departmentNumber/department/ou、phone/telephoneNumber/mobile，也可通过 attributes 指定对应字段。支持 Casdoor 的嵌套命名属性。原有 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE 继续用于 CAS_URL；LDAP 可补充原有 CAS 源中缺失的资料。
+
+IDENTITY_SYNC_MODE 控制未手动修改字段的同步。用户自行保存姓名、电子邮箱、联系电话和个人简介，系统管理员可维护学号、工号、院系及其他个人资料。手动保存的字段在后续登录时保留。登录账号、系统角色和认证源标识独立管理。生产环境应使用 HTTPS。
 
 ## 媒体 Worker
 

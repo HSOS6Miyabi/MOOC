@@ -11,9 +11,11 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use std::collections::HashSet;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -56,7 +58,10 @@ fn parse_sources(raw: &str) -> anyhow::Result<Vec<CasSource>> {
                 && source.id.len() <= 40
                 && source.id != "default"
                 && source.id != "legacy"
-                && source.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                && source
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
                 && ids.insert(&source.id),
             "invalid or duplicate CAS source ID"
         );
@@ -318,9 +323,16 @@ fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<Strin
                 }
             }
             Event::End(_) => {
-                if active.as_ref().is_some_and(|(_, _, depth)| *depth == stack.len()) {
+                if active
+                    .as_ref()
+                    .is_some_and(|(_, _, depth)| *depth == stack.len())
+                {
                     let (key, value, _) = active.take().unwrap();
-                    let destination = if stack.len() == 5 { &mut named_attrs } else { &mut attrs };
+                    let destination = if stack.len() == 5 {
+                        &mut named_attrs
+                    } else {
+                        &mut attrs
+                    };
                     destination.entry(key).or_default().push(value.trim().into());
                 }
                 stack.pop();
@@ -381,7 +393,10 @@ fn parse_cas_response(
         if lines.next() != Some("yes") {
             return Err(forbidden());
         }
-        let username = lines.next().filter(|name| !name.trim().is_empty()).ok_or_else(forbidden)?;
+        let username = lines
+            .next()
+            .filter(|name| !name.trim().is_empty())
+            .ok_or_else(forbidden)?;
         return Ok((username.to_string(), HashMap::new()));
     }
     #[derive(Deserialize)]
@@ -498,9 +513,16 @@ async fn cas_start(
     let source = if let Some(id) = query.source.as_deref() {
         sources.iter().find(|source| source.id == id)
     } else {
-        sources.iter().find(|source| source.id == "default").or_else(|| {
-            if sources.len() == 1 { sources.first() } else { None }
-        })
+        sources
+            .iter()
+            .find(|source| source.id == "default")
+            .or_else(|| {
+                if sources.len() == 1 {
+                    sources.first()
+                } else {
+                    None
+                }
+            })
     }
     .ok_or_else(|| bad("请选择有效的 CAS 认证源"))?;
     let nonce = Uuid::new_v4().simple().to_string();
@@ -511,16 +533,8 @@ async fn cas_start(
     ))
     .map_err(|_| bad("PUBLIC_URL 配置无效"))?;
     service_url.query_pairs_mut().append_pair("state", &nonce);
-    if source.id != "default" {
-        service_url.query_pairs_mut().append_pair("source", &source.id);
-    }
-    if return_to != "/" {
-        service_url
-            .query_pairs_mut()
-            .append_pair("return_to", &return_to);
-    }
     let service = service_url.to_string();
-    sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at) VALUES($1,$2,now()+interval '5 minutes')").bind(&nonce).bind(&service).execute(&app.db).await?;
+    sqlx::query("INSERT INTO login_flows(nonce,service_url,expires_at,source_id,return_to) VALUES($1,$2,now()+interval '5 minutes',$3,$4)").bind(&nonce).bind(&service).bind(&source.id).bind(&return_to).execute(&app.db).await?;
     let mut url = url::Url::parse(&format!("{}/login", source.url.trim_end_matches('/')))
         .map_err(|_| bad("CAS 地址无效"))?;
     url.query_pairs_mut().append_pair("service", &service);
@@ -554,29 +568,19 @@ async fn cas_callback(
     if cookie != Some(query.state.as_str()) {
         return Err(forbidden());
     }
-    let service: Option<String> = sqlx::query_scalar(
-        "DELETE FROM login_flows WHERE nonce=$1 AND expires_at>now() RETURNING service_url",
+    let flow: Option<(String, String, String)> = sqlx::query_as(
+        "DELETE FROM login_flows WHERE nonce=$1 AND expires_at>now() RETURNING service_url,source_id,return_to",
     )
     .bind(&query.state)
     .fetch_optional(&app.db)
     .await?;
-    let service = service.ok_or(forbidden())?;
-    let return_to = url::Url::parse(&service)
-        .ok()
-        .and_then(|url| {
-            url.query_pairs()
-                .find(|(key, _)| key == "return_to")
-                .map(|(_, value)| cas_return_to(Some(value.as_ref())))
-        })
-        .unwrap_or_else(|| "/".into());
-    let source_id = url::Url::parse(&service)
-        .map_err(|_| forbidden())?
-        .query_pairs()
-        .find(|(key, _)| key == "source")
-        .map(|(_, value)| value.into_owned())
-        .unwrap_or_else(|| "default".into());
+    let (service, source_id, return_to) = flow.ok_or_else(forbidden)?;
+    let return_to = cas_return_to(Some(&return_to));
     let sources = cas_sources()?;
-    let source = sources.iter().find(|source| source.id == source_id).ok_or_else(forbidden)?;
+    let source = sources
+        .iter()
+        .find(|source| source.id == source_id)
+        .ok_or_else(forbidden)?;
     let endpoint = &source.validation_path;
     let response = app
         .http

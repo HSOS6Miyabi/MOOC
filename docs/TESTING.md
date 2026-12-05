@@ -164,3 +164,7 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 ## Dify 与实际模型联合测试
 
 [Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
+
+## Casdoor、个人资料与管理员管理专项
+
+CI 的 Casdoor authentication, user profiles and administration 任务使用独立 Casdoor v4.34.0、PostgreSQL 17、SmartCourse 和 Chromium。测试脚本为 `tests/casdoor_identity_e2e.cjs`。覆盖 CAS 1.0、2.0、3.0 的实际服务登录、多认证源同名账号隔离、个人资料更新与重新登录、管理员资料编辑、非成员管理员教学班与课程集访问、普通用户权限限制，以及桌面与移动端截图和页面宽度检查。报告、日志和截图保存在 `casdoor-identity-regression` CI 构建产物中。当前状态：待测试。

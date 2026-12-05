@@ -161,3 +161,7 @@ PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、
 ## Dify 与实际模型联合测试
 
 [Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
+
+## 身份认证与管理员资料管理
+
+状态：待测试。支持 CAS 1.0、2.0、3.0 票据验证及 Casdoor 的标准和嵌套命名属性；支持按认证源选择登录，新增认证源使用独立账号标识，LDAP 维持单一配置。个人资料支持持久化编辑，管理员可编辑用户资料及直接进入任意教学班管理和课程集、资料集管理。新增独立 Casdoor 实际服务器集成、权限检查及 Playwright 桌面和移动端截图测试。测试结果以对应 CI 任务为准。

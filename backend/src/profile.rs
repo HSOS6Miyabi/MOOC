@@ -63,7 +63,12 @@ struct ProfileUpdate {
     bio: Option<String>,
 }
 
-fn checked(value: Option<String>, limit: usize, label: &str, required: bool) -> Result<Option<String>> {
+fn checked(
+    value: Option<String>,
+    limit: usize,
+    label: &str,
+    required: bool,
+) -> Result<Option<String>> {
     value
         .map(|value| {
             let value = value.trim().to_string();
@@ -95,7 +100,9 @@ async fn update(
     let email = checked(body.email, 254, "电子邮箱", false)?;
     if let Some(value) = &email {
         if !value.is_empty()
-            && (!value.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
+            && (!value.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+            })
                 || value.chars().any(char::is_whitespace))
         {
             return Err(bad("电子邮箱格式无效"));
@@ -105,7 +112,7 @@ async fn update(
     let department = checked(body.department, 200, "院系或部门", false)?;
     let phone = checked(body.phone, 80, "联系电话", false)?;
     let bio = checked(body.bio, 2000, "个人简介", false)?;
-    let fields: Vec<&str> = [
+    let fields: Vec<String> = [
         ("display_name", &name),
         ("email", &email),
         ("student_no", &student_no),
@@ -114,7 +121,7 @@ async fn update(
         ("bio", &bio),
     ]
     .into_iter()
-    .filter_map(|(key, value)| value.as_ref().map(|_| key))
+    .filter_map(|(key, value)| value.as_ref().map(|_| key.to_string()))
     .collect();
     if fields.is_empty() {
         return profile(app, target).await;
@@ -134,7 +141,11 @@ async fn update(
     if updated.rows_affected() == 0 {
         return Err(missing());
     }
-    let action = if admin { "admin_profile_updated" } else { "profile_updated" };
+    let action = if admin {
+        "admin_profile_updated"
+    } else {
+        "profile_updated"
+    };
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,$3,$4)")
         .bind(Uuid::new_v4())
         .bind(actor)
