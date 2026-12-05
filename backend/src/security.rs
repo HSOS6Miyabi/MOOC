@@ -58,7 +58,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             login_ip_limit: 1000,
-            login_account_limit: 60,
+            login_account_limit: 20,
             login_window_seconds: 60,
             trusted_proxies: vec![],
             session_hours: 8,
@@ -226,7 +226,16 @@ async fn update_policy(
     if before != body.policy {
         sqlx::query("UPDATE system_settings SET value=$1,updated_by=$2,updated_at=now() WHERE key='security'")
             .bind(json!(body.policy)).bind(user.id).execute(&mut *tx).await?;
-        audit(&mut tx, user.id, "admin_security_policy_updated", json!({"before":before,"after":body.policy})).await?;
+        let shortened = if body.policy.token_max_days < before.token_max_days {
+            sqlx::query("UPDATE integration_tokens SET expires_at=created_at+make_interval(days=>$1) WHERE revoked_at IS NULL AND expires_at>created_at+make_interval(days=>$1)")
+                .bind(body.policy.token_max_days)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+        } else {
+            0
+        };
+        audit(&mut tx, user.id, "admin_security_policy_updated", json!({"before":before,"after":body.policy,"tokens_shortened":shortened})).await?;
     }
     tx.commit().await?;
     Ok(Json(json!(body.policy)))
@@ -298,7 +307,7 @@ async fn records(
         "tokens" => (
             "integration_tokens t JOIN users u ON u.id=t.user_id",
             "jsonb_build_object('id',t.id,'user_id',u.id,'username',u.username,'display_name',u.display_name,'name',t.name,'created_at',t.created_at,'expires_at',t.expires_at,'revoked_at',t.revoked_at,'read_only',t.read_only,'active',t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now())",
-            "strpos(lower(u.username||' '||u.display_name||' '||t.name),lower($1))>0 AND ($2='' OR ($2='revoked' AND t.revoked_at IS NOT NULL) OR ($2='expired' AND t.revoked_at IS NULL AND t.expires_at<=now()) OR ($2='valid' AND t.revoked_at IS NULL AND t.expires_at>now()))",
+            "strpos(lower(u.username||' '||u.display_name||' '||t.name),lower($1))>0 AND ($2='' OR ($2='revoked' AND t.revoked_at IS NOT NULL) OR ($2='expired' AND t.revoked_at IS NULL AND NOT (t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now())) OR ($2='valid' AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()))",
             "t.created_at DESC,t.id",
         ),
         "logins" => (
@@ -490,11 +499,13 @@ pub async fn observe(
     let agent = session_agent(request.headers());
     let mut username = if method == "admin" { "admin".to_owned() } else { String::new() };
     let ip_allowed = rate(&app, &format!("ip:{ip}"), policy.login_ip_limit, policy.login_window_seconds).await?;
-    if ip_allowed && method == "ldap" {
+    if ip_allowed && matches!(method, "ldap" | "admin") {
         let (parts, body) = request.into_parts();
         let bytes = to_bytes(body, 64*1024).await.map_err(|_| bad("登录请求过大"))?;
-        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-            username = limited(value["username"].as_str().unwrap_or("").trim(), 200);
+        if method == "ldap" {
+            if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+                username = limited(value["username"].as_str().unwrap_or("").trim(), 200);
+            }
         }
         request = Request::from_parts(parts, Body::from(bytes));
     }
@@ -556,7 +567,6 @@ async fn cleanup(app: &App, policy: &Policy, actor: Option<Uuid>) -> Result<Valu
     }
     let sessions = sqlx::query("DELETE FROM sessions WHERE expires_at<=now()").execute(&mut *tx).await?.rows_affected();
     result.insert("expired_sessions".into(), json!(sessions));
-    sqlx::query("DELETE FROM security_login_limits WHERE started_at<now()-interval '2 hours'").execute(&mut *tx).await?;
     sqlx::query("UPDATE security_cleanup_state SET last_cleanup=now() WHERE singleton").execute(&mut *tx).await?;
     let result = Value::Object(result);
     if let Some(actor) = actor {
@@ -573,6 +583,9 @@ async fn manual_cleanup(State(app): State<Arc<App>>, headers: HeaderMap) -> Resu
 
 async fn scheduled(app: &App) -> Result<()> {
     let policy = load(app).await?;
+    sqlx::query("DELETE FROM security_login_limits WHERE started_at<now()-interval '2 hours'")
+        .execute(&app.db)
+        .await?;
     if policy.alerts_enabled && policy.alert_failed_jobs {
         sqlx::query("INSERT INTO security_alerts(kind,dedup_key,message,created_at,last_seen) SELECT 'job_failed',id::text||':'||updated_at::text,'后台任务失败：'||kind||' ('||id::text||')',updated_at,updated_at FROM jobs WHERE status='failed' AND updated_at>now()-interval '1 day' ON CONFLICT(kind,dedup_key) DO NOTHING")
             .execute(&app.db).await?;

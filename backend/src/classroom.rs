@@ -240,6 +240,11 @@ async fn update_role(
     if username == "admin" {
         return Err(bad("不能修改系统初始管理员权限"));
     }
+    if let Some(expected) = body["expected_role"].as_str() {
+        if expected != old_role {
+            return Err(crate::domain::Error(axum::http::StatusCode::CONFLICT, "目标账号的角色已变更，请刷新后重试".into()));
+        }
+    }
     if old_role != role
         && (role == "admin" || policy.confirm_all_roles)
         && body["confirm_username"].as_str() != Some(username.as_str())

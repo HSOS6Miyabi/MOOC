@@ -126,8 +126,9 @@ async fn create(
     let mut tx = app.db.begin().await?;
     let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled FOR UPDATE")
         .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(forbidden)?;
     if !matches!(role.as_str(), "teacher" | "admin") {
         return Err(forbidden());
     }
@@ -165,7 +166,7 @@ async fn create(
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'integration_token_created',$3)")
         .bind(Uuid::new_v4())
         .bind(user.id)
-        .bind(json!({"token_id":id,"name":name,"expires_at":expires_at}))
+        .bind(json!({"token_id":id,"before":null,"after":{"name":name,"expires_at":expires_at,"read_only":false,"revoked":false}}))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -182,20 +183,23 @@ async fn revoke(
 ) -> Result<StatusCode> {
     let user = browser_staff(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
-    let result = sqlx::query(
-        "UPDATE integration_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND user_id=$2",
+    let before: Value = sqlx::query_scalar("SELECT to_jsonb(t)-'token_hash' FROM integration_tokens t WHERE id=$1 AND user_id=$2 FOR UPDATE")
+        .bind(id)
+        .bind(user.id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(missing)?;
+    let after: Value = sqlx::query_scalar(
+        "UPDATE integration_tokens t SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND user_id=$2 RETURNING to_jsonb(t)-'token_hash'",
     )
     .bind(id)
     .bind(user.id)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    if result.rows_affected() == 0 {
-        return Err(missing());
-    }
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'integration_token_revoked',$3)")
         .bind(Uuid::new_v4())
         .bind(user.id)
-        .bind(json!({"token_id":id}))
+        .bind(json!({"token_id":id,"before":before,"after":after}))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

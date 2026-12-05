@@ -27,7 +27,7 @@ const outcomes:Record<string,string>={success:'成功',failure:'失败',blocked:
 const alertKinds:Record<string,string>={login_blocked:'登录频率异常',server_error:'服务异常',job_failed:'后台任务失败'};
 const date=(value?:string|null)=>value?new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'medium'}).format(new Date(value)):'—';
 const labels:Record<RecordKind,string>={sessions:'设备会话',tokens:'API 令牌',logins:'登录日志',alerts:'异常告警'};
-const filters:Record<RecordKind,Record<string,string>>={sessions:methods,tokens:{valid:'有效',expired:'已过期',revoked:'已撤销'},logins:outcomes,alerts:{unread:'待处理',read:'已确认'}};
+const filters:Record<RecordKind,Record<string,string>>={sessions:methods,tokens:{valid:'有效',expired:'不可用或已过期',revoked:'已撤销'},logins:outcomes,alerts:{unread:'待处理',read:'已确认'}};
 const emptyPage:Page={items:[],total:0,page:1,unread:0};
 type NumberKey={ [K in keyof Policy]:Policy[K] extends number?K:never }[keyof Policy];
 type BooleanKey={ [K in keyof Policy]:Policy[K] extends boolean?K:never }[keyof Policy];
