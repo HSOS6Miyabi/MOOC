@@ -6,9 +6,10 @@ const {chromium,firefox,webkit}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKA
 const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
 const out=process.env.SMARTCOURSE_VISUAL_DIR||'.local/ui-visual';
 async function run(engine,name,viewport,reducedMotion='no-preference'){
- const browser=await engine.launch({headless:true});
+ const browser=await engine.launch({headless:true,...(name==='chromium-desktop'?{args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}: {})});
  try{
   const context=await browser.newContext({viewport,reducedMotion});
+  if(name==='chromium-mobile')await context.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){if(type==='webgl'||type==='webgl2'||type==='experimental-webgl')return null;return original.call(this,type,...args);};});
   const page=await context.newPage();
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -62,10 +63,29 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow');
   fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:path.join(out,'homepage-'+name+'.png'),animations:'disabled'});
+  const header=page.locator('.landing-fixed-header');
+  await header.getByRole('button',{name:'打开首页目录'}).click();
+  const directory=header.getByRole('navigation',{name:'页面章节'});
+  await directory.getByRole('link',{name:/课程知识/}).waitFor();
+  if(reducedMotion==='reduce')assert.ok(await header.getByRole('button',{name:'开启动态效果'}).isDisabled());
+  else{
+   await header.getByRole('button',{name:'关闭动态效果'}).click();
+   assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'off');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('smartcourse-home-motion')),'off');
+   assert.equal(await page.locator('.landing-dust i').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+   await header.getByRole('button',{name:'开启动态效果'}).click();
+   assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'on');
+  }
+  await page.keyboard.press('Escape');
+  assert.equal(await header.getByRole('button',{name:'打开首页目录'}).getAttribute('aria-expanded'),'false');
+  await page.getByRole('link',{name:'查看编程实践示例',exact:true}).click();
   const showcase=page.locator('#showcase');
+  await showcase.getByRole('tab',{name:/编程实践/}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('#showcase [role=tab][aria-selected=true]')?.textContent?.includes('编程实践'));
+
   const tablist=showcase.getByRole('tablist',{name:'产品体验'});
   const courseTab=tablist.getByRole('tab',{name:/沉浸式课程/});
-  await courseTab.scrollIntoViewIfNeeded();
+  await courseTab.click();
   assert.equal(await courseTab.getAttribute('aria-selected'),'true');
   const demoPanel=showcase.getByRole('tabpanel');
   await demoPanel.getByRole('button',{name:/数组与数据处理/}).click();
@@ -95,7 +115,35 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.locator('#knowledge').scrollIntoViewIfNeeded();
   assert.ok(await page.locator('#knowledge').getByRole('img',{name:'课程正文、文档文本、视频字幕、高频问答汇聚至课程知识库，供智能问答和资料检索使用',exact:true}).isVisible());
   assert.equal(await page.locator('#journey .hs-stage').count(),4);
+  const knowledge=page.locator('#knowledge');
+  const scene=knowledge.locator('.hu-scene');
+  await scene.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>['webgl','fallback'].includes(document.querySelector('.hu-scene')?.getAttribute('data-renderer')));
+  if(name==='chromium-desktop'){
+   assert.equal(await scene.getAttribute('data-renderer'),'webgl','Chromium renders the native WebGL knowledge scene');
+   await page.waitForFunction(()=>document.querySelector('.hu-canvas')?.width>320);
+   assert.equal(await scene.locator('canvas').evaluate(el=>el.getContext('webgl').getError()),0);
+   await knowledge.getByRole('button',{name:'向右旋转知识空间'}).click();
+   await knowledge.getByRole('button',{name:'重置知识空间视角'}).click();
+  }
+  if(name==='chromium-mobile')assert.equal(await scene.getAttribute('data-renderer'),'fallback','No-WebGL fallback is usable');
+  await knowledge.getByRole('button',{name:'视频字幕',exact:true}).click();
+  assert.ok(await knowledge.getByText(/检索课程视频的字幕内容/).isVisible());
+  await knowledge.getByRole('button',{name:'知识关系示意'}).click();
+  await knowledge.locator('.hs-network-map').waitFor();
   if(reducedMotion==='reduce')assert.equal(await page.locator('.hs-network-pulse').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+  await knowledge.getByRole('button',{name:'三维知识空间'}).click();
+  await scene.waitFor();
+  const journey=page.locator('#journey');
+  await journey.scrollIntoViewIfNeeded();
+  await journey.getByRole('button',{name:'预览实践与评价'}).click();
+  await page.waitForFunction(()=>document.querySelector('#journey')?.getAttribute('data-stage')==='2');
+  if(name==='chromium-desktop'){
+   await page.waitForFunction(()=>{const rect=document.querySelectorAll('.hs-story-step')[2]?.getBoundingClientRect();return rect&&Math.abs(rect.top+rect.height/2-innerHeight/2)<20;});
+   await journey.locator('.hs-story-step').nth(3).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+   await page.waitForFunction(()=>document.querySelector('#journey')?.getAttribute('data-stage')==='3');
+  }
+  if(reducedMotion==='reduce')assert.equal(await journey.getAttribute('data-scroll-driven'),'false');
   for(const section of ['#showcase','#knowledge','#journey','#experience']){
    await page.locator(section).scrollIntoViewIfNeeded();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow in '+section);
