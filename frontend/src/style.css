@@ -738,3 +738,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .academic-gradebook td, .academic-gradebook th { min-width: 112px; white-space: normal; }
 .academic-gradebook td:first-child, .academic-gradebook th:first-child { min-width: 150px; }
 .academic-gradebook td small { display: block; }
+
+.academic-account-preview { border: 1px solid #e2e8f0; padding: 12px; border-radius: 8px; }
+.academic-account-preview ul { margin: 8px 0 0; padding-left: 20px; max-height: 150px; overflow-y: auto; overflow-wrap: anywhere; }
+.academic-account-preview li { padding: 3px 0; }

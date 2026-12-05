@@ -15,7 +15,6 @@ CREATE TABLE academic_periods (
     CHECK(starts_on <= ends_on),
     UNIQUE NULLS NOT DISTINCT (parent_id,name)
 );
-ALTER TABLE users ADD COLUMN account_enabled boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN organization_id uuid REFERENCES organization_units(id);
 ALTER TABLE classes ADD COLUMN organization_id uuid REFERENCES organization_units(id);
 ALTER TABLE classes ADD COLUMN period_id uuid REFERENCES academic_periods(id);
@@ -88,6 +87,8 @@ DECLARE
     target uuid;
     target_role text;
     target_enabled boolean;
+    confirmed jsonb;
+    account_changes jsonb := '[]';
     row_data jsonb;
     rows_data jsonb;
     result_ids jsonb := '[]';
@@ -109,7 +110,7 @@ DECLARE
     affected integer := 0;
     new_class uuid;
 BEGIN
-    SELECT platform_role INTO actor_role FROM users WHERE id=actor AND account_enabled;
+    SELECT platform_role INTO actor_role FROM users WHERE id=actor AND enabled FOR SHARE;
     IF actor_role IS NULL OR actor_role NOT IN ('admin','teacher') THEN
         RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限';
     END IF;
@@ -156,25 +157,36 @@ BEGIN
         SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid) INTO ids FROM jsonb_array_elements_text(rows_data);
         role_name := NULLIF(body->>'role','');
         IF role_name IS NOT NULL AND role_name NOT IN ('teacher','student','admin') THEN PERFORM management_error('角色无效'); END IF;
-        IF body ? 'enabled' AND jsonb_typeof(body->'enabled')<>'boolean' THEN PERFORM management_error('账号状态无效'); END IF;
+        IF body ? 'enabled' AND jsonb_typeof(body->'enabled') IS DISTINCT FROM 'boolean' THEN PERFORM management_error('账号状态无效'); END IF;
         org := NULLIF(body->>'organization_id','')::uuid;
         IF org IS NOT NULL AND NOT EXISTS(SELECT 1 FROM organization_units WHERE id=org) THEN PERFORM management_error('组织机构不存在'); END IF;
         IF NOT (body ?| ARRAY['role','department','organization_id','enabled']) THEN PERFORM management_error('请选择需要修改的字段'); END IF;
         FOREACH target IN ARRAY ids LOOP
-            SELECT username,platform_role,account_enabled INTO account,target_role,target_enabled FROM users WHERE id=target FOR UPDATE;
+            SELECT username,platform_role,enabled INTO account,target_role,target_enabled FROM users WHERE id=target FOR UPDATE;
             IF NOT FOUND THEN PERFORM management_error('账号不存在'); END IF;
             IF (target=actor OR account='admin') AND (role_name IS NOT NULL OR body ? 'enabled') THEN
                 PERFORM management_error('不能修改当前账号或初始管理员的角色及状态');
             END IF;
-            IF body->>'enabled'='false' AND
-                (EXISTS(SELECT 1 FROM classes WHERE owner_id=target AND purged_at IS NULL) OR EXISTS(SELECT 1 FROM collections WHERE owner_id=target AND purged_at IS NULL)) THEN
-                PERFORM management_error('请先转移该账号负责的教学班和共享集合');
+            IF role_name IS NOT NULL OR body ? 'enabled' THEN
+                IF jsonb_typeof(body->'confirm_accounts') IS DISTINCT FROM 'array' THEN
+                    PERFORM management_error('请确认批量修改的账号及其当前状态');
+                END IF;
+                SELECT value INTO confirmed FROM jsonb_array_elements(body->'confirm_accounts')
+                    WHERE value->>'id'=target::text;
+                IF NOT FOUND OR confirmed->>'username' IS DISTINCT FROM account
+                    OR confirmed->>'expected_role' IS DISTINCT FROM target_role
+                    OR confirmed->'expected_enabled' IS DISTINCT FROM to_jsonb(target_enabled) THEN
+                    PERFORM management_error('账号信息已变更或未确认，请刷新后重试');
+                END IF;
+                IF role_name='admin' AND target_role<>'admin' AND body->'confirm_admin' IS DISTINCT FROM 'true'::jsonb THEN
+                    PERFORM management_error('请确认授予管理员权限');
+                END IF;
             END IF;
             IF (role_name IS NOT NULL OR body->>'enabled'='false') AND active_restricted_exam(target) IS NOT NULL THEN
                 PERFORM management_error('不能修改正在参加安全考试的账号');
             END IF;
             UPDATE users SET platform_role=COALESCE(role_name,platform_role),
-                account_enabled=COALESCE((body->>'enabled')::boolean,account_enabled),
+                enabled=COALESCE((body->>'enabled')::boolean,enabled),
                 organization_id=CASE WHEN body ? 'organization_id' THEN org ELSE organization_id END,
                 department=CASE WHEN body ? 'organization_id' THEN COALESCE((SELECT name FROM organization_units WHERE id=org),'')
                                 WHEN body ? 'department' THEN COALESCE(body->>'department','') ELSE department END,
@@ -185,6 +197,9 @@ BEGIN
                 DELETE FROM sessions WHERE user_id=target;
                 UPDATE integration_tokens SET revoked_at=now() WHERE user_id=target AND revoked_at IS NULL;
             END IF;
+            account_changes := account_changes||jsonb_build_array(jsonb_build_object('user_id',target,'username',account,
+                'before',jsonb_build_object('platform_role',target_role,'enabled',target_enabled),
+                'after',jsonb_build_object('platform_role',COALESCE(role_name,target_role),'enabled',COALESCE((body->>'enabled')::boolean,target_enabled))));
             affected := affected+1;
         END LOOP;
     ELSIF command='catalog' THEN
@@ -258,7 +273,7 @@ BEGIN
             IF name_value='' OR length(name_value)>200 THEN PERFORM management_error('教学班名称无效'); END IF;
             owner := actor;
             IF NULLIF(row_data->>'owner_username','') IS NOT NULL THEN
-                SELECT id INTO owner FROM users WHERE username=row_data->>'owner_username' AND account_enabled AND platform_role IN ('teacher','admin');
+                SELECT id INTO owner FROM users WHERE username=row_data->>'owner_username' AND enabled AND platform_role IN ('teacher','admin') FOR SHARE;
                 IF owner IS NULL OR (actor_role<>'admin' AND owner<>actor) THEN PERFORM management_error('教学班负责人无效'); END IF;
             END IF;
             org := NULLIF(row_data->>'organization_id','')::uuid;
@@ -274,7 +289,7 @@ BEGIN
     ELSIF command='collection_transfer' THEN
         SELECT owner_id INTO owner FROM collections WHERE id=scope AND NOT deleted AND purged_at IS NULL FOR UPDATE;
         IF NOT FOUND OR (actor_role<>'admin' AND owner<>actor) THEN RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限'; END IF;
-        SELECT id INTO target FROM users WHERE username=body->>'username' AND account_enabled AND platform_role IN ('teacher','admin') FOR SHARE;
+        SELECT id INTO target FROM users WHERE username=body->>'username' AND enabled AND platform_role IN ('teacher','admin') FOR SHARE;
         IF target IS NULL OR target=owner THEN PERFORM management_error('请选择其他有效的教师或管理员账号'); END IF;
         UPDATE collections SET owner_id=target WHERE id=scope;
         DELETE FROM collaborators WHERE collection_id=scope AND user_id=target;
@@ -294,8 +309,11 @@ BEGIN
             IF (CASE WHEN jsonb_typeof(rows_data)='array' THEN jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 ELSE true END) THEN
                 PERFORM management_error('请选择 1 至 1000 个成员');
             END IF;
+            IF EXISTS(SELECT 1 FROM jsonb_array_elements(rows_data) x GROUP BY x->>'username' HAVING count(*)>1) THEN
+                PERFORM management_error('成员列表包含重复账号');
+            END IF;
             FOR row_data IN SELECT value FROM jsonb_array_elements(rows_data) LOOP
-                SELECT id,platform_role,account_enabled INTO target,target_role,target_enabled FROM users WHERE username=row_data->>'username' FOR SHARE;
+                SELECT id,platform_role,enabled INTO target,target_role,target_enabled FROM users WHERE username=row_data->>'username' FOR NO KEY UPDATE;
                 IF NOT FOUND THEN PERFORM management_error(format('账号不存在：%s',row_data->>'username')); END IF;
                 SELECT role,status INTO role_name,source FROM members WHERE class_id=scope AND user_id=target;
                 role_name := COALESCE(row_data->>'role',role_name,'student');
@@ -326,7 +344,7 @@ BEGIN
             affected := 1;
         ELSIF command='class_transfer' THEN
             IF actor_role<>'admin' AND actor<>owner THEN RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限'; END IF;
-            SELECT id INTO target FROM users WHERE username=body->>'username' AND account_enabled AND platform_role IN ('teacher','admin') FOR SHARE;
+            SELECT id INTO target FROM users WHERE username=body->>'username' AND enabled AND platform_role IN ('teacher','admin') FOR SHARE;
             IF target IS NULL OR target=owner THEN PERFORM management_error('请选择其他有效的教师或管理员账号'); END IF;
             UPDATE classes SET owner_id=target WHERE id=scope;
             INSERT INTO members(class_id,user_id,role,status) VALUES(scope,target,'teacher','active')
@@ -337,7 +355,8 @@ BEGIN
             period := NULLIF(body->>'period_id','')::uuid;
             IF org IS NOT NULL AND NOT EXISTS(SELECT 1 FROM organization_units WHERE id=org) THEN PERFORM management_error('组织机构不存在'); END IF;
             IF period IS NOT NULL AND NOT EXISTS(SELECT 1 FROM academic_periods WHERE id=period AND kind='term') THEN PERFORM management_error('学期不存在'); END IF;
-            UPDATE classes SET organization_id=org,period_id=period WHERE id=scope;
+            UPDATE classes SET organization_id=CASE WHEN body ? 'organization_id' THEN org ELSE organization_id END,
+                period_id=CASE WHEN body ? 'period_id' THEN period ELSE period_id END WHERE id=scope;
             affected := 1;
         ELSIF command='class_copy' THEN
             name_value := trim(COALESCE(body->>'name',''));
@@ -378,7 +397,7 @@ BEGIN
     END IF;
     INSERT INTO audit_log(id,actor_id,class_id,action,details)
         VALUES(gen_random_uuid(),actor,CASE WHEN command IN ('members_bulk','class_transfer','class_copy','class_metadata','class_delete') THEN scope END,
-            'management_'||command,jsonb_build_object('count',affected,'scope',scope,'ids',result_ids));
+            'management_'||command,jsonb_build_object('count',affected,'scope',scope,'ids',result_ids,'accounts',account_changes));
     RETURN jsonb_build_object('count',affected,'ids',result_ids);
 EXCEPTION
     WHEN foreign_key_violation THEN PERFORM management_error('记录仍被引用，或关联对象不存在'); RETURN NULL;

@@ -253,9 +253,9 @@ BEGIN
     END;
     IF EXISTS(SELECT 1 FROM users WHERE username='academic-test-import') THEN RAISE EXCEPTION 'Import must roll back'; END IF;
     PERFORM management_command(v_admin,'user_import',NULL,'{"rows":[{"username":"academic-test-import","display_name":"Import","student_no":"001"}]}');
-    PERFORM management_command(v_admin,'user_bulk',NULL,jsonb_build_object('user_ids',jsonb_build_array(v_student),'organization_id',v_org,'enabled',false));
-    IF EXISTS(SELECT 1 FROM users WHERE id=v_student AND account_enabled) THEN RAISE EXCEPTION 'Account disable failed'; END IF;
-    PERFORM management_command(v_admin,'user_bulk',NULL,jsonb_build_object('user_ids',jsonb_build_array(v_student),'enabled',true));
+    PERFORM management_command(v_admin,'user_bulk',NULL,jsonb_build_object('user_ids',jsonb_build_array(v_student),'organization_id',v_org,'enabled',false,'confirm_accounts',jsonb_build_array(jsonb_build_object('id',v_student,'username','academic-test-student','expected_role','student','expected_enabled',true))));
+    IF EXISTS(SELECT 1 FROM users WHERE id=v_student AND enabled) THEN RAISE EXCEPTION 'Account disable failed'; END IF;
+    PERFORM management_command(v_admin,'user_bulk',NULL,jsonb_build_object('user_ids',jsonb_build_array(v_student),'enabled',true,'confirm_accounts',jsonb_build_array(jsonb_build_object('id',v_student,'username','academic-test-student','expected_role','student','expected_enabled',false))));
     v_result := management_command(v_teacher,'classes_bulk',NULL,jsonb_build_object('rows',jsonb_build_array(jsonb_build_object('name','Academic class','period_id',v_term,'organization_id',v_org))));
     v_class := (v_result->'ids'->>0)::uuid;
     PERFORM management_command(v_teacher,'members_bulk',v_class,'{"rows":[{"username":"academic-test-student","status":"pending"}]}');

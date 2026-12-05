@@ -15,6 +15,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | 范围 | 路径 |
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
+| 系统安全 | 参见 [安全管理接口](SECURITY.md) |
 | 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、/admin/classrooms、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |
@@ -160,7 +161,6 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `POST /api/v1/recycle-bin/{kind}/{id}/restore`：恢复当前账号有权限恢复的记录。上级集合或内容仍在回收站时须先恢复上级。到期清理后的记录无法恢复。安全考试期间禁止访问回收站。
 - 回收期限在管理员运行配置中通过 `ASSET_RECYCLE_DAYS` 设置，默认 90 天。已有内容删除接口将可恢复记录移入回收站。
 
-
 ## 教务管理
 
 管理员可以导入机构账号、修改用户信息，以及维护组织机构和学年学期；教师和管理员可以管理其有权限的教学班。所有批量请求均在一个数据库事务中执行，任意记录校验失败时撤销该次请求的修改。
@@ -168,7 +168,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 | 方法与路径 | 参数及用途 |
 | --- | --- |
 | POST /admin/users/import | rows：账号、姓名、角色、身份来源、邮箱、学号、院系及组织机构编号；最多 1000 条 |
-| POST /admin/users/bulk | user_ids：账号编号列表；role、enabled、department、organization_id 为可选修改字段 |
+| POST /admin/users/bulk | user_ids：账号编号列表；role、enabled、department、organization_id 为可选修改字段。修改角色或状态时须提供 confirm_accounts（id、username、expected_role、expected_enabled）；授予管理员角色时须提供 confirm_admin=true |
 | GET /academic-catalog | 查询组织机构、学年与学期 |
 | POST /admin/academic-catalog | kind、name、parent_id、starts_on、ends_on；提供 id 可编辑，action=delete 可删除未被引用的记录 |
 | POST /classes/bulk | rows：name、description、owner_username、organization_id、period_id；最多 200 条 |

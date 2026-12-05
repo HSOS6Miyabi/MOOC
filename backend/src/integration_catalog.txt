@@ -10,7 +10,7 @@ POST /classes/{id}/invites|Create an invitation; optionally require approval and
 PATCH /classes/{id}/invites/{token}|Enable or disable a class invitation|enabled:boolean!|
 POST /join/{token}|Join a class using its invitation token. This may change your membership.||
 GET /admin/users|List platform users and their roles||
-POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!|
+POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!,confirm_username:string,expected_role:admin/teacher/student|
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer
 GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer
@@ -156,7 +156,7 @@ GET /admin/users/{user}/profile|Read the specified user's profile||
 PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
 GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
 POST /admin/users/import|Import up to 1000 institution accounts atomically; rows contain username, display_name, role, identity_source, email, student_no, department and organization_id|rows:userimportarray!|
-POST /admin/users/bulk|Update selected user IDs; optionally change role, department, organization and enabled status|user_ids:uuidarray!,role:admin/teacher/student,department:string,organization_id:nullableuuid,enabled:boolean|
+POST /admin/users/bulk|Update selected user IDs; for role or status changes confirm each target account with its current role and enabled state; administrator grants require confirm_admin|user_ids:uuidarray!,role:admin/teacher/student,department:string,organization_id:nullableuuid,enabled:boolean,confirm_accounts:accountconfirmationarray,confirm_admin:boolean|
 GET /academic-catalog|List organizations, academic years and terms||
 POST /admin/academic-catalog|Create or update an organization or academic period; delete by id and action|kind:college/department/major/grade/administrative_class/year/term!,id:uuid,parent_id:nullableuuid,name:string,starts_on:string,ends_on:string,action:save/delete|
 POST /classes/bulk|Create teaching classes in one transaction; rows contain name, description, owner_username, period_id and organization_id|rows:classimportarray!|

@@ -18,6 +18,12 @@ fn field_type(kind: &str) -> Value {
         "object" => json!({"type":"object","additionalProperties":true}),
         "array" => json!({"type":"array","items":{}}),
         "uuidarray" => json!({"type":"array","items":{"type":"string","format":"uuid"}}),
+        "accountconfirmationarray" => {
+            let (properties, required) = fields(
+                "id:uuid!,username:string!,expected_role:admin/teacher/student!,expected_enabled:boolean!",
+            );
+            json!({"type":"array","items":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
+        }
         "userimportarray" | "classimportarray" | "memberarray" => {
             let (properties, required) = fields(match kind {
                 "userimportarray" => {

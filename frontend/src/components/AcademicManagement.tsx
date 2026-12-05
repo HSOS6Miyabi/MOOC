@@ -54,18 +54,21 @@ export function UserImportDialog({onClose,onDone}:{onClose:()=>void;onDone:()=>v
  </form></Modal>;
 }
 
-export function UserBulkDialog({ids,onClose,onDone}:{ids:string[];onClose:()=>void;onDone:()=>void}){
+export type SelectedAccount={id:string;username:string;display_name:string;expected_role:string;expected_enabled:boolean};
+export function UserBulkDialog({accounts,onClose,onDone}:{accounts:SelectedAccount[];onClose:()=>void;onDone:()=>void}){
+ const ids=accounts.map(a=>a.id),[confirmed,setConfirmed]=useState(false),[adminConfirmation,setAdminConfirmation]=useState('');
  const [role,setRole]=useState(''),[enabled,setEnabled]=useState(''),[organization,setOrganization]=useState(''),[department,setDepartment]=useState(''),[changeDepartment,setChangeDepartment]=useState(false);
  const catalog=useCatalog(),mutation=useMutation(onDone);
- function submit(e:FormEvent){e.preventDefault();if(!window.confirm('确认修改已选择的 '+ids.length+' 个账号？'))return;
-  void mutation.submit('/admin/users/bulk',{user_ids:ids,...(role?{role}:{}),...(enabled?{enabled:enabled==='enabled'}:{}),...(organization?{organization_id:organization==='clear'?null:organization}:{}),...(changeDepartment&&!organization?{department}:{})});
+ function submit(e:FormEvent){e.preventDefault();if(((role||enabled)&&!confirmed)||(role==='admin'&&adminConfirmation!=='授权管理员'))return;
+  void mutation.submit('/admin/users/bulk',{user_ids:ids,confirm_accounts:accounts.map(({display_name,...account})=>account),confirm_admin:role==='admin'&&adminConfirmation==='授权管理员',...(role?{role}:{}),...(enabled?{enabled:enabled==='enabled'}:{}),...(organization?{organization_id:organization==='clear'?null:organization}:{}),...(changeDepartment&&!organization?{department}:{})});
  }
  return <Modal title="批量修改用户" onDismiss={()=>{if(!mutation.busy)onClose();}}><form className="dialog" onSubmit={submit}><h2>批量修改 {ids.length} 个用户</h2><p className="muted">只修改选定的字段。停用账号或修改角色后，相关登录会话将失效。</p>
-  <label>系统角色<select value={role} onChange={e=>setRole(e.target.value)}><option value="">保持不变</option><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select></label>
-  <label>账号状态<select value={enabled} onChange={e=>setEnabled(e.target.value)}><option value="">保持不变</option><option value="enabled">启用</option><option value="disabled">停用</option></select></label>
+  <label>系统角色<select value={role} onChange={e=>{setRole(e.target.value);setConfirmed(false);setAdminConfirmation('');}}><option value="">保持不变</option><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select></label>
+  <label>账号状态<select value={enabled} onChange={e=>{setEnabled(e.target.value);setConfirmed(false);}}><option value="">保持不变</option><option value="enabled">启用</option><option value="disabled">停用</option></select></label>
   <SelectEntry title="所属组织机构" items={[...catalog.data.organizations,{id:'clear',kind:'',name:'清除组织机构',parent_id:null}]} value={organization} onChange={setOrganization} empty="保持不变"/>
   {!organization&&<><label className="checkbox"><input type="checkbox" checked={changeDepartment} onChange={e=>setChangeDepartment(e.target.checked)}/>修改院系文本</label>{changeDepartment&&<label>院系<input value={department} onChange={e=>setDepartment(e.target.value)}/></label>}</>}
-  <ErrorMessage message={mutation.error||catalog.error}/><Buttons busy={mutation.busy} disabled={!role&&!enabled&&!organization&&!changeDepartment} onClose={onClose}/>
+  {(role||enabled)&&<><div className="academic-account-preview"><strong>待修改账号（{accounts.length}）</strong><ul>{accounts.map(a=><li key={a.id}>{a.display_name}（{a.username}）</li>)}</ul></div><label className="checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>已核实以上账号及变更内容</label>{role==='admin'&&<label>授予管理员权限须输入“授权管理员”<input autoComplete="off" value={adminConfirmation} onChange={e=>setAdminConfirmation(e.target.value)}/></label>}</>}
+  <ErrorMessage message={mutation.error||catalog.error}/><Buttons busy={mutation.busy} disabled={(!role&&!enabled&&!organization&&!changeDepartment)||!!(role||enabled)&&!confirmed||role==='admin'&&adminConfirmation!=='授权管理员'} onClose={onClose}/>
  </form></Modal>;
 }
 

@@ -62,12 +62,6 @@ async fn start(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let Some(provider) = app.storage.default_provider().await? else {
-        return Ok(Json(json!({"mode":"proxy"})));
-    };
-    if !provider.direct_upload {
-        return Ok(Json(json!({"mode":"proxy"})));
-    }
     let name = crate::domain::required(&body, "name")?;
     let ext = extension(&name);
     let media = mime(&ext).ok_or_else(|| bad("暂不支持此文件格式"))?;
@@ -87,6 +81,15 @@ async fn start(
     };
     if size == 0 || size > maximum {
         return Err(bad("文件大小超出允许范围"));
+    }
+    crate::security::load(&app)
+        .await?
+        .asset_upload(&user.platform_role, name, size)?;
+    let Some(provider) = app.storage.default_provider().await? else {
+        return Ok(Json(json!({"mode":"proxy"})));
+    };
+    if !provider.direct_upload {
+        return Ok(Json(json!({"mode":"proxy"})));
     }
     let lossless = body["lossless"].as_bool().unwrap_or(false);
     let id = Uuid::new_v4();
@@ -213,8 +216,14 @@ async fn part_url(
     Path((id, position)): Path<(Uuid, u32)>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
+    policy.asset_upload(
+        &user.platform_role,
+        row.get::<String, _>("name").as_str(),
+        row.get::<i64, _>("size") as u64,
+    )?;
     let size = expected(&row, position)?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
     let (url, region) = provider
@@ -245,8 +254,14 @@ async fn proxy_part(
     data: Bytes,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
+    policy.asset_upload(
+        &user.platform_role,
+        row.get::<String, _>("name").as_str(),
+        row.get::<i64, _>("size") as u64,
+    )?;
     if data.len() as u64 != expected(&row, position)? {
         return Err(bad("分片大小不正确"));
     }
@@ -275,6 +290,7 @@ async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
     let runtime = crate::runtime_settings::load(&app).await?;
     let image_limit = runtime.number("IMAGE_CONCURRENCY") as usize;
     let mut tx = app.db.begin().await?;
@@ -283,6 +299,11 @@ async fn complete(
         let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
         return Ok(Json(existing_asset(&mut tx, asset).await?));
     }
+    policy.asset_upload(
+        &user.platform_role,
+        row.get::<String, _>("name").as_str(),
+        row.get::<i64, _>("size") as u64,
+    )?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
     let size = row.get::<i64, _>("size") as u64;
     match provider.list_parts(&key, &upload).await {

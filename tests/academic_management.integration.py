@@ -73,10 +73,16 @@ def main():
     check(bool(imported),"account is imported")
     tokens["import"] = uuid.uuid4().hex
     sql(f"INSERT INTO sessions(token,user_id,expires_at) VALUES('{tokens['import']}','{imported}',now()+interval '1 hour')")
-    call("/admin/users/bulk",body={"user_ids":[imported],"role":"teacher","enabled":False,"organization_id":org})
-    check(sql(f"SELECT platform_role||':'||account_enabled::text FROM users WHERE id='{imported}'")=="teacher:false","bulk role and account state")
+    confirmation = {"id":imported,"username":prefix+"-import","expected_role":"student","expected_enabled":True}
+    call("/admin/users/bulk",body={"user_ids":[imported],"role":"admin"},expected=400)
+    call("/admin/users/bulk",body={"user_ids":[imported],"role":"admin","confirm_accounts":[confirmation]},expected=400)
+    call("/admin/users/bulk",body={"user_ids":[imported],"role":"teacher","enabled":False,"organization_id":org,"confirm_accounts":[confirmation]})
+    check(sql(f"SELECT platform_role||':'||enabled::text FROM users WHERE id='{imported}'")=="teacher:false","bulk role and account state")
     check(sql(f"SELECT count(*) FROM sessions WHERE user_id='{imported}'")=="0","disabled account session revoked")
-    call("/admin/users/bulk",body={"user_ids":[imported],"enabled":True,"role":"student"})
+    call("/me","import",expected=401)
+    call("/admin/users/bulk",body={"user_ids":[imported],"enabled":True,"role":"student","confirm_accounts":[confirmation]},expected=400)
+    confirmation.update(expected_role="teacher",expected_enabled=False)
+    call("/admin/users/bulk",body={"user_ids":[imported],"enabled":True,"role":"student","confirm_accounts":[confirmation]})
     rows=[{"name":prefix+" first","period_id":term,"organization_id":org},{"name":prefix+" second","period_id":term}]
     call("/classes/bulk","teacher",{"rows":[rows[0],{"name":""}]},expected=400)
     check(sql(f"SELECT count(*) FROM classes WHERE name LIKE '{prefix}%'")=="0","invalid class batch rolls back")
@@ -88,6 +94,9 @@ def main():
     call(f"/classes/{source}/members/bulk","teacher",{"rows":[{"username":prefix+"-import","status":"removed"}]})
     check(sql(f"SELECT status FROM members WHERE class_id='{source}' AND user_id='{imported}'")=="removed","bulk removal")
     call(f"/classes/{source}/academic","teacher",{"organization_id":org,"period_id":term})
+    call(f"/classes/{source}/academic","teacher",{"organization_id":None})
+    check(sql(f"SELECT period_id FROM classes WHERE id='{source}'")==term,"partial academic update preserves the term")
+    call(f"/classes/{source}/academic","teacher",{"organization_id":org})
     sql(f"""
         INSERT INTO collections(id,owner_id,kind,name,published) VALUES('{collection}','{users['teacher']}','course','Academic course',true);
         INSERT INTO class_collections(class_id,collection_id) VALUES('{source}','{collection}'),('{second}','{collection}');

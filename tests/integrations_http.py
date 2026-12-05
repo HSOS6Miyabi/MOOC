@@ -211,7 +211,7 @@ def main():
                 data={"name":"REST update","description":"REST and MCP use the same API","archived":False})
         check(call(teacher_token, "get_classes_id", {"path":{"id":classroom}})["name"] == "REST update", "REST and MCP share business state")
         # Role transitions are evaluated for already-issued credentials.
-        request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"admin"})
+        request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"admin","confirm_username":"int-teacher-"+suffix})
         request("GET", "/admin/users", 200, token=teacher_token)
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"teacher"})
         request("GET", "/admin/users", 403, token=teacher_token)

@@ -177,22 +177,36 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     }
 }
 
-pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
+pub async fn session(
+    app: &App,
+    user: User,
+    request_headers: &HeaderMap,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let policy = crate::security::load(app).await?;
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
-    let mut connection = app.db.acquire().await?;
+    let mut connection = app.db.begin().await?;
+    let enabled: bool = sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !enabled {
+        return Err(forbidden());
+    }
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
-    let inserted = sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at) SELECT $1,id,now()+interval '8 hours' FROM users WHERE id=$2 AND account_enabled",
+    sqlx::query(
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6)",
     )
     .bind(&token)
     .bind(user.id)
+    .bind(policy.session_hours)
+    .bind(crate::security::session_ip(request_headers))
+    .bind(crate::security::session_agent(request_headers))
+    .bind(crate::security::session_method(request_headers))
     .execute(&mut *connection)
     .await?;
-    if inserted.rows_affected() == 0 {
-        return Err(forbidden());
-    }
+    connection.commit().await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
     let secure = if app.public_url.starts_with("https://") {
         "; Secure"
@@ -203,7 +217,8 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     headers.insert(
         "set-cookie",
         HeaderValue::from_str(&format!(
-            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800{secure}"
+            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+            policy.session_hours * 3600
         ))
         .map_err(|_| bad("会话创建失败"))?,
     );
@@ -507,13 +522,14 @@ async fn upsert(
     if !["refresh", "fill_missing", "preserve"].contains(&sync_mode) {
         return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
     }
-    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id,identity_source,phone) VALUES($1,$2,COALESCE(NULLIF($3,''),$8),$4,$5,$6,$2,$9,$10) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN 'display_name'=ANY(users.profile_overrides) OR $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN 'email'=ANY(users.profile_overrides) OR $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN 'student_no'=ANY(users.profile_overrides) OR $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN 'department'=ANY(users.profile_overrides) OR $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END,phone=CASE WHEN 'phone'=ANY(users.profile_overrides) OR $7='preserve' THEN users.phone WHEN $7='fill_missing' AND users.phone<>'' THEN users.phone WHEN EXCLUDED.phone='' THEN users.phone ELSE EXCLUDED.phone END WHERE users.identity_source=EXCLUDED.identity_source AND users.account_enabled RETURNING id,username,display_name,email,student_no,department,platform_role")
+    let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id,identity_source,phone) VALUES($1,$2,COALESCE(NULLIF($3,''),$8),$4,$5,$6,$2,$9,$10) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN 'display_name'=ANY(users.profile_overrides) OR $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN 'email'=ANY(users.profile_overrides) OR $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN 'student_no'=ANY(users.profile_overrides) OR $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN 'department'=ANY(users.profile_overrides) OR $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END,phone=CASE WHEN 'phone'=ANY(users.profile_overrides) OR $7='preserve' THEN users.phone WHEN $7='fill_missing' AND users.phone<>'' THEN users.phone WHEN EXCLUDED.phone='' THEN users.phone ELSE EXCLUDED.phone END WHERE users.identity_source=EXCLUDED.identity_source AND users.enabled RETURNING id,username,display_name,email,student_no,department,platform_role")
  .bind(Uuid::new_v4()).bind(&account).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).bind(username).bind(identity_source).bind(field("phone")).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
     Ok(user)
 }
 
 async fn ldap_login(
     State(app): State<Arc<App>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
     let username = crate::domain::required(&body, "username")?;
@@ -540,7 +556,7 @@ async fn ldap_login(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    session(&app, user).await
+    session(&app, user, &headers).await
 }
 
 #[derive(Deserialize, Default)]
@@ -728,7 +744,7 @@ async fn complete_cas(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    let (headers, _) = session(app, user).await?;
+    let (headers, _) = session(app, user, headers).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
 

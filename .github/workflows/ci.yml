@@ -28,6 +28,17 @@ env:
   PISTON_RUNTIME_RELEASE_SHA256: a1a40906d22fbb6b336a95df6f461b39c1e1b56013c2c34160465552a0cfb156
 
 jobs:
+  rust-format:
+    name: Rust formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Verify Rust source formatting
+        run: cargo fmt --all -- --check || { cargo fmt --all; git diff --no-color -- backend/src; exit 1; }
+
   browser-runtime:
     name: Restore browser FFmpeg runtime
     runs-on: ubuntu-latest
@@ -472,6 +483,8 @@ jobs:
         run: python3 tests/recycle_bin.integration.py http://127.0.0.1:18303 .local/storage-core target/debug/smartcourse
       - name: Run permission-aware MCP and OpenAPI HTTP integration
         run: python3 tests/integrations_http.py http://127.0.0.1:18303
+      - name: Verify security administration and policy enforcement
+        run: python3 tests/security_administration_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
         shell: pwsh
         run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
@@ -670,6 +683,12 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/runtime_settings_e2e.cjs
+      - name: Verify administrator security controls
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/security_admin_e2e.cjs
       - name: Verify site branding and image safety
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -1409,6 +1428,7 @@ jobs:
     name: Full validation
     if: always()
     needs:
+      - rust-format
       - browser-runtime
       - build-and-unit
       - assistant-regression
