@@ -85,6 +85,8 @@ fn build() -> Value {
         ),
         ("/assets", "post", "Media"),
         ("/assets/recycle", "get", "Media"),
+        ("/recycle-bin", "get", "Content"),
+        ("/recycle-bin/{kind}/{id}/restore", "post", "Content"),
         ("/assets/{id}", "get", "Media"),
         ("/assets/{id}/metadata", "get", "Media"),
         ("/assets/{id}/preview", "get", "Media"),
