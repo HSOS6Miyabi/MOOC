@@ -37,6 +37,10 @@ DECLARE
     v_new uuid := gen_random_uuid();
     v_upload_file uuid := gen_random_uuid();
     v_path_alias uuid := gen_random_uuid();
+    v_held_asset uuid := gen_random_uuid();
+    v_reused_asset uuid := gen_random_uuid();
+    v_held_upload uuid := gen_random_uuid();
+    v_reused_upload uuid := gen_random_uuid();
     v_assets uuid[];
     v_expired uuid[];
     v_questions jsonb;
@@ -204,6 +208,33 @@ BEGIN
         RAISE EXCEPTION 'Expected rejected expired content restoration';
     EXCEPTION WHEN SQLSTATE 'MO001' THEN NULL;
     END;
+
+    -- Temporary upload references defer physical removal without renewing expired content.
+    INSERT INTO assets(id,owner_id,name,path,media_type,state,created_at)
+    VALUES(v_held_asset,v_owner,'Held attachment','retention/'||v_held_asset::text,'text/plain','ready',v_now-interval '100 days'),
+          (v_reused_asset,v_owner,'Reused attachment','retention/'||v_reused_asset::text,'text/plain','ready',v_now-interval '100 days');
+    INSERT INTO items(id,collection_id,title,kind,asset_id,deleted,deleted_at)
+    VALUES(gen_random_uuid(),v_live_collection,'Expired held item','file',v_held_asset,true,v_now-interval '91 days'),
+          (gen_random_uuid(),v_live_collection,'Expired reusable item','file',v_reused_asset,true,v_now-interval '91 days');
+    INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,state,asset_id)
+    VALUES(v_held_upload,v_owner,'Held upload',1,1,1,'completed',v_held_asset),
+          (v_reused_upload,v_owner,'Reusable upload',1,1,1,'completed',v_reused_asset);
+    PERFORM maintain_asset_retention(24,90);
+    IF (SELECT count(*) FROM assets WHERE id=ANY(ARRAY[v_held_asset,v_reused_asset])
+        AND recycle_at IS NULL AND retention_content_expired)<>2 THEN
+        RAISE EXCEPTION 'Temporary upload references must protect expired content attachments';
+    END IF;
+    INSERT INTO items(id,collection_id,title,kind,asset_id)
+    VALUES(gen_random_uuid(),v_live_collection,'Reused attachment','file',v_reused_asset);
+    DELETE FROM uploads WHERE id=ANY(ARRAY[v_held_upload,v_reused_upload]);
+    PERFORM maintain_asset_retention(24,90);
+    IF EXISTS(SELECT 1 FROM assets WHERE id=v_held_asset)
+        OR NOT EXISTS(SELECT 1 FROM storage_deletions WHERE path='retention/'||v_held_asset::text) THEN
+        RAISE EXCEPTION 'Expired content attachments must be removed when their final temporary reference ends';
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM assets WHERE id=v_reused_asset AND recycle_at IS NULL AND NOT retention_content_expired) THEN
+        RAISE EXCEPTION 'A new content reference must retain its attachment and reset expiry eligibility';
+    END IF;
 
     -- A shorter administrator setting applies to existing recycle entries.
     UPDATE assets SET recycle_at=v_now-interval '2 days',purge_after=v_now+interval '88 days'

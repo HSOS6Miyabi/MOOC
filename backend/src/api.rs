@@ -57,6 +57,9 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::storage_settings::routes())
         .merge(crate::teaching::routes())
         .merge(crate::administration::routes())
+        .merge(crate::grade_calculation::routes())
+        .merge(crate::notifications::routes())
+        .merge(crate::ai_management::routes())
         .merge(crate::security::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
         .layer(axum::middleware::from_fn_with_state(

@@ -46,7 +46,7 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');
   const auth=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
   let prematureAdminRequests=0;
-  const observePending=request=>{if(new URL(request.url()).pathname.startsWith('/api/v1/admin/'))prematureAdminRequests++;};
+  const observePending=request=>{if(/^\/api\/v1\/(admin\/|notifications)/.test(new URL(request.url()).pathname))prematureAdminRequests++;};
   page.on('request',observePending);
   await login(page,context);
   await page.getByRole('heading',{name:'设置多因素认证'}).waitFor();

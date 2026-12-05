@@ -134,7 +134,8 @@ fn sensitive_management(path: &str) -> bool {
                     | "collections"
                     | "assessments"
                     | "dify"
-                    | "academic",
+                    | "academic"
+                    | "grade-calculation",
                 ..
             ]
             | ["collections", _]
@@ -901,6 +902,7 @@ mod tests {
             "/classes/123/members/bulk",
             "/classes/123/invites/456",
             "/classes/123/academic",
+            "/classes/123/grade-calculation",
             "/collections/123",
             "/collections/123/collaborators",
             "/assessments/123/secure",
