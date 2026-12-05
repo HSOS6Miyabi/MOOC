@@ -87,12 +87,7 @@ async fn create(
         .await?;
     Ok(Json(json!({"id":id})))
 }
-async fn homework_access(
-    app: &App,
-    user: &auth::User,
-    class: Uuid,
-    id: Uuid,
-) -> Result<String> {
+async fn homework_access(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<String> {
     let row=sqlx::query("SELECT title,published FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     if !row.get::<bool, _>("published") {
         auth::class_access(app, user, class, true).await?;
@@ -104,7 +99,14 @@ pub(crate) async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid
     let title = homework_access(app, user, class, id).await?;
     let manager = auth::class_access(app, user, class, true).await.is_ok();
     let questions: Value = if manager {
-        sqlx::query_scalar("SELECT questions FROM assessments WHERE id=$1 AND class_id=$2 AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?
+        sqlx::query_scalar(
+            "SELECT questions FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted",
+        )
+        .bind(id)
+        .bind(class)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(missing())?
     } else {
         sqlx::query_scalar("SELECT questions FROM attempts WHERE assessment_id=$1 AND user_id=$2 ORDER BY started_at DESC LIMIT 1").bind(id).bind(user.id).fetch_optional(&app.db).await?.unwrap_or(json!([]))
     };

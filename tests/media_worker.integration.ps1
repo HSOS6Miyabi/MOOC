@@ -617,6 +617,14 @@ WEBVTT
     $validVtt = Upload-Asset -Path $validVttPath -Session $script:Session
     Assert-Status $validVtt 200 'upload valid WebVTT subtitle'
     Assert-True ($validVtt.Json.media_type -eq 'text/vtt' -and $validVtt.Json.state -eq 'ready') 'valid WebVTT subtitle is immediately available'
+    $captionId = [string]$validVtt.Json.id
+    $captionQuery = "SELECT strpos(content,'字幕测试内容')>0 FROM asset_subtitle_text WHERE asset_id='$captionId';"
+    $captionText = Invoke-Docker -DockerArgs @(
+        'exec', $script:DbContainer, 'psql', '-U', $script:DbUser, '-d', $script:DbName,
+        '-v', 'ON_ERROR_STOP=1', '-Atq', '-c', $captionQuery
+    )
+    Assert-True (($captionText -join '').Trim() -eq 't') 'local subtitle upload records searchable text'
+    Assert-True ($null -eq $validVtt.Json.metadata.content) 'subtitle content is separate from asset metadata'
     $invalidVttPath = Join-Path $fixtureDirectory 'invalid.vtt'
     [System.IO.File]::WriteAllText($invalidVttPath, 'not a webvtt file', [System.Text.UTF8Encoding]::new($false))
     $invalidVtt = Upload-Asset -Path $invalidVttPath -Session $script:Session
