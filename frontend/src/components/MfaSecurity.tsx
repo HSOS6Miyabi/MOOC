@@ -80,7 +80,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
  }
  async function remove(id:string,name:string){
   if(!window.confirm('确定移除认证方式“'+name+'”？其他会话将退出登录。'))return;
-  await run(async signal=>{await request('/me/mfa/factors/'+id,'DELETE',undefined,signal);setNotice('已移除认证方式。');onChanged?.();});
+  await run(async signal=>{await request(`/me/mfa/factors/${id}`,'DELETE',undefined,signal);setNotice('已移除认证方式。');onChanged?.();});
  }
  async function copy(value:string){
   try{await navigator.clipboard.writeText(value);setNotice('已复制。');}catch{setError('无法访问剪贴板，请手动复制。');}
