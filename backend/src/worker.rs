@@ -119,11 +119,10 @@ async fn cleanup_storage(app: &App) {
     if let Err(error) = crate::direct_uploads::cleanup_deletions(app).await {
         tracing::warn!(error=?error,"storage deletion deferred");
     }
-    if let Err(error) = sqlx::query(
-        "DELETE FROM worker_capabilities WHERE updated_at<now()-interval '1 day'",
-    )
-    .execute(&app.db)
-    .await
+    if let Err(error) =
+        sqlx::query("DELETE FROM worker_capabilities WHERE updated_at<now()-interval '1 day'")
+            .execute(&app.db)
+            .await
     {
         tracing::warn!(%error, "inactive worker cleanup deferred");
     }
@@ -178,12 +177,11 @@ async fn record_failure(
             crate::domain::id(payload, "attempt_id"),
             payload["question_id"].as_str(),
         ) {
-            let row = sqlx::query(
-                "SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE",
-            )
-            .bind(attempt)
-            .fetch_optional(&mut *tx)
-            .await?;
+            let row =
+                sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
+                    .bind(attempt)
+                    .fetch_optional(&mut *tx)
+                    .await?;
             if let Some(row) = row {
                 let mut grading: Value = row.get("grading");
                 if row.get::<i32, _>("grading_revision")
