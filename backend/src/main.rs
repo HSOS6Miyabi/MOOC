@@ -23,6 +23,7 @@ mod openapi;
 mod process;
 mod quality;
 mod settings;
+mod s3;
 mod similarity;
 mod statistics;
 mod storage;
@@ -65,7 +66,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     sqlx::migrate!("./migrations").run(&db).await?;
     let storage = PathBuf::from(std::env::var("STORAGE_PATH").unwrap_or("storage".into()));
-    let storage = storage::FileStorage::new(storage).await?;
+    let storage = storage::FileStorage::new(storage).await?.with_db(db.clone());
     let app = Arc::new(App {
         db,
         storage,

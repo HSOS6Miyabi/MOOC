@@ -21,7 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-fn image_semaphore() -> Arc<Semaphore> {
+pub fn image_semaphore() -> Arc<Semaphore> {
     static SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SEMAPHORE
         .get_or_init(|| {
@@ -142,8 +142,8 @@ async fn upload(
         }
     };
     let id = Uuid::new_v4();
-    let relative = format!("{id}.{extension}");
-    app.storage.write(&relative, &data).await?;
+    let relative = app.storage.allocate(&format!("{id}.{extension}")).await?;
+    app.storage.write_typed(&relative, &data, &media_type).await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
@@ -324,7 +324,7 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
-fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
+pub fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
     anyhow::ensure!(bytes.len() <= 5 * 1024 * 1024, "字幕文件不能超过 5 MiB");
     let text = std::str::from_utf8(bytes)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -1049,7 +1049,7 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
         || media_type.starts_with("image/")
         || media_type == "text/vtt";
     access_with_download(&app, &user, id, !preview && !inline_media).await?;
-    file_response(app, headers, id, preview, Some(user.id)).await
+    file_response(app, headers, id, preview, Some(user.id), user.platform_role == "student").await
 }
 
 pub async fn authorized_response(
@@ -1058,7 +1058,7 @@ pub async fn authorized_response(
     id: Uuid,
     preview: bool,
 ) -> Result<Response> {
-    let mut response = file_response(app, headers, id, preview, None).await?;
+    let mut response = file_response(app, headers, id, preview, None, false).await?;
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -1071,6 +1071,7 @@ async fn file_response(
     id: Uuid,
     preview: bool,
     guard_user: Option<Uuid>,
+    student: bool,
 ) -> Result<Response> {
     let row = sqlx::query(
         "SELECT path,preview_path,media_type,size FROM assets WHERE id=$1 AND recycle_at IS NULL",
@@ -1090,8 +1091,23 @@ async fn file_response(
     } else {
         (row.get("path"), row.get("media_type"))
     };
-    let mut file = app.storage.open(path).await?;
-    let size = file.metadata().await?.len();
+    let remote=app.storage.provider(&path).await?;
+    let size=if let Some((provider,key))=&remote {
+        let (size,url,region)=provider.head(key).await?;
+        if guard_user.is_some() && provider.direct_download && (!student || provider.student_direct_download)
+            && headers.get("x-smartcourse-proxy").is_none() {
+            let signed=provider.presign(&reqwest::Method::GET,url,&region,
+                &[("response-content-type",&mime),("response-content-disposition","inline"),("response-cache-control","private, no-store")],120,None);
+            return Response::builder().status(StatusCode::TEMPORARY_REDIRECT)
+                .header(header::LOCATION,signed.as_str())
+                .header(header::CACHE_CONTROL,"private, no-store")
+                .header("referrer-policy","no-referrer")
+                .body(Body::empty()).map_err(|_|bad("文件响应创建失败"));
+        }
+        size
+    } else {
+        app.storage.metadata(&path).await?.len()
+    };
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (start, end, partial) = if let Some(range) = range {
         let Some(value) = range.strip_prefix("bytes=") else {
@@ -1134,8 +1150,19 @@ async fn file_response(
         (0, size.saturating_sub(1), false)
     };
     let length = if size == 0 { 0 } else { end - start + 1 };
-    file.seek(std::io::SeekFrom::Start(start)).await?;
-    let reader = tokio_util::io::ReaderStream::new(file.take(length));
+    let reader: std::pin::Pin<Box<dyn futures_util::Stream<Item=std::io::Result<axum::body::Bytes>> + Send>> =
+        if let Some((provider,key))=remote {
+            let range=partial.then(||format!("bytes={start}-{end}"));
+            let response=provider.get(&key,range.as_deref()).await?;
+            Box::pin(futures_util::stream::try_unfold(response,|mut response|async move {
+                let next=response.chunk().await.map_err(|e|std::io::Error::other(e.without_url()))?;
+                Ok(next.map(|bytes|(bytes,response)))
+            }))
+        } else {
+            let mut file=app.storage.open(&path).await?;
+            file.seek(std::io::SeekFrom::Start(start)).await?;
+            Box::pin(tokio_util::io::ReaderStream::new(file.take(length)))
+        };
     let stream = futures_util::stream::try_unfold(
         (reader, std::time::Instant::now(), app, guard_user),
         |(mut reader, mut checked, app, guard_user)| async move {
