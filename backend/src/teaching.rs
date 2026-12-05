@@ -307,7 +307,12 @@ async fn generate(
         .await?;
     let context = json!({"class_name":class_name,"sources":sources,"report":report});
     reserve(&app, user.id).await?;
-    let source_ids: Vec<Uuid> = body["source_ids"].as_array().into_iter().flatten().filter_map(|v|v.as_str()?.parse().ok()).collect();
+    let source_ids: Vec<Uuid> = body["source_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str()?.parse().ok())
+        .collect();
     let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM items i JOIN collections c ON c.id=i.collection_id WHERE i.id=ANY($1) AND c.kind='course'")
         .bind(&source_ids).fetch_all(&app.db).await?;
     let generated = crate::ai_management::scoped(

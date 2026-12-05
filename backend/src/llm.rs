@@ -167,37 +167,47 @@ pub async fn complete_with_priority(
     if json_mode {
         body["response_format"] = json!({"type":"json_object"});
     }
-    let reservation = (body.to_string().len() as i64).saturating_add(i64::from(tokens)).saturating_add(128);
-    let usage_id = crate::ai_management::reserve(app,selected.provider_id,&selected.provider_name,&config.model,Some(reservation)).await?;
+    let reservation = (body.to_string().len() as i64)
+        .saturating_add(i64::from(tokens))
+        .saturating_add(128);
+    let usage_id = crate::ai_management::reserve(
+        app,
+        selected.provider_id,
+        &selected.provider_name,
+        &config.model,
+        Some(reservation),
+    )
+    .await?;
     let result: Result<Value> = async {
-    let mut request = app
-        .http
-        .post(format!(
-            "{}/chat/completions",
-            config.base_url.trim_end_matches('/')
-        ))
-        .timeout(std::time::Duration::from_secs(config.timeout_seconds))
-        .json(&body);
-    if let Some(key) = config.api_key {
-        request = request.bearer_auth(key);
+        let mut request = app
+            .http
+            .post(format!(
+                "{}/chat/completions",
+                config.base_url.trim_end_matches('/')
+            ))
+            .timeout(std::time::Duration::from_secs(config.timeout_seconds))
+            .json(&body);
+        if let Some(key) = config.api_key {
+            request = request.bearer_auth(key);
+        }
+        let response = request.send().await.map_err(|_| unavailable())?;
+        if !response.status().is_success() {
+            return Err(unavailable());
+        }
+        if response.content_length().is_some_and(|n| n > 1024 * 1024) {
+            return Err(unavailable());
+        }
+        let bytes = response.bytes().await.map_err(|_| unavailable())?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(unavailable());
+        }
+        serde_json::from_slice(&bytes).map_err(|_| unavailable())
     }
-    let response = request.send().await.map_err(|_| unavailable())?;
-    if !response.status().is_success() {
-        return Err(unavailable());
-    }
-    if response.content_length().is_some_and(|n| n > 1024 * 1024) {
-        return Err(unavailable());
-    }
-    let bytes = response.bytes().await.map_err(|_| unavailable())?;
-    if bytes.len() > 1024 * 1024 {
-        return Err(unavailable());
-    }
-    serde_json::from_slice(&bytes).map_err(|_| unavailable())
-    }.await;
+    .await;
     let value = match result {
         Ok(value) => value,
         Err(error) => {
-            crate::ai_management::finish(app,usage_id,false,&Value::Null).await?;
+            crate::ai_management::finish(app, usage_id, false, &Value::Null).await?;
             return Err(error);
         }
     };
@@ -206,7 +216,7 @@ pub async fn complete_with_priority(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or_else(unavailable);
-    crate::ai_management::finish(app,usage_id,answer.is_ok(),&value["usage"]).await?;
+    crate::ai_management::finish(app, usage_id, answer.is_ok(), &value["usage"]).await?;
     answer
 }
 

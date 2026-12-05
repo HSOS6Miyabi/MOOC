@@ -470,7 +470,8 @@ async fn message(
     let result = crate::ai_management::scoped(
         crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
         tutor(&app, &previous, text, &context, &sources, class, id),
-    ).await;
+    )
+    .await;
     let permission = async {
         access(&app, &user, id).await?;
         crate::assistant_management::require_enabled(&app, class).await?;

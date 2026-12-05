@@ -231,14 +231,24 @@ fn parse_structured(text: &str, dimensions: &Value) -> Option<(String, Vec<f64>)
     Some((comment, scores))
 }
 pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
-    let (owner,class): (Option<Uuid>,Option<Uuid>) = sqlx::query_as("SELECT owner_id,class_id FROM jobs WHERE id=$1").bind(job).fetch_one(&app.db).await?;
+    let (owner, class): (Option<Uuid>, Option<Uuid>) =
+        sqlx::query_as("SELECT owner_id,class_id FROM jobs WHERE id=$1")
+            .bind(job)
+            .fetch_one(&app.db)
+            .await?;
     crate::ai_management::scoped(
-        crate::ai_management::Context::new("quality",owner,class,vec![]),
-        execute_scoped(app,job,lease,payload),
-    ).await
+        crate::ai_management::Context::new("quality", owner, class, vec![]),
+        execute_scoped(app, job, lease, payload),
+    )
+    .await
 }
 
-async fn execute_scoped(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
+async fn execute_scoped(
+    app: &App,
+    job: Uuid,
+    lease: Uuid,
+    payload: &Value,
+) -> anyhow::Result<Value> {
     let id = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let key = payload["question_id"]
         .as_str()
@@ -271,7 +281,8 @@ async fn execute_scoped(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> a
     validate(dimensions).map_err(|e| anyhow::anyhow!(e.1))?;
     let model_config = crate::ai_management::selected(app)
         .await
-        .map_err(|e| anyhow::anyhow!(e.1))?.config;
+        .map_err(|e| anyhow::anyhow!(e.1))?
+        .config;
     let runtime = crate::runtime_settings::load(app)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;

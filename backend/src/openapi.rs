@@ -35,7 +35,11 @@ fn build() -> Value {
         ("/classes/{id}/invites", "get post", "Classrooms"),
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
-        ("/classes/{class}/grade-calculation", "get patch", "Statistics"),
+        (
+            "/classes/{class}/grade-calculation",
+            "get patch",
+            "Statistics",
+        ),
         ("/notifications", "get", "Notifications"),
         ("/notifications/{id}/read", "post", "Notifications"),
         ("/notifications/read-all", "post", "Notifications"),

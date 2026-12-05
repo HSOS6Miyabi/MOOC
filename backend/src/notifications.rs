@@ -20,7 +20,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/notifications/{id}/read", post(read_one))
         .route("/admin/announcements", get(announcements).post(publish))
         .route("/admin/announcement-audiences", get(audiences))
-        .route("/admin/smtp", get(crate::mail::read).patch(crate::mail::save))
+        .route(
+            "/admin/smtp",
+            get(crate::mail::read).patch(crate::mail::save),
+        )
         .route("/admin/smtp/test", post(crate::mail::test))
         .route("/admin/users/{user}/details", get(user_details))
 }
@@ -49,8 +52,12 @@ async fn inbox(
         .bind(user.id).bind(page.before).bind(page.unread.unwrap_or(false)).fetch_all(&app.db).await?;
     let more = rows.len() > 50;
     rows.truncate(50);
-    let unread: i64 = sqlx::query_scalar("SELECT count(*) FROM user_notifications WHERE user_id=$1 AND read_at IS NULL")
-        .bind(user.id).fetch_one(&app.db).await?;
+    let unread: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM user_notifications WHERE user_id=$1 AND read_at IS NULL",
+    )
+    .bind(user.id)
+    .fetch_one(&app.db)
+    .await?;
     Ok(Json(json!({"items":rows,"more":more,"unread":unread})))
 }
 
@@ -60,8 +67,13 @@ async fn read_one(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let result = sqlx::query("UPDATE user_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND user_id=$2")
-        .bind(id).bind(user.id).execute(&app.db).await?;
+    let result = sqlx::query(
+        "UPDATE user_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND user_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .execute(&app.db)
+    .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
@@ -70,8 +82,12 @@ async fn read_one(
 
 async fn read_all(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let result = sqlx::query("UPDATE user_notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL")
-        .bind(user.id).execute(&app.db).await?;
+    let result = sqlx::query(
+        "UPDATE user_notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL",
+    )
+    .bind(user.id)
+    .execute(&app.db)
+    .await?;
     Ok(Json(json!({"updated":result.rows_affected()})))
 }
 
@@ -87,8 +103,11 @@ struct Audience {
 
 async fn audiences(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let departments: Vec<String> = sqlx::query_scalar("SELECT DISTINCT department FROM users WHERE department<>'' ORDER BY department")
-        .fetch_all(&app.db).await?;
+    let departments: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT department FROM users WHERE department<>'' ORDER BY department",
+    )
+    .fetch_all(&app.db)
+    .await?;
     let classes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name) FROM classes WHERE NOT archived ORDER BY name,id")
         .fetch_all(&app.db).await?;
     Ok(Json(json!({"departments":departments,"classes":classes})))
@@ -111,16 +130,24 @@ async fn publish(
     if title.chars().count() > 200 || content.chars().count() > 10000 {
         return Err(bad("公告标题或正文过长"));
     }
-    let audience: Audience = serde_json::from_value(body["audience"].clone())
-        .map_err(|_| bad("公告发布范围无效"))?;
-    if audience.roles.iter().any(|role| !["admin", "teacher", "student"].contains(&role.as_str()))
+    let audience: Audience =
+        serde_json::from_value(body["audience"].clone()).map_err(|_| bad("公告发布范围无效"))?;
+    if audience
+        .roles
+        .iter()
+        .any(|role| !["admin", "teacher", "student"].contains(&role.as_str()))
         || audience.departments.len() > 500
-        || audience.departments.iter().any(|v| v.is_empty() || v.len() > 1000)
+        || audience
+            .departments
+            .iter()
+            .any(|v| v.is_empty() || v.len() > 1000)
         || audience.classes.len() > 500
     {
         return Err(bad("公告发布范围无效"));
     }
-    if audience.roles.is_empty() && audience.departments.is_empty() && audience.classes.is_empty()
+    if audience.roles.is_empty()
+        && audience.departments.is_empty()
+        && audience.classes.is_empty()
         && body["all_users"] != true
     {
         return Err(bad("请选择发布对象，或明确选择全站发布"));
@@ -158,5 +185,7 @@ async fn user_details(
         .bind(user).fetch_all(&app.db).await?;
     let counts: Value = sqlx::query_scalar("SELECT jsonb_build_object('sessions',(SELECT count(*) FROM sessions WHERE user_id=$1 AND expires_at>now()),'collections',(SELECT count(*) FROM collections WHERE owner_id=$1 AND NOT deleted),'attempts',(SELECT count(*) FROM attempts WHERE user_id=$1 AND status<>'working'),'learning_items',(SELECT count(*) FROM progress WHERE user_id=$1 AND completed),'assistant_questions',(SELECT count(*) FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id WHERE c.user_id=$1 AND m.role='user'),'unread',(SELECT count(*) FROM user_notifications WHERE user_id=$1 AND read_at IS NULL),'ai_requests',(SELECT count(*) FROM ai_model_usage WHERE user_id=$1),'ai_tokens',(SELECT COALESCE(sum(total_tokens),0) FROM ai_model_usage WHERE user_id=$1),'ai_unknown_tokens',(SELECT count(*) FROM ai_model_usage WHERE user_id=$1 AND total_tokens IS NULL))")
         .bind(user).fetch_one(&app.db).await?;
-    Ok(Json(json!({"profile":profile,"classes":classes,"counts":counts})))
+    Ok(Json(
+        json!({"profile":profile,"classes":classes,"counts":counts}),
+    ))
 }

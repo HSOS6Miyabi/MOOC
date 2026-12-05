@@ -25,18 +25,29 @@ struct Config {
 }
 
 async fn load(app: &App) -> Result<Config> {
-    let value: Option<Value> = sqlx::query_scalar("SELECT value FROM system_settings WHERE key='smtp'")
-        .fetch_optional(&app.db).await?;
-    value.map(|value| serde_json::from_value(value).map_err(|_| bad("SMTP 配置无效")))
-        .transpose().map(|v| v.unwrap_or_default())
+    let value: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='smtp'")
+            .fetch_optional(&app.db)
+            .await?;
+    value
+        .map(|value| serde_json::from_value(value).map_err(|_| bad("SMTP 配置无效")))
+        .transpose()
+        .map(|v| v.unwrap_or_default())
 }
 
 fn address(value: &str) -> bool {
-    value.len() <= 254 && value.is_ascii() && value.split_once('@').is_some_and(|(local, host)| {
-        !local.is_empty() && !host.is_empty()
-            && local.bytes().all(|v| v.is_ascii_alphanumeric() || b".+_-%".contains(&v))
-            && host.bytes().all(|v| v.is_ascii_alphanumeric() || b".-".contains(&v))
-    })
+    value.len() <= 254
+        && value.is_ascii()
+        && value.split_once('@').is_some_and(|(local, host)| {
+            !local.is_empty()
+                && !host.is_empty()
+                && local
+                    .bytes()
+                    .all(|v| v.is_ascii_alphanumeric() || b".+_-%".contains(&v))
+                && host
+                    .bytes()
+                    .all(|v| v.is_ascii_alphanumeric() || b".-".contains(&v))
+        })
 }
 
 impl Config {
@@ -45,12 +56,18 @@ impl Config {
             return Ok(());
         }
         let url = url::Url::parse(&self.url).map_err(|_| bad("SMTP 地址无效"))?;
-        if !["smtp", "smtps"].contains(&url.scheme()) || url.host().is_none()
-            || !url.username().is_empty() || url.password().is_some()
-            || url.query().is_some() || url.fragment().is_some()
-            || !["", "/"].contains(&url.path()) || !address(&self.from)
+        if !["smtp", "smtps"].contains(&url.scheme())
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !["", "/"].contains(&url.path())
+            || !address(&self.from)
             || self.username.contains(':')
-            || [&self.url, &self.username, &self.password].iter().any(|v| v.len() > 4096 || v.chars().any(char::is_control))
+            || [&self.url, &self.username, &self.password]
+                .iter()
+                .any(|v| v.len() > 4096 || v.chars().any(char::is_control))
         {
             return Err(bad("SMTP 地址、账号或发件人格式无效"));
         }
@@ -80,8 +97,16 @@ pub async fn save(
     let user = crate::notifications::admin(&app, &headers).await?;
     let mut config = load(&app).await?;
     config.enabled = body["enabled"].as_bool().ok_or(bad("启用状态无效"))?;
-    for (key, target) in [("url", &mut config.url), ("username", &mut config.username), ("from", &mut config.from)] {
-        *target = body[key].as_str().ok_or(bad("SMTP 配置字段无效"))?.trim().to_owned();
+    for (key, target) in [
+        ("url", &mut config.url),
+        ("username", &mut config.username),
+        ("from", &mut config.from),
+    ] {
+        *target = body[key]
+            .as_str()
+            .ok_or(bad("SMTP 配置字段无效"))?
+            .trim()
+            .to_owned();
     }
     if body["clear_password"] == true {
         config.password.clear();
@@ -109,7 +134,12 @@ async fn send(config: &Config, to: &str, title: &str, body: &str) -> anyhow::Res
     anyhow::ensure!(address(to), "收件人地址无效");
     let subject = STANDARD.encode(title.as_bytes());
     let body = STANDARD.encode(body.as_bytes());
-    let wrapped = body.as_bytes().chunks(76).map(|chunk| std::str::from_utf8(chunk).unwrap()).collect::<Vec<_>>().join("\r\n");
+    let wrapped = body
+        .as_bytes()
+        .chunks(76)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect::<Vec<_>>()
+        .join("\r\n");
     // Fold the encoded subject into RFC 2047 words without splitting UTF-8 characters.
     let mut encoded_words = Vec::new();
     let mut current = String::new();
@@ -123,8 +153,21 @@ async fn send(config: &Config, to: &str, title: &str, body: &str) -> anyhow::Res
     if !current.is_empty() {
         encoded_words.push(format!("=?UTF-8?B?{}?=", STANDARD.encode(&current)));
     }
-    let subject = if encoded_words.is_empty() { subject } else { encoded_words.join("\r\n ") };
-    let message = format!("From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: <{}@{}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", config.from,to,subject,chrono::Utc::now().to_rfc2822(),Uuid::new_v4(),config.from.split_once('@').unwrap().1,wrapped);
+    let subject = if encoded_words.is_empty() {
+        subject
+    } else {
+        encoded_words.join("\r\n ")
+    };
+    let message = format!(
+        "From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: <{}@{}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+        config.from,
+        to,
+        subject,
+        chrono::Utc::now().to_rfc2822(),
+        Uuid::new_v4(),
+        config.from.split_once('@').unwrap().1,
+        wrapped
+    );
     let file = TempMail(std::env::temp_dir().join(format!("mooc-mail-{}.eml", Uuid::new_v4())));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -134,22 +177,47 @@ async fn send(config: &Config, to: &str, title: &str, body: &str) -> anyhow::Res
         options.mode(0o600);
     }
     options.open(&file.0)?.write_all(message.as_bytes())?;
-    let mut parameters = format!("url = {}\nmail-from = {}\nmail-rcpt = {}\nupload-file = {}\n",quoted(&config.url),quoted(&config.from),quoted(to),quoted(&file.0.to_string_lossy()));
+    let mut parameters = format!(
+        "url = {}\nmail-from = {}\nmail-rcpt = {}\nupload-file = {}\n",
+        quoted(&config.url),
+        quoted(&config.from),
+        quoted(to),
+        quoted(&file.0.to_string_lossy())
+    );
     if !config.username.is_empty() {
-        parameters.push_str(&format!("user = {}\n", quoted(&format!("{}:{}", config.username, config.password))));
+        parameters.push_str(&format!(
+            "user = {}\n",
+            quoted(&format!("{}:{}", config.username, config.password))
+        ));
     }
     // Use standard input for credentials; do not expose them in process arguments or logs.
     let mut child = tokio::process::Command::new("curl")
-        .args(["-q","--config","-","--ssl-reqd","--connect-timeout","10","--max-time","30","--silent","--fail","--noproxy","*"])
+        .args([
+            "-q",
+            "--config",
+            "-",
+            "--ssl-reqd",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "30",
+            "--silent",
+            "--fail",
+            "--noproxy",
+            "*",
+        ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("SMTP 进程不可用"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("SMTP 进程不可用"))?;
     stdin.write_all(parameters.as_bytes()).await?;
     drop(stdin);
-    let status = tokio::time::timeout(Duration::from_secs(35),child.wait()).await??;
+    let status = tokio::time::timeout(Duration::from_secs(35), child.wait()).await??;
     anyhow::ensure!(status.success(), "SMTP 发送失败");
     Ok(())
 }
@@ -169,8 +237,9 @@ pub async fn test(
     if !address(to) {
         return Err(bad("请输入有效的测试收件人地址"));
     }
-    send(&config,to,"邮件通知测试","SMTP 邮件通知配置测试成功。")
-        .await.map_err(|_| bad("邮件发送失败，请检查 SMTP 配置、网络和 TLS 证书"))?;
+    send(&config, to, "邮件通知测试", "SMTP 邮件通知配置测试成功。")
+        .await
+        .map_err(|_| bad("邮件发送失败，请检查 SMTP 配置、网络和 TLS 证书"))?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -178,10 +247,20 @@ async fn deliver(app: &App, config: &Config) -> Result<bool> {
     let lease = Uuid::new_v4();
     let row: Option<(i64,String,String,String)> = sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body")
         .bind(lease).fetch_optional(&app.db).await?;
-    let Some((id,to,title,body)) = row else { return Ok(false); };
+    let Some((id, to, title, body)) = row else {
+        return Ok(false);
+    };
     let status = if !address(&to) {
         "skipped"
-    } else if send(config,&to,&title,&format!("{}\n\n请登录系统查看通知：{}",body,app.public_url)).await.is_ok() {
+    } else if send(
+        config,
+        &to,
+        &title,
+        &format!("{}\n\n请登录系统查看通知：{}", body, app.public_url),
+    )
+    .await
+    .is_ok()
+    {
         "sent"
     } else {
         "pending"
@@ -196,10 +275,10 @@ pub async fn schedule(app: Arc<App>) {
         if let Ok(config) = load(&app).await {
             if config.enabled && config.validate().is_ok() {
                 let _ = sqlx::query("UPDATE user_notifications SET email_status='failed',email_lease=NULL WHERE email_status='sending' AND email_attempts>=5 AND email_available_at<=now()").execute(&app.db).await;
-                match deliver(&app,&config).await {
+                match deliver(&app, &config).await {
                     Ok(true) => continue,
                     Ok(false) => (),
-                    Err(error) => tracing::warn!(?error,"notification delivery failed"),
+                    Err(error) => tracing::warn!(?error, "notification delivery failed"),
                 }
             }
         }

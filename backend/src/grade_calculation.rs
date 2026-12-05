@@ -33,17 +33,29 @@ impl Default for Rules {
         Self {
             weights: [40.0, 20.0, 40.0],
             absence: "zero".into(),
-            levels: [(90.0, "优秀"), (80.0, "良好"), (70.0, "中等"), (60.0, "及格"), (0.0, "不及格")]
-                .into_iter()
-                .map(|(minimum, label)| Level { minimum, label: label.into() })
-                .collect(),
+            levels: [
+                (90.0, "优秀"),
+                (80.0, "良好"),
+                (70.0, "中等"),
+                (60.0, "及格"),
+                (0.0, "不及格"),
+            ]
+            .into_iter()
+            .map(|(minimum, label)| Level {
+                minimum,
+                label: label.into(),
+            })
+            .collect(),
         }
     }
 }
 
 impl Rules {
     fn validate(&self) -> Result<()> {
-        if self.weights.iter().any(|w| !w.is_finite() || *w < 0.0 || *w > 100.0)
+        if self
+            .weights
+            .iter()
+            .any(|w| !w.is_finite() || *w < 0.0 || *w > 100.0)
             || (self.weights.iter().sum::<f64>() - 100.0).abs() > 0.000001
         {
             return Err(bad("作业、实验和考试权重之和必须为 100"));
@@ -60,7 +72,10 @@ impl Rules {
                     || level.label.trim().is_empty()
                     || level.label.chars().count() > 20
             })
-            || self.levels.windows(2).any(|pair| pair[0].minimum <= pair[1].minimum)
+            || self
+                .levels
+                .windows(2)
+                .any(|pair| pair[0].minimum <= pair[1].minimum)
         {
             return Err(bad("等级下限应严格递减，最后一个等级的下限必须为 0"));
         }
@@ -68,22 +83,20 @@ impl Rules {
     }
 
     fn grade(&self, values: [Option<f64>; 3]) -> Option<f64> {
-        let (score, weight) = values.into_iter().zip(self.weights).fold(
-            (0.0, 0.0),
-            |(score, weight), (value, w)| match value {
-                Some(value) => (score + value * w, weight + w),
-                None => (score, weight),
-            },
-        );
+        let (score, weight) =
+            values
+                .into_iter()
+                .zip(self.weights)
+                .fold((0.0, 0.0), |(score, weight), (value, w)| match value {
+                    Some(value) => (score + value * w, weight + w),
+                    None => (score, weight),
+                });
         (weight > 0.0).then(|| (score / weight * 100.0).round() / 100.0)
     }
 }
 
 pub fn routes() -> Router<Arc<App>> {
-    Router::new().route(
-        "/classes/{class}/grade-calculation",
-        get(read).patch(save),
-    )
+    Router::new().route("/classes/{class}/grade-calculation", get(read).patch(save))
 }
 
 async fn rules(app: &App, class: Uuid) -> Result<Rules> {
@@ -182,7 +195,10 @@ mod tests {
     fn weighted_grade_normalizes_available_categories() {
         let rules = Rules::default();
         assert!(rules.validate().is_ok());
-        assert_eq!(rules.grade([Some(80.0), Some(90.0), Some(100.0)]), Some(90.0));
+        assert_eq!(
+            rules.grade([Some(80.0), Some(90.0), Some(100.0)]),
+            Some(90.0)
+        );
         assert_eq!(rules.grade([Some(80.0), None, Some(100.0)]), Some(90.0));
         assert_eq!(rules.grade([None, None, None]), None);
         assert_eq!(rules.grade([Some(0.0), None, Some(100.0)]), Some(50.0));

@@ -174,13 +174,14 @@ async fn test_ai(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
     let user = admin(&app, &headers).await?;
     let start = std::time::Instant::now();
     crate::ai_management::scoped(
-        crate::ai_management::Context::new("default",Some(user.id),None,vec![]),
+        crate::ai_management::Context::new("default", Some(user.id), None, vec![]),
         llm::complete(
-        &app,
-        vec![json!({"role":"user","content":"Respond with OK."})],
-        false,
-        16,
-    ))
+            &app,
+            vec![json!({"role":"user","content":"Respond with OK."})],
+            false,
+            16,
+        ),
+    )
     .await?;
     Ok(Json(
         json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()}),
