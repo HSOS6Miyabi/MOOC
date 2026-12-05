@@ -48,8 +48,8 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
 }
 
 const RESTRICTED_EXAM_SQL: &str = "SELECT COALESCE(
-            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=$1 AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
-            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=$1 AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
+            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id JOIN assessments a ON a.id=s.assessment_id JOIN members m ON m.class_id=a.class_id AND m.user_id=p.user_id AND m.status='active' WHERE p.user_id=$1 AND a.mode='exam' AND a.published AND NOT a.deleted AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
+            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=$1 AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=a.class_id AND m.user_id=t.user_id AND m.status='active') OR EXISTS(SELECT 1 FROM users u WHERE u.id=t.user_id AND u.platform_role='admin')) AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
         )";
 
 pub async fn restricted_exam(app: &App, user: Uuid) -> Result<Option<Uuid>> {
@@ -72,8 +72,8 @@ pub async fn restricted_exam_on(
 pub async fn session_exam(app: &App, headers: &HeaderMap) -> Result<Option<Uuid>> {
     let row: Option<(Option<Uuid>,)> = sqlx::query_as(
         "SELECT COALESCE(
-            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=login_session.user_id AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
-            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=login_session.user_id AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
+            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id JOIN assessments a ON a.id=s.assessment_id JOIN members m ON m.class_id=a.class_id AND m.user_id=p.user_id AND m.status='active' WHERE p.user_id=login_session.user_id AND a.mode='exam' AND a.published AND NOT a.deleted AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
+            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=login_session.user_id AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=a.class_id AND m.user_id=t.user_id AND m.status='active') OR EXISTS(SELECT 1 FROM users u WHERE u.id=t.user_id AND u.platform_role='admin')) AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
         ) FROM sessions login_session WHERE login_session.token=$1 AND login_session.expires_at>now()",
     )
     .bind(session_token(headers))

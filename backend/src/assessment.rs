@@ -516,7 +516,7 @@ async fn exam_access(
             return Err(forbidden());
         }
         let member:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND status='active')").bind(class).bind(user.id).fetch_one(&app.db).await?;
-        if !member {
+        if !member && user.platform_role != "admin" {
             return Err(forbidden());
         }
     } else {

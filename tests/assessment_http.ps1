@@ -782,6 +782,18 @@ COMMIT;
     Assert-Status $strictRun 400 'direct Java run cannot include private teacher source during an examination'
     $strictImport = Invoke-CodeZipImport -AttemptId $strictAttemptId -QuestionId 'private-java' -EntryName 'Main.java' -Source 'public class Main {}' -Cookie $studentBCookie
     Assert-Status $strictImport 403 'direct ZIP import is forbidden when examination clipboard restrictions apply'
+    $strictRemoved = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ username = $studentBName; role = 'student'; status = 'removed' }
+    Assert-Status $strictRemoved 200 'teacher removes a student during examination'
+    $strictRemovedMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-Status $strictRemovedMe 200 'removed student can read identity'
+    Assert-True ($null -eq $strictRemovedMe.Json.required_exam_id) 'removed student is no longer restricted to an inaccessible examination'
+    $strictRemovedExam = Invoke-Api -Method GET -Path "/api/v1/attempts/$strictAttemptId" -Cookie $studentBCookie
+    Assert-Status $strictRemovedExam 403 'removed student cannot read the former class examination'
+    $strictRestored = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ username = $studentBName; role = 'student'; status = 'active' }
+    Assert-Status $strictRestored 200 'teacher restores the student membership'
+    $strictRestoredMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-True ($strictRestoredMe.Json.required_exam_id -eq $strictExamId) 'the active examination restricts the restored student again'
+
     $strictSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/submit" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{version=0;answers=@{}}
     Assert-Status $strictSubmit 200 'strict examination still permits normal submission'
     $strictAfterSubmit = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
@@ -996,6 +1008,18 @@ COMMIT;
     Assert-Status $scheduledShort 400 'teacher cannot shorten the assessment window below the active secure roster'
     $scheduledStillAvailable = Invoke-Api -Method GET -Path "/api/v1/assessments/$secureOtherId" -Cookie $studentBCookie
     Assert-Status $scheduledStillAvailable 200 'secure examination remains accessible after rejected changes'
+    $scheduledRemoved = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ username = $studentBName; role = 'student'; status = 'removed' }
+    Assert-Status $scheduledRemoved 200 'teacher removes a student during examination'
+    $scheduledRemovedMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-Status $scheduledRemovedMe 200 'removed student can read identity'
+    Assert-True ($null -eq $scheduledRemovedMe.Json.required_exam_id) 'removed student is no longer restricted to an inaccessible examination'
+    $scheduledRemovedExam = Invoke-Api -Method GET -Path "/api/v1/assessments/$secureOtherId" -Cookie $studentBCookie
+    Assert-Status $scheduledRemovedExam 403 'removed student cannot read the former class examination'
+    $scheduledRestored = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ username = $studentBName; role = 'student'; status = 'active' }
+    Assert-Status $scheduledRestored 200 'teacher restores the student membership'
+    $scheduledRestoredMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
+    Assert-True ($scheduledRestoredMe.Json.required_exam_id -eq $secureOtherId) 'the active examination restricts the restored student again'
+
     $scheduledRelease = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ enabled = $false }
     Assert-Status $scheduledRelease 200 'teacher releases the scheduled secure exam after activation'
     $scheduledClassRestored = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
