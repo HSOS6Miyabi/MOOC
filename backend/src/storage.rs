@@ -1,9 +1,12 @@
+use crate::s3::Provider;
 use std::{
     io::{self, ErrorKind},
     path::{Component, Path, PathBuf},
 };
-use tokio::{fs::{self, File, OpenOptions}, io::AsyncWriteExt};
-use crate::s3::Provider;
+use tokio::{
+    fs::{self, File, OpenOptions},
+    io::AsyncWriteExt,
+};
 use uuid::Uuid;
 
 /// Files are addressed by relative storage keys. External media tools receive
@@ -29,7 +32,9 @@ impl FileStorage {
     }
 
     pub async fn default_provider(&self) -> io::Result<Option<Provider>> {
-        let Some(db) = &self.db else { return Ok(None); };
+        let Some(db) = &self.db else {
+            return Ok(None);
+        };
         sqlx::query_as("SELECT p.* FROM storage_default d JOIN storage_providers p ON p.id=d.provider_id WHERE d.singleton")
             .fetch_optional(db).await.map_err(io::Error::other)
     }
@@ -37,7 +42,7 @@ impl FileStorage {
     pub async fn allocate(&self, key: &str) -> io::Result<String> {
         self.local_path(key)?;
         Ok(match self.default_provider().await? {
-            Some(provider) => format!("s3/{}/{key}",provider.id),
+            Some(provider) => format!("s3/{}/{key}", provider.id),
             None => key.to_owned(),
         })
     }
@@ -46,7 +51,9 @@ impl FileStorage {
         self.local_path(key)?;
         Ok(match source.strip_prefix("s3/") {
             Some(value) => {
-                let (provider, _) = value.split_once('/').ok_or_else(||io::Error::other("invalid S3 path"))?;
+                let (provider, _) = value
+                    .split_once('/')
+                    .ok_or_else(|| io::Error::other("invalid S3 path"))?;
                 let provider: Uuid = provider.parse().map_err(io::Error::other)?;
                 format!("s3/{provider}/{key}")
             }
@@ -54,51 +61,76 @@ impl FileStorage {
         })
     }
 
-    pub async fn provider(&self, path: &str) -> io::Result<Option<(Provider,String)>> {
-        let Some(value)=path.strip_prefix("s3/") else { return Ok(None); };
-        let (id,key)=value.split_once('/').ok_or_else(||io::Error::other("invalid S3 path"))?;
-        let id:Uuid=id.parse().map_err(io::Error::other)?;
-        let db=self.db.as_ref().ok_or_else(||io::Error::other("storage configuration unavailable"))?;
-        let provider:Provider=sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1").bind(id)
-            .fetch_optional(db).await.map_err(io::Error::other)?
-            .ok_or_else(||io::Error::other("storage provider not found"))?;
+    pub async fn provider(&self, path: &str) -> io::Result<Option<(Provider, String)>> {
+        let Some(value) = path.strip_prefix("s3/") else {
+            return Ok(None);
+        };
+        let (id, key) = value
+            .split_once('/')
+            .ok_or_else(|| io::Error::other("invalid S3 path"))?;
+        let id: Uuid = id.parse().map_err(io::Error::other)?;
+        let db = self
+            .db
+            .as_ref()
+            .ok_or_else(|| io::Error::other("storage configuration unavailable"))?;
+        let provider: Provider = sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1")
+            .bind(id)
+            .fetch_optional(db)
+            .await
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other("storage provider not found"))?;
         provider.object_url(key)?;
-        Ok(Some((provider,key.to_owned())))
+        Ok(Some((provider, key.to_owned())))
     }
 
-    pub async fn write_typed(&self,path:&str,data:&[u8],mime:&str) -> io::Result<()> {
-        if let Some((provider,key))=self.provider(path).await? {
-            provider.put(&key,axum::body::Bytes::copy_from_slice(data),mime).await
+    pub async fn write_typed(&self, path: &str, data: &[u8], mime: &str) -> io::Result<()> {
+        if let Some((provider, key)) = self.provider(path).await? {
+            provider
+                .put(&key, axum::body::Bytes::copy_from_slice(data), mime)
+                .await
         } else {
-            fs::write(self.local_path(path)?,data).await
+            fs::write(self.local_path(path)?, data).await
         }
     }
 
     /// Publish a completed local staging file, retaining its assigned provider.
-    pub async fn publish(&self,staging:&str,destination:&str,mime:&str) -> io::Result<()> {
-        let local=self.local_path(staging)?;
-        if let Some((provider,key))=self.provider(destination).await? {
-            provider.put_file(&key,&local,mime).await?;
+    pub async fn publish(&self, staging: &str, destination: &str, mime: &str) -> io::Result<()> {
+        let local = self.local_path(staging)?;
+        if let Some((provider, key)) = self.provider(destination).await? {
+            provider.put_file(&key, &local, mime).await?;
             fs::remove_file(local).await?;
-        } else if staging!=destination {
-            fs::rename(local,self.local_path(destination)?).await?;
+        } else if staging != destination {
+            fs::rename(local, self.local_path(destination)?).await?;
         }
         Ok(())
     }
 
     /// External media tools need a seekable path; remote objects are copied into
     /// a private per-operation temporary directory and removed on drop.
-    pub async fn materialize(&self,path:&str) -> io::Result<LocalFile> {
-        let Some((provider,key))=self.provider(path).await? else {
-            return Ok(LocalFile{path:self.local_path(path)?,temporary:None});
+    pub async fn materialize(&self, path: &str) -> io::Result<LocalFile> {
+        let Some((provider, key)) = self.provider(path).await? else {
+            return Ok(LocalFile {
+                path: self.local_path(path)?,
+                temporary: None,
+            });
         };
-        let name=key.rsplit('/').next().ok_or_else(||io::Error::other("invalid object name"))?;
-        let dir=self.root.join(format!("object-work-{}",Uuid::new_v4()));
+        let name = key
+            .rsplit('/')
+            .next()
+            .ok_or_else(|| io::Error::other("invalid object name"))?;
+        let dir = self.root.join(format!("object-work-{}", Uuid::new_v4()));
         fs::create_dir(&dir).await?;
-        let local=LocalFile{path:dir.join(name),temporary:Some(dir)};
-        let mut file=File::create(&local.path).await?;
-        let mut response=provider.get(&key,None).await?;
-        while let Some(chunk)=response.chunk().await.map_err(|e|io::Error::other(e.without_url()))? {
+        let local = LocalFile {
+            path: dir.join(name),
+            temporary: Some(dir),
+        };
+        let mut file = File::create(&local.path).await?;
+        let mut response = provider.get(&key, None).await?;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| io::Error::other(e.without_url()))?
+        {
             file.write_all(&chunk).await?;
         }
         file.flush().await?;
@@ -139,8 +171,11 @@ impl FileStorage {
     }
 
     pub async fn read_to_string(&self, key: impl AsRef<Path>) -> io::Result<String> {
-        let key=key.as_ref().to_str().ok_or_else(||io::Error::other("invalid storage key"))?;
-        let file=self.materialize(key).await?;
+        let key = key
+            .as_ref()
+            .to_str()
+            .ok_or_else(|| io::Error::other("invalid storage key"))?;
+        let file = self.materialize(key).await?;
         fs::read_to_string(file.path()).await
     }
 
@@ -149,8 +184,11 @@ impl FileStorage {
     }
 
     pub async fn remove_file(&self, key: impl AsRef<Path>) -> io::Result<()> {
-        let key=key.as_ref().to_str().ok_or_else(||io::Error::other("invalid storage key"))?;
-        if let Some((provider,key))=self.provider(key).await? {
+        let key = key
+            .as_ref()
+            .to_str()
+            .ok_or_else(|| io::Error::other("invalid storage key"))?;
+        if let Some((provider, key)) = self.provider(key).await? {
             provider.delete(&key).await
         } else {
             fs::remove_file(self.local_path(key)?).await
@@ -165,16 +203,18 @@ impl FileStorage {
 }
 
 pub struct LocalFile {
-    path:PathBuf,
-    temporary:Option<PathBuf>,
+    path: PathBuf,
+    temporary: Option<PathBuf>,
 }
 impl LocalFile {
-    pub fn path(&self) -> &Path { &self.path }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 impl Drop for LocalFile {
     fn drop(&mut self) {
-        if let Some(dir)=&self.temporary {
-            let _=std::fs::remove_dir_all(dir);
+        if let Some(dir) = &self.temporary {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }

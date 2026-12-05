@@ -61,10 +61,10 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             if let Err(error) = crate::assets::cleanup_retention(&app).await {
                 tracing::warn!(error=?error,"asset retention cleanup deferred");
             }
-            if let Err(error)=crate::direct_uploads::cleanup_expired(&app).await {
+            if let Err(error) = crate::direct_uploads::cleanup_expired(&app).await {
                 tracing::warn!(error=?error,"S3 upload cleanup deferred");
             }
-            if let Err(error)=crate::direct_uploads::cleanup_deletions(&app).await {
+            if let Err(error) = crate::direct_uploads::cleanup_deletions(&app).await {
                 tracing::warn!(error=?error,"storage deletion deferred");
             }
             cleanup_checked = std::time::Instant::now();
@@ -237,7 +237,7 @@ async fn probe(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .bind(asset)
         .fetch_one(&app.db)
         .await?;
-    let input=app.storage.materialize(&path).await?;
+    let input = app.storage.materialize(&path).await?;
     let metadata = video_metadata(input.path()).await?;
     sqlx::query("UPDATE assets SET metadata=metadata||$2,state='ready' WHERE id=$1")
         .bind(asset)
@@ -285,7 +285,7 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .bind(asset)
         .fetch_one(&app.db)
         .await?;
-    let input=app.storage.materialize(&path).await?;
+    let input = app.storage.materialize(&path).await?;
     let work = app
         .storage
         .create_dir(format!("document-{id}-{lease}"))
@@ -333,15 +333,18 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         "文档转换失败：{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stem = input.path()
+    let stem = input
+        .path()
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| anyhow::anyhow!("invalid source path"))?;
     let relative = format!("document-{id}-{lease}/{stem}.pdf");
     let metadata = app.storage.metadata(&relative).await?;
     anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
-    let destination=app.storage.related_path(&path,&relative)?;
-    app.storage.publish(&relative,&destination,"application/pdf").await?;
+    let destination = app.storage.related_path(&path, &relative)?;
+    app.storage
+        .publish(&relative, &destination, "application/pdf")
+        .await?;
     let mut tx = app.db.begin().await?;
     let active: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
@@ -368,7 +371,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         .fetch_one(&app.db)
         .await?;
     let path: String = row.get("path");
-    let input=app.storage.materialize(&path).await?;
+    let input = app.storage.materialize(&path).await?;
     let original_size: i64 = row.get("size");
     let duration: f64 = sqlx::query_scalar(
         "SELECT COALESCE((metadata->>'duration')::double precision,0) FROM assets WHERE id=$1",
@@ -512,8 +515,14 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     .await?;
     anyhow::ensure!(active, "任务已取消");
     let metadata = video_metadata(&app.storage.local_path(&output)?).await?;
-    let destination=app.storage.related_path(&path,&output)?;
-    app.storage.publish(&output,&destination,if webm {"video/webm"} else {"video/mp4"}).await?;
+    let destination = app.storage.related_path(&path, &output)?;
+    app.storage
+        .publish(
+            &output,
+            &destination,
+            if webm { "video/webm" } else { "video/mp4" },
+        )
+        .await?;
     sqlx::query(
         "UPDATE assets SET state='ready',path=$2,size=$3,metadata=metadata||$4 WHERE id=$1",
     )

@@ -58,9 +58,9 @@ async fn start(
     }
     let chunks = (size + CHUNK - 1) / CHUNK;
     let id = Uuid::new_v4();
-    let extension=name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    let destination=app.storage.allocate(&format!("{id}.{extension}")).await?;
-    let destination=destination.starts_with("s3/").then_some(destination);
+    let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let destination = app.storage.allocate(&format!("{id}.{extension}")).await?;
+    let destination = destination.starts_with("s3/").then_some(destination);
     sqlx::query(
         "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination) VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
@@ -228,8 +228,10 @@ async fn complete(
     } else {
         json!({})
     };
-    let destination=row.get::<Option<String>,_>("destination").unwrap_or_else(||path.clone());
-    app.storage.publish(&path,&destination,mime).await?;
+    let destination = row
+        .get::<Option<String>, _>("destination")
+        .unwrap_or_else(|| path.clone());
+    app.storage.publish(&path, &destination, mime).await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
