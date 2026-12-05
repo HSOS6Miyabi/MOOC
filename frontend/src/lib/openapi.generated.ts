@@ -1,8 +1,6 @@
 // Generated from /api/v1/openapi.json by scripts/generate-api-types.mjs. Do not edit.
 
 export type ApiPath =
-  | "/recycle-bin"
-  | "/recycle-bin/{kind}/{id}/restore"
   | "/access-events"
   | "/admin/ai-settings"
   | "/admin/ai-test"
@@ -68,9 +66,9 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
-  | "/classes/{class}/assistant"
   | "/classes/{class}/assistant-conversations"
   | "/classes/{class}/assistant-usage"
+  | "/classes/{class}/assistant"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
@@ -120,6 +118,8 @@ export type ApiPath =
   | "/me/profile"
   | "/media/encoders"
   | "/openapi.json"
+  | "/recycle-bin"
+  | "/recycle-bin/{kind}/{id}/restore"
   | "/storage/uploads"
   | "/storage/uploads/{id}"
   | "/storage/uploads/{id}/complete"
