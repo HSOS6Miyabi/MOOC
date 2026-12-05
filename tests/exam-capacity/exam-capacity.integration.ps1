@@ -3,6 +3,7 @@ param(
     [string]$ServerRoot = 'http://127.0.0.1:18304',
     [string]$AllowedOrigin = 'http://127.0.0.1:18304',
     [string]$DatabaseUrl = $env:DATABASE_URL,
+    [ValidateRange(1, 10000)][int]$StudentCount = 200,
     [int]$ThrottleLimit = 200,
     [switch]$StartServices,
     [switch]$PreflightOnly,
@@ -13,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$script:StudentCount = 200
+$script:StudentCount = $StudentCount
 $script:ServerRoot = $ServerRoot.TrimEnd('/')
 $script:AllowedOrigin = $AllowedOrigin
 $script:DatabaseUrl = $DatabaseUrl
@@ -861,5 +862,5 @@ Write-Output "Summary: $summaryPath"
 Write-Output "Results: $resultPath"
 
 if (-not $passed) {
-    throw 'Capacity validation did not meet the 200-student completion, access-mode notification, scoring, roster latency, or ordinary API P95 target.'
+    throw "Capacity validation did not meet the $($script:StudentCount)-student completion, access-mode notification, scoring, roster latency, or ordinary API P95 target."
 }
