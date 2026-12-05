@@ -701,6 +701,14 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/branding_e2e.cjs
+      - name: Verify user avatars and high-quality cropping
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: |
+          node --experimental-strip-types --test frontend/tests/avatar_crop.test.mjs
+          node frontend/tests/user_avatars_e2e.cjs
       - name: Verify platform management desktop and mobile workflows
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

@@ -203,8 +203,9 @@ async function main(){
     check(self.target_id===attempts[r]&&peer.target_id!==self.target_id&&!self.result,'self and peer assignment, unpublished score isolation');
     const forbidden=Object.values(attempts).find(id=>id!==self.target_id&&id!==peer.target_id);
     await api(r,evaluationPath+'/'+forbidden,'GET',undefined,403);
+    check(own.items.every(i=>!('avatar_asset_id' in i)&&!('name' in i)&&!('user_id' in i)),'anonymous evaluation task responses omit student identity and avatar');
     const detail=await api(r,evaluationPath+'/'+peer.target_id);
-    check(detail.kind==='peer'&&!('answer' in detail.submission.questions[0])&&!('user_id' in detail.submission),'anonymous peer review, correct answer hidden');
+    check(detail.kind==='peer'&&!('answer' in detail.submission.questions[0])&&!('user_id' in detail.submission)&&!('avatar_asset_id' in detail.submission)&&!('avatar_asset_id' in detail),'anonymous peer review, correct answer hidden');
     await api(r,evaluationPath+'/reviews','POST',{target_id:peer.target_id,scores:[101,70]},400);
     if(r==='a')await snap(student,'08-student-tasks',393,852);
     await review(student,student.getByRole('button',{name:'开始自评',exact:true}),80,'反思：需要进一步检查边界条件。');

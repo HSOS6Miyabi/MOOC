@@ -1,0 +1,163 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {createCapture}=require('./visual_capture.cjs');
+const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
+const db=process.env.DATABASE_URL;
+const capture=createCapture('user-avatars');
+const roles=['admin','teacher','student'];
+const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
+const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
+const classId=randomUUID(),suffix=classId.slice(0,8);
+const names={admin:'头像测试管理员',teacher:'头像测试教师',student:'头像测试学生'};
+const className='头像测试教学班 '+suffix;
+const username=role=>'avatar-'+role+'-'+suffix;
+const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
+let browser;
+const errors=[];
+async function api(role,path,method='GET',data,expected=200){
+ const headers={origin};
+ if(role)headers.cookie='smartcourse_session='+cookies[role];
+ if(data!==undefined&&!(data instanceof FormData))headers['content-type']='application/json';
+ const response=await fetch(origin+'/api/v1'+path,{method,headers,body:data===undefined?undefined:data instanceof FormData?data:JSON.stringify(data)});
+ if(response.status!==expected)throw new Error(method+' '+path+': '+response.status+' '+await response.text());
+ return response;
+}
+async function json(...args){return (await api(...args)).json();}
+async function open(role,width=1440){
+ const context=await browser.newContext({viewport:{width,height:900}});
+ await context.addCookies([{name:'smartcourse_session',value:cookies[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
+ const page=await context.newPage();page.setDefaultTimeout(25000);
+ page.on('pageerror',error=>errors.push(error.message));
+ page.on('dialog',dialog=>void dialog.accept());
+ await page.goto(origin);
+ await page.locator('.shell').waitFor();
+ return {context,page};
+}
+async function imageFixture(page,width,height){
+ return Buffer.from(await page.evaluate(({width,height})=>{
+  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#f02020';ctx.fillRect(0,0,width/3,height);
+  ctx.fillStyle='#22bb44';ctx.fillRect(width/3,0,width/3,height);
+  ctx.fillStyle='#2040f0';ctx.fillRect(width*2/3,0,width/3,height);
+  return canvas.toDataURL('image/png').split(',')[1];
+ },{width,height}),'base64');
+}
+function form(bytes,name='avatar.png',type='image/png'){
+ const body=new FormData();body.append('file',new Blob([bytes],{type}),name);return body;
+}
+async function loadedAvatar(page,selector,id){
+ const image=page.locator(selector+' [data-avatar-id="'+id+'"] img').first();
+ await image.scrollIntoViewIfNeeded();
+ await image.waitFor();
+ await image.evaluate(im=>im.decode());
+ assert.equal(await image.evaluate(im=>im.naturalWidth),512);
+ assert.equal(await image.evaluate(im=>im.naturalHeight),512);
+ return image;
+}
+async function main(){
+ assert(db);
+ sql(roles.map(role=>"INSERT INTO users(id,username,display_name,platform_role) VALUES ('"+users[role]+"','"+username(role)+"','"+names[role]+"','"+role+"'); INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+cookies[role]+"','"+users[role]+"',now()+interval '1 hour');").join('\n')+
+ "INSERT INTO classes(id,owner_id,name) VALUES ('"+classId+"','"+users.teacher+"','"+className+"'); INSERT INTO members(class_id,user_id,role,status) VALUES ('"+classId+"','"+users.teacher+"','teacher','active'),('"+classId+"','"+users.student+"','student','active');");
+ browser=await chromium.launch({headless:true});
+ const student=await open('student'),page=student.page;
+ const source=await imageFixture(page,1600,800),square=await imageFixture(page,512,512);
+ const cropped=await page.evaluate(async()=>{
+  const {renderCrop,initialCrop}=await import('/src/lib/avatarCrop.ts');
+  const source=document.createElement('canvas');source.width=source.height=2048;
+  const ctx=source.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,2048,2048);
+  ctx.fillStyle='black';for(let x=0;x<2048;x+=2)ctx.fillRect(x,0,1,2048);
+  const image=new Image();image.src=source.toDataURL();await image.decode();
+  const output=document.createElement('canvas');output.width=output.height=512;
+  renderCrop(image,initialCrop,output);
+  return Array.from(output.getContext('2d').getImageData(256,256,1,1).data);
+ });
+ assert(cropped[0]>70&&cropped[0]<190&&cropped[3]===255,'high-frequency lines downsample to intermediate tones');
+ await page.getByRole('button',{name:'个人资料',exact:true}).click();
+ await page.getByRole('button',{name:'更换头像',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'裁剪头像',exact:true});
+ await dialog.getByLabel('选择头像图片').setInputFiles({name:'portrait.png',mimeType:'image/png',buffer:source});
+ await dialog.getByRole('slider',{name:/缩放/}).press('End');
+ await dialog.getByRole('slider',{name:'水平位置',exact:true}).press('End');
+ await page.waitForFunction(()=>{const canvas=document.querySelector('.avatar-crop-stage canvas');if(!canvas)return false;const pixel=canvas.getContext('2d').getImageData(256,256,1,1).data;return pixel[2]>190&&pixel[0]<80;});
+ await capture(page,'01-crop-desktop');
+ await page.setViewportSize({width:390,height:844});
+ assert(await page.evaluate(()=>{const d=document.querySelector('.avatar-editor-modal').getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+1;}),'crop dialog fits mobile viewport');
+ await capture(page,'02-crop-mobile');
+ await dialog.getByRole('button',{name:'保存头像',exact:true}).click();
+ await page.getByText('头像已保存。',{exact:true}).waitFor();
+ const id=(await json('student','/me/profile')).avatar_asset_id;
+ assert(id);
+ assert.equal((await json('student','/me')).user.avatar_asset_id,id);
+ await loadedAvatar(page,'.profile-summary',id);
+ await loadedAvatar(page,'.mobile-topbar',id);
+ const downloaded=await api('teacher','/avatars/'+id);
+ assert.equal(downloaded.headers.get('content-type'),'image/webp');
+ const bytes=Buffer.from(await downloaded.arrayBuffer());
+ assert.equal(bytes.subarray(0,4).toString(),'RIFF');
+ assert.equal(bytes.subarray(8,12).toString(),'WEBP');
+ assert.equal(sql("SELECT media_type||':'||metadata->>'purpose' FROM assets WHERE id='"+id+"'"),'image/webp:user_avatar');
+ assert.equal(sql("SELECT count(*) FROM asset_retention_content_roots WHERE id='"+id+"'"),'1');
+ await api(null,'/avatars/'+id,'GET',undefined,401);
+ await api('teacher','/assets/'+id+'/metadata','GET',undefined,403);
+ await api('student','/admin/users/'+users.teacher+'/profile/avatar','POST',form(square),403);
+ await api('student','/me/profile/avatar','POST',form(source),400);
+ await api('student','/me/profile/avatar','POST',form(Buffer.from('invalid')),400);
+ assert.equal((await json('student','/me/profile')).avatar_asset_id,id);
+ const owner=await json('teacher','/me/profile/avatar','POST',form(square));
+ assert(owner.avatar_asset_id);
+ const directory=(await json('student','/classes')).items.find(c=>c.id===classId);
+ assert.equal(directory.owner_avatar_asset_id,owner.avatar_asset_id);
+ const members=(await json('teacher','/classes/'+classId+'/members')).items;
+ assert.equal(members.find(m=>m.id===users.student).avatar_asset_id,id);
+ await api('student','/classes/'+classId+'/comments','POST',{target_kind:'class',body:'头像展示测试',images:[]},201);
+ const comments=(await json('teacher','/classes/'+classId+'/comments')).items;
+ assert.equal(comments.find(c=>c.author_id===users.student).author_avatar_asset_id,id);
+ const teacher=await open('teacher');
+ await teacher.page.locator('.class-card').filter({hasText:className}).click();
+ await teacher.page.getByRole('tab',{name:'自由讨论',exact:true}).click();
+ await loadedAvatar(teacher.page,'.comment-list',id);
+ await capture(teacher.page,'03-discussion');
+ await teacher.page.getByRole('tab',{name:'成员与入班',exact:true}).click();
+ await loadedAvatar(teacher.page,'.member-table',id);
+ await capture(teacher.page,'04-members');
+ const admin=await open('admin');
+ await admin.page.getByRole('button',{name:'系统管理',exact:true}).click();
+ await admin.page.getByRole('tab',{name:'用户与角色',exact:true}).click();
+ await admin.page.getByLabel('搜索',{exact:true}).fill(username('student'));
+ await admin.page.getByRole('button',{name:'查询',exact:true}).click();
+ await loadedAvatar(admin.page,'.responsive-record-table',id);
+ await admin.page.getByRole('button',{name:'编辑资料',exact:true}).click();
+ await loadedAvatar(admin.page,'.profile-editor',id);
+ await admin.page.getByRole('button',{name:'更换头像',exact:true}).click();
+ const adminCrop=admin.page.getByRole('dialog',{name:'裁剪头像',exact:true});
+ await adminCrop.getByLabel('选择头像图片').setInputFiles({name:'replacement.png',mimeType:'image/png',buffer:square});
+ await adminCrop.getByRole('button',{name:'保存头像',exact:true}).click();
+ await admin.page.getByText('头像已保存。',{exact:true}).waitFor();
+ const replacement=(await json('student','/me/profile')).avatar_asset_id;
+ assert(replacement&&replacement!==id);
+ await api('teacher','/avatars/'+id,'GET',undefined,404);
+ assert.equal(sql("SELECT count(*) FROM asset_retention_content_roots WHERE id='"+id+"'"),'0');
+ await loadedAvatar(admin.page,'.profile-editor',replacement);
+ await admin.page.getByRole('button',{name:'恢复默认头像',exact:true}).click();
+ await admin.page.getByText('已恢复默认头像。',{exact:true}).waitFor();
+ assert.equal((await json('student','/me/profile')).avatar_asset_id,null);
+ await api('teacher','/avatars/'+replacement,'GET',undefined,404);
+ await page.reload();
+ await page.locator('.shell').waitFor();
+ assert.equal(await page.locator('.mobile-user .user-avatar img').count(),0);
+ await capture(page,'05-default-avatar');
+ assert.deepEqual(errors,[]);
+ console.log('Avatar cropping, image quality, storage, cross-user rendering, permissions, replacement and removal passed.');
+}
+main().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{
+ if(browser)await browser.close();
+ if(!db)return;
+ const ids=Object.values(users).map(id=>"'"+id+"'").join(',');
+ const cls="'"+classId+"'";
+ try{sql("BEGIN; DELETE FROM user_notifications WHERE user_id IN ("+ids+") OR class_id="+cls+"; DELETE FROM comments WHERE class_id="+cls+"; DELETE FROM members WHERE class_id="+cls+"; DELETE FROM classes WHERE id="+cls+"; DELETE FROM sessions WHERE user_id IN ("+ids+"); DELETE FROM audit_log WHERE actor_id IN ("+ids+"); UPDATE users SET avatar_asset_id=NULL WHERE id IN ("+ids+"); INSERT INTO storage_deletions(path) SELECT path FROM assets WHERE owner_id IN ("+ids+") ON CONFLICT DO NOTHING; DELETE FROM assets WHERE owner_id IN ("+ids+"); DELETE FROM users WHERE id IN ("+ids+"); COMMIT;");}
+ catch(error){console.error(error);process.exitCode=1;}
+});

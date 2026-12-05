@@ -160,3 +160,12 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `GET /api/v1/recycle-bin?kind=comment&offset=0`：读取当前账号有权限恢复的记录，每页 50 项。可省略 `kind` 以显示全部类型；支持 `collection`、`item`、`comment`、`assessment`、`question`、`faq`、`draft`、`conversation`、`asset`。返回 `items`、`has_more`、`retention_days`；每项包含类型、编号、名称、所属位置、删除时间、预计清理时间及可恢复状态。
 - `POST /api/v1/recycle-bin/{kind}/{id}/restore`：恢复当前账号有权限恢复的记录。上级集合或内容仍在回收站时须先恢复上级。到期清理后的记录无法恢复。安全考试期间禁止访问回收站。
 - 回收期限在管理员运行配置中通过 `ASSET_RECYCLE_DAYS` 设置，默认 90 天。已有内容删除接口将可恢复记录移入回收站。
+
+
+### 用户头像
+
+- `GET /me/profile` 和 `GET /me` 返回 `avatar_asset_id`，无头像时为 `null`。
+- `POST /me/profile/avatar`：以 multipart/form-data 的 `file` 字段上传已经在客户端裁剪为 512×512 像素的 PNG 或 WebP 图片，大小不得超过 2 MiB，同时遵循系统上传策略。服务器校验并编码为无损 WebP，使用当前配置的附件存储提供商。
+- `DELETE /me/profile/avatar`：恢复默认头像。管理员可使用 `POST /admin/users/{user}/profile/avatar` 和 `DELETE /admin/users/{user}/profile/avatar` 修改指定用户的头像。
+- `GET /avatars/{id}`：使用登录会话读取仍在使用中的头像资源，返回 `image/webp`。使用不可复用的头像资源标识，替换后旧地址失效；匿名评价接口不包含被评价者的头像标识。安全考试期间不读取头像。
+- 当前头像由附件保留规则保护，已替换或移除且不再引用的头像按附件清理策略回收。头像修改记录写入个人资料操作日志。

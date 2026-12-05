@@ -2,6 +2,7 @@
 BEGIN;
 DO $$
 DECLARE
+    v_avatar uuid := gen_random_uuid();
     v_owner uuid := gen_random_uuid();
     v_student uuid := gen_random_uuid();
     v_class uuid := gen_random_uuid();
@@ -242,6 +243,19 @@ BEGIN
     PERFORM maintain_asset_retention(24,1);
     IF EXISTS(SELECT 1 FROM assets WHERE id=v_new) THEN
         RAISE EXCEPTION 'Changing the administrator retention period must update existing expiry';
+    END IF;
+    -- A current user avatar remains a live attachment, and replacing it releases its reference.
+    INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata,created_at)
+    VALUES(v_avatar,v_student,'avatar.webp','retention/'||v_avatar::text,'image/webp','ready','{"purpose":"user_avatar"}',v_now-interval '100 days');
+    UPDATE users SET avatar_asset_id=v_avatar WHERE id=v_student;
+    PERFORM maintain_asset_retention(24,90);
+    IF NOT EXISTS(SELECT 1 FROM assets WHERE id=v_avatar AND recycle_at IS NULL) THEN
+        RAISE EXCEPTION 'Current avatar must be retained';
+    END IF;
+    UPDATE users SET avatar_asset_id=NULL WHERE id=v_student;
+    PERFORM maintain_asset_retention(24,90);
+    IF NOT EXISTS(SELECT 1 FROM assets WHERE id=v_avatar AND recycle_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'Detached avatar must enter the attachment recycle lifecycle';
     END IF;
     RAISE NOTICE 'Recycle retention: shared references, history, expiry, restoration, permissions, dependencies and deletion queue passed';
 END;
