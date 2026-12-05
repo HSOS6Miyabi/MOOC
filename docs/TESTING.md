@@ -183,4 +183,4 @@ CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v
 
 ## 回收站与附件清理专项（R45）
 
-`.github/workflows/attachment-retention.yml` 在 PostgreSQL 17 中应用全部迁移并执行 `tests/attachment_retention.sql`，验证默认期限、内容恢复、权限、课程集与资料集的下级内容及修订、评论回复、题库与作答快照、问答及备课草稿、AI 会话、共享路径、媒体循环引用、上传和处理任务保护以及原文件与预览的持久删除队列。HTTP 和浏览器专项覆盖各类回收站操作及权限，S3 专项验证实际对象清理。状态：待测试。
+`.github/workflows/attachment-retention.yml` 在 PostgreSQL 17 中应用全部迁移并执行 `tests/attachment_retention.sql`，验证默认期限、内容恢复、权限、课程集与资料集的下级内容及修订、评论回复、题库与作答快照、问答及备课草稿、AI 会话、共享路径、媒体循环引用、上传和处理任务保护以及原文件与预览的持久删除队列。HTTP 和浏览器专项覆盖各类回收站操作及权限，S3 专项验证实际对象清理。结果：[PostgreSQL 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754813)通过；[HTTP 与浏览器专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754840)中 87 项 HTTP 与本地文件检查全部通过，教师和学生回收站浏览器检查及 AI 会话恢复、到期清理回归通过；[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501363188)完整通过，验证实际文档原件及 PDF 预览的删除与共享对象保留。

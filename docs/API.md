@@ -115,7 +115,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 | GET | /assistant/conversations?class_id={class}&q=&offset=0 | 本人会话；标题及消息搜索；每页 30 条 |
 | GET | /assistant/conversations/{id}?offset=0 | 本人会话；最近 50 条消息，按时间正序返回；has_more 指示更早消息 |
 | PATCH | /assistant/conversations/{id} | title，1–120 字 |
-| DELETE | /assistant/conversations/{id} | 删除本人会话，清除消息正文、附加内容及引用，保留请求统计信息 |
+| DELETE | /assistant/conversations/{id} | 将本人会话移入回收站，保留消息及引用以便恢复；到期清除消息与相关内容 |
 | GET | /classes/{class}/faq?q=&offset=0 | 学生仅可读取已发布问答；教师可读取草稿；每页 50 条 |
 | POST | /classes/{class}/faq | 教师；question、answer、keywords、published |
 | PATCH / DELETE | /classes/{class}/faq/{id} | 教师；修改完整问答或删除 |

@@ -32,7 +32,7 @@ POST /classes/{class}/teaching-drafts|Generate a teaching draft for teacher revi
 POST /classes/{class}/teaching-render|Render teaching draft sections for preview|sections:array!|
 GET /classes/{class}/teaching-drafts/{draft}|Read a teaching draft and its revision||
 PATCH /classes/{class}/teaching-drafts/{draft}|Edit a draft using the current revision|title:string!,body:string!,version:integer!|
-DELETE /classes/{class}/teaching-drafts/{draft}|Delete an unapplied draft using its revision|version:integer!|
+DELETE /classes/{class}/teaching-drafts/{draft}|Move an unapplied draft to the recycle bin using its revision|version:integer!|
 POST /classes/{class}/teaching-drafts/{draft}/apply|Apply a reviewed draft to its target; confirm the changes first|confirmed:boolean!,version:integer!,collection_id:uuid,chapter:string,title:string|
 GET /collections|List accessible shared content collections||include_deleted:boolean,class_id:uuid
 POST /collections|Create a shared content collection|name:string!,kind:string!,description:string|
@@ -83,7 +83,7 @@ GET /classes/{class}/assessment-statistics|Read assessment participation, scores
 GET /classes/{class}/questions|List question-bank items; requires class management rights||type:string,topic:string,difficulty:string
 POST /classes/{class}/questions|Create a question-bank item. See question schema for supported question types.|id:string,type:single/multiple/fill/open/java!,prompt:string!,points:number,options:array,answer:any,tests:array,junit:string,junit_classes:array,junit_weights:object,starter_files:array,dependencies:array,samples:array,entrypoint:string,judge_mode:stdin/junit,exact_output:boolean,time_limit_ms:integer,memory_limit_mb:integer,topics:array,difficulty:string,trim:boolean,ignore_case:boolean,public_junit:string,public_junit_classes:array,attachments:array|
 PATCH /classes/{class}/questions/{id}|Replace a question-bank item with the edited question|id:string,type:single/multiple/fill/open/java!,prompt:string!,points:number,options:array,answer:any,tests:array,junit:string,junit_classes:array,junit_weights:object,starter_files:array,dependencies:array,samples:array,entrypoint:string,judge_mode:stdin/junit,exact_output:boolean,time_limit_ms:integer,memory_limit_mb:integer,topics:array,difficulty:string,trim:boolean,ignore_case:boolean,public_junit:string,public_junit_classes:array,attachments:array|
-DELETE /classes/{class}/questions/{id}|Delete a question-bank item||
+DELETE /classes/{class}/questions/{id}|Move a question-bank item to the recycle bin||
 GET /classes/{class}/assessments|List assessments in a class||include_deleted:boolean
 POST /classes/{class}/assessments|Create an assessment with question definitions and grading configuration. Keep unpublished until reviewed.|title:string!,mode:homework/lab/exam!,config:object,questions:questionarray!,published:boolean|
 GET /assessments/{id}|Read assessment details and questions according to the account's permission||
@@ -127,7 +127,7 @@ GET /classes/{class}/faq|List course frequently asked questions and permitted dr
 POST /classes/{class}/faq|Create a FAQ answer; keep in draft until reviewed|question:string!,answer:string!,keywords:string,published:boolean!|
 POST /classes/{class}/faq/import|Bulk import FAQ entries as drafts|items:array!|
 PATCH /classes/{class}/faq/{id}|Edit or publish a FAQ entry|question:string!,answer:string!,keywords:string,published:boolean!|
-DELETE /classes/{class}/faq/{id}|Delete a course FAQ entry||
+DELETE /classes/{class}/faq/{id}|Move a course FAQ entry to the recycle bin||
 GET /classes/{class}/knowledge|List accessible course knowledge items||q:string,offset:integer
 POST /classes/{class}/knowledge/search|Search course material and published FAQs, returning sources|query:string!|
 PATCH /classes/{class}/knowledge/items/{item}|Enable or disable a material's participation in automatic retrieval|included:boolean!|
@@ -144,7 +144,7 @@ GET /assistant/conversations|Search the authenticated user's own conversations||
 POST /assistant/conversations|Create a personal assistant conversation within an authorized class|class_id:uuid!,item_id:uuid,assessment_id:uuid|
 GET /assistant/conversations/{id}|Read the authenticated user's own conversation history||offset:integer
 PATCH /assistant/conversations/{id}|Rename the authenticated user's own conversation|title:string!|
-DELETE /assistant/conversations/{id}|Delete the authenticated user's own conversation and message contents||
+DELETE /assistant/conversations/{id}|Move the authenticated user's own conversation and messages to the recycle bin; retained until its configured expiry||
 POST /assistant/conversations/{id}/messages|Send a message to the assistant and return the audited response and source references|content:string!,context:object|
 POST /assistant/conversations/{id}/messages/stream|Send a message and stream the audited response and source references over SSE|content:string!,context:object|
 GET /admin/runtime-settings|Read runtime configuration descriptors, current values, sources and validation constraints without exposing saved secrets||
