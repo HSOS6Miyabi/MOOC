@@ -7,7 +7,7 @@ import {RefreshCw} from 'lucide-react';
 type Page={items:any[];total:number};
 const roles:Record<string,string>={admin:'管理员',teacher:'教师',student:'学生'};
 const status:Record<string,string>={queued:'等待中',running:'执行中',completed:'已完成',failed:'失败',cancelled:'已取消'};
-const actionNames:Record<string,string>={admin_role_updated:'修改系统角色',admin_sessions_revoked:'撤销登录会话',admin_ai_settings_updated:'修改 AI 配置',teaching_draft_applied:'应用教学草稿',class_settings_updated:'修改教学班设置',job_cancelled:'取消任务',job_retried:'重试任务'};
+const actionNames:Record<string,string>={admin_role_updated:'修改系统角色',admin_sessions_revoked:'撤销登录会话',admin_runtime_settings_updated:'更新运行配置',admin_ai_settings_updated:'修改 AI 配置',teaching_draft_applied:'应用教学草稿',class_settings_updated:'修改教学班设置',job_cancelled:'取消任务',job_retried:'重试任务'};
 const jobKinds:Record<string,string>={video:'视频编码',document:'文档转换',probe:'媒体检测',judge:'自动判题',java_run:'Java 运行',quality:'代码质量评价',similarity:'相似度分析'};
 const timestamp=(value:string)=>new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value));
 const countNames:Record<string,string>={users:'用户总数',teachers:'教师',students:'学生',admins:'管理员',classes:'教学班',active_classes:'正在开展的教学班',collections:'共享集合',assets:'有效文件',active_sessions:'有效会话',queued_jobs:'等待任务',running_jobs:'执行任务',failed_jobs:'失败任务'};

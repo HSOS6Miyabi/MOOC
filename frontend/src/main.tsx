@@ -25,7 +25,7 @@ function App(){
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  const casLoginHref=casReturnTo?`/api/v1/auth/cas?return_to=${encodeURIComponent(casReturnTo)}`:'/api/v1/auth/cas';
- const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean}>('/auth/options'),staleTime:5*60_000,retry:1});
+ const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
  const options=optionsQuery.data??{cas:false,ldap:false};
  function enterRestrictedMode(id:string){setWorkspacePreferences(defaultWorkspacePreferences());setExam(id);setSelected(null);setDestination(null);setView('classes');setCreating(false);setClasses([]);setNotice('');}
  async function refresh(initial=false){
@@ -65,6 +65,7 @@ function App(){
   return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);source?.close();channel?.close();clearInterval(timer);};
  },[user?.id]);
  useEffect(()=>{setNavOpen(false);},[exam,view,selected?.id]);
+ useEffect(()=>{if(!user&&!loading)void optionsQuery.refetch();},[user,loading]);
  useEffect(()=>{if(!user||exam)return;const match=location.pathname.match(/^\/join\/([a-zA-Z0-9-]+)$/);if(!match)return;void request(`/join/${match[1]}`,'POST',{}).then(data=>{setNotice(data.status==='pending'?'入班申请已提交，请等待教师审核。':'已成功加入教学班。');navigate('/',{replace:true});return refresh();}).catch(e=>setError(e.message));},[user?.id,exam,location.pathname,navigate]);
  async function login(e:React.FormEvent){e.preventDefault();setError('');try{if(loginMode==='ldap'&&options.ldap){await request('/auth/ldap','POST',{username,password});setPassword('');}else{await request('/auth/admin','POST',{token});setToken('');}await refresh(true);}catch(e){setError((e as Error).message);}}
  async function create(e:React.FormEvent){e.preventDefault();setError('');try{await request('/classes','POST',{name,description});setCreating(false);setName('');setDescription('');await refresh();}catch(e){setError((e as Error).message);}}
