@@ -1336,6 +1336,8 @@ jobs:
           fail-on-cache-miss: true
       - name: Prepare backend and browser
         run: |
+          sudo apt-get update
+          sudo apt-get install -y ldap-utils
           mkdir -p target/debug
           install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
           npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}

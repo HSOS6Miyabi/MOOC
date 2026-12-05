@@ -29,13 +29,14 @@ async function api(context,route,method='GET',body,expected=200){
  assert.equal(response.status(),expected,route+' '+(await response.text()).slice(0,500));
  return response.status()===204?null:response.json();
 }
-async function snap(page,name){
+async function snap(page,name,target){
  for(const [size,width,height] of [['desktop',1440,900],['mobile',390,844]]){
   await page.setViewportSize({width,height});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   check(name+' '+size+' fits viewport',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  if(target)await target.scrollIntoViewIfNeeded();
   const file=path.join(out,name+'-'+size+'.jpg');
-  const jpeg=await page.screenshot({path:file,type:'jpeg',quality:58,fullPage:true});
+  const jpeg=await page.screenshot({path:file,type:'jpeg',quality:58,fullPage:!(await page.locator('dialog[open]').count()),animations:'disabled'});
   const parts=jpeg.toString('base64').match(/.{1,6000}/g)||[];
   for(let i=0;i<parts.length;i++)console.log('MOOC_VISUAL '+name+'-'+size+' '+(i+1)+'/'+parts.length+' '+parts[i]);
  }
@@ -52,8 +53,9 @@ async function main(){
  let browser,server;
  try{
   startCasdoor();await ready(door+'/api/health',240);
+  execFileSync('python3',['-c',"import sys; sys.path.insert(0,'tests'); import real_identity_integration as r; r.OUT.mkdir(parents=True,exist_ok=True); r.start_ldap()"],{cwd:root,env:{...process.env,GITHUB_RUN_ID:process.env.GITHUB_RUN_ID||'local'},stdio:'inherit'});
   const log=fs.openSync(path.join(out,'smartcourse.log'),'w');
-  const env={...process.env,DATABASE_URL:process.env.DATABASE_URL||'postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse',PUBLIC_URL:app,BIND_ADDRESS:'127.0.0.1:18425',ADMIN_TOKEN:adminToken,STORAGE_PATH:path.join(out,'storage'),CAS_URL:'',CAS_SOURCES_JSON:JSON.stringify(sources),LDAP_URL:'',IDENTITY_SYNC_MODE:'refresh'};
+  const env={...process.env,DATABASE_URL:process.env.DATABASE_URL||'postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse',PUBLIC_URL:app,BIND_ADDRESS:'127.0.0.1:18425',ADMIN_TOKEN:adminToken,STORAGE_PATH:path.join(out,'storage'),CAS_URL:'',CAS_SOURCES_JSON:JSON.stringify(sources.slice(0,2)),LDAP_URL:'',IDENTITY_SYNC_MODE:'refresh'};
   server=spawn(path.join(root,'target/debug/smartcourse'),[],{cwd:root,env,stdio:['ignore',log,log]});
   await ready(app+'/api/v1/auth/options');
   browser=await chromium.launch({headless:true});
@@ -77,8 +79,78 @@ async function main(){
    check('Real Casdoor '+source.validation_path+' signs in as '+source.id,me.username==='cas:'+source.id+':student');
    return me;
   }
+  const admin=await browser.newContext({viewport:{width:1440,height:900}});
+  await api(admin,'/auth/admin','POST',{token:adminToken});
+  const adminPage=await admin.newPage();await adminPage.goto(app);
+  await adminPage.getByRole('button',{name:'系统管理',exact:true}).click();
+  await adminPage.getByRole('tab',{name:'身份认证',exact:true}).click();
+  await adminPage.getByRole('heading',{name:'CAS 统一身份认证',exact:true}).waitFor();
+  const initial=await api(admin,'/admin/identity-settings');
+  check('Environment CAS sources are available for administration',initial.cas_sources.length===2&&initial.revision===null);
+  await snap(adminPage,'00a-identity-settings');
+  await adminPage.getByRole('button',{name:'添加 CAS 认证源',exact:true}).click();
+  const casDialog=adminPage.getByRole('dialog',{name:'添加 CAS 认证源'});
+  await casDialog.getByLabel('认证源名称',{exact:true}).fill(sources[2].label);
+  await casDialog.getByLabel('认证源标识',{exact:true}).fill(sources[2].id);
+  await casDialog.getByLabel('CAS 服务根地址',{exact:true}).fill(sources[2].url);
+  await casDialog.getByLabel('CAS 协议',{exact:true}).selectOption('validate');
+  check('CAS editor calculates the exact provider callback',await casDialog.getByLabel('CAS 回调地址',{exact:true}).inputValue()===app+'/api/v1/auth/cas/callback/legacy-v1');
+  await casDialog.getByText('个人资料属性映射',{exact:true}).click();
+  await snap(adminPage,'00b-cas-source-edit',casDialog.getByLabel('电子邮箱属性',{exact:true}));
+  await adminPage.setViewportSize({width:390,height:844});
+  await casDialog.getByRole('button',{name:'保存认证源',exact:true}).click();
+  await adminPage.getByText('CAS 认证源已保存。',{exact:true}).waitFor();
+  await adminPage.setViewportSize({width:1440,height:900});
+  const sourceRow=adminPage.getByRole('row').filter({hasText:'legacy-v1'});
+  await sourceRow.waitFor();
+  check('A CAS source created through the UI becomes available immediately',(await api(context,'/auth/options')).cas_sources.some(s=>s.id==='legacy-v1'));
+  const {bind_password_configured,...initialLdap}=initial.ldap;
+  await api(admin,'/admin/identity-settings','PUT',{revision:initial.revision,cas_sources:initial.cas_sources,ldap:initialLdap,sync_mode:initial.sync_mode},409);
+  adminPage.once('dialog',d=>d.accept());
+  await sourceRow.getByRole('button',{name:'停用',exact:true}).click();
+  await adminPage.getByText('认证源状态已更新。',{exact:true}).waitFor();
+  check('Disabled CAS source is absent from login options',!(await api(context,'/auth/options')).cas_sources.some(s=>s.id==='legacy-v1'));
+  adminPage.once('dialog',d=>d.accept());
+  await sourceRow.getByRole('button',{name:'启用',exact:true}).click();
+  await adminPage.getByText('认证源状态已更新。',{exact:true}).waitFor();
+  await adminPage.getByRole('button',{name:'编辑 LDAP 配置',exact:true}).click();
+  const ldapDialog=adminPage.getByRole('dialog',{name:'编辑 LDAP 配置'});
+  await ldapDialog.getByLabel('启用 LDAP 登录',{exact:true}).check();
+  await ldapDialog.getByLabel('LDAP 服务地址',{exact:true}).fill('ldap://127.0.0.1:18417');
+  await ldapDialog.getByLabel('查询根目录',{exact:true}).fill('dc=smartcourse,dc=test');
+  await ldapDialog.getByLabel('绑定账号 DN',{exact:true}).fill('cn=reader,dc=smartcourse,dc=test');
+  await ldapDialog.getByLabel('绑定密码',{exact:true}).fill('local-test-directory-reader');
+  await ldapDialog.getByLabel('允许不使用 TLS 的 LDAP 连接（仅限可信测试环境）',{exact:true}).check();
+  await ldapDialog.getByLabel('登录账号属性',{exact:true}).fill('mail');
+  await ldapDialog.getByLabel('CAS 用户查询属性',{exact:true}).fill('cn');
+  await ldapDialog.getByLabel('院系或部门属性',{exact:true}).fill('ou');
+  await snap(adminPage,'00c-ldap-edit',ldapDialog.getByLabel('LDAP 服务地址',{exact:true}));
+  await snap(adminPage,'00d-ldap-attributes',ldapDialog.getByLabel('院系或部门属性',{exact:true}));
+  await adminPage.setViewportSize({width:390,height:844});
+  await ldapDialog.getByRole('button',{name:'保存 LDAP 配置',exact:true}).click();
+  await adminPage.getByText('LDAP 配置已保存。',{exact:true}).waitFor();
+  await adminPage.setViewportSize({width:1440,height:900});
+  await adminPage.getByRole('button',{name:'测试 LDAP 连接',exact:true}).click();
+  await adminPage.getByText(/LDAP 连接及查询成功/).waitFor();
+  const configured=await api(admin,'/admin/identity-settings');
+  check('LDAP binding password is never returned by the administration API',configured.ldap.bind_password_configured===true&&!Object.hasOwn(configured.ldap,'bind_password'));
+  await adminPage.getByRole('button',{name:'编辑 LDAP 配置',exact:true}).click();
+  check('Stored LDAP password is not populated into the editor',await ldapDialog.getByLabel('绑定密码',{exact:true}).inputValue()==='');
+  await ldapDialog.getByRole('button',{name:'取消',exact:true}).click();
+  await snap(adminPage,'00e-identity-configured');
+  const ldapContext=await browser.newContext();
+  const ldapUser=(await api(ldapContext,'/auth/ldap','POST',{username:'student@example.test',password:'directory-test-password'})).user;
+  check('Real OpenLDAP login succeeds using settings entered through the UI',ldapUser.username==='directory-student'&&ldapUser.department==='Teaching Lab');
+  await api(ldapContext,'/admin/identity-settings','GET',undefined,403);
+  await api(ldapContext,'/admin/identity-settings','PUT',{revision:configured.revision,cas_sources:configured.cas_sources,ldap:initialLdap,sync_mode:'preserve'},403);
   const opts=await api(context,'/auth/options');
-  check('All three CAS sources are exposed and LDAP remains a single flag',opts.cas_sources.length===3&&opts.ldap===false);
+  check('All three CAS sources and one LDAP login are exposed',opts.cas_sources.length===3&&opts.ldap===true&&!JSON.stringify(opts).includes('local-test-directory-reader'));
+  await new Promise(resolve=>{server.once('exit',resolve);server.kill('SIGTERM');});
+  server=spawn(path.join(root,'target/debug/smartcourse'),[],{cwd:root,env:{...env,CAS_SOURCES_JSON:'',LDAP_URL:''},stdio:['ignore',log,log]});
+  await ready(app+'/api/v1/auth/options');
+  check('Database authentication configuration survives restart without environment providers',(await api(context,'/auth/options')).cas_sources.length===3&&(await api(context,'/auth/options')).ldap===true);
+  const ldapAfterRestart=await browser.newContext();
+  check('Saved LDAP credentials survive restart',(await api(ldapAfterRestart,'/auth/ldap','POST',{username:'student@example.test',password:'directory-test-password'})).user.id===ldapUser.id);
   const alpha=await signIn(context,page,sources[0]);
   let profile=await api(context,'/me/profile');
   check('Casdoor display name, email, phone and mapped department imported',profile.display_name==='Alpha Student'&&profile.email==='alpha@example.test'&&profile.phone==='1234567890'&&profile.department==='Engineering');
@@ -104,12 +176,10 @@ async function main(){
   check('Two CAS sources with same principal cannot share privileges or account',beta.id!==alpha.id&&beta.platform_role==='student');
   const v1Context=await browser.newContext();const v1Page=await v1Context.newPage();
   await signIn(v1Context,v1Page,sources[2]);
-  const admin=await browser.newContext({viewport:{width:1440,height:900}});
-  await api(admin,'/auth/admin','POST',{token:adminToken});
   await api(admin,'/admin/users','POST',{user_id:alpha.id,role:'teacher'});
   const classroom=await api(context,'/classes','POST',{name:'非管理员创建的教学班',description:'权限测试'},201);
   const collection=await api(context,'/collections','POST',{name:'非管理员创建的课程集',description:'课程管理测试',kind:'course'});
-  const adminPage=await admin.newPage();await adminPage.goto(app);
+  await adminPage.goto(app);
   await adminPage.getByRole('button',{name:'系统管理',exact:true}).click();
   await adminPage.getByRole('tab',{name:'用户与角色',exact:true}).click();
   const row=adminPage.getByRole('row').filter({hasText:'cas:alpha:student'});
@@ -160,6 +230,7 @@ async function main(){
   if(browser)await browser.close();if(server)server.kill('SIGTERM');
   try{fs.writeFileSync(path.join(out,'casdoor.log'),execFileSync('docker',['logs',container],{maxBuffer:10*1024*1024,stdio:['ignore','pipe','pipe']}));}catch{}
   try{execFileSync('docker',['rm','-f',container],{stdio:'inherit'});}catch{}
+  try{execFileSync('docker',['rm','-f','smartcourse-ldap-'+(process.env.GITHUB_RUN_ID||'local')],{stdio:'inherit'});}catch{}
  }
 }
 main().catch(error=>{fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:checks.length,checks,error:String(error.stack||error)},null,2));console.error(error);process.exitCode=1;});
