@@ -35,10 +35,10 @@ async function layout(page,name){
  }
 }
 async function restore(page,name){
- const row=page.getByRole('row').filter({hasText:name});
- await row.getByRole('button',{name:'恢复 '+name,exact:true}).click();
+ const button=page.getByRole('button',{name:'恢复 '+name,exact:true});
+ await button.click();
  await page.getByRole('status').filter({hasText:'已恢复：'+name}).waitFor();
- await row.waitFor({state:'detached'});
+ await button.waitFor({state:'detached'});
 }
 async function main(){
  sql("INSERT INTO users(id,username,display_name,platform_role) VALUES "+['teacher','student','outsider'].map(role=>"('"+id[role]+"','recycle-"+id[role]+"','"+({teacher:'回收站教师',student:'回收站学生',outsider:'班外学生'})[role]+"','"+(role==='teacher'?'teacher':'student')+"')").join(',')+"; INSERT INTO sessions(token,user_id,expires_at) VALUES "+['teacher','student','outsider'].map(role=>"('"+sessions[role]+"','"+id[role]+"',now()+interval '1 day')").join(',')+";");
