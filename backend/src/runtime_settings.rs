@@ -165,6 +165,9 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
         return raw.as_bool().map(|value| json!(value)).ok_or_else(invalid);
     }
     let raw = raw.as_str().ok_or_else(invalid)?;
+    if kind == "cas_sources" {
+        return crate::identity::normalize_cas_sources(raw).map(|value| json!(value));
+    }
     let value = if kind == "secret" || kind == "prompt" {
         raw
     } else {
@@ -342,7 +345,7 @@ async fn test_service(
     let config = load(&app).await?;
     let ok = match body["service"].as_str() {
         Some("ldap") => crate::identity::test_ldap(&config).await,
-        Some("cas") => crate::identity::test_cas(&app, &config).await,
+        Some("cas") => crate::identity::test_cas(&app, &config, body["source"].as_str()).await,
         Some("piston") => crate::judging::available(&app).await,
         _ => return Err(bad("请选择要测试的服务")),
     };

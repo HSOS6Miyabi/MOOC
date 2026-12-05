@@ -7,7 +7,7 @@
 | 分类 | 可配置内容 |
 | --- | --- |
 | AI 服务 | OpenAI 兼容服务地址、模型、密钥、超时、助教请求频率及代码审阅调用额度 |
-| 运行配置 / 身份认证 | CAS 服务、票据验证路径及资料映射；LDAP 服务、查询根目录、查询账号及密码、属性映射、连接加密与资料同步策略 |
+| 运行配置 / 身份认证 | CAS 服务、票据验证路径及资料映射；独立 CAS 认证源的新增、编辑、启用、停用和连接检查；LDAP 服务、查询根目录、查询账号及密码、属性映射、连接加密与资料同步策略 |
 | 运行配置 / 外部服务 | Dify API 许可地址、对话超时、Piston 判题服务地址及 Java 21 版本 |
 | 运行配置 / AI 策略 | 模型与助教请求并发、请求优先级、机构教学与审阅提示词 |
 | 运行配置 / 任务与并发 | Worker、图片、视频、文档、媒体信息、Java 判题、代码审阅及相似度任务的并发数和文档转换超时 |
@@ -56,20 +56,34 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 | LDAP_ALLOW_INSECURE | 仅本地测试设置 true，停用 StartTLS |
 | IDENTITY_SYNC_MODE | 登录时资料同步策略：refresh 更新非空机构字段；fill_missing 仅补充本站空字段；preserve 保留本站既有资料 |
 
-默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE 指定对应目录属性。
+默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber、telephoneNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE、LDAP_PHONE_ATTRIBUTE 指定对应目录属性。
 
 ## CAS
 
 | 变量 | 用途 |
 | --- | --- |
 | CAS_URL | CAS 服务根地址 |
-| CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 2 可配置 serviceValidate |
+| CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 1 可配置 validate，CAS 2 可配置 serviceValidate |
 
 CAS 应注册 PUBLIC_URL 下的 /api/v1/auth/cas/callback 服务地址，并兼容 state 查询参数。登录流程记录一次性状态，有效期 5 分钟；票据由后端向配置的 CAS 验证。
 
-CAS 资料映射使用 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE，默认属性名与 LDAP 一致。优先保留 CAS 已提供的资料，LDAP 补充缺失项。LDAP 查询暂时不可用时保留本站既有资料。
+CAS 资料映射使用 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE、CAS_PHONE_ATTRIBUTE，默认属性名与 LDAP 一致。优先保留 CAS 已提供的资料，LDAP 补充缺失项。LDAP 查询暂时不可用时保留本站既有资料。
 
-LDAP 和 CAS 使用相同的机构账号标识，本站 admin 名称保留给应急管理员。IDENTITY_SYNC_MODE 默认 refresh；机构需要保留本站人工维护资料时可选 fill_missing 或 preserve。生产部署前仍需使用目标目录与 CAS 完成实际接入验证。
+传统 CAS 入口和 LDAP 使用相同的机构账号标识。独立 CAS 认证源使用各自的账号命名空间。本站 admin 名称保留给应急管理员。IDENTITY_SYNC_MODE 默认 refresh；机构需要保留本站人工维护资料时可选 fill_missing 或 preserve。个人资料中用户或管理员手动保存的字段不受机构资料自动同步影响。生产部署前应使用目标目录与 CAS 完成实际接入验证。
+
+### 独立 CAS 认证源
+
+在“系统管理 / 运行配置 / 身份认证 / 独立 CAS 认证源”新增认证源，填写名称、稳定标识、服务根地址、CAS 协议和可选的资料属性映射。确认修改后，点击“保存运行配置”。登录页面显示所有启用的认证源。每个认证源使用独立账号标识 `cas:<id>:<principal>`；已使用的标识应保持稳定，不应分配给其他机构。停用认证源不删除账号或教学资料。
+
+Casdoor 服务根地址使用 `https://认证服务域名/cas/组织标识/应用标识`，应用的许可回调地址为 `PUBLIC_URL/api/v1/auth/cas/callback/<id>`；具体地址可从认证源编辑界面复制。支持 CAS 1.0、2.0、3.0，并识别 Casdoor 的嵌套自定义属性。连接检查用于检查登录地址是否可访问，实际账号登录用于验证认证流程。
+
+部署环境可使用 `CAS_SOURCES_JSON` 提供初始列表，例如：
+
+```json
+[{"id":"school","label":"学校统一认证","url":"https://id.example.org/cas/school/mooc","enabled":true,"validation_path":"p3/serviceValidate","attributes":{"employeeNumber":"studentId"}}]
+```
+
+LDAP 仍使用一套目录连接配置。传统 CAS 入口在 CAS 单点登录分类维护，回调地址不带认证源标识。所有身份认证配置使用同一运行配置存储，保存后优先于部署环境。
 
 ## 媒体 Worker
 

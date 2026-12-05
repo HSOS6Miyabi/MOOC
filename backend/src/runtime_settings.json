@@ -5,7 +5,7 @@
     "label": "CAS 服务地址",
     "kind": "http_url",
     "default": "",
-    "help": "留空停用 CAS；填写服务根地址。"
+    "help": "兼容原有 CAS 入口，与 LDAP 共用账号标识。留空停用此入口。"
   },
   {
     "group": "identity",
@@ -13,7 +13,7 @@
     "label": "CAS 票据验证路径",
     "kind": "path",
     "default": "p3/serviceValidate",
-    "help": "CAS 2 可使用 serviceValidate。"
+    "help": "CAS 1 使用 validate，CAS 2 使用 serviceValidate，CAS 3 使用 p3/serviceValidate。"
   },
   {
     "group": "identity",
@@ -46,6 +46,22 @@
     "kind": "attribute",
     "default": "departmentNumber",
     "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_PHONE_ATTRIBUTE",
+    "label": "CAS 电话属性",
+    "kind": "attribute",
+    "default": "telephoneNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_SOURCES_JSON",
+    "label": "独立 CAS 认证源",
+    "kind": "cas_sources",
+    "default": "",
+    "help": "各认证源独立标识账号。停用认证源可保留已注册账号及资料。"
   },
   {
     "group": "identity",
@@ -138,6 +154,14 @@
   },
   {
     "group": "identity",
+    "key": "LDAP_PHONE_ATTRIBUTE",
+    "label": "LDAP 电话属性",
+    "kind": "ldap_attribute",
+    "default": "telephoneNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
     "key": "LDAP_ALLOW_INSECURE",
     "label": "允许明文 LDAP",
     "kind": "boolean",
@@ -150,7 +174,7 @@
     "label": "登录资料同步策略",
     "kind": "choice",
     "default": "refresh",
-    "help": "影响姓名、电子邮件、学号和院系。",
+    "help": "影响姓名、电子邮件、学号、院系和电话；用户或管理员手动修改的字段不受自动同步影响。",
     "options": [
       {
         "value": "refresh",

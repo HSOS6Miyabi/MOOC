@@ -1311,6 +1311,64 @@ jobs:
             .local/real-identity/*.log
           include-hidden-files: true
 
+  casdoor-identity-regression:
+    name: Casdoor authentication, user profiles and administration
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/dist
+          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
+          fail-on-cache-miss: true
+      - name: Prepare backend and browser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ldap-utils
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run real Casdoor and administration integration
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+        run: node tests/casdoor_identity_e2e.cjs
+      - name: Upload identity screenshots and test report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: casdoor-identity-regression
+          if-no-files-found: warn
+          path: |
+            .local/casdoor-identity/result.json
+            .local/casdoor-identity/*.jpg
+            .local/casdoor-identity/*.log
+          include-hidden-files: true
+
   full-validation:
     name: Full validation
     if: always()
@@ -1321,6 +1379,7 @@ jobs:
       - real-dify-regression
       - core-http-regression
       - real-identity-regression
+      - casdoor-identity-regression
       - analysis-regression
       - browser-regression
       - course-assistant-evaluation
