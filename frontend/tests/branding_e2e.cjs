@@ -58,14 +58,25 @@ async function main(){
   await page.goto(origin);await page.getByRole('button',{name:'系统管理',exact:true}).click();await tab(page,'运行配置');await tab(page,'站点与品牌');
   await page.locator('#runtime-SITE_NAME').waitFor();
   await snap(page,'settings-default-desktop',1440,900);
-  for(const [key,value] of Object.entries(config))await page.locator('#runtime-'+key).fill(value);
+  const sections=[
+   ['站点标识',['SITE_NAME','SITE_SHORT_NAME','SITE_BROWSER_TITLE','SITE_DESCRIPTION']],
+   ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON']],
+   ['教学工作区',['SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']],
+   ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']]
+  ];
+  for(const [section,keys] of sections){
+   await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
+   for(const key of keys)await page.locator('#runtime-'+key).fill(config[key]);
+  }
+  await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:'站点标识',exact:true}).click();
+  check(await page.locator('#runtime-SITE_NAME').inputValue()===config.SITE_NAME,'brand drafts survive section changes');
   const images=await page.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=180;canvas.height=90;let ctx=canvas.getContext('2d');ctx.fillStyle='#174c79';ctx.fillRect(0,0,180,90);ctx.fillStyle='#e4bd63';ctx.fillRect(20,20,140,50);const logo=canvas.toDataURL('image/png');
-   canvas.width=64;canvas.height=64;ctx=canvas.getContext('2d');ctx.fillStyle='#174c79';ctx.fillRect(0,0,64,64);ctx.fillStyle='#e4bd63';ctx.fillRect(12,12,40,40);return {logo,icon:canvas.toDataURL('image/png')};
+   canvas.width=64;canvas.height=64;ctx=canvas.getContext('2d');ctx.fillStyle='#174c79';ctx.fillRect(0,0,64,64);ctx.fillStyle='#e4bd63';ctx.fillRect(12,12,40,40);return {logo,icon:canvas.toDataURL('image/webp',1)};
   });
   await page.locator('#runtime-SITE_LOGO').setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from(images.logo.split(',')[1],'base64')});
   await page.getByAltText('站点 Logo预览',{exact:true}).waitFor();
-  await page.locator('#runtime-SITE_FAVICON').setInputFiles({name:'favicon.png',mimeType:'image/png',buffer:Buffer.from(images.icon.split(',')[1],'base64')});
+  await page.locator('#runtime-SITE_FAVICON').setInputFiles({name:'favicon.webp',mimeType:'image/webp',buffer:Buffer.from(images.icon.split(',')[1],'base64')});
   await page.getByAltText('浏览器标签页图标预览',{exact:true}).waitFor();
   await page.getByRole('button',{name:'保存运行配置',exact:true}).click();
   await page.getByText('运行配置已保存。',{exact:true}).waitFor();
@@ -82,11 +93,18 @@ async function main(){
   await snap(page,'settings-saved-desktop',1440,900);
   await snap(page,'settings-mobile',390,844);
   await snap(page,'settings-narrow',320,720);
+  for(const [section] of sections.slice(1)){
+   await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
+   const suffix=sections.findIndex(s=>s[0]===section);
+   await snap(page,'settings-section-'+suffix+'-desktop',1440,900);
+   await snap(page,'settings-section-'+suffix+'-mobile',390,844);
+  }
   const guest=await context(browser),login=await guest.newPage();
   await login.goto(origin);await login.getByRole('heading',{name:config.SITE_LOGIN_FORM_TITLE,exact:true}).waitFor();
   check(await login.title()===config.SITE_BROWSER_TITLE,'guest browser title');
   check(await login.locator('meta[name="description"]').getAttribute('content')===config.SITE_DESCRIPTION,'guest page description');
   check((await login.locator('link[rel="icon"]').getAttribute('href')).includes(publicData.favicon_url),'guest favicon');
+  await login.waitForFunction(()=>{const img=document.querySelector('.site-logo');return img?.complete&&img.naturalWidth>0;});
   check(await login.locator('.site-logo').evaluate(img=>img.complete&&img.naturalWidth>0),'guest logo renders');
   check(await login.getByRole('heading',{name:'探索知识 启迪未来'}).count()===1,'guest login title');
   check(await login.getByText(config.SITE_LOGIN_BADGE,{exact:true}).isVisible(),'guest tagline');
@@ -118,6 +136,9 @@ async function main(){
   await api('admin','/admin/runtime-settings','PATCH',{values:{SITE_NAME:'大学'.repeat(40),SITE_SHORT_NAME:'教学服务'.repeat(10),SITE_LOGIN_TITLE:'<script>alert(1)</script>',SITE_LOGIN_DESCRIPTION:'介绍'.repeat(300)}});
   await login.reload();await login.getByRole('heading',{name:'<script>alert(1)</script>',exact:true}).waitFor();
   check(await login.locator('.site-login-title script').count()===0,'branding content is rendered as text');await snap(login,'login-long-narrow',320,720);
+  check(await login.getByText('查看站点介绍',{exact:true}).isVisible(),'long mobile description can be expanded');
+  await login.getByText('查看站点介绍',{exact:true}).click();
+  check(await login.locator('.site-description-mobile[open] .site-description').innerText()==='介绍'.repeat(300),'complete mobile description remains accessible');
   await page.reload();await page.getByRole('heading',{name:config.SITE_HOME_TITLE,exact:true}).waitFor();await snap(page,'workspace-long-narrow',320,720);
   await api('admin','/admin/runtime-settings','PATCH',{reset:[...Object.keys(config),'SITE_LOGO','SITE_FAVICON']});
   const restored=await api(null,'/auth/branding');check(restored.name===initial.name&&restored.logo_url===initial.logo_url&&restored.favicon_url===initial.favicon_url,'restoration returns deployment defaults');

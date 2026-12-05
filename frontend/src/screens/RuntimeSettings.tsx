@@ -11,6 +11,12 @@ type Setting={key:string;group:string;label:string;kind:string;help:string;sourc
 type RuntimeData={fields:Setting[];public_url:string};
 type Draft=Record<string,string|boolean>;
 const groups=[{id:'identity',label:'身份认证'},{id:'branding',label:'站点与品牌'},{id:'integrations',label:'外部服务'},{id:'ai',label:'AI 策略'},{id:'workers',label:'任务与并发'},{id:'retention',label:'资源保留'},{id:'deployment',label:'基础部署'}];
+const brandingSections=[
+ {id:'identity',label:'站点标识',keys:['SITE_NAME','SITE_SHORT_NAME','SITE_LOGO','SITE_FAVICON','SITE_BROWSER_TITLE','SITE_DESCRIPTION']},
+ {id:'login',label:'登录页面',keys:['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON']},
+ {id:'workspace',label:'教学工作区',keys:['SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']},
+ {id:'external',label:'外部接入',keys:['SITE_API_TITLE','SITE_MCP_NAME','SITE_API_DESCRIPTION','SITE_MCP_DESCRIPTION']}
+];
 const sourceLabels={saved:'已保存',environment:'部署环境',default:'程序默认'};
 const help:Record<string,string>={
  identity:'配置机构单点登录、目录认证与资料同步。',
@@ -23,7 +29,7 @@ const help:Record<string,string>={
 
 export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const queryClient=useQueryClient();
- const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[brandingSection,setBrandingSection]=useState('identity'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const imageRead=useRef(0),[readingImage,setReadingImage]=useState(false);
  const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing||readingImage;
  useEffect(()=>()=>{imageRead.current++;},[]);
@@ -98,7 +104,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   const described=id+'-help';
   const disabled=busy||resetting;
   const label=field.label;
-  return <div key={field.key} className={'runtime-setting '+(['prompt','urls','brand_multiline'].includes(field.kind)?'runtime-setting-wide':'')}>
+  return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
    {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><input id={id} aria-describedby={described} type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={e=>{void selectBrandImage(field,e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button></div></div>:
     field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
@@ -130,6 +136,9 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
       <div className="runtime-grid">{list.filter(f=>f.key.startsWith('LDAP_')).map(control)}</div>
       <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
      </>:<div className="runtime-grid">{list.filter(f=>f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}
+    </>:group==='branding'?<>
+     <div className="runtime-identity-nav branding-sections" role="group" aria-label="站点与品牌分类">{brandingSections.map(item=><button type="button" key={item.id} className={brandingSection===item.id?'':'secondary'} aria-pressed={brandingSection===item.id} disabled={busy} onClick={()=>setBrandingSection(item.id)}>{item.label}</button>)}</div>
+     <div className="runtime-grid branding-grid">{brandingSections.find(item=>item.id===brandingSection)!.keys.map(key=>list.find(field=>field.key===key)).filter((field):field is Setting=>!!field).map(control)}</div>
     </>:<div className="runtime-grid">{list.map(control)}</div>}
     {group==='integrations'&&<div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('piston')}>{testing==='piston'?'正在测试…':'测试已保存的判题配置'}</button></div>}
    </Panel>
