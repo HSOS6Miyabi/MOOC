@@ -26,7 +26,7 @@ export function useDocumentBranding(branding:Branding){
   const description=document.querySelector<HTMLMetaElement>('meta[name="description"]');
   if(description)description.content=branding.description;
   const icon=document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if(icon){icon.href=branding.favicon_url;icon.type=branding.favicon_url==='/favicon.svg'?'image/svg+xml':'image/png';}
+  if(icon){icon.href=branding.favicon_url;icon.type=branding.favicon_url==='/favicon.svg'?'image/svg+xml':'image/webp';}
  },[branding.browser_title,branding.description,branding.favicon_url]);
 }
 export function BrandMark({branding,short=false}:{branding:Branding;short?:boolean}){

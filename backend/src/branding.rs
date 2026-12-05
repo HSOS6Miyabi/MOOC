@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io::Cursor, sync::Arc};
 
-const PREFIX: &str = "data:image/png;base64,";
+const PREFIX: &str = "data:image/webp;base64,";
 const MAX_BYTES: usize = 512 * 1024;
 
 pub fn normalize_image(value: &str, favicon: bool) -> Result<String> {
@@ -56,7 +56,7 @@ pub fn normalize_image(value: &str, favicon: bool) -> Result<String> {
     let image = image.thumbnail(size, size);
     let mut output = Cursor::new(Vec::new());
     image
-        .write_to(&mut output, ImageFormat::Png)
+        .write_to(&mut output, ImageFormat::WebP)
         .map_err(|_| invalid())?;
     let output = output.into_inner();
     if output.len() > MAX_BYTES {
@@ -137,7 +137,7 @@ async fn asset(
         .decode(value.strip_prefix(PREFIX).ok_or_else(missing)?)
         .map_err(|_| missing())?;
     let mut headers = HeaderMap::new();
-    headers.insert("content-type", HeaderValue::from_static("image/png"));
+    headers.insert("content-type", HeaderValue::from_static("image/webp"));
     headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     Ok((headers, bytes))
 }
@@ -155,10 +155,12 @@ mod tests {
         let image = image::DynamicImage::new_rgba8(1024, 256);
         let mut bytes = Cursor::new(Vec::new());
         image.write_to(&mut bytes, ImageFormat::Png).unwrap();
-        let value = format!("{PREFIX}{}", STANDARD.encode(bytes.into_inner()));
+        let value = format!("data:image/png;base64,{}", STANDARD.encode(bytes.into_inner()));
         let normalized = normalize_image(&value, true).unwrap();
         let bytes = STANDARD.decode(normalized.strip_prefix(PREFIX).unwrap()).unwrap();
+        assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::WebP);
         let decoded = image::load_from_memory(&bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (128, 32));
+        assert_eq!(decoded.to_rgba8().get_pixel(0, 0).0, [0, 0, 0, 0]);
     }
 }

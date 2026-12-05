@@ -457,7 +457,7 @@
     "label": "站点 Logo",
     "kind": "brand_image",
     "default": "",
-    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB。建议透明背景；留空使用默认图标。"
+    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB，保存为无损 WebP。建议透明背景；留空使用默认图标。"
   },
   {
     "group": "branding",
@@ -465,7 +465,7 @@
     "label": "浏览器标签页图标",
     "kind": "brand_image",
     "default": "",
-    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB。建议正方形；留空使用默认图标。"
+    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB，保存为无损 WebP。建议正方形；留空使用默认图标。"
   },
   {
     "group": "branding",

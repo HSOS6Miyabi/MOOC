@@ -436,7 +436,7 @@ pub async fn handle(
     let site_name = branding["name"].as_str().unwrap_or("SmartCourse");
     let mcp_name = branding["mcp_name"].as_str().unwrap_or(site_name);
     let logo_url = branding["logo_url"].as_str().filter(|value| !value.is_empty()).unwrap_or("/favicon.svg");
-    let server_info = json!({"name":mcp_name,"title":mcp_name,"description":branding["mcp_description"],"websiteUrl":app.public_url,"icons":[{"src":format!("{}{}",app.public_url.trim_end_matches('/'),logo_url),"mimeType":if logo_url=="/favicon.svg"{"image/svg+xml"}else{"image/png"}}],"version":env!("CARGO_PKG_VERSION")});
+    let server_info = json!({"name":mcp_name,"title":mcp_name,"description":branding["mcp_description"],"websiteUrl":app.public_url,"icons":[{"src":format!("{}{}",app.public_url.trim_end_matches('/'),logo_url),"mimeType":if logo_url=="/favicon.svg"{"image/svg+xml"}else{"image/webp"}}],"version":env!("CARGO_PKG_VERSION")});
     let spec = openapi::for_account(&app, &user).await?;
     let mut result = match method {
         "server/discover" if modern => json!({
