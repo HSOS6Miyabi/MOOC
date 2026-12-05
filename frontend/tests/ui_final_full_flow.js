@@ -1136,7 +1136,6 @@ async (sourcePage, capture = async () => {}) => {
   check('secure-exam access-mode notification synchronizes all authenticated student tabs without manual refresh',
     (await student.locator('body').innerText()).includes(examName) &&
     (await studentSecondTab.locator('body').innerText()).includes(examName));
-  await studentSecondTab.close();
   await student.waitForFunction(() => window.__smartcourseAbortCalls > 0, null, { timeout: 5000 });
   const delayedAssistantAbortCalls = await student.evaluate(() => window.__smartcourseAbortCalls);
   check('secure-exam activation aborts an in-progress AI browser request and removes the assistant UI',
@@ -1157,6 +1156,8 @@ async (sourcePage, capture = async () => {}) => {
       await studentSecondTab.getByRole('button', { name: '提交作答' }).count() === 0);
     await capture(studentSecondTab, '43b-duplicate-exam-tab');
   }
+  await studentSecondTab.close();
+  await student.bringToFront();
   const fullscreenEventPromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
