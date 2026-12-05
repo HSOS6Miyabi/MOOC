@@ -168,7 +168,7 @@ async fn list(
     admin(&app, &headers).await?;
     let page = filter.page.unwrap_or(1).clamp(1, 100000);
     let period = filter.period.unwrap_or_default();
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'name',r.name,'schedule_id',r.schedule_id,'period',r.period,'class_id',r.class_id,'class_name',c.name,'starts_on',r.starts_on,'ends_on',r.ends_on,'time_zone',r.time_zone,'generated_at',r.generated_at,'overview',r.payload->'overview') FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE ($1='' OR r.period=$1) ORDER BY r.generated_at DESC,r.id LIMIT 51 OFFSET $2")
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'name',r.name,'schedule_id',r.schedule_id,'period',r.period,'class_id',r.class_id,'class_name',COALESCE(r.payload->>'scope_name',c.name),'starts_on',r.starts_on,'ends_on',r.ends_on,'time_zone',r.time_zone,'generated_at',r.generated_at,'overview',r.payload->'overview') FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE ($1='' OR r.period=$1) ORDER BY r.generated_at DESC,r.id LIMIT 51 OFFSET $2")
         .bind(period).bind((page-1)*50).fetch_all(&app.db).await?;
     Ok(Json(
         json!({"has_more":rows.len()>50,"items":rows.into_iter().take(50).collect::<Vec<_>>()}),
@@ -181,7 +181,7 @@ async fn detail(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let row: Value = sqlx::query_scalar("SELECT to_jsonb(r)||jsonb_build_object('class_name',c.name) FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE r.id=$1")
+    let row: Value = sqlx::query_scalar("SELECT to_jsonb(r)||jsonb_build_object('class_name',COALESCE(r.payload->>'scope_name',c.name)) FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE r.id=$1")
         .bind(id).fetch_optional(&app.db).await?.ok_or_else(missing)?;
     Ok(Json(row))
 }

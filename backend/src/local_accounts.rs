@@ -366,6 +366,9 @@ async fn merge(
     sqlx::query("SELECT pg_advisory_xact_lock(1935897187, 32)")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(603502831)")
+        .execute(&mut *tx)
+        .await?;
     let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as("SELECT id,username,identity_source,platform_role,enabled FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE")
         .bind(source).bind(target).fetch_all(&mut *tx).await?;
     let from = rows.iter().find(|r| r.0 == source).ok_or_else(missing)?;
@@ -376,10 +379,10 @@ async fn merge(
     if from.3 != to.3 || from.3 == "admin" {
         return Err(bad("仅可合并系统角色相同的非管理员账号"));
     }
-    let busy: bool = sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL OR active_restricted_exam($2) IS NOT NULL OR EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed)")
+    let busy: bool = sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL OR active_restricted_exam($2) IS NOT NULL OR EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed) OR EXISTS(SELECT 1 FROM ai_model_usage WHERE user_id IN ($1,$2) AND status='pending' AND created_at>now()-interval '15 minutes') OR EXISTS(SELECT 1 FROM user_notifications WHERE user_id IN ($1,$2) AND email_status='sending')")
         .bind(source).bind(target).fetch_one(&mut *tx).await?;
     if busy {
-        return Err(bad("账号存在进行中的考试、上传或任务，请先完成相关操作"));
+        return Err(bad("账号存在进行中的考试、上传、AI 请求或后台任务，请先完成相关操作"));
     }
     sqlx::query("SET CONSTRAINTS ALL DEFERRED")
         .execute(&mut *tx)
@@ -388,6 +391,21 @@ async fn merge(
     sqlx::query("DELETE FROM collaborators a USING collaborators b WHERE a.user_id=$1 AND b.user_id=$2 AND a.collection_id=b.collection_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM secure_exam_participants a USING secure_exam_participants b WHERE a.user_id=$1 AND b.user_id=$2 AND a.policy_id=b.policy_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("UPDATE audit_log SET details=details||jsonb_build_object('original_actor_id',$1::uuid) WHERE actor_id=$1").bind(source).execute(&mut *tx).await?;
+    sqlx::query("SELECT id FROM user_notifications WHERE user_id IN ($1,$2) ORDER BY id FOR UPDATE")
+        .bind(source).bind(target).fetch_all(&mut *tx).await?;
+    let sending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_notifications WHERE user_id IN ($1,$2) AND email_status='sending')")
+        .bind(source).bind(target).fetch_one(&mut *tx).await?;
+    if sending {
+        return Err(bad("账号存在正在投递的邮件，请在投递完成后合并"));
+    }
+    sqlx::query("UPDATE user_notifications t SET read_at=COALESCE(t.read_at,s.read_at),email_status=CASE WHEN 'sent' IN (t.email_status,s.email_status) THEN 'sent' WHEN 'pending' IN (t.email_status,s.email_status) THEN 'pending' ELSE t.email_status END FROM user_notifications s WHERE t.user_id=$2 AND s.user_id=$1 AND t.event_key=s.event_key AND t.title=s.title AND t.body=s.body AND t.kind=s.kind AND t.class_id IS NOT DISTINCT FROM s.class_id AND t.announcement_id IS NOT DISTINCT FROM s.announcement_id")
+        .bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM user_notifications s USING user_notifications t WHERE s.user_id=$1 AND t.user_id=$2 AND t.event_key=s.event_key AND t.title=s.title AND t.body=s.body AND t.kind=s.kind AND t.class_id IS NOT DISTINCT FROM s.class_id AND t.announcement_id IS NOT DISTINCT FROM s.announcement_id")
+        .bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO ai_daily_quotas(scope,subject,requests,tokens) SELECT scope,$2::uuid::text,requests,tokens FROM ai_daily_quotas WHERE scope='user' AND subject=$1::uuid::text ON CONFLICT(scope,subject) DO UPDATE SET requests=LEAST(ai_daily_quotas.requests,EXCLUDED.requests),tokens=LEAST(ai_daily_quotas.tokens,EXCLUDED.tokens)")
+        .bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM ai_daily_quotas WHERE scope='user' AND subject=$1::uuid::text")
+        .bind(source).execute(&mut *tx).await?;
     revoke_access(&mut tx, source).await?;
     revoke_access(&mut tx, target).await?;
     sqlx::query(

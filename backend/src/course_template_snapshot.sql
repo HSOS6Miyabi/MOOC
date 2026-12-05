@@ -21,5 +21,6 @@ SELECT jsonb_build_object(
     'questions',COALESCE((SELECT jsonb_agg(b.spec ORDER BY b.created_at,b.id) FROM question_bank b WHERE b.class_id=cl.id AND b.deleted_at IS NULL),'[]'::jsonb),
     'assessments',COALESCE((SELECT jsonb_agg(jsonb_build_object('title',a.title,'mode',a.mode,'config',a.config,'questions',a.questions) ORDER BY a.created_at,a.id) FROM assessments a WHERE a.class_id=cl.id AND NOT a.deleted),'[]'::jsonb),
     'faq',COALESCE((SELECT jsonb_agg(jsonb_build_object('question',f.question,'answer',f.answer,'keywords',f.keywords,'published',f.published) ORDER BY f.created_at,f.id) FROM class_faq f WHERE f.class_id=cl.id AND f.deleted_at IS NULL),'[]'::jsonb),
+    'grade_rules',(SELECT rules FROM class_grade_rules WHERE class_id=cl.id),
     'assistant',(SELECT jsonb_build_object('enabled',s.enabled,'name',s.name,'welcome',s.welcome,'instructions',s.instructions) FROM class_assistant_settings s WHERE s.class_id=cl.id)
 ) FROM classes cl WHERE cl.id=$1;

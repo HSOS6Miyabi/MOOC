@@ -244,6 +244,14 @@ async fn instantiate(
                 .bind(Uuid::new_v4()).bind(class).bind(faq).execute(&mut *tx).await?;
         }
     }
+    if body["include_assessments"] != false && snapshot["grade_rules"].is_object() {
+        sqlx::query("INSERT INTO class_grade_rules(class_id,rules,updated_by) VALUES($1,$2,$3)")
+            .bind(class)
+            .bind(&snapshot["grade_rules"])
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     if snapshot["assistant"].is_object() {
         sqlx::query("INSERT INTO class_assistant_settings(class_id,enabled,name,welcome,instructions) SELECT $1,x.enabled,x.name,x.welcome,x.instructions FROM jsonb_to_record($2) AS x(enabled boolean,name text,welcome text,instructions text)")
             .bind(class).bind(&snapshot["assistant"]).execute(&mut *tx).await?;

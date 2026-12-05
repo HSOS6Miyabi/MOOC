@@ -13,6 +13,7 @@ learning AS MATERIALIZED (
         COALESCE((e.payload->>'active_seconds')::double precision,0) AS seconds,
         e.payload->'completed'='true'::jsonb AS completed
     FROM learning_events e JOIN class_scope c ON c.id=e.class_id
+    JOIN roster r ON r.class_id=e.class_id AND r.user_id=e.user_id AND r.role='student'
     WHERE e.created_at>=$1 AND e.created_at<$2
 ),
 learning_by_class AS (
@@ -22,17 +23,18 @@ learning_by_class AS (
     FROM learning GROUP BY class_id
 ),
 ranked AS MATERIALIZED (
-    SELECT t.id,t.assessment_id,t.user_id,t.score,t.questions,t.grading,t.started_at,t.submitted_at,
+    SELECT t.id,t.assessment_id,t.user_id,t.status,t.score,t.questions,t.grading,t.started_at,t.submitted_at,
         a.class_id,a.title,a.mode,a.config,
         (SELECT sum((q->>'points')::double precision) FROM jsonb_array_elements(t.questions) q) AS max_score,
         row_number() OVER(PARTITION BY t.assessment_id,t.user_id ORDER BY
             CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN t.score END DESC NULLS LAST,
             t.submitted_at DESC,t.started_at DESC,t.id) AS rank
     FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN class_scope c ON c.id=a.class_id
-    WHERE t.status<>'working' AND t.submitted_at>=$1 AND t.submitted_at<$2
+    JOIN roster r ON r.class_id=a.class_id AND r.user_id=t.user_id AND r.role='student'
+    WHERE a.published AND NOT a.deleted AND t.status<>'working' AND t.submitted_at>=$1 AND t.submitted_at<$2
 ),
 chosen AS MATERIALIZED (
-    SELECT *,100*score/NULLIF(max_score,0) AS score_pct FROM ranked WHERE rank=1
+    SELECT *,CASE WHEN status='graded' THEN 100*score/NULLIF(max_score,0) END AS score_pct FROM ranked WHERE rank=1
 ),
 assessment_set AS MATERIALIZED (
     SELECT a.id,a.class_id,a.title,a.mode,a.published,a.created_at,a.config
@@ -91,6 +93,18 @@ ai AS MATERIALIZED (
         COALESCE(m.response_status,'failed') AS outcome,m.context_count,c.item_id,c.assessment_id
     FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id JOIN class_scope cl ON cl.id=c.class_id
     WHERE m.role='user' AND m.created_at>=$1 AND m.created_at<$2
+),
+model_requests AS MATERIALIZED (
+    SELECT user_id,class_id,course_ids,platform_role,feature,provider_name,model,status,input_tokens,output_tokens,total_tokens,created_at
+    FROM ai_model_usage WHERE created_at>=$1 AND created_at<$2 AND ($3::uuid IS NULL OR class_id=$3)
+),
+model_summary AS (
+    SELECT count(*) AS requests,count(*) FILTER(WHERE status='success') AS succeeded,
+        count(*) FILTER(WHERE status='failed' OR status='pending' AND created_at<now()-interval '15 minutes') AS failed,
+        count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens,
+        COALESCE(sum(input_tokens),0) AS input_tokens,COALESCE(sum(output_tokens),0) AS output_tokens,
+        COALESCE(sum(total_tokens),0) AS total_tokens
+    FROM model_requests
 ),
 ai_by_class AS (
     SELECT class_id,count(*) AS questions,count(DISTINCT user_id) AS ai_users,count(*) FILTER(WHERE outcome='answered') AS answered
@@ -224,6 +238,7 @@ daily_rows AS (
     FROM days d LEFT JOIN daily_learning l USING(day) LEFT JOIN daily_submissions s USING(day) LEFT JOIN daily_ai a USING(day) LEFT JOIN daily_alerts al USING(day)
 )
 SELECT jsonb_build_object(
+    'scope_name',CASE WHEN $3::uuid IS NULL THEN '全校' ELSE (SELECT name FROM classes WHERE id=$3) END,
     'overview',jsonb_build_object(
         'classes',(SELECT count(*) FROM class_scope),'active_classes',(SELECT count(*) FROM class_scope WHERE NOT archived),
         'students',(SELECT count(*) FROM students),'teachers',(SELECT count(*) FROM teachers),
@@ -269,6 +284,28 @@ SELECT jsonb_build_object(
     ) s),'[]'::jsonb),
     'topics',COALESCE((SELECT jsonb_agg(to_jsonb(t)||jsonb_build_object('rate',100*t.earned/NULLIF(t.possible,0)) ORDER BY t.topic) FROM topics t),'[]'::jsonb),
     'daily',COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY day) FROM daily_rows d),'[]'::jsonb),
+    'model_usage',(SELECT to_jsonb(m) FROM model_summary m),
+    'model_features',COALESCE((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.feature,m.provider_name,m.model) FROM (
+        SELECT feature,provider_name,model,count(*) AS requests,COALESCE(sum(total_tokens),0) AS total_tokens,
+            count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
+        FROM model_requests GROUP BY feature,provider_name,model
+    ) m),'[]'::jsonb),
+    'model_roles',COALESCE((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.platform_role) FROM (
+        SELECT platform_role,count(*) AS requests,COALESCE(sum(total_tokens),0) AS total_tokens,
+            count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
+        FROM model_requests GROUP BY platform_role
+    ) m),'[]'::jsonb),
+    'model_courses',COALESCE((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.name,m.collection_id) FROM (
+        SELECT c.id AS collection_id,c.name,count(*) AS requests,COALESCE(sum(r.total_tokens),0) AS total_tokens,
+            count(*) FILTER(WHERE r.total_tokens IS NULL) AS unknown_tokens
+        FROM model_requests r CROSS JOIN LATERAL (SELECT DISTINCT cid FROM unnest(r.course_ids) cid) x
+        JOIN collections c ON c.id=x.cid GROUP BY c.id,c.name
+    ) m),'[]'::jsonb),
+    'notifications',COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.kind,n.email_status) FROM (
+        SELECT kind,email_status,count(*) AS count,count(*) FILTER(WHERE read_at IS NOT NULL) AS read_count
+        FROM user_notifications WHERE created_at>=$1 AND created_at<$2 AND ($3::uuid IS NULL OR class_id=$3)
+        GROUP BY kind,email_status
+    ) n),'[]'::jsonb),
     'ai_outcomes',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY outcome) FROM (SELECT outcome,count(*) AS count,count(DISTINCT user_id) AS users FROM ai GROUP BY outcome) a),'[]'::jsonb),
     'ai_contexts',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY context) FROM (SELECT CASE WHEN assessment_id IS NOT NULL THEN 'assessment' WHEN item_id IS NOT NULL THEN 'resource' ELSE 'class' END AS context,count(*) AS count FROM ai GROUP BY 1) a),'[]'::jsonb),
     'alert_types',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY kind,severity) FROM (SELECT kind,severity,count(*) AS count,count(*) FILTER(WHERE status='resolved') AS resolved,count(*) FILTER(WHERE responded_at IS NOT NULL) AS responded FROM alerts GROUP BY kind,severity) a),'[]'::jsonb),
@@ -298,6 +335,6 @@ SELECT jsonb_build_object(
         '学习时长来自已接受的学习事件；完成数按学生、内容及修订去重。当前完成率采用报表生成时的学习进度，仅统计已发布且已开放的资源。',
         '区间提交率以报表中的在册学生为分母；历史成员变化可能影响此比例。题目满分率依据已评分作答计算。',
         '成绩按考核的最高分或最近提交策略选取区间内有效提交，并按该次试卷满分换算百分制，60 分为统计及格标准。',
-        'AI 统计采用已有会话请求记录；系统尚无完整 Token 或计费记录，不估算费用。'
+        'AI 会话和实际模型请求分别统计。Token 用量采用模型实际返回值，单独列出用量未知的请求。'
     )
 );
