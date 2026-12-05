@@ -162,7 +162,7 @@ PATCH /course-templates/{id}|Edit or archive a reusable course template|name:str
 POST /course-templates/{id}/instantiate|Create a new teaching class from a reusable template; confirm the chosen content and name|name:string!,include_collections:boolean,include_questions:boolean,include_assessments:boolean,include_faq:boolean|
 GET /admin/report-schedules|List teaching report schedules and next period||
 POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|
-PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!
+PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!|
 GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer
 POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
 GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||
