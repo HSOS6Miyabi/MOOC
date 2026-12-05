@@ -667,3 +667,9 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:760px){.identity-editor{padding:16px}.identity-editor .form-grid{grid-template-columns:minmax(0,1fr)}.identity-editor .identity-enable{align-self:start}.identity-dialog-actions button{flex:1;min-height:44px}.identity-advanced{padding:10px}.identity-editor .checkbox{align-items:flex-start}.identity-source-table td[data-label="服务地址"]{grid-column:1/-1}.identity-source-table .identity-status{align-self:flex-start}.runtime-identity-nav{flex-wrap:wrap}.runtime-identity-nav button{flex:1 1 40%}}
 
 @media(min-width:1100px){.admin-settings-shell>.settings-navigation .tabs{gap:4px}.admin-settings-shell>.settings-navigation .tabs button{padding:14px 10px;font-size:14px}}
+
+.exam-security-note{margin:8px 0 14px;line-height:1.6}
+@media print{
+ html.exam-print-protected body>*{display:none!important}
+ html.exam-print-protected body::before{content:"考试期间禁止打印试卷。";display:block;padding:24px;font-size:18px;color:#111}
+}
