@@ -21,26 +21,37 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/me", get(me))
         .route("/access-events", get(access_events))
         .route("/openapi.json", get(crate::openapi::document))
+        .route(
+            "/mcp",
+            post(crate::mcp::handle).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .merge(crate::integration::routes())
         .route("/classes", get(classes).post(create_class))
+        .route("/workspace/tasks", get(workspace_tasks))
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
         .merge(crate::identity::routes())
+        .merge(crate::profile::routes())
         .merge(crate::content::routes())
         .merge(crate::assets::routes())
         .merge(crate::discussion::routes())
         .merge(crate::tasks::routes())
         .merge(crate::uploads::routes())
+        .merge(crate::direct_uploads::routes())
         .merge(crate::learning::routes())
         .merge(crate::assessment::routes())
         .merge(crate::assistant::routes())
         .merge(crate::assistant_management::routes())
         .merge(crate::evaluation::routes())
         .merge(crate::dify::routes())
+        .merge(crate::knowledge::routes())
         .merge(crate::insights::routes())
         .merge(crate::quality::routes())
         .merge(crate::statistics::routes())
         .merge(crate::similarity::routes())
         .merge(crate::settings::routes())
+        .merge(crate::runtime_settings::routes())
+        .merge(crate::storage_settings::routes())
         .merge(crate::teaching::routes())
         .merge(crate::administration::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
@@ -68,9 +79,38 @@ async fn write_guard(
         .strip_prefix("/api/v1")
         .unwrap_or(request.uri().path());
     let public = path.starts_with("/auth/");
+    let bearer = request.headers().contains_key("authorization");
+    if public && bearer {
+        return Err(forbidden());
+    }
     if !public {
         let user = auth::current(&app, request.headers()).await?;
+        if bearer || path == "/openapi.json" || path == "/mcp" || path.starts_with("/integrations/")
+        {
+            crate::integration::require_staff(&user)?;
+        }
+        if bearer
+            && !crate::integration::allowed_request(
+                path,
+                request.method().as_str(),
+                &user.platform_role,
+            )
+        {
+            return Err(forbidden());
+        }
+        if path == "/mcp" {
+            check_origin(&app, request.headers())?;
+            if !bearer {
+                return Err(forbidden());
+            }
+        }
         if let Some(exam) = auth::restricted_exam(&app, user.id).await? {
+            if bearer {
+                return Err(crate::domain::Error(
+                    StatusCode::LOCKED,
+                    "安全考试期间禁止外部接入".into(),
+                ));
+            }
             let mut allowed = path == "/me"
                 || path == "/access-events"
                 || path == format!("/assessments/{exam}")
@@ -205,9 +245,25 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM classes c WHERE $2 OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=c.id AND m.user_id=$1 AND m.status='active') ORDER BY c.created_at DESC LIMIT 200")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END) FROM classes c LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE $2 OR m.user_id IS NOT NULL ORDER BY c.created_at DESC LIMIT 200")
         .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
+}
+
+async fn workspace_tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if auth::restricted_exam(&app, user.id).await?.is_some() {
+        return Err(crate::domain::Error(
+            StatusCode::LOCKED,
+            "安全考试期间仅可访问指定考试".into(),
+        ));
+    }
+    let result: Value = sqlx::query_scalar(include_str!("workspace_tasks.sql"))
+        .bind(user.id)
+        .bind(user.platform_role == "admin")
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(result))
 }
 
 async fn create_class(

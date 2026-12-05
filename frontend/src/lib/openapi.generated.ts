@@ -6,10 +6,18 @@ export type ApiPath =
   | "/admin/ai-test"
   | "/admin/audit"
   | "/admin/classrooms"
+  | "/admin/collections"
   | "/admin/directory"
   | "/admin/jobs"
   | "/admin/overview"
+  | "/admin/runtime-settings"
+  | "/admin/runtime-settings/test"
+  | "/admin/storage"
+  | "/admin/storage/{id}"
+  | "/admin/storage/{id}/test"
+  | "/admin/storage/default"
   | "/admin/users"
+  | "/admin/users/{user}/profile"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
@@ -51,6 +59,7 @@ export type ApiPath =
   | "/auth/admin"
   | "/auth/cas"
   | "/auth/cas/callback"
+  | "/auth/cas/callback/{source}"
   | "/auth/ldap"
   | "/auth/logout"
   | "/auth/options"
@@ -63,6 +72,9 @@ export type ApiPath =
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
+  | "/classes/{class}/faq"
+  | "/classes/{class}/faq/{id}"
+  | "/classes/{class}/faq/import"
   | "/classes/{class}/insights"
   | "/classes/{class}/insights/advice"
   | "/classes/{class}/insights/alerts/{alert}"
@@ -70,6 +82,9 @@ export type ApiPath =
   | "/classes/{class}/insights/rules"
   | "/classes/{class}/insights/scan"
   | "/classes/{class}/items/{item}/learning"
+  | "/classes/{class}/knowledge"
+  | "/classes/{class}/knowledge/items/{item}"
+  | "/classes/{class}/knowledge/search"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
   | "/classes/{class}/questions/{id}"
@@ -100,12 +115,18 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/profile"
   | "/media/encoders"
   | "/openapi.json"
+  | "/storage/uploads"
+  | "/storage/uploads/{id}"
+  | "/storage/uploads/{id}/complete"
+  | "/storage/uploads/{id}/parts/{position}"
   | "/uploads"
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
   | "/uploads/{id}/complete"
+  | "/workspace/tasks"
 ;
 
 export interface ApiMethodMap {
@@ -114,10 +135,18 @@ export interface ApiMethodMap {
   "/admin/ai-test": "POST";
   "/admin/audit": "GET";
   "/admin/classrooms": "GET";
+  "/admin/collections": "GET";
   "/admin/directory": "GET";
   "/admin/jobs": "GET";
   "/admin/overview": "GET";
+  "/admin/runtime-settings": "GET" | "PATCH";
+  "/admin/runtime-settings/test": "POST";
+  "/admin/storage": "GET" | "POST";
+  "/admin/storage/{id}": "PATCH";
+  "/admin/storage/{id}/test": "POST";
+  "/admin/storage/default": "POST";
   "/admin/users": "GET" | "POST";
+  "/admin/users/{user}/profile": "GET" | "PATCH";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
@@ -136,8 +165,8 @@ export interface ApiMethodMap {
   "/assets/{id}/preview": "GET";
   "/assets/{id}/restore": "POST";
   "/assets/recycle": "GET";
-  "/assistant/conversations": "POST";
-  "/assistant/conversations/{id}": "GET";
+  "/assistant/conversations": "GET" | "POST";
+  "/assistant/conversations/{id}": "GET" | "PATCH" | "DELETE";
   "/assistant/conversations/{id}/messages": "POST";
   "/assistant/conversations/{id}/messages/stream": "POST";
   "/assistant/options": "GET";
@@ -159,6 +188,7 @@ export interface ApiMethodMap {
   "/auth/admin": "POST";
   "/auth/cas": "GET";
   "/auth/cas/callback": "GET";
+  "/auth/cas/callback/{source}": "GET";
   "/auth/ldap": "POST";
   "/auth/logout": "POST";
   "/auth/options": "GET";
@@ -171,6 +201,9 @@ export interface ApiMethodMap {
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";
+  "/classes/{class}/faq": "GET" | "POST";
+  "/classes/{class}/faq/{id}": "PATCH" | "DELETE";
+  "/classes/{class}/faq/import": "POST";
   "/classes/{class}/insights": "GET";
   "/classes/{class}/insights/advice": "POST";
   "/classes/{class}/insights/alerts/{alert}": "GET" | "PATCH";
@@ -178,6 +211,9 @@ export interface ApiMethodMap {
   "/classes/{class}/insights/rules": "GET" | "PATCH";
   "/classes/{class}/insights/scan": "POST";
   "/classes/{class}/items/{item}/learning": "POST";
+  "/classes/{class}/knowledge": "GET";
+  "/classes/{class}/knowledge/items/{item}": "PATCH";
+  "/classes/{class}/knowledge/search": "POST";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";
   "/classes/{class}/questions/{id}": "PATCH" | "DELETE";
@@ -208,12 +244,18 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
+  "/storage/uploads": "POST";
+  "/storage/uploads/{id}": "GET" | "DELETE";
+  "/storage/uploads/{id}/complete": "POST";
+  "/storage/uploads/{id}/parts/{position}": "POST" | "PUT";
   "/uploads": "POST";
   "/uploads/{id}": "GET";
   "/uploads/{id}/chunks/{position}": "PUT";
   "/uploads/{id}/complete": "POST";
+  "/workspace/tasks": "GET";
 }
 
 export type ApiMethod<P extends ApiPath> = ApiMethodMap[P];

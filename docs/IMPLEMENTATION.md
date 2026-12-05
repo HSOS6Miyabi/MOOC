@@ -1,6 +1,32 @@
 # 实施台账
 
-更新时间：2026-12-04（UTC）。
+更新时间：2026-12-05（UTC）。
+
+## MCP 与 OpenAPI 外部接入（R43）
+
+- 教师和管理员可创建、撤销个人接入令牌，读取按账号及教学班权限生成的 OpenAPI 规范，并配置 MCP Streamable HTTP 客户端。学生不可见且不可调用。
+- 业务操作共用接口目录、参数说明及原有资源授权。每次外部请求重新读取账号角色和令牌状态；安全考试期间禁止外部接入。管理员撤销目标用户会话或将用户角色改为学生时，同时撤销该用户的接入令牌。
+- MCP 提供工具发现、调用、操作指南与 OpenAPI 资源；文件与流式接口遵循协议及大小限制。详见 [外部接入](INTEGRATIONS.md)。
+- 155 项业务操作共用接口目录。验证入口：Rust 单元测试、`tests/integrations_http.py`、`frontend/tests/integrations_e2e.cjs`。
+- [CI #474](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088)（提交 `e3135629b4b619c36d1df5c04c75d2bd99538bb0`）的 16 项任务全部通过，外部接入专项通过 200 项检查；[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530073)通过。实际桌面和移动端截图确认令牌创建、配置示例展开、令牌管理与学生入口隐藏，参见[界面截图及布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088/artifacts/15920770716)。
+
+## 多提供商对象存储（R37）
+
+- 管理员在系统管理的文件存储页面添加 S3 兼容服务、测试服务器读写及浏览器跨域访问、更新凭据并切换新文件的默认存储位置。
+- 本地相对路径与带有提供商标识的对象存储路径同时有效。既有文件、预览和上传会话持续使用各自关联的存储位置；媒体处理产物沿用来源文件的存储提供商。
+- 统一资源上传入口支持 S3 分片直传、进度、恢复上传、分片大小校验、取消及服务器传输；原有图片转换、文档校验、字幕验证和访问权限检查继续生效。普通资源按提供商设置使用预签名读取地址或服务器传输，安全考试附件由服务器控制访问。
+- S3 请求跟随有效的 HTTP 3XX 重定向，保留原请求方法与内容并重新计算签名。对象删除失败时由 Worker 重试。
+- 配置、权限、跨域规则及备份要求见 [对象存储配置](OBJECT_STORAGE.md)。实际 S3 集成与浏览器专项测试已通过（[S3 storage integration](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47473992724)），覆盖两个存储桶、历史本地文件、分片上传及恢复、HTTP 301/302/303/307/308、XML Endpoint 跳转、Range、权限限制、图片校验、桌面及移动尺寸下的系统配置操作、浏览器直接 PUT/GET。
+
+## 助教历史会话、问答与课程知识库
+
+- 历史会话按用户和教学班保存，支持跨设备列表、标题及消息检索、消息分页、恢复、重命名和删除。删除时清除消息正文、附加内容及来源引用，保留请求时间、角色与统计信息；考试期间禁止访问。
+- 教师维护高频问题、参考答案和关键词，批量导入为草稿，经教师审核后发布。界面统计已发布问答数量及 20 条建设目标。
+- 已发布且到达开放时间的教学班关联课程和资料自动进入知识库。教师可停用单项资料的自动检索；本地正文、文档文本及字幕按重叠分段检索，已发布问答参与相关性排序。复用已有 Dify Dataset API 与 Chat API。
+- 课程知识库面向教师及学生提供资料清单、联合检索和出处定位。未发布及停用资料不参与自动检索，学生无法访问问答草稿或其他用户的会话。
+- 验证入口：`tests/dify_insights_http.py`、`tests/assistant_http.ps1`、`frontend/tests/visual_extra.cjs`。
+
+[CI run #406](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090)（提交 `9606a854c6b2cfeecf0078c8a5b1705dbc61c00f`）的全部 13 项作业成功，27 项 Rust 单元测试及 136 项补充界面检查全部通过。Playwright 使用实际 API 和 PostgreSQL，验证教师问答发布、学生资料检索与原文定位、会话重命名、恢复与删除等流程；使用视觉模型逐张核查 16 张 1440×900 与 390×720 的实际浏览器截图。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47387040090/artifacts/15869304694)。真实 Dify 服务已通过 R27 专项测试。
 
 ## 界面设计与截图验证
 
@@ -18,7 +44,7 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 32 项需求中，30 项通过验收，R09、R22 共 2 项待测试，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。
+当前登记 44 项需求，其中 42 项已通过相应专项测试，R09、R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
@@ -118,13 +144,13 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 
 - R24：教师工作台以现有 AI 模型服务生成教案、Markdown 演示课件、结构化题库、教学活动及按日期统计的班级学情报告。教师可编辑、审核及导出草稿；题库和课程资源写入使用事务，学情报告仅供教师编辑及导出。已通过 CI run #398 的业务流程测试。
 - R25：每个教学班保存独立课程建设档案，可配置学分及知识点建设标准。知识点、问题和能力登记与平台题库、关联课程资源匹配；视频时长按已就绪的不同文件统计。教师登记的实践、案例、培训及其他成果单列，需人工审核。按教师去重统计培训和分工覆盖，按教、学、练、评分类统计应用环节，并检查典型案例字数与视频时长、预警阈值及响应时限；作业与实验成绩覆盖、助教会话及消息数直接查询平台数据。已通过 CI run #398 的业务流程测试。
-- R26：系统管理包含运行概览、账号和角色、撤销会话、教学班管理、AI 服务配置与连接测试、任务状态和操作日志；机构身份认证及部署参数仍由部署环境维护。已通过 CI run #398 的业务流程测试。
+- R26：系统管理包含运行概览、账号和角色、撤销会话、教学班管理、AI 服务配置与连接测试、任务状态和操作日志；机构身份认证可由系统管理员在运行配置中维护，基础部署参数由部署人员维护。已通过 CI run #398 的业务流程测试。
 - 集成验证：`tests/teaching_workspace.integration.mjs`、`tests/dify_insights_http.py`、`tests/real_model_integration.py`；浏览器验证：`frontend/tests/ui_final_full_flow.js` 和 `frontend/tests/visual_extra.cjs`。
 
 
 ## Dify 教学班接入
 
-已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：已验证。协议及业务流程已通过 CI run #398；Dify 1.13.3 官方部署的实际知识库入库与检索、Chatflow 执行及 SmartCourse 双模式接入已通过 [CI run #411](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/job/145256948345) 的 29 项检查。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47394455439/artifacts/15871043561)。
+已实现教学班级 Dify 配置、Dataset API 知识检索、Chat API 对话应用、服务地址许可列表、服务器端密钥保存、连接测试、检索出处以及现有学术诚信检查。状态：已验证。协议及业务流程已通过 CI run #398；Dify 1.13.3 官方部署的实际知识库入库与检索、Chatflow 执行及 SmartCourse 双模式接入已通过 [CI run #418](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/job/145313173881) 的 29 项检查。[Dify 专项测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410064057/artifacts/15880164808)。
 
 ## 智慧学情、预警与教学干预
 
@@ -143,3 +169,22 @@ PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、
 教师可在教学班内配置助教名称、欢迎语、教学要求和启用状态，继续使用课程资料检索或已配置的 Dify 服务。学生可附带文本、报错与代码提问，并按当前教学场景恢复历史会话。助教使用统计按 UTC 自然日汇总请求数量、用户、会话、处理结果及上下文，教师可查询和导出成员统计，统计接口不返回个人对话正文。
 
 多主体评价适用于已发布且截止的作业与实验。教师配置百分制评价标准、四类评价主体的权重及每人互评份数，系统固定每名学生最近一次提交并均衡分配匿名互评任务。智能评测取客观题与已完成的程序自动判题结果；主观作答由教师及学生按评价标准评分。综合成绩独立于原作业成绩，评价完成后统一公布；教师可明确选择缺失评价按零分处理。公布后的评价结果固定保存。数据库迁移为 `0018_assistant_evaluation.sql`，浏览器专项为 `frontend/tests/course_assistant_evaluation.cjs`。
+
+## 跨教学班事务中心（R33）
+
+事务中心汇总进行中教学班的作业、实验及考试，按实际班级身份显示个人作答状态或教师评分进度，汇总入班申请和学情预警。支持搜索、班级和身份筛选、任务类型和状态筛选、分页、日历文件导出及直接进入指定任务。任务清单与班级通知分开显示，次要筛选条件按需展开，进入业务页面后返回事务中心时保留原有筛选状态。教学班列表支持搜索、归档状态及班级身份筛选。状态：已验证。[事务中心专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/job/145316662367)的 5 项单元测试和 75 项端到端检查全部通过，覆盖任务状态、时间计算、日历导出、权限隔离、通知确认、入班审批、目标任务跳转、筛选状态保留、安全考试限制及桌面和移动端布局。[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/artifacts/15882825799)。[CI #419](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594)的 15 个任务全部通过。[完整浏览器截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47411372594/artifacts/15882696088)。
+
+## Dify 与实际模型联合测试
+
+[Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
+
+## 系统运行配置（R38）
+
+管理员可通过“系统管理 / 运行配置”维护 CAS、LDAP、Dify 许可地址与超时、Piston 判题、机构 AI 策略、任务并发和资源保留期限。现有 AI 服务页面继续维护模型连接、密钥及额度。运行设置保存在 PostgreSQL，读取接口不返回密码或密钥，修改通过事务保存并记录操作日志。按配置项恢复部署默认值；显式空值用于清除密钥或停用可选服务。新请求和后续任务调度采用保存后的值。基础设施及节点执行环境由部署人员维护。验证入口：frontend/tests/runtime_settings_e2e.cjs、tests/real_identity_integration.py、tests/real_dify_integration.py。
+
+R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319) 全部 15 个任务通过。113 项运行配置检查通过，覆盖 41 项新增运行配置、现有 AI 服务设置、管理员权限、配置保存与恢复、密钥保护、连接测试、取消页面切换与保留未保存修改。核查 1440×900、393×852、320×720 的 22 个页面场景，页面宽度及控件布局检查全部通过。[运行配置截图及测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319/artifacts/15915181421)。三角色完整流程 117 项检查、媒体 20 项检查、六种浏览器配置及 136 项补充界面检查通过。[完整浏览器截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319/artifacts/15915217134)。[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790410) 验证真实 S3 上传读取、32 路图片并发完成、上传保留期限及媒体处理，全部通过。[S3 截图及服务日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790410/artifacts/15915236564)。
+
+
+## 多认证源与用户、课程管理（R39–R42）
+
+系统管理的运行配置提供传统 CAS、独立 CAS 认证源、单一 LDAP 目录和资料同步配置。CAS 认证源具有独立的登录入口、回调地址和账号标识；管理员可新增、编辑、启用、停用及检查连接。个人资料支持用户自行编辑及管理员维护，手动保存的字段不会被机构同步覆盖。系统管理员可进入非本人教学班的管理页面，并搜索和管理课程及资料集。专项验收入口为 tests/casdoor_identity_e2e.cjs，使用实际 Casdoor、OpenLDAP、PostgreSQL 和 Playwright。[CI #464 认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/job/145548106400) 通过 61 项应用检查及 2 项 OpenLDAP 初始化检查，并归档 28 张桌面与移动端截图。LDAP 允许分别保存和清除查询账号与密码，实际连接和登录时检查绑定凭据是否完整。

@@ -264,7 +264,10 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
     let model_config = crate::settings::ai_runtime(app)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-    let prompt_prefix = std::env::var("QUALITY_PROMPT_PREFIX").unwrap_or_default();
+    let runtime = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let prompt_prefix = runtime.text("QUALITY_PROMPT_PREFIX");
     anyhow::ensure!(
         prompt_prefix.chars().count() <= 4000,
         "QUALITY_PROMPT_PREFIX 过长"
@@ -277,11 +280,7 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
     );
     let input = json!({"question":question["prompt"],"files":source}).to_string();
     let max_calls = payload["max_calls"].as_u64().unwrap_or(20).clamp(1, 40);
-    let model_priority = std::env::var("QUALITY_MODEL_PRIORITY")
-        .ok()
-        .and_then(|value| value.parse::<i32>().ok())
-        .unwrap_or(10)
-        .clamp(-100, 100);
+    let model_priority = runtime.number("QUALITY_MODEL_PRIORITY") as i32;
     let mut call_count = 0u64;
     let mut rounds = vec![];
     for _ in 0..payload["rounds"].as_u64().unwrap_or(1) {

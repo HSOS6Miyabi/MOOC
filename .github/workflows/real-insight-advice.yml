@@ -5,6 +5,11 @@ on:
       - tests/real_insight_advice.py
       - backend/src/insight_advice.rs
       - backend/src/insights.rs
+      - backend/src/llm.rs
+      - backend/src/runtime_settings.rs
+      - backend/src/runtime_settings.json
+      - backend/src/settings.rs
+      - tests/dify_insights_http.py
       - backend/src/insight_profiles.sql
       - .github/workflows/real-insight-advice.yml
   workflow_dispatch:

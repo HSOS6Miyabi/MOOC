@@ -1,8 +1,10 @@
 # 接口说明
 
-API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.json 获取路径、方法、认证及错误响应目录。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
+API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可读取 /api/v1/openapi.json，获取按当前角色筛选的操作目录、参数、认证及错误响应。外部客户端通过个人接入令牌认证，详见 [外部接入](INTEGRATIONS.md)。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
 
 ## 权限与访问状态
+
+严格考试和名单式安全考试须使用浏览器会话开始作答。考试生效期间，同一账号的外部接入请求统一返回 HTTP 423。
 
 教学班中的成员、讨论、学习记录和考试分别授权。共享集合的所有者与协作教师管理集合，学生通过已经加入的教学班读取已发布且到达开放时间的内容。
 
@@ -64,7 +66,7 @@ POST /classes/{class}/assessments 接收：
 }
 ```
 
-mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，运行公开样例和正式判题时与学生源码一起编译，但学生作答接口会移除该字段。标准输入输出模式的每个隐藏测试可设置 `weight`；JUnit 模式可用 `junit_weights` 按测试类设置权重，未指定的测试类权重为 1。`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
+mode 为 homework、lab 或 exam；题型为 single、multiple、fill、open、java。多选答案为选项编号数组，填空答案为可接受字符串数组。Java 题使用 judge_mode=stdin 或 junit，并设置 tests 或 junit/junit_classes。`samples` 保存学生可见的公开输入输出样例；`dependencies` 保存教师配置的隐藏 Java 支持源码，作业与实验的公开运行以及正式判题时与学生源码一起编译。考试中包含隐藏依赖的题目仅支持正式判题，学生作答接口会移除该字段并通过 `public_run_allowed` 标明是否可以公开运行。标准输入输出模式的每个隐藏测试可设置 `weight`；JUnit 模式可用 `junit_weights` 按测试类设置权重，未指定的测试类权重为 1。`exact_output=false` 时按空白分隔后的内容比较，`exact_output=true` 时严格匹配字符，仅统一 CRLF/LF 换行。详细输入约束由 backend/src/assessment.rs 校验。
 
 POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /attempts/{id}/answers 时提交完整 answers 对象和当前 version；成功后沿用响应中的新 version。版本冲突返回 409。提交接口也接收最新 answers 与 version，重复提交保持同一结果；如果本次作答包含需要后台判定的 Java 题，响应中的 `jobs` 会直接返回题目编号与判题任务编号。重新判分接口同样返回本轮新建的判题任务编号。学生端响应不包含隐藏测试、教师依赖源码或未公布的标准答案。学生可通过 `GET /attempts/{id}` 的 `judge_jobs` 获取正式判题任务编号，并使用 `GET /attempts/{id}/jobs/{job}` 查询进度或订阅对应 `/events` SSE。正式判题的学生视图仅返回任务编号、类型、状态和进度；教师通过通用任务接口管理任务。成绩继续遵循公布设置。
 
@@ -74,6 +76,8 @@ POST /assessments/{id}/start 返回 attempt_id 和 deadline。学生 PATCH /atte
 
 POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组、starts_at 与 ends_at。时间使用 RFC 3339。学生必须是本班有效成员，名单内不同考试的有效时间不得重叠。发送 {"enabled":false} 统一解除。
 
+普通考试默认启用 `restrict_browser`、`disable_copy_paste`、`require_fullscreen`、`single_session`、`shuffle_questions` 与 `shuffle_options`。启用 `restrict_browser` 后，学生开始作答即进入账号级考试访问限制，所有登录会话均只能访问指定考试，直至提交或截止；名单式安全考试在名单生效期间保持访问限制，提前提交不解除限制。启用名单后，仅名单内学生可在有效时段开始作答，已存在的作答截止时间不得晚于名单结束时间。保存、提交、运行、导入及行为记录均在服务器事务中检查作答权限、会话和状态。安全考试以及限制复制粘贴的考试禁止导入外部 Java 文件。考试作答详情返回 `server_time`，供浏览器计算剩余时间；成绩和试卷的公布还须满足考试及有效安全名单的结束时间。浏览器操作记录接口 `POST /attempts/{id}/events` 接收规定事件类型和不超过 1024 字节的详情，每次作答每分钟最多记录 120 项客户端事件。
+
 ## 媒体与任务
 
 POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。完成后调用 /complete。
@@ -82,7 +86,7 @@ POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒�
 
 ## AI 与代码审阅
 
-GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除管理员保存的密钥。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
+GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除当前密钥（包括覆盖部署密钥）；reset_to_environment=true 恢复部署环境及程序默认值。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和带位置的 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
@@ -99,3 +103,47 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 ### 教学建议
 
 `POST /classes/{class}/insights/advice` 仅供教学班管理教师使用，请求包含 `student_id`。响应包含 `student_id`、`observed_at`、`observation_days`、`source`（`model`、`rules` 或 `observed`）、`summary`、`items`、`notes` 及文本形式的 `advice`。各项实际指标、阈值及知识点统计均由服务端计算，模型仅选择预先定义的辅导措施。无法获得有效模型选择时采用规则建议；尚无符合条件的风险时返回观察说明。模型输入不包含学生标识、姓名、学号、知识点名称或其他自由文本。
+
+### 跨教学班事务中心
+
+`GET /api/v1/workspace/tasks`：返回服务器时间 `server_time`、当前账号有权访问且未归档的 `classes` 与相应 `items`。学生只读取已发布、未删除任务及自己的作答汇总；教师读取所管理教学班的任务和评分汇总；管理员可管理全部进行中的教学班。返回开放、正常截止、迟交截止时间，个人作答截止时间、提交与评分次数、班级待审核人数及预警数量。安全考试期间返回 HTTP 423。接口不返回试题、答案、其他学生的个人成绩或会话信息。
+
+## 助教历史、问答库和课程资料检索
+
+| 方法 | 路径 | 参数与权限 |
+| --- | --- | --- |
+| GET | /assistant/conversations?class_id={class}&q=&offset=0 | 本人会话；标题及消息搜索；每页 30 条 |
+| GET | /assistant/conversations/{id}?offset=0 | 本人会话；最近 50 条消息，按时间正序返回；has_more 指示更早消息 |
+| PATCH | /assistant/conversations/{id} | title，1–120 字 |
+| DELETE | /assistant/conversations/{id} | 删除本人会话，清除消息正文、附加内容及引用，保留请求统计信息 |
+| GET | /classes/{class}/faq?q=&offset=0 | 学生仅可读取已发布问答；教师可读取草稿；每页 50 条 |
+| POST | /classes/{class}/faq | 教师；question、answer、keywords、published |
+| PATCH / DELETE | /classes/{class}/faq/{id} | 教师；修改完整问答或删除 |
+| POST | /classes/{class}/faq/import | 教师；items 为 1–100 条问答，事务导入为草稿 |
+| GET | /classes/{class}/knowledge?q=&offset=0 | 开放资料清单；教师可查看已停用项 |
+| PATCH | /classes/{class}/knowledge/items/{item} | 教师；included 为布尔值，控制自动检索 |
+| POST | /classes/{class}/knowledge/search | query 为 1–250 字；返回 items 与 dify_status（disabled、ok、unavailable、chat） |
+
+普通考试与安全考试期间均禁止访问这些接口。学生仅能检索所属教学班已发布且开放的资料和已发布问答。Dataset 模式可直接检索外部资料；Chat 模式通过助教进行问答。题库私有答案和测试数据不作为自动检索资料。
+
+## 系统运行配置
+
+- `GET /admin/runtime-settings`：仅系统管理员可访问。返回各配置项的分类、类型、范围、当前值及来源（saved、environment、default）；密钥字段的 value 为 null，只提供 configured 布尔值。
+- `PATCH /admin/runtime-settings`：接收 `values` 对象及可选的 `reset` 字符串数组。仅修改列出的配置项，恢复项移除数据库覆盖值；请求中的全部修改经过校验后在同一事务内保存。密钥的空字符串表示明确清除。身份认证设置变更时，使先前发起且未完成的 CAS 登录失效。
+- `POST /admin/runtime-settings/test`：参数 service 取 cas、ldap 或 piston；CAS 可通过可选 source 指定已启用的认证源标识（default 表示传统入口），未指定时检查所有启用的 CAS 服务。对已保存配置进行连接检查。CAS 检查登录地址可达性，LDAP 实际绑定并查询目录根，Piston 检查所配置的 Java 运行时。返回 ok 布尔值，不返回认证凭据或外部服务响应正文。
+
+## 对象存储管理与直接上传
+
+管理员可以通过 `GET /api/v1/admin/storage` 查看默认提供商和各提供商的文件数量，通过 `POST /api/v1/admin/storage` 添加提供商，通过 `PATCH /api/v1/admin/storage/{id}` 更新名称、凭据及直接传输选项，通过 `POST /api/v1/admin/storage/{id}/test` 检查连接，通过 `POST /api/v1/admin/storage/default` 选择默认提供商。凭据不出现在查询响应中。
+
+浏览器通过 `/api/v1/storage/uploads` 创建或恢复直接上传会话、获取分片预签名地址并提交完成请求；具体字段及权限见 [对象存储配置](OBJECT_STORAGE.md) 和 OpenAPI 描述。已有资源仍通过稳定的 `/api/v1/assets/{id}` 和预览接口读取。启用直接读取时，经过授权的请求可能返回 HTTP 307；指定 `?proxy=1` 可使用服务器传输。
+
+
+## 认证源与用户资料
+
+- `GET /auth/options` 返回 CAS、LDAP 启用状态；存在独立 CAS 认证源时还返回 `cas_sources` 列表（包含 id、label）。
+- `GET /auth/cas?source=<id>` 发起指定认证源登录；`GET /auth/cas/callback/{source}` 验证独立认证源票据。传统 CAS 入口仍使用原有回调地址。
+- `PATCH /admin/runtime-settings` 的 `values.CAS_SOURCES_JSON` 为 JSON 数组字符串，元素包含 id、label、url，可选 enabled、validation_path 和 attributes。认证源标识唯一，最多 20 个独立认证源。所有认证设置使用运行配置接口保存。
+- `GET /me/profile`、`PATCH /me/profile` 读取及修改当前用户个人资料；普通用户可维护姓名、电子邮箱、电话和个人简介。
+- `GET /admin/users/{user}/profile`、`PATCH /admin/users/{user}/profile` 供系统管理员管理指定用户资料，包括学号或工号与院系。
+- `GET /admin/collections` 供系统管理员搜索和筛选课程集及资料集，返回分页项目及总数。管理员可进入非本人教学班的管理页面及非本人课程集和资料集。

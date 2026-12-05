@@ -76,7 +76,76 @@ function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=
   xhr.send(data);
  });
 }
+type DirectUpload={mode:'s3'|'proxy';id:string;chunks:number;chunk_size:number;received:number[]};
+function readUploadKey(key:string){try{return localStorage.getItem(key);}catch{return null;}}
+function saveUploadKey(key:string,value:string|null){try{if(value)localStorage.setItem(key,value);else localStorage.removeItem(key);}catch{}}
+function directPart(url:string,part:Blob,onProgress:(n:number)=>void,signal?:AbortSignal):Promise<void>{
+ return new Promise((resolve,reject)=>{
+  if(signal?.aborted){reject(new DOMException('操作已取消','AbortError'));return;}
+  const xhr=new XMLHttpRequest();
+  xhr.open('PUT',url);xhr.withCredentials=false;
+  const abort=()=>xhr.abort();
+  const finish=()=>signal?.removeEventListener('abort',abort);
+  xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded/event.total);};
+  xhr.onload=()=>{finish();if(xhr.status>=200&&xhr.status<300)resolve();else reject(new Error('S3 上传失败'));};
+  xhr.onerror=()=>{finish();reject(new Error('S3 跨域连接失败'));};
+  xhr.onabort=()=>{finish();reject(new DOMException('操作已取消','AbortError'));};
+  signal?.addEventListener('abort',abort,{once:true});xhr.send(part);
+ });
+}
+async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset|null>{
+ const key='smartcourse-s3-upload:'+JSON.stringify([file.name,file.size,file.lastModified,lossless]);
+ let state:DirectUpload|null=null;
+ const existing=readUploadKey(key);
+ if(existing){
+  try{state=await request<DirectUpload>(`/storage/uploads/${existing}`,'GET',undefined,signal);}
+  catch(error){if(signal?.aborted||!(error instanceof ApiError)||![403,404,410].includes(error.status))throw error;saveUploadKey(key,null);}
+ }
+ if(!state){
+  state=await request<DirectUpload>('/storage/uploads','POST',{name:file.name,size:file.size,lossless},signal);
+  if(state.mode==='proxy')return null;
+  saveUploadKey(key,state.id);
+ }
+ const received=new Set(state.received);
+ let proxyOnly=false;
+ for(let position=0;position<state.chunks;position++){
+  if(!received.has(position)){
+   const path='/storage/uploads/'+state.id+'/parts/'+position;
+   const start=position*state.chunk_size,part=file.slice(start,Math.min(file.size,start+state.chunk_size));
+   if(!proxyOnly){
+    try{
+     const signed=await request<{url:string}>(path as ApiRequestPath,'POST',{},signal);
+     await directPart(signed.url,part,n=>onProgress?.((start+n*part.size)/file.size*100),signal);
+    }catch(error){
+     if(signal?.aborted)throw error;
+     if(error instanceof ApiError&&[401,403,404,410,423].includes(error.status)){
+      if([404,410].includes(error.status))saveUploadKey(key,null);
+      throw error;
+     }
+     proxyOnly=true;
+    }
+   }
+   if(proxyOnly){
+    const response=await fetch('/api/v1'+path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
+    if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));if([404,410].includes(response.status))saveUploadKey(key,null);throw new ApiError(value.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);}
+   }
+  }
+  onProgress?.(Math.min(file.size,(position+1)*state.chunk_size)/file.size*100);
+ }
+ try{
+  const result=await request<Asset>(`/storage/uploads/${state.id}/complete`,'POST',{},signal);
+  saveUploadKey(key,null);return result;
+ }catch(error){
+  if(error instanceof ApiError&&[404,410,422].includes(error.status)){
+   saveUploadKey(key,null);
+   if(error.status===422)await request(`/storage/uploads/${state.id}`,'DELETE').catch(()=>{});
+  }
+  throw error;
+ }
+}
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
+ const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);
+ if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,onProgress,signal);if(direct)return direct;}
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
   const key='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);let state:any=null;
   const existing=localStorage.getItem(key);if(existing){try{state=await request(`/uploads/${existing}`,'GET',undefined,signal);}catch(error){if(signal?.aborted)throw error;localStorage.removeItem(key);}}

@@ -5,34 +5,23 @@ use crate::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    http::{HeaderMap, Method, StatusCode, header},
     response::Response,
     routing::{get, post},
 };
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{
-    io::Cursor,
-    sync::{Arc, OnceLock},
-};
+use std::{io::Cursor, sync::Arc};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-fn image_semaphore() -> Arc<Semaphore> {
-    static SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    SEMAPHORE
-        .get_or_init(|| {
-            let count = std::env::var("IMAGE_CONCURRENCY")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(2)
-                .clamp(1, 16);
-            Arc::new(Semaphore::new(count))
-        })
-        .clone()
+static IMAGE_LIMIT: crate::runtime_settings::ActiveLimit =
+    crate::runtime_settings::ActiveLimit::new();
+
+pub async fn image_permit(limit: usize) -> crate::runtime_settings::ActivePermit {
+    IMAGE_LIMIT.acquire(limit).await
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -94,15 +83,15 @@ async fn upload(
         return Err(forbidden());
     }
     let (data, extension, media_type, meta) = if image {
-        let permit = image_semaphore()
-            .acquire_owned()
-            .await
-            .map_err(|_| bad("图片处理服务不可用"))?;
-        let result = tokio::task::spawn_blocking(move || encode_image(&bytes, lossless))
-            .await
-            .map_err(anyhow::Error::from)?
-            .map_err(|e| bad(&e.to_string()))?;
-        drop(permit);
+        let runtime = crate::runtime_settings::load(&app).await?;
+        let permit = image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
+        let result = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            encode_image(&bytes, lossless)
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(|e| bad(&e.to_string()))?;
         (
             result.0,
             "webp".to_string(),
@@ -142,8 +131,10 @@ async fn upload(
         }
     };
     let id = Uuid::new_v4();
-    let relative = format!("{id}.{extension}");
-    app.storage.write(&relative, &data).await?;
+    let relative = app.storage.allocate(&format!("{id}.{extension}")).await?;
+    app.storage
+        .write_typed(&relative, &data, &media_type)
+        .await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
@@ -324,7 +315,7 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
-fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
+pub fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {
     anyhow::ensure!(bytes.len() <= 5 * 1024 * 1024, "字幕文件不能超过 5 MiB");
     let text = std::str::from_utf8(bytes)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -941,16 +932,11 @@ async fn access_with_download(
 }
 
 pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
-    let grace_hours = std::env::var("ORPHAN_ASSET_GRACE_HOURS")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 24 * 30);
-    let recycle_days = std::env::var("ASSET_RECYCLE_DAYS")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(7)
-        .clamp(1, 90);
+    let runtime = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let grace_hours = runtime.number("ORPHAN_ASSET_GRACE_HOURS");
+    let recycle_days = runtime.number("ASSET_RECYCLE_DAYS");
     let referenced = r#"
         EXISTS(SELECT 1 FROM items i WHERE i.asset_id=a.id OR i.subtitle_asset_id=a.id)
         OR EXISTS(SELECT 1 FROM item_images x WHERE x.asset_id=a.id)
@@ -975,6 +961,7 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
             WHERE attachment->>'id'=a.id::text
         )
         OR EXISTS(SELECT 1 FROM uploads u WHERE u.asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM storage_uploads u WHERE u.asset_id=a.id)
         OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
         OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
     "#;
@@ -991,23 +978,13 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     let purge_sql = format!(
-        "DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path"
+        "WITH removed AS (DELETE FROM assets a WHERE purge_after IS NOT NULL AND purge_after<=now() AND NOT ({referenced}) RETURNING path,preview_path)
+        INSERT INTO storage_deletions(path) SELECT path FROM removed UNION SELECT preview_path FROM removed WHERE preview_path IS NOT NULL ON CONFLICT DO NOTHING"
     );
-    let rows = sqlx::query(&purge_sql).fetch_all(&app.db).await?;
-    for row in rows {
-        for path in [
-            Some(row.get::<String, _>("path")),
-            row.get::<Option<String>, _>("preview_path"),
-        ] {
-            if let Some(path) = path {
-                if let Err(error) = app.storage.remove_file(path).await {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        tracing::warn!(error=?error,"failed to delete expired asset file");
-                    }
-                }
-            }
-        }
-    }
+    sqlx::query(&purge_sql).execute(&app.db).await?;
+    crate::direct_uploads::cleanup_deletions(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
     Ok(())
 }
 
@@ -1022,21 +999,42 @@ async fn metadata(
     Ok(Json(row.ok_or(crate::domain::missing())?))
 }
 
+#[derive(serde::Deserialize)]
+struct DownloadOptions {
+    proxy: Option<u8>,
+}
+
 async fn download(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
+    method: Method,
+    mut headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(options): Query<DownloadOptions>,
 ) -> Result<Response> {
-    serve(app, headers, id, false).await
+    if options.proxy == Some(1) {
+        headers.insert("x-smartcourse-proxy", "1".parse().unwrap());
+    }
+    serve(app, headers, id, false, method == Method::HEAD).await
 }
 async fn preview(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
+    method: Method,
+    mut headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(options): Query<DownloadOptions>,
 ) -> Result<Response> {
-    serve(app, headers, id, true).await
+    if options.proxy == Some(1) {
+        headers.insert("x-smartcourse-proxy", "1".parse().unwrap());
+    }
+    serve(app, headers, id, true, method == Method::HEAD).await
 }
-async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Result<Response> {
+async fn serve(
+    app: Arc<App>,
+    headers: HeaderMap,
+    id: Uuid,
+    preview: bool,
+    head_only: bool,
+) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
     let media_type: String =
         sqlx::query_scalar("SELECT media_type FROM assets WHERE id=$1 AND recycle_at IS NULL")
@@ -1049,7 +1047,15 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
         || media_type.starts_with("image/")
         || media_type == "text/vtt";
     access_with_download(&app, &user, id, !preview && !inline_media).await?;
-    file_response(app, headers, id, preview, Some(user.id)).await
+    // Users may hold a teacher platform role and a student membership in another class.
+    let student = user.platform_role == "student"
+        || sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM members WHERE user_id=$1 AND role='student' AND status='active')",
+        )
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
+    file_response(app, headers, id, preview, Some(user.id), student, head_only).await
 }
 
 pub async fn authorized_response(
@@ -1058,7 +1064,7 @@ pub async fn authorized_response(
     id: Uuid,
     preview: bool,
 ) -> Result<Response> {
-    let mut response = file_response(app, headers, id, preview, None).await?;
+    let mut response = file_response(app, headers, id, preview, None, false, false).await?;
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -1071,6 +1077,8 @@ async fn file_response(
     id: Uuid,
     preview: bool,
     guard_user: Option<Uuid>,
+    student: bool,
+    head_only: bool,
 ) -> Result<Response> {
     let row = sqlx::query(
         "SELECT path,preview_path,media_type,size FROM assets WHERE id=$1 AND recycle_at IS NULL",
@@ -1090,8 +1098,40 @@ async fn file_response(
     } else {
         (row.get("path"), row.get("media_type"))
     };
-    let mut file = app.storage.open(path).await?;
-    let size = file.metadata().await?.len();
+    let remote = app.storage.provider(&path).await?;
+    let size = if let Some((provider, key)) = &remote {
+        let (size, url, region) = provider.head(key).await?;
+        if !head_only
+            && guard_user.is_some()
+            && provider.direct_download
+            && (!student || provider.student_direct_download)
+            && headers.get("x-smartcourse-proxy").is_none()
+            && headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok()) != Some("no-cors")
+        {
+            let signed = provider.presign(
+                &reqwest::Method::GET,
+                url,
+                &region,
+                &[
+                    ("response-content-type", &mime),
+                    ("response-content-disposition", "inline"),
+                    ("response-cache-control", "private, no-store"),
+                ],
+                if student { 120 } else { 3600 },
+                None,
+            );
+            return Response::builder()
+                .status(StatusCode::TEMPORARY_REDIRECT)
+                .header(header::LOCATION, signed.as_str())
+                .header(header::CACHE_CONTROL, "private, no-store")
+                .header("referrer-policy", "no-referrer")
+                .body(Body::empty())
+                .map_err(|_| bad("文件响应创建失败"));
+        }
+        size
+    } else {
+        app.storage.metadata(&path).await?.len()
+    };
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (start, end, partial) = if let Some(range) = range {
         let Some(value) = range.strip_prefix("bytes=") else {
@@ -1134,8 +1174,45 @@ async fn file_response(
         (0, size.saturating_sub(1), false)
     };
     let length = if size == 0 { 0 } else { end - start + 1 };
-    file.seek(std::io::SeekFrom::Start(start)).await?;
-    let reader = tokio_util::io::ReaderStream::new(file.take(length));
+    let mut response = Response::builder()
+        .status(if partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("x-content-type-options", "nosniff")
+        .header(header::CONTENT_DISPOSITION, "inline");
+    if partial {
+        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    if head_only {
+        return response
+            .body(Body::empty())
+            .map_err(|_| bad("文件响应创建失败"));
+    }
+    let reader: std::pin::Pin<
+        Box<dyn futures_util::Stream<Item = std::io::Result<axum::body::Bytes>> + Send>,
+    > = if let Some((provider, key)) = remote {
+        let range = partial.then(|| format!("bytes={start}-{end}"));
+        let response = provider.get(&key, range.as_deref()).await?;
+        Box::pin(futures_util::stream::try_unfold(
+            response,
+            |mut response| async move {
+                let next = response
+                    .chunk()
+                    .await
+                    .map_err(|e| std::io::Error::other(e.without_url()))?;
+                Ok(next.map(|bytes| (bytes, response)))
+            },
+        ))
+    } else {
+        let mut file = app.storage.open(&path).await?;
+        file.seek(std::io::SeekFrom::Start(start)).await?;
+        Box::pin(tokio_util::io::ReaderStream::new(file.take(length)))
+    };
     let stream = futures_util::stream::try_unfold(
         (reader, std::time::Instant::now(), app, guard_user),
         |(mut reader, mut checked, app, guard_user)| async move {
@@ -1160,20 +1237,6 @@ async fn file_response(
                 .map(|bytes| (bytes, (reader, checked, app, guard_user))))
         },
     );
-    let mut response = Response::builder()
-        .status(if partial {
-            StatusCode::PARTIAL_CONTENT
-        } else {
-            StatusCode::OK
-        })
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CONTENT_LENGTH, length)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header("x-content-type-options", "nosniff")
-        .header(header::CONTENT_DISPOSITION, "inline");
-    if partial {
-        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
-    }
     response
         .body(Body::from_stream(stream))
         .map_err(|_| bad("文件响应创建失败"))

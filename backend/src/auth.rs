@@ -26,7 +26,7 @@ pub async fn bootstrap(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn session_token(headers: &HeaderMap) -> &str {
+pub(crate) fn session_token(headers: &HeaderMap) -> &str {
     headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
@@ -38,20 +38,43 @@ fn session_token(headers: &HeaderMap) -> &str {
 }
 
 pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
+    if headers.contains_key("authorization") {
+        return crate::integration::bearer_user(app, headers).await;
+    }
     let token = session_token(headers);
     let user=sqlx::query_as::<_,User>("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now()")
         .bind(token).fetch_optional(&app.db).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"请先登录".into()))?;
     Ok(user)
 }
 
+const RESTRICTED_EXAM_SQL: &str = "SELECT COALESCE(
+            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=$1 AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
+            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=$1 AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
+        )";
+
 pub async fn restricted_exam(app: &App, user: Uuid) -> Result<Option<Uuid>> {
-    Ok(sqlx::query_scalar("SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=$1 AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1")
-        .bind(user).fetch_optional(&app.db).await?)
+    Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL)
+        .bind(user)
+        .fetch_one(&app.db)
+        .await?)
+}
+
+pub async fn restricted_exam_on(
+    connection: &mut sqlx::PgConnection,
+    user: Uuid,
+) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(RESTRICTED_EXAM_SQL)
+        .bind(user)
+        .fetch_one(connection)
+        .await?)
 }
 
 pub async fn session_exam(app: &App, headers: &HeaderMap) -> Result<Option<Uuid>> {
     let row: Option<(Option<Uuid>,)> = sqlx::query_as(
-        "SELECT (SELECT e.assessment_id FROM secure_exams e JOIN secure_exam_participants p ON p.policy_id=e.id WHERE p.user_id=s.user_id AND e.enabled AND now()>=e.starts_at AND now()<e.ends_at ORDER BY e.starts_at LIMIT 1) FROM sessions s WHERE s.token=$1 AND s.expires_at>now()",
+        "SELECT COALESCE(
+            (SELECT s.assessment_id FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE p.user_id=login_session.user_id AND s.enabled AND now()>=s.starts_at AND now()<s.ends_at ORDER BY s.starts_at LIMIT 1),
+            (SELECT t.assessment_id FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=login_session.user_id AND t.status='working' AND t.deadline>now() AND a.mode='exam' AND NOT a.deleted AND a.config->'restrict_browser' IS DISTINCT FROM 'false'::jsonb ORDER BY t.started_at LIMIT 1)
+        ) FROM sessions login_session WHERE login_session.token=$1 AND login_session.expires_at>now()",
     )
     .bind(session_token(headers))
     .fetch_optional(&app.db)

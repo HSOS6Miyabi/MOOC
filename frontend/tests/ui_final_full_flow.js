@@ -1018,10 +1018,14 @@ async (sourcePage, capture = async () => {}) => {
   const examDefaults = {
     duration: await teacher.getByLabel('作答时长（分钟）').inputValue(),
     attempts: await teacher.getByLabel('最多作答次数').inputValue(),
-    singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked()
+    singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked(),
+    clipboard: await teacher.getByLabel('禁用复制粘贴').isChecked(),
+    fullscreen: await teacher.getByLabel('要求全屏作答').isChecked(),
+    browser: await teacher.getByLabel('限制浏览器操作及教学空间访问').isChecked()
   };
   check('switching to exam applies the one-attempt timed single-session defaults',
-    examDefaults.duration === '60' && examDefaults.attempts === '1' && examDefaults.singleSession,
+    examDefaults.duration === '60' && examDefaults.attempts === '1' && examDefaults.singleSession &&
+    examDefaults.clipboard && examDefaults.fullscreen && examDefaults.browser,
     examDefaults);
   await teacher.getByLabel('作答时长（分钟）').fill('30');
   await teacher.getByLabel('最多作答次数').fill('1');
@@ -1132,7 +1136,6 @@ async (sourcePage, capture = async () => {}) => {
   check('secure-exam access-mode notification synchronizes all authenticated student tabs without manual refresh',
     (await student.locator('body').innerText()).includes(examName) &&
     (await studentSecondTab.locator('body').innerText()).includes(examName));
-  await studentSecondTab.close();
   await student.waitForFunction(() => window.__smartcourseAbortCalls > 0, null, { timeout: 5000 });
   const delayedAssistantAbortCalls = await student.evaluate(() => window.__smartcourseAbortCalls);
   check('secure-exam activation aborts an in-progress AI browser request and removes the assistant UI',
@@ -1144,6 +1147,17 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '进入考试' }).click();
   const secureStartResponse = await secureStartPromise;
   result.ids.secureAttemptId = (await secureStartResponse.json()).attempt_id;
+  await student.getByRole('button', { name: '进入全屏' }).waitFor({ state: 'visible' });
+  if (await student.evaluate(() => Boolean(navigator.locks))) {
+    await studentSecondTab.getByRole('button', { name: '进入考试' }).click();
+    await studentSecondTab.getByText('另一个标签页正在作答', { exact: true }).waitFor({ state: 'visible' });
+    check('a duplicate browser tab cannot display or edit the same active examination',
+      await studentSecondTab.getByText('Which value is an integer?').count() === 0 &&
+      await studentSecondTab.getByRole('button', { name: '提交作答' }).count() === 0);
+    await capture(studentSecondTab, '43b-duplicate-exam-tab');
+  }
+  await studentSecondTab.close();
+  await student.bringToFront();
   const fullscreenEventPromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
@@ -1171,6 +1185,26 @@ async (sourcePage, capture = async () => {}) => {
   check('exam copy-paste control blocks paste and records the behavior event',
     pastePrevented && pasteEventResponse.status() === 200,
     { pastePrevented, eventStatus: pasteEventResponse.status() });
+  const shortcutEventPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
+    (response.request().postData() || '').includes('"shortcut_blocked"')
+  );
+  const browserGuards = await student.evaluate(() => {
+    const blocked = event => { document.dispatchEvent(event); return event.defaultPrevented; };
+    return {
+      developerTools: blocked(new KeyboardEvent('keydown', {key:'F12',bubbles:true,cancelable:true})),
+      viewSource: blocked(new KeyboardEvent('keydown', {key:'u',ctrlKey:true,bubbles:true,cancelable:true})),
+      contextMenu: blocked(new Event('contextmenu',{bubbles:true,cancelable:true})),
+      copy: blocked(new Event('copy',{bubbles:true,cancelable:true})),
+      drop: blocked(new Event('drop',{bubbles:true,cancelable:true})),
+      normalTyping: !blocked(new KeyboardEvent('keydown',{key:'a',bubbles:true,cancelable:true})),
+      printProtected: document.documentElement.classList.contains('exam-print-protected')
+    };
+  });
+  const shortcutEventResponse = await shortcutEventPromise;
+  check('exam blocks browser shortcuts, context menu, copying and dragging without blocking normal typing',
+    Object.values(browserGuards).every(Boolean) && shortcutEventResponse.status() === 200, browserGuards);
   const reconnectEventPromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
@@ -1195,6 +1229,8 @@ async (sourcePage, capture = async () => {}) => {
   const secureSubmit = await submitSecurePromise;
   await student.waitForFunction(() => document.body.innerText.includes('请等待统一结束时间或教师解除安全考试模式'));
   await capture(student, '45-exam-submitted');
+  check('browser operation guards are removed after the attempt is submitted',
+    await student.evaluate(() => !document.documentElement.classList.contains('exam-print-protected')));
   check('student saves and submits the secure exam while remaining locked', secureSubmit.status() === 200 && secureAnswerResponse?.status() === 200, { saveStatus: secureAnswerResponse?.status(), submitStatus: secureSubmit.status(), secureAttemptId: result.ids.secureAttemptId });
 
   await teacher.goto(origin);
@@ -1449,7 +1485,7 @@ async (sourcePage, capture = async () => {}) => {
   await capture(admin, '52-mobile-admin');
   check('administrator role screen fits a mobile viewport', result.viewports.adminMobile.documentWidth <= result.viewports.adminMobile.viewport, result.viewports.adminMobile);
 
-  await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'教学班管理'});}else{await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();}
   await admin.getByLabel('搜索',{exact:true}).fill(className);
   await admin.getByRole('button',{name:'查询',exact:true}).click();
   await admin.getByText(className,{exact:true}).waitFor({state:'visible'});
@@ -1463,22 +1499,22 @@ async (sourcePage, capture = async () => {}) => {
   await classRow.getByRole('button',{name:'恢复',exact:true}).click();
   await classRow.getByRole('button',{name:'归档',exact:true}).waitFor();
   check('administrator archives and restores classroom from mobile record card',true);
-  await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'后台任务'});}else{await admin.getByRole('tab',{name:'后台任务',exact:true}).click();}
   await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor({state:'visible'});
   await admin.getByRole('button',{name:'详情',exact:true}).first().click();
   await admin.getByRole('heading',{name:'任务详情',exact:true}).waitFor();
   await capture(admin,'59-admin-jobs');
   await admin.getByRole('button',{name:'关闭详情',exact:true}).click();
-  await admin.getByRole('tab',{name:'操作日志',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'操作日志'});}else{await admin.getByRole('tab',{name:'操作日志',exact:true}).click();}
   await admin.getByText('修改系统角色',{exact:true}).first().waitFor({state:'visible'});
   check('mobile audit cards preserve timestamps',await admin.locator('.admin-records time').first().evaluate(e=>getComputedStyle(e).whiteSpace==='nowrap'&&e.getBoundingClientRect().width<=innerWidth));
   await capture(admin,'60-admin-audit');
   await admin.setViewportSize({width:1440,height:900});
   await capture(admin,'60b-desktop-admin-audit');
-  await admin.getByRole('tab',{name:'后台任务',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'后台任务'});}else{await admin.getByRole('tab',{name:'后台任务',exact:true}).click();}
   await admin.getByRole('heading',{name:'后台任务监控',exact:true}).waitFor();
   await capture(admin,'59b-desktop-admin-jobs');
-  await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();
+  if(await admin.getByLabel('系统管理页面',{exact:true}).isVisible()){await admin.getByLabel('系统管理页面',{exact:true}).selectOption({label:'教学班管理'});}else{await admin.getByRole('tab',{name:'教学班管理',exact:true}).click();}
   await admin.getByLabel('搜索',{exact:true}).fill(className);
   await admin.getByRole('button',{name:'查询',exact:true}).click();
   await admin.getByText(className,{exact:true}).waitFor({state:'visible'});

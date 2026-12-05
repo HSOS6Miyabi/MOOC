@@ -1,0 +1,20 @@
+/** Same-origin asset links remain stable; a proxy retry covers CORS or expired S3 links. */
+export function proxyAssetUrl(source:string):string|null {
+ try{
+  const url=new URL(source,window.location.origin);
+  if(url.origin!==window.location.origin||!url.pathname.startsWith('/api/v1/assets/')||url.searchParams.get('proxy')==='1')return null;
+  url.searchParams.set('proxy','1');return url.pathname+url.search;
+ }catch{return null;}
+}
+export function retryAssetMedia(element:HTMLImageElement|HTMLVideoElement|HTMLTrackElement){
+ const source=element.getAttribute('src')||'',proxy=proxyAssetUrl(source);
+ if(proxy)element.src=proxy;
+}
+export function assetHtml(html:string):string {
+ const template=document.createElement('template');template.innerHTML=html;
+ for(const image of template.content.querySelectorAll('img')){
+  const source=image.getAttribute('src')||'';
+  if(proxyAssetUrl(source))image.crossOrigin='anonymous';
+ }
+ return template.innerHTML;
+}

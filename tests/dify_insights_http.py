@@ -165,9 +165,62 @@ def run():
     assert saved["api_key_configured"] and "dataset-key" not in json.dumps(saved)
     result = call(dify + "/test", teacher, "POST", {"query": "循环"})
     assert result["count"] == 1
+    faq = base + "/faq"
+    knowledge = base + "/knowledge"
+    call(faq, outsider, expected=403)
+    call(faq, student, "POST", {"question": "非法", "answer": "非法", "published": True}, 403)
+    created = call(faq, teacher, "POST", {"question": "FAQ_UNIQUE_913 循环如何终止？", "answer": "FAQ_REFERENCE_913 检查条件是否趋向假。", "keywords": "循环 终止", "published": False})["id"]
+    assert call(faq, student)["items"] == []
+    assert call(faq, teacher)["total"] == 1
+    call(faq + "/" + created, other, "PATCH", {"question": "无权修改", "answer": "无权修改", "published": True}, 403)
+    call(faq + "/" + created, teacher, "PATCH", {"question": "FAQ_UNIQUE_913 循环如何终止？", "answer": "FAQ_REFERENCE_913 检查条件是否趋向假。", "keywords": "循环 终止", "published": True})
+    assert call(faq, student)["published_count"] == 1
+    assert call(faq + "?q=FAQ_REFERENCE_913", student)["items"][0]["id"] == created
+    imported = call(faq + "/import", teacher, "POST", {"items": [{"question": f"草稿问答{i}", "answer": "待审核", "published": True} for i in range(19)]})
+    assert imported["count"] == 19 and call(faq, teacher)["total"] == 20 and call(faq, student)["total"] == 1
+    call(faq + "/import", teacher, "POST", {"items": [{"question": "不能部分写入", "answer": "有效"}, {"question": "", "answer": "无效"}]}, 400)
+    assert call(faq, teacher)["total"] == 20
+    local = call(knowledge + "/search", student, "POST", {"query": "FAQ_UNIQUE_913"})
+    assert local["dify_status"] == "ok"
+    assert any(s["faq_id"] == created and "FAQ_REFERENCE_913" in s["excerpt"] for s in local["items"] if s.get("faq_id"))
+    assert any(s["title"] == "Dify讲义" for s in local["items"])
+    call(knowledge + "/search", outsider, "POST", {"query": "循环"}, 403)
+    assert any(s["id"] == item and s["included"] for s in call(knowledge, student)["items"])
+    call(knowledge + "/items/" + item, student, "PATCH", {"included": False}, 403)
+    call(knowledge + "/items/" + item, teacher, "PATCH", {"included": False})
+    assert not any(s["id"] == item for s in call(knowledge, student)["items"])
+    assert not any(s.get("item_id") == item for s in call(knowledge + "/search", student, "POST", {"query": "课程正文"})["items"])
+    call(knowledge + "/items/" + item, teacher, "PATCH", {"included": True})
+    assert any(s.get("item_id") == item for s in call(knowledge + "/search", student, "POST", {"query": "课程正文"})["items"])
     cid = conversation()
     reply = ask(cid, "解释循环")
     assert state["model_context"] and any(s["title"] == "Dify讲义" for s in reply["sources"]), reply
+    faq_reply = ask(cid, "解释 FAQ_UNIQUE_913")
+    assert any(s.get("faq_id") == created for s in faq_reply["sources"]), faq_reply
+    history_path = "/assistant/conversations"
+    listing = history_path + "?class_id=" + class_id
+    assert any(c["id"] == cid for c in call(listing, student)["items"])
+    assert not any(c["id"] == cid for c in call(listing, other)["items"])
+    call(listing, outsider, expected=403)
+    detail = history_path + "/" + cid
+    call(detail, other, expected=404)
+    call(detail, other, "PATCH", {"title": "越权"}, 404)
+    call(detail, other, "DELETE", expected=404)
+    call(detail, student, "PATCH", {"title": "循环复习记录"})
+    assert call(detail, student)["title"] == "循环复习记录"
+    assert call(listing + "&q=FAQ_UNIQUE_913", student)["items"][0]["id"] == cid
+    paged = conversation()
+    sql(f"""INSERT INTO ai_messages(id,conversation_id,role,content,created_at)
+        SELECT gen_random_uuid(),'{paged}',CASE WHEN n%2=0 THEN 'assistant' ELSE 'user' END,'message-'||n,now()-interval '1 day'+n*interval '1 second' FROM generate_series(1,54) n""")
+    first = call(history_path + "/" + paged, student)
+    older = call(history_path + "/" + paged + "?offset=50", student)
+    assert len(first["messages"]) == 50 and first["has_more"]
+    assert len(older["messages"]) == 4 and not older["has_more"]
+    assert older["messages"][0]["content"] == "message-1" and first["messages"][-1]["content"] == "message-54"
+    call(history_path + "/" + paged, student, "DELETE")
+    call(history_path + "/" + paged, student, expected=404)
+    assert not any(c["id"] == paged for c in call(listing, student)["items"])
+    assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}' AND (content<>'' OR sources<>'[]'::jsonb)").strip() == "0"
     previous = state["retrieval"]
     ask(cid, "FORCE_DENY")
     assert state["retrieval"] == previous

@@ -1,0 +1,417 @@
+[
+  {
+    "group": "identity",
+    "key": "CAS_URL",
+    "label": "CAS 服务地址",
+    "kind": "http_url",
+    "default": "",
+    "help": "兼容原有 CAS 入口，与 LDAP 共用账号标识。留空停用此入口。"
+  },
+  {
+    "group": "identity",
+    "key": "CAS_VALIDATION_PATH",
+    "label": "CAS 票据验证路径",
+    "kind": "choice",
+    "default": "p3/serviceValidate",
+    "help": "选择与认证服务兼容的票据验证协议。",
+    "options": [
+      {
+        "value": "p3/serviceValidate",
+        "label": "CAS 3.0 (p3/serviceValidate)"
+      },
+      {
+        "value": "serviceValidate",
+        "label": "CAS 2.0 (serviceValidate)"
+      },
+      {
+        "value": "validate",
+        "label": "CAS 1.0 (validate)"
+      }
+    ]
+  },
+  {
+    "group": "identity",
+    "key": "CAS_DISPLAY_NAME_ATTRIBUTE",
+    "label": "CAS 姓名属性",
+    "kind": "attribute",
+    "default": "displayName",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_EMAIL_ATTRIBUTE",
+    "label": "CAS 电子邮件属性",
+    "kind": "attribute",
+    "default": "mail",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_STUDENT_NO_ATTRIBUTE",
+    "label": "CAS 学号属性",
+    "kind": "attribute",
+    "default": "employeeNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_DEPARTMENT_ATTRIBUTE",
+    "label": "CAS 院系属性",
+    "kind": "attribute",
+    "default": "departmentNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_PHONE_ATTRIBUTE",
+    "label": "CAS 电话属性",
+    "kind": "attribute",
+    "default": "telephoneNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "CAS_SOURCES_JSON",
+    "label": "独立 CAS 认证源",
+    "kind": "cas_sources",
+    "default": "",
+    "help": "各认证源独立标识账号。停用认证源可保留已注册账号及资料。"
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_URL",
+    "label": "LDAP 服务地址",
+    "kind": "ldap_url",
+    "default": "",
+    "help": "生产环境使用 ldaps:// 或 StartTLS。留空停用 LDAP。"
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_BASE_DN",
+    "label": "LDAP 查询根目录",
+    "kind": "text",
+    "default": "",
+    "help": "例如 ou=people,dc=example,dc=edu。"
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_BIND_DN",
+    "label": "LDAP 查询账号 DN",
+    "kind": "text",
+    "default": "",
+    "help": "可使用只读查询账号；匿名查询时留空。"
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_BIND_PASSWORD",
+    "label": "LDAP 查询账号密码",
+    "kind": "secret",
+    "default": "",
+    "help": "密码仅由服务器使用。"
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_USER_ATTRIBUTE",
+    "label": "LDAP 登录账号属性",
+    "kind": "ldap_attribute",
+    "default": "uid",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_IDENTITY_ATTRIBUTE",
+    "label": "LDAP 稳定身份属性",
+    "kind": "ldap_attribute",
+    "default": "uid",
+    "help": "修改前应确认与已有账号的对应关系。"
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_CAS_ATTRIBUTE",
+    "label": "CAS 账号对应的 LDAP 属性",
+    "kind": "ldap_attribute",
+    "default": "",
+    "help": "留空沿用 LDAP 登录账号属性。",
+    "optional": true
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_DISPLAY_NAME_ATTRIBUTE",
+    "label": "LDAP 姓名属性",
+    "kind": "ldap_attribute",
+    "default": "displayName",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_EMAIL_ATTRIBUTE",
+    "label": "LDAP 电子邮件属性",
+    "kind": "ldap_attribute",
+    "default": "mail",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_STUDENT_NO_ATTRIBUTE",
+    "label": "LDAP 学号属性",
+    "kind": "ldap_attribute",
+    "default": "employeeNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_DEPARTMENT_ATTRIBUTE",
+    "label": "LDAP 院系属性",
+    "kind": "ldap_attribute",
+    "default": "departmentNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_PHONE_ATTRIBUTE",
+    "label": "LDAP 电话属性",
+    "kind": "ldap_attribute",
+    "default": "telephoneNumber",
+    "help": ""
+  },
+  {
+    "group": "identity",
+    "key": "LDAP_ALLOW_INSECURE",
+    "label": "允许明文 LDAP",
+    "kind": "boolean",
+    "default": false,
+    "help": "仅供隔离的测试环境使用。生产环境应保持关闭。"
+  },
+  {
+    "group": "identity",
+    "key": "IDENTITY_SYNC_MODE",
+    "label": "登录资料同步策略",
+    "kind": "choice",
+    "default": "refresh",
+    "help": "影响姓名、电子邮件、学号、院系和电话；用户或管理员手动修改的字段不受自动同步影响。",
+    "options": [
+      {
+        "value": "refresh",
+        "label": "更新机构资料"
+      },
+      {
+        "value": "fill_missing",
+        "label": "仅补充空白字段"
+      },
+      {
+        "value": "preserve",
+        "label": "保留本站资料"
+      }
+    ]
+  },
+  {
+    "group": "integrations",
+    "key": "DIFY_ALLOWED_BASE_URLS",
+    "label": "Dify 许可地址",
+    "kind": "urls",
+    "default": "",
+    "help": "每行填写一个以 /v1 结尾的 API 地址。删除许可后，该地址将无法继续用于课堂助教。"
+  },
+  {
+    "group": "integrations",
+    "key": "DIFY_CHAT_TIMEOUT_SECONDS",
+    "label": "Dify 对话请求超时（秒）",
+    "kind": "integer",
+    "default": 300,
+    "help": "适用于对话应用；知识库检索保留独立超时限制。",
+    "min": 1,
+    "max": 600
+  },
+  {
+    "group": "integrations",
+    "key": "PISTON_URL",
+    "label": "Piston 判题服务地址",
+    "kind": "http_url",
+    "default": "",
+    "help": "例如 http://piston:2000。留空停用判题服务；远程 Worker 可使用各自的部署配置。"
+  },
+  {
+    "group": "integrations",
+    "key": "JAVA_RUNTIME_VERSION",
+    "label": "Java 运行时版本",
+    "kind": "version",
+    "default": "21.0.0",
+    "help": "填写判题服务安装的 Java 21 完整版本。"
+  },
+  {
+    "group": "ai",
+    "key": "AI_MODEL_CONCURRENCY",
+    "label": "单进程模型请求并发数",
+    "kind": "integer",
+    "default": 4,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "ai",
+    "key": "ASSISTANT_CONCURRENCY",
+    "label": "单进程助教请求并发数",
+    "kind": "integer",
+    "default": 4,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "ai",
+    "key": "ASSISTANT_MODEL_PRIORITY",
+    "label": "助教模型请求优先级",
+    "kind": "integer",
+    "default": 20,
+    "help": "数值越大，等待中的请求越优先。",
+    "min": -100,
+    "max": 100
+  },
+  {
+    "group": "ai",
+    "key": "QUALITY_MODEL_PRIORITY",
+    "label": "代码审阅模型请求优先级",
+    "kind": "integer",
+    "default": 10,
+    "help": "",
+    "min": -100,
+    "max": 100
+  },
+  {
+    "group": "ai",
+    "key": "ASSISTANT_PROMPT_PREFIX",
+    "label": "机构教学提示词",
+    "kind": "prompt",
+    "default": "",
+    "help": "最多 4000 字符；系统固定的学术诚信规则继续生效。"
+  },
+  {
+    "group": "ai",
+    "key": "QUALITY_PROMPT_PREFIX",
+    "label": "机构代码审阅提示词",
+    "kind": "prompt",
+    "default": "",
+    "help": "最多 4000 字符；系统评分与安全规则继续生效。"
+  },
+  {
+    "group": "workers",
+    "key": "WORKER_CONCURRENCY",
+    "label": "每个 Worker 的最大并发任务数",
+    "kind": "integer",
+    "default": 2,
+    "help": "保存后适用于各 Worker；未保存时使用各节点的部署配置。",
+    "min": 1,
+    "max": 16
+  },
+  {
+    "group": "workers",
+    "key": "IMAGE_CONCURRENCY",
+    "label": "每个 API 进程的图片处理并发数",
+    "kind": "integer",
+    "default": 2,
+    "help": "",
+    "min": 1,
+    "max": 16
+  },
+  {
+    "group": "workers",
+    "key": "VIDEO_CONCURRENCY",
+    "label": "视频编码并发数",
+    "kind": "integer",
+    "default": 1,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "workers",
+    "key": "DOCUMENT_CONCURRENCY",
+    "label": "文档转换并发数",
+    "kind": "integer",
+    "default": 1,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "workers",
+    "key": "MEDIA_METADATA_CONCURRENCY",
+    "label": "媒体信息读取并发数",
+    "kind": "integer",
+    "default": 2,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "workers",
+    "key": "JUDGE_CONCURRENCY",
+    "label": "Java 判题并发数",
+    "kind": "integer",
+    "default": 4,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "workers",
+    "key": "QUALITY_CONCURRENCY",
+    "label": "代码审阅任务并发数",
+    "kind": "integer",
+    "default": 2,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "workers",
+    "key": "SIMILARITY_CONCURRENCY",
+    "label": "相似度分析并发数",
+    "kind": "integer",
+    "default": 1,
+    "help": "",
+    "min": 1,
+    "max": 32
+  },
+  {
+    "group": "workers",
+    "key": "DOCUMENT_TIMEOUT_SECONDS",
+    "label": "文档转换超时（秒）",
+    "kind": "integer",
+    "default": 120,
+    "help": "",
+    "min": 5,
+    "max": 600
+  },
+  {
+    "group": "retention",
+    "key": "ORPHAN_ASSET_GRACE_HOURS",
+    "label": "未关联资源进入回收区前的小时数",
+    "kind": "integer",
+    "default": 24,
+    "help": "",
+    "min": 1,
+    "max": 720
+  },
+  {
+    "group": "retention",
+    "key": "ASSET_RECYCLE_DAYS",
+    "label": "资源回收区保留天数",
+    "kind": "integer",
+    "default": 7,
+    "help": "到期且没有关联的资源会永久删除。缩短期限前请确认备份。",
+    "min": 1,
+    "max": 90
+  },
+  {
+    "group": "retention",
+    "key": "UPLOAD_SESSION_RETENTION_HOURS",
+    "label": "未完成上传保留小时数",
+    "kind": "integer",
+    "default": 24,
+    "help": "",
+    "min": 1,
+    "max": 720
+  }
+]

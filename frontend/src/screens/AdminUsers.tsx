@@ -1,7 +1,12 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {request} from '../lib/api';
 import AdminOperations,{AdminOverview} from './AdminOperations';
-import {PageHeading,Panel,ErrorMessage,Tabs} from '../components/ui';
+import type {Profile} from '../components/ProfileForm';
+import AdminCourses from './AdminCourses';
+import RuntimeSettings from './RuntimeSettings';
+import StorageSettings from '../components/StorageSettings';
+import {PageHeading,Panel,ErrorMessage} from '../components/ui';
+import SettingsNavigation from '../components/SettingsNavigation';
 
 type AiSettings={
  base_url:string;
@@ -12,30 +17,41 @@ type AiSettings={
  quality_max_calls_per_job:number;
 };
 
-export default function AdminUsers({currentUserId,onOpenClass}:{currentUserId:string;onOpenClass:(id:string)=>void}){
+export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onDirtyChange,onBusyChange}:{currentUserId:string;onOpenClass:(id:string,tab?:string)=>void;onProfileSaved:(value:Profile)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const [tab,setTab]=useState('overview'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testing,setTesting]=useState(false);
+ const [runtimeDirty,setRuntimeDirty]=useState(false),[runtimeBusy,setRuntimeBusy]=useState(false);
+ const [savedAi,setSavedAi]=useState<AiSettings|null>(null);
  const [ai,setAi]=useState<AiSettings|null>(null),[apiKey,setApiKey]=useState(''),[clearApiKey,setClearApiKey]=useState(false),[savingAi,setSavingAi]=useState(false);
- useEffect(()=>{if(tab==='ai')void request<AiSettings>('/admin/ai-settings').then(setAi).catch(e=>setError(e.message));},[tab]);
+ const aiDirty=JSON.stringify(ai)!==JSON.stringify(savedAi)||!!apiKey||clearApiKey;
+ const dirty=runtimeDirty||(tab==='ai'&&aiDirty),busy=runtimeBusy||savingAi||testing;
+ useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
+ useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
+ useEffect(()=>{if(tab!=='ai')return;const controller=new AbortController();setAi(null);setSavedAi(null);setApiKey('');setClearApiKey(false);void request<AiSettings>('/admin/ai-settings','GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted){setAi(value);setSavedAi(value);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[tab]);
  async function testAi(){setTesting(true);setError('');setNotice('');try{const value=await request('/admin/ai-test','POST',{});setNotice('模型连接成功，耗时 '+value.elapsed_ms+' 毫秒。');}catch(e){setError((e as Error).message);}finally{setTesting(false);}}
  async function saveAi(e:FormEvent){
-  e.preventDefault();if(!ai)return;
+  e.preventDefault();if(!ai||!savedAi||!aiDirty||busy)return;
   setSavingAi(true);setError('');setNotice('');
   try{
    const value=await request<AiSettings>('/admin/ai-settings','PATCH',{
-    base_url:ai.base_url,
-    model:ai.model,
+    ...(ai.base_url!==savedAi.base_url?{base_url:ai.base_url}:{}),
+    ...(ai.model!==savedAi.model?{model:ai.model}:{}),
     ...(apiKey?{api_key:apiKey}:{}),
-    clear_api_key:clearApiKey,
-    timeout_seconds:ai.timeout_seconds,
-    assistant_rate_limit_per_minute:ai.assistant_rate_limit_per_minute,
-    quality_max_calls_per_job:ai.quality_max_calls_per_job
+    ...(clearApiKey?{clear_api_key:true}:{}),
+    ...(ai.timeout_seconds!==savedAi.timeout_seconds?{timeout_seconds:ai.timeout_seconds}:{}),
+    ...(ai.assistant_rate_limit_per_minute!==savedAi.assistant_rate_limit_per_minute?{assistant_rate_limit_per_minute:ai.assistant_rate_limit_per_minute}:{}),
+    ...(ai.quality_max_calls_per_job!==savedAi.quality_max_calls_per_job?{quality_max_calls_per_job:ai.quality_max_calls_per_job}:{})
    });
-   setAi(value);setApiKey('');setClearApiKey(false);setNotice('AI 服务配置已保存。');
+   setAi(value);setSavedAi(value);setApiKey('');setClearApiKey(false);setNotice('AI 服务配置已保存。');
   }catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- return <><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、AI 服务、后台任务与操作日志。"/><Tabs wrap value={tab} onChange={v=>{setTab(v);setError('');setNotice('');}} tabs={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'ai',label:'AI 服务'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
- {tab==='overview'&&<AdminOverview/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
-  <div className="form-grid">
+ async function resetAi(){
+  if(!window.confirm('恢复 AI 服务的部署配置？已保存的模型参数和密钥将被移除。'))return;
+  setSavingAi(true);setError('');setNotice('');
+  try{const value=await request<AiSettings>('/admin/ai-settings','PATCH',{reset_to_environment:true});setAi(value);setSavedAi(value);setApiKey('');setClearApiKey(false);setNotice('已恢复 AI 服务的部署配置。');}catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
+ }
+ return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><SettingsNavigation label="系统管理页面" disabled={busy} value={tab} onChange={v=>{if(v===tab||busy)return;if((dirty)&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;setTab(v);setError('');setNotice('');}} items={[{id:'overview',label:'运行概览'},{id:'directory',label:'用户与角色'},{id:'classrooms',label:'教学班管理'},{id:'courses',label:'课程与资料管理'},{id:'ai',label:'AI 服务'},{id:'runtime',label:'运行配置'},{id:'storage',label:'文件存储'},{id:'jobs',label:'后台任务'},{id:'audit',label:'操作日志'}]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ {tab==='overview'&&<AdminOverview/>}{tab==='storage'&&<StorageSettings/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty} onBusyChange={setRuntimeBusy}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass} onProfileSaved={onProfileSaved}/>}{tab==='courses'&&<AdminCourses/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
+  <fieldset disabled={busy} className="settings-fields"><div className="form-grid">
    <label>兼容接口地址<input type="url" placeholder="https://provider.example/v1" value={ai.base_url} onChange={e=>setAi({...ai,base_url:e.target.value})}/></label>
    <label>模型名称<input maxLength={200} placeholder="model-name" value={ai.model} onChange={e=>setAi({...ai,model:e.target.value})}/></label>
    <label>API 密钥<input type="password" autoComplete="new-password" placeholder={ai.api_key_configured?'已配置，留空保持不变':'尚未配置'} value={apiKey} onChange={e=>{setApiKey(e.target.value);if(e.target.value)setClearApiKey(false);}}/></label>
@@ -43,9 +59,9 @@ export default function AdminUsers({currentUserId,onOpenClass}:{currentUserId:st
    <label>每名学生每分钟助教问题数<input type="number" min={1} max={120} value={ai.assistant_rate_limit_per_minute} onChange={e=>setAi({...ai,assistant_rate_limit_per_minute:Number(e.target.value)})}/></label>
    <label>单次代码审阅模型调用上限<input type="number" min={1} max={40} value={ai.quality_max_calls_per_job} onChange={e=>setAi({...ai,quality_max_calls_per_job:Number(e.target.value)})}/></label>
   </div>
-  <label className="checkbox"><input type="checkbox" checked={clearApiKey} onChange={e=>{setClearApiKey(e.target.checked);if(e.target.checked)setApiKey('');}}/>清除管理员保存的 API 密钥</label>
-  <p className="muted">密钥只保存在服务器端，页面不会读取或显示密钥内容。留空时保留现有密钥。未设置的模型参数继续使用部署配置。</p>
-  <div className="actions workspace-actions"><button type="submit" disabled={savingAi||testing}>{savingAi?'正在保存…':'保存 AI 配置'}</button><button type="button" className="secondary" disabled={savingAi||testing} onClick={()=>void testAi()}>{testing?'正在测试…':'测试已保存的 AI 配置'}</button></div>
+  <label className="checkbox"><input type="checkbox" checked={clearApiKey} onChange={e=>{setClearApiKey(e.target.checked);if(e.target.checked)setApiKey('');}}/>清除当前 API 密钥</label></fieldset>
+  <p className="muted">密钥只保存在服务器端，页面不会读取或显示密钥内容。留空时保留现有密钥。清空服务地址或模型名称可停用模型服务；恢复部署配置后使用环境变量。</p>
+  <div className="actions workspace-actions"><button type="button" className="secondary" disabled={savingAi||testing} onClick={()=>void resetAi()}>恢复部署配置</button><button type="button" className="secondary" disabled={savingAi||testing||!aiDirty} onClick={()=>{setAi(savedAi);setApiKey('');setClearApiKey(false);}}>取消修改</button><button type="submit" disabled={busy||!aiDirty}>{savingAi?'正在保存…':'保存 AI 配置'}</button><button type="button" className="secondary" disabled={savingAi||testing||aiDirty} onClick={()=>void testAi()}>{testing?'正在测试…':'测试已保存的 AI 配置'}</button></div>
  </form></Panel>}
-</>;
+</div>;
 }

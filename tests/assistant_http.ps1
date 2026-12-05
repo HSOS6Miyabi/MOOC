@@ -602,15 +602,20 @@ COMMIT;
     Assert-Status $examStart 200 'student starts the examination used for assistant restrictions'
     $examAttemptId = [string]$examStart.Json.attempt_id
     $examOptions = Invoke-Api -Root $script:ApiRoot -Method GET -Path '/api/v1/assistant/options' -Cookie $studentACookie
-    Assert-Status $examOptions 200 'student reads assistant availability during an examination'
-    Assert-True ($examOptions.Json.configured -eq $true -and $examOptions.Json.available -eq $false) 'assistant is unavailable during an active examination'
+    Assert-Status $examOptions 423 'strict examination blocks assistant availability requests'
     $statsBeforeExamBlock = Get-MockStats
     $examConversation = Invoke-Api -Root $script:ApiRoot -Method POST -Path '/api/v1/assistant/conversations' -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ class_id = $classId }
-    Assert-Status $examConversation 400 'student cannot create an assistant conversation during an examination'
+    Assert-Status $examConversation 423 'student cannot create an assistant conversation during an examination'
     $examHistory = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations/$conversationId" -Cookie $studentACookie
-    Assert-Status $examHistory 400 'student cannot read assistant history during an examination'
+    Assert-Status $examHistory 423 'student cannot read assistant history during an examination'
+    $examList = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/assistant/conversations?class_id=$classId" -Cookie $studentACookie
+    Assert-Status $examList 423 'student cannot list conversations during an examination'
+    $examFaq = Invoke-Api -Root $script:ApiRoot -Method GET -Path "/api/v1/classes/$classId/faq" -Cookie $studentACookie
+    Assert-Status $examFaq 423 'student cannot read FAQ during an examination'
+    $examKnowledge = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/classes/$classId/knowledge/search" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ query = 'concept' }
+    Assert-Status $examKnowledge 423 'student cannot search knowledge during an examination'
     $examMessage = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain this concept.' }
-    Assert-Status $examMessage 400 'student cannot send assistant messages during an examination'
+    Assert-Status $examMessage 423 'student cannot send assistant messages during an examination'
     $statsAfterExamBlock = Get-MockStats
     Assert-True ($statsAfterExamBlock.classifications -eq $statsBeforeExamBlock.classifications -and $statsAfterExamBlock.generations -eq $statsBeforeExamBlock.generations -and $statsAfterExamBlock.reviews -eq $statsBeforeExamBlock.reviews) 'exam restrictions block model calls'
 

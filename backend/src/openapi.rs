@@ -1,6 +1,13 @@
-use axum::Json;
+use crate::{App, auth, domain::Result};
+use axum::{Json, extract::State, http::HeaderMap};
 use serde_json::{Value, json};
+use std::sync::{Arc, OnceLock};
 pub fn spec() -> Value {
+    static SPEC: OnceLock<Value> = OnceLock::new();
+    SPEC.get_or_init(build).clone()
+}
+
+fn build() -> Value {
     let mut paths = serde_json::Map::new();
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
@@ -8,8 +15,10 @@ pub fn spec() -> Value {
         ("/auth/ldap", "post", "Identity"),
         ("/auth/cas", "get", "Identity"),
         ("/auth/cas/callback", "get", "Identity"),
+        ("/auth/cas/callback/{source}", "get", "Identity"),
         ("/auth/logout", "post", "Identity"),
         ("/me", "get", "Identity"),
+        ("/me/profile", "get patch", "Identity"),
         ("/access-events", "get", "Identity"),
         ("/health", "get", "Service"),
         ("/openapi.json", "get", "Service"),
@@ -21,10 +30,26 @@ pub fn spec() -> Value {
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
         ("/admin/ai-settings", "get patch", "Administration"),
+        ("/admin/runtime-settings", "get patch", "Administration"),
+        ("/admin/runtime-settings/test", "post", "Administration"),
+        ("/admin/storage", "get post", "Administration"),
+        ("/admin/storage/default", "post", "Administration"),
+        ("/admin/storage/{id}", "patch", "Administration"),
+        ("/admin/storage/{id}/test", "post", "Administration"),
+        ("/storage/uploads", "post", "Media"),
+        ("/storage/uploads/{id}", "get delete", "Media"),
+        (
+            "/storage/uploads/{id}/parts/{position}",
+            "post put",
+            "Media",
+        ),
+        ("/storage/uploads/{id}/complete", "post", "Media"),
         ("/admin/users", "get post", "Classrooms"),
+        ("/admin/users/{user}/profile", "get patch", "Administration"),
         ("/admin/ai-test", "post", "Administration"),
         ("/admin/audit", "get", "Administration"),
         ("/admin/classrooms", "get", "Administration"),
+        ("/admin/collections", "get", "Administration"),
         ("/admin/directory", "get", "Administration"),
         ("/admin/jobs", "get", "Administration"),
         ("/admin/overview", "get", "Administration"),
@@ -117,6 +142,7 @@ pub fn spec() -> Value {
         ("/attempts/{id}/quality", "get post", "Quality"),
         ("/attempts/{id}/quality/{report}/apply", "post", "Quality"),
         ("/assessments/{id}/similarity", "get post", "Quality"),
+        ("/workspace/tasks", "get", "Workspace"),
         ("/classes/{class}/assistant", "get patch", "Assistant"),
         (
             "/classes/{class}/assistant-conversations",
@@ -141,6 +167,16 @@ pub fn spec() -> Value {
         ),
         ("/classes/{class}/dify", "get patch", "Assistant"),
         ("/classes/{class}/dify/test", "post", "Assistant"),
+        ("/classes/{class}/faq", "get post", "Assistant"),
+        ("/classes/{class}/faq/import", "post", "Assistant"),
+        ("/classes/{class}/faq/{id}", "patch delete", "Assistant"),
+        ("/classes/{class}/knowledge", "get", "Assistant"),
+        ("/classes/{class}/knowledge/search", "post", "Assistant"),
+        (
+            "/classes/{class}/knowledge/items/{item}",
+            "patch",
+            "Assistant",
+        ),
         ("/classes/{class}/insights", "get", "Insights"),
         ("/classes/{class}/insights/rules", "get patch", "Insights"),
         ("/classes/{class}/insights/scan", "post", "Insights"),
@@ -156,8 +192,12 @@ pub fn spec() -> Value {
         ),
         ("/classes/{class}/insights/advice", "post", "Insights"),
         ("/assistant/options", "get", "Assistant"),
-        ("/assistant/conversations", "post", "Assistant"),
-        ("/assistant/conversations/{id}", "get", "Assistant"),
+        ("/assistant/conversations", "get post", "Assistant"),
+        (
+            "/assistant/conversations/{id}",
+            "get patch delete",
+            "Assistant",
+        ),
         (
             "/assistant/conversations/{id}/messages",
             "post",
@@ -189,7 +229,8 @@ pub fn spec() -> Value {
             if ["post", "patch", "put"].contains(&method) {
                 let mime = if path == "/assets" || path.ends_with("/import-code") {
                     "multipart/form-data"
-                } else if path.contains("/chunks/") {
+                } else if (path.contains("/chunks/") || path.contains("/parts/")) && method == "put"
+                {
                     "application/octet-stream"
                 } else {
                     "application/json"
@@ -204,9 +245,123 @@ pub fn spec() -> Value {
         }
         paths.insert(path.into(), Value::Object(operations));
     }
-    json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}})
+    let mut spec = json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
+    crate::integration_schema::enrich(&mut spec);
+    spec
 }
 
-pub async fn document() -> Json<Value> {
-    Json(spec())
+pub fn guide_for_role(role: &str) -> String {
+    include_str!("../../docs/AI_INTEGRATION_GUIDE.md")
+        .lines()
+        .filter(|line| role == "admin" || !line.starts_with("- Platform administration"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn for_role(role: &str) -> Value {
+    let mut spec = spec();
+    spec["paths"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|path, _| crate::integration::exposed(path, role));
+    spec["info"]["description"] = json!(
+        "SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
+    );
+    spec["x-smartcourse-guide"] = json!(guide_for_role(role));
+    spec["security"] = json!([{"bearer":[]},{"session":[]}]);
+    spec["components"]["securitySchemes"]["bearer"] = json!({"type":"http","scheme":"bearer","description":"Personal, revocable integration token"});
+    spec
+}
+
+fn manager_operation(method: &str, suffix: &str) -> bool {
+    matches!(
+        suffix,
+        "/settings"
+            | "/members"
+            | "/invites"
+            | "/invites/{token}"
+            | "/collections/{collection}"
+            | "/construction"
+            | "/teaching-drafts"
+            | "/teaching-drafts/{draft}"
+            | "/teaching-drafts/{draft}/apply"
+            | "/teaching-render"
+            | "/questions"
+            | "/questions/{id}"
+            | "/assistant-usage"
+            | "/dify"
+            | "/dify/test"
+            | "/faq/import"
+            | "/faq/{id}"
+            | "/knowledge/items/{item}"
+            | "/insights/rules"
+            | "/insights/scan"
+            | "/insights/advice"
+    ) || matches!(
+        (method, suffix),
+        ("post", "/collections" | "/assessments" | "/faq")
+            | ("patch", "/assistant" | "/insights/alerts/{alert}")
+    )
+}
+
+fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
+    let all: Vec<Value> = memberships
+        .iter()
+        .map(|row| row["class_id"].clone())
+        .collect();
+    let managed: Vec<Value> = memberships
+        .iter()
+        .filter(|row| row["role"] == "teacher")
+        .map(|row| row["class_id"].clone())
+        .collect();
+    spec["paths"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|path, methods| {
+            let Some(rest) = path.strip_prefix("/classes/{") else {
+                return true;
+            };
+            let Some((name, suffix)) = rest.split_once('}') else {
+                return true;
+            };
+            methods.as_object_mut().unwrap().retain(|method, op| {
+                let manages = manager_operation(method, suffix);
+                let ids = if manages { &managed } else { &all };
+                if ids.is_empty() {
+                    return false;
+                }
+                op["x-smartcourse-class-access"] = json!(if manages { "manage" } else { "member" });
+                if let Some(parameters) = op["parameters"].as_array_mut() {
+                    for parameter in parameters {
+                        if parameter["in"] == "path" && parameter["name"] == name {
+                            parameter["schema"]["enum"] = json!(ids);
+                        }
+                    }
+                }
+                true
+            });
+            !methods.as_object().unwrap().is_empty()
+        });
+}
+
+pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
+    crate::integration::require_staff(user)?;
+    let mut spec = for_role(&user.platform_role);
+    spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
+    let classes: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",
+    )
+    .bind(user.id)
+    .fetch_all(&app.db)
+    .await?;
+    if user.platform_role != "admin" {
+        restrict_classes(&mut spec, &classes);
+    }
+    spec["x-smartcourse-access"] = json!({"platform_role":user.platform_role,"all_classes":user.platform_role=="admin","active_memberships":classes});
+    Ok(spec)
+}
+
+pub async fn document(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    Ok(Json(for_account(&app, &user).await?))
 }

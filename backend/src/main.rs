@@ -9,23 +9,32 @@ mod classroom;
 mod construction;
 mod content;
 mod dify;
+mod direct_uploads;
 mod discussion;
 mod domain;
 mod evaluation;
 mod identity;
 mod insight_advice;
 mod insights;
+mod integration;
+mod integration_schema;
 mod judging;
+mod knowledge;
 mod learning;
 mod llm;
+mod mcp;
 mod media;
 mod openapi;
 mod process;
+mod profile;
 mod quality;
+mod runtime_settings;
+mod s3;
 mod settings;
 mod similarity;
 mod statistics;
 mod storage;
+mod storage_settings;
 mod tasks;
 mod teaching;
 mod uploads;
@@ -65,7 +74,9 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     sqlx::migrate!("./migrations").run(&db).await?;
     let storage = PathBuf::from(std::env::var("STORAGE_PATH").unwrap_or("storage".into()));
-    let storage = storage::FileStorage::new(storage).await?;
+    let storage = storage::FileStorage::new(storage)
+        .await?
+        .with_db(db.clone());
     let app = Arc::new(App {
         db,
         storage,

@@ -181,13 +181,26 @@ async function main() {
       const admin = await rolePage('admin');
       await clickNav(admin, /系统管理/);
       await admin.getByRole('heading', { name: '系统管理', exact: true }).waitFor({ state: 'visible' });
-      await admin.getByRole('tab', { name: '运行概览', exact: true }).click();
+      const adminMenu=admin.getByLabel('系统管理页面',{exact:true});
+      const selectAdmin=async name=>{
+        if(await adminMenu.isVisible())await adminMenu.selectOption({label:name});
+        else await admin.getByRole('tab',{name,exact:true}).click();
+      };
+      await selectAdmin('运行概览');
       await admin.getByRole('heading',{name:'系统运行概览',exact:true}).waitFor();
       await layout(admin,'administrator overview');
-      assert.ok(await admin.getByRole('tablist').first().evaluate(el=>el.scrollWidth<=el.clientWidth+1),'all administration tabs fit');
-      await admin.getByRole('tab', { name: 'AI 服务', exact: true }).click();
+      if(await adminMenu.isVisible()){
+        assert.ok(await adminMenu.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'administrator menu fits');
+      }else assert.ok(await admin.getByRole('tablist').first().evaluate(el=>el.scrollWidth<=el.clientWidth+1),'all administration tabs fit');
+      await selectAdmin('AI 服务');
       await admin.getByLabel('模型名称').waitFor({ state: 'visible' });
       await layout(admin, 'administrator settings');
+      await selectAdmin('运行配置');
+      await admin.locator('#runtime-CAS_URL').waitFor({state:'visible'});
+      await layout(admin,'administrator runtime configuration');
+      await selectAdmin('文件存储');
+      await admin.getByRole('heading',{name:'文件存储',exact:true}).waitFor();
+      await layout(admin,'administrator storage');
       await admin.context().close();
       assert.deepEqual(pageErrors, []);
       assert.deepEqual(consoleErrors, []);

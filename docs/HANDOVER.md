@@ -14,7 +14,9 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前 32 项需求中，30 项通过验收，R09、R22 共 2 项待测试，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+当前登记 44 项需求，其中 42 项已通过相应专项测试，R09、R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+
+R27 已通过实际 Dify 服务及实际模型联合测试；R28 已通过实际模型与学情指标一致性专项测试。验证记录见 REQUIREMENTS.md 和 TESTING.md。
 
 ## 配置清单
 
@@ -40,7 +42,6 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 当前仍有以下独立待测试工作：
 
-- 实际 Dify 服务：使用已有知识库和对话应用执行连接与助教检索流程。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
@@ -70,3 +71,9 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `backend/src/dify.rs`、`insights.rs`：教学班 Dify 接入、学情计算与预警干预。
 - `backend/src/teaching.rs`、`construction.rs`、`administration.rs`：教师工作台、课程建设指标与系统管理。
 - `tests/real_model_integration.py`：独立实际模型服务集成测试。
+
+## 助教历史会话与课程知识库
+
+数据库迁移：`20261205011200_assistant_knowledge.sql`。历史会话列表与管理使用 `/assistant/conversations`，课程知识库页面位于教学班的“课程知识库”标签。现有 Dify 连接设置继续使用同一教学班配置。问答应由教师审核发布，实际课程的至少 20 条高频问答需要根据课程内容建设。
+
+新增 API、实现及验证入口见 API 文档、功能实施记录及测试记录。

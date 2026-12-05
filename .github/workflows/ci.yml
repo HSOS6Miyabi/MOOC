@@ -344,14 +344,42 @@ jobs:
           cat > compose.ci.yaml <<'YAML'
           services:
             api:
+              environment:
+                MIGRATION_ENABLED: "true"
               ports:
                 - "127.0.0.1:18500:5001"
+            worker:
+              environment:
+                MIGRATION_ENABLED: "false"
             plugin_daemon:
               ports: !reset []
           YAML
-          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql config --quiet
-          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql up -d api worker plugin_daemon
-          docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql ps
+          compose=(docker compose -f docker-compose.yaml -f compose.ci.yaml --profile postgresql)
+          "${compose[@]}" config --quiet
+          "${compose[@]}" pull api worker plugin_daemon
+          "${compose[@]}" up -d api plugin_daemon
+          wait_dify_api() {
+            local deadline=$((SECONDS + 120))
+            while (( SECONDS < deadline )); do
+              if curl --fail --silent --connect-timeout 2 --max-time 5 "$DIFY_TEST_URL/console/api/setup" >/dev/null; then
+                return 0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          if ! wait_dify_api; then
+            "${compose[@]}" ps -a
+            "${compose[@]}" logs --no-color --tail 80 api
+            "${compose[@]}" restart api
+            if ! wait_dify_api; then
+              "${compose[@]}" logs --no-color --tail 80 api
+              echo "Dify API readiness check failed" >&2
+              exit 1
+            fi
+          fi
+          "${compose[@]}" up -d worker
+          "${compose[@]}" ps
       - name: Verify real Dify knowledge base and Chatflow through SmartCourse
         run: |
           python3 -m py_compile tests/real_dify_integration.py
@@ -437,6 +465,8 @@ jobs:
           cat .local/identity-mock.log || true
           cat .local/core-api.log || true
           exit 1
+      - name: Run permission-aware MCP and OpenAPI HTTP integration
+        run: python3 tests/integrations_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
         shell: pwsh
         run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
@@ -619,6 +649,20 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/course_assistant_evaluation.cjs
+      - name: Verify cross-class teaching workspace
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: |
+          node --experimental-strip-types --test frontend/tests/task_workspace.test.mjs
+          node frontend/tests/task_workspace_e2e.cjs
+      - name: Verify administrator runtime configuration
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/runtime_settings_e2e.cjs
       - name: Upload course assistant and evaluation screenshots
         if: always()
         uses: actions/upload-artifact@v6
@@ -753,6 +797,12 @@ jobs:
       - name: Start media and review worker for visual audit
         run: |
           nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model WORKER_ROLE=all RUST_LOG=warn target/debug/smartcourse worker >.local/browser-worker.log 2>&1 &
+      - name: Verify staff integration management and student visibility
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/integrations_e2e.cjs
       - name: Verify remaining feature screens and interaction geometry
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -904,7 +954,12 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null
-          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" WORKER_ROLE=judge WORKER_CONCURRENCY=1 PISTON_URL=http://127.0.0.1:18320 JAVA_RUNTIME_VERSION=21.0.0 RUST_LOG=warn target/debug/smartcourse worker >.local/judge-worker.log 2>&1 &
+          cookie_file=$(mktemp)
+          curl -fsS -c "$cookie_file" -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' --data "$(jq -n --arg token "$ADMIN_TOKEN" '{token:$token}')" http://127.0.0.1:18300/api/v1/auth/admin >/dev/null
+          curl -fsS -b "$cookie_file" -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' -X PATCH --data '{"values":{"PISTON_URL":"http://127.0.0.1:18320","JAVA_RUNTIME_VERSION":"21.0.0"}}' http://127.0.0.1:18300/api/v1/admin/runtime-settings | jq -e '.fields[] | select(.key=="PISTON_URL") | .source=="saved"'
+          curl -fsS -b "$cookie_file" -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' --data '{"service":"piston"}' http://127.0.0.1:18300/api/v1/admin/runtime-settings/test | jq -e '.ok == true'
+          rm -f "$cookie_file"
+          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" WORKER_ROLE=judge WORKER_CONCURRENCY=1 PISTON_URL=http://127.0.0.1:1 JAVA_RUNTIME_VERSION=21.0.0 RUST_LOG=warn target/debug/smartcourse worker >.local/judge-worker.log 2>&1 &
           for i in {1..90}; do
             READY=$(psql "$DATABASE_URL" -Atc "SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '30 seconds' AND capabilities->>'java'='true');")
             if [ "$READY" = "t" ]; then
@@ -1264,6 +1319,64 @@ jobs:
             .local/real-identity/*.log
           include-hidden-files: true
 
+  casdoor-identity-regression:
+    name: Casdoor authentication, user profiles and administration
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse -d smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/dist
+          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
+          fail-on-cache-miss: true
+      - name: Prepare backend and browser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ldap-utils
+          mkdir -p target/debug
+          install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
+          ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run real Casdoor and administration integration
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+        run: node tests/casdoor_identity_e2e.cjs
+      - name: Upload identity screenshots and test report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: casdoor-identity-regression
+          if-no-files-found: warn
+          path: |
+            .local/casdoor-identity/result.json
+            .local/casdoor-identity/*.jpg
+            .local/casdoor-identity/*.log
+          include-hidden-files: true
+
   full-validation:
     name: Full validation
     if: always()
@@ -1274,6 +1387,7 @@ jobs:
       - real-dify-regression
       - core-http-regression
       - real-identity-regression
+      - casdoor-identity-regression
       - analysis-regression
       - browser-regression
       - course-assistant-evaluation

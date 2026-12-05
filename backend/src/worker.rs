@@ -9,24 +9,6 @@ use tokio::{
 use uuid::Uuid;
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
-    let count = std::env::var("WORKER_CONCURRENCY")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(2)
-        .clamp(1, 16);
-    let limit = |name: &str, default: usize| {
-        std::env::var(name)
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(default)
-            .clamp(1, 32) as i64
-    };
-    let video_limit = limit("VIDEO_CONCURRENCY", 1);
-    let document_limit = limit("DOCUMENT_CONCURRENCY", 1);
-    let metadata_limit = limit("MEDIA_METADATA_CONCURRENCY", 2);
-    let judge_limit = limit("JUDGE_CONCURRENCY", 4);
-    let quality_limit = limit("QUALITY_CONCURRENCY", 2);
-    let similarity_limit = limit("SIMILARITY_CONCURRENCY", 1);
     let worker = Uuid::new_v4().to_string();
     let mut capabilities = capabilities().await;
     capabilities["java"] = json!(crate::judging::available(&app).await);
@@ -36,17 +18,18 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut capability_checked = std::time::Instant::now();
     let mut cleanup_checked = std::time::Instant::now() - std::time::Duration::from_secs(61);
     let mut tasks = tokio::task::JoinSet::new();
-    tracing::info!(
-        count,
-        video_limit,
-        document_limit,
-        metadata_limit,
-        judge_limit,
-        quality_limit,
-        similarity_limit,
-        "worker started"
-    );
+    tracing::info!(%role, "worker started");
     loop {
+        let runtime = crate::runtime_settings::load(&app)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.1))?;
+        let count = runtime.number("WORKER_CONCURRENCY") as usize;
+        let video_limit = runtime.number("VIDEO_CONCURRENCY");
+        let document_limit = runtime.number("DOCUMENT_CONCURRENCY");
+        let metadata_limit = runtime.number("MEDIA_METADATA_CONCURRENCY");
+        let judge_limit = runtime.number("JUDGE_CONCURRENCY");
+        let quality_limit = runtime.number("QUALITY_CONCURRENCY");
+        let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
         if capability_checked.elapsed().as_secs() >= 15 {
             capabilities["java"] = json!(crate::judging::available(&app).await);
             capability_checked = std::time::Instant::now();
@@ -60,6 +43,12 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             }
             if let Err(error) = crate::assets::cleanup_retention(&app).await {
                 tracing::warn!(error=?error,"asset retention cleanup deferred");
+            }
+            if let Err(error) = crate::direct_uploads::cleanup_expired(&app).await {
+                tracing::warn!(error=?error,"S3 upload cleanup deferred");
+            }
+            if let Err(error) = crate::direct_uploads::cleanup_deletions(&app).await {
+                tracing::warn!(error=?error,"storage deletion deferred");
             }
             cleanup_checked = std::time::Instant::now();
         }
@@ -231,7 +220,8 @@ async fn probe(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .bind(asset)
         .fetch_one(&app.db)
         .await?;
-    let metadata = video_metadata(&app.storage.local_path(path)?).await?;
+    let input = app.storage.materialize(&path).await?;
+    let metadata = video_metadata(input.path()).await?;
     sqlx::query("UPDATE assets SET metadata=metadata||$2,state='ready' WHERE id=$1")
         .bind(asset)
         .bind(&metadata)
@@ -278,6 +268,7 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .bind(asset)
         .fetch_one(&app.db)
         .await?;
+    let input = app.storage.materialize(&path).await?;
     let work = app
         .storage
         .create_dir(format!("document-{id}-{lease}"))
@@ -299,18 +290,17 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
             "--outdir",
         ])
         .arg(&work)
-        .arg(app.storage.local_path(&path)?)
+        .arg(input.path())
         .stdin(Stdio::null())
         .kill_on_drop(true);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::process::isolate(&mut command);
+    let timeout = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?
+        .number("DOCUMENT_TIMEOUT_SECONDS") as u64;
     let child = command.spawn()?;
     let mut group = crate::process::ProcessGroup::new(child.id());
-    let timeout = std::env::var("DOCUMENT_TIMEOUT_SECONDS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(120)
-        .clamp(5, 600);
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(timeout),
         child.wait_with_output(),
@@ -325,28 +315,39 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         "文档转换失败：{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let stem = std::path::Path::new(&path)
+    let stem = input
+        .path()
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| anyhow::anyhow!("invalid source path"))?;
     let relative = format!("document-{id}-{lease}/{stem}.pdf");
     let metadata = app.storage.metadata(&relative).await?;
     anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
+    let destination = app.storage.related_path(&path, &relative)?;
     let mut tx = app.db.begin().await?;
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+    let active: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
     )
     .bind(id)
     .bind(lease)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    anyhow::ensure!(active, "任务已取消");
+    anyhow::ensure!(active.is_some(), "任务已取消");
+    let remote = app.storage.provider_using(&destination, &mut *tx).await?;
+    app.storage
+        .publish_resolved(&relative, &destination, "application/pdf", remote)
+        .await?;
     sqlx::query("UPDATE assets SET preview_path=$2,state='ready' WHERE id=$1")
         .bind(asset)
-        .bind(relative)
+        .bind(&destination)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if destination.starts_with("s3/") {
+        let _ = tokio::fs::remove_dir_all(&work).await;
+    } else {
+        let _ = tokio::fs::remove_dir_all(work.join("profile")).await;
+    }
     Ok(json!({"asset_id":asset,"preview_ready":true}))
 }
 
@@ -358,6 +359,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         .fetch_one(&app.db)
         .await?;
     let path: String = row.get("path");
+    let input = app.storage.materialize(&path).await?;
     let original_size: i64 = row.get("size");
     let duration: f64 = sqlx::query_scalar(
         "SELECT COALESCE((metadata->>'duration')::double precision,0) FROM assets WHERE id=$1",
@@ -391,7 +393,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(app.storage.local_path(path)?)
+        .arg(input.path())
         .args(["-map", "0:v:0", "-map", "0:a:0?"]);
     if webm {
         let arguments = crate::media::Vp9Options {
@@ -492,20 +494,30 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let size = app.storage.metadata(&output).await?.len();
     anyhow::ensure!(size > 0, "编码结果为空");
     let mut tx = app.db.begin().await?;
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+    let active: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
     )
     .bind(id)
     .bind(lease)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    anyhow::ensure!(active, "任务已取消");
+    anyhow::ensure!(active.is_some(), "任务已取消");
     let metadata = video_metadata(&app.storage.local_path(&output)?).await?;
+    let destination = app.storage.related_path(&path, &output)?;
+    let remote = app.storage.provider_using(&destination, &mut *tx).await?;
+    app.storage
+        .publish_resolved(
+            &output,
+            &destination,
+            if webm { "video/webm" } else { "video/mp4" },
+            remote,
+        )
+        .await?;
     sqlx::query(
         "UPDATE assets SET state='ready',path=$2,size=$3,metadata=metadata||$4 WHERE id=$1",
     )
     .bind(asset)
-    .bind(&output)
+    .bind(&destination)
     .bind(size as i64)
     .bind(metadata)
     .execute(&mut *tx)

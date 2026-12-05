@@ -57,7 +57,6 @@ pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
     let string = |key: &str, env: &str| {
         value[key]
             .as_str()
-            .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
             .or_else(|| {
                 std::env::var(env)
@@ -68,13 +67,9 @@ pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
     };
     let api_key = value["api_key"]
         .as_str()
-        .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .or_else(|| {
-            std::env::var("AI_API_KEY")
-                .ok()
-                .filter(|value| !value.is_empty())
-        });
+        .or_else(|| std::env::var("AI_API_KEY").ok())
+        .filter(|value| !value.is_empty());
     Ok(AiRuntimeConfig {
         base_url: string("base_url", "AI_BASE_URL"),
         model: string("model", "AI_MODEL"),
@@ -121,8 +116,20 @@ async fn update(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = require_admin(&app, &headers).await?;
-    let mut value = stored(&app).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO system_settings(key,value) VALUES('ai','{}') ON CONFLICT(key) DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let mut value: Value =
+        sqlx::query_scalar("SELECT value FROM system_settings WHERE key='ai' FOR UPDATE")
+            .fetch_one(&mut *tx)
+            .await?;
     let object = value.as_object_mut().ok_or(bad("系统配置格式无效"))?;
+    if body["reset_to_environment"] == true {
+        object.clear();
+    }
 
     if let Some(base_url) = body.get("base_url") {
         let base_url = base_url.as_str().ok_or(bad("模型服务地址无效"))?.trim();
@@ -142,7 +149,7 @@ async fn update(
         object.insert("model".into(), json!(model));
     }
     if body["clear_api_key"].as_bool() == Some(true) {
-        object.remove("api_key");
+        object.insert("api_key".into(), json!(""));
     } else if let Some(api_key) = body.get("api_key").and_then(Value::as_str) {
         if !api_key.is_empty() {
             if api_key.len() > 4096 {
@@ -171,7 +178,7 @@ async fn update(
     )
     .bind(&value)
     .bind(user.id)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     sqlx::query(
         "INSERT INTO audit_log(id,actor_id,action,details)
@@ -180,6 +187,7 @@ async fn update(
     .bind(Uuid::new_v4())
     .bind(user.id)
     .bind(json!({
+        "reset_to_environment": body["reset_to_environment"] == true,
         "base_url_changed": body.get("base_url").is_some(),
         "model_changed": body.get("model").is_some(),
         "api_key_changed": body.get("api_key").and_then(Value::as_str).is_some_and(|value| !value.is_empty()) || body["clear_api_key"].as_bool()==Some(true),
@@ -187,7 +195,8 @@ async fn update(
         "assistant_rate_limit_per_minute": body.get("assistant_rate_limit_per_minute"),
         "quality_max_calls_per_job": body.get("quality_max_calls_per_job")
     }))
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     read(State(app), headers).await
 }
