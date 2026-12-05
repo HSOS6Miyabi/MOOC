@@ -1132,7 +1132,7 @@ jobs:
 
 
   exam-capacity-regression:
-    name: 200-student exam capacity
+    name: 200- and 500-student exam capacity
     needs: build-and-unit
     runs-on: ubuntu-latest
     services:
@@ -1179,6 +1179,9 @@ jobs:
       - name: Run 200-student capacity regression
         shell: pwsh
         run: ./tests/exam-capacity/exam-capacity.integration.ps1 -ServerRoot 'http://127.0.0.1:18304' -AllowedOrigin 'http://127.0.0.1:18304' -DatabaseUrl $env:DATABASE_URL -ThrottleLimit 200
+      - name: Run 500-student capacity regression
+        shell: pwsh
+        run: ./tests/exam-capacity/exam-capacity.integration.ps1 -ServerRoot 'http://127.0.0.1:18304' -AllowedOrigin 'http://127.0.0.1:18304' -DatabaseUrl $env:DATABASE_URL -StudentCount 500 -ThrottleLimit 500
       - name: Upload capacity results
         if: always()
         uses: actions/upload-artifact@v6
