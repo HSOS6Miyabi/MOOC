@@ -24,7 +24,7 @@ async function api(role,endpoint,method='GET',body,expected=200){
 }
 const field=(value,key)=>value.fields.find(f=>f.key===key);
 const setting=key=>'#runtime-'+key;
-async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
+async function tab(page,name){const tabs=page.getByRole('tab',{name,exact:true});if(await tabs.isVisible()){await tabs.click();return;}const selectors=page.locator('.settings-navigation-mobile select');for(let i=0;i<await selectors.count();i++){const select=selectors.nth(i);if(await select.isVisible()&&await select.locator('option').evaluateAll((options,label)=>options.some(o=>o.textContent===label),name)){await select.selectOption({label:name});return;}}throw Error('Settings navigation not found: '+name);}
 async function save(page){await page.getByRole('button',{name:'保存运行配置',exact:true}).click();await page.getByText('运行配置已保存。',{exact:true}).waitFor();}
 async function snap(page,name,width,height){
  await page.setViewportSize({width,height});
@@ -37,6 +37,7 @@ async function snap(page,name,width,height){
  });
  check(g.width<=g.viewport+1,name+' document fits viewport');
  check(g.controls.every(c=>c.left>=-1&&c.right<=g.viewport+1&&c.height>=16),name+' controls fit viewport');
+ if(width<=760&&!name.includes('unsaved')){const first=page.locator('.runtime-setting input:visible,.runtime-setting select:visible,.runtime-setting textarea:visible').first();if(await first.count()){const r=await first.boundingBox();check(r.y>=58&&r.y+Math.min(32,r.height)<height,name+' first configuration control visible in initial viewport');}const cleanBar=page.locator('.runtime-save-bar');if(await cleanBar.count())check(await cleanBar.evaluate(e=>getComputedStyle(e).position)==='static',name+' clean save bar does not cover settings');}
  await capture(page,name);
 }
 async function main(){
@@ -140,11 +141,16 @@ async function main(){
  await tab(page,'任务与并发');check(await page.locator(setting('IMAGE_CONCURRENCY')).inputValue()==='3','saved settings survive page reload');
  await snap(page,'18-workers-narrow-mobile',320,720);
  await page.locator(setting('IMAGE_CONCURRENCY')).fill('5');
+ await page.getByRole('button',{name:'保存运行配置',exact:true}).waitFor({state:'visible'});
+ const dirtyBar=page.locator('.runtime-save-bar-dirty');
+ check(await dirtyBar.count()===1,'dirty save bar appears only after editing');
+ await snap(page,'19-workers-unsaved-mobile',393,852);
  await tab(page,'资源保留');
  await tab(page,'任务与并发');
  check(await page.locator(setting('IMAGE_CONCURRENCY')).inputValue()==='3','confirmed navigation discards unsaved edits');
  await page.getByRole('button',{name:'恢复部署配置 每个 API 进程的图片处理并发数',exact:true}).click();await save(page);
  check(field(await api('admin',endpoint),'IMAGE_CONCURRENCY').source!=='saved','restore default through UI');
+ await tab(page,'AI 服务');await page.getByLabel('模型名称',{exact:true}).waitFor();await capture(page,'20-ai-service-mobile');
  check(errors.length===0,'no browser runtime errors');
  console.log('RUNTIME_SETTINGS_CHECKS:'+checks);
 }

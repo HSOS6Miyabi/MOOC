@@ -946,7 +946,12 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:18300/api/v1/health >/dev/null
-          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" WORKER_ROLE=judge WORKER_CONCURRENCY=1 PISTON_URL=http://127.0.0.1:18320 JAVA_RUNTIME_VERSION=21.0.0 RUST_LOG=warn target/debug/smartcourse worker >.local/judge-worker.log 2>&1 &
+          cookie_file=$(mktemp)
+          curl -fsS -c "$cookie_file" -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' --data "$(jq -n --arg token "$ADMIN_TOKEN" '{token:$token}')" http://127.0.0.1:18300/api/v1/auth/admin >/dev/null
+          curl -fsS -b "$cookie_file" -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' -X PATCH --data '{"values":{"PISTON_URL":"http://127.0.0.1:18320","JAVA_RUNTIME_VERSION":"21.0.0"}}' http://127.0.0.1:18300/api/v1/admin/runtime-settings | jq -e '.fields[] | select(.key=="PISTON_URL") | .source=="saved"'
+          curl -fsS -b "$cookie_file" -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' --data '{"service":"piston"}' http://127.0.0.1:18300/api/v1/admin/runtime-settings/test | jq -e '.ok == true'
+          rm -f "$cookie_file"
+          nohup env DATABASE_URL="$DATABASE_URL" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-java" WORKER_ROLE=judge WORKER_CONCURRENCY=1 PISTON_URL=http://127.0.0.1:1 JAVA_RUNTIME_VERSION=21.0.0 RUST_LOG=warn target/debug/smartcourse worker >.local/judge-worker.log 2>&1 &
           for i in {1..90}; do
             READY=$(psql "$DATABASE_URL" -Atc "SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '30 seconds' AND capabilities->>'java'='true');")
             if [ "$READY" = "t" ]; then
