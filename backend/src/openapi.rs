@@ -1,6 +1,13 @@
-use axum::Json;
+use crate::{App, auth, domain::Result};
+use axum::{Json, extract::State, http::HeaderMap};
+use std::sync::{Arc, OnceLock};
 use serde_json::{Value, json};
 pub fn spec() -> Value {
+    static SPEC: OnceLock<Value> = OnceLock::new();
+    SPEC.get_or_init(build).clone()
+}
+
+fn build() -> Value {
     let mut paths = serde_json::Map::new();
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
@@ -232,9 +239,28 @@ pub fn spec() -> Value {
         }
         paths.insert(path.into(), Value::Object(operations));
     }
-    json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}})
+    let mut spec = json!({"openapi":"3.0.3","info":{"title":"SmartCourse API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
+    crate::integration_schema::enrich(&mut spec);
+    spec
 }
 
-pub async fn document() -> Json<Value> {
-    Json(spec())
+pub fn for_role(role: &str) -> Value {
+    let mut spec = spec();
+    spec["paths"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|path, _| crate::integration::exposed(path, role));
+    spec["info"]["description"] = json!("SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions.");
+    spec["security"] = json!([{"bearer":[]},{"session":[]}]);
+    spec["components"]["securitySchemes"]["bearer"] = json!({"type":"http","scheme":"bearer","description":"Personal, revocable integration token"});
+    spec
+}
+
+pub async fn document(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    crate::integration::require_staff(&user)?;
+    Ok(Json(for_role(&user.platform_role)))
 }

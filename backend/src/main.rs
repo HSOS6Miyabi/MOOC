@@ -16,6 +16,7 @@ mod evaluation;
 mod identity;
 mod insights;
 mod integration;
+mod integration_schema;
 mod judging;
 mod knowledge;
 mod learning;

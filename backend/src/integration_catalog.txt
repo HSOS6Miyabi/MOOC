@@ -1,0 +1,147 @@
+GET /me|Read the authenticated account and current access mode||
+GET /classes|List teaching classes visible to the account. Use returned IDs for subsequent operations.||
+POST /classes|Create a teaching class owned by the current staff member|name:string!,description:string|
+GET /classes/{id}|Read a teaching class and the current member role||
+PATCH /classes/{id}/settings|Update class name, description and archive status|name:string!,description:string,archived:boolean|
+GET /classes/{id}/members|List class members and membership status; requires class management rights||
+POST /classes/{id}/members|Add a member by username or change their class role and status|username:string!,role:teacher/student,status:active/pending/disabled|
+GET /classes/{id}/invites|List class invitation links and usage limits||
+POST /classes/{id}/invites|Create an invitation; optionally require approval and set expiry or usage limit|expires_at:datetime,max_uses:integer,approval:boolean|
+PATCH /classes/{id}/invites/{token}|Enable or disable a class invitation|enabled:boolean!|
+POST /join/{token}|Join a class using its invitation token. This may change your membership.||
+GET /admin/users|List platform users and their roles||
+POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!|
+GET /admin/overview|Read platform counts, job totals and service status||
+GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer
+GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer
+GET /admin/jobs|Search platform background jobs||search:string,filter:string,page:integer
+GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer
+POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
+GET /admin/ai-settings|Read effective model configuration without exposing secrets||
+PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer|
+POST /admin/ai-test|Test the configured AI model service||
+GET /admin/storage|List storage providers, default provider and resource counts without exposing credentials||
+POST /admin/storage|Register an S3-compatible provider|name:string!,endpoint:string!,bucket:string!,region:string!,key_prefix:string,path_style:boolean,access_key:string!,secret_key:string!,session_token:string,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
+PATCH /admin/storage/{id}|Update storage provider name, credentials and direct transfer options|name:string,access_key:string,secret_key:string,session_token:string,clear_session_token:boolean,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
+POST /admin/storage/{id}/test|Test read/write, byte ranges, multipart and signed URL operations on a storage provider||
+POST /admin/storage/default|Change the default storage provider for new files; null selects local storage|provider_id:nullableuuid!|
+GET /classes/{class}/construction|Read the course construction metrics and current revision||
+PATCH /classes/{class}/construction|Save course construction metrics using the current revision|credits:number!,strict:boolean!,version:integer!,records:array!|
+GET /classes/{class}/teaching-drafts|List AI-generated teaching drafts||
+POST /classes/{class}/teaching-drafts|Generate a teaching draft for teacher review|kind:string!,instructions:string,source_ids:uuidarray|
+POST /classes/{class}/teaching-render|Render teaching draft sections for preview|sections:array!|
+GET /classes/{class}/teaching-drafts/{draft}|Read a teaching draft and its revision||
+PATCH /classes/{class}/teaching-drafts/{draft}|Edit a draft using the current revision|title:string!,body:string!,version:integer!|
+DELETE /classes/{class}/teaching-drafts/{draft}|Delete an unapplied draft using its revision|version:integer!|
+POST /classes/{class}/teaching-drafts/{draft}/apply|Apply a reviewed draft to its target; confirm the changes first|confirmed:boolean!,version:integer!,collection_id:uuid,chapter:string,title:string|
+GET /collections|List accessible shared content collections||include_deleted:boolean,class_id:uuid
+POST /collections|Create a shared content collection|name:string!,kind:string!,description:string|
+PATCH /collections/{id}|Update or delete/restore a shared collection. For updates supply the current name and publication state.|name:string,description:string,published:boolean,deleted:boolean|
+GET /collections/{id}/collaborators|List collection collaborators||
+POST /collections/{id}/collaborators|Add or remove a collection collaborator by username|username:string!,remove:boolean|
+GET /collections/{id}/items|List content items and revisions available in the selected context||class_id:uuid,include_deleted:boolean
+POST /collections/{id}/items|Create a content item. Upload referenced assets first and use returned asset IDs.|title:string!,kind:string!,description:string,body_markdown:string,asset_id:uuid,subtitle_asset_id:uuid,chapter:string,position:integer,reading_seconds:integer,completion_ratio:number|
+PATCH /collections/{id}/items/{item}|Update a content item or delete/restore it; preserve fields for a full edit|title:string,kind:string,description:string,body_markdown:string,asset_id:uuid,subtitle_asset_id:uuid,chapter:string,position:integer,reading_seconds:integer,completion_ratio:number,deleted:boolean|
+GET /collections/{id}/items/{item}/revisions|Read a content item's revision history||
+GET /classes/{id}/collections|List collections linked to a teaching class||
+POST /classes/{id}/collections|Link or update a shared collection in a class|collection_id:uuid!,position:integer,open_at:datetime,allow_download:boolean|
+DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
+POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
+GET /assets/recycle|List files in the accessible recycle bin||
+GET /assets/{id}|Download an authorized asset; direct storage may return a signed redirect||proxy:integer
+GET /assets/{id}/metadata|Read asset name, type, processing state and metadata||
+GET /assets/{id}/preview|Read an authorized asset preview||proxy:integer
+POST /assets/{id}/restore|Restore a recycled asset||
+POST /assets/{id}/original|Associate an original media asset with an encoded asset|source_asset_id:uuid!|
+POST /assets/{id}/encode|Queue a media encoding job. First discover supported worker encoders.|encoder:string!,crf:integer,cpu_used:integer,cq:integer,preset:string,trial:boolean|
+GET /assets/{id}/compatibility|Read the H.264 compatibility version state||
+POST /assets/{id}/compatibility|Request a compatible H.264 media version||
+GET /media/encoders|Discover currently available worker encoders||
+POST /uploads|Create a resumable server upload; returns ID, chunk size and count|name:string!,size:integer!|
+GET /uploads/{id}|Inspect a resumable upload and received chunks||
+PUT /uploads/{id}/chunks/{position}|Upload the binary content of one chunk; repeated upload of the same chunk resumes safely|data:binary!|
+POST /uploads/{id}/complete|Complete a resumable upload and return the asset||
+POST /storage/uploads|Create a direct S3 multipart upload or obtain a proxy-mode response|name:string!,size:integer!,lossless:boolean|
+GET /storage/uploads/{id}|Inspect direct upload progress and received parts||
+DELETE /storage/uploads/{id}|Cancel an unfinished direct upload||
+POST /storage/uploads/{id}/parts/{position}|Get a short-lived signed upload URL for a numbered part||
+PUT /storage/uploads/{id}/parts/{position}|Upload one binary part through the server|data:binary!|
+POST /storage/uploads/{id}/complete|Complete the multipart upload and return the asset||
+GET /jobs/{id}|Read a background job's state, progress and log. Poll until a terminal state.||
+GET /jobs/{id}/events|Subscribe to background job progress over SSE||
+POST /jobs/{id}/cancel|Cancel an authorized background job||
+POST /jobs/{id}/retry|Retry an authorized failed background job||
+GET /classes/{id}/comments|List class or content-item discussion threads||target_kind:string,item_id:uuid,offset:integer,limit:integer
+POST /classes/{id}/comments|Post a discussion message or reply|target_kind:string,item_id:uuid,parent_id:uuid,body:string!,images:uuidarray|
+PATCH /classes/{id}/comments/{comment}|Edit your own comment, or delete/restore a comment when authorized|body:string,images:uuidarray,deleted:boolean|
+POST /classes/{class}/items/{item}/learning|Record learning activity for the authenticated user. Never fabricate another person's activity.|event_id:uuid!,revision:integer,active_seconds:number,from:number,to:number,ranges:array,confirm:boolean,last_position:number|
+GET /classes/{class}/progress|Read learning progress within the authorized class scope||
+GET /classes/{class}/statistics|Read learning completion, activity and duration statistics||collection_id:uuid,item_id:uuid,student_id:uuid,from:datetime,until:datetime
+GET /classes/{class}/assessment-statistics|Read assessment participation, scores and question statistics||assessment_id:uuid,student_id:uuid,from:datetime,until:datetime
+GET /classes/{class}/questions|List question-bank items; requires class management rights||type:string,topic:string,difficulty:string
+POST /classes/{class}/questions|Create a question-bank item. See question schema for supported question types.|id:string,type:single/multiple/fill/open/java!,prompt:string!,points:number,options:array,answer:any,tests:array,junit:string,junit_classes:array,junit_weights:object,starter_files:array,dependencies:array,samples:array,entrypoint:string,judge_mode:stdin/junit,exact_output:boolean,time_limit_ms:integer,memory_limit_mb:integer,topics:array,difficulty:string,trim:boolean,ignore_case:boolean,public_junit:string,public_junit_classes:array,attachments:array|
+PATCH /classes/{class}/questions/{id}|Replace a question-bank item with the edited question|id:string,type:single/multiple/fill/open/java!,prompt:string!,points:number,options:array,answer:any,tests:array,junit:string,junit_classes:array,junit_weights:object,starter_files:array,dependencies:array,samples:array,entrypoint:string,judge_mode:stdin/junit,exact_output:boolean,time_limit_ms:integer,memory_limit_mb:integer,topics:array,difficulty:string,trim:boolean,ignore_case:boolean,public_junit:string,public_junit_classes:array,attachments:array|
+DELETE /classes/{class}/questions/{id}|Delete a question-bank item||
+GET /classes/{class}/assessments|List assessments in a class||include_deleted:boolean
+POST /classes/{class}/assessments|Create an assessment with question definitions and grading configuration. Keep unpublished until reviewed.|title:string!,mode:homework/lab/exam!,config:object,questions:questionarray!,published:boolean|
+GET /assessments/{id}|Read assessment details and questions according to the account's permission||
+PATCH /assessments/{id}|Update an assessment, publish it, or delete/restore it. Read the current definition first.|title:string,mode:homework/lab/exam,config:object,questions:questionarray,published:boolean,deleted:boolean|
+POST /assessments/{id}/start|Start an eligible attempt belonging to the authenticated user||
+GET /assessments/{id}/attempts|List authorized attempts; teachers can inspect attempts in managed classes||
+GET /assessments/{id}/secure|Read secure-exam policies and participant lists||
+POST /assessments/{id}/secure|Enable or disable secure-exam restrictions. Confirm schedule and participants before applying.|enabled:boolean!,participants:uuidarray,starts_at:datetime,ends_at:datetime|
+GET /attempts/{id}|Read an assessment attempt using the existing attempt permissions||
+GET /attempts/{id}/assets/{asset}|Download an attachment in the authorized attempt snapshot||
+GET /attempts/{id}/assets/{asset}/preview|Read a preview of an attachment in the authorized attempt snapshot||
+PATCH /attempts/{id}/answers|Save answers for the authenticated user's attempt using its current version|answers:object!,version:integer!|
+POST /attempts/{id}/submit|Submit the authenticated user's own attempt; include latest answers and version when saving changes|answers:object,version:integer|
+POST /attempts/{id}/events|Record an event for the authenticated user's attempt|kind:string!,details:object|
+POST /attempts/{id}/grade|Apply manual grades to an authorized attempt. Review scores before saving.|grades:object!,score:number,comment:string|
+POST /attempts/{id}/regrade|Queue regrading for an authorized attempt||
+POST /attempts/{id}/reset-session|Reset the active examination session for an authorized attempt||
+POST /attempts/{id}/run|Run Java source against public inputs for the authenticated user's attempt|question_id:string!,files:array!,stdin:string|
+POST /attempts/{id}/import-code|Import a Java archive or source file into the specified attempt question|file:binary!|question_id:string!
+GET /attempts/{id}/jobs/{job}|Read an attempt-specific judging job and permitted results||
+GET /attempts/{id}/jobs/{job}/events|Subscribe to attempt-specific judging progress over SSE||
+GET /attempts/{id}/quality|Read AI code quality reports for an authorized attempt||
+POST /attempts/{id}/quality|Queue a code quality assessment using configured scoring dimensions|question_id:string!,rounds:integer,max_calls:integer,dimensions:array!,guidelines:string|
+POST /attempts/{id}/quality/{report}/apply|Apply the reviewed quality score to an attempt using a weight from 0 to 1|weight:number!|
+GET /assessments/{id}/similarity|Read authorized code similarity reports||
+POST /assessments/{id}/similarity|Queue a similarity analysis for an assessment|threshold:number|
+GET /workspace/tasks|List accessible active teaching and learning tasks with deadlines and counts||
+GET /classes/{class}/assistant|Read course assistant settings appropriate to the account's role||
+PATCH /classes/{class}/assistant|Update course assistant settings|enabled:boolean,name:string,welcome:string,instructions:string|
+GET /classes/{class}/assistant-conversations|List authorized course assistant conversations||item_id:uuid,assessment_id:uuid,offset:integer
+GET /classes/{class}/assistant-usage|Read course assistant usage statistics||days:integer
+GET /assessments/{id}/evaluation|Read multi-source evaluation policy, state and authorized summary||
+PATCH /assessments/{id}/evaluation|Edit a draft evaluation policy using its current version|version:integer!,rubric:array!,weights:object!,peer_count:integer|
+POST /assessments/{id}/evaluation|Perform an evaluation state transition after reviewing state and confirming intent|version:integer!,action:string!,confirmed:boolean,missing_as_zero:boolean|
+GET /assessments/{id}/evaluation/{target}|Read authorized evaluation details for a target||
+POST /assessments/{id}/evaluation/reviews|Submit a rubric-based evaluation review for an authorized target|target_id:uuid!,scores:object!,comment:string|
+GET /classes/{class}/dify|Read Dify configuration and status without API key||
+PATCH /classes/{class}/dify|Configure Dify dataset or chat mode|enabled:boolean,mode:string,base_url:string,dataset_id:string,inputs:object,api_key:string,clear_api_key:boolean|
+POST /classes/{class}/dify/test|Test the saved Dify configuration|query:string|
+GET /classes/{class}/faq|List course frequently asked questions and permitted drafts||q:string,offset:integer
+POST /classes/{class}/faq|Create a FAQ answer; keep in draft until reviewed|question:string!,answer:string!,keywords:string,published:boolean!|
+POST /classes/{class}/faq/import|Bulk import FAQ entries as drafts|items:array!|
+PATCH /classes/{class}/faq/{id}|Edit or publish a FAQ entry|question:string!,answer:string!,keywords:string,published:boolean!|
+DELETE /classes/{class}/faq/{id}|Delete a course FAQ entry||
+GET /classes/{class}/knowledge|List accessible course knowledge items||q:string,offset:integer
+POST /classes/{class}/knowledge/search|Search course material and published FAQs, returning sources|query:string!|
+PATCH /classes/{class}/knowledge/items/{item}|Enable or disable a material's participation in automatic retrieval|included:boolean!|
+GET /classes/{class}/insights|Read learning insights in the authorized scope||
+GET /classes/{class}/insights/rules|Read course learning alert rules||
+PATCH /classes/{class}/insights/rules|Replace the course learning alert rules|enabled:boolean!,observation_days:integer!,grace_days:integer!,inactivity_days:integer!,min_completion_pct:integer!,min_activity_minutes:integer!,min_grade_pct:integer!,missed_threshold:integer!,min_topic_samples:integer!,min_topic_pct:integer!,response_hours:integer!|
+POST /classes/{class}/insights/scan|Run learning alert detection now||
+GET /classes/{class}/insights/alerts/{alert}|Read an authorized learning alert and intervention history||
+PATCH /classes/{class}/insights/alerts/{alert}|Record a learning intervention or status transition|action:string!,note:string!,student_message:string|
+POST /classes/{class}/insights/alerts/{alert}/ack|Acknowledge an alert addressed to the authenticated user||
+POST /classes/{class}/insights/advice|Generate learning advice for an authorized student|student_id:uuid!|
+GET /assistant/options|List the authenticated user's available course assistant options||
+GET /assistant/conversations|Search the authenticated user's own conversations||class_id:uuid!,q:string,offset:integer
+POST /assistant/conversations|Create a personal assistant conversation within an authorized class|class_id:uuid!,item_id:uuid,assessment_id:uuid|
+GET /assistant/conversations/{id}|Read the authenticated user's own conversation history||offset:integer
+PATCH /assistant/conversations/{id}|Rename the authenticated user's own conversation|title:string!|
+DELETE /assistant/conversations/{id}|Delete the authenticated user's own conversation and message contents||
+POST /assistant/conversations/{id}/messages|Send a message to the assistant and return the audited response and source references|content:string!,context:object|
+POST /assistant/conversations/{id}/messages/stream|Send a message and stream the audited response and source references over SSE|content:string!,context:object|
