@@ -413,5 +413,178 @@
     "help": "",
     "min": 1,
     "max": 720
+  },
+  {
+    "group": "branding",
+    "key": "SITE_NAME",
+    "label": "站点名称",
+    "kind": "brand_text",
+    "default": "SmartCourse",
+    "help": "登录页、桌面导航和工作区显示的正式名称。",
+    "max_length": 80,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_SHORT_NAME",
+    "label": "移动端简称",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称。适用于手机顶部导航。",
+    "max_length": 40
+  },
+  {
+    "group": "branding",
+    "key": "SITE_BROWSER_TITLE",
+    "label": "浏览器标题",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_DESCRIPTION",
+    "label": "站点介绍",
+    "kind": "brand_multiline",
+    "default": "面向学校及培训机构的智慧教学平台。",
+    "help": "浏览器页面描述及对外服务介绍。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGO",
+    "label": "站点 Logo",
+    "kind": "brand_image",
+    "default": "",
+    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB。建议透明背景；留空使用默认图标。"
+  },
+  {
+    "group": "branding",
+    "key": "SITE_FAVICON",
+    "label": "浏览器标签页图标",
+    "kind": "brand_image",
+    "default": "",
+    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB。建议正方形；留空使用默认图标。"
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_TITLE",
+    "label": "登录页主标题",
+    "kind": "brand_multiline",
+    "default": "让学习，\n有序发生。",
+    "help": "支持换行；留空隐藏。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_DESCRIPTION",
+    "label": "登录页介绍",
+    "kind": "brand_multiline",
+    "default": "课程、讨论与实践，汇聚在同一个教学空间。",
+    "help": "留空隐藏。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_BADGE",
+    "label": "登录页宣传语",
+    "kind": "brand_text",
+    "default": "智慧教学 · 共同成长",
+    "help": "留空隐藏。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_FORM_TITLE",
+    "label": "登录表单标题",
+    "kind": "brand_text",
+    "default": "登录教学空间",
+    "help": "登录表单的标题。",
+    "max_length": 80,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_FORM_DESCRIPTION",
+    "label": "登录表单介绍",
+    "kind": "brand_multiline",
+    "default": "使用机构账号，继续你的学习与教学。",
+    "help": "留空隐藏。",
+    "max_length": 300
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_BUTTON",
+    "label": "登录按钮文字",
+    "kind": "brand_text",
+    "default": "进入教学空间",
+    "help": "登录提交按钮。",
+    "max_length": 40,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_WORKSPACE_LABEL",
+    "label": "工作区名称",
+    "kind": "brand_text",
+    "default": "教学空间",
+    "help": "导航分组和工作区默认标题。",
+    "max_length": 60,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_WORKSPACE_TAGLINE",
+    "label": "工作区宣传语",
+    "kind": "brand_text",
+    "default": "学习始于好奇",
+    "help": "工作区右上角宣传语；留空隐藏。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_FOOTER",
+    "label": "页脚与版权信息",
+    "kind": "brand_multiline",
+    "default": "",
+    "help": "登录页和工作区页脚；留空隐藏。",
+    "max_length": 300
+  },
+  {
+    "group": "branding",
+    "key": "SITE_API_TITLE",
+    "label": "OpenAPI 标题",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称加 API。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_API_DESCRIPTION",
+    "label": "OpenAPI 介绍",
+    "kind": "brand_multiline",
+    "default": "",
+    "help": "留空时使用站点介绍。系统权限与接口使用说明仍会显示。",
+    "max_length": 1000
+  },
+  {
+    "group": "branding",
+    "key": "SITE_MCP_NAME",
+    "label": "MCP 服务器名称",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_MCP_DESCRIPTION",
+    "label": "MCP 服务器介绍",
+    "kind": "brand_multiline",
+    "default": "",
+    "help": "留空时使用站点介绍。系统使用说明仍会保留。",
+    "max_length": 1000
   }
 ]

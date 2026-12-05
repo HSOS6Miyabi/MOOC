@@ -5,14 +5,16 @@ import {Panel,ErrorMessage} from '../components/ui';
 import SettingsNavigation from '../components/SettingsNavigation';
 import CasSourcesEditor from '../components/CasSourcesEditor';
 import {useQueryClient} from '@tanstack/react-query';
+import {brandingQueryKey} from '../lib/branding';
 
-type Setting={key:string;group:string;label:string;kind:string;help:string;source:'saved'|'environment'|'default';value:string|number|boolean|null;configured?:boolean;min?:number;max?:number;options?:{value:string;label:string}[]};
+type Setting={key:string;group:string;label:string;kind:string;help:string;source:'saved'|'environment'|'default';value:string|number|boolean|null;configured?:boolean;min?:number;max?:number;max_length?:number;required?:boolean;options?:{value:string;label:string}[]};
 type RuntimeData={fields:Setting[];public_url:string};
 type Draft=Record<string,string|boolean>;
-const groups=[{id:'identity',label:'身份认证'},{id:'integrations',label:'外部服务'},{id:'ai',label:'AI 策略'},{id:'workers',label:'任务与并发'},{id:'retention',label:'资源保留'},{id:'deployment',label:'基础部署'}];
+const groups=[{id:'identity',label:'身份认证'},{id:'branding',label:'站点与品牌'},{id:'integrations',label:'外部服务'},{id:'ai',label:'AI 策略'},{id:'workers',label:'任务与并发'},{id:'retention',label:'资源保留'},{id:'deployment',label:'基础部署'}];
 const sourceLabels={saved:'已保存',environment:'部署环境',default:'程序默认'};
 const help:Record<string,string>={
  identity:'配置机构单点登录、目录认证与资料同步。',
+ branding:'统一设置站点名称、图标、登录页文案、浏览器标题、页脚及对外服务名称。保存后立即更新。',
  integrations:'配置 Dify 许可地址与 Java 判题服务。',
  ai:'设置机构教学、代码审阅和模型请求策略。',
  workers:'新请求和下一次任务调度采用保存后的设置。',
@@ -62,7 +64,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   if(group==='identity'&&!window.confirm('保存身份认证配置后，新登录将使用此配置。请确认服务地址及身份属性正确。'))return;
   if(group==='retention'&&!window.confirm('资源清理将使用新的保留期限。请确认已备份需要保留的文件。'))return;
   setSaving(true);setError('');setNotice('');
-  try{setData(await request<RuntimeData>('/admin/runtime-settings','PATCH',{values,reset}));setDraft({});setReset([]);setNotice('运行配置已保存。');void queryClient.invalidateQueries({queryKey:['auth-options']});}
+  try{setData(await request<RuntimeData>('/admin/runtime-settings','PATCH',{values,reset}));setDraft({});setReset([]);setNotice('运行配置已保存。');void queryClient.invalidateQueries({queryKey:['auth-options']});void queryClient.invalidateQueries({queryKey:brandingQueryKey});}
   catch(e){setError((e as Error).message);}finally{setSaving(false);}
  }
  async function test(service:string,source?:string){
@@ -74,6 +76,15 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
    if(result.ok)setNotice(label+' 连接检查通过。');else setError(label+' 连接检查失败，请检查已保存的服务地址、认证参数及网络。');
   }catch(e){setError((e as Error).message);}finally{setTesting('');}
  }
+ async function selectBrandImage(field:Setting,file:File|undefined){
+  if(!file)return;
+  setError('');
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>512*1024){setError('请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图片。');return;}
+  try{
+   const value=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('无法读取图片。'));reader.readAsDataURL(file);});
+   edit(field,value);
+  }catch(e){setError((e as Error).message);}
+ }
  const list=data?.fields.filter(field=>field.group===group)??[];
  function control(field:Setting){
   const hasDraft=Object.hasOwn(draft,field.key),resetting=reset.includes(field.key);
@@ -83,12 +94,13 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   const described=id+'-help';
   const disabled=busy||resetting;
   const label=field.label;
-  return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
+  return <div key={field.key} className={'runtime-setting '+(['prompt','urls','brand_multiline'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
-   {field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
+   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><input id={id} aria-describedby={described} type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={e=>{void selectBrandImage(field,e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button></div></div>:
+    field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
     field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{!field.options?.some(option=>option.value===String(value??''))&&<option value={String(value??'')} disabled>无效配置：{String(value??'')||'未设置'}</option>}{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
-    ['prompt','urls'].includes(field.kind)?<textarea id={id} aria-describedby={described} rows={field.kind==='urls'?4:5} maxLength={field.kind==='prompt'?4000:16384} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}/>:
-    <input id={id} aria-describedby={described} type={field.kind==='secret'?'password':field.kind==='integer'?'number':field.kind==='http_url'?'url':'text'} autoComplete={field.kind==='secret'?'new-password':'off'} min={field.min} max={field.max} step={field.kind==='integer'?1:undefined} required={field.kind==='integer'} value={String(value??'')} disabled={disabled} placeholder={field.kind==='secret'?(field.configured?'已配置，留空保持不变':'尚未配置'):undefined} onChange={e=>edit(field,e.target.value)}/>}
+    ['prompt','urls','brand_multiline'].includes(field.kind)?<textarea id={id} aria-describedby={described} rows={field.kind==='brand_multiline'?3:field.kind==='urls'?4:5} maxLength={field.max_length??(field.kind==='prompt'?4000:16384)} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}/>:
+    <input id={id} aria-describedby={described} type={field.kind==='secret'?'password':field.kind==='integer'?'number':field.kind==='http_url'?'url':'text'} autoComplete={field.kind==='secret'?'new-password':'off'} min={field.min} max={field.max} step={field.kind==='integer'?1:undefined} required={field.kind==='integer'||field.required} maxLength={field.max_length} value={String(value??'')} disabled={disabled} placeholder={field.kind==='secret'?(field.configured?'已配置，留空保持不变':'尚未配置'):undefined} onChange={e=>edit(field,e.target.value)}/>}
    <div id={described} className="runtime-setting-help">{field.help}{field.kind==='integer'&&<span>允许范围：{field.min} 至 {field.max}。</span>}</div>
    <div className="runtime-setting-footer"><code>{field.key}</code><div className="runtime-field-actions">
     {field.kind==='secret'&&(field.configured||hasDraft)&&!resetting&&<button type="button" className="text-button" disabled={busy} aria-label={'清除 '+label} onClick={()=>clearSecret(field)}>清除密码</button>}

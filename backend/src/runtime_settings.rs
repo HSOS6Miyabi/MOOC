@@ -41,6 +41,9 @@ impl RuntimeSettings {
         let Ok(value) = std::env::var(key) else {
             return default.clone();
         };
+        if descriptor["group"] == "branding" {
+            return validate(descriptor, &json!(value)).unwrap_or_else(|_| default.clone());
+        }
         match descriptor["kind"].as_str().unwrap_or("") {
             "integer" => json!(
                 value
@@ -165,6 +168,23 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
         return raw.as_bool().map(|value| json!(value)).ok_or_else(invalid);
     }
     let raw = raw.as_str().ok_or_else(invalid)?;
+    if kind == "brand_image" {
+        return crate::branding::normalize_image(raw, descriptor["key"] == "SITE_FAVICON")
+            .map(|value| json!(value));
+    }
+    if matches!(kind, "brand_text" | "brand_multiline") {
+        let value = raw.trim();
+        let limit = descriptor["max_length"].as_u64().unwrap_or(600) as usize;
+        if value.chars().count() > limit
+            || (descriptor["required"] == true && value.is_empty())
+            || value.chars().any(|c| {
+                c.is_control() && !(kind == "brand_multiline" && matches!(c, '\n' | '\r' | '\t'))
+            })
+        {
+            return Err(invalid());
+        }
+        return Ok(json!(value));
+    }
     if kind == "cas_sources" {
         return crate::identity::normalize_cas_sources(raw).map(|value| json!(value));
     }

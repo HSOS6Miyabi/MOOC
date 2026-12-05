@@ -41,3 +41,6 @@ window.addEventListener('message',event=>{
     port.close();
   });
 });
+
+// Apply the current site identity in the standalone encoding document.
+void fetch('/api/v1/auth/branding').then(response=>response.ok?response.json():null).then(branding=>{if(branding?.browser_title)document.title=branding.browser_title+' · 浏览器编码工作页';}).catch(()=>{});

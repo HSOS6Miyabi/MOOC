@@ -57,6 +57,8 @@ export type ApiPath =
   | "/attempts/{id}/run"
   | "/attempts/{id}/submit"
   | "/auth/admin"
+  | "/auth/branding"
+  | "/auth/branding/{kind}"
   | "/auth/cas"
   | "/auth/cas/callback"
   | "/auth/cas/callback/{source}"
@@ -186,6 +188,8 @@ export interface ApiMethodMap {
   "/attempts/{id}/run": "POST";
   "/attempts/{id}/submit": "POST";
   "/auth/admin": "POST";
+  "/auth/branding": "GET";
+  "/auth/branding/{kind}": "GET";
   "/auth/cas": "GET";
   "/auth/cas/callback": "GET";
   "/auth/cas/callback/{source}": "GET";
