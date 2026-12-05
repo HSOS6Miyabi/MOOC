@@ -590,3 +590,10 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:640px){.profile-form{gap:12px}.profile-form .actions button{min-width:0}.profile-summary .avatar{width:40px;height:40px}}
 
 .profile>div{min-width:0;overflow-wrap:anywhere}.profile .avatar{flex-shrink:0}.profile-form label{margin:0}.profile-form .form-grid{gap:14px 22px}.cas-source-list .sso-link svg{margin:0}.profile-form .muted{margin:0}.profile-form .actions{margin-top:6px}
+
+.modal:has(.profile-editor){width:min(760px,calc(100vw - 28px))}
+.modal .profile-editor{padding:24px}
+.profile-editor h2{margin-top:0}
+.profile-editor .profile-form{gap:12px}
+@media(max-width:640px){.modal .profile-editor{padding:16px}}
+@media(max-width:760px){.shell aside:not(.mobile-open){visibility:hidden}.shell aside.mobile-open{visibility:visible}}
