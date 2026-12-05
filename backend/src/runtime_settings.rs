@@ -104,9 +104,15 @@ impl RuntimeSettings {
 }
 
 pub async fn load(app: &App) -> Result<RuntimeSettings> {
+    load_on(&app.db).await
+}
+
+pub async fn load_on<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+) -> Result<RuntimeSettings> {
     let values: Option<Value> =
         sqlx::query_scalar("SELECT value FROM system_settings WHERE key='runtime'")
-            .fetch_optional(&app.db)
+            .fetch_optional(executor)
             .await?;
     Ok(RuntimeSettings {
         values: values

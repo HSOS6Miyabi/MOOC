@@ -1,0 +1,237 @@
+"""Exercise the recycle bin API and actual local-file deletion on a migrated database."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+ROOT = sys.argv[1].rstrip("/") + "/api/v1"
+STORAGE = pathlib.Path(sys.argv[2]).resolve()
+BINARY = pathlib.Path(sys.argv[3]).resolve()
+ORIGIN = "http://localhost:5173"
+DB = os.environ["DATABASE_URL"]
+users = {role: str(uuid.uuid4()) for role in ("teacher", "student", "outsider", "admin")}
+tokens = {role: uuid.uuid4().hex for role in users}
+ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job")}
+files = []
+worker = None
+checks = 0
+
+
+def sql(statement):
+    return subprocess.check_output(["psql", DB, "-v", "ON_ERROR_STOP=1", "-Atq", "-c", statement], text=True).strip()
+
+
+def check(condition, label):
+    global checks
+    assert condition, label
+    checks += 1
+    print("PASS", label, flush=True)
+
+
+def call(path, who="teacher", method="GET", body=None, expected=200, raw=None, content_type=None):
+    headers = {"Cookie": "smartcourse_session=" + tokens[who], "Origin": ORIGIN}
+    if body is not None:
+        raw = json.dumps(body).encode()
+        content_type = "application/json"
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(ROOT + path, data=raw, headers=headers, method=method)
+    try:
+        response = urllib.request.urlopen(req, timeout=20)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        data = response.read()
+        check(response.status == expected, f"{method} {path}: {response.status}, expected {expected}, {data[:200]}")
+        return json.loads(data) if data and response.headers.get("Content-Type", "").startswith("application/json") else data
+
+
+def upload(name):
+    boundary = "retention-" + uuid.uuid4().hex
+    raw = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+           "Content-Type: text/plain\r\n\r\nretention fixture\r\n"
+           f"--{boundary}--\r\n").encode()
+    asset = call("/assets", method="POST", raw=raw, content_type="multipart/form-data; boundary=" + boundary)
+    path = sql(f"SELECT path FROM assets WHERE id='{asset['id']}'")
+    file = STORAGE / path
+    files.append((asset["id"], file))
+    check(file.is_file(), "uploaded file exists in actual local storage")
+    return asset["id"]
+
+
+def listed(who, kind):
+    return {entry["id"]: entry for entry in call("/recycle-bin?kind=" + kind, who=who)["items"]}
+
+
+def restore(kind, who="teacher", expected=200):
+    return call(f"/recycle-bin/{kind}/{ids[kind]}/restore", who=who, method="POST", body={}, expected=expected)
+
+
+def main():
+    global worker
+    for role, user in users.items():
+        platform = "teacher" if role == "outsider" else role
+        sql(f"INSERT INTO users(id,username,display_name,platform_role) VALUES('{user}','recycle-{user}','Recycle {role}','{platform}');"
+            f"INSERT INTO sessions(token,user_id,expires_at) VALUES('{tokens[role]}','{user}',now()+interval '1 hour');")
+    sql(f"""
+        INSERT INTO classes(id,owner_id,name) VALUES('{ids['class']}','{users['teacher']}','Recycle integration');
+        INSERT INTO members(class_id,user_id,role) VALUES
+            ('{ids['class']}','{users['teacher']}','teacher'),('{ids['class']}','{users['student']}','student');
+        INSERT INTO collections(id,owner_id,kind,name,published) VALUES
+            ('{ids['collection']}','{users['teacher']}','resource','Recycle resources',true);
+        INSERT INTO class_collections(class_id,collection_id) VALUES('{ids['class']}','{ids['collection']}');
+        INSERT INTO comments(id,class_id,author_id,body,target_kind) VALUES
+            ('{ids['comment']}','{ids['class']}','{users['student']}','Recycle discussion','class');
+        INSERT INTO assessments(id,class_id,title,mode) VALUES('{ids['assessment']}','{ids['class']}','Recycle assessment','homework');
+        INSERT INTO question_bank(id,class_id,spec) VALUES('{ids['question']}','{ids['class']}','{{"prompt":"Recycle question"}}');
+        INSERT INTO class_faq(id,class_id,question,answer,published) VALUES
+            ('{ids['faq']}','{ids['class']}','Recycle FAQ','Answer',true);
+        INSERT INTO teaching_drafts(id,class_id,author_id,kind,title,body) VALUES
+            ('{ids['draft']}','{ids['class']}','{users['teacher']}','lesson','Recycle draft','Draft body');
+        INSERT INTO ai_conversations(id,user_id,class_id,title) VALUES
+            ('{ids['conversation']}','{users['student']}','{ids['class']}','Recycle conversation');
+        INSERT INTO ai_messages(id,conversation_id,role,content,response_status) VALUES
+            ('{ids['message']}','{ids['conversation']}','user','Original private message','answered');
+    """)
+    unique = upload("recycle-unique.txt")
+    shared = upload("recycle-shared.txt")
+    sql(f"""
+        INSERT INTO items(id,collection_id,title,kind,asset_id,body_markdown) VALUES
+            ('{ids['item']}','{ids['collection']}','Recycle item','file','{unique}','[Shared](/api/v1/assets/{shared})'),
+            ('{ids['shared_item']}','{ids['collection']}','Shared item','file','{shared}','');
+        INSERT INTO item_revisions(item_id,revision,asset_id) VALUES('{ids['item']}',1,'{unique}');
+    """)
+    class_path = "/classes/" + ids["class"]
+    collection_path = "/collections/" + ids["collection"]
+    item_path = collection_path + "/items/" + ids["item"]
+    comment_path = class_path + "/comments/" + ids["comment"]
+    routes = {
+        "collection": (collection_path, "PATCH", {"deleted": True}, "teacher"),
+        "item": (item_path, "PATCH", {"deleted": True}, "teacher"),
+        "comment": (comment_path, "PATCH", {"deleted": True}, "student"),
+        "assessment": ("/assessments/" + ids["assessment"], "PATCH", {"deleted": True}, "teacher"),
+        "question": (class_path + "/questions/" + ids["question"], "DELETE", None, "teacher"),
+        "faq": (class_path + "/faq/" + ids["faq"], "DELETE", None, "teacher"),
+        "draft": (class_path + "/teaching-drafts/" + ids["draft"], "DELETE", {"version": 1}, "teacher"),
+        "conversation": ("/assistant/conversations/" + ids["conversation"], "DELETE", None, "student"),
+    }
+    initial = call("/recycle-bin")
+    check(initial["retention_days"] == 90, "default retention is 90 days")
+    call("/admin/runtime-settings", "teacher", "PATCH", {"values": {"ASSET_RECYCLE_DAYS": 2}}, 403)
+    call("/admin/runtime-settings", "admin", "PATCH", {"values": {"ASSET_RECYCLE_DAYS": 30}})
+    check(call("/recycle-bin", "student")["retention_days"] == 30, "administrator setting applies to every account")
+    call("/admin/runtime-settings", "admin", "PATCH", {"reset": ["ASSET_RECYCLE_DAYS"]})
+
+    # Independent item deletion can be restored after the containing collection.
+    for kind, (path, method, body, who) in routes.items():
+        call(path, who, method, body)
+        check(ids[kind] in listed(who, kind), kind + " appears in its owner's recycle bin")
+        check(ids[kind] not in listed("outsider", kind), kind + " hidden from unrelated account")
+        restore(kind, "outsider", 404)
+    check(ids["comment"] in listed("teacher", "comment"), "class teacher can restore a class comment")
+    check(ids["conversation"] not in listed("teacher", "conversation"), "private AI messages remain owner-only")
+    check(ids["conversation"] not in listed("admin", "conversation"), "administrator cannot inspect private AI conversations")
+    # Ordinary examinations also disable the AI conversation interface.
+    sql(f"""
+        INSERT INTO assessments(id,class_id,title,mode,config,published)
+        VALUES('{ids['ordinary_exam']}','{ids['class']}','Ordinary exam','exam','{{"restrict_browser":false}}',true);
+        INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,session_token)
+        VALUES('{ids['ordinary_attempt']}','{ids['ordinary_exam']}','{users['student']}','working','[]',now()+interval '1 hour','retention-test');
+    """)
+    check(not listed("student", "conversation"), "AI conversation titles are hidden during ordinary exams")
+    restore("conversation", "student", 400)
+    check(ids["comment"] in listed("student", "comment"), "ordinary exams retain non-AI recycle access")
+    sql(f"DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}'; DELETE FROM assessments WHERE id='{ids['ordinary_exam']}';")
+    check(not listed("teacher", "item")[ids["item"]]["restorable"], "child cannot be restored before its collection")
+    restore("item", expected=400)
+    restore("collection")
+    restore("item")
+    restore("comment", "student")
+    restore("assessment")
+    restore("question")
+    restore("faq")
+    # Concurrent restore requests must only change the draft revision once.
+    draft_path = f"/recycle-bin/draft/{ids['draft']}/restore"
+    def restore_draft(_):
+        req = urllib.request.Request(ROOT + draft_path, method="POST", data=b"{}",
+            headers={"Cookie": "smartcourse_session=" + tokens["teacher"],
+                     "Origin": ORIGIN, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        statuses = sorted(executor.map(restore_draft, range(2)))
+    check(statuses == [200, 404], "concurrent restoration succeeds exactly once")
+    check(sql(f"SELECT version FROM teaching_drafts WHERE id='{ids['draft']}'") == "3",
+          "concurrent restoration increments draft version once")
+    restore("conversation", "student")
+    check(sql(f"SELECT content FROM ai_messages WHERE id='{ids['message']}'") == "Original private message",
+          "restored conversation retains messages")
+    check(not call("/recycle-bin", "student")["items"], "student recycle bin empty after restore")
+    check(not call("/recycle-bin", "teacher")["items"], "teacher recycle bin empty after restore")
+
+    # Expire just the resource item; another live item retains the shared file.
+    call(item_path, method="PATCH", body={"deleted": True})
+    sql(f"UPDATE items SET deleted_at=now()-interval '91 days' WHERE id='{ids['item']}';"
+        f"UPDATE assets SET created_at=now()-interval '100 days' WHERE id IN ('{unique}','{shared}');")
+    sql("SELECT maintain_asset_retention(24,90)")
+    check(sql(f"SELECT count(*) FROM assets WHERE id='{unique}'") == "0", "expired unique attachment database record removed")
+    check(sql(f"SELECT count(*) FROM assets WHERE id='{shared}'") == "1", "shared attachment retained")
+    restore("item", expected=404)
+    sql(f"INSERT INTO jobs(id,kind,payload,owner_id,status) VALUES('{ids['media_job']}','document',jsonb_build_object('asset_id','{unique}'),'{users['teacher']}','failed')")
+    retry = call(f"/jobs/{ids['media_job']}/retry", method="POST", body={}, expected=400)
+    check("文件" in retry["error"], "retry rejects expired attachment with a useful error")
+    check(sql(f"SELECT status FROM jobs WHERE id='{ids['media_job']}'") == "failed", "expired attachment task remains failed")
+    with open(STORAGE.parent / "recycle-worker.log", "wb") as log:
+        worker = subprocess.Popen([str(BINARY), "worker"], env=dict(os.environ, WORKER_ROLE="media", STORAGE_PATH=str(STORAGE)),
+                                  stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 80
+        while files[0][1].exists() and time.monotonic() < deadline:
+            if worker.poll() is not None:
+                raise RuntimeError("media worker stopped before deleting the file")
+            time.sleep(0.5)
+        check(not files[0][1].exists(), "worker physically removed the expired local attachment")
+        check(files[1][1].is_file(), "worker preserved shared physical file")
+    print(f"PASS {checks} recycle bin API and local storage checks", flush=True)
+
+
+try:
+    main()
+finally:
+    if worker is not None:
+        worker.terminate()
+        worker.wait(timeout=15)
+    sql(f"""
+        DELETE FROM system_settings WHERE updated_by='{users['admin']}';
+        DELETE FROM ai_messages WHERE conversation_id='{ids['conversation']}';
+        DELETE FROM ai_conversations WHERE id='{ids['conversation']}';
+        DELETE FROM teaching_drafts WHERE id='{ids['draft']}';
+        DELETE FROM class_faq WHERE id='{ids['faq']}';
+        DELETE FROM question_bank WHERE id='{ids['question']}';
+        DELETE FROM jobs WHERE id='{ids['media_job']}';
+        DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}';
+        DELETE FROM assessments WHERE id IN ('{ids['assessment']}','{ids['ordinary_exam']}');
+        DELETE FROM comment_images WHERE comment_id='{ids['comment']}';
+        DELETE FROM comments WHERE id='{ids['comment']}';
+        DELETE FROM item_images WHERE item_id IN ('{ids['item']}','{ids['shared_item']}');
+        DELETE FROM item_revisions WHERE item_id IN ('{ids['item']}','{ids['shared_item']}');
+        DELETE FROM items WHERE collection_id='{ids['collection']}';
+        DELETE FROM class_collections WHERE collection_id='{ids['collection']}';
+        DELETE FROM collections WHERE id='{ids['collection']}';
+        DELETE FROM members WHERE class_id='{ids['class']}';
+        DELETE FROM audit_log WHERE actor_id IN ({','.join("'" + value + "'" for value in users.values())});
+        DELETE FROM classes WHERE id='{ids['class']}';
+        DELETE FROM assets WHERE owner_id='{users['teacher']}';
+        DELETE FROM sessions WHERE user_id IN ({','.join("'" + value + "'" for value in users.values())});
+        DELETE FROM users WHERE id IN ({','.join("'" + value + "'" for value in users.values())});
+    """)
+    for _, path in files:
+        path.unlink(missing_ok=True)

@@ -38,7 +38,7 @@ pub async fn manage(app: &App, user: &auth::User, collection: Uuid) -> Result<()
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collections c WHERE c.id=$1 AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2)))")
+    let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collections c WHERE c.id=$1 AND c.purged_at IS NULL AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2)))")
  .bind(collection).bind(user.id).bind(user.platform_role=="admin").fetch_one(&app.db).await?;
     if yes { Ok(()) } else { Err(forbidden()) }
 }
@@ -68,7 +68,7 @@ async fn list(
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM collections c WHERE (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY created_at DESC LIMIT 500")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM collections c WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY created_at DESC LIMIT 500")
  .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -190,7 +190,7 @@ async fn revisions(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(r) FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$1 AND i.id=$2 ORDER BY r.revision DESC").bind(collection).bind(item).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(r) FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$1 AND i.id=$2 AND i.purged_at IS NULL ORDER BY r.revision DESC").bind(collection).bind(item).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
@@ -208,7 +208,7 @@ async fn items(
     let user = auth::current(&app, &headers).await?;
     read(&app, &user, id, context.class_id).await?;
     let trash = context.include_deleted.unwrap_or(false) && manage(&app, &user, id).await.is_ok();
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND (NOT deleted OR $2) ORDER BY position,id").bind(id).bind(trash).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND purged_at IS NULL AND (NOT deleted OR $2) ORDER BY position,id").bind(id).bind(trash).fetch_all(&app.db).await?;
     let rows: Vec<Value> = rows
         .into_iter()
         .map(|mut row| {

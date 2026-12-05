@@ -172,6 +172,22 @@ async fn retry(
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
     let mut tx = app.db.begin().await?;
+    // The row lock also prevents the retention sweep from changing attachments
+    // between the availability check and the transition back to the queue.
+    let available: bool = sqlx::query_scalar(
+        r#"SELECT NOT EXISTS(
+            SELECT 1 FROM (VALUES (j.payload->>'asset_id'),(j.payload->>'source_asset_id')) AS ref(id)
+            WHERE ref.id IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM assets a WHERE a.id=retention_uuid(ref.id) AND a.recycle_at IS NULL
+            )
+        ) FROM jobs j WHERE j.id=$1 FOR UPDATE"#,
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !available {
+        return Err(bad("任务所需文件已进入回收站或已清理，请先恢复可用文件"));
+    }
     let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));

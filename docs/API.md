@@ -115,7 +115,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 | GET | /assistant/conversations?class_id={class}&q=&offset=0 | 本人会话；标题及消息搜索；每页 30 条 |
 | GET | /assistant/conversations/{id}?offset=0 | 本人会话；最近 50 条消息，按时间正序返回；has_more 指示更早消息 |
 | PATCH | /assistant/conversations/{id} | title，1–120 字 |
-| DELETE | /assistant/conversations/{id} | 删除本人会话，清除消息正文、附加内容及引用，保留请求统计信息 |
+| DELETE | /assistant/conversations/{id} | 将本人会话移入回收站，保留消息及引用以便恢复；到期清除消息与相关内容 |
 | GET | /classes/{class}/faq?q=&offset=0 | 学生仅可读取已发布问答；教师可读取草稿；每页 50 条 |
 | POST | /classes/{class}/faq | 教师；question、answer、keywords、published |
 | PATCH / DELETE | /classes/{class}/faq/{id} | 教师；修改完整问答或删除 |
@@ -147,3 +147,9 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `GET /me/profile`、`PATCH /me/profile` 读取及修改当前用户个人资料；普通用户可维护姓名、电子邮箱、电话和个人简介。
 - `GET /admin/users/{user}/profile`、`PATCH /admin/users/{user}/profile` 供系统管理员管理指定用户资料，包括学号或工号与院系。
 - `GET /admin/collections` 供系统管理员搜索和筛选课程集及资料集，返回分页项目及总数。管理员可进入非本人教学班的管理页面及非本人课程集和资料集。
+
+## 统一回收站
+
+- `GET /api/v1/recycle-bin?kind=comment&offset=0`：读取当前账号有权限恢复的记录，每页 50 项。可省略 `kind` 以显示全部类型；支持 `collection`、`item`、`comment`、`assessment`、`question`、`faq`、`draft`、`conversation`、`asset`。返回 `items`、`has_more`、`retention_days`；每项包含类型、编号、名称、所属位置、删除时间、预计清理时间及可恢复状态。
+- `POST /api/v1/recycle-bin/{kind}/{id}/restore`：恢复当前账号有权限恢复的记录。上级集合或内容仍在回收站时须先恢复上级。到期清理后的记录无法恢复。安全考试期间禁止访问回收站。
+- 回收期限在管理员运行配置中通过 `ASSET_RECYCLE_DAYS` 设置，默认 90 天。已有内容删除接口将可恢复记录移入回收站。

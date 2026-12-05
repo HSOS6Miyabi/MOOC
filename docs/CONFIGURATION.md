@@ -11,7 +11,7 @@
 | 运行配置 / 外部服务 | Dify API 许可地址、对话超时、Piston 判题服务地址及 Java 21 版本 |
 | 运行配置 / AI 策略 | 模型与助教请求并发、请求优先级、机构教学与审阅提示词 |
 | 运行配置 / 任务与并发 | Worker、图片、视频、文档、媒体信息、Java 判题、代码审阅及相似度任务的并发数和文档转换超时 |
-| 运行配置 / 资源保留 | 未关联资源宽限时间、回收区保留期限、未完成上传保留期限 |
+| 运行配置 / 资源保留 | 未关联资源宽限时间、回收站自动清理期限、未完成上传保留期限 |
 | 运行配置 / 基础部署 | 查看公开访问地址及部署参数说明 |
 | 文件存储 | S3 兼容提供商、凭据、连接测试、直接上传与读取、默认存储位置 |
 
@@ -91,7 +91,7 @@ LDAP 仍使用一套目录连接配置。传统 CAS 入口在 CAS 单点登录�
 
 图片上传使用 IMAGE_CONCURRENCY 独立限制并发，默认 2。媒体 Worker 分别使用 VIDEO_CONCURRENCY、DOCUMENT_CONCURRENCY 和 MEDIA_METADATA_CONCURRENCY 限制视频编码、Office 转换与媒体信息读取，默认值分别为 1、1、2。DOCUMENT_TIMEOUT_SECONDS 默认 120 秒，可配置为 5 至 600 秒。超时或取消时终止本次转换的子进程组。Worker 根据实际文档、视频信息和编码器能力领取任务，CPU 节点不会领取要求 GPU 编码器的任务。
 
-未关联上传默认在 24 小时后进入资源回收区，可通过 ORPHAN_ASSET_GRACE_HOURS 调整；ASSET_RECYCLE_DAYS 默认 7 天，控制回收区保留时间。未完成的分片上传会按 UPLOAD_SESSION_RETENTION_HOURS 清理，默认 24 小时。重新关联或手动恢复资源后会取消自动清理。
+未关联上传默认在 24 小时后进入回收站，可通过 `ORPHAN_ASSET_GRACE_HOURS` 调整。管理员在“系统管理 / 运行配置 / 资源保留”设置 `ASSET_RECYCLE_DAYS`，默认 90 天，可设置 1 至 3650 天。该期限适用于课程、资料、评论、作业考试、题库、问答、备课草稿、AI 会话及无引用附件；部署环境或数据库中已有的显式配置仍然有效。修改期限后，媒体 Worker 在后续清理时重新计算既有回收站记录的到期时间。缩短期限可能导致既有内容立即到期，请先确认备份。未完成的分片上传按 `UPLOAD_SESSION_RETENTION_HOURS` 清理，默认 24 小时。手动恢复文件后重新获得上传关联宽限时间。
 
 Compose 应用配置位于 compose.app.yaml，与 compose.yaml 合并使用。必须设置 POSTGRES_PASSWORD 和 ADMIN_TOKEN，PUBLIC_URL 应与浏览器地址完全一致，包括协议、主机名及端口。默认配置仅向本机发布 API 端口。 使用 Nginx 前置代理时合并 compose.nginx.yaml，NGINX_PORT 默认 18080。
 
