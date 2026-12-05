@@ -9,13 +9,14 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const generation=useRef(0),preview=useRef<HTMLCanvasElement>(null);
  const drag=useRef<{id:number;x:number;y:number;crop:Crop}|null>(null);
- const alive=useRef(true);
- useEffect(()=>{alive.current=true;return()=>{alive.current=false;generation.current++;};},[]);
- useEffect(()=>{if(!image||!preview.current)return;try{renderCrop(image,crop,preview.current);}catch(e){setError((e as Error).message);}},[image,crop]);
+ const alive=useRef(true),imageUrl=useRef<string|null>(null);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;generation.current++;if(imageUrl.current){URL.revokeObjectURL(imageUrl.current);imageUrl.current=null;}};},[]);
+ useEffect(()=>{if(!image||!preview.current)return;const frame=requestAnimationFrame(()=>{if(!preview.current)return;try{renderCrop(image,crop,preview.current);}catch(e){setError((e as Error).message);}});return()=>cancelAnimationFrame(frame);},[image,crop]);
  async function select(file?:File){
   if(!file||busy)return;
   const token=++generation.current;
   setError('');setLoading(true);setImage(null);
+  if(imageUrl.current){URL.revokeObjectURL(imageUrl.current);imageUrl.current=null;}
   try{
    if(!['image/jpeg','image/png','image/webp'].includes(file.type)&&!(/\.(jpe?g|png|webp)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG 或 WebP 图片。');
    if(!file.size||file.size>20*1024*1024)throw new Error('原始图片大小必须在 20 MiB 以内。');
@@ -23,8 +24,8 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
    try{
     const next=new Image();next.src=url;await next.decode();
     if(next.naturalWidth<1||next.naturalHeight<1||next.naturalWidth*next.naturalHeight>32_000_000)throw new Error('图片像素数量超出限制。');
-    if(alive.current&&generation.current===token){setImage(next);setCrop(initialCrop);}
-   }finally{URL.revokeObjectURL(url);}
+    if(alive.current&&generation.current===token){imageUrl.current=url;setImage(next);setCrop(initialCrop);}
+   }finally{if(imageUrl.current!==url)URL.revokeObjectURL(url);}
   }catch(e){if(alive.current&&generation.current===token)setError((e as Error).message||'无法读取图片。');}
   finally{if(alive.current&&generation.current===token)setLoading(false);}
  }
