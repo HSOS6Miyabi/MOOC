@@ -57,6 +57,12 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,lease_id=NULL,locked_at=NULL,available_at=now(),error='执行进程中断，等待重试',updated_at=now() WHERE status='running' AND COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds'").execute(&app.db).await?;
         while tasks.len() < count {
             let lease = Uuid::new_v4();
+            let llm_configured = crate::llm::configured(&app).await;
+            let mut claim = app.db.begin().await?;
+            // Serialize job claims across workers so the next statement sees committed limits.
+            sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
+                .execute(&mut *claim)
+                .await?;
             let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND ((kind IN ('document','video','probe') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
     .bind(lease)
     .bind(&capabilities["encoders"])
@@ -65,15 +71,16 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     .bind(media)
     .bind(java)
     .bind(capabilities["java"].as_bool().unwrap_or(false))
-    .bind(crate::llm::configured(&app).await)
+    .bind(llm_configured)
     .bind(video_limit)
     .bind(document_limit)
     .bind(metadata_limit)
     .bind(judge_limit)
     .bind(quality_limit)
     .bind(similarity_limit)
-    .fetch_optional(&app.db)
+    .fetch_optional(&mut *claim)
     .await?;
+            claim.commit().await?;
             let Some(row) = row else {
                 break;
             };

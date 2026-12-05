@@ -244,11 +244,14 @@ def main():
         rpc(teacher_token, "tools/list")
         # A secure exam blocks even an otherwise-authorized staff credential.
         sql(f"""
-            INSERT INTO assessments(id,class_id,title,mode) VALUES ('{secure_assessment}','{classroom}','Secure','exam');
+            INSERT INTO assessments(id,class_id,title,mode,published) VALUES ('{secure_assessment}','{classroom}','Secure','exam',false);
             INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by)
               VALUES ('{secure_policy}','{secure_assessment}',now()-interval '1 minute',now()+interval '10 minutes','{teacher}');
             INSERT INTO secure_exam_participants(policy_id,user_id) VALUES ('{secure_policy}','{teacher}');
         """)
+        request("GET", "/me", 200, token=teacher_token)
+        rpc(teacher_token, "tools/list")
+        sql(f"UPDATE assessments SET published=true WHERE id='{secure_assessment}'")
         request("GET", "/me", 423, token=teacher_token)
         request("GET", "/openapi.json", 423, token=teacher_token)
         rpc(teacher_token, "tools/list", expected=423)

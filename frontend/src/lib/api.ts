@@ -147,14 +147,45 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
  const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);
  if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,onProgress,signal);if(direct)return direct;}
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
-  const key='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);let state:any=null;
-  const existing=localStorage.getItem(key);if(existing){try{state=await request(`/uploads/${existing}`,'GET',undefined,signal);}catch(error){if(signal?.aborted)throw error;localStorage.removeItem(key);}}
-  if(!state){state=await request('/uploads','POST',{name:file.name,size:file.size},signal);localStorage.setItem(key,state.id);}
-  const received=new Set<number>(state.received);for(let position=0;position<state.chunks;position++){
-   if(!received.has(position)){const response=await fetch(`/api/v1/uploads/${state.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*state.chunk_size,Math.min(file.size,(position+1)*state.chunk_size))});if(!response.ok){const error=await response.json().catch(()=>({}));throw new Error(error.error||'分片上传失败，请重新选择同一文件继续上传。');}}
-   onProgress?.((position+1)/state.chunks*100);
+  const key=legacyKey;
+  type UploadSession={id:string;received:number[];chunks:number;chunk_size:number;state?:string};
+  let state:UploadSession|null=null;
+  const existing=readUploadKey(key);
+  if(existing){
+   try{state=await request<UploadSession>(`/uploads/${existing}`,'GET',undefined,signal);}
+   catch(error){
+    if(signal?.aborted||!(error instanceof ApiError)||![403,404,410].includes(error.status))throw error;
+    saveUploadKey(key,null);
+   }
   }
-  const asset=await request<Asset>(`/uploads/${state.id}/complete`,'POST',{},signal);localStorage.removeItem(key);return asset;
+  if(!state){
+   state=await request<UploadSession>('/uploads','POST',{name:file.name,size:file.size},signal);
+   saveUploadKey(key,state.id);
+  }
+  const session=state;
+  try{
+   const received=new Set<number>(session.received);
+   if(session.state!=='completed'){
+    for(let position=0;position<session.chunks;position++){
+     if(!received.has(position)){
+      const response=await fetch(`/api/v1/uploads/${session.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*session.chunk_size,Math.min(file.size,(position+1)*session.chunk_size))});
+      if(!response.ok){
+       if(response.status===423)notifyAccessModeChanged();
+       const error=await response.json().catch(()=>({}));
+       throw new ApiError(error.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);
+      }
+     }
+     onProgress?.((position+1)/session.chunks*100);
+    }
+   }
+   const asset=await request<Asset>(`/uploads/${session.id}/complete`,'POST',{},signal);
+   saveUploadKey(key,null);
+   onProgress?.(100);
+   return asset;
+  }catch(error){
+   if(error instanceof ApiError&&[403,404,410].includes(error.status))saveUploadKey(key,null);
+   throw error;
+  }
  }
  if(onProgress)return multipartUpload(file,lossless,onProgress,signal);
  const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);return request<Asset>('/assets','POST',data,signal);

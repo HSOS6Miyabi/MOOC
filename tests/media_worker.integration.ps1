@@ -190,7 +190,16 @@ function Upload-AssetResumable {
         $chunk = Invoke-Api -Method PUT -Path "/uploads/$uploadId/chunks/$position" -Session $Session -Content $content
         Assert-Status $chunk 200 "upload resumable chunk $position"
     }
-    return Invoke-Api -Method POST -Path "/uploads/$uploadId/complete" -Session $Session -Body @{}
+    $completed = Invoke-Api -Method POST -Path "/uploads/$uploadId/complete" -Session $Session -Body @{}
+    Assert-Status $completed 200 'complete resumable upload'
+    $status = Invoke-Api -Method GET -Path "/uploads/$uploadId" -Session $Session
+    Assert-Status $status 200 'read completed resumable upload status'
+    Assert-True ($status.Json.state -eq 'completed' -and $status.Json.asset_id -eq $completed.Json.id) 'completed upload references the original asset'
+    Assert-True ((@($status.Json.received) -join ',') -eq ((0..($chunks - 1)) -join ',')) 'completed upload reports all parts after temporary chunks are removed'
+    $retried = Invoke-Api -Method POST -Path "/uploads/$uploadId/complete" -Session $Session -Body @{}
+    Assert-Status $retried 200 'retry completion after a lost response'
+    Assert-True ($retried.Json.id -eq $completed.Json.id) 'retry completion returns the same asset'
+    return $completed
 }
 
 function Get-JobIdForAsset {
@@ -768,6 +777,58 @@ WEBVTT
     }
 
     if ($WorkerLifecycleOnly) {
+        $secondWorkerName = "$($script:WorkerContainer)-second"
+        $secondWorkerCommand = @($workerCommand | ForEach-Object {
+            if ($_ -eq $script:WorkerContainer) { $secondWorkerName } else { $_ }
+        })
+        $claimLockName = "media-concurrency-$runId"
+        $psqlArgs = @('exec', $script:DbContainer, 'psql', '-U', $script:DbUser, '-d', $script:DbName, '-v', 'ON_ERROR_STOP=1', '-A', '-t', '-q', '-c')
+        try {
+            $null = Invoke-Docker -DockerArgs $secondWorkerCommand
+            $null = Invoke-Docker -DockerArgs @(
+                'exec', '-d', $script:DbContainer, 'psql', '-U', $script:DbUser, '-d', $script:DbName,
+                '-v', 'ON_ERROR_STOP=1', '-c',
+                "SET application_name='$claimLockName'; SELECT pg_advisory_lock(1935897187,1); SELECT pg_sleep(60);"
+            )
+            $lockDeadline = [DateTimeOffset]::UtcNow.AddSeconds(30)
+            do {
+                $waiters = [int]((Invoke-Docker -DockerArgs ($psqlArgs + @("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=1935897187 AND objid=1 AND objsubid=2 AND NOT granted;"))) -join '')
+                if ($waiters -ge 2) { break }
+                Start-Sleep -Milliseconds 300
+            } while ([DateTimeOffset]::UtcNow -lt $lockDeadline)
+            Assert-True ($waiters -ge 2) 'both worker instances coordinate job claims through the same transaction lock'
+            $concurrentJobIds = @()
+            foreach ($index in 1..2) {
+                $upload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
+                Assert-Status $upload 200 "upload document for distributed concurrency check $index"
+                $concurrentJobIds += Get-JobIdForAsset -AssetId ([string]$upload.Json.id)
+            }
+            foreach ($jobId in $concurrentJobIds) {
+                Assert-True ((Get-Job -JobId $jobId).status -eq 'queued') 'claim lock holds queued document until the transaction is available'
+            }
+            $null = Invoke-Docker -DockerArgs ($psqlArgs + @("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='$claimLockName';"))
+            $observedLimit = $false
+            $concurrencyDeadline = [DateTimeOffset]::UtcNow.AddSeconds(15)
+            do {
+                $counts = ((Invoke-Docker -DockerArgs ($psqlArgs + @("SELECT count(*) FILTER(WHERE status='running'),count(*) FILTER(WHERE status='queued') FROM jobs WHERE id IN ('$($concurrentJobIds[0])','$($concurrentJobIds[1])');"))) -join '').Trim().Split('|')
+                Assert-True ([int]$counts[0] -le 1) 'two worker instances respect the shared document concurrency limit'
+                if ([int]$counts[0] -eq 1 -and [int]$counts[1] -eq 1) {
+                    $observedLimit = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 200
+            } while ([DateTimeOffset]::UtcNow -lt $concurrencyDeadline)
+            Assert-True $observedLimit 'one document runs while the second remains queued'
+            foreach ($jobId in $concurrentJobIds) {
+                $cancel = Invoke-Api -Method POST -Path "/jobs/$jobId/cancel" -Session $script:Session
+                Assert-Status $cancel 200 'cancel distributed concurrency test document'
+            }
+        }
+        finally {
+            $null = Invoke-Docker -DockerArgs ($psqlArgs + @("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='$claimLockName';")) -IgnoreFailure
+            $null = Invoke-Docker -DockerArgs @('rm', '--force', $secondWorkerName) -IgnoreFailure
+        }
+
         $runningCancelUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.docx.file) -Session $script:Session
         Assert-Status $runningCancelUpload 200 'upload valid document for running cancellation'
         $runningCancelAssetId = [string]$runningCancelUpload.Json.id

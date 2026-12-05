@@ -78,7 +78,7 @@ async fn start(
     ))
 }
 async fn owned(app: &App, user: Uuid, id: Uuid) -> Result<sqlx::postgres::PgRow> {
-    sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2")
+    sqlx::query("SELECT u.*,CASE WHEN u.state='completed' THEN ARRAY(SELECT generate_series(0,u.chunks-1)) ELSE ARRAY(SELECT position FROM upload_chunks WHERE upload_id=u.id ORDER BY position) END AS received FROM uploads u WHERE id=$1 AND owner_id=$2")
         .bind(id)
         .bind(user)
         .fetch_optional(&app.db)
@@ -92,12 +92,7 @@ async fn status(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let row = owned(&app, user.id, id).await?;
-    let received: Vec<i32> = sqlx::query_scalar(
-        "SELECT position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
-    )
-    .bind(id)
-    .fetch_all(&app.db)
-    .await?;
+    let received: Vec<i32> = row.get("received");
     Ok(Json(
         json!({"id":id,"size":row.get::<i64,_>("size"),"chunk_size":row.get::<i32,_>("chunk_size"),"chunks":row.get::<i32,_>("chunks"),"state":row.get::<String,_>("state"),"asset_id":row.get::<Option<Uuid>,_>("asset_id"),"received":received}),
     ))
