@@ -794,6 +794,15 @@ COMMIT;
     $strictRestoredMe = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
     Assert-True ($strictRestoredMe.Json.required_exam_id -eq $strictExamId) 'the active examination restricts the restored student again'
 
+    $overlapExamBody = New-AssessmentBody -Title 'Overlapping exam continuity' -Mode 'exam' -Config @{duration_minutes=30} -Questions @((New-SingleQuestion -Id 'overlap-q' -Prompt 'Overlap question' -Answer 'overlap-q-correct'))
+    $overlapExam = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $overlapExamBody
+    Assert-Status $overlapExam 200 'teacher creates another exam for overlap protection'
+    $overlapExamId = [string]$overlapExam.Json.id
+    $overlapRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$overlapExamId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = [DateTimeOffset]::UtcNow.ToString('O'); ends_at = [DateTimeOffset]::UtcNow.AddMinutes(30).ToString('O'); participants = @($studentBId) }
+    Assert-Status $overlapRoster 400 'secure roster cannot interrupt a working examination'
+    $strictStillWorking = Invoke-Api -Method GET -Path "/api/v1/attempts/$strictAttemptId" -Cookie $studentBCookie
+    Assert-Status $strictStillWorking 200 'working exam remains accessible after rejected overlapping roster'
+
     $strictSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/submit" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{version=0;answers=@{}}
     Assert-Status $strictSubmit 200 'strict examination still permits normal submission'
     $strictAfterSubmit = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie $studentBCookie
@@ -1025,6 +1034,13 @@ COMMIT;
     $scheduledClassRestored = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
     Assert-Status $scheduledClassRestored 200 'student class access returns after the scheduled secure exam is released'
 
+    $futureRoster = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = [DateTimeOffset]::UtcNow.AddMinutes(10).ToString('O'); ends_at = [DateTimeOffset]::UtcNow.AddMinutes(20).ToString('O'); participants = @($studentBId) }
+    Assert-Status $futureRoster 200 'teacher schedules another secure exam in the future'
+    $overlapStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
+    Assert-Status $overlapStart 400 'student cannot start an exam whose deadline overlaps an upcoming secure exam'
+    $futureRelease = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ enabled = $false }
+    Assert-Status $futureRelease 200 'teacher releases the future roster'
+
     $secureStarts = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('O')
     $secureEndsTime = [DateTimeOffset]::UtcNow.AddMinutes(30)
     $secureEnds = $secureEndsTime.ToString('O')
@@ -1117,6 +1133,10 @@ COMMIT;
     $secureAttemptId = [string]$secureStart.Json.attempt_id
     $secureDeadline = [DateTimeOffset]::Parse([string]$secureStart.Json.deadline)
     Assert-True ($secureDeadline -le $secureEndsTime.AddSeconds(2) -and $secureDeadline -gt $secureEndsTime.AddMinutes(-1)) 'secure attempt deadline is capped by the roster end time'
+    $excludedWorkingStudent = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = $secureStarts; ends_at = $secureEnds; participants = @($studentBId) }
+    Assert-Status $excludedWorkingStudent 400 'teacher cannot exclude a student with an active examination attempt'
+    $delayedWorkingExam = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = [DateTimeOffset]::UtcNow.AddMinutes(5).ToString('O'); ends_at = $secureEnds; participants = @($studentAId, $studentBId) }
+    Assert-Status $delayedWorkingExam 400 'teacher cannot delay an examination while students are working'
     $secureAttemptWorking = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId" -Cookie $studentACookie
     Assert-Status $secureAttemptWorking 200 'secure student can read their own working attempt'
     Assert-True (-not ($secureAttemptWorking.Json.questions[0].Keys -contains 'answer')) 'secure attempt hides correct answers while working'

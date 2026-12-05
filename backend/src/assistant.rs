@@ -36,10 +36,7 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 pub(crate) async fn permitted(app: &App, user: &auth::User) -> Result<()> {
-    if auth::restricted_exam(app, user.id).await?.is_some() {
-        return Err(forbidden());
-    }
-    let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=$1 AND a.mode='exam' AND t.status='working' AND t.deadline>now())").bind(user.id).fetch_one(&app.db).await?;
+    let active:bool=sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL OR EXISTS(SELECT 1 FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=$1 AND a.mode='exam' AND NOT a.deleted AND t.status='working' AND t.deadline>now() AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=a.class_id AND m.user_id=t.user_id AND m.status='active') OR EXISTS(SELECT 1 FROM users u WHERE u.id=t.user_id AND u.platform_role='admin')))").bind(user.id).fetch_one(&app.db).await?;
     if active {
         return Err(bad("考试作答期间无法使用 AI 助教"));
     }

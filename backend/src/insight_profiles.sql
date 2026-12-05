@@ -12,28 +12,30 @@ WITH students AS (
 ), completion AS (
  SELECT p.user_id,count(*) FILTER(WHERE p.completed) AS completed
  FROM progress p JOIN eligible i ON i.id=p.item_id AND i.revision=p.revision
+ JOIN students s ON s.id=p.user_id
  WHERE p.class_id=$1 GROUP BY p.user_id
 ), learning AS (
  SELECT le.user_id,max(le.created_at) AS last_seen,
  COALESCE(sum((le.payload->>'active_seconds')::double precision) FILTER(WHERE le.created_at>=now()-make_interval(days=>$2::int)),0) AS seconds,
  count(DISTINCT le.item_id) FILTER(WHERE le.created_at>=now()-make_interval(days=>$2::int)) AS resources
  FROM learning_events le JOIN visible_items i ON i.id=le.item_id AND i.revision=le.revision
+ JOIN students s ON s.id=le.user_id
  WHERE le.class_id=$1 GROUP BY le.user_id
 ), interactions AS (
  SELECT author_id AS user_id,max(created_at) AS last_seen,
  count(*) FILTER(WHERE created_at>=now()-make_interval(days=>$2::int)) AS comments
- FROM comments WHERE class_id=$1 AND NOT deleted GROUP BY author_id
+ FROM comments c JOIN students s ON s.id=c.author_id WHERE c.class_id=$1 AND NOT c.deleted GROUP BY author_id
 ), submissions AS (
  SELECT t.user_id,max(t.submitted_at) AS last_seen,
  count(DISTINCT t.assessment_id) FILTER(WHERE t.submitted_at>=now()-make_interval(days=>$2::int)) AS submitted
- FROM attempts t JOIN assessments a ON a.id=t.assessment_id
+ FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN students s ON s.id=t.user_id
  WHERE a.class_id=$1 AND a.published AND NOT a.deleted AND t.submitted_at IS NOT NULL
  GROUP BY t.user_id
 ), ranked AS (
- SELECT t.*,row_number() OVER(PARTITION BY t.assessment_id,t.user_id ORDER BY
+ SELECT t.user_id,t.score,t.questions,t.grading,row_number() OVER(PARTITION BY t.assessment_id,t.user_id ORDER BY
  CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN t.score END DESC NULLS LAST,
  t.submitted_at DESC,t.id DESC) AS rank
- FROM attempts t JOIN assessments a ON a.id=t.assessment_id
+ FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN students s ON s.id=t.user_id
  WHERE a.class_id=$1 AND a.published AND NOT a.deleted AND t.status<>'working' AND t.submitted_at>=now()-make_interval(days=>$2::int)
  AND ($4::boolean OR a.config->>'release_scores'='true')
 ), chosen AS (

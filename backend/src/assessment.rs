@@ -885,7 +885,7 @@ async fn start(
     }
     let config: Value = exam.get("config");
     let mode: String = exam.get("mode");
-    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
         .bind(user.id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1005,6 +1005,19 @@ async fn start(
     }
     if let Some(end) = secure_end {
         deadline = deadline.min(end);
+    }
+    if mode == "exam" {
+        let overlap: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id JOIN assessments a ON a.id=s.assessment_id JOIN members m ON m.class_id=a.class_id AND m.user_id=p.user_id AND m.status='active' WHERE p.user_id=$1 AND s.assessment_id<>$2 AND s.enabled AND a.mode='exam' AND a.published AND NOT a.deleted AND s.starts_at<$3 AND s.ends_at>clock_timestamp())",
+        )
+        .bind(user.id)
+        .bind(id)
+        .bind(deadline)
+        .fetch_one(&mut *tx)
+        .await?;
+        if overlap {
+            return Err(bad("本次作答时间与其他安全考试冲突，请联系教师调整考试安排"));
+        }
     }
     let attempt = Uuid::new_v4();
     sqlx::query("INSERT INTO attempts(id,assessment_id,user_id,questions,deadline,session_token,assessment_revision) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(attempt).bind(id).bind(user.id).bind(json!(questions)).bind(deadline).bind(session_token(&headers)).bind(exam.get::<i32,_>("revision")).execute(&mut *tx).await?;
@@ -1982,7 +1995,7 @@ async fn secure_set(
     }
     let participant_ids: Vec<Uuid> = ids.into_iter().collect();
     let active_members: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM members WHERE class_id=$1 AND user_id=ANY($2) AND role='student' AND status='active' ORDER BY user_id FOR SHARE",
+        "SELECT m.user_id FROM members m JOIN users u ON u.id=m.user_id WHERE m.class_id=$1 AND m.user_id=ANY($2) AND m.role='student' AND m.status='active' ORDER BY m.user_id FOR SHARE OF m FOR NO KEY UPDATE OF u",
     )
     .bind(class)
     .bind(&participant_ids)
@@ -2002,6 +2015,30 @@ async fn secure_set(
     .await?;
     if conflict {
         return Err(bad("名单中有学生的安全考试时间冲突"));
+    }
+    let interrupts_attempt: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attempts t JOIN users u ON u.id=t.user_id WHERE t.assessment_id=$1 AND t.status='working' AND t.deadline>clock_timestamp() AND (u.platform_role='admin' OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=$2 AND m.user_id=t.user_id AND m.status='active')) AND (NOT (t.user_id=ANY($3)) OR $4>clock_timestamp()))",
+    )
+    .bind(id)
+    .bind(class)
+    .bind(&participant_ids)
+    .bind(start)
+    .fetch_one(&mut *tx)
+    .await?;
+    if interrupts_attempt {
+        return Err(bad("仍有学生作答，名单调整或开始时间不能中断现有作答"));
+    }
+    let other_attempt: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.user_id=ANY($1) AND t.assessment_id<>$2 AND t.status='working' AND t.deadline>GREATEST($3,clock_timestamp()) AND t.started_at<$4 AND a.mode='exam' AND NOT a.deleted AND EXISTS(SELECT 1 FROM members m WHERE m.class_id=a.class_id AND m.user_id=t.user_id AND m.status='active'))",
+    )
+    .bind(&participant_ids)
+    .bind(id)
+    .bind(start)
+    .bind(end)
+    .fetch_one(&mut *tx)
+    .await?;
+    if other_attempt {
+        return Err(bad("名单中有学生正在参加其他考试，考试时段冲突"));
     }
     let replaced: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE secure_exams SET enabled=false WHERE assessment_id=$1 AND enabled RETURNING id",

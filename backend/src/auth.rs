@@ -18,6 +18,13 @@ pub struct User {
     pub platform_role: String,
 }
 
+#[derive(FromRow)]
+pub struct IdentityWithExam {
+    #[sqlx(flatten)]
+    pub user: User,
+    pub exam: Option<Uuid>,
+}
+
 pub async fn bootstrap(app: &App) -> anyhow::Result<()> {
     if std::env::var("ADMIN_TOKEN").is_ok_and(|s| s.len() >= 32) {
         sqlx::query("INSERT INTO users(id,username,display_name,platform_role) VALUES($1,'admin','系统管理员','admin') ON CONFLICT(username) DO NOTHING")
@@ -45,6 +52,19 @@ pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
     let user=sqlx::query_as::<_,User>("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now()")
         .bind(token).fetch_optional(&app.db).await?.ok_or(Error(StatusCode::UNAUTHORIZED,"请先登录".into()))?;
     Ok(user)
+}
+
+pub async fn current_with_exam(app: &App, headers: &HeaderMap) -> Result<IdentityWithExam> {
+    if headers.contains_key("authorization") {
+        return crate::integration::bearer_user_with_exam(app, headers).await;
+    }
+    sqlx::query_as::<_, IdentityWithExam>(
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,active_restricted_exam(u.id) AS exam FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now()",
+    )
+    .bind(session_token(headers))
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(Error(StatusCode::UNAUTHORIZED, "请先登录".into()))
 }
 
 const RESTRICTED_EXAM_SQL: &str = "SELECT active_restricted_exam($1)";

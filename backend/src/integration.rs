@@ -35,16 +35,23 @@ pub fn hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
-pub async fn bearer_user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
-    let unauthorized = || Error(StatusCode::UNAUTHORIZED, "无效或已失效的接入令牌".into());
-    let token = headers
+fn unauthorized() -> Error {
+    Error(StatusCode::UNAUTHORIZED, "无效或已失效的接入令牌".into())
+}
+
+fn bearer_token(headers: &HeaderMap) -> Result<&str> {
+    headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split_once(' '))
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
         .map(|(_, token)| token)
         .filter(|token| token.starts_with("sc_") && token.len() == 67)
-        .ok_or_else(unauthorized)?;
+        .ok_or_else(unauthorized)
+}
+
+pub async fn bearer_user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
+    let token = bearer_token(headers)?;
     let user = sqlx::query_as::<_, auth::User>(
         "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()",
     )
@@ -54,6 +61,19 @@ pub async fn bearer_user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     .ok_or_else(unauthorized)?;
     require_staff(&user)?;
     Ok(user)
+}
+
+pub async fn bearer_user_with_exam(app: &App, headers: &HeaderMap) -> Result<auth::IdentityWithExam> {
+    let token = bearer_token(headers)?;
+    let identity = sqlx::query_as::<_, auth::IdentityWithExam>(
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,active_restricted_exam(u.id) AS exam FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()",
+    )
+    .bind(hash(token))
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(unauthorized)?;
+    require_staff(&identity.user)?;
+    Ok(identity)
 }
 
 async fn browser_staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {

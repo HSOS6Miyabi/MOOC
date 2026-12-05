@@ -86,7 +86,8 @@ async fn write_guard(
         return Err(forbidden());
     }
     if !public {
-        let user = auth::current(&app, request.headers()).await?;
+        let auth::IdentityWithExam { user, exam } =
+            auth::current_with_exam(&app, request.headers()).await?;
         if bearer || path == "/openapi.json" || path == "/mcp" || path.starts_with("/integrations/")
         {
             crate::integration::require_staff(&user)?;
@@ -106,7 +107,7 @@ async fn write_guard(
                 return Err(forbidden());
             }
         }
-        if let Some(exam) = auth::restricted_exam(&app, user.id).await? {
+        if let Some(exam) = exam {
             if bearer {
                 return Err(crate::domain::Error(
                     StatusCode::LOCKED,
@@ -190,8 +191,7 @@ async fn logout(
 }
 
 async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
-    let user = auth::current(&app, &headers).await?;
-    let exam = auth::restricted_exam(&app, user.id).await?;
+    let auth::IdentityWithExam { user, exam } = auth::current_with_exam(&app, &headers).await?;
     Ok(Json(
         json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam}),
     ))
