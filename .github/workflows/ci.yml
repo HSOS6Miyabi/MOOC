@@ -465,6 +465,8 @@ jobs:
           cat .local/identity-mock.log || true
           cat .local/core-api.log || true
           exit 1
+      - name: Run permission-aware MCP and OpenAPI HTTP integration
+        run: python3 tests/integrations_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
         shell: pwsh
         run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
@@ -789,6 +791,12 @@ jobs:
       - name: Start media and review worker for visual audit
         run: |
           nohup env DATABASE_URL="$DATABASE_URL" ADMIN_TOKEN="$ADMIN_TOKEN" STORAGE_PATH="$GITHUB_WORKSPACE/.local/storage-browser" AI_BASE_URL=http://127.0.0.1:18315/v1 AI_MODEL=smartcourse-test-model WORKER_ROLE=all RUST_LOG=warn target/debug/smartcourse worker >.local/browser-worker.log 2>&1 &
+      - name: Verify staff integration management and student visibility
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_CONFIG: ${{ github.workspace }}/.local/ui-final-e2e-session.json
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/integrations_e2e.cjs
       - name: Verify remaining feature screens and interaction geometry
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
