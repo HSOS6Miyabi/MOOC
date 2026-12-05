@@ -484,6 +484,8 @@ jobs:
       - name: Run assessment and secure-exam regression
         shell: pwsh
         run: ./tests/assessment_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL -WorkerExecutable 'target/debug/smartcourse'
+      - name: Verify institution accounts, templates and scheduled reports
+        run: python3 tests/institution_management.integration.py http://127.0.0.1:18303 target/debug/smartcourse
       - name: Upload core HTTP logs
         if: always()
         uses: actions/upload-artifact@v6
@@ -494,6 +496,7 @@ jobs:
           path: |
             .local/core-api.log
             .local/recycle-worker.log
+            .local/institution-report-worker.log
             .local/identity-mock.log
 
   analysis-regression:
