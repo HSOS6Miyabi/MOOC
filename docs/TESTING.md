@@ -2,6 +2,16 @@
 
 更新时间：2026-12-05（UTC）。
 
+## Worker 异常恢复与相似度分析专项（2026-12-05）
+
+| 验证范围 | 测试结果 |
+| --- | --- |
+| Worker 最后一次租约过期、判题与成绩一致性、失败文件状态、取消后的临时目录清理 | [PR #62 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526573062) 通过；43 项 Rust 单元测试通过 |
+| 相似度有界排序、阈值、跨题目隔离、取消检查、摘要接口及报告读取权限 | [PR #63 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526635278) 通过；45 项 Rust 单元测试通过 |
+| S3 对象存储及附件回收 | [#62 S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526573080)、[#62 回收](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526573068)、[#63 S3](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526635303)、[#63 回收](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47526635283) 全部通过 |
+
+相似度单元测试包含 60 份同题提交，核对全部 1770 个匹配组合、前 1000 项的精确排序及任务取消。候选组合保存上限为 1000 项，实际匹配计算次数仍取决于同题提交数量与内容。1000 名学生提交同一道题时，最多需要检查 499500 个组合；内存与耗时的实际负载测量保持待测试。
+
 ## 200 人考试容量与接口性能验证（2026-12-05）
 
 [PR #59 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47517209249) 的 16 项验证任务全部通过。[容量测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47517209249/job/145665873964) 在托管 CI 环境中，通过实际 HTTP 接口启用和解除 200 人安全考试名单，检查名单去重、全部访问状态 SSE 通知、集中登录、作答保存及提交。200 名学生全部完成考试，HTTP 与传输错误均为 0，200 个 SSE 连接全部收到启用和解除通知。
