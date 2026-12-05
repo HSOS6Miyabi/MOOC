@@ -357,7 +357,7 @@ async fn remove(
     access(&app, &user, id).await?;
     let mut tx = app.db.begin().await?;
     let result = sqlx::query(
-        "UPDATE ai_conversations SET deleted_at=now(),title='' WHERE id=$1 AND deleted_at IS NULL",
+        "UPDATE ai_conversations SET deleted_at=now() WHERE id=$1 AND deleted_at IS NULL",
     )
     .bind(id)
     .execute(&mut *tx)
@@ -366,7 +366,7 @@ async fn remove(
         return Err(missing());
     }
     sqlx::query(
-        "UPDATE ai_messages SET content='',sources='[]',context='{}',response_status=CASE WHEN response_status='pending' THEN 'failed' ELSE response_status END WHERE conversation_id=$1",
+        "UPDATE ai_messages SET response_status='failed' WHERE conversation_id=$1 AND response_status='pending'",
     )
     .bind(id)
     .execute(&mut *tx)
