@@ -171,9 +171,9 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
             .iter()
             .map(|source| json!({"id":source.id,"label":source.label}))
             .collect();
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries})))
+        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":true})))
     } else {
-        Ok(Json(json!({"cas":cas,"ldap":ldap})))
+        Ok(Json(json!({"cas":cas,"ldap":ldap,"local":true})))
     }
 }
 
@@ -481,7 +481,7 @@ async fn upsert(
         || username.trim().is_empty()
         || username.len() > 200
         || username.chars().any(char::is_control)
-        || (source.is_none() && username.to_ascii_lowercase().starts_with("cas:"))
+        || (source.is_none() && ["cas:", "local:", "ldap:", "oidc:"].iter().any(|prefix| username.to_ascii_lowercase().starts_with(prefix)))
     {
         return Err(forbidden());
     }
@@ -490,6 +490,27 @@ async fn upsert(
         |source| format!("cas:{source}:{username}"),
     );
     let identity_source = source.unwrap_or("legacy");
+    upsert_account(app, &account, identity_source, username, attrs, sync_mode).await
+}
+
+pub(crate) async fn upsert_account(
+    app: &App,
+    account: &str,
+    identity_source: &str,
+    username: &str,
+    attrs: HashMap<String, Vec<String>>,
+    sync_mode: &str,
+) -> Result<User> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187, 32)")
+        .execute(&mut *tx)
+        .await?;
+    let alias: Option<User> = sqlx::query_as("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM identity_aliases a JOIN users u ON u.id=a.user_id WHERE a.account_name=$1 AND a.identity_source=$2")
+        .bind(account).bind(identity_source).fetch_optional(&mut *tx).await?;
+    if let Some(user) = alias {
+        tx.commit().await?;
+        return Ok(user);
+    }
     let field = |key: &str| {
         attrs
             .get(key)
@@ -505,7 +526,8 @@ async fn upsert(
         return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
     }
     let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id,identity_source,phone) VALUES($1,$2,COALESCE(NULLIF($3,''),$8),$4,$5,$6,$2,$9,$10) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN 'display_name'=ANY(users.profile_overrides) OR $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN 'email'=ANY(users.profile_overrides) OR $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN 'student_no'=ANY(users.profile_overrides) OR $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN 'department'=ANY(users.profile_overrides) OR $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END,phone=CASE WHEN 'phone'=ANY(users.profile_overrides) OR $7='preserve' THEN users.phone WHEN $7='fill_missing' AND users.phone<>'' THEN users.phone WHEN EXCLUDED.phone='' THEN users.phone ELSE EXCLUDED.phone END WHERE users.identity_source=EXCLUDED.identity_source RETURNING id,username,display_name,email,student_no,department,platform_role")
- .bind(Uuid::new_v4()).bind(&account).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).bind(username).bind(identity_source).bind(field("phone")).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
+ .bind(Uuid::new_v4()).bind(account).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).bind(username).bind(identity_source).bind(field("phone")).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+    tx.commit().await?;
     Ok(user)
 }
 

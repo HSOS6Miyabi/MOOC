@@ -31,6 +31,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
         .merge(crate::identity::routes())
+        .merge(crate::local_accounts::routes())
         .merge(crate::branding::routes())
         .merge(crate::profile::routes())
         .merge(crate::content::routes())

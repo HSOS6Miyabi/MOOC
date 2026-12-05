@@ -23,6 +23,7 @@ mod judging;
 mod knowledge;
 mod learning;
 mod llm;
+mod local_accounts;
 mod mcp;
 mod media;
 mod openapi;

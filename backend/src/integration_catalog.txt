@@ -155,3 +155,4 @@ PATCH /me/profile|Update personal profile fields; institution-assigned identifie
 GET /admin/users/{user}/profile|Read the specified user's profile||
 PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
 GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
+GET /admin/users/{user}/identities|List bound identities for a specified account||

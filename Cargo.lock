@@ -2243,6 +2243,7 @@ dependencies = [
  "pulldown-cmark",
  "quick-xml",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

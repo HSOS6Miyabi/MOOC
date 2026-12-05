@@ -8,7 +8,10 @@ export type ApiPath =
   | "/admin/classrooms"
   | "/admin/collections"
   | "/admin/directory"
+  | "/admin/identity-merge"
   | "/admin/jobs"
+  | "/admin/local-accounts"
+  | "/admin/local-accounts/{name}/password"
   | "/admin/overview"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
@@ -17,6 +20,7 @@ export type ApiPath =
   | "/admin/storage/{id}/test"
   | "/admin/storage/default"
   | "/admin/users"
+  | "/admin/users/{user}/identities"
   | "/admin/users/{user}/profile"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
@@ -63,6 +67,7 @@ export type ApiPath =
   | "/auth/cas/callback"
   | "/auth/cas/callback/{source}"
   | "/auth/ldap"
+  | "/auth/local"
   | "/auth/logout"
   | "/auth/options"
   | "/classes"
@@ -117,6 +122,8 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/local-credentials"
+  | "/me/local-credentials/password"
   | "/me/profile"
   | "/media/encoders"
   | "/openapi.json"
@@ -141,7 +148,10 @@ export interface ApiMethodMap {
   "/admin/classrooms": "GET";
   "/admin/collections": "GET";
   "/admin/directory": "GET";
+  "/admin/identity-merge": "POST";
   "/admin/jobs": "GET";
+  "/admin/local-accounts": "GET" | "POST";
+  "/admin/local-accounts/{name}/password": "POST";
   "/admin/overview": "GET";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
@@ -150,6 +160,7 @@ export interface ApiMethodMap {
   "/admin/storage/{id}/test": "POST";
   "/admin/storage/default": "POST";
   "/admin/users": "GET" | "POST";
+  "/admin/users/{user}/identities": "GET";
   "/admin/users/{user}/profile": "GET" | "PATCH";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
@@ -196,6 +207,7 @@ export interface ApiMethodMap {
   "/auth/cas/callback": "GET";
   "/auth/cas/callback/{source}": "GET";
   "/auth/ldap": "POST";
+  "/auth/local": "POST";
   "/auth/logout": "POST";
   "/auth/options": "GET";
   "/classes": "GET" | "POST";
@@ -250,6 +262,8 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/local-credentials": "GET";
+  "/me/local-credentials/password": "POST";
   "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
