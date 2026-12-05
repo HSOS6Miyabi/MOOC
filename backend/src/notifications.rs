@@ -58,7 +58,7 @@ async fn inbox(
         .await?;
         return Ok(Json(json!({"unread":unread})));
     }
-    let mut rows: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',n.id,'kind',n.kind,'title',n.title,'body',n.body,'class_id',n.class_id,'created_at',n.created_at,'read_at',n.read_at,'author',u.display_name,'author_avatar_asset_id',u.avatar_asset_id) FROM user_notifications n LEFT JOIN site_announcements a ON a.id=n.announcement_id LEFT JOIN users u ON u.id=a.author_id WHERE n.user_id=$1 AND ($2::bigint IS NULL OR n.id<$2) AND (NOT $3 OR n.read_at IS NULL) ORDER BY n.id DESC LIMIT 51")
+    let mut rows: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',n.id,'kind',n.kind,'title',n.title,'body',n.body,'class_id',n.class_id,'created_at',n.created_at,'read_at',n.read_at,'author',u.display_name,'author_avatar_asset_id',u.avatar_asset_id) FROM user_notifications n LEFT JOIN site_announcements a ON a.id=n.announcement_id LEFT JOIN comments c ON n.kind='discussion' AND n.event_key LIKE 'reply:%' AND c.id=retention_uuid(substr(n.event_key,7)) AND NOT c.deleted LEFT JOIN users u ON u.id=COALESCE(a.author_id,c.author_id) WHERE n.user_id=$1 AND ($2::bigint IS NULL OR n.id<$2) AND (NOT $3 OR n.read_at IS NULL) ORDER BY n.id DESC LIMIT 51")
         .bind(user.id).bind(page.before).bind(page.unread.unwrap_or(false)).fetch_all(&app.db).await?;
     let more = rows.len() > 50;
     rows.truncate(50);

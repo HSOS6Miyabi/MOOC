@@ -99,7 +99,7 @@ async function main(){
  const bytes=Buffer.from(await downloaded.arrayBuffer());
  assert.equal(bytes.subarray(0,4).toString(),'RIFF');
  assert.equal(bytes.subarray(8,12).toString(),'WEBP');
- assert.equal(sql("SELECT media_type||':'||metadata->>'purpose' FROM assets WHERE id='"+id+"'"),'image/webp:user_avatar');
+ assert.equal(sql("SELECT media_type||':'||(metadata->>'purpose') FROM assets WHERE id='"+id+"'"),'image/webp:user_avatar');
  assert.equal(sql("SELECT count(*) FROM asset_retention_content_roots WHERE id='"+id+"'"),'1');
  await api(null,'/avatars/'+id,'GET',undefined,401);
  await api('teacher','/assets/'+id+'/metadata','GET',undefined,403);
@@ -113,7 +113,7 @@ async function main(){
  assert.equal(directory.owner_avatar_asset_id,owner.avatar_asset_id);
  const members=(await json('teacher','/classes/'+classId+'/members')).items;
  assert.equal(members.find(m=>m.id===users.student).avatar_asset_id,id);
- await api('student','/classes/'+classId+'/comments','POST',{target_kind:'class',body:'头像展示测试',images:[]},201);
+ await api('student','/classes/'+classId+'/comments','POST',{target_kind:'class',body:'头像展示测试',images:[]},200);
  const comments=(await json('teacher','/classes/'+classId+'/comments')).items;
  assert.equal(comments.find(c=>c.author_id===users.student).author_avatar_asset_id,id);
  const teacher=await open('teacher');

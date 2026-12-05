@@ -789,3 +789,5 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:640px){.profile-summary .user-avatar{width:64px;height:64px}.avatar-profile-actions{gap:8px}.avatar-editor{gap:10px}.avatar-crop-stage{width:min(100%,230px)}}
 
 .ai-message-identity{display:flex;align-items:center;gap:6px}.ai-message.user .ai-message-identity{justify-content:flex-end}.notification-author{font-size:12px;color:#64748b;margin-top:5px}.evaluation-student-name .user-identity{width:100%}.user-identity .user-avatar{flex-shrink:0}.avatar-editor .avatar-picker{cursor:pointer}.avatar-editor .avatar-crop-controls input[type=range]:focus-visible{outline:2px solid #2563eb;outline-offset:3px}
+
+.avatar-editor .avatar-picker{margin:0}.avatar-editor .avatar-crop-controls label{margin:0}.avatar-editor .avatar-crop-controls input[type=range]{margin:0}.avatar-editor-modal .dialog{padding:20px}@media(max-width:640px){.avatar-editor-modal .dialog{padding:14px}.avatar-crop-stage{width:min(100%,210px)}}
