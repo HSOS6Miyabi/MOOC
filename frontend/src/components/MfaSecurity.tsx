@@ -25,10 +25,10 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
   if(!mounted.current)return;
   setStatus(value);
   setMethod(old=>{
-   if(old==='passkey'&&value.factors.some(f=>f.kind==='passkey')&&supportsPasskey())return old;
-   if(old==='totp'&&value.factors.some(f=>f.kind==='totp'))return old;
+   if(old==='passkey'&&value.passkey_available&&value.factors.some(f=>f.kind==='passkey')&&supportsPasskey())return old;
+   if(old==='totp'&&value.totp_available&&value.factors.some(f=>f.kind==='totp'))return old;
    if(old==='recovery'&&value.recovery_remaining>0)return old;
-   return value.factors.some(f=>f.kind==='passkey')&&supportsPasskey()?'passkey':value.factors.some(f=>f.kind==='totp')?'totp':'recovery';
+   return value.passkey_available&&value.factors.some(f=>f.kind==='passkey')&&supportsPasskey()?'passkey':value.totp_available&&value.factors.some(f=>f.kind==='totp')?'totp':'recovery';
   });
  }
  useEffect(()=>{

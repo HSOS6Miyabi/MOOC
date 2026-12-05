@@ -1,29 +1,114 @@
-name: Authentication implementation validation
+name: Multifactor authentication integration
 on:
+  pull_request:
   push:
-    branches: [feature/admin-mfa-passkeys]
-    paths: [backend/src/mfa.rs, backend/src/auth.rs, backend/src/api.rs, backend/src/identity.rs, backend/src/integration.rs, backend/src/main.rs, backend/src/openapi.rs, .github/workflows/mfa-integration.yml]
+    branches: [master, feature/admin-mfa-passkeys]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'Cargo.lock'
+      - '.github/workflows/mfa-integration.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: mfa-integration-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  validate:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-local-development
+          POSTGRES_DB: smartcourse
+        ports: [5432:5432]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse
+      ADMIN_TOKEN: smartcourse-test-administrator-token-only
+      MFA_ADMIN_ENROLLMENT_TOKEN: smartcourse-test-independent-enrollment-token-only
+      ADMIN_MFA_REQUIRED: 'true'
+      PUBLIC_URL: http://localhost:5178
+      BIND_ADDRESS: 127.0.0.1:18431
+      STORAGE_PATH: .local/mfa-storage
+      SMARTCOURSE_VISUAL_DIR: .local/mfa-visual
+      PLAYWRIGHT_VERSION: 1.65.2
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Format Rust sources
+        with:
+          shared-key: mfa
+          cache-on-failure: true
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Compile authentication service and run unit tests
         run: |
-          cargo fmt --all
-          python3 - <<'PY'
-          import base64, subprocess, pathlib
-          for name in subprocess.check_output(["git","diff","--name-only"],text=True).splitlines():
-              encoded=base64.b64encode(pathlib.Path(name).read_bytes()).decode()
-              parts=[encoded[i:i+4000] for i in range(0,len(encoded),4000)]
-              for i,part in enumerate(parts): print(f"FORMATTED {name} {i+1}/{len(parts)} {part}")
-          PY
-      - name: Compile and test Rust
-        run: |
-          cargo check --workspace --locked
+          cargo fmt --all -- --check
           cargo test --workspace --locked mfa::tests
+          cargo build --workspace --locked
+      - name: Validate generated API and TypeScript
+        run: |
+          mkdir -p .local
+          target/debug/smartcourse openapi > .local/mfa-openapi.json
+          node frontend/scripts/generate-api-types.mjs .local/mfa-openapi.json frontend/src/lib/openapi.generated.ts --check
+          cd frontend
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm exec tsc -b
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            .local/playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+      - name: Install browser and database client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client fonts-noto-cjk
+          if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
+            npm install --prefix .local/playwright playwright@$PLAYWRIGHT_VERSION
+          fi
+          .local/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Start API and browser application
+        run: |
+          echo "MFA_TOTP_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          mkdir -p .local/mfa-storage
+      - name: Run service and authentication scenarios
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+        run: |
+          nohup target/debug/smartcourse > .local/mfa-api.log 2>&1 &
+          (cd frontend && nohup env SMARTCOURSE_API_TARGET=http://127.0.0.1:18431 pnpm exec vite --host 127.0.0.1 --port 5178 --strictPort > ../.local/mfa-vite.log 2>&1 &)
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:18431/api/v1/health >/dev/null && curl -fsS http://localhost:5178/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18431/api/v1/health
+          node frontend/tests/mfa_e2e.cjs
+      - name: Archive authentication results and masked screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: mfa-verification
+          path: |
+            .local/mfa-visual/
+            .local/mfa-api.log
+            .local/mfa-vite.log
+          if-no-files-found: warn

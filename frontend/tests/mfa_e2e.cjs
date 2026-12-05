@@ -1,0 +1,157 @@
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const assert=require('node:assert/strict');
+const {createHmac,createHash,randomBytes,randomUUID}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const fs=require('node:fs');
+const path=require('node:path');
+const origin=process.env.PUBLIC_URL||'http://localhost:5178';
+const output=process.env.SMARTCOURSE_VISUAL_DIR||'.local/mfa-visual';
+const admin=process.env.ADMIN_TOKEN;
+const enrollment=process.env.MFA_ADMIN_ENROLLMENT_TOKEN;
+const results=[];
+fs.mkdirSync(output,{recursive:true});
+function check(name,condition){assert.ok(condition,name);results.push(name);console.log('PASS',name);}
+function sql(statement){return execFileSync('psql',[process.env.DATABASE_URL,'-v','ON_ERROR_STOP=1','-Atq','-c',statement],{encoding:'utf8'}).trim();}
+function quoted(value){return "'"+String(value).replaceAll("'","''")+"'";}
+function totp(secret,step){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits=0,n=0;const bytes=[];for(const char of secret){n=(n<<5)|alphabet.indexOf(char);bits+=5;if(bits>=8){bits-=8;bytes.push((n>>bits)&255);}}const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(step));const mac=createHmac('sha1',Buffer.from(bytes)).update(counter).digest();return String((mac.readUInt32BE(mac[19]&15)&0x7fffffff)%1000000).padStart(6,'0');}
+async function api(context,url,method='GET',data,headers={}){
+ return context.request.fetch(origin+'/api/v1'+url,{method,data,headers:{Origin:origin,...headers},failOnStatusCode:false});
+}
+async function expectStatus(response,status,label){check(label,response.status()===status);}
+async function capture(page,name){
+ for(const width of [1440,390,320]){
+  await page.setViewportSize({width,height:width===1440?900:740});
+  await page.evaluate(()=>document.fonts.ready);
+  const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,dialog:[...document.querySelectorAll('dialog[open]')].every(d=>d.getBoundingClientRect().width<=innerWidth+1)}));
+  check(name+' responsive '+width,layout.scroll<=width+1&&layout.dialog);
+  const data=await page.screenshot({path:path.join(output,name+'-'+width+'.jpg'),type:'jpeg',quality:68,animations:'disabled',mask:[page.locator('input[type=password]'),page.locator('input[readonly]'),page.locator('.mfa-code-grid'),page.locator('input[autocomplete=one-time-code]')]});
+  if(width!==320){const encoded=data.toString('base64');const parts=encoded.match(/.{1,6000}/g);parts.forEach((part,i)=>console.log('MFA_VISUAL '+name+'-'+width+' '+(i+1)+'/'+parts.length+' '+part));}
+ }
+ await page.setViewportSize({width:1440,height:900});
+}
+async function login(page,context){
+ const response=await api(context,'/auth/admin','POST',{token:admin});
+ await expectStatus(response,200,'primary authentication');
+ await page.goto(origin);
+}
+async function cookie(context){return (await context.cookies(origin)).find(c=>c.name==='smartcourse_session')?.value;}
+async function state(context){const r=await api(context,'/me/mfa');assert.equal(r.status(),200);return r.json();}
+(async()=>{
+ const browser=await chromium.launch({headless:true});
+ try{
+  const context=await browser.newContext({viewport:{width:1440,height:900}});
+  const page=await context.newPage();page.setDefaultTimeout(25000);
+  const cdp=await context.newCDPSession(page);await cdp.send('WebAuthn.enable');
+  const auth=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  await login(page,context);
+  await page.getByRole('heading',{name:'设置多因素认证'}).waitFor();
+  const oldSession=await cookie(context);
+  const pending=await state(context);
+  check('admin first-factor session restricted',pending.required&&!pending.verified&&pending.factors.length===0);
+  await expectStatus(await api(context,'/classes'),428,'unverified admin cannot read classes');
+  await expectStatus(await api(context,'/classes','POST',{name:'Blocked'}),428,'unverified admin cannot write');
+  await expectStatus(await api(context,'/me/mfa/passkey/start','POST',{name:'Test',enrollment_token:'incorrect'}),403,'enrollment secret required');
+  await expectStatus(await api(context,'/me/mfa/passkey/start','POST',{name:'Test',enrollment_token:enrollment},{Origin:'https://invalid.example'}),403,'foreign origin denied');
+  await capture(page,'enroll');
+  await page.getByLabel('管理员 MFA 登记密钥').fill(enrollment);
+  await page.getByLabel('认证方式名称（可选）').fill('工作电脑 Passkey');
+  await page.getByRole('button',{name:'添加 Passkey',exact:true}).click();
+  await page.locator('.shell').waitFor();
+  let current=await state(context);
+  check('real WebAuthn registration with user verification',current.verified&&current.fresh&&current.factors.length===1&&current.factors[0].kind==='passkey');
+  check('authenticator generated credential',(await cdp.send('WebAuthn.getCredentials',{authenticatorId:auth.authenticatorId})).credentials.length===1);
+  check('initial verification rotates session',await cookie(context)!==oldSession);
+  const old=await fetch(origin+'/api/v1/me',{headers:{Cookie:'smartcourse_session='+oldSession}});
+  check('old session revoked',old.status===401);
+  await expectStatus(await api(context,'/me/mfa/factors/'+current.factors[0].id,'DELETE'),400,'last factor cannot be removed');
+  await page.getByRole('button',{name:'个人资料',exact:true}).click();
+  await page.getByRole('heading',{name:'已登记的认证方式'}).waitFor();
+  await page.getByLabel('认证方式名称（可选）').fill('手机验证器');
+  await page.getByRole('button',{name:'添加动态验证码',exact:true}).click();
+  const secret=await page.getByLabel('身份验证器密钥').inputValue();
+  check('TOTP enrollment secret returned only for enrollment',/^[A-Z2-7]{32}$/.test(secret));
+  await capture(page,'totp-enroll');
+  const step=Math.floor(Date.now()/30000);
+  const code=totp(secret,step);
+  await page.getByLabel('6 位动态验证码').fill(code);
+  await page.getByRole('button',{name:'确认登记',exact:true}).click();
+  await page.getByRole('button',{name:'移除 手机验证器'}).waitFor();
+  current=await state(context);
+  check('TOTP enrolled',current.factors.some(f=>f.kind==='totp'));
+  check('factor status excludes secrets',!JSON.stringify(current).includes(secret)&&current.factors.every(f=>!('secret' in f)&&!('credential' in f)));
+  await page.getByRole('button',{name:'生成恢复码',exact:true}).click();
+  await page.locator('.mfa-code-grid code').last().waitFor();
+  const codes=await page.locator('.mfa-code-grid code').allTextContents();
+  check('eight unique recovery codes',codes.length===8&&new Set(codes).size===8&&codes.every(c=>/^[A-Za-z0-9_-]{22}$/.test(c)));
+  await capture(page,'account-security');
+  await page.getByRole('button',{name:'已保存',exact:true}).click();
+  const me=await (await api(context,'/me')).json();
+  check('recovery digests stored',Number(sql("SELECT count(*) FROM mfa_recovery_codes WHERE user_id="+quoted(me.user.id)))===8);
+  await expectStatus(await api(context,'/integrations/tokens','POST',{name:'blocked',expires_days:30}),400,'MFA admin cannot issue integration token');
+  const bearer='sc_'+randomBytes(32).toString('hex');
+  sql("INSERT INTO integration_tokens(id,user_id,name,token_hash,expires_at) VALUES ("+quoted(randomUUID())+","+quoted(me.user.id)+",'MFA test',"+quoted(createHash('sha256').update(bearer).digest('hex'))+",now()+interval '1 hour')");
+  check('existing bearer cannot bypass MFA',(await fetch(origin+'/api/v1/classes',{headers:{Authorization:'Bearer '+bearer}})).status===403);
+  await api(context,'/auth/logout','POST',{});
+  await login(page,context);
+  await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
+  await capture(page,'verify');
+  await expectStatus(await api(context,'/me/mfa/verify/totp','POST',{code}),400,'TOTP replay rejected');
+  const other=await browser.newContext();
+  await expectStatus(await api(other,'/auth/admin','POST',{token:admin}),200,'second pending session');
+  const start=await (await api(context,'/me/mfa/verify/passkey/start','POST',{})).json();
+  await expectStatus(await api(other,'/me/mfa/verify/passkey/finish','POST',{challenge_id:start.challenge_id,credential:{}}),400,'challenge bound to session');
+  await other.close();
+  let credential;
+  const captureAssertion=async route=>{credential=route.request().postDataJSON();await route.continue();};
+  await page.route('**/me/mfa/verify/passkey/finish',captureAssertion);
+  await page.getByRole('button',{name:'使用 Passkey 验证',exact:true}).click();
+  await page.locator('.shell').waitFor();
+  await page.unroute('**/me/mfa/verify/passkey/finish',captureAssertion);
+  check('real WebAuthn signature authentication',(await state(context)).verified);
+  await expectStatus(await api(context,'/me/mfa/verify/passkey/finish','POST',credential),400,'WebAuthn challenge replay rejected');
+  const session=await cookie(context);
+  sql("UPDATE sessions SET mfa_verified_at=now()-interval '11 minutes' WHERE token="+quoted(session));
+  await expectStatus(await api(context,'/classes'),200,'verified session retains read access');
+  await expectStatus(await api(context,'/classes','POST',{name:'Blocked stale'}),428,'stale MFA blocks management write');
+  const title='MFA 管理操作验证';
+  await page.getByRole('button',{name:'创建教学班',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'创建教学班'});
+  await dialog.getByLabel('教学班名称').fill(title);
+  await dialog.getByRole('button',{name:'创建教学班',exact:true}).click();
+  const verify=page.getByRole('dialog',{name:'确认身份'});
+  await verify.waitFor();
+  await verify.getByRole('button',{name:'使用 Passkey 验证',exact:true}).waitFor();
+  await capture(page,'stepup');
+  await verify.getByRole('button',{name:'取消操作',exact:true}).click();
+  await verify.waitFor({state:'hidden'});
+  check('cancelled management operation not executed',Number(sql('SELECT count(*) FROM classes WHERE name='+quoted(title)))===0);
+  await dialog.getByRole('button',{name:'创建教学班',exact:true}).click();
+  await verify.getByRole('button',{name:'使用 Passkey 验证',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.getByRole('heading',{name:title,exact:true}).waitFor();
+  check('step-up resumes management operation exactly once',Number(sql('SELECT count(*) FROM classes WHERE name='+quoted(title)))===1);
+  await api(context,'/auth/logout','POST',{});
+  await login(page,context);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
+  const future=Math.floor(Date.now()/30000)+1;
+  await expectStatus(await api(context,'/me/mfa/verify/totp','POST',{code:totp(secret,future)}),200,'valid TOTP verifies pending session');
+  check('TOTP grants verified session',(await state(context)).verified);
+  await api(context,'/auth/logout','POST',{});
+  await login(page,context);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
+  await page.getByRole('button',{name:'恢复码',exact:true}).click();
+  await page.getByLabel('一次性恢复码').fill(codes[0]);
+  await page.getByRole('button',{name:'确认验证',exact:true}).click();
+  await page.locator('.shell').waitFor();
+  check('recovery code consumed',(await state(context)).recovery_remaining===7);
+  await api(context,'/auth/logout','POST',{});
+  await login(page,context);await page.getByRole('heading',{name:'验证身份',exact:true}).waitFor();
+  await expectStatus(await api(context,'/me/mfa/verify/recovery','POST',{code:codes[0]}),400,'recovery code replay denied');
+  let limited=false;
+  for(let i=0;i<13;i++){const response=await api(context,'/me/mfa/verify/recovery','POST',{code:'x'.repeat(22)});if(response.status()===429){limited=true;break;}assert.equal(response.status(),400);}
+  check('repeated failures rate limited',limited);
+  execFileSync('target/debug/smartcourse',['mfa-reset',me.user.username],{stdio:'pipe'});
+  await expectStatus(await api(context,'/me'),401,'operator reset revokes sessions');
+  await login(page,context);await page.getByRole('heading',{name:'设置多因素认证'}).waitFor();
+  current=await state(context);check('reset preserves mandatory admin enrollment',current.required&&!current.verified&&!current.factors.length&&current.recovery_remaining===0);
+  console.log('MFA checks: '+results.length);
+ }finally{await browser.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({passed:results.length,checks:results},null,2));}
+})().catch(error=>{console.error(error);process.exitCode=1;});
