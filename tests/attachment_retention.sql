@@ -11,6 +11,7 @@ DECLARE
     v_live_item uuid := gen_random_uuid();
     v_comment uuid := gen_random_uuid();
     v_reply uuid := gen_random_uuid();
+    v_leaf uuid := gen_random_uuid();
     v_exam uuid := gen_random_uuid();
     v_attempt uuid := gen_random_uuid();
     v_question uuid := gen_random_uuid();
@@ -79,6 +80,8 @@ BEGIN
     INSERT INTO comments(id,class_id,author_id,body,target_kind)
     VALUES(v_comment,v_class,v_student,'Deleted comment','class');
     INSERT INTO comment_images(comment_id,asset_id) VALUES(v_comment,v_comment_image);
+    INSERT INTO comments(id,class_id,author_id,body,target_kind,deleted,deleted_at)
+    VALUES(v_leaf,v_class,v_student,'Expired standalone comment','class',true,v_now-interval '91 days');
     INSERT INTO comments(id,class_id,author_id,parent_id,body,target_kind)
     VALUES(v_reply,v_class,v_student,v_comment,'Retained reply','class');
 
@@ -183,8 +186,13 @@ BEGIN
     IF NOT EXISTS(SELECT 1 FROM comments WHERE id=v_reply AND parent_id=v_comment AND NOT deleted) THEN
         RAISE EXCEPTION 'Deleting a parent comment must preserve its active replies';
     END IF;
-    IF EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=v_chat) THEN
-        RAISE EXCEPTION 'Expired conversation messages must be erased';
+    IF EXISTS(SELECT 1 FROM comments WHERE id=v_leaf) THEN
+        RAISE EXCEPTION 'An expired standalone comment must be removed';
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=v_chat AND role='user')
+        OR EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=v_chat
+            AND (content<>'' OR sources<>'[]' OR context<>'{}')) THEN
+        RAISE EXCEPTION 'Expiry must erase conversation contents and preserve request statistics';
     END IF;
     IF EXISTS(SELECT 1 FROM item_revisions WHERE item_id=v_item)
         OR EXISTS(SELECT 1 FROM item_revision_images WHERE item_id=v_item)

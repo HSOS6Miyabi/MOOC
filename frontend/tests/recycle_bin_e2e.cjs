@@ -29,7 +29,11 @@ async function open(role,viewport){
 async function layout(page,name){
  await capture(page,name);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' page has no horizontal overflow');
+ assert.equal(await page.getByRole('button',{name:'问 AI',exact:true}).count(),0,'recycle page leaves room for restore controls');
  const rows=page.locator('.responsive-record-table tbody tr');
+ for(const time of await page.locator('time').all()){
+  assert.match(await time.innerText(),/^\d{4}\/\d{2}\/\d{2}\s\d{2}:\d{2}$/,'Chinese 24-hour date format');
+ }
  for(const row of await rows.all()){
   assert.ok(await row.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1;}),name+' row fits viewport');
  }

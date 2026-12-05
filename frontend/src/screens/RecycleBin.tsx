@@ -17,6 +17,8 @@ const kinds={
 type Kind=keyof typeof kinds;
 type Entry={kind:Kind;id:string;title:string;scope:string;deleted_at:string;purge_after:string;restorable:boolean};
 type Response={items:Entry[];has_more:boolean;retention_days:number};
+const dateFormat=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function timeLabel(value:string){return dateFormat.format(new Date(value));}
 
 export default function RecycleBin(){
  const [kind,setKind]=useState(''),[offset,setOffset]=useState(0),[revision,setRevision]=useState(0);
@@ -29,7 +31,7 @@ export default function RecycleBin(){
   if(kind)params.set('kind',kind);
   void request<Response>(('/recycle-bin?'+params.toString()) as ApiRequestPath,'GET',undefined,controller.signal)
    .then(value=>{if(!controller.signal.aborted)setData(value);})
-   .catch(e=>{if(!controller.signal.aborted)setError((e as Error).message);})
+   .catch(e=>{if(!controller.signal.aborted){setData(null);setError((e as Error).message);}})
    .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return ()=>controller.abort();
  },[kind,offset,revision]);
@@ -59,15 +61,15 @@ export default function RecycleBin(){
      <option value="">全部类型</option>{Object.entries(kinds).map(([key,label])=><option value={key} key={key}>{label}</option>)}
     </select></label>
    </div>
-   {loading?<p role="status" className="muted">正在读取回收站…</p>:!data?.items.length?<Empty><Trash2 size={24}/><span>回收站没有符合条件的内容。</span></Empty>:
+   {loading?<p role="status" className="muted">正在读取回收站…</p>:!data?.items.length?<Empty><Trash2 size={24}/><span>{error?'暂时无法读取回收站。':'回收站没有符合条件的内容。'}</span></Empty>:
     <div className="table-scroll admin-records" role="region" aria-label="回收站内容" tabIndex={0}>
      <table className="responsive-record-table" role="table">
       <thead role="rowgroup"><tr role="row"><th role="columnheader">名称 / 类型</th><th role="columnheader">所属位置</th><th role="columnheader">删除时间</th><th role="columnheader">预计清理时间</th><th role="columnheader">操作</th></tr></thead>
       <tbody role="rowgroup">{data.items.map(entry=><tr role="row" key={entry.kind+':'+entry.id}>
        <td role="cell" data-label="名称 / 类型"><strong style={{overflowWrap:'anywhere'}}>{entry.title}</strong><small>{kinds[entry.kind]}</small></td>
        <td role="cell" data-label="所属位置">{entry.scope}</td>
-       <td role="cell" data-label="删除时间">{new Date(entry.deleted_at).toLocaleString()}</td>
-       <td role="cell" data-label="预计清理时间">{new Date(entry.purge_after).toLocaleString()}</td>
+       <td role="cell" data-label="删除时间"><time dateTime={entry.deleted_at}>{timeLabel(entry.deleted_at)}</time></td>
+       <td role="cell" data-label="预计清理时间"><time dateTime={entry.purge_after}>{timeLabel(entry.purge_after)}</time></td>
        <td role="cell" data-label="操作">{entry.restorable?<button type="button" className="secondary" aria-label={'恢复 '+entry.title} disabled={!!busy} onClick={()=>void restore(entry)}><RotateCcw size={15}/>{busy===entry.id?'恢复中…':'恢复'}</button>:<span className="muted">先恢复所属内容</span>}</td>
       </tr>)}</tbody>
      </table>

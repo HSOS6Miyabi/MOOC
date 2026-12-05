@@ -275,6 +275,8 @@ BEGIN
         WHERE c.purged_at IS NULL AND ((c.deleted AND c.deleted_at<=cutoff)
             OR EXISTS (SELECT 1 FROM items i WHERE i.id=c.item_id AND i.purged_at IS NOT NULL));
     DELETE FROM comment_images x USING comments c WHERE x.comment_id=c.id AND c.purged_at IS NOT NULL;
+    DELETE FROM comments c WHERE c.purged_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM comments child WHERE child.parent_id=c.id);
 
     UPDATE assessments e SET purged_at=now(),questions='[]'
         WHERE e.deleted AND e.purged_at IS NULL AND e.deleted_at<=cutoff
@@ -285,7 +287,11 @@ BEGIN
     DELETE FROM teaching_drafts WHERE deleted_at<=cutoff AND applied IS NULL;
     UPDATE ai_conversations SET purged_at=now(),title=''
         WHERE deleted_at<=cutoff AND purged_at IS NULL;
-    DELETE FROM ai_messages m USING ai_conversations c WHERE m.conversation_id=c.id AND c.purged_at IS NOT NULL;
+    -- Preserve aggregate request statistics while erasing expired message contents.
+    UPDATE ai_messages m SET content='',sources='[]',context='{}',
+        response_status=CASE WHEN response_status='pending' THEN 'failed' ELSE response_status END
+        FROM ai_conversations c WHERE m.conversation_id=c.id AND c.purged_at IS NOT NULL
+            AND (m.content<>'' OR m.sources<>'[]' OR m.context<>'{}' OR m.response_status='pending');
 
     -- Trace from business references and temporary upload/restore protection.
     -- UNION terminates even when an original and its compatibility version refer to one another.
@@ -314,7 +320,12 @@ BEGIN
                          ELSE COALESCE(a.recycle_at,now())+make_interval(days=>recycle_days::integer) END,
         metadata=CASE WHEN a.id IN (SELECT id FROM live) THEN metadata-'retention'
                       ELSE metadata||jsonb_build_object('retention','unlinked') END
-    WHERE a.recycle_at IS NOT NULL OR a.id NOT IN (SELECT id FROM live);
+    WHERE (a.recycle_at IS NULL AND a.id NOT IN (SELECT id FROM live))
+       OR (a.recycle_at IS NOT NULL AND (
+            a.id IN (SELECT id FROM live)
+            OR a.id IN (SELECT id FROM expired)
+            OR a.purge_after IS DISTINCT FROM a.recycle_at+make_interval(days=>recycle_days::integer)
+       ));
 
     -- Other recoverable assets can still depend on a due asset. Preserve their
     -- dependencies until the final recoverable reference expires.

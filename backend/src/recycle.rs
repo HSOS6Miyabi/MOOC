@@ -77,6 +77,11 @@ async fn list(
     let days = crate::runtime_settings::load(&app)
         .await?
         .number("ASSET_RECYCLE_DAYS");
+    let conversation_allowed = match crate::assistant::permitted(&app, &user).await {
+        Ok(()) => true,
+        Err(Error(StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN, _)) => false,
+        Err(error) => return Err(error),
+    };
     let offset = options.offset.unwrap_or(0).max(0);
     let query = format!(
         r#"SELECT jsonb_build_object(
@@ -90,6 +95,7 @@ async fn list(
         LEFT JOIN classes c ON c.id=r.class_id
         LEFT JOIN collections k ON k.id=r.collection_id
         WHERE ({VISIBLE}) AND ($3::text IS NULL OR r.kind=$3)
+            AND ($6 OR r.kind<>'conversation')
         ORDER BY r.deleted_at DESC,r.kind,r.id LIMIT 51 OFFSET $4"#
     );
     let items: Vec<Value> = sqlx::query_scalar(&query)
@@ -98,6 +104,7 @@ async fn list(
         .bind(kind)
         .bind(offset)
         .bind(days)
+        .bind(conversation_allowed)
         .fetch_all(&app.db)
         .await?;
     Ok(Json(json!({
@@ -114,6 +121,9 @@ async fn restore(
 ) -> Result<Json<Value>> {
     let user = user(&app, &headers).await?;
     let admin = user.platform_role == "admin";
+    if kind == "conversation" {
+        crate::assistant::permitted(&app, &user).await?;
+    }
     if kind == "asset" {
         let restored: bool = sqlx::query_scalar("SELECT restore_asset_tree($1,$2,$3)")
             .bind(id)

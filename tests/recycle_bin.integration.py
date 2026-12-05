@@ -16,7 +16,7 @@ ORIGIN = "http://localhost:5173"
 DB = os.environ["DATABASE_URL"]
 users = {role: str(uuid.uuid4()) for role in ("teacher", "student", "outsider", "admin")}
 tokens = {role: uuid.uuid4().hex for role in users}
-ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item")}
+ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job")}
 files = []
 worker = None
 checks = 0
@@ -136,6 +136,17 @@ def main():
     check(ids["comment"] in listed("teacher", "comment"), "class teacher can restore a class comment")
     check(ids["conversation"] not in listed("teacher", "conversation"), "private AI messages remain owner-only")
     check(ids["conversation"] not in listed("admin", "conversation"), "administrator cannot inspect private AI conversations")
+    # Ordinary examinations also disable the AI conversation interface.
+    sql(f"""
+        INSERT INTO assessments(id,class_id,title,mode,config,published)
+        VALUES('{ids['ordinary_exam']}','{ids['class']}','Ordinary exam','exam','{{"restrict_browser":false}}',true);
+        INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,session_token)
+        VALUES('{ids['ordinary_attempt']}','{ids['ordinary_exam']}','{users['student']}','working','[]',now()+interval '1 hour','retention-test');
+    """)
+    check(not listed("student", "conversation"), "AI conversation titles are hidden during ordinary exams")
+    restore("conversation", "student", 400)
+    check(ids["comment"] in listed("student", "comment"), "ordinary exams retain non-AI recycle access")
+    sql(f"DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}'; DELETE FROM assessments WHERE id='{ids['ordinary_exam']}';")
     check(not listed("teacher", "item")[ids["item"]]["restorable"], "child cannot be restored before its collection")
     restore("item", expected=400)
     restore("collection")
@@ -159,6 +170,10 @@ def main():
     check(sql(f"SELECT count(*) FROM assets WHERE id='{unique}'") == "0", "expired unique attachment database record removed")
     check(sql(f"SELECT count(*) FROM assets WHERE id='{shared}'") == "1", "shared attachment retained")
     restore("item", expected=404)
+    sql(f"INSERT INTO jobs(id,kind,payload,owner_id,status) VALUES('{ids['media_job']}','document',jsonb_build_object('asset_id','{unique}'),'{users['teacher']}','failed')")
+    retry = call(f"/jobs/{ids['media_job']}/retry", method="POST", body={}, expected=400)
+    check("文件" in retry["error"], "retry rejects expired attachment with a useful error")
+    check(sql(f"SELECT status FROM jobs WHERE id='{ids['media_job']}'") == "failed", "expired attachment task remains failed")
     with open(STORAGE.parent / "recycle-worker.log", "wb") as log:
         worker = subprocess.Popen([str(BINARY), "worker"], env=dict(os.environ, WORKER_ROLE="media", STORAGE_PATH=str(STORAGE)),
                                   stdout=log, stderr=subprocess.STDOUT)
@@ -185,7 +200,9 @@ finally:
         DELETE FROM teaching_drafts WHERE id='{ids['draft']}';
         DELETE FROM class_faq WHERE id='{ids['faq']}';
         DELETE FROM question_bank WHERE id='{ids['question']}';
-        DELETE FROM assessments WHERE id='{ids['assessment']}';
+        DELETE FROM jobs WHERE id='{ids['media_job']}';
+        DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}';
+        DELETE FROM assessments WHERE id IN ('{ids['assessment']}','{ids['ordinary_exam']}');
         DELETE FROM comment_images WHERE comment_id='{ids['comment']}';
         DELETE FROM comments WHERE id='{ids['comment']}';
         DELETE FROM item_images WHERE item_id IN ('{ids['item']}','{ids['shared_item']}');

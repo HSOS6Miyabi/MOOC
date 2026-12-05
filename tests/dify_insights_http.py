@@ -228,7 +228,8 @@ def run():
     assert recovered["messages"][-1]["content"] == "message-54"
     call(history_path + "/" + paged, student, "DELETE")
     sql(f"UPDATE ai_conversations SET deleted_at=now()-interval '91 days' WHERE id='{paged}'; SELECT maintain_asset_retention(24,90)")
-    assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}'").strip() == "0"
+    assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}' AND (content<>'' OR sources<>'[]'::jsonb OR context<>'{{}}'::jsonb)").strip() == "0"
+    assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}' AND role='user'").strip() == "27"
     assert not any(c["id"] == paged for c in call("/recycle-bin?kind=conversation", student)["items"])
     previous = state["retrieval"]
     ask(cid, "FORCE_DENY")
