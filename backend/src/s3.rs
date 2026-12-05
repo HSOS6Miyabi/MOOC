@@ -357,7 +357,8 @@ impl Provider {
                             next_region = value;
                         }
                     }
-                    if let Some(endpoint) = redirect.endpoint.filter(|value| !value.trim().is_empty())
+                    if let Some(endpoint) =
+                        redirect.endpoint.filter(|value| !value.trim().is_empty())
                     {
                         self.redirect_endpoint(&url, &endpoint, key)?
                     } else if next_region != region {
