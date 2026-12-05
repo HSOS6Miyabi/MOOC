@@ -614,6 +614,10 @@ COMMIT;
     Assert-Status $snapshotOldSessionDetail 409 'previous session loses edit access after session reset'
     $accessConflictEvents = [int](Invoke-DbSql -Sql "SELECT count(*) FROM exam_events WHERE attempt_id='$snapshotAttemptId' AND kind='device_conflict' AND details->>'source'='attempt_access';")
     Assert-True ($accessConflictEvents -eq 1) 'stale session access conflict is recorded on the server'
+    $staleSessionSave = Invoke-Api -Method PATCH -Path "/api/v1/attempts/$snapshotAttemptId/answers" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{} }
+    Assert-Status $staleSessionSave 409 'revoked login cannot save after a teacher resets the session'
+    $staleSessionSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$snapshotAttemptId/submit" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{} }
+    Assert-Status $staleSessionSubmit 409 'revoked login cannot submit after a teacher resets the session'
     $snapshotCookie = $studentAAltCookie
 
     $snapshotDetail1 = Invoke-Api -Method GET -Path "/api/v1/attempts/$snapshotAttemptId" -Cookie $snapshotCookie
@@ -627,6 +631,8 @@ COMMIT;
     }
     $snapshotUpdatedConfig = $snapshotConfig.Clone()
     $snapshotUpdatedConfig.random_count = 1
+    $snapshotUpdatedConfig.release_scores = $true
+    $snapshotUpdatedConfig.answer_release_at = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('O')
     $replacementQuestion = New-SingleQuestion -Id 'replacement-question' -Prompt 'Updated question after attempt start' -Answer 'replacement-question-correct' -Points 1
     $snapshotUpdatedBody = New-AssessmentBody -Title 'Updated examination revision' -Mode 'exam' -Config $snapshotUpdatedConfig -Questions @($replacementQuestion)
     $snapshotUpdate = Invoke-Api -Method PATCH -Path "/api/v1/assessments/$snapshotId" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $snapshotUpdatedBody
@@ -656,6 +662,11 @@ COMMIT;
     $snapshotSubmitBody = @{ version = 2; answers = $snapshotAnswers }
     $snapshotSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$snapshotAttemptId/submit" -Cookie $snapshotCookie -Origin $AllowedOrigin -Body $snapshotSubmitBody
     Assert-Status $snapshotSubmit 200 'student submits an examination attempt'
+    $embargoedAttempt = Invoke-Api -Method GET -Path "/api/v1/attempts/$snapshotAttemptId" -Cookie $snapshotCookie
+    Assert-Status $embargoedAttempt 200 'submitted examination status remains accessible'
+    Assert-True ($null -eq $embargoedAttempt.Json.score -and @($embargoedAttempt.Json.questions).Count -eq 0 -and @($embargoedAttempt.Json.answers.Keys).Count -eq 0) 'early answer and score release settings cannot disclose examination data while the exam remains open'
+    $embargoedList = Invoke-Api -Method GET -Path "/api/v1/assessments/$snapshotId/attempts" -Cookie $snapshotCookie
+    Assert-True ($null -eq $embargoedList.Json.items[0].score) 'attempt history also withholds examination scores until closing'
     $snapshotDbBeforeDuplicate = Invoke-DbSql -Sql "SELECT status||'|'||version::text||'|'||grading_revision::text||'|'||submitted_at::text FROM attempts WHERE id='$snapshotAttemptId';"
     Assert-True ($snapshotDbBeforeDuplicate.StartsWith('graded|')) 'objective answers are automatically graded after submission'
     $duplicateSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$snapshotAttemptId/submit" -Cookie $snapshotCookie -Origin $AllowedOrigin -Body @{}
@@ -736,6 +747,27 @@ COMMIT;
     }
     $maliciousZip = Invoke-CodeZipImport -AttemptId $privateAttemptId -QuestionId 'private-java' -EntryName '../Evil.java' -Source 'public class Evil {}' -Cookie $studentACookie
     Assert-True ($maliciousZip.Status -eq 400 -and $maliciousZip.Body.Contains('Java 文件路径无效')) 'Java ZIP import rejects parent-directory traversal entries'
+
+    $strictExamBody = ConvertFrom-Json -AsHashtable -InputObject (ConvertTo-Json -InputObject $privateBody -Depth 40)
+    $strictExamBody.title = 'Examination with private Java dependencies'
+    $strictExamBody.mode = 'exam'
+    $strictExamBody.config = @{duration_minutes=15; max_attempts=1}
+    $strictExamCreate = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/assessments" -Cookie $teacherCookie -Origin $AllowedOrigin -Body $strictExamBody
+    Assert-Status $strictExamCreate 200 'teacher creates a strict examination with private Java dependencies'
+    $strictExamId = [string]$strictExamCreate.Json.id
+    $strictStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$strictExamId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
+    Assert-Status $strictStart 200 'student starts strict examination'
+    $strictAttemptId = [string]$strictStart.Json.attempt_id
+    $strictDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$strictAttemptId" -Cookie $studentBCookie
+    Assert-True ($strictDetail.Json.config.restrict_browser -eq $true -and $strictDetail.Json.config.disable_copy_paste -eq $true -and $strictDetail.Json.config.require_fullscreen -eq $true -and $strictDetail.Json.config.single_session -eq $true) 'new examination defaults enable all browser and session protections'
+    $strictJava = @($strictDetail.Json.questions | Where-Object { $_.id -eq 'private-java' })[0]
+    Assert-True ($strictJava.public_run_allowed -eq $false -and -not $strictJava.ContainsKey('dependencies')) 'private teacher source stays unavailable to interactive runs'
+    $strictRun = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/run" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{question_id='private-java'; files=@(@{name='Main.java';content='public class Main {}'}); stdin=''}
+    Assert-Status $strictRun 400 'direct Java run cannot include private teacher source during an examination'
+    $strictImport = Invoke-CodeZipImport -AttemptId $strictAttemptId -QuestionId 'private-java' -EntryName 'Main.java' -Source 'public class Main {}' -Cookie $studentBCookie
+    Assert-Status $strictImport 403 'direct ZIP import is forbidden when examination clipboard restrictions apply'
+    $strictSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/submit" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{version=0;answers=@{}}
+    Assert-Status $strictSubmit 200 'strict examination still permits normal submission'
 
     $privateAnswers = @{
         'private-choice' = 'private-choice-option-a'
@@ -903,7 +935,7 @@ COMMIT;
     Assert-Status $secureOtherCreate 200 'teacher creates a second secure examination for conflict and scheduling tests'
     $secureOtherId = [string]$secureOtherCreate.Json.id
 
-    $scheduledStartTime = [DateTimeOffset]::UtcNow.AddSeconds(5)
+    $scheduledStartTime = [DateTimeOffset]::UtcNow.AddSeconds(10)
     $scheduledEndTime = [DateTimeOffset]::UtcNow.AddMinutes(10)
     $scheduledSecure = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ starts_at = $scheduledStartTime.ToString('O'); ends_at = $scheduledEndTime.ToString('O'); participants = @($studentBId) }
     Assert-Status $scheduledSecure 200 'teacher schedules a secure exam to activate in the near future'
@@ -912,7 +944,9 @@ COMMIT;
     Assert-True ($null -eq $scheduledBeforeStart.Json.required_exam_id) 'scheduled secure exam does not restrict the student before its start time'
     $scheduledClassBeforeStart = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
     Assert-Status $scheduledClassBeforeStart 200 'scheduled secure exam leaves ordinary class access available before activation'
-    $scheduledDeadline = [DateTimeOffset]::UtcNow.AddSeconds(12)
+    $scheduledEarlyStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
+    Assert-Status $scheduledEarlyStart 403 'scheduled roster student cannot open the examination before the secure start time'
+    $scheduledDeadline = [DateTimeOffset]::UtcNow.AddSeconds(18)
     $scheduledActivated = $false
     do {
         Start-Sleep -Milliseconds 500
@@ -922,6 +956,8 @@ COMMIT;
     Assert-True $scheduledActivated 'scheduled secure exam automatically becomes active at its configured start time'
     $scheduledClassLocked = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
     Assert-Status $scheduledClassLocked 423 'scheduled secure exam restricts ordinary class access after activation'
+    $scheduledUnlistedStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/start" -Cookie $studentACookie -Origin $AllowedOrigin
+    Assert-Status $scheduledUnlistedStart 403 'another active class student cannot open a roster-restricted examination'
     $scheduledRelease = Invoke-Api -Method POST -Path "/api/v1/assessments/$secureOtherId/secure" -Cookie $teacherCookie -Origin $AllowedOrigin -Body @{ enabled = $false }
     Assert-Status $scheduledRelease 200 'teacher releases the scheduled secure exam after activation'
     $scheduledClassRestored = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentBCookie
@@ -1024,7 +1060,7 @@ COMMIT;
     Assert-True (-not ($secureAttemptWorking.Json.questions[0].Keys -contains 'answer')) 'secure attempt hides correct answers while working'
     Assert-True ($secureAttemptWorking.Json.questions[0].attachments[0].id -eq $secureAttachmentId) 'secure attempt snapshot includes the approved question attachment'
     Assert-True ($secureAttemptWorking.Json.config.disable_copy_paste -eq $true -and $secureAttemptWorking.Json.config.require_fullscreen -eq $true) 'secure attempt exposes copy-paste and fullscreen behavior controls'
-    $behaviorKinds = @('visibility_hidden','visibility_visible','fullscreen_enter','fullscreen_exit','paste_blocked','copy_blocked','reconnected')
+    $behaviorKinds = @('visibility_hidden','visibility_visible','fullscreen_enter','fullscreen_exit','paste_blocked','copy_blocked','reconnected','window_blur','shortcut_blocked','context_menu_blocked','drag_blocked','print_requested')
     foreach ($behaviorKind in $behaviorKinds) {
         $behaviorEvent = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/events" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ kind = $behaviorKind; details = @{ source = 'assessment-http'; marker = $behaviorKind } }
         Assert-Status $behaviorEvent 200 "student records allowed examination behavior event $behaviorKind"
@@ -1035,6 +1071,12 @@ COMMIT;
     foreach ($behaviorKind in $behaviorKinds) {
         Assert-True ($behaviorRows -match [regex]::Escape($behaviorKind)) "examination behavior event $behaviorKind persists in exam_events"
     }
+    $oversizedEvent = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/events" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{kind='window_blur';details=@{marker=('x' * 1500)}}
+    Assert-Status $oversizedEvent 400 'oversized client monitoring data is rejected'
+    Invoke-DbSql -Sql "INSERT INTO exam_events(id,attempt_id,kind,details) SELECT gen_random_uuid(),'$secureAttemptId','window_blur',jsonb_build_object('rate_test',true) FROM generate_series(1,120);" | Out-Null
+    $rateLimitedEvent = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/events" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{kind='window_blur';details=@{}}
+    Assert-Status $rateLimitedEvent 429 'client monitoring writes are rate limited'
+    Invoke-DbSql -Sql "DELETE FROM exam_events WHERE attempt_id='$secureAttemptId' AND details->>'rate_test'='true';" | Out-Null
     $genericSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/assets/$secureAttachmentId" -Cookie $studentACookie
     Assert-Status $genericSecureAttachment 423 'secure exam blocks the generic asset address even for an exam attachment'
     $scopedSecureAttachment = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId/assets/$secureAttachmentId" -Cookie $studentACookie
@@ -1045,6 +1087,8 @@ COMMIT;
     Assert-Status $unrelatedScopedAttachment 404 'attempt scope rejects an unrelated asset id'
     $secureSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/submit" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{ 'secure-choice' = 'secure-choice-correct' } }
     Assert-Status $secureSubmit 200 'secure student can submit their assigned attempt'
+    $lateEvent = Invoke-Api -Method POST -Path "/api/v1/attempts/$secureAttemptId/events" -Cookie $studentACookie -Origin $AllowedOrigin -Body @{kind='window_blur';details=@{}}
+    Assert-Status $lateEvent 403 'submitted attempts reject new client monitoring events'
     $secureAttemptSubmitted = Invoke-Api -Method GET -Path "/api/v1/attempts/$secureAttemptId" -Cookie $studentACookie
     Assert-Status $secureAttemptSubmitted 200 'secure student can read their submitted attempt'
     Assert-True (@($secureAttemptSubmitted.Json.questions).Count -eq 0 -and @($secureAttemptSubmitted.Json.answers.Keys).Count -eq 0) 'secure submitted attempt hides questions and answers'
