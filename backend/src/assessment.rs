@@ -804,6 +804,10 @@ async fn start(
     }
     let config: Value = exam.get("config");
     let mode: String = exam.get("mode");
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await?;
     let now = Utc::now();
     let closes = timestamp(&config, "closes_at")?;
     let allow_late = config["allow_late"].as_bool().unwrap_or(false);
@@ -818,10 +822,6 @@ async fn start(
         return Err(bad("当前不在作答时间内"));
     }
     let late = closes.is_some_and(|v| v <= now);
-    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
-        .bind(user.id)
-        .fetch_one(&mut *tx)
-        .await?;
     if auth::restricted_exam_on(&mut tx, user.id).await?.is_some_and(|required| required != id) {
         return Err(forbidden());
     }
