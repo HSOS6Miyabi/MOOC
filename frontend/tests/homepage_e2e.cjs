@@ -93,7 +93,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await courseTab.press('End');
   assert.equal(await insightsTab.getAttribute('aria-selected'),'true');
   await page.locator('#knowledge').scrollIntoViewIfNeeded();
-  assert.ok(await page.locator('#knowledge').getByRole('img').isVisible());
+  assert.ok(await page.locator('#knowledge').getByRole('img',{name:'课程正文、文档文本、视频字幕、高频问答汇聚至课程知识库，供智能问答和资料检索使用',exact:true}).isVisible());
   assert.equal(await page.locator('#journey .hs-stage').count(),4);
   if(reducedMotion==='reduce')assert.equal(await page.locator('.hs-network-pulse').first().evaluate(el=>getComputedStyle(el).animationName),'none');
   for(const section of ['#showcase','#knowledge','#journey','#experience']){
