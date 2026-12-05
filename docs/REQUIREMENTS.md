@@ -47,6 +47,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R35 | 高频问题与参考答案库：增删改查、关键词、批量导入、草稿审核发布、学生查阅、20 条建设进度 | 已通过专项测试（CI run #406） | tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
 | R36 | 课程知识库：开放资料清单、检索范围管理、正文/文档/字幕分段检索、FAQ 与 Dify 联合检索、出处定位 | 已通过专项测试（CI run #406）；实际 Dify 服务见 R27 | Rust 单元测试、tests/dify_insights_http.py、frontend/tests/visual_extra.cjs |
 | R37 | 多提供商 S3 对象存储、系统管理配置与连接测试、稳定的文件归属、浏览器直接分片上传和读取、HTTP 重定向、历史资源访问、媒体处理和回收 | 已通过专项测试（[S3 storage integration](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47473992724)） | backend/src/s3.rs、tests/s3_storage.integration.py、frontend/tests/s3_storage_e2e.cjs、.github/workflows/s3-storage-integration.yml |
+| R38 | MCP Streamable HTTP、按账号权限筛选的 OpenAPI、AI 可读操作指南、个人接入令牌管理及撤销 | 待测试 | Rust 单元测试、tests/integrations_http.py、frontend/tests/integrations_e2e.cjs |
 
 CI run #398 是当前托管环境完整验证记录。公共编辑器专项通过：首次初始化 931 ms，49,456 字符源码粘贴 73 ms，连续添加 11 个文件 577 ms，文件切换 79 ms，移动布局源码编辑 55 ms；12 个文件共用一个编辑器实例，普通教学页面不加载专用编辑器模块。耗时来自托管 CI 浏览器环境。200 名学生全部完成考试，200 个访问状态 SSE 连接全部收到启用和解除通知，HTTP 和传输错误均为 0。普通接口、集中登录、开始考试、保存答案、提交作答的 P95 分别为 3.88、136.00、93.94、87.44、102.56 ms。 [截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099)。
 
