@@ -14,6 +14,9 @@ mod direct_uploads;
 mod discussion;
 mod domain;
 mod evaluation;
+mod grade_calculation;
+mod mail;
+mod notifications;
 mod identity;
 mod insight_advice;
 mod insights;
@@ -92,6 +95,7 @@ async fn main() -> anyhow::Result<()> {
         return worker::run(app).await;
     }
     tokio::spawn(insights::schedule(app.clone()));
+    tokio::spawn(mail::schedule(app.clone()));
     tokio::spawn(uploads::schedule_workspace_cleanup(app.clone()));
     let router = Router::new()
         .route(
