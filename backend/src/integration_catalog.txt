@@ -77,8 +77,8 @@ GET /classes/{id}/comments|List class or content-item discussion threads||target
 POST /classes/{id}/comments|Post a discussion message or reply|target_kind:string,item_id:uuid,parent_id:uuid,body:string!,images:uuidarray|
 PATCH /classes/{id}/comments/{comment}|Edit your own comment, or delete/restore a comment when authorized|body:string,images:uuidarray,deleted:boolean|
 POST /classes/{class}/items/{item}/learning|Record learning activity for the authenticated user. Never fabricate another person's activity.|event_id:uuid!,revision:integer,active_seconds:number,from:number,to:number,ranges:array,confirm:boolean,last_position:number|
-GET /classes/{class}/progress|Read learning progress within the authorized class scope||
-GET /classes/{class}/statistics|Read learning completion, activity and duration statistics||collection_id:uuid,item_id:uuid,student_id:uuid,from:datetime,until:datetime
+GET /classes/{class}/progress|Read current learning progress, optionally for one item||item_id:uuid
+GET /classes/{class}/statistics|Read learning completion, activity and duration statistics; summary returns filtered student and course aggregates with unfiltered filter choices||collection_id:uuid,item_id:uuid,student_id:uuid,from:datetime,until:datetime,summary:boolean,chapter:string,search:string
 GET /classes/{class}/assessment-statistics|Read assessment participation, scores and question statistics||assessment_id:uuid,student_id:uuid,from:datetime,until:datetime
 GET /classes/{class}/questions|List question-bank items; requires class management rights||type:string,topic:string,difficulty:string
 POST /classes/{class}/questions|Create a question-bank item. See question schema for supported question types.|id:string,type:single/multiple/fill/open/java!,prompt:string!,points:number,options:array,answer:any,tests:array,junit:string,junit_classes:array,junit_weights:object,starter_files:array,dependencies:array,samples:array,entrypoint:string,judge_mode:stdin/junit,exact_output:boolean,time_limit_ms:integer,memory_limit_mb:integer,topics:array,difficulty:string,trim:boolean,ignore_case:boolean,public_junit:string,public_junit_classes:array,attachments:array|
@@ -108,7 +108,7 @@ GET /attempts/{id}/jobs/{job}/events|Subscribe to attempt-specific judging progr
 GET /attempts/{id}/quality|Read AI code quality reports for an authorized attempt||
 POST /attempts/{id}/quality|Queue a code quality assessment using configured scoring dimensions|question_id:string!,rounds:integer,max_calls:integer,dimensions:array!,guidelines:string|
 POST /attempts/{id}/quality/{report}/apply|Apply the reviewed quality score to an attempt using a weight from 0 to 1|weight:number!|
-GET /assessments/{id}/similarity|Read authorized code similarity reports||
+GET /assessments/{id}/similarity|Read authorized code similarity reports; summary omits report bodies||summary:boolean
 POST /assessments/{id}/similarity|Queue a similarity analysis for an assessment|threshold:number|
 GET /workspace/tasks|List accessible active teaching and learning tasks with deadlines and counts||
 GET /classes/{class}/assistant|Read course assistant settings appropriate to the account's role||

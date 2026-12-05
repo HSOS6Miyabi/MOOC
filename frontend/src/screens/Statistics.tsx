@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {request} from '../lib/api';
 import {csv} from '../lib/export';
 import Chart from '../components/Chart';
@@ -18,50 +18,43 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  useEffect(()=>{const desktop=window.matchMedia("(min-width: 761px)");const resize=()=>setFiltersOpen(desktop.matches);desktop.addEventListener("change",resize);return()=>desktop.removeEventListener("change",resize);},[]);
  const activeFilters=[search,student,from,until,...(tab==="learning"?[collection,chapter,course,onlyIncomplete]:[assessment,questionType,!selectedOnly])].filter(Boolean).length;
  function clearFilters(){setSearch("");setStudent("");setFrom("");setUntil("");setCollection("");setChapter("");setCourse("");setAssessment("");setQuestionType("");setOnlyIncomplete(false);setSelectedOnly(true);}
+ const [loading,setLoading]=useState(false),[filterSearch,setFilterSearch]=useState('');
+ const activeLoad=useRef<AbortController|null>(null);
+ useEffect(()=>{const timer=setTimeout(()=>setFilterSearch(search),200);return()=>clearTimeout(timer);},[search]);
  async function load(){
-  setError('');
+  activeLoad.current?.abort();
+  const controller=new AbortController();activeLoad.current=controller;
+  setError('');setLoading(true);
   try{
    if(tab==='learning'){
-    const params=new URLSearchParams();
+    const params=new URLSearchParams({summary:'true'});
     if(collection)params.set('collection_id',collection);
+    if(chapter)params.set('chapter',chapter);
+    if(filterSearch.trim())params.set('search',filterSearch.trim());
     if(course)params.set('item_id',course);
     if(student)params.set('student_id',student);
     if(from)params.set('from',new Date(from+'T00:00:00').toISOString());
     if(until)params.set('until',new Date(until+'T23:59:59.999').toISOString());
-    setLearning(await request(`/classes/${classId}/statistics?${params}`));
+    const value=await request(`/classes/${classId}/statistics?${params}`,'GET',undefined,controller.signal);
+    if(!controller.signal.aborted)setLearning(value);
    }else{
     const params=new URLSearchParams();
     if(assessment)params.set('assessment_id',assessment);
     if(student)params.set('student_id',student);
     if(from)params.set('from',new Date(from+'T00:00:00').toISOString());
     if(until)params.set('until',new Date(until+'T23:59:59.999').toISOString());
-    setExams(await request(`/classes/${classId}/assessment-statistics?${params}`));
+    const value=await request(`/classes/${classId}/assessment-statistics?${params}`,'GET',undefined,controller.signal);
+    if(!controller.signal.aborted)setExams(value);
    }
-  }catch(e){setError((e as Error).message);}
+  }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
+  finally{if(activeLoad.current===controller)setLoading(false);}
  }
- useEffect(()=>{void load();},[classId,tab,collection,course,assessment,student,from,until]);
+ useEffect(()=>{void load();return()=>activeLoad.current?.abort();},[classId,tab,collection,chapter,course,assessment,student,from,until,filterSearch]);
 
- const collections=useMemo(()=>Array.from(new Map<string,string>((learning?.courses||[]).map((c:any)=>[String(c.collection_id),String(c.collection_name)] as [string,string])).entries()).map(([id,name])=>({id,name})),[learning]);
- const courses=useMemo(()=>learning?.courses.filter((c:any)=>(!collection||c.collection_id===collection)&&(!chapter||c.chapter===chapter)&&(!course||c.id===course))||[],[learning,collection,chapter,course]);
- const students=useMemo(()=>{
-  if(!learning)return [];
-  const ids=new Set(courses.map((c:any)=>c.id));
-  return learning.students.filter((s:any)=>(!student||s.id===student)&&(s.name+' '+s.student_no).toLowerCase().includes(search.toLowerCase())).map((s:any)=>{
-   const progress=(learning.details||[]).filter((p:any)=>p.user_id===s.id&&ids.has(p.item_id));
-   const activity=(learning.activity||[]).filter((a:any)=>a.user_id===s.id&&ids.has(a.item_id));
-   const lastActive=activity.reduce((latest:string|null,a:any)=>!latest||String(a.last_active)>latest?String(a.last_active):latest,null);
-   return {...s,started:progress.length,completed:progress.filter((p:any)=>p.completed).length,active_seconds:activity.reduce((n:number,a:any)=>n+Number(a.active_seconds||0),0),last_active:lastActive};
-  });
- },[learning,courses,search,student]);
- const courseStats=useMemo(()=>{
-  if(!learning)return [];
-  const studentIds=new Set(students.map((s:any)=>s.id));
-  return courses.map((item:any)=>{
-   const progress=(learning.details||[]).filter((p:any)=>p.item_id===item.id&&studentIds.has(p.user_id));
-   const activity=(learning.activity||[]).filter((a:any)=>a.item_id===item.id&&studentIds.has(a.user_id));
-   return {...item,completed:progress.filter((p:any)=>p.completed).length,started:new Set(progress.map((p:any)=>p.user_id)).size,active_seconds:activity.reduce((n:number,a:any)=>n+Number(a.active_seconds||0),0)};
-  });
- },[learning,courses,students]);
+ const collections=useMemo(()=>Array.from(new Map<string,string>((learning?.course_choices||[]).map((c:any)=>[String(c.collection_id),String(c.collection_name)] as [string,string])).entries()).map(([id,name])=>({id,name})),[learning]);
+ const courses=learning?.courses||[];
+ const students=learning?.students||[];
+ const courseStats=courses;
  const incompleteStudents=students.filter((item:any)=>courses.length>0&&item.completed<courses.length);
  const participatingStudents=students.filter((item:any)=>item.started>0||item.active_seconds>0);
  const completionSlots=students.length*courses.length;
@@ -101,8 +94,13 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  const javaRows=allQuestionRows.filter(q=>q.type==='java');
 
  const assessmentChoices=(exams?.assessments||[]) as any[];
+ const attemptsByAssessment=useMemo(()=>{
+  const groups=new Map<string,any[]>();
+  for(const attempt of summaryAttempts){const group=groups.get(attempt.assessment_id);if(group)group.push(attempt);else groups.set(attempt.assessment_id,[attempt]);}
+  return groups;
+ },[summaryAttempts]);
  const assessmentRows=assessmentChoices.map(meta=>{
-  const records=summaryAttempts.filter((a:any)=>a.assessment_id===meta.id);
+  const records=attemptsByAssessment.get(meta.id)||[];
   const submitted=new Set(records.map((a:any)=>a.student_id)).size;
   const expected=Number(meta.expected_students||0);
   const scores=records.filter((a:any)=>a.score!==null&&a.max_score>0).map((a:any)=>a.score/a.max_score*100);
@@ -128,15 +126,15 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
     <label>姓名或学号<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索学生"/></label>
     {tab==='learning'?<>
      <label>集合<select value={collection} onChange={e=>{setCollection(e.target.value);setChapter('');setCourse('');}}><option value="">全部集合</option>{collections.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
-     <label>章节<select value={chapter} onChange={e=>{setChapter(e.target.value);setCourse('');}}><option value="">全部章节</option>{Array.from(new Set<string>((learning?.courses||[]).filter((c:any)=>!collection||c.collection_id===collection).map((c:any)=>c.chapter))).map(value=><option key={value} value={value}>{value||'未分章节'}</option>)}</select></label>
-     <label>课程<select value={course} onChange={e=>setCourse(e.target.value)}><option value="">全部课程</option>{(learning?.courses||[]).filter((c:any)=>(!collection||c.collection_id===collection)&&(!chapter||c.chapter===chapter)).map((c:any)=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
-     <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{(learning?.students||[]).map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
+     <label>章节<select value={chapter} onChange={e=>{setChapter(e.target.value);setCourse('');}}><option value="">全部章节</option>{Array.from(new Set<string>((learning?.course_choices||[]).filter((c:any)=>!collection||c.collection_id===collection).map((c:any)=>c.chapter))).map(value=><option key={value} value={value}>{value||'未分章节'}</option>)}</select></label>
+     <label>课程<select value={course} onChange={e=>setCourse(e.target.value)}><option value="">全部课程</option>{(learning?.course_choices||[]).filter((c:any)=>(!collection||c.collection_id===collection)&&(!chapter||c.chapter===chapter)).map((c:any)=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+     <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{(learning?.student_choices||[]).map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
      <label>学习活动开始日期<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
      <label>学习活动结束日期<input type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
      <label className="checkbox"><input type="checkbox" checked={onlyIncomplete} onChange={e=>setOnlyIncomplete(e.target.checked)}/>仅显示未完成学生</label>
     </>:<>
      <label>作业、实验或考试<select value={assessment} onChange={e=>setAssessment(e.target.value)}><option value="">全部</option>{assessmentChoices.map(a=><option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
-     <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{learning?.students.map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
+     <label>学生<select value={student} onChange={e=>setStudent(e.target.value)}><option value="">全部学生</option>{learning?.student_choices.map((s:any)=><option key={s.id} value={s.id}>{s.name} {s.student_no}</option>)}</select></label>
      <label>开始日期<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
      <label>结束日期<input type="date" value={until} onChange={e=>setUntil(e.target.value)}/></label>
      <label>题型<select value={questionType} onChange={e=>setQuestionType(e.target.value)}><option value="">全部题型</option>{[['single','单项选择'],['multiple','多项选择'],['fill','填空'],['open','开放性答题'],['java','Java 编程']].map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
@@ -145,13 +143,14 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
    {tab==='exams'&&<label className="checkbox"><input type="checkbox" checked={selectedOnly} onChange={e=>setSelectedOnly(e.target.checked)}/>按每项活动配置的最高成绩或最近一次成绩汇总</label>}
   </div></section>
 
-  {tab==='learning'&&learning&&<>
+  {loading&&<Panel><p role="status">正在计算统计数据…</p></Panel>}
+  {tab==='learning'&&learning&&!loading&&!error&&<>
    <div className="summary"><div><strong>{courses.length}</strong><span>课程与资料</span></div><div><strong>{participatingStudents.length}</strong><span>参与人数</span></div><div><strong>{completionRate.toFixed(1)}</strong><span>完成率 %</span></div><div><strong>{incompleteStudents.length}</strong><span>未完成学生</span></div><div><strong>{Math.round(students.reduce((n:number,s:any)=>n+s.active_seconds,0)/60)}</strong><span>有效学习分钟</span></div></div>
    <div className="chart-grid"><Panel title="课程完成人数"><Chart label="每项课程的完成人数" option={axis(courseStats.map((c:any)=>c.title),courseStats.map((c:any)=>c.completed),'完成人数')}/></Panel><Panel title={from||until?"筛选时间内学习活动":"最近三十天学习活动"}><Chart label="每日有效学习分钟" option={{grid:{left:50,right:20,bottom:50},xAxis:{type:'category',data:learning.daily.map((d:any)=>d.date)},yAxis:{type:'value',name:'分钟'},series:[{name:'有效学习分钟',type:'line',smooth:true,data:learning.daily.map((d:any)=>Math.round(d.active_seconds/60)),areaStyle:{color:'#dbeafe'},itemStyle:{color:'#2563eb'}}]}}/></Panel></div>
    <Panel title={onlyIncomplete?"未完成名单":"学生学习明细"}><div className="section-actions"><span className="muted">{onlyIncomplete?'当前筛选下仍有学习项目未完成的学生':'按当前课程和学生筛选汇总'}</span><button className="secondary" onClick={()=>csv(onlyIncomplete?'未完成名单':'学习统计',['姓名','学号','已完成','课程总数','有效分钟','最近活动'],displayedStudents.map((s:any)=>[s.name,s.student_no,s.completed,courses.length,(s.active_seconds/60).toFixed(1),s.last_active]))}>导出 CSV</button></div><div className="table-scroll"><table><thead><tr><th>姓名</th><th>学号</th><th>完成情况</th><th>有效分钟</th><th>最近活动</th></tr></thead><tbody>{displayedStudents.map((s:any)=><tr key={s.id}><td>{s.name}</td><td>{s.student_no}</td><td>{s.completed} / {courses.length}</td><td>{(s.active_seconds/60).toFixed(1)}</td><td>{s.last_active?new Date(s.last_active).toLocaleString():'尚未学习'}</td></tr>)}</tbody></table></div>{!displayedStudents.length&&<Empty>{onlyIncomplete?'当前筛选下没有未完成学生。':'暂无学习记录。'}</Empty>}</Panel>
   </>}
 
-  {tab==='exams'&&exams&&<>
+  {tab==='exams'&&exams&&!loading&&!error&&<>
    <div className="summary">
     <div><strong>{expectedTotal}</strong><span>预计提交</span></div>
     <div><strong>{expectedTotal?(submittedTotal/expectedTotal*100).toFixed(1):'—'}</strong><span>提交率 %</span></div>
