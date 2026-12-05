@@ -822,6 +822,9 @@ async fn start(
         .bind(user.id)
         .fetch_one(&mut *tx)
         .await?;
+    if auth::restricted_exam_on(&mut tx, user.id).await?.is_some_and(|required| required != id) {
+        return Err(forbidden());
+    }
     let secure_end = secure_window(&mut tx, id, user.id).await?;
     let working=sqlx::query("SELECT id,deadline,session_token FROM attempts WHERE assessment_id=$1 AND user_id=$2 AND status='working' FOR UPDATE").bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
     if let Some(working) = working {
@@ -842,7 +845,7 @@ async fn start(
                 json!({"attempt_id":attempt,"resumed":true,"late":late}),
             ));
         }
-        if (secure_end.is_some() || config["single_session"].as_bool().unwrap_or(mode == "exam"))
+        if (secure_end.is_some() || strict_exam(&mode, &config) || config["single_session"].as_bool().unwrap_or(mode == "exam"))
             && working.get::<String, _>("session_token") != session_token(&headers)
         {
             sqlx::query("INSERT INTO exam_events(id,attempt_id,kind,details) VALUES($1,$2,'device_conflict',$3)")
@@ -927,7 +930,7 @@ async fn secure_window(
     user: Uuid,
 ) -> Result<Option<DateTime<Utc>>> {
     let (configured, end): (bool, Option<DateTime<Utc>>) = sqlx::query_as(
-        "SELECT EXISTS(SELECT 1 FROM secure_exams WHERE assessment_id=$1 AND enabled), (SELECT min(s.ends_at) FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=now() AND s.ends_at>now())",
+        "SELECT EXISTS(SELECT 1 FROM secure_exams WHERE assessment_id=$1 AND enabled), (SELECT min(s.ends_at) FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=clock_timestamp() AND s.ends_at>clock_timestamp())",
     )
     .bind(assessment)
     .bind(user)
@@ -937,6 +940,10 @@ async fn secure_window(
         return Err(forbidden());
     }
     Ok(end)
+}
+
+fn strict_exam(mode: &str, config: &Value) -> bool {
+    mode == "exam" && config["restrict_browser"].as_bool().unwrap_or(true)
 }
 
 fn check_bound_session(row: &sqlx::postgres::PgRow, required: bool, headers: &HeaderMap) -> Result<()> {
@@ -957,13 +964,17 @@ async fn lock_attempt_policy(
     let mode: String = assessment_row.get("mode");
     // Check roster membership and the current time again within the mutation transaction.
     let (configured, active): (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS(SELECT 1 FROM secure_exams WHERE assessment_id=$1 AND enabled), EXISTS(SELECT 1 FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=now() AND s.ends_at>now())",
+        "SELECT EXISTS(SELECT 1 FROM secure_exams WHERE assessment_id=$1 AND enabled), EXISTS(SELECT 1 FROM secure_exams s JOIN secure_exam_participants p ON p.policy_id=s.id WHERE s.assessment_id=$1 AND p.user_id=$2 AND s.enabled AND s.starts_at<=clock_timestamp() AND s.ends_at>clock_timestamp())",
     ).bind(assessment).bind(user).fetch_one(&mut *connection).await?;
     if configured && !active {
         return Err(forbidden());
     }
-    Ok((active || config["single_session"].as_bool().unwrap_or(mode == "exam"),
-        active || (mode == "exam" && config["disable_copy_paste"].as_bool().unwrap_or(true))))
+    if auth::restricted_exam_on(connection, user).await?.is_some_and(|required| required != assessment) {
+        return Err(forbidden());
+    }
+    let strict = strict_exam(&mode, &config);
+    Ok((active || strict || config["single_session"].as_bool().unwrap_or(mode == "exam"),
+        active || strict || (mode == "exam" && config["disable_copy_paste"].as_bool().unwrap_or(true))))
 }
 
 async fn attempt_access(
@@ -989,7 +1000,7 @@ async fn attempt_access(
         };
         drop(connection);
         let config: Value = row.get("config");
-        if check_bound_session(&row, secure_end.is_some() || config["single_session"]
+        if check_bound_session(&row, secure_end.is_some() || strict_exam(&row.get::<String, _>("mode"), &config) || config["single_session"]
             .as_bool()
             .unwrap_or(row.get::<String, _>("mode") == "exam"), headers).is_err()
         {
@@ -1030,8 +1041,9 @@ async fn attempt_asset_response(
     if row.get::<Uuid, _>("user_id") == user.id
         && ((row.get::<String, _>("status") == "working"
             && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now())
-            || (auth::restricted_exam(&app, user.id).await?.is_some()
-                && row.get::<String, _>("status") != "working"))
+            || (row.get::<String, _>("status") != "working"
+                && (auth::restricted_exam(&app, user.id).await?.is_some()
+                    || results_embargoed(&app, row.get("assessment_id"), &row.get::<String, _>("mode"), &row.get::<Value, _>("config")).await?)))
     {
         return Err(forbidden());
     }
@@ -1087,6 +1099,12 @@ async fn attempt_detail(
     };
     let secure = auth::restricted_exam(&app, user.id).await?.is_some();
     let mode: String = row.get("mode");
+    if mode == "exam" && !manager {
+        let settings = config.as_object_mut().ok_or(bad("考试配置无效"))?;
+        for key in ["single_session", "disable_copy_paste", "require_fullscreen", "restrict_browser"] {
+            settings.entry(key).or_insert(json!(true));
+        }
+    }
     if secure && !manager {
         config["single_session"] = json!(true);
         config["disable_copy_paste"] = json!(true);
@@ -1373,7 +1391,7 @@ async fn submit(
         lock_attempt_policy(&mut tx, prior.get("assessment_id"), user.id).await?.0
     } else {
         let config: Value = prior.get("config");
-        config["single_session"].as_bool().unwrap_or(prior.get::<String, _>("mode") == "exam")
+        strict_exam(&prior.get::<String, _>("mode"), &config) || config["single_session"].as_bool().unwrap_or(prior.get::<String, _>("mode") == "exam")
     };
     let row = sqlx::query("SELECT * FROM attempts WHERE id=$1 FOR UPDATE")
         .bind(id)
@@ -1661,7 +1679,8 @@ async fn attempt_job_state(app: &App, headers: &HeaderMap, id: Uuid, job: Uuid) 
         && ((row.get::<String, _>("status") == "working"
             && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now())
             || (row.get::<String, _>("status") != "working"
-                && auth::restricted_exam(app, user.id).await?.is_some()))
+                && (auth::restricted_exam(app, user.id).await?.is_some()
+                    || results_embargoed(app, row.get("assessment_id"), &row.get::<String, _>("mode"), &row.get::<Value, _>("config")).await?)))
     {
         return Err(forbidden());
     }
