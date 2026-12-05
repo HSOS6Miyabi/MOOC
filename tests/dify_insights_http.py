@@ -321,6 +321,76 @@ def run():
     assert any("宽限期" in n for n in observed["notes"]) and state["advice_requests"] == before
     print("Grounded teaching advice: exact metrics, authorization, invalid output, missing grades, recovery and grace period passed")
     print("Dify retrieval/chat, permissions, profile aggregation, alert deduplication, intervention, student acknowledgment and recovery passed")
+    test_large_scan(rules)
+
+
+def test_large_scan(rules):
+    scale_class, scale_collection, scale_item = uid(), uid(), uid()
+    prefix = "insight-scale-" + scale_class + "-"
+    settings = json.dumps({**rules, "enabled": True, "grace_days": 0,
+                           "inactivity_days": 7, "min_completion_pct": 60,
+                           "min_activity_minutes": 0, "min_grade_pct": 0,
+                           "missed_threshold": 0, "min_topic_pct": 0})
+    path = "/classes/" + scale_class + "/insights/scan"
+    try:
+        sql(f"""
+        BEGIN;
+        INSERT INTO classes(id,owner_id,name) VALUES('{scale_class}','{teacher}','Scale insights');
+        INSERT INTO members(class_id,user_id,role,status) VALUES('{scale_class}','{teacher}','teacher','active');
+        INSERT INTO users(id,username,display_name)
+        SELECT gen_random_uuid(),'{prefix}'||n,'Scale student '||n FROM generate_series(1,1000) n;
+        INSERT INTO members(class_id,user_id,role,status,joined_at)
+        SELECT '{scale_class}',id,'student','active',now()-interval '40 days' FROM users WHERE username LIKE '{prefix}%';
+        INSERT INTO collections(id,owner_id,kind,name,published,created_at)
+        VALUES('{scale_collection}','{teacher}','course','Scale course',true,now()-interval '40 days');
+        INSERT INTO items(id,collection_id,title,kind,created_at)
+        VALUES('{scale_item}','{scale_collection}','Scale lesson','content',now()-interval '40 days');
+        INSERT INTO class_collections(class_id,collection_id,linked_at)
+        VALUES('{scale_class}','{scale_collection}',now()-interval '40 days');
+        INSERT INTO class_insight_settings(class_id,enabled,rules,last_scan_at)
+        VALUES('{scale_class}',true,'{settings}'::jsonb,now());
+        COMMIT;
+        """)
+        started = time.perf_counter()
+        first = call(path, teacher, "POST", {})
+        first_ms = (time.perf_counter() - started) * 1000
+        assert first["created"] == 2000, first
+        assert sql(f"SELECT count(*) FROM learning_profile_snapshots WHERE class_id='{scale_class}'") == "1000"
+        assert sql(f"SELECT count(*) FROM learning_interventions i JOIN learning_alerts a ON a.id=i.alert_id WHERE a.class_id='{scale_class}' AND i.action='opened'") == "2000"
+        started = time.perf_counter()
+        assert call(path, teacher, "POST", {})["created"] == 0
+        repeat_ms = (time.perf_counter() - started) * 1000
+        assert sql(f"SELECT count(*) FROM learning_alerts WHERE class_id='{scale_class}'") == "2000"
+        assert sql(f"SELECT count(*) FROM learning_interventions i JOIN learning_alerts a ON a.id=i.alert_id WHERE a.class_id='{scale_class}'") == "2000"
+        sql(f"""
+        INSERT INTO progress(class_id,user_id,item_id,revision,completed,active_seconds)
+        SELECT '{scale_class}',user_id,'{scale_item}',1,true,60 FROM members WHERE class_id='{scale_class}' AND role='student';
+        INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload)
+        SELECT gen_random_uuid(),'{scale_class}',user_id,'{scale_item}',1,'{{"active_seconds":60}}'::jsonb
+        FROM members WHERE class_id='{scale_class}' AND role='student';
+        """)
+        started = time.perf_counter()
+        assert call(path, teacher, "POST", {})["created"] == 0
+        recover_ms = (time.perf_counter() - started) * 1000
+        assert sql(f"SELECT count(*) FROM learning_alerts WHERE class_id='{scale_class}' AND cleared_at IS NOT NULL") == "2000"
+        assert sql(f"SELECT count(*) FROM learning_interventions i JOIN learning_alerts a ON a.id=i.alert_id WHERE a.class_id='{scale_class}' AND i.action='recovered'") == "2000"
+        assert call(path, teacher, "POST", {})["created"] == 0
+        assert sql(f"SELECT count(*) FROM learning_interventions i JOIN learning_alerts a ON a.id=i.alert_id WHERE a.class_id='{scale_class}'") == "4000"
+        print(f"Learning alert scale: students=1000 alerts=2000 first_ms={first_ms:.2f} repeat_ms={repeat_ms:.2f} recover_ms={recover_ms:.2f}")
+        assert max(first_ms, repeat_ms, recover_ms) < 5000
+    finally:
+        sql(f"""
+        BEGIN;
+        DELETE FROM learning_events WHERE class_id='{scale_class}';
+        DELETE FROM progress WHERE class_id='{scale_class}';
+        DELETE FROM class_collections WHERE class_id='{scale_class}';
+        DELETE FROM items WHERE collection_id='{scale_collection}';
+        DELETE FROM collections WHERE id='{scale_collection}';
+        DELETE FROM members WHERE class_id='{scale_class}';
+        DELETE FROM classes WHERE id='{scale_class}';
+        DELETE FROM users WHERE username LIKE '{prefix}%';
+        COMMIT;
+        """)
 
 
 if __name__ == "__main__":

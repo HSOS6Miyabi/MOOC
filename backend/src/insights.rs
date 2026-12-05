@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -259,69 +259,94 @@ async fn scan(app: &App, class: Uuid, automatic: bool) -> Result<usize> {
     }
     let rules = decode_rules(row.get("rules"))?;
     let profiles = profiles(&mut tx, class, &rules, true, None).await?;
-    let mut active = HashSet::new();
-    let mut created = 0;
+    let mut conditions = Vec::new();
     for profile in &profiles {
         let student = crate::domain::id(profile, "id")?;
-        sqlx::query("INSERT INTO learning_profile_snapshots(class_id,student_id,day,profile) VALUES($1,$2,CURRENT_DATE,$3) ON CONFLICT(class_id,student_id,day) DO UPDATE SET profile=$3")
-            .bind(class).bind(student).bind(profile).execute(&mut *tx).await?;
         for reason in diagnoses(profile, &rules) {
-            let kind = reason["kind"].as_str().unwrap_or_default();
-            let severity = reason["severity"].as_str().unwrap_or("moderate");
-            active.insert((student, kind.to_owned()));
-            let inserted: Option<Uuid> = sqlx::query_scalar("INSERT INTO learning_alerts(id,class_id,student_id,kind,severity,reason,initial_profile,latest_profile,due_at) VALUES($1,$2,$3,$4,$5,$6,$7,$7,now()+make_interval(hours=>$8::int)) ON CONFLICT(class_id,student_id,kind) WHERE cleared_at IS NULL DO NOTHING RETURNING id")
-                .bind(Uuid::new_v4()).bind(class).bind(student).bind(kind).bind(severity).bind(&reason).bind(profile).bind(rules.response_hours as i32).fetch_optional(&mut *tx).await?;
-            if let Some(id) = inserted {
-                created += 1;
-                event(
-                    &mut tx,
-                    id,
-                    None,
-                    "opened",
-                    "系统检测到符合预警条件的学习记录。",
-                    "",
-                    profile,
-                )
-                .await?;
-            } else {
-                sqlx::query("UPDATE learning_alerts SET severity=$4,reason=$5,latest_profile=$6,updated_at=now() WHERE class_id=$1 AND student_id=$2 AND kind=$3 AND cleared_at IS NULL")
-                    .bind(class).bind(student).bind(kind).bind(severity).bind(&reason).bind(profile).execute(&mut *tx).await?;
-            }
+            conditions.push(json!({
+                "student_id":student,
+                "kind":reason["kind"],
+                "severity":reason["severity"],
+                "reason":reason
+            }));
         }
     }
-    let existing = sqlx::query("SELECT id,student_id,kind,latest_profile FROM learning_alerts WHERE class_id=$1 AND cleared_at IS NULL FOR UPDATE")
-        .bind(class).fetch_all(&mut *tx).await?;
-    for row in existing {
-        let student: Uuid = row.get("student_id");
-        let kind: String = row.get("kind");
-        if !active.contains(&(student, kind)) {
-            let alert: Uuid = row.get("id");
-            let student_id = student.to_string();
-            let profile = profiles
-                .iter()
-                .find(|p| p["id"].as_str() == Some(student_id.as_str()))
-                .cloned()
-                .unwrap_or_else(|| row.get("latest_profile"));
-            sqlx::query("UPDATE learning_alerts SET cleared_at=now(),latest_profile=$2,updated_at=now() WHERE id=$1")
-                .bind(alert).bind(&profile).execute(&mut *tx).await?;
-            event(
-                &mut tx,
-                alert,
-                None,
-                "recovered",
-                "当前数据已不再触发该预警条件，请教师确认干预结果。",
-                "",
-                &profile,
-            )
-            .await?;
-        }
-    }
+    let profiles = Value::Array(profiles);
+    let conditions = Value::Array(conditions);
+    sqlx::query(
+        "INSERT INTO learning_profile_snapshots(class_id,student_id,day,profile)
+         SELECT $1,(p->>'id')::uuid,CURRENT_DATE,p FROM jsonb_array_elements($2::jsonb) p
+         ON CONFLICT(class_id,student_id,day) DO UPDATE SET profile=EXCLUDED.profile",
+    )
+    .bind(class)
+    .bind(&profiles)
+    .execute(&mut *tx)
+    .await?;
+    let created: i64 = sqlx::query_scalar(
+        "WITH profiles AS (
+             SELECT (p->>'id')::uuid AS id,p AS profile FROM jsonb_array_elements($2::jsonb) p
+         ), opened AS (
+             INSERT INTO learning_alerts(id,class_id,student_id,kind,severity,reason,initial_profile,latest_profile,due_at)
+             SELECT gen_random_uuid(),$1,r.student_id,r.kind,r.severity,r.reason,p.profile,p.profile,now()+make_interval(hours=>$4::int)
+             FROM jsonb_to_recordset($3::jsonb) r(student_id uuid,kind text,severity text,reason jsonb)
+             JOIN profiles p ON p.id=r.student_id
+             ON CONFLICT(class_id,student_id,kind) WHERE cleared_at IS NULL DO NOTHING
+             RETURNING id,latest_profile
+         ), history AS (
+             INSERT INTO learning_interventions(id,alert_id,action,note,profile)
+             SELECT gen_random_uuid(),id,'opened','系统检测到符合预警条件的学习记录。',latest_profile FROM opened
+             RETURNING id
+         ) SELECT count(*) FROM history",
+    )
+    .bind(class)
+    .bind(&profiles)
+    .bind(&conditions)
+    .bind(rules.response_hours as i32)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "WITH profiles AS (
+             SELECT (p->>'id')::uuid AS id,p AS profile FROM jsonb_array_elements($2::jsonb) p
+         )
+         UPDATE learning_alerts a SET severity=r.severity,reason=r.reason,latest_profile=p.profile,updated_at=now()
+         FROM jsonb_to_recordset($3::jsonb) r(student_id uuid,kind text,severity text,reason jsonb)
+         JOIN profiles p ON p.id=r.student_id
+         WHERE a.class_id=$1 AND a.student_id=r.student_id AND a.kind=r.kind AND a.cleared_at IS NULL
+             AND (a.severity,a.reason,a.latest_profile) IS DISTINCT FROM (r.severity,r.reason,p.profile)",
+    )
+    .bind(class)
+    .bind(&profiles)
+    .bind(&conditions)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "WITH profiles AS (
+             SELECT (p->>'id')::uuid AS id,p AS profile FROM jsonb_array_elements($2::jsonb) p
+         ), conditions AS (
+             SELECT student_id,kind FROM jsonb_to_recordset($3::jsonb) r(student_id uuid,kind text)
+         ), recovered AS (
+             UPDATE learning_alerts a SET cleared_at=now(),latest_profile=COALESCE(
+                 (SELECT profile FROM profiles p WHERE p.id=a.student_id),a.latest_profile
+             ),updated_at=now()
+             WHERE a.class_id=$1 AND a.cleared_at IS NULL AND NOT EXISTS(
+                 SELECT 1 FROM conditions r WHERE r.student_id=a.student_id AND r.kind=a.kind
+             )
+             RETURNING id,latest_profile
+         )
+         INSERT INTO learning_interventions(id,alert_id,action,note,profile)
+         SELECT gen_random_uuid(),id,'recovered','当前数据已不再触发该预警条件，请教师确认干预结果。',latest_profile FROM recovered",
+    )
+    .bind(class)
+    .bind(&profiles)
+    .bind(&conditions)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE class_insight_settings SET last_scan_at=now() WHERE class_id=$1")
         .bind(class)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(created)
+    Ok(created as usize)
 }
 
 pub async fn schedule(app: Arc<App>) {
