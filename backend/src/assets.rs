@@ -44,6 +44,7 @@ async fn upload(
     mut multipart: Multipart,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
     let mut file = None;
     let mut filename = String::new();
     let mut lossless = false;
@@ -78,6 +79,7 @@ async fn upload(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
+    policy.upload(&user.platform_role, &filename, bytes.len() as u64)?;
     let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
     if !image && !["admin", "teacher"].contains(&user.platform_role.as_str()) {
         return Err(forbidden());

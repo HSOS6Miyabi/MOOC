@@ -131,6 +131,7 @@ async fn update(
         return profile(app, target).await;
     }
     let mut tx = app.db.begin().await?;
+    let before: Value = sqlx::query_scalar(SELECT_PROFILE).bind(target).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
     let updated = sqlx::query("UPDATE users SET display_name=COALESCE($2,display_name),email=COALESCE($3,email),student_no=COALESCE($4,student_no),department=COALESCE($5,department),phone=COALESCE($6,phone),bio=COALESCE($7,bio),profile_overrides=ARRAY(SELECT DISTINCT unnest(profile_overrides || $8::text[])) WHERE id=$1")
         .bind(target)
         .bind(name)
@@ -145,6 +146,7 @@ async fn update(
     if updated.rows_affected() == 0 {
         return Err(missing());
     }
+    let after: Value = sqlx::query_scalar(SELECT_PROFILE).bind(target).fetch_one(&mut *tx).await?;
     let action = if admin {
         "admin_profile_updated"
     } else {
@@ -154,7 +156,7 @@ async fn update(
         .bind(Uuid::new_v4())
         .bind(actor)
         .bind(action)
-        .bind(json!({"user_id":target,"fields":fields}))
+        .bind(json!({"user_id":target,"fields":fields,"before":before,"after":after}))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

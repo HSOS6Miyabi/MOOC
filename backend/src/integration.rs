@@ -53,7 +53,7 @@ fn bearer_token(headers: &HeaderMap) -> Result<&str> {
 pub async fn bearer_user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     let token = bearer_token(headers)?;
     let user = sqlx::query_as::<_, auth::User>(
-        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()",
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()",
     )
     .bind(hash(token))
     .fetch_optional(&app.db)
@@ -69,7 +69,7 @@ pub async fn bearer_user_with_exam(
 ) -> Result<auth::IdentityWithExam> {
     let token = bearer_token(headers)?;
     let identity = sqlx::query_as::<_, auth::IdentityWithExam>(
-        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,active_restricted_exam(u.id) AS exam FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()",
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,active_restricted_exam(u.id) AS exam FROM integration_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()",
     )
     .bind(hash(token))
     .fetch_optional(&app.db)
@@ -77,6 +77,12 @@ pub async fn bearer_user_with_exam(
     .ok_or_else(unauthorized)?;
     require_staff(&identity.user)?;
     Ok(identity)
+}
+
+pub async fn token_read_only(app: &App, headers: &HeaderMap) -> Result<bool> {
+    let token = bearer_token(headers)?;
+    sqlx::query_scalar("SELECT read_only FROM integration_tokens WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()")
+        .bind(hash(token)).fetch_optional(&app.db).await?.ok_or_else(unauthorized)
 }
 
 async fn browser_staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {
@@ -91,7 +97,7 @@ async fn browser_staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = browser_staff(&app, &headers).await?;
     let items: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at,'active',revoked_at IS NULL AND expires_at>now()) FROM integration_tokens WHERE user_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC, created_at DESC LIMIT 100",
+        "SELECT jsonb_build_object('id',id,'name',name,'created_at',created_at,'expires_at',expires_at,'revoked_at',revoked_at,'read_only',read_only,'active',revoked_at IS NULL AND expires_at>now() AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()) FROM integration_tokens WHERE user_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>now()) DESC, created_at DESC LIMIT 100",
     )
     .bind(user.id)
     .fetch_all(&app.db)
@@ -105,16 +111,20 @@ async fn create(
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = browser_staff(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
+    if !policy.tokens_enabled {
+        return Err(forbidden());
+    }
     let name = body["name"].as_str().unwrap_or("").trim();
     let days = match body.get("days") {
-        None => 30,
+        None => i64::from(policy.token_max_days.min(30)),
         Some(value) => value.as_i64().ok_or_else(|| bad("有效期必须为整数"))?,
     };
-    if name.is_empty() || name.chars().count() > 100 || !(1..=90).contains(&days) {
-        return Err(bad("请输入令牌名称，有效期须为 1 至 90 天"));
+    if name.is_empty() || name.chars().count() > 100 || !(1..=i64::from(policy.token_max_days)).contains(&days) {
+        return Err(bad("请输入令牌名称，有效期不得超过系统策略限制"));
     }
     let mut tx = app.db.begin().await?;
-    let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 FOR UPDATE")
+    let role: String = sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled FOR UPDATE")
         .bind(user.id)
         .fetch_one(&mut *tx)
         .await?;
@@ -137,8 +147,8 @@ async fn create(
     .bind(user.id)
     .fetch_one(&mut *tx)
     .await?;
-    if count >= 20 {
-        return Err(bad("每个账号最多保留 20 个有效接入令牌"));
+    if count >= policy.token_max_per_user {
+        return Err(bad("有效接入令牌数量已达到系统策略限制"));
     }
     let token = format!("sc_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let id = Uuid::new_v4();
@@ -196,6 +206,7 @@ pub fn exposed(path: &str, role: &str) -> bool {
     matches!(role, "admin" | "teacher")
         && (!path.starts_with("/admin/") || role == "admin")
         && !path.starts_with("/auth/")
+        && !path.starts_with("/admin/security/")
         && !matches!(path, "/access-events" | "/health" | "/openapi.json")
 }
 
