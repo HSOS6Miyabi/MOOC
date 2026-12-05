@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ArrowDown,ArrowRight,BookOpen,ChartNoAxesCombined,ChevronLeft,ChevronRight,Code2,GraduationCap,Layers3,Pause,Play,ShieldCheck,Sparkles,UsersRound} from 'lucide-react';
 import './homepage.css';
+import {ProductShowcase,KnowledgeSpotlight,LearningJourney,RoleArtwork} from './HomepageShowcase';
 
 const slides=[
  {image:'/home/knowledge.svg',label:'01 / KNOWLEDGE',short:'智慧课程',title:['连接知识，','开启无限可能。'],description:'让优质课程、丰富资源与课堂互动汇聚于同一个空间，让每一次学习都成为探索的起点。'},
@@ -59,7 +60,7 @@ export default function Homepage({children,invited=false}:{children:ReactNode;in
    <div className="landing-orbit" aria-hidden="true"><i/><i/><i/></div>
    <header className="landing-header">
     <a href="#home" className="landing-brand" aria-label="智慧课程平台首页"><span className="landing-logo"><GraduationCap size={27}/></span><span>智慧课程平台<small>SMARTCOURSE</small></span></a>
-    <nav aria-label="首页导航"><a href="#home">首页</a><a href="#features">平台能力</a><a href="#experience">教学场景</a></nav>
+    <nav aria-label="首页导航"><a href="#home">首页</a><a href="#features">平台能力</a><a href="#showcase">产品体验</a><a href="#experience">教学场景</a></nav>
     <a className="landing-link landing-header-login" href="#login">登录平台 <ArrowRight size={16}/></a>
    </header>
    <div className="landing-hero-content">
@@ -90,8 +91,11 @@ export default function Homepage({children,invited=false}:{children:ReactNode;in
     {features.map(({icon:Icon,title,description,detail},index)=><article className="landing-feature" key={title}><div className="landing-feature-top"><span className="landing-feature-icon"><Icon size={27}/></span><span>0{index+1} / {detail}</span></div><h3>{title}</h3><p>{description}</p><span className="landing-feature-decoration" aria-hidden="true"/></article>)}
    </div>
   </section>
+  <ProductShowcase/>
+  <KnowledgeSpotlight/>
+  <LearningJourney/>
   <section id="experience" className="landing-experience landing-section" aria-labelledby="experience-title">
-   <div className="landing-experience-art" aria-hidden="true"><img src="/home/intelligence.svg" alt="" loading="lazy" width="1920" height="1080"/><div className="landing-experience-chip"><Sparkles size={20}/><span>AI × EDUCATION</span></div></div>
+   <RoleArtwork/>
    <div className="landing-experience-copy"><span className="landing-eyebrow"><i/> TEACH · LEARN · GROW</span><h2 id="experience-title">每一种角色，<br/><span>都有专属的学习与教学空间。</span></h2><p>围绕真实教学场景组织功能，帮助师生在同一平台内完成日常教学与学习任务。</p><div className="landing-role"><BookOpen size={24}/><div><h3>学生 · 探索与成长</h3><p>阅读课程、参与讨论、提交作业、完成实验与考试。</p></div></div><div className="landing-role"><GraduationCap size={24}/><div><h3>教师 · 教学与创新</h3><p>建设课程、组织教学班、开展考核与学情分析。</p></div></div><a href="#login" className="landing-link landing-primary">开启智慧教学 <ArrowRight size={20}/></a></div>
   </section>
   <section ref={loginSection} id="login" className="landing-login" aria-labelledby="landing-login-title">

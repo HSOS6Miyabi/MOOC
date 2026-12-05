@@ -2,7 +2,7 @@
 
 面向学校及培训机构的智慧课程平台。后端使用 Rust/Axum/Tokio/SQLx/PostgreSQL，前端使用 React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS 和 shadcn 风格公共组件，部署使用 Docker Compose。
 
-首页以全屏主题轮播介绍课程资源、AI 教学助手、实践考核与学情分析，支持移动端访问及减少动态效果的系统偏好。登录后进入原有教学空间。
+首页以全屏主题轮播、互动产品示例、课程知识关联动画及教学流程图介绍课程资源、AI 教学助手、实践考核与学情分析，支持移动端访问及减少动态效果的系统偏好。登录后进入原有教学空间。
 
 ## 项目文档
 
