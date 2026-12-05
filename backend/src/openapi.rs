@@ -356,10 +356,14 @@ pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
     spec["info"]["title"] = json!(title);
     spec["info"]["description"] = json!(format!(
         "{description}\n\n{}",
-        spec["info"]["description"].as_str().unwrap_or("").replace("SmartCourse", site_name)
+        spec["info"]["description"]
+            .as_str()
+            .unwrap_or("")
+            .replace("SmartCourse", site_name)
     ));
     spec["info"]["x-logo"] = json!({"url":format!("{}{}",app.public_url.trim_end_matches('/'),branding["logo_url"].as_str().filter(|value| !value.is_empty()).unwrap_or("/favicon.svg"))});
-    spec["x-smartcourse-guide"] = json!(guide_for_role(&user.platform_role).replace("SmartCourse", site_name));
+    spec["x-smartcourse-guide"] =
+        json!(guide_for_role(&user.platform_role).replace("SmartCourse", site_name));
     spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
     let classes: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",

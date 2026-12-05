@@ -138,7 +138,10 @@ async fn asset(
         .map_err(|_| missing())?;
     let mut headers = HeaderMap::new();
     headers.insert("content-type", HeaderValue::from_static("image/webp"));
-    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     Ok((headers, bytes))
 }
 
@@ -155,9 +158,14 @@ mod tests {
         let image = image::DynamicImage::new_rgba8(1024, 256);
         let mut bytes = Cursor::new(Vec::new());
         image.write_to(&mut bytes, ImageFormat::Png).unwrap();
-        let value = format!("data:image/png;base64,{}", STANDARD.encode(bytes.into_inner()));
+        let value = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(bytes.into_inner())
+        );
         let normalized = normalize_image(&value, true).unwrap();
-        let bytes = STANDARD.decode(normalized.strip_prefix(PREFIX).unwrap()).unwrap();
+        let bytes = STANDARD
+            .decode(normalized.strip_prefix(PREFIX).unwrap())
+            .unwrap();
         assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::WebP);
         let decoded = image::load_from_memory(&bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (128, 32));
