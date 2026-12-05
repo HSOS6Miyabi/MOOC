@@ -11,10 +11,88 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::sync::Arc;
+use std::{collections::HashSet, io::ErrorKind, sync::Arc, time::Duration};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 const CHUNK: i64 = 8 * 1024 * 1024;
+const WORKSPACE_ROOT: &str = "upload-work";
+
+fn workspace(id: Uuid) -> String {
+    format!("{WORKSPACE_ROOT}/{id}")
+}
+
+async fn remove_workspace(app: &App, id: Uuid) {
+    let path = match app.storage.local_path(workspace(id)) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(error=?error,"invalid upload workspace");
+            return;
+        }
+    };
+    if let Err(error) = tokio::fs::remove_dir_all(path).await {
+        if error.kind() != ErrorKind::NotFound {
+            tracing::warn!(error=?error,"upload workspace cleanup deferred");
+        }
+    }
+}
+
+async fn cleanup_workspace_batch(app: &App, ids: &[Uuid]) -> anyhow::Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let active: HashSet<Uuid> = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM uploads WHERE id=ANY($1) AND state='uploading'",
+    )
+    .bind(ids)
+    .fetch_all(&app.db)
+    .await?
+    .into_iter()
+    .collect();
+    for &id in ids {
+        if !active.contains(&id) {
+            remove_workspace(app, id).await;
+        }
+    }
+    Ok(())
+}
+
+async fn cleanup_workspaces(app: &App) -> anyhow::Result<()> {
+    let mut entries = match tokio::fs::read_dir(app.storage.local_path(WORKSPACE_ROOT)?).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut ids = Vec::with_capacity(128);
+    while let Some(entry) = entries.next_entry().await? {
+        if !entry.file_type().await?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Ok(id) = name.parse::<Uuid>() else { continue };
+        if id.to_string() != name {
+            continue;
+        }
+        ids.push(id);
+        if ids.len() == 128 {
+            cleanup_workspace_batch(app, &ids).await?;
+            ids.clear();
+        }
+    }
+    cleanup_workspace_batch(app, &ids).await
+}
+
+// Resumable-upload workspaces belong to the API's local storage, which may
+// be separate from a remote media worker's local storage.
+pub async fn schedule_workspace_cleanup(app: Arc<App>) {
+    loop {
+        if let Err(error) = cleanup_workspaces(&app).await {
+            tracing::warn!(error=?error,"upload workspace cleanup failed");
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+    }
+}
+
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/uploads", post(start))
@@ -60,7 +138,6 @@ async fn start(
     let id = Uuid::new_v4();
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let destination = app.storage.allocate(&format!("{id}.{extension}")).await?;
-    let destination = destination.starts_with("s3/").then_some(destination);
     sqlx::query(
         "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination) VALUES($1,$2,$3,$4,$5,$6,$7)",
     )
@@ -130,7 +207,9 @@ async fn chunk(
             .bind(position)
             .fetch_optional(&mut *tx)
             .await?;
-    let path = format!("upload-{id}-{}-{}.part", position, Uuid::new_v4());
+    let work = workspace(id);
+    app.storage.create_dir(&work).await?;
+    let path = format!("{work}/{position}-{}.part", Uuid::new_v4());
     app.storage.write(&path, &data).await?;
     sqlx::query("INSERT INTO upload_chunks(upload_id,position,path,size) VALUES($1,$2,$3,$4) ON CONFLICT(upload_id,position) DO UPDATE SET path=$3,size=$4").bind(id).bind(position).bind(&path).bind(data.len() as i32).execute(&mut *tx).await?;
     sqlx::query("UPDATE uploads SET updated_at=now() WHERE id=$1")
@@ -176,8 +255,16 @@ async fn complete(
     let name: String = row.get("name");
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let mime = media_type(&name).ok_or(bad("文件格式无效"))?;
-    let asset = Uuid::new_v4();
-    let path = format!("{asset}.{extension}");
+    let asset = id;
+    let work = workspace(id);
+    app.storage.create_dir(&work).await?;
+    let path = format!("{work}/assembled.{extension}");
+    // A retry may find an assembly left by an interrupted request.
+    match app.storage.remove_file(&path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
     let mut file = app.storage.create_new(&path).await?;
     let mut total = 0;
     for (position, part) in parts.iter().enumerate() {
@@ -225,7 +312,7 @@ async fn complete(
     };
     let destination = row
         .get::<Option<String>, _>("destination")
-        .unwrap_or_else(|| path.clone());
+        .unwrap_or_else(|| format!("{asset}.{extension}"));
     let remote = app.storage.provider_using(&destination, &mut *tx).await?;
     app.storage
         .publish_resolved(&path, &destination, mime, remote)
@@ -273,6 +360,7 @@ async fn complete(
             }
         }
     }
+    remove_workspace(&app, id).await;
     Ok(Json(
         json!({"id":asset,"url":format!("/api/v1/assets/{asset}"),"state":state,"media_type":mime,"size":total,"metadata":metadata}),
     ))
@@ -284,7 +372,7 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!(e.1))?
         .number("UPLOAD_SESSION_RETENTION_HOURS");
     let mut tx = app.db.begin().await?;
-    let expired = sqlx::query("SELECT id,destination,state FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED")
+    let expired = sqlx::query("SELECT id,name,destination,state FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED")
         .bind(hours).fetch_all(&mut *tx).await?;
     let ids: Vec<Uuid> = expired.iter().map(|row| row.get("id")).collect();
     let paths: Vec<String> =
@@ -296,7 +384,14 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         // A previous completion may have published the object before its
         // database transaction failed. Remove it when the session expires.
         if row.get::<String, _>("state") == "uploading" {
-            if let Some(path) = row.get::<Option<String>, _>("destination") {
+            let destination = row.get::<Option<String>, _>("destination").or_else(|| {
+                let name: String = row.get("name");
+                media_type(&name)?;
+                let id: Uuid = row.get("id");
+                let extension = name.rsplit('.').next()?.to_ascii_lowercase();
+                Some(format!("{id}.{extension}"))
+            });
+            if let Some(path) = destination {
                 sqlx::query(
                     "INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING",
                 )

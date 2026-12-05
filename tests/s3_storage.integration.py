@@ -396,6 +396,17 @@ def main():
     sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale['id']}'")
     wait_for("configured S3 upload session retention",
              lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+    # The API and media worker intentionally have different local storage roots.
+    abandoned = call("/uploads", "POST", {"name": "abandoned.txt", "size": 3})
+    call(f"/uploads/{abandoned['id']}/chunks/0", "PUT", data=b"abc",
+         headers={"Content-Type": "application/octet-stream"})
+    abandoned_work = pathlib.Path(os.environ["STORAGE_PATH"]) / "upload-work" / abandoned["id"]
+    assert abandoned_work.is_dir()
+    (abandoned_work / "untracked.part").write_bytes(b"interrupted write")
+    sql(f"UPDATE uploads SET updated_at=now()-interval '2 hours' WHERE id='{abandoned['id']}'")
+    wait_for("abandoned API upload workspace cleanup",
+             lambda: not abandoned_work.exists(), timeout=150)
+    assert sql(f"SELECT count(*) FROM uploads WHERE id='{abandoned['id']}'") == "0"
     call("/admin/runtime-settings", "PATCH", {"reset": ["UPLOAD_SESSION_RETENTION_HOURS"]}, "admin")
     # Legacy server-side multipart uploads retain their original S3 destination.
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": False}, "admin")
@@ -407,8 +418,13 @@ def main():
         call(f"/uploads/{legacy['id']}/chunks/{position}", "PUT",
              data=legacy_data[offset:offset+legacy["chunk_size"]],
              headers={"Content-Type": "application/octet-stream"})
+    legacy_work = pathlib.Path(os.environ["STORAGE_PATH"]) / "upload-work" / legacy["id"]
+    assert legacy_work.is_dir()
+    (legacy_work / "assembled.txt").write_bytes(b"incomplete previous assembly")
+    (legacy_work / "untracked.part").write_bytes(b"interrupted write")
     activate(None)
     legacy_asset = call(f"/uploads/{legacy['id']}/complete", "POST", {})
+    assert not legacy_work.exists()
     assert stored(legacy_asset).startswith("s3/" + b["id"] + "/")
     download(legacy_asset, legacy_data)
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": True}, "admin")
