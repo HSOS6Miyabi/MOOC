@@ -59,9 +59,11 @@ export default function Attempt({id,onBack,secure=false,classId,userId}:{id:stri
  useEffect(()=>{if(!tabReady)return;const timer=setInterval(()=>{setNow(serverNow());if(!submitting.current&&current.current?.status==='working'&&!current.current.can_manage){if(serverNow()>=new Date(current.current.deadline).getTime())void submit();else void save().catch(e=>setError(e.message));}},5000);return()=>clearInterval(timer);},[id,tabReady]);
  useEffect(()=>{
   if(!working||!tabReady)return;
-  const emit=(kind:string,details:Record<string,string>={})=>{void request(`/attempts/${id}/events`,'POST',{kind,details}).catch(()=>{});};
+  const monitoringActive=()=>!submitting.current&&current.current?.status==='working';
+  const emit=(kind:string,details:Record<string,string>={})=>{if(!monitoringActive())return;void request(`/attempts/${id}/events`,'POST',{kind,details}).catch(()=>{});};
   const cleanupControls=installExamControls({clipboard:clipboardRestricted,browser:browserRestricted},emit);
   const visibility=()=>{
+   if(!monitoringActive())return;
    if(!document.hidden){emit('visibility_visible');return;}
    const url=`/api/v1/attempts/${id}/events`,body=JSON.stringify({kind:'visibility_hidden',details:{}});
    try{if(navigator.sendBeacon?.(url,new Blob([body],{type:'application/json'})))return;}catch{}
