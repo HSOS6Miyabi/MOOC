@@ -102,9 +102,9 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
+  | "/classes/{class}/assistant"
   | "/classes/{class}/assistant-conversations"
   | "/classes/{class}/assistant-usage"
-  | "/classes/{class}/assistant"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
@@ -184,7 +184,8 @@ export type ApiPath =
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
   | "/uploads/{id}/complete"
-  | "/workspace/tasks";
+  | "/workspace/tasks"
+;
 
 export interface ApiMethodMap {
   "/access-events": "GET";
@@ -288,9 +289,9 @@ export interface ApiMethodMap {
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
+  "/classes/{class}/assistant": "GET" | "PATCH";
   "/classes/{class}/assistant-conversations": "GET";
   "/classes/{class}/assistant-usage": "GET";
-  "/classes/{class}/assistant": "GET" | "PATCH";
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";
