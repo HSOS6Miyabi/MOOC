@@ -135,6 +135,7 @@ pub(crate) async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid
         row.get("subtitle_id"),
         row.get("subtitle"),
         row.get("subtitle_text"),
+        false,
     )
     .await?;
     if !captions.is_empty() {

@@ -177,6 +177,37 @@ def test_worker(provider):
     assert caption["metadata"] == {}, caption
     assert sql(f"SELECT strpos(content,'S3_SUBTITLE_SEARCH_MARKER')>0 FROM asset_subtitle_text WHERE asset_id='{caption['id']}'") == "t"
     assert object_bytes(caption, provider["id"], "smartcourse-b") == caption_data
+    # Search old captions through storage, then verify cache reuse and the
+    # deferred read path for large captions without changing the raw asset.
+    marker = "S3_SUBTITLE_DEFERRED_MARKER"
+    large_data = (b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n"
+                  + b"x" * (300 * 1024) + b"\n" + marker.encode() + b"\n")
+    large = upload_bytes("large-captions.vtt", large_data)
+    class_id, collection_id, item_id, large_item_id = (str(uuid.uuid4()) for _ in range(4))
+    sql(f"INSERT INTO classes(id,owner_id,name) VALUES('{class_id}','{users['teacher']}','Subtitle retrieval');"
+        f"INSERT INTO members(class_id,user_id,role,status) VALUES('{class_id}','{users['teacher']}','teacher','active'),('{class_id}','{users['student']}','student','active');"
+        f"INSERT INTO collections(id,owner_id,kind,name,published) VALUES('{collection_id}','{users['teacher']}','course','Caption material',true);"
+        f"INSERT INTO class_collections(class_id,collection_id) VALUES('{class_id}','{collection_id}');"
+        f"INSERT INTO items(id,collection_id,title,kind,asset_id,subtitle_asset_id) VALUES"
+        f"('{item_id}','{collection_id}','Small caption','video','{video['id']}','{caption['id']}'),"
+        f"('{large_item_id}','{collection_id}','Large caption','video','{video['id']}','{large['id']}');"
+        f"DELETE FROM asset_subtitle_text WHERE asset_id='{caption['id']}';")
+    def search_caption(query, item):
+        results = call(f"/classes/{class_id}/knowledge/search", "POST", {"query": query}, "student")["items"]
+        assert any(row.get("item_id") == item and query in row.get("excerpt", "") for row in results), results
+    search_caption("S3_SUBTITLE_SEARCH_MARKER", item_id)
+    assert sql(f"SELECT count(*) FROM asset_subtitle_text WHERE asset_id='{caption['id']}'") == "1"
+    search_caption("S3_SUBTITLE_SEARCH_MARKER", item_id)
+    search_caption(marker, large_item_id)
+    assert object_bytes(large, provider["id"], "smartcourse-b") == large_data
+    sql(f"UPDATE class_collections SET open_at=now()+interval '1 day' WHERE class_id='{class_id}';")
+    assert call(f"/classes/{class_id}/knowledge/search", "POST",
+                {"query": marker}, "student")["items"] == []
+    sql(f"DELETE FROM items WHERE id IN ('{item_id}','{large_item_id}');"
+        f"DELETE FROM class_collections WHERE class_id='{class_id}';"
+        f"DELETE FROM collections WHERE id='{collection_id}';"
+        f"DELETE FROM members WHERE class_id='{class_id}';"
+        f"DELETE FROM classes WHERE id='{class_id}';")
     # Subsequent jobs must use the original provider even if the default changes.
     activate(None)
     for extension, asset in documents.items():

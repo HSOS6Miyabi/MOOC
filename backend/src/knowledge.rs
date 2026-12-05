@@ -349,7 +349,7 @@ pub async fn local_search(
     let mut ranked = Vec::new();
     let mut cursor: Option<Uuid> = None;
     loop {
-        let rows = sqlx::query("SELECT i.id,i.collection_id,i.title,i.chapter,i.body_markdown,c.name AS collection_name,COALESCE(a.metadata->>'text','') AS document,s.id AS subtitle_id,s.path AS subtitle,st.content AS subtitle_text FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' LEFT JOIN asset_subtitle_text st ON st.asset_id=s.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$1 AND x.item_id=i.id) AND ($2::uuid IS NULL OR i.id>$2) ORDER BY i.id LIMIT 32")
+        let rows = sqlx::query("SELECT i.id,i.collection_id,i.title,i.chapter,i.body_markdown,c.name AS collection_name,COALESCE(a.metadata->>'text','') AS document,s.id AS subtitle_id,s.path AS subtitle,CASE WHEN octet_length(st.content)<=262144 THEN st.content END AS subtitle_text,COALESCE(octet_length(st.content)>262144,false) AS subtitle_deferred FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' LEFT JOIN asset_subtitle_text st ON st.asset_id=s.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND NOT EXISTS(SELECT 1 FROM class_knowledge_exclusions x WHERE x.class_id=$1 AND x.item_id=i.id) AND ($2::uuid IS NULL OR i.id>$2) ORDER BY i.id LIMIT 32")
             .bind(class).bind(cursor).fetch_all(&app.db).await?;
         if rows.is_empty() {
             break;
@@ -364,6 +364,7 @@ pub async fn local_search(
                 row.get("subtitle_id"),
                 row.get("subtitle"),
                 row.get("subtitle_text"),
+                row.get("subtitle_deferred"),
             )
             .await?;
             let source = json!({"id":id,"item_id":id,"collection_id":row.get::<Uuid,_>("collection_id"),"source_id":id,"title":row.get::<String,_>("title"),"collection_name":row.get::<String,_>("collection_name"),"chapter":row.get::<String,_>("chapter")});
