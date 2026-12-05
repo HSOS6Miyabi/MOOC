@@ -103,9 +103,9 @@ async fn collections(
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
     let (search, filter, offset) = filters.values();
-    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM collections c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.kind=$2) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0")
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND ($2='' OR c.kind=$2) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0")
         .bind(&search).bind(&filter).fetch_one(&app.db).await?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'class_count',(SELECT count(*) FROM class_collections cc WHERE cc.collection_id=c.id),'item_count',(SELECT count(*) FROM items i WHERE i.collection_id=c.id AND NOT i.deleted)) FROM collections c JOIN users u ON u.id=c.owner_id WHERE ($2='' OR c.kind=$2) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0 ORDER BY c.created_at DESC,c.id LIMIT 50 OFFSET $3")
+    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'class_count',(SELECT count(*) FROM class_collections cc WHERE cc.collection_id=c.id),'item_count',(SELECT count(*) FROM items i WHERE i.collection_id=c.id AND NOT i.deleted)) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND ($2='' OR c.kind=$2) AND strpos(lower(c.name||' '||u.display_name),lower($1))>0 ORDER BY c.created_at DESC,c.id LIMIT 50 OFFSET $3")
         .bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
