@@ -211,6 +211,8 @@ jobs:
         with:
           path: frontend/dist
           key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
+      - name: Verify public knowledge-space geometry and render budget
+        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs
       - name: Validate deployment configuration
         env:
           POSTGRES_PASSWORD: compose-config-validation-password
@@ -660,7 +662,6 @@ jobs:
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: |
           node --experimental-strip-types --test frontend/tests/task_workspace.test.mjs
-        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs
           node --experimental-transform-types --test frontend/tests/upload_resume.test.mjs
           node frontend/tests/task_workspace_e2e.cjs
       - name: Verify administrator runtime configuration
