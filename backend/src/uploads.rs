@@ -290,16 +290,28 @@ pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
         .unwrap_or(24)
         .clamp(1, 24 * 30);
     let mut tx = app.db.begin().await?;
-    let paths:Vec<String>=sqlx::query_scalar("SELECT c.path FROM upload_chunks c JOIN uploads u ON u.id=c.upload_id WHERE u.updated_at<now()-($1::text||' hours')::interval")
-        .bind(hours)
-        .fetch_all(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM upload_chunks c USING uploads u WHERE c.upload_id=u.id AND u.updated_at<now()-($1::text||' hours')::interval")
-        .bind(hours)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval")
-        .bind(hours)
+    let expired = sqlx::query("SELECT id,destination,state FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED")
+        .bind(hours).fetch_all(&mut *tx).await?;
+    let ids: Vec<Uuid> = expired.iter().map(|row| row.get("id")).collect();
+    let paths: Vec<String> =
+        sqlx::query_scalar("DELETE FROM upload_chunks WHERE upload_id=ANY($1) RETURNING path")
+            .bind(&ids)
+            .fetch_all(&mut *tx)
+            .await?;
+    for row in expired {
+        // A previous completion may have published the object before its
+        // database transaction failed. Remove it when the session expires.
+        if row.get::<String, _>("state") == "uploading" {
+            if let Some(path) = row.get::<Option<String>, _>("destination") {
+                sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
+                    .bind(path)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    sqlx::query("DELETE FROM uploads WHERE id=ANY($1)")
+        .bind(&ids)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

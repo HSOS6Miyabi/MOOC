@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     routing::{get, patch, post},
 };
 use serde_json::{Value, json};
@@ -203,6 +203,15 @@ async fn update(
 }
 
 async fn check(p: &Provider) -> Result<()> {
+    check_operations(p).await.map_err(|error| {
+        crate::domain::Error(
+            StatusCode::BAD_GATEWAY,
+            format!("S3 连接测试失败：{error}"),
+        )
+    })
+}
+
+async fn check_operations(p: &Provider) -> std::io::Result<()> {
     let key = format!("system-check-{}", Uuid::new_v4());
     let bytes = axum::body::Bytes::from_static(b"smartcourse-storage-check");
     p.put(&key, bytes.clone(), "text/plain").await?;
@@ -229,6 +238,35 @@ async fn check(p: &Provider) -> Result<()> {
         Ok(())
     }
     .await;
+    let deleted = p.delete(&key).await;
+    result?;
+    deleted?;
+
+    let key = format!("system-multipart-check-{}", Uuid::new_v4());
+    let upload = p.initiate(&key, "text/plain").await?;
+    let result: std::io::Result<()> = async {
+        let part = p.upload_part(&key, &upload, 1, bytes.clone()).await?;
+        let (mut parts, _, _) = p.list_parts(&key, &upload).await?;
+        crate::s3::verify_parts(&mut parts, bytes.len() as u64)?;
+        if parts[0].etag != part.etag {
+            return Err(std::io::Error::other("S3 multipart ETag mismatch"));
+        }
+        p.complete(&key, &upload, &parts).await?;
+        let actual = p
+            .get(&key, None)
+            .await?
+            .bytes()
+            .await
+            .map_err(|e| std::io::Error::other(e.without_url()))?;
+        if actual != bytes {
+            return Err(std::io::Error::other("S3 multipart verification failed"));
+        }
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        let _ = p.abort(&key, &upload).await;
+    }
     let deleted = p.delete(&key).await;
     result?;
     deleted?;
@@ -260,16 +298,24 @@ async fn test(
     )
     .await?;
     let (_, url, region) = p.head(&key).await?;
-    let url = p.presign(
+    let read_url = p.presign(
         &reqwest::Method::GET,
-        url,
+        url.clone(),
         &region,
         &[("response-cache-control", "no-store")],
         120,
         None,
     );
+    let write_url = p.presign(
+        &reqwest::Method::PUT,
+        url,
+        &region,
+        &[],
+        120,
+        Some(b"smartcourse-browser-check".len() as u64),
+    );
     Ok(Json(
-        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis(),"browser_url":url.as_str()}),
+        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis(),"browser_url":read_url.as_str(),"browser_upload_url":write_url.as_str()}),
     ))
 }
 

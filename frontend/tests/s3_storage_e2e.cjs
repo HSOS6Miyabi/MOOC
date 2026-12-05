@@ -33,7 +33,7 @@ async function main(){
   await page.getByText('存储提供商已保存。').waitFor();
   const row=page.getByRole('row').filter({hasText:'浏览器 S3 测试'});
   await row.getByRole('button',{name:'测试连接'}).click();
-  await page.getByText(/浏览器跨域读取检查成功/).waitFor();
+  await page.getByText(/浏览器跨域读取检查成功；浏览器跨域上传检查成功/).waitFor();
   page.once('dialog',dialog=>dialog.accept());
   await row.getByRole('button',{name:'设为默认'}).click();
   await page.getByText('默认存储已切换。').waitFor();

@@ -9,15 +9,15 @@ type Form={name:string;endpoint:string;bucket:string;region:string;key_prefix:st
 const initial=():Form=>({name:'',endpoint:'',bucket:'',region:'us-east-1',key_prefix:'smartcourse',path_style:true,access_key:'',secret_key:'',session_token:'',clear_session_token:false,direct_upload:true,direct_download:true,student_direct_download:false});
 
 export default function StorageSettings(){
- const [settings,setSettings]=useState<Settings|null>(null),[form,setForm]=useState<Form>(initial),[editing,setEditing]=useState<string|null>(null),[showForm,setShowForm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [settings,setSettings]=useState<Settings|null>(null),[form,setForm]=useState<Form>(initial),[editing,setEditing]=useState<string|null>(null),[showForm,setShowForm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[warning,setWarning]=useState('');
  const load=async()=>setSettings(await request<Settings>('/admin/storage'));
  useEffect(()=>{void load().catch(e=>setError(e.message));},[]);
  function field<K extends keyof Form>(key:K,value:Form[K]){setForm(old=>({...old,[key]:value}));}
  function edit(provider?:Provider){
-  setEditing(provider?.id||null);setShowForm(true);setError('');setNotice('');
+  setEditing(provider?.id||null);setShowForm(true);setError('');setNotice('');setWarning('');
   setForm(provider?{...initial(),name:provider.name,endpoint:provider.endpoint,bucket:provider.bucket,region:provider.region,key_prefix:provider.key_prefix,path_style:provider.path_style,direct_upload:provider.direct_upload,direct_download:provider.direct_download,student_direct_download:provider.student_direct_download}:initial());
  }
- async function action(fn:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await fn();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ async function action(fn:()=>Promise<void>){setBusy(true);setError('');setNotice('');setWarning('');try{await fn();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function save(event:FormEvent){
   event.preventDefault();
   await action(async()=>{
@@ -34,16 +34,24 @@ export default function StorageSettings(){
  }
  function test(provider:Provider){
   void action(async()=>{
-   const result=await request<{elapsed_ms:number;browser_url:string}>(`/admin/storage/${provider.id}/test`,'POST',{});
-   try{
+   const result=await request<{elapsed_ms:number;browser_url:string;browser_upload_url:string}>(`/admin/storage/${provider.id}/test`,'POST',{});
+   const checkRead=async()=>{
     const response=await fetch(result.browser_url,{mode:'cors',credentials:'omit',redirect:'follow',cache:'no-store'});
     if(!response.ok||await response.text()!=='smartcourse-browser-check')throw new Error('读取失败');
-    setNotice(provider.name+'：服务器读写、Range、删除和浏览器跨域读取检查成功（'+result.elapsed_ms+' 毫秒）。');
-   }catch{setNotice(provider.name+'：服务器读写检查成功；浏览器跨域读取失败，请检查对象存储的 CORS 和访问地址。');}
+   };
+   const checkWrite=async()=>{
+    const response=await fetch(result.browser_upload_url,{method:'PUT',mode:'cors',credentials:'omit',redirect:'follow',body:'smartcourse-browser-check'});
+    if(!response.ok)throw new Error('写入失败');
+   };
+   const [read,write]=await Promise.allSettled([checkRead(),checkWrite()]);
+   const details=(read.status==='fulfilled'?'浏览器跨域读取检查成功':'浏览器跨域读取失败')+'；'+(write.status==='fulfilled'?'浏览器跨域上传检查成功':'浏览器跨域上传失败');
+   const summary=provider.name+'：服务器读写、分片上传、Range 和删除检查成功（'+result.elapsed_ms+' 毫秒）。'+details+'。';
+   if(read.status==='fulfilled'&&write.status==='fulfilled')setNotice(summary);
+   else setWarning(summary+' 请检查对象存储的 CORS 和访问地址。');
   });
  }
  function closeForm(){if(busy)return;setShowForm(false);setEditing(null);setForm(initial());setError('');}
- return <div className="storage-settings"><ErrorMessage message={showForm?'':error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ return <div className="storage-settings"><ErrorMessage message={showForm?'':error}/>{notice&&<p className="notice" role="status">{notice}</p>}{warning&&<p className="error" role="status">{warning}</p>}
   <Panel title="文件存储"><p className="muted">选择新上传文件的默认存储位置。已保存的文件和预览始终使用原来的提供商；切换后不需要迁移数据或修改课程内容。</p>
    <div className="section-actions"><strong>默认存储：{settings?(settings.providers.find(p=>p.id===settings.default_provider_id)?.name||'内置本地存储'):'正在加载…'}</strong><button type="button" disabled={busy} onClick={()=>edit()}>添加 S3 存储</button></div>
    {settings&&<div className="table-scroll storage-provider-table"><table className="responsive-record-table"><thead><tr><th>存储提供商</th><th>文件数量</th><th>浏览器访问</th><th>操作</th></tr></thead><tbody>
