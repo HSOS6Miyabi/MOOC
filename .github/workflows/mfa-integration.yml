@@ -1,0 +1,25 @@
+name: Authentication dependency validation
+on:
+  push:
+    branches: [feature/admin-mfa-passkeys]
+    paths: [backend/Cargo.toml, .github/workflows/mfa-integration.yml]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve workspace dependencies
+        run: |
+          cargo update --workspace
+          python3 - <<'PY'
+          import base64, pathlib
+          encoded = base64.b64encode(pathlib.Path("Cargo.lock").read_bytes()).decode()
+          parts = [encoded[i:i+4000] for i in range(0,len(encoded),4000)]
+          for i,part in enumerate(parts): print(f"LOCKFILE {i+1}/{len(parts)} {part}")
+          PY
+      - name: Check cryptographic dependencies
+        run: cargo check --workspace --locked
