@@ -7,7 +7,8 @@
 - 教师和管理员可创建、撤销个人接入令牌，读取按账号及教学班权限生成的 OpenAPI 规范，并配置 MCP Streamable HTTP 客户端。学生不可见且不可调用。
 - 业务操作共用接口目录、参数说明及原有资源授权。每次外部请求重新读取账号角色和令牌状态；安全考试期间禁止外部接入。管理员撤销目标用户会话或将用户角色改为学生时，同时撤销该用户的接入令牌。
 - MCP 提供工具发现、调用、操作指南与 OpenAPI 资源；文件与流式接口遵循协议及大小限制。详见 [外部接入](INTEGRATIONS.md)。
-- 当前状态：待测试。验证入口：Rust 单元测试、`tests/integrations_http.py`、`frontend/tests/integrations_e2e.cjs`。
+- 155 项业务操作共用接口目录。验证入口：Rust 单元测试、`tests/integrations_http.py`、`frontend/tests/integrations_e2e.cjs`。
+- [CI #474](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088)（提交 `e3135629b4b619c36d1df5c04c75d2bd99538bb0`）的 16 项任务全部通过，外部接入专项通过 200 项检查；[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530073)通过。实际桌面和移动端截图确认令牌创建、配置示例展开、令牌管理与学生入口隐藏，参见[界面截图及布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088/artifacts/15920770716)。
 
 ## 多提供商对象存储（R37）
 
@@ -43,7 +44,7 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 43 项需求，其中 39 项已通过相应专项测试，R09、R22、R28、R43 共 4 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
+当前登记 43 项需求，其中 40 项已通过相应专项测试，R09、R22、R28 共 3 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
