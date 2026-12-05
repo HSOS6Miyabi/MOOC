@@ -1,13 +1,6 @@
 name: Multifactor authentication integration
 on:
-  pull_request:
-  push:
-    branches: [master, feature/admin-mfa-passkeys]
-    paths:
-      - 'backend/**'
-      - 'frontend/**'
-      - 'Cargo.lock'
-      - '.github/workflows/mfa-integration.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -112,3 +105,4 @@ jobs:
             .local/mfa-api.log
             .local/mfa-vite.log
           if-no-files-found: warn
+          include-hidden-files: true

@@ -250,3 +250,5 @@ CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v
 ## 多因素认证专项
 
 `mfa-integration.yml` 在独立 PostgreSQL 环境中启用管理员多因素认证，使用 Chromium WebAuthn 虚拟认证器进行实际密钥登记和签名验证，并检查动态验证码、恢复码、会话轮换、挑战重复使用、管理员操作的再次验证及不同屏幕宽度的界面布局。报告归档为 `mfa-verification`；界面截图遮盖登记密钥、验证码和恢复码。
+
+[多因素认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/job/145745822985)通过 3 项 Rust 单元测试和 65 项浏览器与 HTTP 检查，验证管理员初次认证限制、独立登记密钥、跨来源请求拒绝、真实 WebAuthn 登记和签名验证、篡改来源与重复挑战拒绝、会话轮换、TOTP 重复使用限制、一次性恢复码、尝试次数限制、恢复操作、教师首次登记与重要操作保护，以及 1440、390、320 像素宽度的响应式布局。[截图与测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/artifacts/15942072565)。该专项纳入主 CI 的 Full validation，验证通过后方可发布 Docker 镜像。R47 已验证。
