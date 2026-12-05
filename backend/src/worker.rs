@@ -28,11 +28,43 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut tasks = tokio::task::JoinSet::new();
     let mut maintenance = tokio::task::JoinSet::new();
     if media {
-        let app = app.clone();
+        let retention_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                cleanup_storage(&app).await;
+                let delay = match crate::assets::cleanup_retention(&retention_app).await {
+                    Ok(()) => Duration::from_secs(60),
+                    Err(error) => {
+                        let contention = error
+                            .downcast_ref::<sqlx::Error>()
+                            .and_then(sqlx::Error::as_database_error)
+                            .and_then(|db| db.code())
+                            .is_some_and(|code| matches!(code.as_ref(), "55P03" | "40P01" | "40001"));
+                        if contention {
+                            tracing::info!("recycle bin cleanup postponed due to database contention");
+                            Duration::from_secs(2)
+                        } else {
+                            tracing::warn!(error=?error,"recycle bin cleanup deferred");
+                            Duration::from_secs(60)
+                        }
+                    }
+                };
+                tokio::time::sleep(delay).await;
+            }
+        });
+        let upload_app = app.clone();
+        maintenance.spawn(async move {
+            loop {
+                cleanup_uploads(&upload_app).await;
                 tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+        let deletion_app = app.clone();
+        maintenance.spawn(async move {
+            loop {
+                if let Err(error) = crate::direct_uploads::cleanup_deletions(&deletion_app).await {
+                    tracing::warn!(error=?error,"storage deletion deferred");
+                }
+                tokio::time::sleep(Duration::from_secs(15)).await;
             }
         });
     }
@@ -106,18 +138,12 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     }
 }
 
-async fn cleanup_storage(app: &App) {
+async fn cleanup_uploads(app: &App) {
     if let Err(error) = crate::uploads::cleanup_expired(app).await {
         tracing::warn!(error=?error,"expired upload cleanup deferred");
     }
     if let Err(error) = crate::direct_uploads::cleanup_expired(app).await {
         tracing::warn!(error=?error,"S3 upload cleanup deferred");
-    }
-    if let Err(error) = crate::assets::cleanup_retention(app).await {
-        tracing::warn!(error=?error,"recycle bin cleanup deferred");
-    }
-    if let Err(error) = crate::direct_uploads::cleanup_deletions(app).await {
-        tracing::warn!(error=?error,"storage deletion deferred");
     }
     if let Err(error) =
         sqlx::query("DELETE FROM worker_capabilities WHERE updated_at<now()-interval '1 day'")
