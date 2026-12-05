@@ -432,13 +432,20 @@ pub async fn handle(
     }
     let capabilities =
         json!({"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}});
-    let server_info = json!({"name":"SmartCourse","version":env!("CARGO_PKG_VERSION")});
+    let branding = crate::branding::load(&app).await?;
+    let site_name = branding["name"].as_str().unwrap_or("智慧课程平台");
+    let mcp_name = branding["mcp_name"].as_str().unwrap_or(site_name);
+    let logo_url = branding["logo_url"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .unwrap_or("/favicon.svg");
+    let server_info = json!({"name":mcp_name,"title":mcp_name,"description":branding["mcp_description"],"websiteUrl":app.public_url,"icons":[{"src":format!("{}{}",app.public_url.trim_end_matches('/'),logo_url),"mimeType":if logo_url=="/favicon.svg"{"image/svg+xml"}else{"image/webp"}}],"version":env!("CARGO_PKG_VERSION")});
     let spec = openapi::for_account(&app, &user).await?;
     let mut result = match method {
         "server/discover" if modern => json!({
             "supportedVersions":VERSIONS,
             "capabilities":capabilities,
-            "instructions":instructions()
+            "instructions":format!("{}\n\n{}",branding["mcp_description"].as_str().unwrap_or(""),instructions())
         }),
         "initialize" if !modern => {
             let requested = params["protocolVersion"].as_str().unwrap_or("");
@@ -451,14 +458,14 @@ pub async fn handle(
                 "protocolVersion":version,
                 "capabilities":capabilities,
                 "serverInfo":server_info,
-                "instructions":instructions()
+                "instructions":format!("{}\n\n{}",branding["mcp_description"].as_str().unwrap_or(""),instructions())
             })
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":tools(&spec)}),
         "tools/call" => call(app, &headers, &spec, params).await,
         "resources/list" => json!({"resources":[
-            {"uri":"smartcourse://guide","name":"SmartCourse integration guide","description":"Workflows and safe operation instructions","mimeType":"text/markdown"},
+            {"uri":"smartcourse://guide","name":format!("{site_name} integration guide"),"description":"Workflows and safe operation instructions","mimeType":"text/markdown"},
             {"uri":"smartcourse://openapi","name":"Current OpenAPI specification","description":"Business operations filtered by current permissions","mimeType":"application/json"}
         ]}),
         "resources/templates/list" => json!({"resourceTemplates":[]}),
@@ -467,7 +474,7 @@ pub async fn handle(
             let (mime, text) = match uri {
                 "smartcourse://guide" => (
                     "text/markdown",
-                    openapi::guide_for_role(&user.platform_role),
+                    openapi::branded_guide_for_role(&user.platform_role, site_name),
                 ),
                 "smartcourse://openapi" => ("application/json", spec.to_string()),
                 _ => return Ok(rpc_error(id, -32602, "Unknown resource")),

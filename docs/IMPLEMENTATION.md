@@ -9,11 +9,13 @@
 - 从业务资源引用递归检查原视频、转码和兼容版本，完整清理没有业务引用的循环关系。文件原件和预览通过持久化删除队列清理本地文件及 S3 对象，失败后自动重试。
 - 状态：专项测试通过。[PostgreSQL 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754813)、[HTTP 与浏览器专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501754840)（87 项 HTTP 与本地文件检查、桌面及移动端恢复检查、AI 会话回归）、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47501363188)（真实对象、预览及共享引用保护）。
 
-## Docker Hub 镜像发布
+## 站点与品牌配置（R46）
 
-- `master` 分支 CI 的全部验证任务成功后，构建 Linux amd64 应用镜像并运行生产 Compose 部署测试。使用仓库 Secrets `DOCKER_USERNAME`、`DOCKER_PASSWORD` 发布 `mooc:latest` 和 `mooc:sha-<完整提交 SHA>`，重新拉取两个标签并检查镜像 ID。
-- API、存储初始化、媒体 Worker 及判题 Worker 共用 `SMARTCOURSE_IMAGE` 配置；本地源码构建默认使用 `smartcourse:local`，生产部署可直接拉取指定 Docker Hub 镜像。
-- 状态：待测试（首次 Docker Hub 发布与重新拉取验证）。部署命令见 [部署与恢复](DEPLOYMENT.md)。
+公开首页轮播、平台介绍、教学场景以及登录表单使用统一的站点与品牌配置。
+
+- 管理员在系统管理的运行配置中管理站点名称、移动端简称、浏览器标题和描述、Logo、标签页图标、登录页和首页的标题及介绍、宣传语、登录按钮、工作区名称、页脚、MCP 与 OpenAPI 展示信息。
+- 配置存储于数据库；保存后当前页面更新，其他页面定期获取新配置。未登录用户只能读取公开品牌资料。图片经过格式、大小、解码尺寸检查并转换为无损 WebP，由本站提供访问。
+- 接口路径、资源标识、权限规则及固定业务操作名称保持稳定。[品牌专项测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47507219556/job/145634981733) 通过 97 项检查，涵盖七个配置分类、公开接口、图片安全、三种角色、首页展示、320 至 1440 像素布局及 MCP 和 OpenAPI。参见[浏览器截图与布局记录](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47507219556/artifacts/15927576711)。
 
 ## MCP 与 OpenAPI 外部接入（R43）
 
@@ -57,7 +59,7 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 44 项需求，其中 42 项已通过相应专项测试，R09、R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。
+当前登记 46 项需求，其中 44 项已通过相应专项测试，R09 和 R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
@@ -201,3 +203,9 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 ## 多认证源与用户、课程管理（R39–R42）
 
 系统管理的运行配置提供传统 CAS、独立 CAS 认证源、单一 LDAP 目录和资料同步配置。CAS 认证源具有独立的登录入口、回调地址和账号标识；管理员可新增、编辑、启用、停用及检查连接。个人资料支持用户自行编辑及管理员维护，手动保存的字段不会被机构同步覆盖。系统管理员可进入非本人教学班的管理页面，并搜索和管理课程及资料集。专项验收入口为 tests/casdoor_identity_e2e.cjs，使用实际 Casdoor、OpenLDAP、PostgreSQL 和 Playwright。[CI #464 认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47479791752/job/145548106400) 通过 61 项应用检查及 2 项 OpenLDAP 初始化检查，并归档 28 张桌面与移动端截图。LDAP 允许分别保存和清除查询账号与密码，实际连接和登录时检查绑定凭据是否完整。
+
+## Docker Hub 镜像发布
+
+- `master` 分支 CI 的全部验证任务成功后，构建 Linux amd64 应用镜像并运行生产 Compose 部署测试。使用仓库 Secrets `DOCKER_USERNAME`、`DOCKER_PASSWORD` 发布 `mooc:latest` 和 `mooc:sha-<完整提交 SHA>`，重新拉取两个标签并检查镜像 ID。
+- API、存储初始化、媒体 Worker 及判题 Worker 共用 `SMARTCOURSE_IMAGE` 配置；本地源码构建默认使用 `smartcourse:local`，生产部署可直接拉取指定 Docker Hub 镜像。
+- 状态：待测试（首次 Docker Hub 发布与重新拉取验证）。部署命令见 [部署与恢复](DEPLOYMENT.md)。

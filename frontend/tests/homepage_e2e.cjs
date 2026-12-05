@@ -17,6 +17,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
    const req=route.request(),url=new URL(req.url());
    const reply=(status,json)=>route.fulfill({status,json});
    switch(url.pathname){
+    case '/api/v1/auth/branding':return reply(200,{});
     case '/api/v1/auth/options':return reply(200,{cas:true,ldap:true,cas_sources:[{id:'test',label:'校园统一认证'}]});
     case '/api/v1/me':return authenticated?reply(200,{user:{id:'student-test',username:'student',display_name:'测试学生',platform_role:'student'}}):reply(401,{error:'未登录'});
     case '/api/v1/classes':return reply(200,{items:[]});
@@ -61,6 +62,45 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow');
   fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:path.join(out,'homepage-'+name+'.png'),animations:'disabled'});
+  const showcase=page.locator('#showcase');
+  const tablist=showcase.getByRole('tablist',{name:'产品体验'});
+  const courseTab=tablist.getByRole('tab',{name:/沉浸式课程/});
+  await courseTab.scrollIntoViewIfNeeded();
+  assert.equal(await courseTab.getAttribute('aria-selected'),'true');
+  const demoPanel=showcase.getByRole('tabpanel');
+  await demoPanel.getByRole('button',{name:/数组与数据处理/}).click();
+  assert.ok(await demoPanel.getByText('用数组存储数据，通过遍历完成统计与查找。').isVisible());
+  await courseTab.press('ArrowRight');
+  const assistantTab=tablist.getByRole('tab',{name:/AI 智慧助教/});
+  assert.equal(await assistantTab.getAttribute('aria-selected'),'true');
+  assert.ok(await assistantTab.evaluate(el=>el===document.activeElement));
+  await demoPanel.getByRole('button',{name:'为什么程序出现数组越界？'}).click();
+  await demoPanel.getByText(/数组下标从 0 开始/).waitFor();
+  assert.ok(await demoPanel.getByText('第 3 章 · 数组与数据处理').isVisible());
+  await tablist.getByRole('tab',{name:/编程实践/}).click();
+  const evaluate=demoPanel.getByRole('button',{name:'查看示例评测'});
+  await evaluate.click();
+  await demoPanel.getByText('示例测试通过',{exact:true}).waitFor();
+  await demoPanel.getByRole('button',{name:'收起示例评测'}).click();
+  assert.equal(await demoPanel.getByText('示例测试通过',{exact:true}).count(),0);
+  const insightsTab=tablist.getByRole('tab',{name:/智慧学情/});
+  await insightsTab.click();
+  await demoPanel.getByRole('button',{name:'作业得分率',exact:true}).click();
+  assert.ok(await demoPanel.getByRole('img',{name:/作业得分率示例趋势/}).isVisible());
+  assert.ok(await demoPanel.getByText('86%',{exact:true}).isVisible());
+  await insightsTab.press('Home');
+  assert.equal(await courseTab.getAttribute('aria-selected'),'true');
+  await courseTab.press('End');
+  assert.equal(await insightsTab.getAttribute('aria-selected'),'true');
+  await page.locator('#knowledge').scrollIntoViewIfNeeded();
+  assert.ok(await page.locator('#knowledge').getByRole('img',{name:'课程正文、文档文本、视频字幕、高频问答汇聚至课程知识库，供智能问答和资料检索使用',exact:true}).isVisible());
+  assert.equal(await page.locator('#journey .hs-stage').count(),4);
+  if(reducedMotion==='reduce')assert.equal(await page.locator('.hs-network-pulse').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+  for(const section of ['#showcase','#knowledge','#journey','#experience']){
+   await page.locator(section).scrollIntoViewIfNeeded();
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow in '+section);
+   await page.screenshot({path:path.join(out,'homepage-'+name+'-'+section.slice(1)+'.png'),animations:'disabled'});
+  }
   await hero.getByRole('link',{name:'进入教学空间'}).click();
   await page.getByRole('heading',{name:'登录教学空间'}).scrollIntoViewIfNeeded();
   await page.getByLabel('机构账号').fill('student');

@@ -12,6 +12,8 @@ fn build() -> Value {
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
         ("/auth/admin", "post", "Identity"),
+        ("/auth/branding", "get", "Identity"),
+        ("/auth/branding/{kind}", "get", "Identity"),
         ("/auth/ldap", "post", "Identity"),
         ("/auth/cas", "get", "Identity"),
         ("/auth/cas/callback", "get", "Identity"),
@@ -260,6 +262,13 @@ pub fn guide_for_role(role: &str) -> String {
         .join("\n")
 }
 
+pub fn branded_guide_for_role(role: &str, site_name: &str) -> String {
+    guide_for_role(role)
+        .replace("智慧课程平台 (SmartCourse)", "{{SITE_NAME}}")
+        .replace("SmartCourse", "{{SITE_NAME}}")
+        .replace("{{SITE_NAME}}", site_name)
+}
+
 pub fn for_role(role: &str) -> Value {
     let mut spec = spec();
     spec["paths"]
@@ -267,7 +276,7 @@ pub fn for_role(role: &str) -> Value {
         .unwrap()
         .retain(|path, _| crate::integration::exposed(path, role));
     spec["info"]["description"] = json!(
-        "智慧课程平台 (SmartCourse) staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
+        "SmartCourse staff API. Use a personal integration Bearer token or an authenticated browser session. Permissions are evaluated on every request. Discover class, collection, assessment and asset IDs through list operations; use existing revisions for updates. Confirm destructive actions and changes to grades, publication or exam restrictions."
     );
     spec["x-smartcourse-guide"] = json!(guide_for_role(role));
     spec["security"] = json!([{"bearer":[]},{"session":[]}]);
@@ -349,6 +358,20 @@ fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
 pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
     crate::integration::require_staff(user)?;
     let mut spec = for_role(&user.platform_role);
+    let branding = crate::branding::load(app).await?;
+    let title = branding["api_title"].as_str().unwrap_or("智慧课程平台 API");
+    let description = branding["api_description"].as_str().unwrap_or("");
+    let site_name = branding["name"].as_str().unwrap_or("智慧课程平台");
+    spec["info"]["title"] = json!(title);
+    spec["info"]["description"] = json!(format!(
+        "{description}\n\n{}",
+        spec["info"]["description"]
+            .as_str()
+            .unwrap_or("")
+            .replacen("SmartCourse", site_name, 1)
+    ));
+    spec["info"]["x-logo"] = json!({"url":format!("{}{}",app.public_url.trim_end_matches('/'),branding["logo_url"].as_str().filter(|value| !value.is_empty()).unwrap_or("/favicon.svg"))});
+    spec["x-smartcourse-guide"] = json!(branded_guide_for_role(&user.platform_role, site_name));
     spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
     let classes: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",
