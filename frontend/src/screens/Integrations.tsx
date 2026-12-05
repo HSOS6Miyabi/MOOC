@@ -2,6 +2,7 @@ import {useEffect,useState,type FormEvent} from 'react';
 import {Copy,Download,KeyRound,RefreshCw,Trash2} from 'lucide-react';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
 import {ApiError} from '../lib/api';
+import {useBranding} from '../lib/branding';
 
 type Token={id:string;name:string;created_at:string;expires_at:string;revoked_at:string|null;active:boolean};
 type NewToken={id:string;token:string;expires_at:string};
@@ -16,6 +17,7 @@ async function integrationRequest<T>(path:string,method='GET',body?:object):Prom
 }
 
 export default function Integrations(){
+ const {branding}=useBranding();
  const [tokens,setTokens]=useState<Token[]>([]),[name,setName]=useState(''),[days,setDays]=useState('30');
  const [issued,setIssued]=useState<NewToken|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(true);
  const [available,setAvailable]=useState(true);
@@ -57,16 +59,16 @@ export default function Integrations(){
    {issued&&<section className="integration-issued" aria-label="新建令牌"><h3>请保存新令牌</h3><p className="muted">有效期至 {date(issued.expires_at)}。离开此页面后无法再次查看完整令牌。</p><label>令牌<input readOnly value={issued.token} autoComplete="off" spellCheck={false} onFocus={e=>e.target.select()}/></label><div className="integration-actions"><button type="button" onClick={()=>void copy(issued.token,'令牌')}><Copy size={15}/>复制令牌</button><button type="button" className="secondary" onClick={()=>setIssued(null)}>已保存</button></div></section>}
   </Panel>
   <div className="integration-grid">
-   <Panel title="MCP 服务器">
-    <p className="muted">使用 Streamable HTTP 连接，自动发现有权调用的工具及操作指南。</p>
+   <Panel title={branding.mcp_name+" · MCP"}>
+    <p className="muted">{branding.mcp_description} 使用 Streamable HTTP 连接，自动发现有权调用的工具及操作指南。</p>
     <label>服务器地址<input readOnly value={apiRoot+'/mcp'} onFocus={e=>e.target.select()}/></label>
     <div className="integration-actions"><button type="button" className="secondary" onClick={()=>void copy(apiRoot+'/mcp','服务器地址')}><Copy size={15}/>复制地址</button><button type="button" className="secondary" onClick={()=>void copy(config,'配置示例')}><Copy size={15}/>复制配置</button></div>
     <details className="integration-config"><summary>查看客户端配置示例</summary><label>客户端配置示例<textarea rows={9} readOnly value={config}/></label><p className="muted integration-footnote">将 YOUR_TOKEN 替换为新建令牌。不同客户端的配置字段可能有所不同。</p></details>
    </Panel>
-   <Panel title="OpenAPI">
-    <p className="muted">获取当前权限下的接口规范、参数、认证方式及 AI 操作说明。</p>
+   <Panel title={branding.api_title}>
+    <p className="muted">{branding.api_description} 获取当前权限下的接口规范、参数、认证方式及 AI 操作说明。</p>
     <label>规范地址<input readOnly value={apiRoot+'/openapi.json'} onFocus={e=>e.target.select()}/></label>
-    <div className="integration-actions"><button type="button" className="secondary" onClick={()=>void copy(apiRoot+'/openapi.json','规范地址')}><Copy size={15}/>复制地址</button><a className="integration-link" href={apiRoot+'/openapi.json'} download="smartcourse-openapi.json"><Download size={15}/>下载规范</a></div>
+    <div className="integration-actions"><button type="button" className="secondary" onClick={()=>void copy(apiRoot+'/openapi.json','规范地址')}><Copy size={15}/>复制地址</button><a className="integration-link" href={apiRoot+'/openapi.json'} download="openapi.json"><Download size={15}/>下载规范</a></div>
     <details className="integration-config"><summary>认证与权限说明</summary><p className="muted integration-footnote">请求头：Authorization: Bearer YOUR_TOKEN。系统管理仅限管理员；其他功能遵循账号在相应资源中的权限。安全考试期间暂停外部访问。</p></details>
    </Panel>
   </div>

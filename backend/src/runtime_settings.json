@@ -413,5 +413,566 @@
     "help": "",
     "min": 1,
     "max": 720
+  },
+  {
+    "group": "branding",
+    "key": "SITE_NAME",
+    "label": "站点名称",
+    "kind": "brand_text",
+    "default": "智慧课程平台",
+    "help": "登录页、桌面导航和工作区显示的正式名称。",
+    "max_length": 80,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_SHORT_NAME",
+    "label": "移动端简称",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称。适用于手机顶部导航。",
+    "max_length": 40
+  },
+  {
+    "group": "branding",
+    "key": "SITE_BROWSER_TITLE",
+    "label": "浏览器标题",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_DESCRIPTION",
+    "label": "站点介绍",
+    "kind": "brand_multiline",
+    "default": "面向学校及培训机构的智慧教学平台。",
+    "help": "浏览器页面描述及对外服务介绍。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGO",
+    "label": "站点 Logo",
+    "kind": "brand_image",
+    "default": "",
+    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB，保存为无损 WebP。建议透明背景；留空使用默认图标。"
+  },
+  {
+    "group": "branding",
+    "key": "SITE_FAVICON",
+    "label": "浏览器标签页图标",
+    "kind": "brand_image",
+    "default": "",
+    "help": "上传 PNG、JPEG 或 WebP，最大 512 KiB，保存为无损 WebP。建议正方形；留空使用默认图标。"
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_TITLE",
+    "label": "登录页主标题",
+    "kind": "brand_multiline",
+    "default": "下一段探索，\n从这里开始。",
+    "help": "支持换行；留空隐藏。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_DESCRIPTION",
+    "label": "登录页介绍",
+    "kind": "brand_multiline",
+    "default": "登录后进入你的专属教学空间。",
+    "help": "留空隐藏。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_BADGE",
+    "label": "登录页宣传语",
+    "kind": "brand_text",
+    "default": "YOUR LEARNING JOURNEY STARTS HERE",
+    "help": "留空隐藏。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_FORM_TITLE",
+    "label": "登录表单标题",
+    "kind": "brand_text",
+    "default": "登录教学空间",
+    "help": "登录表单的标题。",
+    "max_length": 80,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_FORM_DESCRIPTION",
+    "label": "登录表单介绍",
+    "kind": "brand_multiline",
+    "default": "使用机构账号，继续你的学习与教学。",
+    "help": "留空隐藏。",
+    "max_length": 300
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_BUTTON",
+    "label": "登录按钮文字",
+    "kind": "brand_text",
+    "default": "进入教学空间",
+    "help": "登录提交按钮。",
+    "max_length": 40,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_HOME_TITLE",
+    "label": "首页标题",
+    "kind": "brand_text",
+    "default": "我的教学班",
+    "help": "首页的主标题及导航入口名称。",
+    "max_length": 80,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_HOME_EYEBROW",
+    "label": "首页标题上方文字",
+    "kind": "brand_text",
+    "default": "YOUR CLASSROOMS",
+    "help": "留空隐藏。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_HOME_DESCRIPTION",
+    "label": "首页介绍",
+    "kind": "brand_multiline",
+    "default": "管理教学计划，连接每一次学习与实践。",
+    "help": "留空隐藏。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_WORKSPACE_LABEL",
+    "label": "工作区名称",
+    "kind": "brand_text",
+    "default": "教学空间",
+    "help": "导航分组和工作区默认标题。",
+    "max_length": 60,
+    "required": true
+  },
+  {
+    "group": "branding",
+    "key": "SITE_WORKSPACE_TAGLINE",
+    "label": "工作区宣传语",
+    "kind": "brand_text",
+    "default": "学习始于好奇",
+    "help": "工作区右上角宣传语；留空隐藏。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_FOOTER",
+    "label": "页脚与版权信息",
+    "kind": "brand_multiline",
+    "default": "",
+    "help": "登录页和工作区页脚；留空隐藏。",
+    "max_length": 300
+  },
+  {
+    "group": "branding",
+    "key": "SITE_API_TITLE",
+    "label": "OpenAPI 标题",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称加 API。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_API_DESCRIPTION",
+    "label": "OpenAPI 介绍",
+    "kind": "brand_multiline",
+    "default": "",
+    "help": "留空时使用站点介绍。系统权限与接口使用说明仍会显示。",
+    "max_length": 1000
+  },
+  {
+    "group": "branding",
+    "key": "SITE_MCP_NAME",
+    "label": "MCP 服务器名称",
+    "kind": "brand_text",
+    "default": "",
+    "help": "留空时使用站点名称。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_MCP_DESCRIPTION",
+    "label": "MCP 服务器介绍",
+    "kind": "brand_multiline",
+    "default": "",
+    "help": "留空时使用站点介绍。系统使用说明仍会保留。",
+    "max_length": 1000
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_1_LABEL",
+    "label": "第一张轮播标识",
+    "kind": "brand_text",
+    "default": "01 / KNOWLEDGE",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_1_SHORT",
+    "label": "第一张轮播导航",
+    "kind": "brand_text",
+    "default": "智慧课程",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_1_TITLE",
+    "label": "第一张轮播标题",
+    "kind": "brand_multiline",
+    "default": "连接知识，\n开启无限可能。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_1_DESCRIPTION",
+    "label": "第一张轮播介绍",
+    "kind": "brand_multiline",
+    "default": "让优质课程、丰富资源与课堂互动汇聚于同一个空间，让每一次学习都成为探索的起点。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_2_LABEL",
+    "label": "第二张轮播标识",
+    "kind": "brand_text",
+    "default": "02 / INTELLIGENCE",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_2_SHORT",
+    "label": "第二张轮播导航",
+    "kind": "brand_text",
+    "default": "AI 助教",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_2_TITLE",
+    "label": "第二张轮播标题",
+    "kind": "brand_multiline",
+    "default": "让智慧相伴，\n让学习更深入。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_2_DESCRIPTION",
+    "label": "第二张轮播介绍",
+    "kind": "brand_multiline",
+    "default": "依托课程知识与人工智能，获得及时的学习辅导，探索知识之间的联系，发现下一步学习方向。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_3_LABEL",
+    "label": "第三张轮播标识",
+    "kind": "brand_text",
+    "default": "03 / EXPERIENCE",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_3_SHORT",
+    "label": "第三张轮播导航",
+    "kind": "brand_text",
+    "default": "实践与成长",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_3_TITLE",
+    "label": "第三张轮播标题",
+    "kind": "brand_multiline",
+    "default": "从理解到实践，\n见证每一次成长。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_SLIDE_3_DESCRIPTION",
+    "label": "第三张轮播介绍",
+    "kind": "brand_multiline",
+    "default": "将课程学习、编程实践、作业考试与学情分析融为一体，让教学有据可循，让成长清晰可见。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_HERO_CAPTION",
+    "label": "轮播英文宣传语",
+    "kind": "brand_text",
+    "default": "DESIGNED FOR THE FUTURE OF LEARNING",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_HERO_TAGLINE",
+    "label": "轮播宣传语",
+    "kind": "brand_text",
+    "default": "学习 · 探索 · 成长",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURES_EYEBROW",
+    "label": "平台能力标识",
+    "kind": "brand_text",
+    "default": "ONE PLATFORM · MANY POSSIBILITIES",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURES_TITLE",
+    "label": "平台能力标题",
+    "kind": "brand_multiline",
+    "default": "一站式智慧教学，\n连接每一个环节。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURES_DESCRIPTION",
+    "label": "平台能力介绍",
+    "kind": "brand_multiline",
+    "default": "从课程建设、日常学习到实践考核，以统一的教学空间串联完整的教与学过程。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_1_TITLE",
+    "label": "课程资源名称",
+    "kind": "brand_text",
+    "default": "课程与资源",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_1_DESCRIPTION",
+    "label": "课程资源介绍",
+    "kind": "brand_multiline",
+    "default": "组织课程章节、视频、文档与共享资料，让教学内容有序呈现。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_2_TITLE",
+    "label": "AI 教学名称",
+    "kind": "brand_text",
+    "default": "AI 教学助手",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_2_DESCRIPTION",
+    "label": "AI 教学介绍",
+    "kind": "brand_multiline",
+    "default": "结合课程知识开展智能问答、学习辅导与教学辅助。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_3_TITLE",
+    "label": "实践考核名称",
+    "kind": "brand_text",
+    "default": "实践与考核",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_3_DESCRIPTION",
+    "label": "实践考核介绍",
+    "kind": "brand_multiline",
+    "default": "从日常作业到考试及编程实验，在实践中理解知识。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_4_TITLE",
+    "label": "学情分析名称",
+    "kind": "brand_text",
+    "default": "智慧学情分析",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_4_DESCRIPTION",
+    "label": "学情分析介绍",
+    "kind": "brand_multiline",
+    "default": "关注学习进度、学习表现和教学反馈，辅助教学决策。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_5_TITLE",
+    "label": "互动教学名称",
+    "kind": "brand_text",
+    "default": "互动教学空间",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_5_DESCRIPTION",
+    "label": "互动教学介绍",
+    "kind": "brand_multiline",
+    "default": "围绕教学班开展课堂讨论、交流协作与学习管理。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_6_TITLE",
+    "label": "统一认证名称",
+    "kind": "brand_text",
+    "default": "统一身份与管理",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FEATURE_6_DESCRIPTION",
+    "label": "统一认证介绍",
+    "kind": "brand_multiline",
+    "default": "支持统一身份认证、角色权限及机构教学管理。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_EXPERIENCE_EYEBROW",
+    "label": "教学场景标识",
+    "kind": "brand_text",
+    "default": "TEACH · LEARN · GROW",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_EXPERIENCE_TITLE",
+    "label": "教学场景标题",
+    "kind": "brand_multiline",
+    "default": "每一种角色，\n都有专属的学习与教学空间。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 120
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_EXPERIENCE_DESCRIPTION",
+    "label": "教学场景介绍",
+    "kind": "brand_multiline",
+    "default": "围绕真实教学场景组织功能，帮助师生在同一平台内完成日常教学与学习任务。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_EXPERIENCE_CHIP",
+    "label": "教学场景图片标识",
+    "kind": "brand_text",
+    "default": "AI × EDUCATION",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_STUDENT_TITLE",
+    "label": "学生场景标题",
+    "kind": "brand_text",
+    "default": "学生 · 探索与成长",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_STUDENT_DESCRIPTION",
+    "label": "学生场景介绍",
+    "kind": "brand_multiline",
+    "default": "阅读课程、参与讨论、提交作业、完成实验与考试。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_TEACHER_TITLE",
+    "label": "教师场景标题",
+    "kind": "brand_text",
+    "default": "教师 · 教学与创新",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_TEACHER_DESCRIPTION",
+    "label": "教师场景介绍",
+    "kind": "brand_multiline",
+    "default": "建设课程、组织教学班、开展考核与学情分析。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_LOGIN_NOTE",
+    "label": "登录认证说明",
+    "kind": "brand_text",
+    "default": "机构身份认证 · 统一教学空间",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_INVITE_DESCRIPTION",
+    "label": "邀请入班提示",
+    "kind": "brand_multiline",
+    "default": "登录后即可继续办理邀请入班。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 600
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LANDING_FOOTER_TAGLINE",
+    "label": "公开首页页脚宣传语",
+    "kind": "brand_text",
+    "default": "连接知识，启发未来。",
+    "help": "支持自定义；留空隐藏该项文字。",
+    "max_length": 80
   }
 ]

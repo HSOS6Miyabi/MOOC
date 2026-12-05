@@ -17,6 +17,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
    const req=route.request(),url=new URL(req.url());
    const reply=(status,json)=>route.fulfill({status,json});
    switch(url.pathname){
+    case '/api/v1/auth/branding':return reply(200,{});
     case '/api/v1/auth/options':return reply(200,{cas:true,ldap:true,cas_sources:[{id:'test',label:'校园统一认证'}]});
     case '/api/v1/me':return authenticated?reply(200,{user:{id:'student-test',username:'student',display_name:'测试学生',platform_role:'student'}}):reply(401,{error:'未登录'});
     case '/api/v1/classes':return reply(200,{items:[]});
@@ -92,7 +93,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await courseTab.press('End');
   assert.equal(await insightsTab.getAttribute('aria-selected'),'true');
   await page.locator('#knowledge').scrollIntoViewIfNeeded();
-  assert.ok(await page.locator('#knowledge').getByRole('img').isVisible());
+  assert.ok(await page.locator('#knowledge').getByRole('img',{name:'课程正文、文档文本、视频字幕、高频问答汇聚至课程知识库，供智能问答和资料检索使用',exact:true}).isVisible());
   assert.equal(await page.locator('#journey .hs-stage').count(),4);
   if(reducedMotion==='reduce')assert.equal(await page.locator('.hs-network-pulse').first().evaluate(el=>getComputedStyle(el).animationName),'none');
   for(const section of ['#showcase','#knowledge','#journey','#experience']){

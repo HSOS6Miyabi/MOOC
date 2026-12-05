@@ -5,6 +5,7 @@ mod assets;
 mod assistant;
 mod assistant_management;
 mod auth;
+mod branding;
 mod classroom;
 mod construction;
 mod content;

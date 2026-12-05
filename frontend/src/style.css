@@ -700,3 +700,32 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 .insight-advice-item .insight-advice-heading .pill{display:inline-flex;align-items:center;margin:0;padding:4px 9px;border-radius:20px;color:#854d0e;background:#fef3c7;font-size:12px;line-height:1.4}
 .insight-advice-item .insight-advice-heading .pill.danger{color:#991b1b;background:#fee2e2}
+/* Public site identity */
+.brand{min-width:0;max-width:100%}
+.brand svg,.site-logo{flex:0 0 auto}
+.site-logo{width:42px;height:42px;object-fit:contain;border-radius:6px}
+.site-brand-name{min-width:0;overflow-wrap:anywhere;line-height:1.3}
+.intro .site-logo{width:64px;height:64px}
+.site-login-title,.site-description,.site-footer{white-space:pre-line;overflow-wrap:anywhere}
+.intro .site-login-title{font-size:clamp(32px,5vw,60px)}
+.intro .site-login-badge{align-self:flex-start;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.login-form h2,.login-form button,.nav-label{overflow-wrap:anywhere}
+.site-breadcrumb{min-width:0;overflow-wrap:anywhere}
+.site-tagline{max-width:40%;text-align:right;overflow-wrap:anywhere}
+.site-footer{grid-column:1/-1;text-align:center;color:#64748b;font-size:12px;line-height:1.7;padding:18px 12px;margin-top:20px;border-top:1px solid #e5eaf2}
+.login>.site-footer{margin:0;background:#fff}
+.branding-image-control{display:flex;gap:12px;align-items:center;min-width:0}
+.branding-image-preview{display:grid;place-items:center;flex:0 0 90px;height:78px;background:#f3f6fa;border:1px solid #e1e7f0;border-radius:8px;color:#64748b;font-size:12px;overflow:hidden}
+.branding-image-preview img{max-width:100%;max-height:100%;object-fit:contain}
+.branding-icon-preview img{width:48px;height:48px;object-fit:contain}
+.branding-image-actions{min-width:0;flex:1}
+.branding-image-actions input{width:100%;min-width:0;font-size:12px;padding:8px}
+.branding-image-actions button{padding:7px 10px;font-size:12px}
+@media(max-width:760px){.mobile-topbar .brand{flex:1;overflow:hidden}.mobile-topbar .site-brand-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mobile-topbar .site-logo{width:30px;height:30px}.mobile-nav-heading .site-logo{width:36px;height:36px}.mobile-nav-heading .brand{flex:1}.mobile-nav-heading>.icon{flex-shrink:0}.intro .site-logo{width:48px;height:48px}.intro .site-login-badge{display:inline-flex}.intro .site-login-title{font-size:clamp(28px,7vw,36px)}.site-footer{padding:12px 8px}.branding-image-preview{flex-basis:64px;height:64px}.branding-image-actions button{width:100%}}
+
+.site-nav-title{min-width:0;overflow-wrap:anywhere;text-align:left}.nav svg{flex-shrink:0}.page-heading h1,.page-heading .eyebrow,.page-heading .muted{overflow-wrap:anywhere}.page-heading .muted{white-space:pre-line}
+
+.branding-sections{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.branding-grid .runtime-setting{min-width:0}.site-breadcrumb-mobile,.site-description-mobile{display:none}.site-description-mobile summary{cursor:pointer;color:#36577b;font-weight:600;font-size:13px}.site-description-mobile .site-description{margin-top:10px}.site-description-layout{min-width:0}.intro .site-brand-name{overflow-wrap:anywhere}
+@media(max-width:760px){.branding-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}.branding-sections button{padding:8px 6px;font-size:12px;min-height:40px}.site-breadcrumb-desktop,.site-description-desktop{display:none}.site-breadcrumb-mobile,.site-description-mobile{display:inline}.site-description-mobile{display:block;margin-bottom:12px}.site-breadcrumb{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.intro .site-brand-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}}
+@media(max-width:420px){.intro{padding:22px 20px}.intro .site-login-title{margin:18px 0 10px;font-size:clamp(25px,7vw,32px)}.intro .site-description{line-height:1.65;margin-bottom:12px}.intro .site-logo{width:42px;height:42px}.intro .site-login-badge{font-size:12px}.login-form{padding:26px 20px}.login-form h2{font-size:24px}.login-form>form>svg{margin-bottom:10px}.login-form .site-description{line-height:1.6}}
+

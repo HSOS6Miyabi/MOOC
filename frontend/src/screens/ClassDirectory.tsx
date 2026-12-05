@@ -2,11 +2,12 @@ import {useState} from 'react';
 import {ArrowRight,BookOpen,Plus,Search} from 'lucide-react';
 import {PageHeading,Empty,Panel} from '../components/ui';
 import {roleLabels,type ClassSummary} from '../lib/taskWorkspace';
-export default function ClassDirectory({classes,teacher,admin=false,onCreate,onOpen}:{classes:ClassSummary[];teacher:boolean;admin?:boolean;onCreate:()=>void;onOpen:(c:ClassSummary)=>void}){
+import type {Branding} from '../lib/branding';
+export default function ClassDirectory({branding,classes,teacher,admin=false,onCreate,onOpen}:{branding:Branding;classes:ClassSummary[];teacher:boolean;admin?:boolean;onCreate:()=>void;onOpen:(c:ClassSummary)=>void}){
  const [search,setSearch]=useState(''),[status,setStatus]=useState(''),[role,setRole]=useState('');
  const needle=search.trim().toLocaleLowerCase();
  const filtered=classes.filter(c=>(!needle||(c.name+' '+c.description).toLocaleLowerCase().includes(needle))&&(!status||(status==='archived'?c.archived:!c.archived))&&(!role||c.my_role===role));
- return <><PageHeading eyebrow="YOUR CLASSROOMS" title="我的教学班" description="管理教学计划，连接每一次学习与实践。">{teacher&&<button onClick={onCreate}><Plus size={18}/>创建教学班</button>}</PageHeading>
+ return <><PageHeading eyebrow={branding.home_eyebrow} title={branding.home_title} description={branding.home_description}>{teacher&&<button onClick={onCreate}><Plus size={18}/>创建教学班</button>}</PageHeading>
  <div className="summary"><div><strong>{classes.length}</strong><span>{admin?'可管理的教学班':'已加入的教学班'}</span></div><div><strong>{classes.filter(c=>!c.archived).length}</strong><span>正在开展</span></div></div>
  {classes.length>0&&<div className="class-directory-filters"><label>搜索教学班<div className="task-search"><Search size={17}/><input aria-label="搜索教学班" value={search} onChange={e=>setSearch(e.target.value)} placeholder="教学班名称或介绍"/></div></label><label>教学状态<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">全部状态</option><option value="active">教学进行中</option><option value="archived">已归档</option></select></label><label>班级身份<select value={role} onChange={e=>setRole(e.target.value)}><option value="">全部身份</option>{Object.entries(roleLabels).filter(([id])=>classes.some(c=>c.my_role===id)).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><span role="status" className="muted">共 {filtered.length} 个教学班</span></div>}
  <section className="grid">{filtered.map((c,i)=><button key={c.id} className="class-card" onClick={()=>onOpen(c)}><div className={'cover cover-'+i%3}><BookOpen size={30}/><span>{roleLabels[c.my_role??'']?roleLabels[c.my_role??'']+' · ':''}{c.archived?'已归档':'教学进行中'}</span></div><div className="card-body"><h2>{c.name}</h2><p>{c.description||'开启一段新的学习旅程。'}</p><span className="card-action">进入教学班 <ArrowRight size={16}/></span></div></button>)}</section>

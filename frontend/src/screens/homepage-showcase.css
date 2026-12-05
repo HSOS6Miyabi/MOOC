@@ -192,3 +192,5 @@
 @keyframes hs-journey-flow-vertical{from{transform:translateY(-110%)}to{transform:translateY(560%)}}
 @media(max-width:370px){.hs-assistant-context{display:none}.hs-window-name svg{display:none}.hs-course-list button small{display:none}.hs-insights-metrics>div{padding:7px}.hs-chart-top{align-items:flex-start}.hs-role-device-heading svg{width:14px;height:14px}.hs-role-mini-course small{letter-spacing:0}.hs-network-core small{display:none}}
 @media(prefers-reduced-motion:reduce){.landing-page .hs-network-pulse,.landing-page .hs-core-orbit,.landing-page .hs-journey-line i{animation:none!important}}
+
+.hs-window-name{min-width:0;overflow-wrap:anywhere}.hs-window-name svg,.hs-role-hub svg{flex-shrink:0}.hs-role-hub{max-width:84%;white-space:normal;overflow-wrap:anywhere}.hs-role-hub span{min-width:0}
