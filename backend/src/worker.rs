@@ -1,7 +1,7 @@
 use crate::App;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{process::Stdio, sync::Arc};
+use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -10,14 +10,32 @@ use uuid::Uuid;
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let worker = Uuid::new_v4().to_string();
-    let mut capabilities = capabilities().await;
-    capabilities["java"] = json!(crate::judging::available(&app).await);
     let role = std::env::var("WORKER_ROLE").unwrap_or("all".into());
+    anyhow::ensure!(
+        matches!(role.as_str(), "media" | "judge" | "all"),
+        "invalid WORKER_ROLE"
+    );
     let media = role == "media" || role == "all";
     let java = role == "judge" || role == "all";
+    let mut capabilities = if media {
+        capabilities().await
+    } else {
+        json!({"encoders":[],"documents":false,"probe":false})
+    };
+    capabilities["java"] = json!(java && crate::judging::available(&app).await);
     let mut capability_checked = std::time::Instant::now();
-    let mut cleanup_checked = std::time::Instant::now() - std::time::Duration::from_secs(61);
+    let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
     let mut tasks = tokio::task::JoinSet::new();
+    let mut maintenance = tokio::task::JoinSet::new();
+    if media {
+        let app = app.clone();
+        maintenance.spawn(async move {
+            loop {
+                cleanup_storage(&app).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        });
+    }
     tracing::info!(%role, "worker started");
     loop {
         let runtime = crate::runtime_settings::load(&app)
@@ -31,33 +49,23 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         let quality_limit = runtime.number("QUALITY_CONCURRENCY");
         let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
         if capability_checked.elapsed().as_secs() >= 15 {
-            capabilities["java"] = json!(crate::judging::available(&app).await);
+            capabilities["java"] = json!(java && crate::judging::available(&app).await);
             capability_checked = std::time::Instant::now();
         }
         if let Err(error) = crate::assessment::submit_expired(&app).await {
             tracing::warn!(error=?error,"automatic submission deferred");
         }
-        if media && cleanup_checked.elapsed().as_secs() >= 60 {
-            if let Err(error) = crate::uploads::cleanup_expired(&app).await {
-                tracing::warn!(error=?error,"expired upload cleanup deferred");
-            }
-            if let Err(error) = crate::direct_uploads::cleanup_expired(&app).await {
-                tracing::warn!(error=?error,"S3 upload cleanup deferred");
-            }
-            if let Err(error) = crate::assets::cleanup_retention(&app).await {
-                tracing::warn!(error=?error,"recycle bin cleanup deferred");
-            }
-            if let Err(error) = crate::direct_uploads::cleanup_deletions(&app).await {
-                tracing::warn!(error=?error,"storage deletion deferred");
-            }
-            cleanup_checked = std::time::Instant::now();
+        if advertised_at.elapsed() >= Duration::from_secs(5) {
+            sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
+                .bind(&worker).bind(&capabilities).execute(&app.db).await?;
+            advertised_at = std::time::Instant::now();
         }
-        sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
-   .bind(&worker).bind(&capabilities).execute(&app.db).await?;
-        sqlx::query("UPDATE jobs SET status=CASE WHEN tries>=3 THEN 'failed' ELSE 'queued' END,lease_id=NULL,locked_at=NULL,available_at=now(),error='执行进程中断，等待重试',updated_at=now() WHERE status='running' AND COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds'").execute(&app.db).await?;
+        if let Err(error) = recover_expired_jobs(&app).await {
+            tracing::warn!(%error, "job recovery deferred");
+        }
+        let llm_configured = java && crate::llm::configured(&app).await;
         while tasks.len() < count {
             let lease = Uuid::new_v4();
-            let llm_configured = crate::llm::configured(&app).await;
             let mut claim = app.db.begin().await?;
             // Serialize job claims across workers so the next statement sees committed limits.
             sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
@@ -95,6 +103,178 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             });
         }
         tokio::select! {_=tokio::signal::ctrl_c()=>{tasks.abort_all();return Ok(());},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>{},_=tasks.join_next(),if !tasks.is_empty()=>{}}
+    }
+}
+
+async fn cleanup_storage(app: &App) {
+    if let Err(error) = crate::uploads::cleanup_expired(app).await {
+        tracing::warn!(error=?error,"expired upload cleanup deferred");
+    }
+    if let Err(error) = crate::direct_uploads::cleanup_expired(app).await {
+        tracing::warn!(error=?error,"S3 upload cleanup deferred");
+    }
+    if let Err(error) = crate::assets::cleanup_retention(app).await {
+        tracing::warn!(error=?error,"recycle bin cleanup deferred");
+    }
+    if let Err(error) = crate::direct_uploads::cleanup_deletions(app).await {
+        tracing::warn!(error=?error,"storage deletion deferred");
+    }
+    if let Err(error) = sqlx::query(
+        "DELETE FROM worker_capabilities WHERE updated_at<now()-interval '1 day'",
+    )
+    .execute(&app.db)
+    .await
+    {
+        tracing::warn!(%error, "inactive worker cleanup deferred");
+    }
+}
+
+async fn recover_expired_jobs(app: &App) -> anyhow::Result<()> {
+    let jobs = sqlx::query(
+        "SELECT id,lease_id,kind,payload FROM jobs WHERE status='running' AND COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds' ORDER BY COALESCE(heartbeat_at,locked_at),id LIMIT 100",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for job in jobs {
+        let id: Uuid = job.get("id");
+        let kind: String = job.get("kind");
+        let payload: Value = job.get("payload");
+        if let Err(error) = record_failure(
+            app,
+            id,
+            job.get("lease_id"),
+            &kind,
+            &payload,
+            "执行进程中断，等待重试",
+            true,
+        )
+        .await
+        {
+            tracing::warn!(%id,%error,"expired job recovery deferred");
+        }
+    }
+    Ok(())
+}
+
+async fn record_failure(
+    app: &App,
+    job: Uuid,
+    lease: Option<Uuid>,
+    kind: &str,
+    payload: &Value,
+    message: &str,
+    expired: bool,
+) -> anyhow::Result<()> {
+    let mut tx = app.db.begin().await?;
+    if expired {
+        sqlx::query("SET LOCAL lock_timeout = '1s'")
+            .execute(&mut *tx)
+            .await?;
+    }
+    // The judge and manual regrade operations acquire the attempt before the job.
+    let mut grade = None;
+    if kind == "judge" {
+        if let (Ok(attempt), Some(key)) = (
+            crate::domain::id(payload, "attempt_id"),
+            payload["question_id"].as_str(),
+        ) {
+            let row = sqlx::query(
+                "SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE",
+            )
+            .bind(attempt)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(row) = row {
+                let mut grading: Value = row.get("grading");
+                if row.get::<i32, _>("grading_revision")
+                    == payload["generation"].as_i64().unwrap_or(1) as i32
+                    && grading[key]["job_id"].as_str() == Some(job.to_string().as_str())
+                    && !grading[key]["manual_override"].as_bool().unwrap_or(false)
+                    && grading[key]["status"] != "graded"
+                {
+                    grading[key]["status"] = json!("error");
+                    grading[key]["comment"] = json!("自动判题暂未完成，请等待教师处理。");
+                    grade = Some((attempt, grading));
+                }
+            }
+        }
+    }
+    let non_retryable = kind == "quality" && message.contains("模型评分格式无效");
+    let status: Option<String> = sqlx::query_scalar(
+        "UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,
+         error=CASE WHEN $5 AND tries>=3 THEN '执行进程多次中断，任务执行失败' ELSE $3 END,
+         log=RIGHT(COALESCE(log,'')||E'\\nerror='||$3,16000),
+         available_at=CASE WHEN $5 OR $4 THEN now() ELSE now()+interval '20 seconds' END,
+         lease_id=CASE WHEN $5 THEN NULL ELSE lease_id END,
+         locked_at=CASE WHEN $5 THEN NULL ELSE locked_at END,
+         heartbeat_at=CASE WHEN $5 THEN NULL ELSE heartbeat_at END,updated_at=now()
+         WHERE id=$1 AND lease_id IS NOT DISTINCT FROM $2 AND status='running'
+         AND (NOT $5 OR COALESCE(heartbeat_at,locked_at)<now()-interval '120 seconds')
+         RETURNING status",
+    )
+    .bind(job)
+    .bind(lease)
+    .bind(message.chars().take(2000).collect::<String>())
+    .bind(non_retryable)
+    .bind(expired)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if status.as_deref() == Some("failed") {
+        if let Some((attempt, grading)) = grade {
+            crate::assessment::update_grade(&mut tx, attempt, &grading)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.1))?;
+        }
+        if matches!(kind, "document" | "video" | "probe") {
+            if let Some(asset) = payload["asset_id"]
+                .as_str()
+                .and_then(|s| s.parse::<Uuid>().ok())
+            {
+                sqlx::query("UPDATE assets SET state='failed' WHERE id=$1 AND state='processing'")
+                    .bind(asset)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+struct TemporaryOutput {
+    path: PathBuf,
+    directory: bool,
+    retained: bool,
+}
+
+impl TemporaryOutput {
+    fn new(path: PathBuf, directory: bool) -> Self {
+        Self {
+            path,
+            directory,
+            retained: false,
+        }
+    }
+
+    fn retain(&mut self) {
+        self.retained = true;
+    }
+}
+
+impl Drop for TemporaryOutput {
+    fn drop(&mut self) {
+        if !self.retained {
+            let result = if self.directory {
+                std::fs::remove_dir_all(&self.path)
+            } else {
+                std::fs::remove_file(&self.path)
+            };
+            if let Err(error) = result {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(%error,"temporary media cleanup deferred");
+                }
+            }
+        }
     }
 }
 
@@ -145,21 +325,18 @@ async fn execute(
     kind: String,
     payload: Value,
 ) -> anyhow::Result<()> {
-    let heartbeat_app = app.clone();
-    let heartbeat = tokio::spawn(async move {
+    let heartbeat = async {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            let updated=sqlx::query("UPDATE jobs SET heartbeat_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).execute(&heartbeat_app.db).await;
-            if !updated.is_ok_and(|r| r.rows_affected() == 1) {
-                break;
-            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let updated=sqlx::query("UPDATE jobs SET heartbeat_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).execute(&app.db).await?;
+            anyhow::ensure!(updated.rows_affected() == 1, "任务执行租约已失效");
         }
-    });
+    };
     let work = async {
         match kind.as_str() {
             "document" => document(&app, id, lease, &payload).await,
             "video" => video(&app, id, lease, &payload).await,
-            "probe" => probe(&app, &payload).await,
+            "probe" => probe(&app, id, lease, &payload).await,
             "judge" => {
                 let mut input = payload.clone();
                 input["_job_id"] = json!(id);
@@ -189,9 +366,9 @@ async fn execute(
     };
     let result = tokio::select! {
      result=tokio::time::timeout(std::time::Duration::from_secs(7200),work)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("任务执行超时"))),
-     _=cancelled=>Err(anyhow::anyhow!("任务已取消或执行租约已失效"))
+     result=heartbeat=>result,
+     result=cancelled=>match result { Ok(())=>Err(anyhow::anyhow!("任务已取消或执行租约已失效")), Err(error)=>Err(error.into()) }
     };
-    heartbeat.abort();
     match result {
         Ok(value) => {
             sqlx::query("UPDATE jobs SET status='completed',progress=1,result=$3,error=NULL,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(value).execute(&app.db).await?;
@@ -199,29 +376,13 @@ async fn execute(
         Err(error) => {
             tracing::warn!(%id,%error,"background processing failed");
             let message = error.to_string();
-            let non_retryable = kind == "quality" && message.contains("模型评分格式无效");
-            sqlx::query("UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,error=$3,log=RIGHT(COALESCE(log,'')||E'\\nerror='||$3,16000),available_at=CASE WHEN $4 THEN now() ELSE now()+interval '20 seconds' END,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'")
-                .bind(id)
-                .bind(lease)
-                .bind(message.chars().take(2000).collect::<String>())
-                .bind(non_retryable)
-                .execute(&app.db)
-                .await?;
-            if kind == "judge" {
-                crate::judging::mark_failed(&app, id, lease, &payload).await?;
-            }
-            if let Some(asset) = payload["asset_id"]
-                .as_str()
-                .and_then(|s| s.parse::<Uuid>().ok())
-            {
-                sqlx::query("UPDATE assets SET state='failed' WHERE id=$1 AND EXISTS(SELECT 1 FROM jobs WHERE id=$2 AND lease_id=$3 AND status='failed')").bind(asset).bind(id).bind(lease).execute(&app.db).await?;
-            }
+            record_failure(&app, id, Some(lease), &kind, &payload, &message, false).await?;
         }
     }
     Ok(())
 }
 
-async fn probe(app: &App, payload: &Value) -> anyhow::Result<Value> {
+async fn probe(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
     let asset = crate::domain::id(payload, "asset_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let path: String = sqlx::query_scalar("SELECT path FROM assets WHERE id=$1")
         .bind(asset)
@@ -229,12 +390,44 @@ async fn probe(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .await?;
     let input = app.storage.materialize(&path).await?;
     let metadata = video_metadata(input.path()).await?;
+    let mut tx = app.db.begin().await?;
+    require_lease(&mut tx, id, lease).await?;
     sqlx::query("UPDATE assets SET metadata=metadata||$2,state='ready' WHERE id=$1")
         .bind(asset)
         .bind(&metadata)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
-    Ok(json!({"asset_id":asset,"metadata":metadata}))
+    let result = json!({"asset_id":asset,"metadata":metadata});
+    complete_job(&mut tx, id, lease, &result).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn require_lease(
+    connection: &mut sqlx::PgConnection,
+    id: Uuid,
+    lease: Uuid,
+) -> anyhow::Result<()> {
+    let active: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
+    )
+    .bind(id)
+    .bind(lease)
+    .fetch_optional(connection)
+    .await?;
+    anyhow::ensure!(active.is_some(), "任务已取消");
+    Ok(())
+}
+
+async fn complete_job(
+    connection: &mut sqlx::PgConnection,
+    id: Uuid,
+    lease: Uuid,
+    result: &Value,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE jobs SET status='completed',progress=1,result=$3,error=NULL,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'")
+        .bind(id).bind(lease).bind(result).execute(connection).await?;
+    Ok(())
 }
 
 async fn video_metadata(path: &std::path::Path) -> anyhow::Result<Value> {
@@ -280,6 +473,7 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .storage
         .create_dir(format!("document-{id}-{lease}"))
         .await?;
+    let mut temporary = TemporaryOutput::new(work.clone(), true);
     let profile = work.join("profile");
     let profile = url::Url::from_directory_path(&profile)
         .map_err(|_| anyhow::anyhow!("invalid conversion directory"))?;
@@ -332,14 +526,7 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
     anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
     let destination = app.storage.related_path(&path, &relative)?;
     let mut tx = app.db.begin().await?;
-    let active: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
-    )
-    .bind(id)
-    .bind(lease)
-    .fetch_optional(&mut *tx)
-    .await?;
-    anyhow::ensure!(active.is_some(), "任务已取消");
+    require_lease(&mut tx, id, lease).await?;
     let remote = app.storage.provider_using(&destination, &mut *tx).await?;
     app.storage
         .publish_resolved(&relative, &destination, "application/pdf", remote)
@@ -349,13 +536,17 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .bind(&destination)
         .execute(&mut *tx)
         .await?;
+    let result = json!({"asset_id":asset,"preview_ready":true});
+    complete_job(&mut tx, id, lease, &result).await?;
+    // Preserve a published local file if the commit result is uncertain.
+    if !destination.starts_with("s3/") {
+        temporary.retain();
+    }
     tx.commit().await?;
-    if destination.starts_with("s3/") {
-        let _ = tokio::fs::remove_dir_all(&work).await;
-    } else {
+    if !destination.starts_with("s3/") {
         let _ = tokio::fs::remove_dir_all(work.join("profile")).await;
     }
-    Ok(json!({"asset_id":asset,"preview_ready":true}))
+    Ok(result)
 }
 
 async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
@@ -397,6 +588,7 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         .max(0.001);
     let webm = encoder == "libvpx-vp9";
     let output = format!("{asset}-{lease}.{}", if webm { "webm" } else { "mp4" });
+    let mut temporary = TemporaryOutput::new(app.storage.local_path(&output)?, false);
     let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
@@ -500,16 +692,9 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     anyhow::ensure!(status.success(), "视频编码失败：{errors}");
     let size = app.storage.metadata(&output).await?.len();
     anyhow::ensure!(size > 0, "编码结果为空");
-    let mut tx = app.db.begin().await?;
-    let active: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
-    )
-    .bind(id)
-    .bind(lease)
-    .fetch_optional(&mut *tx)
-    .await?;
-    anyhow::ensure!(active.is_some(), "任务已取消");
     let metadata = video_metadata(&app.storage.local_path(&output)?).await?;
+    let mut tx = app.db.begin().await?;
+    require_lease(&mut tx, id, lease).await?;
     let destination = app.storage.related_path(&path, &output)?;
     let remote = app.storage.provider_using(&destination, &mut *tx).await?;
     app.storage
@@ -542,8 +727,11 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         .bind(format!("video completed size={size}"))
         .execute(&mut *tx)
         .await?;
+    let result = json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":sample_seconds.is_none()&&size<(original_size as u64),"sample_seconds":sample_seconds,"encoding":options});
+    complete_job(&mut tx, id, lease, &result).await?;
+    if !destination.starts_with("s3/") {
+        temporary.retain();
+    }
     tx.commit().await?;
-    Ok(
-        json!({"asset_id":asset,"size":size,"source_size":original_size,"smaller":sample_seconds.is_none()&&size<(original_size as u64),"sample_seconds":sample_seconds,"encoding":options}),
-    )
+    Ok(result)
 }
