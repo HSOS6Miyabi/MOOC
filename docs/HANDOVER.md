@@ -14,7 +14,9 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 36 项需求，其中 33 项已通过相应专项测试，R09、R22、R28 共 3 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+当前登记 44 项需求，其中 42 项已通过相应专项测试，R09、R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+
+R27 已通过实际 Dify 服务及实际模型联合测试；R28 已通过实际模型与学情指标一致性专项测试。验证记录见 REQUIREMENTS.md 和 TESTING.md。
 
 ## 配置清单
 
@@ -40,8 +42,6 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 当前仍有以下独立待测试工作：
 
-- 实际 Dify 服务：使用已有知识库和对话应用执行连接与助教检索流程。
-- AI 教学建议：检查实际模型输出与学习指标的一致性。
 
 - 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。

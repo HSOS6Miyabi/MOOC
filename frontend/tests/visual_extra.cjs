@@ -375,7 +375,7 @@ async function main(){
    await profileAction.click();
    await teacher.getByRole('button',{name:'生成 AI 教学建议'}).click();
    await teacher.getByRole('heading',{name:'AI 教学建议',exact:true}).waitFor();
-   await snap(teacher,'24b-learning-advice');
+   await snap(teacher,'24b-learning-advice',teacher.getByRole('heading',{name:'AI 教学建议',exact:true}));
    await tab(teacher,'课程与教师画像');
    await teacher.getByRole('heading',{name:'教师教学活动画像'}).waitFor();
    await snap(teacher,'25-course-teacher-profiles');
@@ -390,6 +390,33 @@ async function main(){
    await teacher.getByRole('button',{name:'保存预警规则'}).click();
    await teacher.getByText('预警规则已保存。',{exact:true}).waitFor();
    await snap(teacher,'26-insight-rules');
+   await tab(teacher,'学情分析');
+   await teacher.getByRole('row').filter({hasText:config.users.student.displayName}).getByRole('button',{name:'查看画像'}).click();
+   const adviceResponse=teacher.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname.endsWith('/insights/advice'));
+   await teacher.getByRole('button',{name:'生成 AI 教学建议'}).click();
+   const actualAdvice=await (await adviceResponse).json();
+   check('grounded advice returns completion risk at configured threshold',actualAdvice.source==='model'&&actualAdvice.items.some(i=>i.kind==='completion'&&i.threshold===100));
+   const adviceCard=teacher.locator('.insight-advice-item[data-risk-kind="completion"]');
+   await adviceCard.waitFor();
+   check('rendered advice includes actual value, threshold and follow-up',await adviceCard.getByText('100.0%',{exact:true}).isVisible()&&await adviceCard.getByText('复查项目：',{exact:true}).isVisible());
+   await snap(teacher,'26b-grounded-advice',adviceCard);
+   for(const width of [1440,390]){
+    await teacher.setViewportSize({width,height:width===1440?900:720});
+    if(width===390){
+     check('closed mobile navigation is hidden immediately after viewport resize',await teacher.locator('aside').evaluate(e=>getComputedStyle(e).visibility==='hidden'&&getComputedStyle(e).pointerEvents==='none'));
+     await teacher.getByRole('button',{name:'打开导航',exact:true}).click();
+     await teacher.waitForFunction(()=>document.querySelector('aside.mobile-open')?.getBoundingClientRect().left>=-1);
+     check('mobile navigation opens on request',await teacher.locator('aside').isVisible());
+     await teacher.setViewportSize({width:1440,height:900});
+     await teacher.waitForFunction(()=>!document.querySelector('aside.mobile-open'));
+     await teacher.setViewportSize({width:390,height:720});
+     check('desktop to mobile resize resets the navigation drawer',await teacher.locator('aside').evaluate(e=>getComputedStyle(e).visibility==='hidden'));
+    }
+    await adviceCard.scrollIntoViewIfNeeded();
+    await geometry(teacher,'grounded advice '+width);
+    await inspectImage(teacher,'grounded-advice-'+width);
+   }
+   await teacher.setViewportSize({width:1440,height:900});
    await tab(teacher,'预警与干预');
    await teacher.getByRole('button',{name:'立即扫描'}).click();
    await teacher.getByText(/扫描完成，新增/).waitFor();
