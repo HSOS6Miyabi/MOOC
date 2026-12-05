@@ -146,6 +146,14 @@ async fn upload(
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
  .bind(id).bind(user.id).bind(&filename).bind(relative).bind(&media_type).bind(data.len() as i64).bind(state).bind(&meta).execute(&mut *tx).await?;
+    if media_type == "text/vtt" {
+        let text = std::str::from_utf8(&data).map_err(|_| bad("字幕编码无效"))?;
+        sqlx::query("INSERT INTO asset_subtitle_text(asset_id,content) VALUES($1,$2)")
+            .bind(id)
+            .bind(text)
+            .execute(&mut *tx)
+            .await?;
+    }
     if state == "processing" {
         sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
             .bind(Uuid::new_v4())
@@ -313,6 +321,52 @@ pub fn validate_document<R: std::io::Read + std::io::Seek>(
         "文档内容与所选文件格式不匹配"
     );
     Ok(())
+}
+
+pub(crate) async fn subtitle_search_text(
+    app: &App,
+    id: Option<Uuid>,
+    path: Option<String>,
+    cached: Option<String>,
+    deferred: bool,
+) -> Result<String> {
+    if let Some(text) = cached {
+        return Ok(text);
+    }
+    let (Some(id), Some(path)) = (id, path) else {
+        return Ok(String::new());
+    };
+    // Large subtitles are read individually rather than materializing a page of
+    // maximum-sized captions in memory.
+    if deferred {
+        let text: Option<String> = sqlx::query_scalar(
+            "SELECT st.content FROM asset_subtitle_text st JOIN assets a ON a.id=st.asset_id WHERE a.id=$1 AND a.path=$2 AND a.media_type='text/vtt' AND a.state='ready'",
+        )
+        .bind(id)
+        .bind(&path)
+        .fetch_optional(&app.db)
+        .await?;
+        if let Some(text) = text {
+            return Ok(text);
+        }
+    }
+    let Ok(text) = app.storage.read_to_string(&path).await else {
+        return Ok(String::new());
+    };
+    if validate_webvtt(text.as_bytes()).is_err() {
+        return Ok(String::new());
+    }
+    // Keep the asset eligible until the cache write completes, including when
+    // another request is deleting or moving the asset concurrently.
+    let eligible: bool = sqlx::query_scalar(
+        "WITH eligible AS MATERIALIZED (SELECT id FROM assets WHERE id=$1 AND path=$3 AND media_type='text/vtt' AND state='ready' FOR SHARE), inserted AS (INSERT INTO asset_subtitle_text(asset_id,content) SELECT id,$2 FROM eligible WHERE true ON CONFLICT(asset_id) DO NOTHING) SELECT EXISTS(SELECT 1 FROM eligible)",
+    )
+    .bind(id)
+    .bind(&text)
+    .bind(path)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(if eligible { text } else { String::new() })
 }
 
 pub fn validate_webvtt(bytes: &[u8]) -> anyhow::Result<()> {

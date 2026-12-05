@@ -66,7 +66,7 @@ async fn create(
         .transpose()
         .map_err(|_| bad("课程编号无效"))?;
     if let Some(item) = item {
-        course(&app, &user, class, item).await?;
+        course_access(&app, &user, class, item).await?;
     }
     let assessment = body["assessment_id"]
         .as_str()
@@ -74,7 +74,7 @@ async fn create(
         .transpose()
         .map_err(|_| bad("作业编号无效"))?;
     if let Some(assessment) = assessment {
-        homework(&app, &user, class, assessment).await?;
+        homework_access(&app, &user, class, assessment).await?;
     }
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO ai_conversations(id,user_id,class_id,item_id,assessment_id) VALUES($1,$2,$3,$4,$5)")
@@ -87,52 +87,60 @@ async fn create(
         .await?;
     Ok(Json(json!({"id":id})))
 }
-pub(crate) async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<Value> {
-    let row=sqlx::query("SELECT title,questions,published,config FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+async fn homework_access(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<String> {
+    let row=sqlx::query("SELECT title,published FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     if !row.get::<bool, _>("published") {
         auth::class_access(app, user, class, true).await?;
     }
+    Ok(row.get("title"))
+}
+
+pub(crate) async fn homework(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<Value> {
+    let title = homework_access(app, user, class, id).await?;
     let manager = auth::class_access(app, user, class, true).await.is_ok();
     let questions: Value = if manager {
-        row.get("questions")
+        sqlx::query_scalar(
+            "SELECT questions FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted",
+        )
+        .bind(id)
+        .bind(class)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or(missing())?
     } else {
         sqlx::query_scalar("SELECT questions FROM attempts WHERE assessment_id=$1 AND user_id=$2 ORDER BY started_at DESC LIMIT 1").bind(id).bind(user.id).fetch_optional(&app.db).await?.unwrap_or(json!([]))
     };
     Ok(
-        json!({"assessment_id":id,"title":row.get::<String,_>("title"),"questions":crate::domain::public_questions(&questions,false)}),
+        json!({"assessment_id":id,"title":title,"questions":crate::domain::public_questions(&questions,false)}),
     )
 }
+
+async fn course_access(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<()> {
+    let collection:Uuid=sqlx::query_scalar("SELECT i.collection_id FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+    content::read(app, user, collection, Some(class)).await
+}
+
 pub(crate) async fn course(app: &App, user: &auth::User, class: Uuid, item: Uuid) -> Result<Value> {
-    let row=sqlx::query("SELECT i.collection_id,c.name AS collection_name,i.title,i.chapter,i.body_markdown,i.asset_id,i.subtitle_asset_id FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
+    let row=sqlx::query("SELECT i.collection_id,c.name AS collection_name,i.title,i.chapter,i.body_markdown,a.metadata->>'text' AS document,s.id AS subtitle_id,s.path AS subtitle,st.content AS subtitle_text FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.state='ready' AND s.media_type='text/vtt' LEFT JOIN asset_subtitle_text st ON st.asset_id=s.id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted").bind(item).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     content::read(app, user, row.get("collection_id"), Some(class)).await?;
     let mut text = row.get::<String, _>("body_markdown");
-    if let Some(asset) = row.get::<Option<Uuid>, _>("asset_id") {
-        let metadata: Option<Value> =
-            sqlx::query_scalar("SELECT metadata FROM assets WHERE id=$1 AND state='ready'")
-                .bind(asset)
-                .fetch_optional(&app.db)
-                .await?;
-        if let Some(material) = metadata.and_then(|value| value["text"].as_str().map(str::to_owned))
-        {
-            if !material.trim().is_empty() {
-                text.push_str("\n\n[文档资料]\n");
-                text.push_str(&material);
-            }
+    if let Some(material) = row.get::<Option<String>, _>("document") {
+        if !material.trim().is_empty() {
+            text.push_str("\n\n[文档资料]\n");
+            text.push_str(&material);
         }
     }
-    if let Some(subtitle) = row.get::<Option<Uuid>, _>("subtitle_asset_id") {
-        let path: Option<String> = sqlx::query_scalar(
-            "SELECT path FROM assets WHERE id=$1 AND media_type='text/vtt' AND state='ready'",
-        )
-        .bind(subtitle)
-        .fetch_optional(&app.db)
-        .await?;
-        if let Some(path) = path {
-            if let Ok(captions) = app.storage.read_to_string(path).await {
-                text.push_str("\n\n[视频字幕]\n");
-                text.push_str(&captions);
-            }
-        }
+    let captions = crate::assets::subtitle_search_text(
+        app,
+        row.get("subtitle_id"),
+        row.get("subtitle"),
+        row.get("subtitle_text"),
+        false,
+    )
+    .await?;
+    if !captions.is_empty() {
+        text.push_str("\n\n[视频字幕]\n");
+        text.push_str(&captions);
     }
     Ok(
         json!({"id":item,"title":row.get::<String,_>("title"),"collection_name":row.get::<String,_>("collection_name"),"chapter":row.get::<String,_>("chapter"),"text":text.chars().take(40000).collect::<String>()}),
@@ -215,31 +223,6 @@ pub(crate) fn source_citation(source: &Value, query: &str) -> Value {
     parts.push(section.to_owned());
     json!({"item_id":source["id"],"assessment_id":source["assessment_id"],"title":source["title"],"location":parts.join(" · "),"excerpt":excerpt})
 }
-pub(crate) fn relevance(query: &str, source: &Value) -> usize {
-    let query = query.to_lowercase();
-    let material = format!(
-        "{} {}",
-        source["title"].as_str().unwrap_or(""),
-        source["text"].as_str().unwrap_or("")
-    )
-    .to_lowercase();
-    let mut score = 0usize;
-    for term in query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|term| term.chars().count() >= 2)
-    {
-        score += material.matches(term).count() * term.chars().count();
-    }
-    let chars: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
-    for pair in chars.windows(2) {
-        let term: String = pair.iter().collect();
-        if material.contains(&term) {
-            score += 1;
-        }
-    }
-    score
-}
-
 async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres::PgRow> {
     permitted(app, user).await?;
     let row = sqlx::query(
@@ -253,10 +236,10 @@ async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres
     let class: Uuid = row.get("class_id");
     auth::class_access(app, user, class, false).await?;
     if let Some(item) = row.get::<Option<Uuid>, _>("item_id") {
-        course(app, user, class, item).await?;
+        course_access(app, user, class, item).await?;
     }
     if let Some(assessment) = row.get::<Option<Uuid>, _>("assessment_id") {
-        homework(app, user, class, assessment).await?;
+        homework_access(app, user, class, assessment).await?;
     }
     Ok(row)
 }
