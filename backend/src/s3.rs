@@ -221,7 +221,10 @@ impl Provider {
     ) -> Url {
         let mut query = operation_pairs(&url);
         query.retain(|(key, _)| {
-            !matches!(key.as_str(), "uploadId" | "partNumber" | "uploads")
+            !matches!(
+                key.as_str(),
+                "uploadId" | "partNumber" | "uploads" | "max-parts" | "part-number-marker"
+            )
                 && !pairs.iter().any(|(name, _)| *name == key)
         });
         query.extend(
@@ -484,21 +487,26 @@ impl Provider {
         }
         Ok(value.upload_id)
     }
+    pub async fn multipart_endpoint(&self, key: &str, upload: &str) -> io::Result<(Url, String)> {
+        let result = self
+            .request(
+                Method::GET,
+                key,
+                &[("uploadId", upload), ("max-parts", "1")],
+                header::HeaderMap::new(),
+                Bytes::new(),
+            )
+            .await?;
+        // Consume the small response so the connection can be reused.
+        result.response.bytes().await.map_err(remote_error)?;
+        Ok((result.url, result.region))
+    }
+
     pub async fn list_parts(
         &self,
         key: &str,
         upload: &str,
     ) -> io::Result<(Vec<Part>, Url, String)> {
-        let result = self
-            .request(
-                Method::GET,
-                key,
-                &[("uploadId", upload)],
-                header::HeaderMap::new(),
-                Bytes::new(),
-            )
-            .await?;
-        let xml = result.response.text().await.map_err(remote_error)?;
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Listed {
@@ -506,12 +514,44 @@ impl Provider {
             parts: Vec<Part>,
             #[serde(default)]
             is_truncated: bool,
+            next_part_number_marker: Option<u32>,
         }
-        let value: Listed = quick_xml::de::from_str(&xml).map_err(io::Error::other)?;
-        if value.is_truncated {
-            return Err(io::Error::other("too many S3 upload parts"));
+        let mut parts = Vec::new();
+        let mut marker = 0u32;
+        loop {
+            let marker_text = marker.to_string();
+            let result = self
+                .request(
+                    Method::GET,
+                    key,
+                    &[
+                        ("uploadId", upload),
+                        ("max-parts", "1000"),
+                        ("part-number-marker", &marker_text),
+                    ],
+                    header::HeaderMap::new(),
+                    Bytes::new(),
+                )
+                .await?;
+            let xml = result.response.text().await.map_err(remote_error)?;
+            let page: Listed = quick_xml::de::from_str(&xml).map_err(io::Error::other)?;
+            let mut previous = marker;
+            for part in page.parts {
+                if part.part_number <= previous || part.part_number > 10000 {
+                    return Err(invalid("invalid S3 multipart listing"));
+                }
+                previous = part.part_number;
+                parts.push(part);
+            }
+            if !page.is_truncated {
+                return Ok((parts, result.url, result.region));
+            }
+            let next = page.next_part_number_marker.unwrap_or(previous);
+            if next <= marker || next < previous || next >= 10000 {
+                return Err(invalid("invalid S3 multipart listing marker"));
+            }
+            marker = next;
         }
-        Ok((value.parts, result.url, result.region))
     }
     pub async fn upload_part(
         &self,

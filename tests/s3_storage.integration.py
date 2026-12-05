@@ -9,7 +9,7 @@ import subprocess
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import boto3
 import requests
@@ -30,6 +30,7 @@ s3 = boto3.client("s3", endpoint_url=ENDPOINT, aws_access_key_id=ACCESS,
 users = {name: str(uuid.uuid4()) for name in ("admin", "teacher", "student")}
 tokens = {name: str(uuid.uuid4()) for name in users}
 redirects = []
+list_queries = []
 servers = []
 
 
@@ -38,7 +39,7 @@ def sql(statement):
                           text=True, check=True, capture_output=True).stdout.strip()
 
 
-def redirect_server(port, code, destination, xml_endpoint=False):
+def redirect_server(port, code, destination, xml_endpoint=False, single_part_pages=False):
     class Redirect(BaseHTTPRequestHandler):
         def handle_request(self):
             redirects.append((code, self.command))
@@ -50,7 +51,13 @@ def redirect_server(port, code, destination, xml_endpoint=False):
                 self.send_header("Content-Type", "application/xml")
             else:
                 body = b""
-                self.send_header("Location", destination + urlsplit(self.path).path)
+                location = destination + urlsplit(self.path).path
+                query = parse_qs(urlsplit(self.path).query)
+                if single_part_pages and self.command == "GET" and "uploadId" in query:
+                    list_queries.append((query.get("max-parts", [""])[0],
+                                         query.get("part-number-marker", [""])[0]))
+                    location += "?max-parts=1"
+                self.send_header("Location", location)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if body:
@@ -298,6 +305,7 @@ def main():
         port = 19001 + index
         redirect_server(port, code, f"http://127.0.0.1:{port+1}")
     redirect_server(19006, 301, ENDPOINT, xml_endpoint=True)
+    redirect_server(19007, 307, ENDPOINT, single_part_pages=True)
     for role, user in users.items():
         sql(f"INSERT INTO users(id,username,display_name,platform_role) VALUES('{user}','s3-{user}','S3 {role}','{role}');"
             f"INSERT INTO sessions(token,user_id,expires_at) VALUES('{tokens[role]}','{user}',now()+interval '1 day');")
@@ -338,6 +346,29 @@ def main():
     download(first, content)
     assert {code for code, _ in redirects} == {301, 302, 303, 307, 308}
     assert {"GET", "HEAD", "POST", "PUT", "DELETE"} <= {method for _, method in redirects}
+    # A real S3 service may paginate its multipart list below the requested size.
+    paginated = call("/admin/storage", "POST",
+                     config("Paged S3", "smartcourse-a", "http://127.0.0.1:19007"), "admin")
+    activate(paginated["id"])
+    paginated_content = b"p" * (32 * 1024 * 1024) + b"last"
+    multi = begin("paged.txt", paginated_content)
+    assert multi["chunks"] == 3
+    for position in (0, 1):
+        offset = position * multi["chunk_size"]
+        part(multi, position, paginated_content[offset:offset+multi["chunk_size"]])
+    list_queries.clear()
+    signed_part = call(f"/storage/uploads/{multi['id']}/parts/2", "POST", {})["url"]
+    assert list_queries == [("1", "")], list_queries
+    signed_query = parse_qs(urlsplit(signed_part).query)
+    assert "max-parts" not in signed_query and "part-number-marker" not in signed_query
+    assert requests.put(signed_part, data=paginated_content[2*multi["chunk_size"]:], timeout=120).ok
+    list_queries.clear()
+    assert call("/storage/uploads/" + multi["id"])["received"] == [0, 1, 2]
+    assert [marker for _, marker in list_queries] == ["0", "1", "2"], list_queries
+    paginated_asset = finish(multi)
+    download(paginated_asset, paginated_content)
+    print("S3 multipart pagination: three pages read; signing needs one bounded listing")
+    activate(b["id"])
     second_data = b"proxy upload to second provider"
     second = call("/assets", "POST", files={"file": ("proxy.txt", second_data)})
     assert stored(second).startswith("s3/" + b["id"] + "/")
