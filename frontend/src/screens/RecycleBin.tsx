@@ -58,7 +58,7 @@ export default function RecycleBin(){
      <h2>可恢复内容</h2>
      <p className="muted">{data?'内容在回收站保留 '+data.retention_days+' 天，期满自动清理。':'正在读取自动清理设置。'}仍被其他内容或历史作答引用的文件会保留。</p>
     </div>
-    <label>内容类型<select value={kind} disabled={!!busy} onChange={e=>{setKind(e.target.value);setOffset(0);setNotice('');}}>
+    <label>内容类型<select aria-label="内容类型" value={kind} disabled={!!busy} onChange={e=>{setKind(e.target.value);setOffset(0);setNotice('');}}>
      <option value="">全部类型</option>{Object.entries(kinds).map(([key,label])=><option value={key} key={key}>{label}</option>)}
     </select></label>
    </div>

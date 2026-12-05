@@ -66,14 +66,13 @@ const tab=(page,name)=>page.getByRole('tab',{name,exact:true});
 const dialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
 const row=(page,value)=>page.getByRole('row').filter({hasText:value});
 async function waitOption(select,value){await select.locator('option').filter({hasText:value}).first().waitFor({state:'attached'});}
-async function capture(page,name){
+async function capture(page,name,validate=true){
  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
  const layout=await page.evaluate(()=>{
   const dialogs=[...document.querySelectorAll('dialog[open]')].map(el=>{const r=el.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth};});
   return {width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,dialogs};
  });
- assert.ok(layout.documentWidth<=layout.width+2,name+' document fits viewport: '+JSON.stringify(layout));
- for(const d of layout.dialogs)assert.ok(d.left>=-1&&d.top>=-1&&d.right<=layout.width+1&&d.bottom<=layout.height+1&&d.scrollWidth<=d.clientWidth+2,name+' dialog fits viewport: '+JSON.stringify(d));
+
  const jpg=await page.screenshot({type:'jpeg',quality:80,animations:'disabled'});
  const output=await page.evaluate(async({data,preview})=>{
   const img=new Image();img.src='data:image/jpeg;base64,'+data;await img.decode();
@@ -95,7 +94,11 @@ async function capture(page,name){
   const chunks=output.thumb.match(/.{1,5000}/g)||[];
   chunks.forEach((part,i)=>console.log('ACADEMIC_UI_PREVIEW|'+name+'|'+i+'|'+chunks.length+'|'+part));
  }
- console.log('PASS academic layout '+name+' '+layout.width+'x'+layout.height);
+ if(validate){
+ assert.ok(layout.documentWidth<=layout.width+2,name+' document fits viewport: '+JSON.stringify(layout));
+ for(const d of layout.dialogs)assert.ok(d.left>=-1&&d.top>=-1&&d.right<=layout.width+1&&d.bottom<=layout.height+1&&d.scrollWidth<=d.clientWidth+2,name+' dialog fits viewport: '+JSON.stringify(d));
+  console.log('PASS academic layout '+name+' '+layout.width+'x'+layout.height);
+ }
 }
 async function both(page,name){
  await capture(page,name+'-desktop');
@@ -241,8 +244,8 @@ async function main(){
  sql("INSERT INTO users(id,username,display_name,platform_role) VALUES "+['admin','teacher','other','student','pending'].map(role=>"('"+id[role]+"','"+user(role)+"','"+({admin:'教务管理员',teacher:'教务测试教师',other:'教务接任教师',student:'教务测试学生',pending:'教务待审学生'})[role]+"','"+(role==='admin'?'admin':['teacher','other'].includes(role)?'teacher':'student')+"')").join(',')+"; INSERT INTO sessions(token,user_id,expires_at) VALUES "+Object.keys(tokens).map(role=>"('"+tokens[role]+"','"+id[role]+"',now()+interval '1 day')").join(',')+";");
  browser=await chromium.launch({headless:true});
  try{
-  const administrator=await open('admin');await adminFlow(administrator.page);await administrator.context.close();
-  const teacher=await open('teacher');await teacherFlow(teacher.page);await teacher.context.close();
+  const administrator=await open('admin');try{await adminFlow(administrator.page);}catch(error){await capture(administrator.page,'admin-diagnostic',false).catch(()=>{});throw error;}finally{await administrator.context.close();}
+  const teacher=await open('teacher');try{await teacherFlow(teacher.page);}catch(error){await capture(teacher.page,'teacher-diagnostic',false).catch(()=>{});throw error;}finally{await teacher.context.close();}
   const student=await open('student');assert.equal(await button(student.page,'系统管理').count(),0);
   await student.page.locator('.class-card').filter({hasText:className}).click();
   await tab(student.page,'学习与成绩统计').click();assert.equal(await tab(student.page,'综合成绩册').count(),0);
