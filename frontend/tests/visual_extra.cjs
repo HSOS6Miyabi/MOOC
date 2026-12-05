@@ -368,11 +368,26 @@ async function main(){
    await teacher.getByRole('button',{name:'导出 CSV',exact:true}).waitFor();
    await teacher.waitForFunction(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='导出 CSV');return b&&!b.disabled;});
    await snap(teacher,'32a-assessment-statistics',teacher.getByRole('heading',{name:'作答与评分情况'}));
-   await snap(teacher,'32b-assessment-attempts',teacher.getByText('作答明细',{exact:true}));
+   const attemptTable=teacher.getByRole('table',{name:'作答明细',exact:true});
+   const attemptRow=attemptTable.locator('tbody tr').first();
+   await attemptRow.waitFor();
+   check('desktop statistics retains tabular rows',await attemptRow.evaluate(row=>getComputedStyle(row).display==='table-row'));
+   await snap(teacher,'32b-assessment-attempts',attemptRow);
    await teacher.setViewportSize({width:390,height:720});
+   await teacher.waitForFunction(()=>[...document.querySelectorAll('.statistics-records tbody tr')].every(row=>getComputedStyle(row).display==='grid'));
+   for(const width of [390,360]){
+    await teacher.setViewportSize({width,height:720});
+    await geometry(teacher,'statistics record cards '+width);
+    const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>!!cell.dataset.label&&getComputedStyle(cell,'::before').content!=='none'),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
+    check('statistics records display all fields without horizontal scrolling at '+width,cards.length===3&&cards.every(card=>card.fits&&card.rows.length>0&&card.rows.every(row=>row.grid&&row.labels&&row.fits)));
+   }
+   await teacher.setViewportSize({width:390,height:720});
+   await attemptRow.scrollIntoViewIfNeeded();
+   await mobile(teacher,'32d-assessment-record-card');await inspectImage(teacher,'32d-assessment-record-card-mobile');
    const filterButton=teacher.getByRole('button',{name:/筛选条件/});
    await teacher.waitForFunction(()=>document.querySelector('.filter-toggle')?.getAttribute('aria-expanded')==='false');
    await filterButton.click();await selector.scrollIntoViewIfNeeded();await geometry(teacher,'assessment filters mobile');
+   check('assessment selector spans the mobile filter form',await selector.evaluate(el=>{const field=el.closest('label').getBoundingClientRect(),form=el.closest('.form-grid').getBoundingClientRect();return field.width>=form.width-2;}));
    await mobile(teacher,'32c-assessment-filters');await inspectImage(teacher,'32c-assessment-filters-mobile');
    await teacher.setViewportSize({width:1440,height:900});
    const download=teacher.waitForEvent('download');

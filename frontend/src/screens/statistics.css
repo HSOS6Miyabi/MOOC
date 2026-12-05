@@ -1,0 +1,24 @@
+@media (max-width: 760px) {
+ .statistics-filters .form-grid > .statistics-wide-filter { grid-column: 1 / -1; }
+ .statistics-records.table-scroll { overflow: visible; border-radius: 0; margin-top: 8px; }
+ .statistics-records.table-scroll > table { display: block; width: 100%; min-width: 0; border-collapse: separate; font-size: 13px; }
+ .statistics-records thead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+ .statistics-records tbody { display: grid; gap: 10px; }
+ .statistics-records tbody tr {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px solid #e0e7ef;
+  border-radius: 10px;
+  background: #fff;
+ }
+ .statistics-records.table-scroll tbody td { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; white-space: normal; line-height: 1.5; }
+ .statistics-records tbody td::before { content: attr(data-label); font-size: 11px; font-weight: 600; color: #526479; }
+ .statistics-records tbody td:first-child,
+ .statistics-records tbody td[data-label="最近活动"],
+ .statistics-records tbody td[data-label="提交时间"],
+ .statistics-records tbody td[data-label="知识点"] { grid-column: 1 / -1; }
+ .statistics-records.table-scroll tbody td:first-child { font-weight: 650; padding-bottom: 8px; border-bottom: 1px solid #e0e7ef; }
+ .statistics-records tbody td small { margin: 0; }
+}

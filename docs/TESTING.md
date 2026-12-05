@@ -2,6 +2,12 @@
 
 更新时间：2026-12-05（UTC）。
 
+## 考核统计与资源清理专项（2026-12-05）
+
+- [考核统计 HTTP 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47538673356/job/145732483774) 使用 1,000 名学生、5,000 份作答、100,000 条题目评分，汇总接口耗时 718.92 ms，响应 139,102 字节；核对成绩选择、筛选选项、跨考核题目归属、统计权限、分页、日期校验及导出结果。
+- [资源清理 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47539092430)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47539092418) 与 [附件回收专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47539092508) 全部通过。媒体 Worker 集成测试持有数据库表锁，检查竞争期间事务未修改记录、锁解除后到期附件进入回收站，以及恢复附件的完整流程。
+- 浏览器专项入口：`frontend/tests/visual_extra.cjs`，覆盖考核筛选、学生搜索、CSV 导出、桌面表格、390 与 360 像素移动端记录布局以及筛选框宽度。工作流保存实际截图及检查结果。
+
 ## 大规模性能与并发验证（2026-12-05）
 
 | 专项 | 测试规模 | 实测结果 |
