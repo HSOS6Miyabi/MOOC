@@ -95,8 +95,16 @@ pub async fn reserve(app: &App, provider: Option<Uuid>, name: &str, model: &str,
     let limits: Vec<(String,String,Option<i64>,Option<i64>)> = sqlx::query_as("SELECT scope,subject,requests,tokens FROM ai_daily_quotas WHERE (scope='role' AND subject=$1) OR (scope='user' AND subject=$2::uuid::text) OR (scope='class' AND subject=$3::uuid::text) OR (scope='course' AND subject=ANY(ARRAY(SELECT x::text FROM unnest($4::uuid[]) AS x)))")
         .bind(&role).bind(ctx.user).bind(ctx.class).bind(&ctx.courses).fetch_all(&mut *tx).await?;
     for (scope,subject,request_limit,token_limit) in limits {
-        let (calls,charged): (i64,i64)=sqlx::query_as("SELECT count(*),COALESCE(sum(COALESCE(total_tokens,reserved_tokens,0)),0)::bigint FROM ai_model_usage WHERE created_at>=date_trunc('day',now(),'UTC') AND CASE $1 WHEN 'role' THEN platform_role=$2 WHEN 'user' THEN user_id::text=$2 WHEN 'class' THEN class_id::text=$2 WHEN 'course' THEN $2::uuid=ANY(course_ids) ELSE false END")
-            .bind(scope).bind(subject).fetch_one(&mut *tx).await?;
+        let predicate = match scope.as_str() {
+            "role" => "platform_role=$1",
+            "user" => "user_id=$1::text::uuid",
+            "class" => "class_id=$1::text::uuid",
+            "course" => "course_ids @> ARRAY[$1::text::uuid]",
+            _ => return Err(bad("AI 额度类型无效")),
+        };
+        let sql = format!("SELECT count(*),COALESCE(sum(COALESCE(total_tokens,reserved_tokens,0)),0)::bigint FROM ai_model_usage WHERE created_at>=date_trunc('day',now(),'UTC') AND {predicate}");
+        let (calls, charged): (i64, i64) = sqlx::query_as(&sql)
+            .bind(subject).fetch_one(&mut *tx).await?;
         if request_limit.is_some_and(|limit| calls>=limit) {
             return Err(exhausted());
         }

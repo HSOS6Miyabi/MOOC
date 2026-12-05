@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {request} from '../lib/api';
 import {csv} from '../lib/export';
 import Chart from '../components/Chart';
+import GradeCalculation from './GradeCalculation';
 import {Panel,Tabs,ErrorMessage,Empty} from '../components/ui';
 
 const axis=(labels:string[],values:number[],name:string)=>({
@@ -22,6 +23,7 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  const activeLoad=useRef<AbortController|null>(null);
  useEffect(()=>{const timer=setTimeout(()=>setFilterSearch(search),200);return()=>clearTimeout(timer);},[search]);
  async function load(){
+  if(tab==='grades')return;
   activeLoad.current?.abort();
   const controller=new AbortController();activeLoad.current=controller;
   setError('');setLoading(true);
@@ -117,8 +119,10 @@ export default function Statistics({classId,manage}:{classId:string;manage:boole
  const submittedTotal=assessmentRows.reduce((sum,row)=>sum+row.submitted,0);
  const absentTotal=assessmentRows.reduce((sum,row)=>sum+row.absent,0);
 
+ const navigation=<Tabs value={tab} onChange={value=>{setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},{id:'grades',label:'综合成绩'}]:[])]}/>;
+ if(tab==='grades'&&manage)return <>{navigation}<GradeCalculation classId={classId}/></>;
  return <>
-  <Tabs value={tab} onChange={value=>{setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'}]:[])]}/>
+  {navigation}
   <ErrorMessage message={error}/>
   <div className="section-actions"><h2>{tab==='learning'?'学习情况':'作答与评分情况'}</h2><button className="secondary" onClick={()=>void load()}>刷新数据</button></div>
   <section className="panel statistics-filters"><div className="section-actions"><button type="button" className="secondary filter-toggle" aria-expanded={filtersOpen} aria-controls="statistics-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>筛选条件{activeFilters?`（${activeFilters} 项）`:""} <span aria-hidden="true">{filtersOpen?"▴":"▾"}</span></button>{activeFilters>0&&<button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}</div><div id="statistics-filter-fields" hidden={!filtersOpen}>
