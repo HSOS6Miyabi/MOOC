@@ -10,9 +10,9 @@ WITH bounds AS (
 ), daily AS (
  SELECT b.start_day+i AS day FROM bounds b CROSS JOIN generate_series(0,$2::int-1) AS i
 ), users AS (
- SELECT r.user_id,u.display_name,count(*) AS questions,count(DISTINCT r.conversation_id) AS conversations,
+ SELECT r.user_id,u.display_name,u.avatar_asset_id,count(*) AS questions,count(DISTINCT r.conversation_id) AS conversations,
  count(*) FILTER(WHERE r.outcome='answered') AS answered
- FROM requests r JOIN public.users u ON u.id=r.user_id GROUP BY r.user_id,u.display_name
+ FROM requests r JOIN public.users u ON u.id=r.user_id GROUP BY r.user_id,u.display_name,u.avatar_asset_id
 )
 SELECT jsonb_build_object(
  'days',$2::int,'timezone','UTC',

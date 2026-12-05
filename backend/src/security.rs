@@ -403,19 +403,19 @@ async fn records(
     let (from, item, predicate, order) = match kind.as_str() {
         "sessions" => (
             "sessions s JOIN users u ON u.id=s.user_id",
-            "jsonb_build_object('id',s.id,'user_id',u.id,'username',u.username,'display_name',u.display_name,'ip',s.ip,'user_agent',s.user_agent,'login_method',s.login_method,'created_at',s.created_at,'expires_at',s.expires_at)",
+            "jsonb_build_object('id',s.id,'user_id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'ip',s.ip,'user_agent',s.user_agent,'login_method',s.login_method,'created_at',s.created_at,'expires_at',s.expires_at)",
             "s.expires_at>now() AND u.enabled AND strpos(lower(u.username||' '||u.display_name||' '||s.ip||' '||s.user_agent),lower($1))>0 AND ($2='' OR s.login_method=$2)",
             "s.created_at DESC,s.id",
         ),
         "tokens" => (
             "integration_tokens t JOIN users u ON u.id=t.user_id",
-            "jsonb_build_object('id',t.id,'user_id',u.id,'username',u.username,'display_name',u.display_name,'name',t.name,'created_at',t.created_at,'expires_at',t.expires_at,'revoked_at',t.revoked_at,'read_only',t.read_only,'active',t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now())",
+            "jsonb_build_object('id',t.id,'user_id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'name',t.name,'created_at',t.created_at,'expires_at',t.expires_at,'revoked_at',t.revoked_at,'read_only',t.read_only,'active',t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now())",
             "strpos(lower(u.username||' '||u.display_name||' '||t.name),lower($1))>0 AND ($2='' OR ($2='revoked' AND t.revoked_at IS NOT NULL) OR ($2='expired' AND t.revoked_at IS NULL AND NOT (t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now())) OR ($2='valid' AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.platform_role IN ('admin','teacher') AND COALESCE((SELECT (value->>'tokens_enabled')::boolean FROM system_settings WHERE key='security'),true) AND t.created_at+make_interval(days=>COALESCE((SELECT (value->>'token_max_days')::integer FROM system_settings WHERE key='security'),90))>now()))",
             "t.created_at DESC,t.id",
         ),
         "logins" => (
-            "security_login_events e",
-            "to_jsonb(e)",
+            "security_login_events e LEFT JOIN users u ON u.id=e.user_id",
+            "to_jsonb(e)||jsonb_build_object('display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id)",
             "strpos(lower(e.username||' '||e.ip||' '||e.user_agent),lower($1))>0 AND ($2='' OR e.outcome=$2)",
             "e.created_at DESC,e.id",
         ),

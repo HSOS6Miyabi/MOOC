@@ -68,7 +68,7 @@ async fn list(
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM collections c WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY created_at DESC LIMIT 500")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY c.created_at DESC LIMIT 500")
  .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -179,7 +179,7 @@ async fn collaborators(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, id).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name) FROM collaborators x JOIN users u ON u.id=x.user_id WHERE x.collection_id=$1 ORDER BY u.display_name").bind(id).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id) FROM collaborators x JOIN users u ON u.id=x.user_id WHERE x.collection_id=$1 ORDER BY u.display_name").bind(id).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
@@ -435,7 +435,7 @@ async fn class_collections(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
     let teacher = auth::class_access(&app, &user, class, true).await.is_ok();
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND NOT c.deleted AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id JOIN users u ON u.id=c.owner_id WHERE cc.class_id=$1 AND NOT c.deleted AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
  .bind(class).bind(teacher).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }

@@ -125,7 +125,7 @@ async fn audiences(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Js
 
 async fn announcements(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending) FROM site_announcements a JOIN users u ON u.id=a.author_id CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending FROM user_notifications WHERE announcement_id=a.id) s ORDER BY a.created_at DESC LIMIT 100").fetch_all(&app.db).await?;
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'author_avatar_asset_id',u.avatar_asset_id,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending) FROM site_announcements a JOIN users u ON u.id=a.author_id CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending FROM user_notifications WHERE announcement_id=a.id) s ORDER BY a.created_at DESC LIMIT 100").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
@@ -188,7 +188,7 @@ async fn user_details(
     Path(user): Path<Uuid>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let profile: Value = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'username',username,'display_name',display_name,'department',department,'email',email,'student_no',student_no,'platform_role',platform_role,'enabled',enabled,'created_at',created_at) FROM users WHERE id=$1")
+    let profile: Value = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'username',username,'display_name',display_name,'avatar_asset_id',avatar_asset_id,'department',department,'email',email,'student_no',student_no,'platform_role',platform_role,'enabled',enabled,'created_at',created_at) FROM users WHERE id=$1")
         .bind(user).fetch_optional(&app.db).await?.ok_or_else(missing)?;
     let classes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'role',m.role,'status',m.status,'owner',c.owner_id=$1,'archived',c.archived) FROM members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=$1 ORDER BY c.name,c.id")
         .bind(user).fetch_all(&app.db).await?;
