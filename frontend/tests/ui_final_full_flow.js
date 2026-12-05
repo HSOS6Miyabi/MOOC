@@ -1018,10 +1018,14 @@ async (sourcePage, capture = async () => {}) => {
   const examDefaults = {
     duration: await teacher.getByLabel('作答时长（分钟）').inputValue(),
     attempts: await teacher.getByLabel('最多作答次数').inputValue(),
-    singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked()
+    singleSession: await teacher.getByLabel('仅限一个登录会话作答').isChecked(),
+    clipboard: await teacher.getByLabel('禁用复制粘贴').isChecked(),
+    fullscreen: await teacher.getByLabel('要求全屏作答').isChecked(),
+    browser: await teacher.getByLabel('限制浏览器操作').isChecked()
   };
   check('switching to exam applies the one-attempt timed single-session defaults',
-    examDefaults.duration === '60' && examDefaults.attempts === '1' && examDefaults.singleSession,
+    examDefaults.duration === '60' && examDefaults.attempts === '1' && examDefaults.singleSession &&
+    examDefaults.clipboard && examDefaults.fullscreen && examDefaults.browser,
     examDefaults);
   await teacher.getByLabel('作答时长（分钟）').fill('30');
   await teacher.getByLabel('最多作答次数').fill('1');
@@ -1144,6 +1148,15 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '进入考试' }).click();
   const secureStartResponse = await secureStartPromise;
   result.ids.secureAttemptId = (await secureStartResponse.json()).attempt_id;
+  await student.getByRole('button', { name: '进入全屏' }).waitFor({ state: 'visible' });
+  if (await student.evaluate(() => Boolean(navigator.locks))) {
+    await studentSecondTab.getByRole('button', { name: '进入考试' }).click();
+    await studentSecondTab.getByText('另一个标签页正在作答', { exact: true }).waitFor({ state: 'visible' });
+    check('a duplicate browser tab cannot display or edit the same active examination',
+      await studentSecondTab.getByText('Which value is an integer?').count() === 0 &&
+      await studentSecondTab.getByRole('button', { name: '提交作答' }).count() === 0);
+    await capture(studentSecondTab, '43b-duplicate-exam-tab');
+  }
   const fullscreenEventPromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
@@ -1171,6 +1184,26 @@ async (sourcePage, capture = async () => {}) => {
   check('exam copy-paste control blocks paste and records the behavior event',
     pastePrevented && pasteEventResponse.status() === 200,
     { pastePrevented, eventStatus: pasteEventResponse.status() });
+  const shortcutEventPromise = student.waitForResponse(response =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
+    (response.request().postData() || '').includes('"shortcut_blocked"')
+  );
+  const browserGuards = await student.evaluate(() => {
+    const blocked = event => { document.dispatchEvent(event); return event.defaultPrevented; };
+    return {
+      developerTools: blocked(new KeyboardEvent('keydown', {key:'F12',bubbles:true,cancelable:true})),
+      viewSource: blocked(new KeyboardEvent('keydown', {key:'u',ctrlKey:true,bubbles:true,cancelable:true})),
+      contextMenu: blocked(new Event('contextmenu',{bubbles:true,cancelable:true})),
+      copy: blocked(new Event('copy',{bubbles:true,cancelable:true})),
+      drop: blocked(new Event('drop',{bubbles:true,cancelable:true})),
+      normalTyping: !blocked(new KeyboardEvent('keydown',{key:'a',bubbles:true,cancelable:true})),
+      printProtected: document.documentElement.classList.contains('exam-print-protected')
+    };
+  });
+  const shortcutEventResponse = await shortcutEventPromise;
+  check('exam blocks browser shortcuts, context menu, copying and dragging without blocking normal typing',
+    Object.values(browserGuards).every(Boolean) && shortcutEventResponse.status() === 200, browserGuards);
   const reconnectEventPromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/events` &&
@@ -1195,6 +1228,8 @@ async (sourcePage, capture = async () => {}) => {
   const secureSubmit = await submitSecurePromise;
   await student.waitForFunction(() => document.body.innerText.includes('请等待统一结束时间或教师解除安全考试模式'));
   await capture(student, '45-exam-submitted');
+  check('browser operation guards are removed after the attempt is submitted',
+    await student.evaluate(() => !document.documentElement.classList.contains('exam-print-protected')));
   check('student saves and submits the secure exam while remaining locked', secureSubmit.status() === 200 && secureAnswerResponse?.status() === 200, { saveStatus: secureAnswerResponse?.status(), submitStatus: secureSubmit.status(), secureAttemptId: result.ids.secureAttemptId });
 
   await teacher.goto(origin);
