@@ -27,8 +27,15 @@ export function installExamControls(controls: ExamControls, report: Report): () 
   }
  };
  const keydown = (event: KeyboardEvent) => {
+  const key = (event.key || '').toLowerCase(), primary = event.ctrlKey || event.metaKey;
+  if (controls.clipboard && (
+      (primary && !event.altKey && ['c','x','v'].includes(key)) ||
+      (event.ctrlKey && key === 'insert') ||
+      (event.shiftKey && ['insert','delete'].includes(key)))) {
+   block(event, key === 'v' || (event.shiftKey && key === 'insert') ? 'paste_blocked' : 'copy_blocked');
+   return;
+  }
   if (!controls.browser) return;
-  const key = event.key.toLowerCase(), primary = event.ctrlKey || event.metaKey;
   let action = '';
   if (key === 'f12' || (primary && event.shiftKey && ['i','j','c','k','m'].includes(key)) ||
       (event.metaKey && event.altKey && ['i','j','c','u'].includes(key))) action = 'developer_tools';
