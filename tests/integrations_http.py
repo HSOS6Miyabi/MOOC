@@ -127,6 +127,7 @@ def main():
         request("POST", "/integrations/tokens", 403, cookie=teacher_cookie,
                 origin="https://untrusted.invalid", data={"name":"denied"})
         request("POST", "/integrations/tokens", 400, cookie=teacher_cookie, data={"name":"", "days":0})
+        request("POST", "/integrations/tokens", 400, cookie=teacher_cookie, data={"name":"invalid", "days":"30"})
         teacher_key = issue(teacher_cookie)
         teacher_token = teacher_key["token"]
         teacher_key_id = teacher_key["id"]
@@ -156,6 +157,16 @@ def main():
         names = {t["name"] for t in tools}
         check("get_classes" in names and "post_classes" in names and not any("admin_" in n for n in names), "teacher MCP tool discovery")
         check(len(names) == len(tools), "unique MCP names")
+        check("get_me_profile" in names and "patch_me_profile" in names, "profile tools are discoverable")
+        check(call(teacher_token, "get_me_profile", {})["id"] == teacher, "personal profile is scoped to the caller")
+        check(call(teacher_token, "patch_me_profile", {"body":{"bio":"Integration review"}})["bio"] == "Integration review", "personal profile can be edited")
+        call(teacher_token, "get_admin_users_user_profile", {"path":{"user":student}}, 403)
+        check(call(admin_token, "get_admin_users_user_profile", {"path":{"user":student}})["id"] == student, "administrator can inspect profiles")
+        check(call(admin_token, "patch_admin_users_user_profile", {"path":{"user":student},"body":{"department":"Integration department"}})["department"] == "Integration department", "administrator can edit institutional fields")
+        call(admin_token, "get_admin_collections", {})
+        request("GET", "/me/profile", 200, cookie=student_cookie)
+        call(teacher_token, "post_classes", {"body":{"name":123}}, 400)
+        call(teacher_token, "post_classes", {"body":{"name":"Invalid","archived":"false"},"unexpected":True}, 400)
         check("get_classes_id_members" not in names, "unavailable class management hidden from new teacher")
         check("x-smartcourse-guide" in teacher_spec, "OpenAPI includes AI workflow guide")
         modern = modern_rpc(teacher_token, "server/discover")["result"]

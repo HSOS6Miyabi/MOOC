@@ -25,6 +25,7 @@ mod mcp;
 mod media;
 mod openapi;
 mod process;
+mod profile;
 mod quality;
 mod runtime_settings;
 mod s3;

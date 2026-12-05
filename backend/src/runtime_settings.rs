@@ -165,11 +165,22 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
         return raw.as_bool().map(|value| json!(value)).ok_or_else(invalid);
     }
     let raw = raw.as_str().ok_or_else(invalid)?;
+    if kind == "cas_sources" {
+        return crate::identity::normalize_cas_sources(raw).map(|value| json!(value));
+    }
     let value = if kind == "secret" || kind == "prompt" {
         raw
     } else {
         raw.trim()
     };
+    if descriptor["key"] == "CAS_VALIDATION_PATH" {
+        let path = value.strip_prefix('/').unwrap_or(value);
+        return if matches!(path, "validate" | "serviceValidate" | "p3/serviceValidate") {
+            Ok(json!(path))
+        } else {
+            Err(invalid())
+        };
+    }
     if value.chars().count() > if kind == "urls" { 16384 } else { 4096 } {
         return Err(invalid());
     }
@@ -342,7 +353,7 @@ async fn test_service(
     let config = load(&app).await?;
     let ok = match body["service"].as_str() {
         Some("ldap") => crate::identity::test_ldap(&config).await,
-        Some("cas") => crate::identity::test_cas(&app, &config).await,
+        Some("cas") => crate::identity::test_cas(&app, &config, body["source"].as_str()).await,
         Some("piston") => crate::judging::available(&app).await,
         _ => return Err(bad("请选择要测试的服务")),
     };
@@ -401,6 +412,16 @@ mod tests {
     fn settings_validation_and_secret_handling() {
         assert!(validate(field("IMAGE_CONCURRENCY").unwrap(), &json!(0)).is_err());
         assert!(validate(field("LDAP_USER_ATTRIBUTE").unwrap(), &json!("uid)(*")).is_err());
+        let cas_path = field("CAS_VALIDATION_PATH").unwrap();
+        for path in ["validate", "serviceValidate", "p3/serviceValidate"] {
+            assert_eq!(validate(cas_path, &json!(path)).unwrap(), path);
+        }
+        assert_eq!(
+            validate(cas_path, &json!("/serviceValidate")).unwrap(),
+            "serviceValidate"
+        );
+        assert!(validate(cas_path, &json!("unsupported")).is_err());
+        assert!(validate(cas_path, &json!("//serviceValidate")).is_err());
         assert!(
             validate(
                 field("PISTON_URL").unwrap(),

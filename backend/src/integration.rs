@@ -83,7 +83,10 @@ async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     let user = browser_staff(&app, &headers).await?;
     let name = body["name"].as_str().unwrap_or("").trim();
-    let days = body["days"].as_i64().unwrap_or(30);
+    let days = match body.get("days") {
+        None => 30,
+        Some(value) => value.as_i64().ok_or_else(|| bad("有效期必须为整数"))?,
+    };
     if name.is_empty() || name.chars().count() > 100 || !(1..=90).contains(&days) {
         return Err(bad("请输入令牌名称，有效期须为 1 至 90 天"));
     }
@@ -94,6 +97,16 @@ async fn create(
         .await?;
     if !matches!(role.as_str(), "teacher" | "admin") {
         return Err(forbidden());
+    }
+    let valid_session: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>now())",
+    )
+    .bind(auth::session_token(&headers))
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !valid_session {
+        return Err(Error(StatusCode::UNAUTHORIZED, "请先登录".into()));
     }
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM integration_tokens WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now()",

@@ -6,6 +6,7 @@ export type ApiPath =
   | "/admin/ai-test"
   | "/admin/audit"
   | "/admin/classrooms"
+  | "/admin/collections"
   | "/admin/directory"
   | "/admin/jobs"
   | "/admin/overview"
@@ -16,6 +17,7 @@ export type ApiPath =
   | "/admin/storage/{id}/test"
   | "/admin/storage/default"
   | "/admin/users"
+  | "/admin/users/{user}/profile"
   | "/admin/users/{user}/revoke-sessions"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
@@ -57,6 +59,7 @@ export type ApiPath =
   | "/auth/admin"
   | "/auth/cas"
   | "/auth/cas/callback"
+  | "/auth/cas/callback/{source}"
   | "/auth/ldap"
   | "/auth/logout"
   | "/auth/options"
@@ -112,6 +115,7 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/profile"
   | "/media/encoders"
   | "/openapi.json"
   | "/storage/uploads"
@@ -131,6 +135,7 @@ export interface ApiMethodMap {
   "/admin/ai-test": "POST";
   "/admin/audit": "GET";
   "/admin/classrooms": "GET";
+  "/admin/collections": "GET";
   "/admin/directory": "GET";
   "/admin/jobs": "GET";
   "/admin/overview": "GET";
@@ -141,6 +146,7 @@ export interface ApiMethodMap {
   "/admin/storage/{id}/test": "POST";
   "/admin/storage/default": "POST";
   "/admin/users": "GET" | "POST";
+  "/admin/users/{user}/profile": "GET" | "PATCH";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
@@ -182,6 +188,7 @@ export interface ApiMethodMap {
   "/auth/admin": "POST";
   "/auth/cas": "GET";
   "/auth/cas/callback": "GET";
+  "/auth/cas/callback/{source}": "GET";
   "/auth/ldap": "POST";
   "/auth/logout": "POST";
   "/auth/options": "GET";
@@ -237,6 +244,7 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/openapi.json": "GET";
   "/storage/uploads": "POST";

@@ -148,3 +148,8 @@ POST /assistant/conversations/{id}/messages/stream|Send a message and stream the
 GET /admin/runtime-settings|Read runtime configuration descriptors, current values, sources and validation constraints without exposing saved secrets||
 PATCH /admin/runtime-settings|Change selected runtime settings; first read current descriptors and validate values, confirm changes to identity or service configuration|values:object,reset:array|
 POST /admin/runtime-settings/test|Test the configured LDAP, CAS or Piston service|service:ldap/cas/piston!|
+GET /me/profile|Read the authenticated account's profile, including identity source||
+PATCH /me/profile|Update personal profile fields; institution-assigned identifiers are managed by administrators|display_name:string,email:string,phone:string,bio:string|
+GET /admin/users/{user}/profile|Read the specified user's profile||
+PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
+GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer

@@ -3,6 +3,8 @@ import {RefreshCw,Settings2,ShieldCheck} from 'lucide-react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage} from '../components/ui';
 import SettingsNavigation from '../components/SettingsNavigation';
+import CasSourcesEditor from '../components/CasSourcesEditor';
+import {useQueryClient} from '@tanstack/react-query';
 
 type Setting={key:string;group:string;label:string;kind:string;help:string;source:'saved'|'environment'|'default';value:string|number|boolean|null;configured?:boolean;min?:number;max?:number;options?:{value:string;label:string}[]};
 type RuntimeData={fields:Setting[];public_url:string};
@@ -18,6 +20,7 @@ const help:Record<string,string>={
 };
 
 export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
+ const queryClient=useQueryClient();
  const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const dirty=Object.keys(draft).length+reset.length>0,busy=loading||saving||!!testing;
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
@@ -59,14 +62,14 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   if(group==='identity'&&!window.confirm('保存身份认证配置后，新登录将使用此配置。请确认服务地址及身份属性正确。'))return;
   if(group==='retention'&&!window.confirm('资源清理将使用新的保留期限。请确认已备份需要保留的文件。'))return;
   setSaving(true);setError('');setNotice('');
-  try{setData(await request<RuntimeData>('/admin/runtime-settings','PATCH',{values,reset}));setDraft({});setReset([]);setNotice('运行配置已保存。');}
+  try{setData(await request<RuntimeData>('/admin/runtime-settings','PATCH',{values,reset}));setDraft({});setReset([]);setNotice('运行配置已保存。');void queryClient.invalidateQueries({queryKey:['auth-options']});}
   catch(e){setError((e as Error).message);}finally{setSaving(false);}
  }
- async function test(service:string){
+ async function test(service:string,source?:string){
   if(busy||dirty)return;
-  setTesting(service);setError('');setNotice('');
+  setTesting(source?'cas:'+source:service);setError('');setNotice('');
   try{
-   const result=await request<{ok:boolean}>('/admin/runtime-settings/test','POST',{service});
+   const result=await request<{ok:boolean}>('/admin/runtime-settings/test','POST',{service,...(source?{source}:{})});
    const label=service==='cas'?'CAS':service==='ldap'?'LDAP':'Piston';
    if(result.ok)setNotice(label+' 连接检查通过。');else setError(label+' 连接检查失败，请检查已保存的服务地址、认证参数及网络。');
   }catch(e){setError((e as Error).message);}finally{setTesting('');}
@@ -74,7 +77,8 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
  const list=data?.fields.filter(field=>field.group===group)??[];
  function control(field:Setting){
   const hasDraft=Object.hasOwn(draft,field.key),resetting=reset.includes(field.key);
-  const value=hasDraft?draft[field.key]:field.kind==='secret'?'':field.value;
+  const rawValue=hasDraft?draft[field.key]:field.kind==='secret'?'':field.value;
+  const value=field.key==='CAS_VALIDATION_PATH'?String(rawValue??'').replace(/^\//,''):rawValue;
   const id='runtime-'+field.key;
   const described=id+'-help';
   const disabled=busy||resetting;
@@ -82,7 +86,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
    {field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
-    field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
+    field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{!field.options?.some(option=>option.value===String(value??''))&&<option value={String(value??'')} disabled>无效配置：{String(value??'')||'未设置'}</option>}{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
     ['prompt','urls'].includes(field.kind)?<textarea id={id} aria-describedby={described} rows={field.kind==='urls'?4:5} maxLength={field.kind==='prompt'?4000:16384} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}/>:
     <input id={id} aria-describedby={described} type={field.kind==='secret'?'password':field.kind==='integer'?'number':field.kind==='http_url'?'url':'text'} autoComplete={field.kind==='secret'?'new-password':'off'} min={field.min} max={field.max} step={field.kind==='integer'?1:undefined} required={field.kind==='integer'} value={String(value??'')} disabled={disabled} placeholder={field.kind==='secret'?(field.configured?'已配置，留空保持不变':'尚未配置'):undefined} onChange={e=>edit(field,e.target.value)}/>}
    <div id={described} className="runtime-setting-help">{field.help}{field.kind==='integer'&&<span>允许范围：{field.min} 至 {field.max}。</span>}</div>
@@ -102,11 +106,11 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
    <Panel title={groups.find(item=>item.id===group)?.label}>
     <div className="runtime-intro"><p className="muted">{help[group]}</p><details><summary>配置说明</summary><p className="muted">已保存的配置优先于环境变量。恢复部署配置后，各节点使用自身环境变量或程序默认值。{group==='identity'?'修改身份配置后，尚未完成的 CAS 登录需要重新开始；应急管理员入口始终保留。':group==='integrations'?'Dify 许可地址供教师选择。判题服务须由各判题 Worker 访问，连接测试从 API 服务发起。':group==='ai'?'模型地址、名称、密钥和调用额度在 AI 服务页面配置。':group==='workers'?'正在执行的任务继续完成。未保存的参数仍可使用各节点环境变量。':''}</p></details></div>
     {group==='identity'?<>
-     <div className="runtime-identity-nav" role="group" aria-label="身份认证分类">{[{id:'cas',label:'CAS 单点登录'},{id:'ldap',label:'LDAP 目录认证'},{id:'sync',label:'资料同步'}].map(item=><button type="button" key={item.id} className={identitySection===item.id?'':'secondary'} aria-pressed={identitySection===item.id} disabled={busy} onClick={()=>setIdentitySection(item.id)}>{item.label}</button>)}</div>
+     <div className="runtime-identity-nav" role="group" aria-label="身份认证分类">{[{id:'cas',label:'CAS 单点登录'},{id:'sources',label:'独立 CAS 认证源'},{id:'ldap',label:'LDAP 目录认证'},{id:'sync',label:'资料同步'}].map(item=><button type="button" key={item.id} className={identitySection===item.id?'':'secondary'} aria-pressed={identitySection===item.id} disabled={busy} onClick={()=>setIdentitySection(item.id)}>{item.label}</button>)}</div>
      {identitySection==='cas'?<>
-      <div className="runtime-grid">{list.filter(f=>f.key.startsWith('CAS_')).map(control)}</div>
-      <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('cas')}>{testing==='cas'?'正在测试…':'测试已保存的 CAS 配置'}</button></div>
-     </>:identitySection==='ldap'?<>
+      <div className="runtime-grid">{list.filter(f=>f.key.startsWith('CAS_')&&f.key!=='CAS_SOURCES_JSON').map(control)}</div>
+      <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('cas','default')}>{testing==='cas'?'正在测试…':'测试已保存的 CAS 配置'}</button></div>
+     </>:identitySection==='sources'?<>{list.filter(f=>f.key==='CAS_SOURCES_JSON').map(field=><div key={field.key}><CasSourcesEditor value={String(draft[field.key]??field.value??'')} publicUrl={data.public_url} onChange={value=>edit(field,value)} onTest={id=>void test('cas',id)} disabled={busy||reset.includes(field.key)} testDisabled={dirty}/><div className="runtime-setting-footer"><span className="runtime-setting-source">{reset.includes(field.key)?'待恢复':Object.hasOwn(draft,field.key)?'待保存':sourceLabels[field.source]}</span>{(field.source==='saved'||Object.hasOwn(draft,field.key)||reset.includes(field.key))&&<button type="button" className="text-button" disabled={busy} onClick={()=>resetField(field)}>{reset.includes(field.key)?'取消恢复':field.source==='saved'?'恢复部署配置':'撤销修改'}</button>}</div></div>)}</>:identitySection==='ldap'?<>
       <div className="runtime-grid">{list.filter(f=>f.key.startsWith('LDAP_')).map(control)}</div>
       <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
      </>:<div className="runtime-grid">{list.filter(f=>f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}

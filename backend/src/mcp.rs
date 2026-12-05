@@ -104,7 +104,7 @@ fn tools(spec: &Value) -> Vec<Value> {
                 "name":op["operationId"],
                 "description":op["description"],
                 "inputSchema":tool_schema(op),
-                "annotations":{"readOnlyHint":method=="get","destructiveHint":method!="get","openWorldHint":false}
+                "annotations":{"readOnlyHint":method=="get","destructiveHint":method!="get","openWorldHint":true}
             }));
         }
     }
@@ -112,7 +112,31 @@ fn tools(spec: &Value) -> Vec<Value> {
     tools
 }
 
+fn matches_type(kind: &str, value: &Value) -> bool {
+    match kind {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
 fn required_fields(schema: &Value, value: &Value) -> Result<()> {
+    let kind = &schema["type"];
+    if kind.as_str().is_some_and(|kind| !matches_type(kind, value))
+        || kind.as_array().is_some_and(|kinds| {
+            !kinds
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|kind| matches_type(kind, value))
+        })
+    {
+        return Err(bad("Invalid tool argument type"));
+    }
     for field in schema["required"].as_array().into_iter().flatten() {
         if let Some(name) = field.as_str() {
             if value.get(name).is_none() {
@@ -121,10 +145,22 @@ fn required_fields(schema: &Value, value: &Value) -> Result<()> {
         }
     }
     if let Some(fields) = schema["properties"].as_object() {
+        if schema["additionalProperties"] == false
+            && value
+                .as_object()
+                .is_some_and(|values| values.keys().any(|name| !fields.contains_key(name)))
+        {
+            return Err(bad("Unknown tool argument"));
+        }
         for (name, field) in fields {
             if let Some(value) = value.get(name) {
                 required_fields(field, value)?;
             }
+        }
+    }
+    if let Some(items) = value.as_array() {
+        for item in items {
+            required_fields(&schema["items"], item)?;
         }
     }
     Ok(())

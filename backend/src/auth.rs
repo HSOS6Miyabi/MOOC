@@ -26,7 +26,7 @@ pub async fn bootstrap(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn session_token(headers: &HeaderMap) -> &str {
+pub(crate) fn session_token(headers: &HeaderMap) -> &str {
     headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
