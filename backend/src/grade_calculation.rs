@@ -118,6 +118,13 @@ async fn read(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM classes WHERE id=$1)")
+        .bind(class)
+        .fetch_one(&app.db)
+        .await?;
+    if !exists {
+        return Err(missing());
+    }
     let rules = rules(&app, class).await?;
     let rows: Vec<Value> = sqlx::query_scalar(include_str!("grade_calculation.sql"))
         .bind(class)
@@ -133,6 +140,7 @@ async fn read(
                 let entries = row["activities"].as_array().into_iter().flatten().filter(|v| v["mode"] == *mode);
                 let (mut sum, mut graded, mut absent, mut pending) = (0.0, 0, 0, 0);
                 for entry in entries {
+                    provisional |= entry["open"] == true && rules.weights[index] > 0.0;
                     if let Some(score) = entry["percentage"].as_f64() {
                         sum += score;
                         graded += 1;

@@ -122,14 +122,23 @@ pub async fn reserve(
         .execute(&mut *tx)
         .await?;
     let role: String = if let Some(user) = ctx.user {
-        sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1")
+        sqlx::query_scalar("SELECT platform_role FROM users WHERE id=$1 AND enabled")
             .bind(user)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or_else(missing)?
+            .ok_or_else(crate::domain::forbidden)?
     } else {
         "system".into()
     };
+    if let (Some(user), Some(class)) = (ctx.user, ctx.class) {
+        if role != "admin" {
+            let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND status='active' AND ($3='assistant' OR role='teacher'))")
+                .bind(class).bind(user).bind(ctx.feature).fetch_one(&mut *tx).await?;
+            if !allowed {
+                return Err(crate::domain::forbidden());
+            }
+        }
+    }
     let limits: Vec<(String,String,Option<i64>,Option<i64>)> = sqlx::query_as("SELECT scope,subject,requests,tokens FROM ai_daily_quotas WHERE (scope='role' AND subject=$1) OR (scope='user' AND subject=$2::uuid::text) OR (scope='class' AND subject=$3::uuid::text) OR (scope='course' AND subject=ANY(ARRAY(SELECT x::text FROM unnest($4::uuid[]) AS x)))")
         .bind(&role).bind(ctx.user).bind(ctx.class).bind(&ctx.courses).fetch_all(&mut *tx).await?;
     for (scope, subject, request_limit, token_limit) in limits {

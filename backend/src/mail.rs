@@ -95,7 +95,12 @@ pub async fn save(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = crate::notifications::admin(&app, &headers).await?;
-    let mut config = load(&app).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("INSERT INTO system_settings(key,value) VALUES('smtp','{}') ON CONFLICT(key) DO NOTHING")
+        .execute(&mut *tx).await?;
+    let value: Value = sqlx::query_scalar("SELECT value FROM system_settings WHERE key='smtp' FOR UPDATE")
+        .fetch_one(&mut *tx).await?;
+    let mut config: Config = serde_json::from_value(value).map_err(|_| bad("SMTP 配置无效"))?;
     config.enabled = body["enabled"].as_bool().ok_or(bad("启用状态无效"))?;
     for (key, target) in [
         ("url", &mut config.url),
@@ -115,7 +120,10 @@ pub async fn save(
     }
     config.validate()?;
     sqlx::query("INSERT INTO system_settings(key,value,updated_by) VALUES('smtp',$1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now()")
-        .bind(json!(config)).bind(user.id).execute(&app.db).await?;
+        .bind(json!(config)).bind(user.id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'smtp_settings_updated',$3)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(config.public()).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(config.public()))
 }
 
@@ -245,12 +253,12 @@ pub async fn test(
 
 async fn deliver(app: &App, config: &Config) -> Result<bool> {
     let lease = Uuid::new_v4();
-    let row: Option<(i64,String,String,String)> = sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body")
+    let row: Option<(i64,String,String,String,bool)> = sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body,u.enabled")
         .bind(lease).fetch_optional(&app.db).await?;
-    let Some((id, to, title, body)) = row else {
+    let Some((id, to, title, body, enabled)) = row else {
         return Ok(false);
     };
-    let status = if !address(&to) {
+    let status = if !enabled || !address(&to) {
         "skipped"
     } else if send(
         config,

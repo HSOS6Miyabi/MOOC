@@ -157,7 +157,7 @@ PATCH /admin/users/{user}/profile|Edit the specified user's profile and institut
 GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
 GET /classes/{class}/grade-calculation|Read weighted class grade rules and calculated results; class managers only||
 PATCH /classes/{class}/grade-calculation|Save class grade rules; weights are homework, lab and exam and must sum to 100; levels descend to zero|weights:array!,absence:zero/exclude!,levels:array!|
-GET /notifications|Read the authenticated user's messages and unread count||before:integer,unread:boolean
+GET /notifications|Read the authenticated user's messages and unread count||before:integer,unread:boolean,count_only:boolean
 POST /notifications/{id}/read|Mark the authenticated user's message as read||
 POST /notifications/read-all|Mark all of the authenticated user's messages as read||
 GET /admin/announcement-audiences|List available departments and active classes for targeted announcements||

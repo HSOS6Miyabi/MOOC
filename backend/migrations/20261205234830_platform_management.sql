@@ -35,6 +35,14 @@ CREATE INDEX user_notifications_inbox ON user_notifications(user_id,id DESC);
 CREATE INDEX user_notifications_unread ON user_notifications(user_id) WHERE read_at IS NULL;
 CREATE INDEX user_notifications_mail_queue ON user_notifications(email_available_at,id) WHERE email_status IN ('pending','sending');
 
+CREATE FUNCTION skip_disabled_notification_recipient() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM users WHERE id=NEW.user_id AND enabled) THEN RETURN NULL; END IF;
+ RETURN NEW;
+END $;
+CREATE TRIGGER skip_disabled_notification_recipient BEFORE INSERT ON user_notifications
+ FOR EACH ROW EXECUTE FUNCTION skip_disabled_notification_recipient();
+
 CREATE FUNCTION notification_email_status() RETURNS text LANGUAGE sql STABLE AS $$
  SELECT CASE WHEN EXISTS(SELECT 1 FROM system_settings WHERE key='smtp' AND value->'enabled'='true'::jsonb) THEN 'pending' ELSE 'disabled' END
 $$;
@@ -77,7 +85,7 @@ BEGIN
  END IF;
  INSERT INTO user_notifications(user_id,event_key,kind,title,body,class_id,email_status)
  SELECT NEW.user_id,'grade:'||NEW.id||':'||gen_random_uuid(),'grade','考核成绩已更新',
- '请登录系统查看考核成绩。',class_id,notification_email_status()
+ '请登录系统查看考核评分状态。',class_id,notification_email_status()
  FROM assessments WHERE id=NEW.assessment_id AND NOT deleted;
  RETURN NEW;
 END $$;

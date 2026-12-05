@@ -21,20 +21,20 @@ WITH requests AS (
 ), users AS (
  SELECT r.user_id,u.display_name,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
  count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
- FROM requests r LEFT JOIN public.users u ON u.id=r.user_id GROUP BY 1,2 ORDER BY requests DESC LIMIT 100
+ FROM requests r LEFT JOIN public.users u ON u.id=r.user_id GROUP BY 1,2 ORDER BY requests DESC
 ), classes AS (
  SELECT r.class_id,c.name,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
  count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
- FROM requests r JOIN public.classes c ON c.id=r.class_id GROUP BY 1,2 ORDER BY requests DESC LIMIT 100
+ FROM requests r JOIN public.classes c ON c.id=r.class_id GROUP BY 1,2 ORDER BY requests DESC
 ), courses AS (
  SELECT c.id,c.name,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
  count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
- FROM requests r CROSS JOIN LATERAL unnest(r.course_ids) cid JOIN collections c ON c.id=cid GROUP BY 1,2 ORDER BY requests DESC LIMIT 100
+ FROM requests r CROSS JOIN LATERAL unnest(r.course_ids) cid JOIN collections c ON c.id=cid GROUP BY 1,2 ORDER BY requests DESC
 )
 SELECT jsonb_build_object('timezone','UTC','days',$1,'summary',(SELECT to_jsonb(s) FROM summary s),
  'daily',COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY day) FROM daily d),'[]'::jsonb),
- 'features',COALESCE((SELECT jsonb_agg(to_jsonb(f)) FROM features f),'[]'::jsonb),
- 'roles',COALESCE((SELECT jsonb_agg(to_jsonb(r)) FROM roles r),'[]'::jsonb),
- 'users',COALESCE((SELECT jsonb_agg(to_jsonb(u)) FROM users u),'[]'::jsonb),
- 'classes',COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM classes c),'[]'::jsonb),
- 'courses',COALESCE((SELECT jsonb_agg(to_jsonb(c)) FROM courses c),'[]'::jsonb))
+ 'features',COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY requests DESC,feature,provider_name,model) FROM features f),'[]'::jsonb),
+ 'roles',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY requests DESC,platform_role) FROM roles r),'[]'::jsonb),
+ 'users',COALESCE((SELECT jsonb_agg(to_jsonb(u) ORDER BY requests DESC,user_id) FROM users u),'[]'::jsonb),
+ 'classes',COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY requests DESC,class_id) FROM classes c),'[]'::jsonb),
+ 'courses',COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY requests DESC,id) FROM courses c),'[]'::jsonb))
