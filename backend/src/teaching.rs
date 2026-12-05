@@ -339,13 +339,14 @@ async fn save(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     manager(&app, &headers, class).await?;
-    let kind: String =
-        sqlx::query_scalar("SELECT kind FROM teaching_drafts WHERE id=$1 AND class_id=$2 AND deleted_at IS NULL")
-            .bind(draft)
-            .bind(class)
-            .fetch_optional(&app.db)
-            .await?
-            .ok_or(missing())?;
+    let kind: String = sqlx::query_scalar(
+        "SELECT kind FROM teaching_drafts WHERE id=$1 AND class_id=$2 AND deleted_at IS NULL",
+    )
+    .bind(draft)
+    .bind(class)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or(missing())?;
     let text = body["body"].as_str().ok_or(bad("草稿内容无效"))?;
     let validated = checked_body(&kind, text)?;
     let text = if kind == "questions" {

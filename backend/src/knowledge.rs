@@ -69,11 +69,12 @@ async fn faq_list(
     let q = options.q.trim();
     let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(f) - 'class_id' FROM class_faq f WHERE class_id=$1 AND deleted_at IS NULL AND ($2 OR published) AND ($3='' OR strpos(lower(question||' '||answer||' '||keywords),lower($3))>0) ORDER BY updated_at DESC,id DESC LIMIT 51 OFFSET $4")
         .bind(class).bind(manager).bind(q).bind(offset).fetch_all(&app.db).await?;
-    let published: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM class_faq WHERE class_id=$1 AND deleted_at IS NULL AND published")
-            .bind(class)
-            .fetch_one(&app.db)
-            .await?;
+    let published: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM class_faq WHERE class_id=$1 AND deleted_at IS NULL AND published",
+    )
+    .bind(class)
+    .fetch_one(&app.db)
+    .await?;
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM class_faq WHERE class_id=$1 AND deleted_at IS NULL AND ($2 OR published)",
     )
@@ -166,11 +167,13 @@ async fn faq_delete(
     Path((class, id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>> {
     authorize(&app, &headers, class, true).await?;
-    let result = sqlx::query("UPDATE class_faq SET deleted_at=now() WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL")
-        .bind(class)
-        .bind(id)
-        .execute(&app.db)
-        .await?;
+    let result = sqlx::query(
+        "UPDATE class_faq SET deleted_at=now() WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL",
+    )
+    .bind(class)
+    .bind(id)
+    .execute(&app.db)
+    .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }

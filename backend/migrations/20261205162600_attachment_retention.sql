@@ -135,7 +135,7 @@ CREATE TRIGGER attempt_asset_references BEFORE INSERT OR UPDATE OF questions ON 
     FOR EACH ROW EXECUTE FUNCTION check_question_asset_references();
 
 -- Recheck newly attached foreign-key resources after acquiring the write lock.
-CREATE FUNCTION check_file_asset_references() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE FUNCTION check_file_asset_references() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     previous jsonb := '{}';
     current_row jsonb := to_jsonb(NEW);
@@ -153,7 +153,7 @@ BEGIN
     END LOOP;
     RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER item_asset_references BEFORE INSERT OR UPDATE OF asset_id,subtitle_asset_id ON items
     FOR EACH ROW EXECUTE FUNCTION check_file_asset_references();
 CREATE TRIGGER item_image_asset_references BEFORE INSERT OR UPDATE OF asset_id ON item_images

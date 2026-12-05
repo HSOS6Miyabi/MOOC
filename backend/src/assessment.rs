@@ -585,12 +585,14 @@ async fn bank_update(
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
-    let result = sqlx::query("UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL")
-        .bind(class)
-        .bind(id)
-        .bind(spec)
-        .execute(&app.db)
-        .await?;
+    let result = sqlx::query(
+        "UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL",
+    )
+    .bind(class)
+    .bind(id)
+    .bind(spec)
+    .execute(&app.db)
+    .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
