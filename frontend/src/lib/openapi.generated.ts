@@ -102,9 +102,9 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
-  | "/classes/{class}/assistant"
   | "/classes/{class}/assistant-conversations"
   | "/classes/{class}/assistant-usage"
+  | "/classes/{class}/assistant"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
@@ -157,6 +157,17 @@ export type ApiPath =
   | "/me"
   | "/me/local-credentials"
   | "/me/local-credentials/password"
+  | "/me/mfa"
+  | "/me/mfa/factors/{id}"
+  | "/me/mfa/passkey/finish"
+  | "/me/mfa/passkey/start"
+  | "/me/mfa/recovery"
+  | "/me/mfa/totp/finish"
+  | "/me/mfa/totp/start"
+  | "/me/mfa/verify/passkey/finish"
+  | "/me/mfa/verify/passkey/start"
+  | "/me/mfa/verify/recovery"
+  | "/me/mfa/verify/totp"
   | "/me/profile"
   | "/media/encoders"
   | "/notifications"
@@ -173,8 +184,7 @@ export type ApiPath =
   | "/uploads/{id}"
   | "/uploads/{id}/chunks/{position}"
   | "/uploads/{id}/complete"
-  | "/workspace/tasks"
-;
+  | "/workspace/tasks";
 
 export interface ApiMethodMap {
   "/access-events": "GET";
@@ -278,9 +288,9 @@ export interface ApiMethodMap {
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
-  "/classes/{class}/assistant": "GET" | "PATCH";
   "/classes/{class}/assistant-conversations": "GET";
   "/classes/{class}/assistant-usage": "GET";
+  "/classes/{class}/assistant": "GET" | "PATCH";
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";
@@ -333,6 +343,17 @@ export interface ApiMethodMap {
   "/me": "GET";
   "/me/local-credentials": "GET";
   "/me/local-credentials/password": "POST";
+  "/me/mfa": "GET";
+  "/me/mfa/factors/{id}": "DELETE";
+  "/me/mfa/passkey/finish": "POST";
+  "/me/mfa/passkey/start": "POST";
+  "/me/mfa/recovery": "POST";
+  "/me/mfa/totp/finish": "POST";
+  "/me/mfa/totp/start": "POST";
+  "/me/mfa/verify/passkey/finish": "POST";
+  "/me/mfa/verify/passkey/start": "POST";
+  "/me/mfa/verify/recovery": "POST";
+  "/me/mfa/verify/totp": "POST";
   "/me/profile": "GET" | "PATCH";
   "/media/encoders": "GET";
   "/notifications": "GET";

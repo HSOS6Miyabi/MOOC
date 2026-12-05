@@ -379,6 +379,16 @@ async fn merge(
     if from.3 != to.3 || from.3 == "admin" {
         return Err(bad("仅可合并系统角色相同的非管理员账号"));
     }
+    let has_mfa: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id IN ($1,$2))",
+    )
+    .bind(source)
+    .bind(target)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_mfa {
+        return Err(bad("已登记多因素认证的账号不能合并，请先完成账号安全审核"));
+    }
     let busy: bool = sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL OR active_restricted_exam($2) IS NOT NULL OR EXISTS(SELECT 1 FROM attempts WHERE user_id IN ($1,$2) AND status='working') OR EXISTS(SELECT 1 FROM jobs WHERE owner_id IN ($1,$2) AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM uploads WHERE owner_id IN ($1,$2) AND state='uploading') OR EXISTS(SELECT 1 FROM storage_uploads WHERE owner_id IN ($1,$2) AND NOT completed) OR EXISTS(SELECT 1 FROM ai_model_usage WHERE user_id IN ($1,$2) AND status='pending' AND created_at>now()-interval '15 minutes') OR EXISTS(SELECT 1 FROM user_notifications WHERE user_id IN ($1,$2) AND email_status='sending')")
         .bind(source).bind(target).fetch_one(&mut *tx).await?;
     if busy {
@@ -430,6 +440,9 @@ async fn merge(
     let references: Vec<(String, String, String)> = sqlx::query_as("SELECT n.nspname::text,c.relname::text,a.attname::text FROM pg_constraint f JOIN pg_class c ON c.oid=f.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=f.conkey[1] WHERE f.contype='f' AND f.confrelid='users'::regclass AND cardinality(f.conkey)=1 ORDER BY n.nspname,c.relname,a.attname")
         .fetch_all(&mut *tx).await?;
     for (schema, table, column) in references {
+        if matches!(table.as_str(), "mfa_factors" | "mfa_recovery_codes" | "mfa_attempt_limits") {
+            continue;
+        }
         let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         let query = format!(
             "UPDATE {}.{} SET {}=$2 WHERE {}=$1",

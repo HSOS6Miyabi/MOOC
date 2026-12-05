@@ -156,9 +156,17 @@ def main():
       INSERT INTO ai_model_usage(id,user_id,class_id,course_ids,platform_role,feature,provider_name,model,status,input_tokens,output_tokens,total_tokens,created_at)
         VALUES('{uuid.uuid4()}','{duplicate}','{classroom}',ARRAY['{collection}'::uuid],'student','assistant','fixture','model','success',80,20,100,'{when}');
       INSERT INTO class_grade_rules(class_id,rules,updated_by)
-        VALUES('{classroom}','{{"weights":[50,30,20],"missing_policy":"zero","bands":[{{"minimum":0,"label":"未通过"}}]}}','{teacher}');
+        VALUES('{classroom}','{{"weights":[50,30,20],"absence":"zero","levels":[{{"minimum":0,"label":"未通过"}}]}}','{teacher}');
     """)
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": teacher, "confirm": True}, expected=400)
+    # Factors are bound to the original account and must never be silently transferred.
+    factor = str(uuid.uuid4())
+    sql(f"INSERT INTO mfa_factors(id,user_id,kind,name,secret) VALUES('{factor}','{duplicate}','totp','MFA guard fixture',decode('01','hex'))")
+    check(call("GET", "/me", dc)["mfa"]["required"], "local session requires MFA when factor is enrolled")
+    call("GET", "/classes", dc, expected=428)
+    call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": student, "confirm": True}, expected=400)
+    check(sql(f"SELECT user_id FROM mfa_factors WHERE id='{factor}'") == duplicate, "account merge preserves enrolled MFA factor")
+    sql(f"DELETE FROM mfa_factors WHERE id='{factor}'")
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": student, "confirm": True})
     call("GET", "/me", dc, expected=401)
     call("GET", "/me", sc, expected=401)

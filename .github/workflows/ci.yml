@@ -1448,6 +1448,10 @@ jobs:
             .local/casdoor-identity/*.log
           include-hidden-files: true
 
+  mfa-regression:
+    name: Multifactor authentication and Passkey
+    uses: ./.github/workflows/mfa-integration.yml
+
   full-validation:
     name: Full validation
     if: always()
@@ -1460,6 +1464,7 @@ jobs:
       - core-http-regression
       - real-identity-regression
       - casdoor-identity-regression
+      - mfa-regression
       - analysis-regression
       - browser-regression
       - course-assistant-evaluation

@@ -31,6 +31,7 @@ mod local_accounts;
 mod mail;
 mod mcp;
 mod media;
+mod mfa;
 mod notifications;
 mod openapi;
 mod process;
@@ -97,6 +98,12 @@ async fn main() -> anyhow::Result<()> {
         public_url: std::env::var("PUBLIC_URL").unwrap_or("http://localhost:5173".into()),
     });
     auth::bootstrap(&app).await?;
+    if std::env::args().nth(1).as_deref() == Some("mfa-reset") {
+        let username = std::env::args()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("Usage: smartcourse mfa-reset <username>"))?;
+        return mfa::reset(&app, &username).await;
+    }
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
     }
