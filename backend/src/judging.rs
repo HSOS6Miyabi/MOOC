@@ -22,8 +22,7 @@ pub async fn available(app: &App) -> bool {
         if let Ok(runtimes) = response.json::<Value>().await {
             return runtimes.as_array().is_some_and(|values| {
                 values.iter().any(|v| {
-                    v["language"] == "java"
-                        && v["version"].as_str() == Some(version.as_str())
+                    v["language"] == "java" && v["version"].as_str() == Some(version.as_str())
                 })
             });
         }

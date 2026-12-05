@@ -216,21 +216,23 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
                 Err(invalid())
             }
         }
-        "path" if !value.is_empty()
-            && value.len() <= 512
-            && !value.starts_with("//")
-            && value.chars().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')
-            })
-            && !value.split('/').any(|part| part == "." || part == "..") =>
+        "path"
+            if !value.is_empty()
+                && value.len() <= 512
+                && !value.starts_with("//")
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+                && !value.split('/').any(|part| part == "." || part == "..") =>
         {
             Ok(json!(value))
         }
-        "version" if value.starts_with("21.")
-            && value.split('.').count() == 3
-            && value
-                .split('.')
-                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())) =>
+        "version"
+            if value.starts_with("21.")
+                && value.split('.').count() == 3
+                && value
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())) =>
         {
             Ok(json!(value))
         }
@@ -300,7 +302,10 @@ async fn update(
         .iter()
         .any(|key| field(key).is_some_and(|descriptor| descriptor["group"] == "identity"))
     {
-        values.insert("_identity_revision".into(), json!(Uuid::new_v4().simple().to_string()));
+        values.insert(
+            "_identity_revision".into(),
+            json!(Uuid::new_v4().simple().to_string()),
+        );
     }
     let config = RuntimeSettings { values };
     if names.iter().any(|key| key.starts_with("LDAP_"))
@@ -396,7 +401,13 @@ mod tests {
     fn settings_validation_and_secret_handling() {
         assert!(validate(field("IMAGE_CONCURRENCY").unwrap(), &json!(0)).is_err());
         assert!(validate(field("LDAP_USER_ATTRIBUTE").unwrap(), &json!("uid)(*")).is_err());
-        assert!(validate(field("PISTON_URL").unwrap(), &json!("http://user:password@host")).is_err());
+        assert!(
+            validate(
+                field("PISTON_URL").unwrap(),
+                &json!("http://user:password@host")
+            )
+            .is_err()
+        );
         assert_eq!(
             validate(
                 field("DIFY_ALLOWED_BASE_URLS").unwrap(),

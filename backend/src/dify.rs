@@ -178,7 +178,10 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
     let runtime = crate::runtime_settings::load(app).await?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(request_timeout(endpoint, runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64))
+        .timeout(request_timeout(
+            endpoint,
+            runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64,
+        ))
         .build()
         .map_err(|_| upstream_error("无法初始化 Dify 客户端"))?;
     let mut response = client

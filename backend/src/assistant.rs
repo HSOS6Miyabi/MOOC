@@ -14,10 +14,7 @@ use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{
-    convert::Infallible,
-    sync::Arc,
-};
+use std::{convert::Infallible, sync::Arc};
 use uuid::Uuid;
 static REQUESTS: crate::runtime_settings::ActiveLimit = crate::runtime_settings::ActiveLimit::new();
 const REFUSAL: &str = "我可以解释相关概念、帮助你理解报错或设计检查步骤。请先描述你的思路和具体困难，我会提供逐步提示，帮助你独立完成。";
@@ -414,12 +411,14 @@ async fn message(
         "code": code
     });
     let runtime = crate::runtime_settings::load(&app).await?;
-    let _permit = REQUESTS.try_acquire(runtime.number("ASSISTANT_CONCURRENCY") as usize).ok_or_else(|| {
-        crate::domain::Error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "AI 请求较多，请稍后再试".into(),
-        )
-    })?;
+    let _permit = REQUESTS
+        .try_acquire(runtime.number("ASSISTANT_CONCURRENCY") as usize)
+        .ok_or_else(|| {
+            crate::domain::Error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "AI 请求较多，请稍后再试".into(),
+            )
+        })?;
     let mut sources = vec![];
     if let Some(item) = conversation.get::<Option<Uuid>, _>("item_id") {
         sources.push(course(&app, &user, conversation.get("class_id"), item).await?);

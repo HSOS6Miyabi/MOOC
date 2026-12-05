@@ -74,7 +74,11 @@ fn model_gate() -> mpsc::UnboundedSender<GateCommand> {
                 let mut waiting = BinaryHeap::<Waiter>::new();
                 while let Some(command) = receiver.recv().await {
                     match command {
-                        GateCommand::Acquire { priority, limit: configured_limit, grant } => {
+                        GateCommand::Acquire {
+                            priority,
+                            limit: configured_limit,
+                            grant,
+                        } => {
                             limit = configured_limit;
                             waiting.push(Waiter {
                                 priority,

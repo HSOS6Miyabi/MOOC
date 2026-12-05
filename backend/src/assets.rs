@@ -13,14 +13,12 @@ use axum::{
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{
-    io::Cursor,
-    sync::Arc,
-};
+use std::{io::Cursor, sync::Arc};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use uuid::Uuid;
 
-static IMAGE_LIMIT: crate::runtime_settings::ActiveLimit = crate::runtime_settings::ActiveLimit::new();
+static IMAGE_LIMIT: crate::runtime_settings::ActiveLimit =
+    crate::runtime_settings::ActiveLimit::new();
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()

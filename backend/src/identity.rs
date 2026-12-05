@@ -1,3 +1,4 @@
+use crate::runtime_settings::{self, RuntimeSettings};
 use crate::{
     App,
     auth::User,
@@ -10,7 +11,6 @@ use axum::{
     response::Redirect,
     routing::{get, post},
 };
-use crate::runtime_settings::{self, RuntimeSettings};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
@@ -25,7 +25,9 @@ pub fn routes() -> Router<Arc<App>> {
 }
 async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let config = runtime_settings::load(&app).await?;
-    Ok(Json(json!({"cas":!config.text("CAS_URL").trim().is_empty(),"ldap":!config.text("LDAP_URL").trim().is_empty()})))
+    Ok(Json(
+        json!({"cas":!config.text("CAS_URL").trim().is_empty(),"ldap":!config.text("LDAP_URL").trim().is_empty()}),
+    ))
 }
 
 pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
@@ -91,8 +93,8 @@ async fn directory(
     anyhow::ensure!(
         !attribute.is_empty()
             && attribute
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-'),
         "invalid LDAP attribute"
     );
     let filter = format!("({}={})", attribute, ldap3::ldap_escape(username));
@@ -163,7 +165,10 @@ fn normalize_fields(
     attrs
 }
 
-fn cas_attributes(xml: &str, config: &RuntimeSettings) -> anyhow::Result<HashMap<String, Vec<String>>> {
+fn cas_attributes(
+    xml: &str,
+    config: &RuntimeSettings,
+) -> anyhow::Result<HashMap<String, Vec<String>>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -244,10 +249,12 @@ async fn ldap_login(
     }
     let password = crate::domain::required(&body, "password")?;
     let config = runtime_settings::load(&app).await?;
-    let attrs = directory(&config, username, Some(password)).await.map_err(|e| {
-        tracing::warn!(error=%e,"LDAP authentication failed");
-        forbidden()
-    })?;
+    let attrs = directory(&config, username, Some(password))
+        .await
+        .map_err(|e| {
+            tracing::warn!(error=%e,"LDAP authentication failed");
+            forbidden()
+        })?;
     let user = upsert(&app, &config, username, attrs).await?;
     session(&app, user).await
 }
@@ -331,7 +338,10 @@ async fn cas_callback(
         return Err(forbidden());
     }
     let config = runtime_settings::load(&app).await?;
-    if !query.state.ends_with(&format!("-{}", config.identity_revision())) {
+    if !query
+        .state
+        .ends_with(&format!("-{}", config.identity_revision()))
+    {
         return Err(forbidden());
     }
     let service: Option<String> = sqlx::query_scalar(
