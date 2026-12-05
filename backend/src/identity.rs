@@ -192,7 +192,14 @@ pub async fn session(
 ) -> Result<(HeaderMap, Json<Value>)> {
     let policy = crate::security::load(app).await?;
     let mut connection = app.db.begin().await?;
-    let result = session_on(app, user, request_headers, &mut connection, policy.session_hours).await?;
+    let result = session_on(
+        app,
+        user,
+        request_headers,
+        &mut connection,
+        policy.session_hours,
+    )
+    .await?;
     connection.commit().await?;
     Ok(result)
 }

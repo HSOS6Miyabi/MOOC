@@ -293,8 +293,11 @@ async fn change(
     }
     let replacement = new_password(&body)?;
     let mut tx = app.db.begin().await?;
-    let enabled: Option<bool> = sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
-        .bind(actor.id).fetch_optional(&mut *tx).await?;
+    let enabled: Option<bool> =
+        sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+            .bind(actor.id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if enabled != Some(true) {
         return Err(forbidden());
     }

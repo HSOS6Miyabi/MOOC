@@ -37,6 +37,13 @@ fn build() -> Value {
         ("/me/local-credentials/password", "post", "Identity"),
         ("/admin/identity-merge", "post", "Administration"),
         ("/admin/users/{user}/identities", "get", "Administration"),
+        ("/course-templates", "get post", "Teaching"),
+        ("/course-templates/{id}", "patch", "Teaching"),
+        ("/course-templates/{id}/instantiate", "post", "Teaching"),
+        ("/admin/report-schedules", "get post", "Administration"),
+        ("/admin/report-schedules/{id}", "patch", "Administration"),
+        ("/admin/reports", "get post", "Administration"),
+        ("/admin/reports/{id}", "get", "Administration"),
         ("/auth/branding", "get", "Identity"),
         ("/auth/branding/{kind}", "get", "Identity"),
         ("/auth/ldap", "post", "Identity"),
@@ -50,15 +57,32 @@ fn build() -> Value {
         ("/health", "get", "Service"),
         ("/openapi.json", "get", "Service"),
         ("/classes", "get post", "Classrooms"),
-        ("/course-templates", "get post", "Teaching"),
-        ("/course-templates/{id}", "patch", "Teaching"),
-        ("/course-templates/{id}/instantiate", "post", "Teaching"),
         ("/classes/{id}", "get", "Classrooms"),
         ("/classes/{id}/settings", "patch", "Classrooms"),
         ("/classes/{id}/members", "get post", "Classrooms"),
         ("/classes/{id}/invites", "get post", "Classrooms"),
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
+        (
+            "/classes/{class}/grade-calculation",
+            "get patch",
+            "Statistics",
+        ),
+        ("/notifications", "get", "Notifications"),
+        ("/notifications/{id}/read", "post", "Notifications"),
+        ("/notifications/read-all", "post", "Notifications"),
+        ("/admin/announcement-audiences", "get", "Administration"),
+        ("/admin/announcements", "get post", "Administration"),
+        ("/admin/smtp", "get patch", "Administration"),
+        ("/admin/smtp/test", "post", "Administration"),
+        ("/admin/users/{user}/details", "get", "Administration"),
+        ("/admin/ai-management", "get", "Administration"),
+        ("/admin/ai-providers", "post", "Administration"),
+        ("/admin/ai-providers/{id}", "patch delete", "Administration"),
+        ("/admin/ai-providers/{id}/test", "post", "Administration"),
+        ("/admin/ai-assignments", "patch", "Administration"),
+        ("/admin/ai-quotas", "post", "Administration"),
+        ("/admin/ai-usage", "get", "Administration"),
         ("/admin/ai-settings", "get patch", "Administration"),
         ("/admin/runtime-settings", "get patch", "Administration"),
         ("/admin/runtime-settings/test", "post", "Administration"),
@@ -90,10 +114,6 @@ fn build() -> Value {
         ("/admin/security/records/{kind}", "get", "Administration"),
         ("/admin/security/sessions/{id}", "delete", "Administration"),
         ("/admin/security/tokens/{id}", "patch", "Administration"),
-        ("/admin/report-schedules", "get post", "Administration"),
-        ("/admin/report-schedules/{id}", "patch", "Administration"),
-        ("/admin/reports", "get post", "Administration"),
-        ("/admin/reports/{id}", "get", "Administration"),
         (
             "/admin/users/{user}/revoke-sessions",
             "post",
@@ -339,6 +359,7 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
             | "/questions"
             | "/questions/{id}"
             | "/assistant-usage"
+            | "/grade-calculation"
             | "/dify"
             | "/dify/test"
             | "/faq/import"

@@ -16,7 +16,7 @@ CREATE TABLE course_template_assets (
     PRIMARY KEY(template_id,asset_id)
 );
 CREATE INDEX course_template_assets_asset ON course_template_assets(asset_id);
-CREATE OR REPLACE VIEW asset_retention_roots AS
+CREATE OR REPLACE VIEW asset_retention_content_roots AS
     SELECT asset_id AS id FROM items WHERE asset_id IS NOT NULL
     UNION ALL SELECT subtitle_asset_id FROM items WHERE subtitle_asset_id IS NOT NULL
     UNION ALL SELECT asset_id FROM item_images
@@ -28,10 +28,6 @@ CREATE OR REPLACE VIEW asset_retention_roots AS
     UNION ALL SELECT ref.id FROM question_bank b CROSS JOIN LATERAL retention_question_assets(jsonb_build_array(b.spec)) AS ref(id)
     UNION ALL SELECT ref.id FROM assessments e CROSS JOIN LATERAL retention_question_assets(e.questions) AS ref(id) WHERE e.purged_at IS NULL
     UNION ALL SELECT ref.id FROM attempts t CROSS JOIN LATERAL retention_question_assets(t.questions) AS ref(id)
-    UNION ALL SELECT asset_id FROM uploads WHERE asset_id IS NOT NULL
-    UNION ALL SELECT asset_id FROM storage_uploads WHERE asset_id IS NOT NULL
-    UNION ALL SELECT retention_uuid(payload->>'asset_id') FROM jobs WHERE status IN ('queued','running') AND payload ? 'asset_id'
-    UNION ALL SELECT retention_uuid(payload->>'source_asset_id') FROM jobs WHERE status IN ('queued','running') AND payload ? 'source_asset_id'
     UNION ALL SELECT ref.id FROM items i CROSS JOIN LATERAL retention_link_assets(i.body_markdown) AS ref(id) WHERE i.purged_at IS NULL
     UNION ALL SELECT ref.id FROM item_revisions r CROSS JOIN LATERAL retention_link_assets(r.body_markdown) AS ref(id)
     UNION ALL SELECT ref.id FROM comments c CROSS JOIN LATERAL retention_link_assets(c.body) AS ref(id) WHERE c.purged_at IS NULL
