@@ -108,11 +108,6 @@ impl FileStorage {
     }
 
     /// Publish a completed local staging file, retaining its assigned provider.
-    pub async fn publish(&self, staging: &str, destination: &str, mime: &str) -> io::Result<()> {
-        let remote = self.provider(destination).await?;
-        self.publish_resolved(staging, destination, mime, remote).await
-    }
-
     pub async fn publish_resolved(
         &self,
         staging: &str,

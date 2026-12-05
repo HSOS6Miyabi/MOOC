@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     response::Response,
     routing::{get, post},
 };
@@ -977,6 +977,7 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
             WHERE attachment->>'id'=a.id::text
         )
         OR EXISTS(SELECT 1 FROM uploads u WHERE u.asset_id=a.id)
+        OR EXISTS(SELECT 1 FROM storage_uploads u WHERE u.asset_id=a.id)
         OR EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND (j.payload->>'asset_id'=a.id::text OR j.payload->>'source_asset_id'=a.id::text))
         OR EXISTS(SELECT 1 FROM assets d WHERE d.id<>a.id AND (d.metadata->>'original_asset_id'=a.id::text OR d.metadata->>'source_asset_id'=a.id::text OR d.metadata->>'compatibility_asset_id'=a.id::text))
     "#;
@@ -1021,6 +1022,7 @@ struct DownloadOptions {
 
 async fn download(
     State(app): State<Arc<App>>,
+    method: Method,
     mut headers: HeaderMap,
     Path(id): Path<Uuid>,
     Query(options): Query<DownloadOptions>,
@@ -1028,10 +1030,11 @@ async fn download(
     if options.proxy == Some(1) {
         headers.insert("x-smartcourse-proxy", "1".parse().unwrap());
     }
-    serve(app, headers, id, false).await
+    serve(app, headers, id, false, method == Method::HEAD).await
 }
 async fn preview(
     State(app): State<Arc<App>>,
+    method: Method,
     mut headers: HeaderMap,
     Path(id): Path<Uuid>,
     Query(options): Query<DownloadOptions>,
@@ -1039,9 +1042,15 @@ async fn preview(
     if options.proxy == Some(1) {
         headers.insert("x-smartcourse-proxy", "1".parse().unwrap());
     }
-    serve(app, headers, id, true).await
+    serve(app, headers, id, true, method == Method::HEAD).await
 }
-async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Result<Response> {
+async fn serve(
+    app: Arc<App>,
+    headers: HeaderMap,
+    id: Uuid,
+    preview: bool,
+    head_only: bool,
+) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
     let media_type: String =
         sqlx::query_scalar("SELECT media_type FROM assets WHERE id=$1 AND recycle_at IS NULL")
@@ -1054,13 +1063,22 @@ async fn serve(app: Arc<App>, headers: HeaderMap, id: Uuid, preview: bool) -> Re
         || media_type.starts_with("image/")
         || media_type == "text/vtt";
     access_with_download(&app, &user, id, !preview && !inline_media).await?;
+    // Users may hold a teacher platform role and a student membership in another class.
+    let student = user.platform_role == "student"
+        || sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM members WHERE user_id=$1 AND role='student' AND status='active')",
+        )
+        .bind(user.id)
+        .fetch_one(&app.db)
+        .await?;
     file_response(
         app,
         headers,
         id,
         preview,
         Some(user.id),
-        user.platform_role == "student",
+        student,
+        head_only,
     )
     .await
 }
@@ -1071,7 +1089,7 @@ pub async fn authorized_response(
     id: Uuid,
     preview: bool,
 ) -> Result<Response> {
-    let mut response = file_response(app, headers, id, preview, None, false).await?;
+    let mut response = file_response(app, headers, id, preview, None, false, false).await?;
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
@@ -1085,6 +1103,7 @@ async fn file_response(
     preview: bool,
     guard_user: Option<Uuid>,
     student: bool,
+    head_only: bool,
 ) -> Result<Response> {
     let row = sqlx::query(
         "SELECT path,preview_path,media_type,size FROM assets WHERE id=$1 AND recycle_at IS NULL",
@@ -1107,7 +1126,8 @@ async fn file_response(
     let remote = app.storage.provider(&path).await?;
     let size = if let Some((provider, key)) = &remote {
         let (size, url, region) = provider.head(key).await?;
-        if guard_user.is_some()
+        if !head_only
+            && guard_user.is_some()
             && provider.direct_download
             && (!student || provider.student_direct_download)
             && headers.get("x-smartcourse-proxy").is_none()
@@ -1179,6 +1199,25 @@ async fn file_response(
         (0, size.saturating_sub(1), false)
     };
     let length = if size == 0 { 0 } else { end - start + 1 };
+    let mut response = Response::builder()
+        .status(if partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header("x-content-type-options", "nosniff")
+        .header(header::CONTENT_DISPOSITION, "inline");
+    if partial {
+        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    if head_only {
+        return response
+            .body(Body::empty())
+            .map_err(|_| bad("文件响应创建失败"));
+    }
     let reader: std::pin::Pin<
         Box<dyn futures_util::Stream<Item = std::io::Result<axum::body::Bytes>> + Send>,
     > = if let Some((provider, key)) = remote {
@@ -1223,20 +1262,6 @@ async fn file_response(
                 .map(|bytes| (bytes, (reader, checked, app, guard_user))))
         },
     );
-    let mut response = Response::builder()
-        .status(if partial {
-            StatusCode::PARTIAL_CONTENT
-        } else {
-            StatusCode::OK
-        })
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CONTENT_LENGTH, length)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header("x-content-type-options", "nosniff")
-        .header(header::CONTENT_DISPOSITION, "inline");
-    if partial {
-        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
-    }
     response
         .body(Body::from_stream(stream))
         .map_err(|_| bad("文件响应创建失败"))

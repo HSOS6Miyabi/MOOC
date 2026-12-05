@@ -99,7 +99,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
  const existing=readUploadKey(key);
  if(existing){
   try{state=await request<DirectUpload>(`/storage/uploads/${existing}`,'GET',undefined,signal);}
-  catch(error){if(signal?.aborted||!(error instanceof ApiError)||![403,404].includes(error.status))throw error;saveUploadKey(key,null);}
+  catch(error){if(signal?.aborted||!(error instanceof ApiError)||![403,404,410].includes(error.status))throw error;saveUploadKey(key,null);}
  }
  if(!state){
   state=await request<DirectUpload>('/storage/uploads','POST',{name:file.name,size:file.size,lossless},signal);
@@ -113,19 +113,35 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
    const path='/storage/uploads/'+state.id+'/parts/'+position;
    const start=position*state.chunk_size,part=file.slice(start,Math.min(file.size,start+state.chunk_size));
    if(!proxyOnly){
-    const signed=await request<{url:string}>(path as ApiRequestPath,'POST',{},signal);
-    try{await directPart(signed.url,part,n=>onProgress?.((start+n*part.size)/file.size*100),signal);}
-    catch(error){if(signal?.aborted)throw error;proxyOnly=true;}
+    try{
+     const signed=await request<{url:string}>(path as ApiRequestPath,'POST',{},signal);
+     await directPart(signed.url,part,n=>onProgress?.((start+n*part.size)/file.size*100),signal);
+    }catch(error){
+     if(signal?.aborted)throw error;
+     if(error instanceof ApiError&&[401,403,404,410,423].includes(error.status)){
+      if([404,410].includes(error.status))saveUploadKey(key,null);
+      throw error;
+     }
+     proxyOnly=true;
+    }
    }
    if(proxyOnly){
     const response=await fetch('/api/v1'+path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
-    if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);}
+    if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));if([404,410].includes(response.status))saveUploadKey(key,null);throw new ApiError(value.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);}
    }
   }
   onProgress?.(Math.min(file.size,(position+1)*state.chunk_size)/file.size*100);
  }
- const result=await request<Asset>(`/storage/uploads/${state.id}/complete`,'POST',{},signal);
- saveUploadKey(key,null);return result;
+ try{
+  const result=await request<Asset>(`/storage/uploads/${state.id}/complete`,'POST',{},signal);
+  saveUploadKey(key,null);return result;
+ }catch(error){
+  if(error instanceof ApiError&&[404,410,422].includes(error.status)){
+   saveUploadKey(key,null);
+   if(error.status===422)await request(`/storage/uploads/${state.id}`,'DELETE').catch(()=>{});
+  }
+  throw error;
+ }
 }
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
  const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);

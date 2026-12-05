@@ -342,24 +342,30 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
     let metadata = app.storage.metadata(&relative).await?;
     anyhow::ensure!(metadata.len() > 0, "未生成预览文件");
     let destination = app.storage.related_path(&path, &relative)?;
-    app.storage
-        .publish(&relative, &destination, "application/pdf")
-        .await?;
     let mut tx = app.db.begin().await?;
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+    let active: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
     )
     .bind(id)
     .bind(lease)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    anyhow::ensure!(active, "任务已取消");
+    anyhow::ensure!(active.is_some(), "任务已取消");
+    let remote = app.storage.provider_using(&destination, &mut *tx).await?;
+    app.storage
+        .publish_resolved(&relative, &destination, "application/pdf", remote)
+        .await?;
     sqlx::query("UPDATE assets SET preview_path=$2,state='ready' WHERE id=$1")
         .bind(asset)
-        .bind(destination)
+        .bind(&destination)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if destination.starts_with("s3/") {
+        let _ = tokio::fs::remove_dir_all(&work).await;
+    } else {
+        let _ = tokio::fs::remove_dir_all(work.join("profile")).await;
+    }
     Ok(json!({"asset_id":asset,"preview_ready":true}))
 }
 
@@ -506,14 +512,14 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let size = app.storage.metadata(&output).await?.len();
     anyhow::ensure!(size > 0, "编码结果为空");
     let mut tx = app.db.begin().await?;
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
+    let active: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running' FOR UPDATE",
     )
     .bind(id)
     .bind(lease)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    anyhow::ensure!(active, "任务已取消");
+    anyhow::ensure!(active.is_some(), "任务已取消");
     let metadata = video_metadata(&app.storage.local_path(&output)?).await?;
     let destination = app.storage.related_path(&path, &output)?;
     let remote = app.storage.provider_using(&destination, &mut *tx).await?;
