@@ -362,41 +362,6 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     Ok(summary)
 }
 
-pub async fn mark_failed(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<()> {
-    let attempt = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
-    let key = payload["question_id"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("missing question"))?;
-    let mut tx = app.db.begin().await?;
-    let row = sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
-        .bind(attempt)
-        .fetch_one(&mut *tx)
-        .await?;
-    if row.get::<i32, _>("grading_revision") != payload["generation"].as_i64().unwrap_or(1) as i32 {
-        return Ok(());
-    }
-    let mut grading: Value = row.get("grading");
-    if grading[key]["manual_override"].as_bool().unwrap_or(false) {
-        return Ok(());
-    }
-    let failed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='failed')",
-    )
-    .bind(job)
-    .bind(lease)
-    .fetch_one(&mut *tx)
-    .await?;
-    if failed {
-        grading[key]["status"] = json!("error");
-        grading[key]["comment"] = json!("自动判题暂未完成，请等待教师处理。");
-        assessment::update_grade(&mut tx, attempt, &grading)
-            .await
-            .map_err(|e| anyhow::anyhow!(e.1))?;
-    }
-    tx.commit().await?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response, output_matches};
