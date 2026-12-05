@@ -35,7 +35,7 @@ async function snap(page,name){
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   check(name+' '+size+' fits viewport',await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   const file=path.join(out,name+'-'+size+'.jpg');
-  const jpeg=await page.screenshot({path:file,type:'jpeg',quality:58,fullPage:false});
+  const jpeg=await page.screenshot({path:file,type:'jpeg',quality:58,fullPage:true});
   const parts=jpeg.toString('base64').match(/.{1,6000}/g)||[];
   for(let i=0;i<parts.length;i++)console.log('MOOC_VISUAL '+name+'-'+size+' '+(i+1)+'/'+parts.length+' '+parts[i]);
  }
@@ -53,7 +53,7 @@ async function main(){
  try{
   startCasdoor();await ready(door+'/api/health',240);
   const log=fs.openSync(path.join(out,'smartcourse.log'),'w');
-  const env={...process.env,DATABASE_URL:process.env.DATABASE_URL||'postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse',PUBLIC_URL:app,LISTEN_ADDR:'127.0.0.1:18425',ADMIN_TOKEN:adminToken,STORAGE_PATH:path.join(out,'storage'),CAS_URL:'',CAS_SOURCES_JSON:JSON.stringify(sources),LDAP_URL:'',IDENTITY_SYNC_MODE:'refresh'};
+  const env={...process.env,DATABASE_URL:process.env.DATABASE_URL||'postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse',PUBLIC_URL:app,BIND_ADDRESS:'127.0.0.1:18425',ADMIN_TOKEN:adminToken,STORAGE_PATH:path.join(out,'storage'),CAS_URL:'',CAS_SOURCES_JSON:JSON.stringify(sources),LDAP_URL:'',IDENTITY_SYNC_MODE:'refresh'};
   server=spawn(path.join(root,'target/debug/smartcourse'),[],{cwd:root,env,stdio:['ignore',log,log]});
   await ready(app+'/api/v1/auth/options');
   browser=await chromium.launch({headless:true});
@@ -108,7 +108,7 @@ async function main(){
   await api(admin,'/auth/admin','POST',{token:adminToken});
   await api(admin,'/admin/users','POST',{user_id:alpha.id,role:'teacher'});
   const classroom=await api(context,'/classes','POST',{name:'非管理员创建的教学班',description:'权限测试'},201);
-  const collection=await api(context,'/collections','POST',{name:'非管理员创建的课程集',description:'课程管理测试',kind:'course'},201);
+  const collection=await api(context,'/collections','POST',{name:'非管理员创建的课程集',description:'课程管理测试',kind:'course'});
   const adminPage=await admin.newPage();await adminPage.goto(app);
   await adminPage.getByRole('button',{name:'系统管理',exact:true}).click();
   await adminPage.getByRole('tab',{name:'用户与角色',exact:true}).click();
@@ -129,6 +129,9 @@ async function main(){
   await adminPage.getByRole('tab',{name:'教学班设置',exact:true}).click();
   await snap(adminPage,'04-admin-class-settings');
   check('Non-member administrator enters classroom management',await adminPage.getByRole('tab',{name:'成员与入班',exact:true}).isVisible());
+  check('Administrator enters without classroom membership',(await api(admin,'/classes/'+classroom.id)).my_role==='');
+  await api(admin,'/classes/'+classroom.id+'/settings','PATCH',{name:'非管理员创建的教学班',description:'管理员修改教学班'});
+  check('Administrator can change classroom settings',(await api(context,'/classes/'+classroom.id)).description==='管理员修改教学班');
   await api(betaContext,'/classes/'+classroom.id,'GET',undefined,403);
   await adminPage.getByRole('button',{name:'系统管理',exact:true}).click();
   await adminPage.getByRole('tab',{name:'课程与资料管理',exact:true}).click();
@@ -138,6 +141,8 @@ async function main(){
   await adminPage.getByRole('heading',{name:'非管理员创建的课程集',exact:true}).waitFor();
   await snap(adminPage,'06-admin-course-management');
   check('Non-owner administrator can read and manage course',(await api(admin,'/collections/'+collection.id+'/items')).items.length===0);
+  await api(admin,'/collections/'+collection.id,'PATCH',{name:'非管理员创建的课程集',description:'管理员修改课程集',published:true});
+  check('Administrator can publish a non-owned collection',(await api(context,'/collections')).items.some(item=>item.id===collection.id&&item.published&&item.description==='管理员修改课程集'));
   await api(betaContext,'/collections/'+collection.id+'/items','GET',undefined,403);
   const invalid=await context.request.get(app+'/api/v1/auth/cas?source=not-configured',{maxRedirects:0});
   check('Unknown CAS source rejected',invalid.status()===400);

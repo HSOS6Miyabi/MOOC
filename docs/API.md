@@ -13,7 +13,8 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 范围 | 路径 |
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
-| 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、/admin/classrooms、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
+| 个人资料 | GET/PATCH /me/profile |
+| 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、GET/PATCH /admin/users/{user}/profile、/admin/classrooms、/admin/collections、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |
 | 共享内容 | /collections、/collections/{id}/collaborators、/collections/{id}/items |
@@ -38,6 +39,14 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
 
 学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
+
+## 个人资料与认证源
+
+GET /me/profile 返回当前账号资料。PATCH /me/profile 接受 display_name、email、phone、bio，未提交字段保持原值。系统管理员可通过 GET/PATCH /admin/users/{user}/profile 读取和修改指定账号的资料，并额外修改 student_no、department。手动修改的字段在后续机构登录时保持原值。认证源、登录账号及平台角色使用独立的管理规则。
+
+GET /auth/options 在配置多个 CAS 认证源时返回 cas_sources，其中每项包含 id 和 label。GET /auth/cas?source=<认证源 ID> 启动相应认证流程，可同时传入 return_to 保留入班地址。LDAP 登录继续使用单一 /auth/ldap 入口。
+
+GET /admin/collections 仅供系统管理员查询全部课程集与资料集，支持 q、kind、page、page_size 参数。系统管理员可在不加入教学班或共享集合的情况下进入并管理相应内容。
 
 ## 创建作业或考试
 

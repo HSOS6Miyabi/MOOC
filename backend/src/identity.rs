@@ -139,7 +139,10 @@ async fn options() -> Result<Json<Value>> {
     let mut value = json!({"cas":!sources.is_empty(),"ldap":configured("LDAP_URL")});
     if sources.iter().any(|source| source.id != "default") {
         value["cas_sources"] = json!(
-            sources.iter().map(|source| json!({"id":source.id,"label":source.label})).collect::<Vec<_>>()
+            sources
+                .iter()
+                .map(|source| json!({"id":source.id,"label":source.label}))
+                .collect::<Vec<_>>()
         );
     }
     Ok(Json(value))
@@ -333,7 +336,10 @@ fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<Strin
                     } else {
                         &mut attrs
                     };
-                    destination.entry(key).or_default().push(value.trim().into());
+                    destination
+                        .entry(key)
+                        .or_default()
+                        .push(value.trim().into());
                 }
                 stack.pop();
             }
@@ -364,8 +370,14 @@ fn cas_attributes(xml: &str, source: &CasSource) -> anyhow::Result<HashMap<Strin
     for (target, aliases) in [
         ("displayName", &["displayName", "cn", "name"][..]),
         ("mail", &["mail", "email"][..]),
-        ("employeeNumber", &["employeeNumber", "studentNo", "studentNumber"][..]),
-        ("departmentNumber", &["departmentNumber", "department", "ou"][..]),
+        (
+            "employeeNumber",
+            &["employeeNumber", "studentNo", "studentNumber"][..],
+        ),
+        (
+            "departmentNumber",
+            &["departmentNumber", "department", "ou"][..],
+        ),
         ("phone", &["phone", "telephoneNumber", "mobile"][..]),
     ] {
         let value = source
@@ -644,10 +656,23 @@ mod tests {
 
     #[test]
     fn cas_source_validation_and_cas1() {
-        assert!(parse_sources(r#"[{"id":"default","label":"Invalid","url":"https://id.example/cas"}]"#).is_err());
-        assert!(parse_sources(r#"[{"id":"a","label":"Invalid","url":"https://id.example/cas?secret=x"}]"#).is_err());
+        assert!(
+            parse_sources(r#"[{"id":"default","label":"Invalid","url":"https://id.example/cas"}]"#)
+                .is_err()
+        );
+        assert!(
+            parse_sources(
+                r#"[{"id":"a","label":"Invalid","url":"https://id.example/cas?secret=x"}]"#
+            )
+            .is_err()
+        );
         let sources = parse_sources(r#"[{"id":"a","label":"CAS","url":"https://id.example/cas","validation_path":"validate"}]"#).unwrap();
-        assert_eq!(parse_cas_response("yes\r\nstudent\r\n", &sources[0]).unwrap().0, "student");
+        assert_eq!(
+            parse_cas_response("yes\r\nstudent\r\n", &sources[0])
+                .unwrap()
+                .0,
+            "student"
+        );
         assert!(parse_cas_response("no\n\n", &sources[0]).is_err());
     }
 }

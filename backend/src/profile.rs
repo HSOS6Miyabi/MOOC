@@ -16,7 +16,10 @@ use uuid::Uuid;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/me/profile", get(get_own).patch(update_own))
-        .route("/admin/users/{user}/profile", get(get_admin).patch(update_admin))
+        .route(
+            "/admin/users/{user}/profile",
+            get(get_admin).patch(update_admin),
+        )
 }
 
 const SELECT_PROFILE: &str = "SELECT jsonb_build_object('id',id,'username',username,'display_name',display_name,'email',email,'student_no',student_no,'department',department,'phone',phone,'bio',bio,'platform_role',platform_role,'identity_source',identity_source) FROM users WHERE id=$1";
@@ -74,7 +77,9 @@ fn checked(
             let value = value.trim().to_string();
             if value.chars().count() > limit
                 || (required && value.is_empty())
-                || value.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+                || value
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
             {
                 return Err(bad(&format!("{label} 无效或过长")));
             }
@@ -102,8 +107,7 @@ async fn update(
         if !value.is_empty()
             && (!value.split_once('@').is_some_and(|(local, domain)| {
                 !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-            })
-                || value.chars().any(char::is_whitespace))
+            }) || value.chars().any(char::is_whitespace))
         {
             return Err(bad("电子邮箱格式无效"));
         }
