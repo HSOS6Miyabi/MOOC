@@ -6,6 +6,22 @@ compose.yaml 定义 PostgreSQL，compose.app.yaml 定义 API 与媒体 Worker。
 
 本机 Windows 通过 wsl.exe --distribution Ubuntu2 --exec docker 调用 Docker。Linux 服务器直接使用 docker compose。模型、CAS、LDAP 及属性映射通过环境变量注入，完整说明见 CONFIGURATION.md。
 
+### Docker Hub 镜像发布与部署
+
+GitHub Actions 在 `master` 分支的提交或手动运行 CI 时，先执行全部验证任务，再构建并检查生产镜像、运行实际 Compose 部署测试。通过后使用仓库 Secrets `DOCKER_USERNAME` 和 `DOCKER_PASSWORD` 登录 Docker Hub，发布 `<Docker Hub 用户名>/mooc:latest` 和 `<Docker Hub 用户名>/mooc:sha-<完整提交 SHA>`，并重新拉取两个标签检查镜像 ID。当前发布平台为 Linux amd64。拉取请求、其他分支和构建缓存 Release 不触发镜像发布。Docker Hub 访问令牌需具有目标仓库的写入权限。
+
+在部署服务器的 `.env` 中设置 `SMARTCOURSE_IMAGE=<Docker Hub 用户名>/mooc:latest`（替换为实际用户名），同时配置数据库密码、管理员令牌和公开访问地址。生产环境建议使用指定提交的 SHA 标签，以便 API 和所有 Worker 使用同一应用版本。镜像仓库为私有仓库时，先在服务器执行 `docker login`。
+
+首次部署和更新均可运行：
+
+```bash
+docker compose -f compose.yaml -f compose.app.yaml up -d --no-build --pull always
+```
+
+使用独立媒体节点或独立判题节点时，将对应 Compose 配置中的 `SMARTCOURSE_IMAGE` 设置为同一镜像标签。Piston Java 判题运行环境使用独立镜像，按 [Java 运行环境说明](JAVA_RUNTIME.md) 准备；本机判题部署可以先构建 Piston，再拉取应用服务镜像并启动所有服务。
+
+从源码构建时，保持 `SMARTCOURSE_IMAGE=smartcourse:local`，运行 `docker compose -f compose.yaml -f compose.app.yaml up -d --build`。
+
 如需使用 Nginx 作为前置反向代理，在应用配置之外合并 `compose.nginx.yaml`：
 
 ```bash
@@ -66,7 +82,7 @@ docker compose \
 
 compose.judge.yaml 构建带 Java 21/JUnit 的 Piston，compose.judge-worker.yaml 启动独立判题 Worker。与应用处于同一 Compose 网络时，将 PISTON_URL 设为 http://piston:2000。Piston 的 HTTP 端口只映射本机，不直接暴露到互联网。
 
-在独立判题服务器使用 deploy/compose.remote-judge.yaml，指定应用镜像、数据库地址和内部 Piston 地址。先将同版本应用镜像导入该服务器；数据库连接使用受保护的内部网络。该节点只执行 judge、java_run、quality 和 similarity 任务。
+在独立判题服务器使用 deploy/compose.remote-judge.yaml，指定应用镜像、数据库地址和内部 Piston 地址。先拉取同版本应用镜像，或将本地构建的镜像导入该服务器；数据库连接使用受保护的内部网络。该节点只执行 judge、java_run、quality 和 similarity 任务。
 
 Piston 运行容器使用其所需的 privileged 配置，应部署在独立判题节点，与身份服务及用户文件分开。任务执行的网络、进程、CPU、内存和时间限制由运行环境管理。
 

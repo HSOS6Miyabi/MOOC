@@ -2,6 +2,12 @@
 
 更新时间：2026-12-05（UTC）。
 
+## Docker Hub 镜像发布
+
+- `master` 分支 CI 的全部验证任务成功后，构建 Linux amd64 应用镜像并运行生产 Compose 部署测试。使用仓库 Secrets `DOCKER_USERNAME`、`DOCKER_PASSWORD` 发布 `mooc:latest` 和 `mooc:sha-<完整提交 SHA>`，重新拉取两个标签并检查镜像 ID。
+- API、存储初始化、媒体 Worker 及判题 Worker 共用 `SMARTCOURSE_IMAGE` 配置；本地源码构建默认使用 `smartcourse:local`，生产部署可直接拉取指定 Docker Hub 镜像。
+- 状态：待测试（首次 Docker Hub 发布与重新拉取验证）。部署命令见 [部署与恢复](DEPLOYMENT.md)。
+
 ## MCP 与 OpenAPI 外部接入（R43）
 
 - 教师和管理员可创建、撤销个人接入令牌，读取按账号及教学班权限生成的 OpenAPI 规范，并配置 MCP Streamable HTTP 客户端。学生不可见且不可调用。

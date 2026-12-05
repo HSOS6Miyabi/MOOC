@@ -231,6 +231,7 @@ jobs:
           DATABASE_URL=postgres://smartcourse:test@postgres:5432/smartcourse REMOTE_STORAGE_PATH=/srv/smartcourse-storage docker compose -f deploy/compose.remote-media.yaml -f deploy/compose.remote-media.gpu.yaml config --quiet
           NGINX_PORT=18080 docker compose -f compose.yaml -f compose.app.yaml -f compose.nginx.yaml config --quiet
           docker compose -f compose.yaml -f compose.app.yaml -f compose.proxy.yaml config --quiet
+          SMARTCOURSE_IMAGE=example/mooc:sha-test docker compose -f compose.yaml -f compose.app.yaml -f compose.judge.yaml -f compose.judge-worker.yaml config --format json | jq -e '.services | [.api.image, .worker.image, .["storage-init"].image, .["judge-worker"].image] | all(. == "example/mooc:sha-test")' >/dev/null
   assistant-regression:
     name: AI tutoring and assessment context
     needs: build-and-unit
@@ -1404,3 +1405,52 @@ jobs:
         run: |
           printf '%s\n' "$VALIDATION_RESULTS" | jq .
           printf '%s\n' "$VALIDATION_RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
+
+  publish-docker:
+    name: Publish Docker Hub image
+    needs: full-validation
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image for publication
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          tags: smartcourse:local
+          load: true
+          cache-from: type=gha,scope=smartcourse-production-image
+      - name: Verify production image runtime user and files
+        run: |
+          docker run --rm --entrypoint sh smartcourse:local -c 'test "$(id -u)" = 10001 && test -x /usr/local/bin/smartcourse && test -f /app/frontend/dist/index.html'
+      - name: Verify the image with production Compose
+        shell: pwsh
+        run: ./tests/compose-deploy/compose-deploy.integration.ps1 -SkipBuild
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: Publish and verify Docker Hub tags
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+        run: |
+          set -euo pipefail
+          image="docker.io/${DOCKER_USERNAME,,}/mooc"
+          revision="$image:sha-$GITHUB_SHA"
+          latest="$image:latest"
+          expected_id=$(docker image inspect --format '{{.Id}}' smartcourse:local)
+          docker tag smartcourse:local "$revision"
+          docker push "$revision"
+          docker pull "$revision"
+          test "$(docker image inspect --format '{{.Id}}' "$revision")" = "$expected_id"
+          docker tag smartcourse:local "$latest"
+          docker push "$latest"
+          docker pull "$latest"
+          test "$(docker image inspect --format '{{.Id}}' "$latest")" = "$expected_id"

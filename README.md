@@ -43,7 +43,19 @@ smartcourse worker
 
 ## 容器部署
 
-设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN` 和 `PUBLIC_URL` 后，原生 Linux 可直接运行：
+### 使用 Docker Hub 镜像
+
+`master` 分支的 CI 全部通过后，自动发布 Linux amd64 应用镜像 `<Docker Hub 用户名>/mooc:latest` 和 `sha-<完整提交 SHA>`。在 `.env` 中设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN`、`PUBLIC_URL` 和 `SMARTCOURSE_IMAGE`（替换为实际 Docker Hub 用户名及镜像标签），然后运行：
+
+```bash
+docker compose -f compose.yaml -f compose.app.yaml up -d --no-build --pull always
+```
+
+API、存储初始化和媒体 Worker 共用该镜像；判题 Worker 也使用同一镜像。生产环境可以指定提交 SHA 标签，固定应用版本。
+
+### 从源码构建
+
+设置 `POSTGRES_PASSWORD`、`ADMIN_TOKEN` 和 `PUBLIC_URL` 后，保持 `SMARTCOURSE_IMAGE=smartcourse:local`，原生 Linux 可直接运行：
 
 ```bash
 docker compose -f compose.yaml -f compose.app.yaml up -d --build
