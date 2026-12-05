@@ -324,9 +324,8 @@ fn validate_modern(headers: &HeaderMap, request: &Value) -> Option<Response> {
     let meta = &request["params"]["_meta"];
     let version = meta["io.modelcontextprotocol/protocolVersion"].as_str();
     let method = request["method"].as_str().unwrap_or_default();
-    let error = |code, message| {
-        (StatusCode::BAD_REQUEST, rpc_error(id, code, message)).into_response()
-    };
+    let error =
+        |code, message| (StatusCode::BAD_REQUEST, rpc_error(id, code, message)).into_response();
     let Some(version) = version else {
         return Some(error(-32602, "Missing protocolVersion"));
     };
@@ -395,7 +394,8 @@ pub async fn handle(
     if request.get("id").is_none() {
         return Ok(StatusCode::ACCEPTED.into_response());
     }
-    let capabilities = json!({"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}});
+    let capabilities =
+        json!({"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false}});
     let server_info = json!({"name":"SmartCourse","version":env!("CARGO_PKG_VERSION")});
     let spec = openapi::for_account(&app, &user).await?;
     let mut result = match method {
@@ -429,7 +429,10 @@ pub async fn handle(
         "resources/read" => {
             let uri = params["uri"].as_str().unwrap_or("");
             let (mime, text) = match uri {
-                "smartcourse://guide" => ("text/markdown", openapi::guide_for_role(&user.platform_role)),
+                "smartcourse://guide" => (
+                    "text/markdown",
+                    openapi::guide_for_role(&user.platform_role),
+                ),
                 "smartcourse://openapi" => ("application/json", spec.to_string()),
                 _ => return Ok(rpc_error(id, -32602, "Unknown resource")),
             };

@@ -272,47 +272,72 @@ pub fn for_role(role: &str) -> Value {
 fn manager_operation(method: &str, suffix: &str) -> bool {
     matches!(
         suffix,
-        "/settings" | "/members" | "/invites" | "/invites/{token}" | "/collections/{collection}"
-            | "/construction" | "/teaching-drafts" | "/teaching-drafts/{draft}"
-            | "/teaching-drafts/{draft}/apply" | "/teaching-render" | "/questions" | "/questions/{id}"
-            | "/assistant-usage" | "/dify" | "/dify/test" | "/faq/import" | "/faq/{id}"
-            | "/knowledge/items/{item}" | "/insights/rules" | "/insights/scan" | "/insights/advice"
-    ) || matches!((method, suffix),
-        ("post", "/collections" | "/assessments" | "/faq") |
-        ("patch", "/assistant" | "/insights/alerts/{alert}"))
+        "/settings"
+            | "/members"
+            | "/invites"
+            | "/invites/{token}"
+            | "/collections/{collection}"
+            | "/construction"
+            | "/teaching-drafts"
+            | "/teaching-drafts/{draft}"
+            | "/teaching-drafts/{draft}/apply"
+            | "/teaching-render"
+            | "/questions"
+            | "/questions/{id}"
+            | "/assistant-usage"
+            | "/dify"
+            | "/dify/test"
+            | "/faq/import"
+            | "/faq/{id}"
+            | "/knowledge/items/{item}"
+            | "/insights/rules"
+            | "/insights/scan"
+            | "/insights/advice"
+    ) || matches!(
+        (method, suffix),
+        ("post", "/collections" | "/assessments" | "/faq")
+            | ("patch", "/assistant" | "/insights/alerts/{alert}")
+    )
 }
 
 fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
-    let all: Vec<Value> = memberships.iter().map(|row| row["class_id"].clone()).collect();
-    let managed: Vec<Value> = memberships.iter()
+    let all: Vec<Value> = memberships
+        .iter()
+        .map(|row| row["class_id"].clone())
+        .collect();
+    let managed: Vec<Value> = memberships
+        .iter()
         .filter(|row| row["role"] == "teacher")
         .map(|row| row["class_id"].clone())
         .collect();
-    spec["paths"].as_object_mut().unwrap().retain(|path, methods| {
-        let Some(rest) = path.strip_prefix("/classes/{") else {
-            return true;
-        };
-        let Some((name, suffix)) = rest.split_once('}') else {
-            return true;
-        };
-        methods.as_object_mut().unwrap().retain(|method, op| {
-            let manages = manager_operation(method, suffix);
-            let ids = if manages { &managed } else { &all };
-            if ids.is_empty() {
-                return false;
-            }
-            op["x-smartcourse-class-access"] = json!(if manages { "manage" } else { "member" });
-            if let Some(parameters) = op["parameters"].as_array_mut() {
-                for parameter in parameters {
-                    if parameter["in"] == "path" && parameter["name"] == name {
-                        parameter["schema"]["enum"] = json!(ids);
+    spec["paths"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|path, methods| {
+            let Some(rest) = path.strip_prefix("/classes/{") else {
+                return true;
+            };
+            let Some((name, suffix)) = rest.split_once('}') else {
+                return true;
+            };
+            methods.as_object_mut().unwrap().retain(|method, op| {
+                let manages = manager_operation(method, suffix);
+                let ids = if manages { &managed } else { &all };
+                if ids.is_empty() {
+                    return false;
+                }
+                op["x-smartcourse-class-access"] = json!(if manages { "manage" } else { "member" });
+                if let Some(parameters) = op["parameters"].as_array_mut() {
+                    for parameter in parameters {
+                        if parameter["in"] == "path" && parameter["name"] == name {
+                            parameter["schema"]["enum"] = json!(ids);
+                        }
                     }
                 }
-            }
-            true
+                true
+            });
+            !methods.as_object().unwrap().is_empty()
         });
-        !methods.as_object().unwrap().is_empty()
-    });
 }
 
 pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
