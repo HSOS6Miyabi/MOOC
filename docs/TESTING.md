@@ -165,10 +165,11 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 
 [Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
 
-## Casdoor、个人资料与管理员管理专项
+### 系统运行配置专项
 
-CI 的 Casdoor authentication, user profiles and administration 任务使用独立 Casdoor v4.34.0、PostgreSQL 17、SmartCourse 和 Chromium。测试脚本为 `tests/casdoor_identity_e2e.cjs`。覆盖 CAS 1.0、2.0、3.0 的实际服务登录、多认证源同名账号隔离、个人资料更新与重新登录、管理员资料编辑、非成员管理员教学班与课程集访问、普通用户权限限制，以及桌面与移动端截图和页面宽度检查。报告、日志和截图保存在 `casdoor-identity-regression` CI 构建产物中。[专项测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/job/145533223477)的 37 项检查通过，桌面及移动端共 16 张截图已核验；[测试报告及截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/artifacts/15914060781)。同时通过[实际 Apereo CAS 与 OpenLDAP 回归测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/job/145533223435)。
+`frontend/tests/runtime_settings_e2e.cjs` 使用实际 API 与 PostgreSQL，验证管理员权限、配置表单、输入校验、密钥保护、保存、取消、恢复部署配置以及桌面与移动端布局。独立 CAS/LDAP 和 Dify 集成测试验证数据库配置实际影响外部认证与知识库接入。运行结果随浏览器及相应服务专项报告归档。
 
-### 图形化认证配置
 
-`tests/casdoor_identity_e2e.cjs` 同时启动独立 OpenLDAP 服务，在系统管理页面新增 CAS 认证源、停用与启用认证源、设置 LDAP 连接与字段映射、测试 LDAP 连接、检查密码读取权限，并重启应用以验证数据库配置。桌面和移动端分别截图，移动尺寸下执行保存操作。状态：待测试。
+### 多认证源与用户、课程管理专项
+
+CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v4.34.0、OpenLDAP、PostgreSQL 17 和真实 Chromium 浏览器。验证 CAS 1.0/2.0/3.0 登录、同名账号隔离、属性映射、个人资料与管理员权限，以及通过统一运行配置新增和停用 CAS 认证源、保存 LDAP 连接、资料同步策略、密钥保护、重启后配置持久化。桌面和移动端截图随 casdoor-identity-regression 产物归档。

@@ -36,7 +36,7 @@
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 41 项需求，其中 37 项已通过相应专项测试，R09、R22、R28、R41 共 4 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
+当前登记 37 项需求，其中 34 项已通过相应专项测试，R09、R22、R28 共 3 项仍需专项验证。R09 和 R22 分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境；R28 的学情统计与业务流程已验证，AI 教学建议与实际学习指标的一致性仍需专项验证。
 
 学习事件串行提交、响应丢失后的相同编号重试、断点位置保护以及安全考试访问状态 SSE 已通过 CI run #361。学习事件的 5 项单元测试、HTTP 专项和浏览器完整流程均成功。容量专项同时保持 200 个访问状态 SSE 连接，全部学生成功收到启用与解除通知并完成考试，普通接口 P95 为 2.84 ms。
 
@@ -136,7 +136,7 @@ CI run #334（GitHub Actions 47060232009，提交 `8cb22519712fa43ee5f8958986daa
 
 - R24：教师工作台以现有 AI 模型服务生成教案、Markdown 演示课件、结构化题库、教学活动及按日期统计的班级学情报告。教师可编辑、审核及导出草稿；题库和课程资源写入使用事务，学情报告仅供教师编辑及导出。已通过 CI run #398 的业务流程测试。
 - R25：每个教学班保存独立课程建设档案，可配置学分及知识点建设标准。知识点、问题和能力登记与平台题库、关联课程资源匹配；视频时长按已就绪的不同文件统计。教师登记的实践、案例、培训及其他成果单列，需人工审核。按教师去重统计培训和分工覆盖，按教、学、练、评分类统计应用环节，并检查典型案例字数与视频时长、预警阈值及响应时限；作业与实验成绩覆盖、助教会话及消息数直接查询平台数据。已通过 CI run #398 的业务流程测试。
-- R26：系统管理包含运行概览、账号和角色、撤销会话、教学班管理、AI 服务配置与连接测试、任务状态和操作日志；机构身份认证及部署参数仍由部署环境维护。已通过 CI run #398 的业务流程测试。
+- R26：系统管理包含运行概览、账号和角色、撤销会话、教学班管理、AI 服务配置与连接测试、任务状态和操作日志；机构身份认证可由系统管理员在运行配置中维护，基础部署参数由部署人员维护。已通过 CI run #398 的业务流程测试。
 - 集成验证：`tests/teaching_workspace.integration.mjs`、`tests/dify_insights_http.py`、`tests/real_model_integration.py`；浏览器验证：`frontend/tests/ui_final_full_flow.js` 和 `frontend/tests/visual_extra.cjs`。
 
 
@@ -170,10 +170,13 @@ PR #40、#41、#43 已合并至主分支。通过 CI run #398 的应用源码、
 
 [Dify 1.14.2 与实际模型联合测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/job/145310823521) 的 23 项检查通过。官方 Dify Compose、签名验证的 Ollama 1.0.4 插件、Weaviate、Nomic Embed Text 及 Qwen 2.5 7B Instruct Q4_K_M 联合运行，验证实际向量索引与语义检索、两种接入模式的模型问答与出处、教师连接测试、学生检索、权限隔离、密钥保护和历史会话保存。[联合测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47410050755/artifacts/15882696048)。执行入口：`.github/workflows/real-dify-model-integration.yml` 和 `tests/real_dify_model_integration.py`。
 
-## 身份认证、个人资料与系统管理（R38–R40）
+## 系统运行配置（R38）
 
-状态：已通过专项测试。支持 CAS 1.0、2.0、3.0 票据验证及 Casdoor 的标准和嵌套命名属性；新增 CAS 认证源具有独立账号标识和回调地址，LDAP 维持单一配置。个人资料支持持久化编辑，系统管理员可编辑用户资料并直接进入任意教学班、课程集和资料集管理页面。实际 Casdoor v4.34.0 专项的 37 项检查通过，Apereo CAS 与 OpenLDAP 实际服务回归通过，桌面及移动端共 16 张截图已核验。[Casdoor 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/job/145533223477)、[Apereo CAS 与 OpenLDAP 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/job/145533223435)、[截图与报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47475194231/artifacts/15914060781)。
+管理员可通过“系统管理 / 运行配置”维护 CAS、LDAP、Dify 许可地址与超时、Piston 判题、机构 AI 策略、任务并发和资源保留期限。现有 AI 服务页面继续维护模型连接、密钥及额度。运行设置保存在 PostgreSQL，读取接口不返回密码或密钥，修改通过事务保存并记录操作日志。按配置项恢复部署默认值；显式空值用于清除密钥或停用可选服务。新请求和后续任务调度采用保存后的值。基础设施及节点执行环境由部署人员维护。验证入口：frontend/tests/runtime_settings_e2e.cjs、tests/real_identity_integration.py、tests/real_dify_integration.py。
 
-## 系统认证配置（R41）
+R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319) 全部 15 个任务通过。113 项运行配置检查通过，覆盖 41 项新增运行配置、现有 AI 服务设置、管理员权限、配置保存与恢复、密钥保护、连接测试、取消页面切换与保留未保存修改。核查 1440×900、393×852、320×720 的 22 个页面场景，页面宽度及控件布局检查全部通过。[运行配置截图及测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319/artifacts/15915181421)。三角色完整流程 117 项检查、媒体 20 项检查、六种浏览器配置及 136 项补充界面检查通过。[完整浏览器截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790319/artifacts/15915217134)。[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790410) 验证真实 S3 上传读取、32 路图片并发完成、上传保留期限及媒体处理，全部通过。[S3 截图及服务日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47477790410/artifacts/15915236564)。
 
-状态：待测试。系统管理员可在身份认证页面维护多个 CAS 认证源、单一 LDAP 目录、属性映射及同步策略。保存配置后，新登录请求使用数据库中的配置。LDAP 绑定密码仅在服务器端保存，支持连接与根目录查询测试；配置修改采用版本检查，并记录操作日志。专项测试使用独立 Casdoor 与 OpenLDAP 服务及 Playwright 浏览器操作。
+
+## 多认证源与用户、课程管理（R39–R42）
+
+系统管理的运行配置提供传统 CAS、独立 CAS 认证源、单一 LDAP 目录和资料同步配置。CAS 认证源具有独立的登录入口、回调地址和账号标识；管理员可新增、编辑、启用、停用及检查连接。个人资料支持用户自行编辑及管理员维护，手动保存的字段不会被机构同步覆盖。系统管理员可进入非本人教学班的管理页面，并搜索和管理课程及资料集。专项验收入口为 tests/casdoor_identity_e2e.cjs，使用实际 Casdoor、OpenLDAP、PostgreSQL 和 Playwright。最终集成验证待完成。

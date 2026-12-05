@@ -284,11 +284,10 @@ async fn complete(
 }
 
 pub async fn cleanup_expired(app: &App) -> anyhow::Result<()> {
-    let hours = std::env::var("UPLOAD_SESSION_RETENTION_HOURS")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 24 * 30);
+    let hours = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?
+        .number("UPLOAD_SESSION_RETENTION_HOURS");
     let mut tx = app.db.begin().await?;
     let expired = sqlx::query("SELECT id,destination,state FROM uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 100 FOR UPDATE SKIP LOCKED")
         .bind(hours).fetch_all(&mut *tx).await?;

@@ -8,10 +8,10 @@ export type ApiPath =
   | "/admin/classrooms"
   | "/admin/collections"
   | "/admin/directory"
-  | "/admin/identity-settings"
-  | "/admin/identity-settings/ldap-test"
   | "/admin/jobs"
   | "/admin/overview"
+  | "/admin/runtime-settings"
+  | "/admin/runtime-settings/test"
   | "/admin/storage"
   | "/admin/storage/{id}"
   | "/admin/storage/{id}/test"
@@ -137,10 +137,10 @@ export interface ApiMethodMap {
   "/admin/classrooms": "GET";
   "/admin/collections": "GET";
   "/admin/directory": "GET";
-  "/admin/identity-settings": "GET" | "PUT";
-  "/admin/identity-settings/ldap-test": "POST";
   "/admin/jobs": "GET";
   "/admin/overview": "GET";
+  "/admin/runtime-settings": "GET" | "PATCH";
+  "/admin/runtime-settings/test": "POST";
   "/admin/storage": "GET" | "POST";
   "/admin/storage/{id}": "PATCH";
   "/admin/storage/{id}/test": "POST";

@@ -9,24 +9,6 @@ use tokio::{
 use uuid::Uuid;
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
-    let count = std::env::var("WORKER_CONCURRENCY")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(2)
-        .clamp(1, 16);
-    let limit = |name: &str, default: usize| {
-        std::env::var(name)
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(default)
-            .clamp(1, 32) as i64
-    };
-    let video_limit = limit("VIDEO_CONCURRENCY", 1);
-    let document_limit = limit("DOCUMENT_CONCURRENCY", 1);
-    let metadata_limit = limit("MEDIA_METADATA_CONCURRENCY", 2);
-    let judge_limit = limit("JUDGE_CONCURRENCY", 4);
-    let quality_limit = limit("QUALITY_CONCURRENCY", 2);
-    let similarity_limit = limit("SIMILARITY_CONCURRENCY", 1);
     let worker = Uuid::new_v4().to_string();
     let mut capabilities = capabilities().await;
     capabilities["java"] = json!(crate::judging::available(&app).await);
@@ -36,17 +18,18 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut capability_checked = std::time::Instant::now();
     let mut cleanup_checked = std::time::Instant::now() - std::time::Duration::from_secs(61);
     let mut tasks = tokio::task::JoinSet::new();
-    tracing::info!(
-        count,
-        video_limit,
-        document_limit,
-        metadata_limit,
-        judge_limit,
-        quality_limit,
-        similarity_limit,
-        "worker started"
-    );
+    tracing::info!(%role, "worker started");
     loop {
+        let runtime = crate::runtime_settings::load(&app)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.1))?;
+        let count = runtime.number("WORKER_CONCURRENCY") as usize;
+        let video_limit = runtime.number("VIDEO_CONCURRENCY");
+        let document_limit = runtime.number("DOCUMENT_CONCURRENCY");
+        let metadata_limit = runtime.number("MEDIA_METADATA_CONCURRENCY");
+        let judge_limit = runtime.number("JUDGE_CONCURRENCY");
+        let quality_limit = runtime.number("QUALITY_CONCURRENCY");
+        let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
         if capability_checked.elapsed().as_secs() >= 15 {
             capabilities["java"] = json!(crate::judging::available(&app).await);
             capability_checked = std::time::Instant::now();
@@ -312,13 +295,12 @@ async fn document(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::
         .kill_on_drop(true);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::process::isolate(&mut command);
+    let timeout = crate::runtime_settings::load(app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?
+        .number("DOCUMENT_TIMEOUT_SECONDS") as u64;
     let child = command.spawn()?;
     let mut group = crate::process::ProcessGroup::new(child.id());
-    let timeout = std::env::var("DOCUMENT_TIMEOUT_SECONDS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(120)
-        .clamp(5, 600);
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(timeout),
         child.wait_with_output(),

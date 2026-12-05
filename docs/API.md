@@ -13,9 +13,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 范围 | 路径 |
 | --- | --- |
 | 登录 | /auth/options、/auth/ldap、/auth/cas、/auth/admin、/auth/logout |
-| 个人资料 | GET/PATCH /me/profile |
-| 身份认证配置 | GET/PUT /admin/identity-settings、POST /admin/identity-settings/ldap-test |
-| 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、GET/PATCH /admin/users/{user}/profile、/admin/classrooms、/admin/collections、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
+| 系统管理 | /admin/overview、/admin/directory、/admin/users、/admin/users/{user}/revoke-sessions、/admin/classrooms、/admin/jobs、/admin/audit、/admin/ai-settings、/admin/ai-test |
 | 教学班与成员 | /classes、/classes/{id}/settings、/classes/{id}/members |
 | 入班链接 | /classes/{id}/invites、/join/{token} |
 | 共享内容 | /collections、/collections/{id}/collaborators、/collections/{id}/items |
@@ -40,16 +38,6 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。登录后可读取 /api/v1/openapi.j
 | 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
 
 学习统计 `/classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
-
-## 个人资料与认证源
-
-GET /admin/identity-settings 返回认证源、LDAP 非敏感配置、同步策略、PUBLIC_URL 及 revision，仅供系统管理员访问。PUT /admin/identity-settings 提交 revision、cas_sources、ldap、sync_mode，支持可选 clear_ldap_password；LDAP 的 bind_password 可在修改凭据时提交，查询响应仅返回 bind_password_configured。认证源包含 id、label、url、enabled、validation_path 和 attributes。修改配置时使用最近一次读取的 revision；版本不一致返回 409。POST /admin/identity-settings/ldap-test 测试已保存且启用的 LDAP 连接和查询根目录。配置保存后立即生效。
-
-GET /me/profile 返回当前账号资料。PATCH /me/profile 接受 display_name、email、phone、bio，未提交字段保持原值。系统管理员可通过 GET/PATCH /admin/users/{user}/profile 读取和修改指定账号的资料，并额外修改 student_no、department。手动修改的字段在后续机构登录时保持原值。认证源、登录账号及平台角色使用独立的管理规则。
-
-GET /auth/options 在配置多个 CAS 认证源时返回 cas_sources，其中每项包含 id 和 label。GET /auth/cas?source=<认证源 ID> 启动相应认证流程，可同时传入 return_to 保留入班地址。独立认证源使用 /auth/cas/callback/{source} 回调，原有 CAS_URL 使用 /auth/cas/callback。LDAP 登录继续使用单一 /auth/ldap 入口。
-
-GET /admin/collections 仅供系统管理员查询全部课程集与资料集，支持 search、filter、page 参数，每页 50 条记录，filter 可设为 course 或 resource。系统管理员可在不加入教学班或共享集合的情况下进入并管理相应内容。
 
 ## 创建作业或考试
 
@@ -94,7 +82,7 @@ POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒�
 
 ## AI 与代码审阅
 
-GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除管理员保存的密钥。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
+GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除当前密钥（包括覆盖部署密钥）；reset_to_environment=true 恢复部署环境及程序默认值。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和带位置的 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
@@ -130,8 +118,24 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 
 普通考试与安全考试期间均禁止访问这些接口。学生仅能检索所属教学班已发布且开放的资料和已发布问答。Dataset 模式可直接检索外部资料；Chat 模式通过助教进行问答。题库私有答案和测试数据不作为自动检索资料。
 
+## 系统运行配置
+
+- `GET /admin/runtime-settings`：仅系统管理员可访问。返回各配置项的分类、类型、范围、当前值及来源（saved、environment、default）；密钥字段的 value 为 null，只提供 configured 布尔值。
+- `PATCH /admin/runtime-settings`：接收 `values` 对象及可选的 `reset` 字符串数组。仅修改列出的配置项，恢复项移除数据库覆盖值；请求中的全部修改经过校验后在同一事务内保存。密钥的空字符串表示明确清除。身份认证设置变更时，使先前发起且未完成的 CAS 登录失效。
+- `POST /admin/runtime-settings/test`：参数 service 取 cas、ldap 或 piston；CAS 可通过可选 source 指定已启用的认证源标识（default 表示传统入口），未指定时检查所有启用的 CAS 服务。对已保存配置进行连接检查。CAS 检查登录地址可达性，LDAP 实际绑定并查询目录根，Piston 检查所配置的 Java 运行时。返回 ok 布尔值，不返回认证凭据或外部服务响应正文。
+
 ## 对象存储管理与直接上传
 
 管理员可以通过 `GET /api/v1/admin/storage` 查看默认提供商和各提供商的文件数量，通过 `POST /api/v1/admin/storage` 添加提供商，通过 `PATCH /api/v1/admin/storage/{id}` 更新名称、凭据及直接传输选项，通过 `POST /api/v1/admin/storage/{id}/test` 检查连接，通过 `POST /api/v1/admin/storage/default` 选择默认提供商。凭据不出现在查询响应中。
 
 浏览器通过 `/api/v1/storage/uploads` 创建或恢复直接上传会话、获取分片预签名地址并提交完成请求；具体字段及权限见 [对象存储配置](OBJECT_STORAGE.md) 和 OpenAPI 描述。已有资源仍通过稳定的 `/api/v1/assets/{id}` 和预览接口读取。启用直接读取时，经过授权的请求可能返回 HTTP 307；指定 `?proxy=1` 可使用服务器传输。
+
+
+## 认证源与用户资料
+
+- `GET /auth/options` 返回 CAS、LDAP 启用状态；存在独立 CAS 认证源时还返回 `cas_sources` 列表（包含 id、label）。
+- `GET /auth/cas?source=<id>` 发起指定认证源登录；`GET /auth/cas/callback/{source}` 验证独立认证源票据。传统 CAS 入口仍使用原有回调地址。
+- `PATCH /admin/runtime-settings` 的 `values.CAS_SOURCES_JSON` 为 JSON 数组字符串，元素包含 id、label、url，可选 enabled、validation_path 和 attributes。认证源标识唯一，最多 20 个独立认证源。所有认证设置使用运行配置接口保存。
+- `GET /me/profile`、`PATCH /me/profile` 读取及修改当前用户个人资料；普通用户可维护姓名、电子邮箱、电话和个人简介。
+- `GET /admin/users/{user}/profile`、`PATCH /admin/users/{user}/profile` 供系统管理员管理指定用户资料，包括学号或工号与院系。
+- `GET /admin/collections` 供系统管理员搜索和筛选课程集及资料集，返回分页项目及总数。管理员可进入非本人教学班的管理页面及非本人课程集和资料集。

@@ -1,10 +1,29 @@
 # 配置说明
 
-基础服务配置通过环境变量注入。身份认证、AI 服务和对象存储提供商可通过系统管理页面配置。不得将实际密钥提交到版本控制。
+首次部署通过环境变量设置基础设施参数。部署完成后，系统管理员在“系统管理”中的“AI 服务”、“运行配置”和“文件存储”页面维护日常业务设置。不得将实际密钥提交到版本控制。
+
+## Web 配置入口
+
+| 分类 | 可配置内容 |
+| --- | --- |
+| AI 服务 | OpenAI 兼容服务地址、模型、密钥、超时、助教请求频率及代码审阅调用额度 |
+| 运行配置 / 身份认证 | CAS 服务、票据验证路径及资料映射；独立 CAS 认证源的新增、编辑、启用、停用和连接检查；LDAP 服务、查询根目录、查询账号及密码、属性映射、连接加密与资料同步策略 |
+| 运行配置 / 外部服务 | Dify API 许可地址、对话超时、Piston 判题服务地址及 Java 21 版本 |
+| 运行配置 / AI 策略 | 模型与助教请求并发、请求优先级、机构教学与审阅提示词 |
+| 运行配置 / 任务与并发 | Worker、图片、视频、文档、媒体信息、Java 判题、代码审阅及相似度任务的并发数和文档转换超时 |
+| 运行配置 / 资源保留 | 未关联资源宽限时间、回收区保留期限、未完成上传保留期限 |
+| 运行配置 / 基础部署 | 查看公开访问地址及部署参数说明 |
+| 文件存储 | S3 兼容提供商、凭据、连接测试、直接上传与读取、默认存储位置 |
+
+运行配置及 AI 服务设置存入 PostgreSQL 的 `system_settings` 表。对象存储配置独立保存。配置项可以恢复至部署环境或程序默认值；清空已保存的外部服务地址可停用对应接入，清除密钥可覆盖部署环境中的密钥。密码与 API 密钥不通过读取接口返回，操作日志仅记录修改的配置项。保存身份配置后，未完成的 CAS 登录需重新开始；应急管理员入口始终可用。连接测试使用已保存的设置。
+
+API 在处理新请求时读取最新设置；Worker 在下一轮调度与清理时使用新值。已执行的任务不会因并发限制降低而被强制终止。未保存的配置项保留各进程自己的环境变量默认值；对于分布式判题节点，统一保存 Piston 地址前须确认所有相关节点均可访问。Worker 的服务地址检测存在短暂的刷新间隔。
+
+数据库连接、应急管理员密钥、存储目录、公开访问地址、监听地址、代理、HTTPS、节点角色、可执行程序路径、容器镜像、GPU 设备及进程日志级别继续由部署人员配置。教师在教学班页面管理课程内容、成员、开放时间、作业与考试、AI 助教、Dify 知识库、评价、预警与干预规则等教学业务。
 
 ## 样例环境文件
 
-仓库根目录的 `.env.example` 列出应用、媒体 Worker、CAS/LDAP、AI、Java 判题和可选 TLS/远程判题配置。复制为部署环境文件后，必须填写 `ADMIN_TOKEN`；生产环境还应替换数据库密码、模型密钥、机构身份服务地址和域名。空的可选项表示停用对应外部服务，不应把真实密钥写回仓库。
+仓库根目录的 `.env.example` 列出应用、媒体 Worker、CAS/LDAP、AI、Java 判题和可选 TLS/远程判题配置。复制为部署环境文件后，必须填写 `ADMIN_TOKEN`；生产环境还应替换数据库密码及域名。模型密钥、机构身份服务地址等日常配置可在首次登录后通过 Web 界面填写。空的可选项表示停用对应外部服务，不应把真实密钥写回仓库。
 
 ## 基础服务
 
@@ -23,16 +42,6 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 
 在系统管理 → 文件存储中添加和测试 S3 兼容服务，按需启用浏览器直接上传及读取，并选择新文件的默认存储提供商。无需设置 S3 环境变量。详见 [对象存储配置](OBJECT_STORAGE.md)。
 
-## 身份认证管理
-
-使用应急管理员密钥登录后，进入系统管理 → 身份认证。管理员可以添加、编辑、启用或停用多个 CAS 认证源，设置各认证源的服务根地址、协议版本和属性映射，并查看相应回调地址；LDAP 使用一组目录连接配置，支持 LDAPS、StartTLS、绑定账号、查询根目录、登录属性、稳定账号属性及个人资料映射。保存 LDAP 配置后可测试服务连接、绑定及根目录查询。
-
-首次保存前从部署环境读取认证配置；保存后以 PostgreSQL 中的配置为准，包括停用状态，无须重启服务。管理员修改配置会使尚未完成的 CAS 登录失效，已有登录会话不受影响。绑定密码不会通过查询接口返回；目录地址或绑定账号变化后须重新输入密码。数据库及备份包含服务器连接凭据，应限制访问权限。应急管理员密钥继续由部署环境管理。
-
-认证源标识保存后保持稳定；停用认证源可保留对应用户、课程及学习记录。应为不同机构设置不同的认证源标识。
-
-下列环境变量可用于首次部署及兼容已有配置。
-
 ## LDAP
 
 | 变量 | 用途 |
@@ -47,29 +56,34 @@ Windows 开发连接 WSL2 PostgreSQL 时使用 127.0.0.1:15432。PUBLIC_URL 必�
 | LDAP_ALLOW_INSECURE | 仅本地测试设置 true，停用 StartTLS |
 | IDENTITY_SYNC_MODE | 登录时资料同步策略：refresh 更新非空机构字段；fill_missing 仅补充本站空字段；preserve 保留本站既有资料 |
 
-默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE、LDAP_PHONE_ATTRIBUTE 指定对应目录属性。
+默认资料字段为 displayName、cn、mail、employeeNumber、departmentNumber、telephoneNumber。可以使用 LDAP_DISPLAY_NAME_ATTRIBUTE、LDAP_EMAIL_ATTRIBUTE、LDAP_STUDENT_NO_ATTRIBUTE、LDAP_DEPARTMENT_ATTRIBUTE、LDAP_PHONE_ATTRIBUTE 指定对应目录属性。
 
 ## CAS
 
-| 配置项 | 含义 |
-|---|---|
-| CAS_URL | 原有 CAS 认证源的服务根地址 |
-| CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 2.0 使用 serviceValidate，CAS 1.0 使用 validate |
-| CAS_SOURCES_JSON | 多个独立 CAS 认证源的 JSON 数组；每项包含 id、label、url，可选 enabled、validation_path 和 attributes |
+| 变量 | 用途 |
+| --- | --- |
+| CAS_URL | CAS 服务根地址 |
+| CAS_VALIDATION_PATH | 票据验证路径，默认 p3/serviceValidate；CAS 1 可配置 validate，CAS 2 可配置 serviceValidate |
 
-Casdoor 的 CAS 服务根地址为 `https://<Casdoor 域名>/cas/<组织名称>/<应用名称>`。在 Casdoor 应用的 Redirect URLs 中登记对应认证源的 `PUBLIC_URL/api/v1/auth/cas/callback/<认证源 ID>`；原有 CAS_URL 使用 `PUBLIC_URL/api/v1/auth/cas/callback`。每个应用仅登记该应用所属认证源的回调地址，避免多个机构共用允许范围过大的回调地址。使用 CAS 应用类型或允许 CAS 的应用。登录流程在服务端保存认证源、邀请返回地址和一次性状态；CAS service 只携带 state 参数，有效期为 5 分钟。
+CAS 应注册 PUBLIC_URL 下的 /api/v1/auth/cas/callback 服务地址，并兼容 state 查询参数。登录流程记录一次性状态，有效期 5 分钟；票据由后端向配置的 CAS 验证。
 
-多认证源示例：
+CAS 资料映射使用 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE、CAS_PHONE_ATTRIBUTE，默认属性名与 LDAP 一致。优先保留 CAS 已提供的资料，LDAP 补充缺失项。LDAP 查询暂时不可用时保留本站既有资料。
 
-```dotenv
-CAS_SOURCES_JSON='[{"id":"university","label":"大学统一身份认证","url":"https://id.example.edu/cas/university/smartcourse","validation_path":"p3/serviceValidate","attributes":{"employeeNumber":"studentId","departmentNumber":"affiliation"}},{"id":"institute","label":"研究所统一身份认证","url":"https://sso.example.org/cas","validation_path":"serviceValidate"}]'
+传统 CAS 入口和 LDAP 使用相同的机构账号标识。独立 CAS 认证源使用各自的账号命名空间。本站 admin 名称保留给应急管理员。IDENTITY_SYNC_MODE 默认 refresh；机构需要保留本站人工维护资料时可选 fill_missing 或 preserve。个人资料中用户或管理员手动保存的字段不受机构资料自动同步影响。生产部署前应使用目标目录与 CAS 完成实际接入验证。
+
+### 独立 CAS 认证源
+
+在“系统管理 / 运行配置 / 身份认证 / 独立 CAS 认证源”新增认证源，填写名称、稳定标识、服务根地址、CAS 协议和可选的资料属性映射。确认修改后，点击“保存运行配置”。登录页面显示所有启用的认证源。每个认证源使用独立账号标识 `cas:<id>:<principal>`；已使用的标识应保持稳定，不应分配给其他机构。停用认证源不删除账号或教学资料。
+
+Casdoor 服务根地址使用 `https://认证服务域名/cas/组织标识/应用标识`，应用的许可回调地址为 `PUBLIC_URL/api/v1/auth/cas/callback/<id>`；具体地址可从认证源编辑界面复制。支持 CAS 1.0、2.0、3.0，并识别 Casdoor 的嵌套自定义属性。连接检查用于检查登录地址是否可访问，实际账号登录用于验证认证流程。
+
+部署环境可使用 `CAS_SOURCES_JSON` 提供初始列表，例如：
+
+```json
+[{"id":"school","label":"学校统一认证","url":"https://id.example.org/cas/school/mooc","enabled":true,"validation_path":"p3/serviceValidate","attributes":{"employeeNumber":"studentId"}}]
 ```
 
-认证源 ID 必须唯一且保持稳定，可使用小写英文字母、数字和连字符。新增认证源的账号按认证源 ID 与 CAS principal 区分，账号形式为 `cas:university:alice`；不同认证源的同名用户具有独立内部账号和权限。原有 CAS_URL 配置与 LDAP 保持原有账号关联方式。LDAP 只设置一组连接配置。
-
-CAS 属性默认识别 displayName、mail/email、employeeNumber/studentNo/studentNumber、departmentNumber/department/ou、phone/telephoneNumber/mobile，也可通过 attributes 指定对应字段。支持 Casdoor 的嵌套命名属性。原有 CAS_DISPLAY_NAME_ATTRIBUTE、CAS_EMAIL_ATTRIBUTE、CAS_STUDENT_NO_ATTRIBUTE、CAS_DEPARTMENT_ATTRIBUTE 继续用于 CAS_URL；LDAP 可补充原有 CAS 源中缺失的资料。
-
-IDENTITY_SYNC_MODE 控制未手动修改字段的同步。用户自行保存姓名、电子邮箱、联系电话和个人简介，系统管理员可维护学号、工号、院系及其他个人资料。手动保存的字段在后续登录时保留。登录账号、系统角色和认证源标识独立管理。生产环境应使用 HTTPS。
+LDAP 仍使用一套目录连接配置。传统 CAS 入口在 CAS 单点登录分类维护，回调地址不带认证源标识。所有身份认证配置使用同一运行配置存储，保存后优先于部署环境。
 
 ## 媒体 Worker
 
@@ -87,7 +101,7 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 系统管理员可在“系统管理”页面配置 OpenAI 兼容的服务地址、模型名称、API 密钥、请求超时、每名学生每分钟助教问题数和单次代码审阅模型调用上限。配置持久保存在服务器数据库中，API 密钥不会通过读取接口或前端页面返回。管理员保存的值优先于部署环境变量；未设置的项目使用 AI_BASE_URL、AI_MODEL、AI_API_KEY、AI_TIMEOUT_SECONDS、ASSISTANT_RATE_LIMIT_PER_MINUTE 和 QUALITY_MAX_CALLS_PER_JOB 作为初始值与回退值。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1；服务端在其后添加 /chat/completions。供应商须兼容 JSON 对象响应模式。
 
-AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。并发数、模型调用优先级和机构提示词属于部署容量与策略参数，继续通过环境变量配置。
+AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。并发数、模型调用优先级和机构提示词在“运行配置 / AI 策略”中设置，保存后优先于环境变量。
 
 助教只读取提问者有权访问的已发布内容和自己的最近对话，不读取标准答案、隐藏测试、其他学生作答或教师专用报告。对话指定课程时读取该课程；只指定教学班时按问题检索已开放的课程正文、文档文本和字幕，并在响应中返回资料出处。请求经过提问分类、提示生成和输出检查；代做、多轮拼接和提示词注入请求会在生成前或输出后拦截。学生在考试作答期间无法调用。
 
@@ -95,7 +109,7 @@ AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，�
 
 ## 判题与静态审阅 Worker
 
-WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，并可通过环境变量覆盖。JUDGE_CONCURRENCY 控制 Java 运行与判题并发，默认 4；QUALITY_CONCURRENCY 控制代码质量审阅并发，默认 2；SIMILARITY_CONCURRENCY 控制相似度分析并发，默认 1。这些限制在数据库任务领取阶段统一执行，多 Worker 实例共同遵守。运行环境配置见 JAVA_RUNTIME.md。
+WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似度任务。PISTON_URL 指向 Piston 服务；使用 `compose.judge-worker.yaml` 与 `compose.judge.yaml` 时，PISTON_URL 为空会默认使用同一 Compose 网络中的 `http://piston:2000`。直接在开发宿主机运行 Judge Worker 时，应显式设置为本机映射地址，例如 `http://127.0.0.1:18320`。JAVA_RUNTIME_VERSION 默认 21.0.0，可通过“运行配置 / 外部服务”或部署环境配置。JUDGE_CONCURRENCY 控制 Java 运行与判题并发，默认 4；QUALITY_CONCURRENCY 控制代码质量审阅并发，默认 2；SIMILARITY_CONCURRENCY 控制相似度分析并发，默认 1。这些限制在数据库任务领取阶段统一执行，多 Worker 实例共同遵守。运行环境配置见 JAVA_RUNTIME.md。
 
 质量审阅沿用 AI_BASE_URL、AI_MODEL、AI_API_KEY。QUALITY_PROMPT_PREFIX 可设置机构附加审阅提示词，系统固定的静态审阅、安全约束和评分格式要求始终保留。QUALITY_MAX_CALLS_PER_JOB 设置单个审阅任务最多可调用模型的次数，默认 20，可配置为 1 至 40；教师提交任务时可指定不超过该服务器上限且不少于审阅轮次的单任务额度。QUALITY_MODEL_PRIORITY 设置质量审阅模型调用优先级，默认 10。rounds 可选 1、3、5，默认 1；三轮或五轮时取总分中位数。首次请求优先要求结构化 JSON 结果，服务返回文本时兼容末行分数解析。格式无效时最多追加一次纠正请求，纠正结果仍无效则任务直接失败；模型服务网络错误由持久任务机制最多执行三次。分项满分合计为 100。代码文本上限 256 KiB。报告记录实际模型调用次数、额度和优先级，默认只供教师参考；教师可以显式选择 0% 至 100% 权重，将质量分与当前功能判题分合并。本系统保存原功能判题分、质量分、权重和报告编号，便于后续重新计算。
 
@@ -103,7 +117,7 @@ WORKER_ROLE=judge 时执行 Java 运行与判题、代码质量审阅和相似�
 
 ## Dify 教学班接入
 
-管理员在部署环境设置 `DIFY_ALLOWED_BASE_URLS`，填写以逗号分隔、以 `/v1` 结尾的 Dify API 地址。例如 `https://dify.example.edu/v1,http://dify-api:5001/v1`。Docker Compose 会把该配置传给 API 服务。自托管 Dify 需要确保 MOOC API 容器能访问对应地址。
+管理员在“运行配置 / 外部服务”设置 Dify 许可地址，每行填写一个以 `/v1` 结尾的 Dify API 地址。部署变量 `DIFY_ALLOWED_BASE_URLS` 可提供逗号分隔的初始配置。例如 `https://dify.example.edu/v1,http://dify-api:5001/v1`。Docker Compose 会把该配置传给 API 服务。自托管 Dify 需要确保 MOOC API 容器能访问对应地址。
 
 Dify 对话应用的请求超时通过 `DIFY_CHAT_TIMEOUT_SECONDS` 配置，默认 300 秒，取值范围为 1 至 600 秒；知识库检索请求超时为 90 秒。Docker Compose 将该配置传给 API 服务。
 

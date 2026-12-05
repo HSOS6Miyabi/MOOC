@@ -24,6 +24,7 @@ mod openapi;
 mod process;
 mod profile;
 mod quality;
+mod runtime_settings;
 mod s3;
 mod settings;
 mod similarity;
@@ -80,7 +81,6 @@ async fn main() -> anyhow::Result<()> {
             .build()?,
         public_url: std::env::var("PUBLIC_URL").unwrap_or("http://localhost:5173".into()),
     });
-    identity::validate_configuration(&app).await?;
     auth::bootstrap(&app).await?;
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
