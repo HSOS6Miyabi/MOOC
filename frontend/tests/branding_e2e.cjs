@@ -33,6 +33,11 @@ async function snap(page,name,width,height){
  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
  const w=await page.evaluate(()=>({doc:document.documentElement.scrollWidth,viewport:innerWidth}));
  check(w.doc<=w.viewport+1,name+' no horizontal overflow');await capture(page,name);
+ if(process.env.SMARTCOURSE_VISUAL_DIR&&['settings-saved-desktop','settings-mobile','settings-section-4-desktop','login-desktop','login-mobile','login-long-narrow','teacher-desktop','teacher-navigation'].includes(name)){
+  const jpeg=(await page.screenshot({type:'jpeg',quality:76,animations:'disabled'})).toString('base64');
+  const chunks=jpeg.match(/.{1,12000}/g)||[];
+  chunks.forEach((chunk,i)=>console.log(`MOOC_VISUAL branding-${name} ${i+1}/${chunks.length} ${chunk}`));
+ }
 }
 async function context(browser,role){
  const ctx=await browser.newContext({viewport:{width:1440,height:900}});
@@ -65,7 +70,7 @@ async function main(){
    ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']],
    ['公开首页轮播',['SITE_LANDING_SLIDE_1_TITLE','SITE_LANDING_SLIDE_1_DESCRIPTION','SITE_LANDING_SLIDE_2_TITLE']],
    ['公开首页平台介绍',['SITE_LANDING_FEATURES_TITLE','SITE_LANDING_FEATURE_1_TITLE']],
-   ['公开首页教学场景',['SITE_LANDING_EXPERIENCE_TITLE','SITE_LANDING_STUDENT_TITLE']]
+   ['公开首页教学场景',['SITE_LANDING_EXPERIENCE_TITLE','SITE_LANDING_EXPERIENCE_CHIP','SITE_LANDING_STUDENT_TITLE']]
   ];
   for(const [section,keys] of sections){
    await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
@@ -127,6 +132,15 @@ async function main(){
   check(await login.getByRole('button',{name:config.SITE_LOGIN_BUTTON,exact:true}).isVisible(),'guest login button');
   check(await login.locator('.site-footer').innerText()===config.SITE_FOOTER,'guest footer');
   await snap(login,'login-desktop',1440,900);await snap(login,'login-mobile',390,844);await snap(login,'login-narrow',320,720);
+  for(const width of [1440,390,320]){
+   await login.setViewportSize({width,height:900});
+   await login.locator('#showcase').scrollIntoViewIfNeeded();
+   check(await login.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'branded showcase fits '+width);
+   await capture(login,'showcase-'+width);
+   await login.locator('#experience').scrollIntoViewIfNeeded();
+   check(await login.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'branded experience fits '+width);
+   await capture(login,'experience-'+width);
+  }
   await login.locator('#login').scrollIntoViewIfNeeded();await capture(login,'login-form-narrow');
   for(const role of ['teacher','student']){
    const user=await context(browser,role),p=await user.newPage();await p.goto(origin);
