@@ -126,8 +126,14 @@ fn sensitive_management(path: &str) -> bool {
             | [
                 "classes",
                 _,
-                "settings" | "transfer" | "copy" | "members" | "invites" | "collections"
-                    | "assessments" | "dify",
+                "settings"
+                    | "transfer"
+                    | "copy"
+                    | "members"
+                    | "invites"
+                    | "collections"
+                    | "assessments"
+                    | "dify",
                 ..
             ]
             | ["collections", _, "collaborators" | "transfer", ..]
@@ -171,12 +177,9 @@ pub fn guard(
         return Ok(());
     }
     let admin_write = protected && write && identity.user.platform_role == "admin";
-    let protected_write = protected
-        && write
-        && (sensitive_management(path) || path.starts_with("/integrations/"));
-    if (admin_write || staff_management || protected_write)
-        && !fresh_at(identity.mfa_verified_at)
-    {
+    let protected_write =
+        protected && write && (sensitive_management(path) || path.starts_with("/integrations/"));
+    if (admin_write || staff_management || protected_write) && !fresh_at(identity.mfa_verified_at) {
         return Err(needed());
     }
     Ok(())
