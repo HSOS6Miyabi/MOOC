@@ -55,7 +55,7 @@ async function main(){
   startCasdoor();await ready(door+'/api/health',240);
   execFileSync('python3',['-c',"import sys; sys.path.insert(0,'tests'); import real_identity_integration as r; r.OUT.mkdir(parents=True,exist_ok=True); r.start_ldap()"],{cwd:root,env:{...process.env,GITHUB_RUN_ID:process.env.GITHUB_RUN_ID||'local'},stdio:'inherit'});
   const log=fs.openSync(path.join(out,'smartcourse.log'),'w');
-  const env={...process.env,DATABASE_URL:process.env.DATABASE_URL||'postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse',PUBLIC_URL:app,BIND_ADDRESS:'127.0.0.1:18425',ADMIN_TOKEN:adminToken,STORAGE_PATH:path.join(out,'storage'),CAS_URL:'',CAS_SOURCES_JSON:JSON.stringify(sources.slice(0,2)),LDAP_URL:'',IDENTITY_SYNC_MODE:'refresh'};
+  const env={...process.env,DATABASE_URL:process.env.DATABASE_URL||'postgres://smartcourse:smartcourse-local-development@127.0.0.1:5432/smartcourse',PUBLIC_URL:app,BIND_ADDRESS:'127.0.0.1:18425',ADMIN_TOKEN:adminToken,STORAGE_PATH:path.join(out,'storage'),CAS_URL:sources[0].url,CAS_VALIDATION_PATH:'unsupported',CAS_SOURCES_JSON:JSON.stringify(sources.slice(0,2)),LDAP_URL:'',IDENTITY_SYNC_MODE:'refresh'};
   server=spawn(path.join(root,'target/debug/smartcourse'),[],{cwd:root,env,stdio:['ignore',log,log]});
   await ready(app+'/api/v1/auth/options');
   browser=await chromium.launch({headless:true});
@@ -85,10 +85,22 @@ async function main(){
   await adminPage.getByRole('button',{name:'系统管理',exact:true}).click();
   await adminPage.getByRole('tab',{name:'运行配置',exact:true}).click();
   await adminPage.locator('#runtime-CAS_URL').waitFor();
-  await adminPage.getByRole('button',{name:'独立 CAS 认证源',exact:true}).click();
   const field=(response,key)=>response.fields.find(item=>item.key===key);
   const savedSources=async()=>JSON.parse(field(await api(admin,'/admin/runtime-settings'),'CAS_SOURCES_JSON').value);
   const save=async()=>{adminPage.once('dialog',dialog=>dialog.accept());await adminPage.getByRole('button',{name:'保存运行配置',exact:true}).click();await adminPage.getByText('运行配置已保存。',{exact:true}).waitFor();};
+  const available=await api(context,'/auth/options');
+  check('An invalid default provider does not hide independent CAS providers',available.cas&&available.cas_sources.length===2);
+  const invalidStart=await context.request.get(app+'/api/v1/auth/cas?source=default',{maxRedirects:0});
+  check('Invalid default provider cannot initiate CAS login',invalidStart.status()===400);
+  await api(admin,'/admin/runtime-settings','PATCH',{values:{CAS_VALIDATION_PATH:'unsupported'}},400);
+  const protocol=adminPage.locator('#runtime-CAS_VALIDATION_PATH');
+  check('Existing invalid protocol remains visible in the selector',await protocol.inputValue()==='unsupported');
+  await protocol.selectOption('p3/serviceValidate');
+  await adminPage.locator('#runtime-CAS_URL').fill('');
+  await snap(adminPage,'00-legacy-cas-protocol',protocol);
+  await save();
+  check('CAS protocol selection persists a supported path',field(await api(admin,'/admin/runtime-settings'),'CAS_VALIDATION_PATH').value==='p3/serviceValidate');
+  await adminPage.getByRole('button',{name:'独立 CAS 认证源',exact:true}).click();
   const initial=await api(admin,'/admin/runtime-settings');
   check('Environment CAS sources are available for administration',JSON.parse(field(initial,'CAS_SOURCES_JSON').value).length===2&&field(initial,'CAS_SOURCES_JSON').source==='environment');
   await snap(adminPage,'00a-identity-settings',adminPage.getByRole('region',{name:'CAS 认证源列表'}));
@@ -164,8 +176,20 @@ async function main(){
   await page.getByLabel('联系电话',{exact:true}).fill('5551234');
   await page.getByLabel('个人简介',{exact:true}).fill('个人资料集成测试');
   await snap(page,'02-profile-edit');
-  await page.getByRole('button',{name:'保存个人资料',exact:true}).click();
+  let releaseProfileSave,profileSaveStarted;
+  const profileSaveGate=new Promise(resolve=>{releaseProfileSave=resolve;});
+  const profileSaveRequest=new Promise(resolve=>{profileSaveStarted=resolve;});
+  await page.route('**/api/v1/me/profile',async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   profileSaveStarted();await profileSaveGate;await route.continue();
+  });
+  try{
+   await page.getByRole('button',{name:'保存个人资料',exact:true}).click();
+   await profileSaveRequest;
+   check('Profile inputs cannot overwrite changes during a pending save',await page.getByLabel('姓名',{exact:true}).isDisabled()&&await page.getByLabel('个人简介',{exact:true}).isDisabled());
+  }finally{releaseProfileSave();}
   await page.getByText('个人资料已保存。',{exact:true}).waitFor();
+  await page.unroute('**/api/v1/me/profile');
   check('Profile changes persist', (await api(context,'/me/profile')).email==='custom@example.test');
   await api(context,'/me/profile','PATCH',{student_no:'unauthorized'},403);
   await api(context,'/admin/users/'+alpha.id+'/profile','GET',undefined,403);
@@ -193,8 +217,21 @@ async function main(){
   await dialog.getByLabel('院系或部门').fill('计算机学院');
   await snap(adminPage,'03-admin-user-edit');
   await adminPage.setViewportSize({width:390,height:844});
-  await dialog.getByRole('button',{name:'保存个人资料'}).click();
+  let releaseAdminSave,adminSaveStarted;
+  const adminSaveGate=new Promise(resolve=>{releaseAdminSave=resolve;});
+  const adminSaveRequest=new Promise(resolve=>{adminSaveStarted=resolve;});
+  await adminPage.route('**/api/v1/admin/users/*/profile',async route=>{
+   if(route.request().method()!=='PATCH')return route.continue();
+   adminSaveStarted();await adminSaveGate;await route.continue();
+  });
+  try{
+   await dialog.getByRole('button',{name:'保存个人资料'}).click();
+   await adminSaveRequest;
+   await adminPage.keyboard.press('Escape');
+   check('Administrator profile editor stays open during a pending save',await dialog.isVisible()&&await dialog.getByLabel('学号或工号').isDisabled());
+  }finally{releaseAdminSave();}
   await dialog.getByText('个人资料已保存。').waitFor();
+  await adminPage.unroute('**/api/v1/admin/users/*/profile');
   await dialog.getByRole('button',{name:'关闭',exact:true}).click();
   await adminPage.setViewportSize({width:1440,height:900});
   check('Administrator edits institutional profile fields',(await api(context,'/me/profile')).student_no==='2026001');
