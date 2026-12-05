@@ -470,7 +470,9 @@ fn validate_token(
         || issued < now - 600
         || claims["nbf"].as_i64().is_some_and(|v| v > now + 60)
         || subject.is_empty()
-        || subject.len() > 255 || !subject.is_ascii() || subject.chars().any(char::is_control)
+        || subject.len() > 255
+        || !subject.is_ascii()
+        || subject.chars().any(char::is_control)
     {
         return Err(forbidden());
     }
