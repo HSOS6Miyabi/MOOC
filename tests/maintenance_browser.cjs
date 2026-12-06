@@ -38,9 +38,16 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   fs.mkdirSync(output,{recursive:true});
   for(const [width,height] of [[1440,900],[390,844],[320,720]]){
    await page.setViewportSize({width,height});
+   await page.evaluate(async()=>{window.scrollTo(0,0);await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
    const geometry=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
    assert(geometry.width<=width+1,JSON.stringify(geometry));
    await page.screenshot({path:path.join(output,'maintenance-'+width+'.jpg'),type:'jpeg',quality:88,fullPage:true});
+   if(width<=390){
+    await page.locator('#restore').scrollIntoViewIfNeeded();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('#restore-button').isVisible(),true);
+    await page.screenshot({path:path.join(output,'maintenance-restore-'+width+'.jpg'),type:'jpeg',quality:88});
+   }
   }
   const response=page.waitForResponse(r=>r.url().endsWith('/api/jobs')&&r.request().method()==='POST');
   await page.locator('#restore-button').click();

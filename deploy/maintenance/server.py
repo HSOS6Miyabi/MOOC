@@ -544,7 +544,12 @@ def main():
         recover_jobs()
         server = http.server.ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "18310"))), Handler)
         server.password = password
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
 
 
 if __name__ == "__main__":

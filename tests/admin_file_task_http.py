@@ -18,7 +18,7 @@ def main():
             ('{sc}','{student}',now()+interval '1 hour');
         INSERT INTO sessions(token,user_id,expires_at)
             SELECT '{ac}',id,now()+interval '1 hour' FROM users WHERE username='admin';
-        INSERT INTO classes(id,owner_id,name,deleted_at) VALUES ('{deleted_class}','{teacher}','Deleted class',now());
+        INSERT INTO classes(id,owner_id,name,archived,deleted_at) VALUES ('{deleted_class}','{teacher}','Deleted class',true,now());
         INSERT INTO collections(id,owner_id,kind,name) VALUES ('{collection}','{teacher}','course','File test course');
         INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
             ('{asset}','{teacher}','{name}','{asset}.pdf','application/pdf',42),
