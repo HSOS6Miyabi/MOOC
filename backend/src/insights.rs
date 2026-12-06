@@ -359,7 +359,7 @@ pub async fn schedule(app: Arc<App>) {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
-        let classes = sqlx::query_scalar::<_,Uuid>("SELECT s.class_id FROM class_insight_settings s JOIN classes c ON c.id=s.class_id WHERE s.enabled AND NOT c.archived AND (s.last_scan_at IS NULL OR s.last_scan_at<now()-interval '5 minutes') ORDER BY s.last_scan_at NULLS FIRST LIMIT 100").fetch_all(&app.db).await;
+        let classes = sqlx::query_scalar::<_,Uuid>("SELECT s.class_id FROM class_insight_settings s JOIN classes c ON c.id=s.class_id WHERE s.enabled AND NOT c.archived AND feature_enabled('insights',s.class_id) AND (s.last_scan_at IS NULL OR s.last_scan_at<now()-interval '5 minutes') ORDER BY s.last_scan_at NULLS FIRST LIMIT 100").fetch_all(&app.db).await;
         match classes {
             Ok(classes) => {
                 for class in classes {

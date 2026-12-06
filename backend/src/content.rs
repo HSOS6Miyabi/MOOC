@@ -49,6 +49,7 @@ pub async fn read(
     collection: Uuid,
     class: Option<Uuid>,
 ) -> Result<()> {
+    crate::features::require(app, "content", class).await?;
     if manage(app, user, collection).await.is_ok() {
         return Ok(());
     }

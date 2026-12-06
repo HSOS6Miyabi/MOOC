@@ -30,6 +30,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/assessments/{id}", get(detail).patch(update))
         .route("/assessments/{id}/start", post(start))
         .route("/assessments/{id}/attempts", get(attempts))
+        .route("/assessments/{id}/regrade", post(batch_regrade))
         .route("/assessments/{id}/secure", get(secure_get).post(secure_set))
         .route("/attempts/{id}", get(attempt_detail))
         .route("/attempts/{id}/assets/{asset}", get(attempt_asset))
@@ -1735,6 +1736,79 @@ async fn regrade(
     tx.commit().await?;
     Ok(Json(json!({"ok":true,"jobs":jobs})))
 }
+#[derive(serde::Deserialize)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
+enum RegradeScope {
+    All,
+    Selected { attempt_ids: Vec<Uuid> },
+}
+
+async fn batch_regrade(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(scope): Json<RegradeScope>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let assessment = exam_access(&app, &user, id, true).await?;
+    if assessment.get::<bool, _>("deleted") {
+        return Err(bad("请先恢复已删除的考核"));
+    }
+    let class: Uuid = assessment.get("class_id");
+    let selected = match scope {
+        RegradeScope::All => None,
+        RegradeScope::Selected { attempt_ids } => {
+            if attempt_ids.is_empty() {
+                return Err(bad("请选择需要重新评分的作答"));
+            }
+            let unique: BTreeSet<_> = attempt_ids.into_iter().collect();
+            Some(unique.into_iter().collect::<Vec<_>>())
+        }
+    };
+    let mut tx = app.db.begin().await?;
+    let rows = sqlx::query("SELECT * FROM attempts WHERE assessment_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2)) ORDER BY id FOR UPDATE")
+        .bind(id).bind(&selected).fetch_all(&mut *tx).await?;
+    if selected.as_ref().is_some_and(|ids| ids.len() != rows.len()) {
+        return Err(bad("所选作答包含不属于当前考核的记录"));
+    }
+    if selected.is_some()
+        && rows
+            .iter()
+            .any(|row| row.get::<String, _>("status") == "working")
+    {
+        return Err(bad("所选作答中包含尚未提交的记录"));
+    }
+    let mut regraded = 0;
+    let mut skipped = 0;
+    let mut queued = 0;
+    for row in &rows {
+        if row.get::<String, _>("status") == "working" {
+            skipped += 1;
+            continue;
+        }
+        grade_submission(&mut tx, row, true).await?;
+        let grading: Value = sqlx::query_scalar("SELECT grading FROM attempts WHERE id=$1")
+            .bind(row.get::<Uuid, _>("id"))
+            .fetch_one(&mut *tx)
+            .await?;
+        queued += grading
+            .as_object()
+            .into_iter()
+            .flat_map(|entries| entries.values())
+            .filter(|grade| grade["status"] == "queued")
+            .count();
+        regraded += 1;
+    }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'batch_regrade',$4)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(class)
+        .bind(json!({"assessment_id":id,"attempt_ids":selected,"regraded":regraded,"skipped":skipped,"queued_jobs":queued}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"regraded":regraded,"skipped":skipped,"queued_jobs":queued}),
+    ))
+}
+
 async fn event(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
