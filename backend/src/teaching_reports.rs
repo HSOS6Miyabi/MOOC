@@ -174,7 +174,12 @@ async fn list(
     let page = filter.page.unwrap_or(1).clamp(1, 100000);
     let page_size = filter.page_size.unwrap_or(50).clamp(1, 100);
     let period = filter.period.unwrap_or_default();
-    let search: String = filter.search.unwrap_or_default().chars().take(200).collect();
+    let search: String = filter
+        .search
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect();
     let scope = filter.scope.unwrap_or_default();
     let column = match filter.sort.as_deref() {
         Some("name") => "r.name",
