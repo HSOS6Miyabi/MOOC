@@ -398,7 +398,7 @@ async fn merge(
     sqlx::query("SET CONSTRAINTS ALL DEFERRED")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM members a USING members b WHERE a.user_id=$1 AND b.user_id=$2 AND a.class_id=b.class_id AND a.role=b.role AND a.status=b.status").bind(source).bind(target).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM members a USING members b WHERE a.user_id=$1 AND b.user_id=$2 AND a.class_id=b.class_id AND a.role=b.role AND a.status=b.status AND a.recycle_status IS NOT DISTINCT FROM b.recycle_status").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM collaborators a USING collaborators b WHERE a.user_id=$1 AND b.user_id=$2 AND a.collection_id=b.collection_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM secure_exam_participants a USING secure_exam_participants b WHERE a.user_id=$1 AND b.user_id=$2 AND a.policy_id=b.policy_id").bind(source).bind(target).execute(&mut *tx).await?;
     sqlx::query("UPDATE audit_log SET details=details||jsonb_build_object('original_actor_id',$1::uuid) WHERE actor_id=$1").bind(source).execute(&mut *tx).await?;

@@ -118,7 +118,7 @@ async fn audiences(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Js
     )
     .fetch_all(&app.db)
     .await?;
-    let classes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name) FROM classes WHERE NOT archived ORDER BY name,id")
+    let classes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name) FROM classes WHERE NOT archived AND deleted_at IS NULL ORDER BY name,id")
         .fetch_all(&app.db).await?;
     Ok(Json(json!({"departments":departments,"classes":classes})))
 }
@@ -170,7 +170,7 @@ async fn publish(
     sqlx::query("INSERT INTO site_announcements(id,author_id,title,body,audience,send_email) VALUES($1,$2,$3,$4,$5,$6)")
         .bind(id).bind(user.id).bind(title).bind(content).bind(json!({"roles":audience.roles,"departments":audience.departments,"classes":audience.classes})).bind(email)
         .execute(&mut *tx).await?;
-    let result = sqlx::query("INSERT INTO user_notifications(user_id,announcement_id,event_key,kind,title,body,email_status) SELECT u.id,$1,'announcement:'||$1::uuid,'announcement',$2,$3,CASE WHEN $7 THEN 'pending' ELSE 'disabled' END FROM users u WHERE u.enabled AND (cardinality($4::text[])=0 OR u.platform_role=ANY($4)) AND (cardinality($5::text[])=0 OR u.department=ANY($5)) AND (cardinality($6::uuid[])=0 OR EXISTS(SELECT 1 FROM members m WHERE m.user_id=u.id AND m.status='active' AND m.class_id=ANY($6)))")
+    let result = sqlx::query("INSERT INTO user_notifications(user_id,announcement_id,event_key,kind,title,body,email_status) SELECT u.id,$1,'announcement:'||$1::uuid,'announcement',$2,$3,CASE WHEN $7 THEN 'pending' ELSE 'disabled' END FROM users u WHERE u.enabled AND (cardinality($4::text[])=0 OR u.platform_role=ANY($4)) AND (cardinality($5::text[])=0 OR u.department=ANY($5)) AND (cardinality($6::uuid[])=0 OR EXISTS(SELECT 1 FROM members m WHERE m.user_id=u.id AND m.status='active' AND m.class_id=ANY($6) AND EXISTS(SELECT 1 FROM classes c WHERE c.id=m.class_id AND c.deleted_at IS NULL)))")
         .bind(id).bind(title).bind(content).bind(&audience.roles).bind(&audience.departments).bind(&audience.classes).bind(email)
         .execute(&mut *tx).await?;
     if result.rows_affected() == 0 {
@@ -190,7 +190,7 @@ async fn user_details(
     admin(&app, &headers).await?;
     let profile: Value = sqlx::query_scalar("SELECT jsonb_build_object('id',id,'username',username,'display_name',display_name,'department',department,'email',email,'student_no',student_no,'platform_role',platform_role,'enabled',enabled,'created_at',created_at) FROM users WHERE id=$1")
         .bind(user).fetch_optional(&app.db).await?.ok_or_else(missing)?;
-    let classes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'role',m.role,'status',m.status,'owner',c.owner_id=$1,'archived',c.archived) FROM members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=$1 ORDER BY c.name,c.id")
+    let classes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'role',m.role,'status',m.status,'owner',c.owner_id=$1,'archived',c.archived) FROM members m JOIN classes c ON c.id=m.class_id WHERE m.user_id=$1 AND c.deleted_at IS NULL ORDER BY c.name,c.id")
         .bind(user).fetch_all(&app.db).await?;
     let counts: Value = sqlx::query_scalar("SELECT jsonb_build_object('sessions',(SELECT count(*) FROM sessions WHERE user_id=$1 AND expires_at>now()),'collections',(SELECT count(*) FROM collections WHERE owner_id=$1 AND NOT deleted),'attempts',(SELECT count(*) FROM attempts WHERE user_id=$1 AND status<>'working'),'learning_items',(SELECT count(*) FROM progress WHERE user_id=$1 AND completed),'assistant_questions',(SELECT count(*) FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id WHERE c.user_id=$1 AND m.role='user'),'unread',(SELECT count(*) FROM user_notifications WHERE user_id=$1 AND read_at IS NULL),'ai_requests',(SELECT count(*) FROM ai_model_usage WHERE user_id=$1),'ai_tokens',(SELECT COALESCE(sum(total_tokens),0) FROM ai_model_usage WHERE user_id=$1),'ai_unknown_tokens',(SELECT count(*) FROM ai_model_usage WHERE user_id=$1 AND total_tokens IS NULL))")
         .bind(user).fetch_one(&app.db).await?;

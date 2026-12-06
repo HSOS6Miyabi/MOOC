@@ -177,3 +177,26 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护会话仅能读取本人认证状态并完成认证。GET /me/mfa 返回当前账号的认证方式元数据、恢复码剩余数量及登记条件。POST /me/mfa/totp/start 与 /finish 用于登记动态验证码；POST /me/mfa/passkey/start 与 /finish 执行 WebAuthn 登记。验证入口为 POST /me/mfa/verify/totp、/verify/passkey/start、/verify/passkey/finish 和 /verify/recovery。挑战绑定当前会话，5 分钟内仅可使用一次。POST /me/mfa/recovery 重新生成一次性恢复码，DELETE /me/mfa/factors/{id} 移除指定认证方式；两者要求近期验证。受保护会话的管理操作缺少近期验证时返回 HTTP 428，客户端可完成验证后重试。认证接口仅使用浏览器会话，写操作要求与 PUBLIC_URL 一致的 Origin。
 
 正式部署中的教师执行重要管理操作时同样需要近期多因素认证。未登记认证方式的教师可在浏览器确认窗口完成登记；外部接入令牌无法替代该验证。已经完成身份验证的考试会话继续遵守安全考试访问限制，不因近期认证有效期届满而中断答题或交卷。
+
+## 教务管理
+
+管理员可以导入机构账号、修改用户信息，以及维护组织机构和学年学期；教师和管理员可以管理其有权限的教学班。所有批量请求均在一个数据库事务中执行，任意记录校验失败时撤销该次请求的修改。
+
+| 方法与路径 | 参数及用途 |
+| --- | --- |
+| POST /admin/users/import | rows：账号、姓名、角色、身份来源、邮箱、学号、院系及组织机构编号；最多 1000 条 |
+| POST /admin/users/bulk | user_ids：账号编号列表；role、enabled、department、organization_id 为可选修改字段。修改角色或状态时须提供 confirm_accounts（id、username、expected_role、expected_enabled）；授予管理员角色时须提供 confirm_admin=true |
+| GET /academic-catalog | 查询组织机构、学年与学期 |
+| POST /admin/academic-catalog | kind、name、parent_id、starts_on、ends_on；提供 id 可编辑，action=delete 可删除未被引用的记录 |
+| POST /classes/bulk | rows：name、description、owner_username、organization_id、period_id；最多 200 条 |
+| POST /classes/{id}/members/bulk | rows：username、role、status、approve_only；最多 1000 条 |
+| POST /classes/{id}/academic | organization_id、period_id；null 表示清除关联 |
+| POST /classes/{id}/copy | name、period_id；共享集合继续引用原内容，题库和活动复制为新记录，活动取消发布并清除开放时间 |
+| POST /classes/{id}/transfer | username：新负责人账号；原负责人保留协作教师身份 |
+| POST /collections/{id}/transfer | username、retain_collaboration：新负责人及是否保留原负责人的协作权限 |
+| POST /classes/{id}/delete | 负责人或管理员将教学班移入回收站 |
+| GET /recycle-bin?kind=class | 查询可恢复的教学班 |
+| POST /recycle-bin/class/{id}/restore | 恢复教学班及原成员关系 |
+| GET /classes/{id}/gradebook | 查询已发布活动的学生成绩、已评分总分和学习完成情况 |
+
+账号导入沿用现有 CAS/LDAP 认证，不设置额外密码。默认身份来源为 legacy；命名 CAS 来源使用其配置编号。停用账号会撤销登录会话及外部接入令牌。教学班自动清理使用系统设置中的回收站保留天数，独立共享集合及历史作答所需的记录继续保留。

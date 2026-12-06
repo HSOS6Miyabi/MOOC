@@ -1,0 +1,156 @@
+use crate::{App, auth, domain::Result};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::HeaderMap,
+    routing::{get, post},
+};
+use serde_json::Value;
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/admin/users/import", post(user_import))
+        .route("/admin/users/bulk", post(user_bulk))
+        .route("/academic-catalog", get(catalog_list))
+        .route("/admin/academic-catalog", post(catalog))
+        .route("/classes/bulk", post(classes_bulk))
+        .route("/classes/{id}/members/bulk", post(members_bulk))
+        .route("/classes/{id}/transfer", post(class_transfer))
+        .route("/classes/{id}/academic", post(class_metadata))
+        .route("/classes/{id}/copy", post(class_copy))
+        .route("/classes/{id}/delete", post(class_delete))
+        .route("/collections/{id}/transfer", post(collection_transfer))
+        .route("/classes/{id}/gradebook", get(gradebook))
+}
+
+async fn command(
+    app: &App,
+    headers: &HeaderMap,
+    operation: &str,
+    scope: Option<Uuid>,
+    body: Value,
+) -> Result<Json<Value>> {
+    let user = auth::current(app, headers).await?;
+    crate::integration::require_staff(&user)?;
+    if auth::restricted_exam(app, user.id).await?.is_some() {
+        return Err(crate::domain::forbidden());
+    }
+    let result = sqlx::query_scalar("SELECT management_command($1,$2,$3,$4)")
+        .bind(user.id)
+        .bind(operation)
+        .bind(scope)
+        .bind(body)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(result))
+}
+
+async fn catalog_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    crate::integration::require_staff(&user)?;
+    let result = sqlx::query_scalar("SELECT management_catalog()")
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(result))
+}
+
+async fn gradebook(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let result = sqlx::query_scalar("SELECT class_gradebook($1)")
+        .bind(class)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(result))
+}
+
+async fn user_import(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "user_import", None, body).await
+}
+
+async fn user_bulk(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "user_bulk", None, body).await
+}
+
+async fn catalog(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "catalog", None, body).await
+}
+
+async fn classes_bulk(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "classes_bulk", None, body).await
+}
+
+async fn members_bulk(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "members_bulk", Some(scope), body).await
+}
+
+async fn class_transfer(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "class_transfer", Some(scope), body).await
+}
+
+async fn class_metadata(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "class_metadata", Some(scope), body).await
+}
+
+async fn class_copy(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "class_copy", Some(scope), body).await
+}
+
+async fn collection_transfer(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "collection_transfer", Some(scope), body).await
+}
+
+async fn class_delete(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(scope): Path<Uuid>,
+) -> Result<Json<Value>> {
+    command(&app, &headers, "class_delete", Some(scope), Value::Null).await
+}

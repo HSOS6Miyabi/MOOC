@@ -3,6 +3,7 @@ import {request} from '../lib/api';
 import {csv} from '../lib/export';
 import Chart from '../components/Chart';
 import GradeCalculation from './GradeCalculation';
+import Gradebook from '../components/Gradebook';
 import './statistics.css';
 import {Panel,Tabs,ErrorMessage,Empty} from '../components/ui';
 
@@ -60,7 +61,7 @@ export default function Statistics({classId,manage,onDirtyChange}:{classId:strin
  }
  useEffect(()=>{const timer=setTimeout(()=>setFilterSearch(search),200);return()=>clearTimeout(timer);},[search]);
  async function load(){
-  if(tab==='grades')return;
+  if(tab==='grades'||tab==='gradebook')return;
   activeLoad.current?.abort();cancelDetails();
   const controller=new AbortController();activeLoad.current=controller;
   setError('');setExportError('');setPageBusy(false);setExportBusy(false);setAttemptPage(0);setStudentPage(0);setLoading(true);
@@ -117,8 +118,9 @@ export default function Statistics({classId,manage,onDirtyChange}:{classId:strin
  const submittedTotal=assessmentRows.reduce((sum,row)=>sum+row.submitted,0);
  const absentTotal=assessmentRows.reduce((sum,row)=>sum+row.absent,0);
 
- const navigation=<Tabs value={tab} onChange={value=>{if(value===tab||gradeDirty&&!window.confirm('当前页面有未保存的修改或正在保存，是否离开？'))return;setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},{id:'grades',label:'综合成绩'}]:[])]}/>;
+ const navigation=<Tabs value={tab} onChange={value=>{if(value===tab||gradeDirty&&!window.confirm('当前页面有未保存的修改或正在保存，是否离开？'))return;setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},{id:'grades',label:'综合成绩'},{id:'gradebook',label:'综合成绩册'}]:[])]}/>;
  if(tab==='grades'&&manage)return <>{navigation}<GradeCalculation classId={classId} onDirtyChange={changeGradeDirty}/></>;
+ if(tab==='gradebook'&&manage)return <>{navigation}<Gradebook classId={classId}/></>;
  return <>
   {navigation}
   <ErrorMessage message={error}/>

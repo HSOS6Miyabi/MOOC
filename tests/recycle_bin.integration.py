@@ -235,3 +235,7 @@ finally:
     """)
     for _, path in files:
         path.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("academic_management.integration.py")), sys.argv[1]], check=True)
