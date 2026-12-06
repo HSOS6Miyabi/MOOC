@@ -106,6 +106,11 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             sql(f"""
                 INSERT INTO users(id,username,display_name,platform_role) VALUES ('{user}','maintenance-test','Test user','teacher');
                 INSERT INTO sessions(token,user_id,expires_at) VALUES ('test-session','{user}',now()+interval '1 day');
+                INSERT INTO system_settings(key,value) VALUES ('smtp','{{"enabled":true}}'::jsonb);
+                INSERT INTO user_notifications(user_id,event_key,kind,title,body,email_status,email_lease) VALUES
+                    ('{user}','maintenance-mail-pending','announcement','Pending','Test','pending',NULL),
+                    ('{user}','maintenance-mail-sending','announcement','Sending','Test','sending',gen_random_uuid()),
+                    ('{user}','maintenance-mail-sent','announcement','Sent','Test','sent',NULL);
                 INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,access_key,secret_key)
                     VALUES ('{provider}','S3','http://{container}:9000','course-files','us-east-1','prefix','maintenance','maintenance-s3-test-only');
                 UPDATE storage_default SET provider_id='{provider}';
@@ -131,10 +136,16 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert sql(f"SELECT path FROM assets WHERE id='{remote}'", full["database"]) == "restored-s3/" + provider + "/remote.webp"
             assert read_backup_file(full["storage"] + "/restored-s3/" + provider + "/remote.webp") == "object content"
             assert sql("SELECT count(*) FROM sessions", full["database"]) == "0"
+            assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'", full["database"]) == "false"
+            assert sql("SELECT count(*) FROM user_notifications WHERE email_status='skipped' AND email_lease IS NULL", full["database"]) == "2"
+            assert sql("SELECT count(*) FROM user_notifications WHERE email_status='sent'", full["database"]) == "1"
             assert sql("SELECT count(*) FROM storage_providers", full["database"]) == "0"
             assert sql("SELECT paused FROM job_scheduling WHERE kind='*'", full["database"]) == "t"
             assert sql(f"SELECT path FROM assets WHERE id='{remote}'") == "s3/" + provider + "/remote.webp"
             assert sql("SELECT count(*) FROM sessions") == "1"
+            assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'") == "true"
+            assert sql("SELECT count(*) FROM user_notifications WHERE email_status IN ('pending','sending')") == "2"
+            assert sql("SELECT count(*) FROM user_notifications WHERE email_status='sending' AND email_lease IS NOT NULL") == "1"
             online = start("backup", ["database"])
             assert online["status"] == "completed", online
             request("/api/jobs", {"kind":"restore","components":["objects"],"backup_id":online["id"],"confirm":"RESTORE"}, expected=400)
