@@ -138,6 +138,27 @@ async function main(){
       check('navigation restores focus '+size.width,await toggle.evaluate(el=>el===document.activeElement));
      }else await desktop(teacher,'workspace-navigation-1024-short');
     }
+    const initialOverflow=await teacher.evaluate(()=>document.body.style.overflow);
+    await toggle.click();
+    await teacher.waitForFunction(()=>document.body.style.overflow==='hidden');
+    const mePath='**/api/v1/me';
+    await teacher.route(mePath,async route=>{
+     const response=await route.fetch();
+     const me=await response.json();
+     await route.fulfill({response,json:{...me,maintenance_mode:'blocked',maintenance_message:'维护测试'}});
+    });
+    await teacher.evaluate(()=>window.dispatchEvent(new Event('access-mode-changed')));
+    await teacher.getByRole('heading',{name:'系统维护中',exact:true}).waitFor();
+    await teacher.waitForFunction(overflow=>document.body.style.overflow===overflow,initialOverflow);
+    check('maintenance transition releases mobile navigation scroll lock',await teacher.evaluate(overflow=>document.body.style.overflow===overflow,initialOverflow));
+    await teacher.unroute(mePath);
+    await teacher.getByRole('button',{name:'重新检查',exact:true}).click();
+    await toggle.waitFor();
+    check('workspace recovery keeps navigation closed and content interactive',await teacher.evaluate(()=>!document.querySelector('aside.mobile-open')&&!document.querySelector('main.workspace').inert));
+    await toggle.click();
+    await teacher.waitForFunction(()=>document.activeElement?.classList.contains('mobile-nav-close'));
+    await teacher.keyboard.press('Escape');
+    await teacher.waitForFunction(()=>!document.querySelector('aside.mobile-open')&&document.activeElement?.getAttribute('aria-label')==='打开导航');
    }finally{await teacher.context().close();}
   });
   await section('login',async()=>{
@@ -405,6 +426,11 @@ async function main(){
    for(const width of [390,360]){
     await teacher.setViewportSize({width,height:720});
     await geometry(teacher,'statistics record cards '+width);
+    const statisticsTabs=teacher.getByRole('tablist').filter({has:teacher.getByRole('tab',{name:'综合成绩册',exact:true})});
+    check('statistics tabs form balanced two-column rows at '+width,await statisticsTabs.evaluate(el=>{
+     const tabs=Array.from(el.querySelectorAll('button')),rects=tabs.map(tab=>tab.getBoundingClientRect());
+     return tabs.length===4&&getComputedStyle(el).gridTemplateColumns.split(' ').length===2&&Math.abs(rects[0].top-rects[1].top)<=1&&Math.abs(rects[2].top-rects[3].top)<=1&&Math.abs(rects[0].left-rects[2].left)<=1&&Math.abs(rects[1].left-rects[3].left)<=1;
+    }));
     const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>{const label=cell.querySelector('.statistics-cell-label');return label?.textContent===cell.dataset.label&&label.getAttribute('aria-hidden')==='true'&&getComputedStyle(label).display!=='none';}),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
     check('statistics records display all fields without horizontal scrolling at '+width,cards.length===3&&cards.every(card=>card.fits&&card.rows.length>0&&card.rows.every(row=>row.grid&&row.labels&&row.fits)));
    }

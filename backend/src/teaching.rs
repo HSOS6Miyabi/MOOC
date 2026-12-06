@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
@@ -154,17 +154,21 @@ async fn list(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(query): Query<crate::domain::DirectoryQuery>,
 ) -> Result<Json<Value>> {
     let user = manager(&app, &headers, class).await?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d)-'body'-'context' FROM teaching_drafts d WHERE class_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT 200")
-        .bind(class).fetch_all(&app.db).await?;
+    let (limit, offset) = crate::domain::directory_page(query.page_size, query.offset)?;
+    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d)-'body'-'context' FROM teaching_drafts d WHERE class_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT $2 OFFSET $3")
+        .bind(class).bind(limit).bind(offset).fetch_all(&app.db).await?;
     let sources: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'title',i.title,'collection',c.name) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2) OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,i.position,i.id")
         .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     let collections: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'name',c.name,'kind',c.kind,'published',c.published,'can_manage',($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))) FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE cc.class_id=$1 AND NOT c.deleted ORDER BY c.name")
         .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
-    Ok(Json(
-        json!({"items":items,"sources":sources,"collections":collections,"configured":crate::ai_management::configured(&app, "teaching").await}),
-    ))
+    let mut result = crate::domain::directory_result(items, limit, offset);
+    result["sources"] = json!(sources);
+    result["collections"] = json!(collections);
+    result["configured"] = json!(crate::ai_management::configured(&app, "teaching").await);
+    Ok(Json(result))
 }
 
 async fn read(

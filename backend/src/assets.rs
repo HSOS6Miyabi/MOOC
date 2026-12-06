@@ -184,17 +184,24 @@ async fn upload(
     ))
 }
 
-async fn recycle_bin(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+async fn recycle_bin(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<crate::domain::DirectoryQuery>,
+) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     if !["teacher", "admin"].contains(&user.platform_role.as_str()) {
         return Err(forbidden());
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'media_type',media_type,'size',size,'state',state,'recycle_at',recycle_at,'purge_after',purge_after) FROM assets WHERE recycle_at IS NOT NULL AND (owner_id=$1 OR $2) ORDER BY recycle_at DESC LIMIT 200")
+    let (limit, offset) = crate::domain::directory_page(query.page_size, query.offset)?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'media_type',media_type,'size',size,'state',state,'recycle_at',recycle_at,'purge_after',purge_after) FROM assets WHERE recycle_at IS NOT NULL AND (owner_id=$1 OR $2) ORDER BY recycle_at DESC,id DESC LIMIT $3 OFFSET $4")
         .bind(user.id)
         .bind(user.platform_role=="admin")
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&app.db)
         .await?;
-    Ok(Json(json!({"items":rows})))
+    Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
 
 async fn restore(

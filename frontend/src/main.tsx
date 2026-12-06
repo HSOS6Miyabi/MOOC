@@ -133,7 +133,8 @@ function App(){
   const timer=setInterval(change,15000);
   return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);source?.close();channel?.close();clearInterval(timer);};
  },[user?.id,mfaPending]);
- useEffect(()=>{setNavOpen(false);},[exam,view,selected?.id,user?.id]);
+ const workspaceAvailable=!loading&&!brandingLoading&&!!user&&maintenance.mode!=='blocked'&&!mfaPending;
+ useEffect(()=>{setNavOpen(false);},[exam,view,selected?.id,user?.id,workspaceAvailable,stepup,creating]);
  useEffect(()=>{if(user?.platform_role!=='admin'||exam||mfaPending){setAlertCount(0);return;}const controller=new AbortController();const read=()=>void request<{unread:number}>('/admin/security/records/alerts?filter=unread','GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setAlertCount(result.unread);}).catch(()=>{});read();const timer=setInterval(read,30000);window.addEventListener('security-alerts-updated',read);return()=>{controller.abort();clearInterval(timer);window.removeEventListener('security-alerts-updated',read);};},[user?.id,user?.platform_role,exam,mfaPending]);
  useEffect(()=>{const mobile=window.matchMedia('(max-width:760px)');const reset=()=>{if(!mobile.matches)setNavOpen(false);};mobile.addEventListener('change',reset);return()=>mobile.removeEventListener('change',reset);},[]);
  useEffect(()=>{
@@ -144,6 +145,7 @@ function App(){
   document.body.style.overflow='hidden';
   panel.querySelector<HTMLButtonElement>('.mobile-nav-close')?.focus({preventScroll:true});
   const onKey=(event:KeyboardEvent)=>{
+   if(event.defaultPrevented||!panel.isConnected||document.querySelector('dialog[open]'))return;
    if(event.key==='Escape'){event.preventDefault();setNavOpen(false);return;}
    if(event.key!=='Tab')return;
    const targets=Array.from(panel.querySelectorAll<HTMLElement>('a[href],button:not(:disabled),[tabindex]:not([tabindex="-1"])')).filter(el=>el.tabIndex>=0&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden');
@@ -156,7 +158,7 @@ function App(){
   return()=>{
    document.removeEventListener('keydown',onKey);
    document.body.style.overflow=oldOverflow;
-   if(window.matchMedia('(max-width:760px)').matches)toggle?.focus({preventScroll:true});
+   if(toggle?.isConnected&&window.matchMedia('(max-width:760px)').matches&&!document.querySelector('dialog[open]'))toggle.focus({preventScroll:true});
   };
  },[navOpen]);
  

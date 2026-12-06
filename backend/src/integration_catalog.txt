@@ -9,7 +9,7 @@ GET /classes/{id}/invites|List class invitation links and usage limits||
 POST /classes/{id}/invites|Create an invitation; optionally require approval and set expiry or usage limit|expires_at:datetime,max_uses:integer,approval:boolean|
 PATCH /classes/{id}/invites/{token}|Enable or disable a class invitation|enabled:boolean!|
 POST /join/{token}|Join a class using its invitation token. This may change your membership.||
-GET /admin/users|List platform users and their roles||
+GET /admin/users|List platform users and their roles. Set page_size to paginate and use next_offset for the next request.||page_size:integer,offset:integer
 POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!,confirm_username:string,expected_role:admin/teacher/student|
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
@@ -44,7 +44,7 @@ POST /admin/storage/{id}/test|Test read/write, byte ranges, multipart and signed
 POST /admin/storage/default|Change the default storage provider for new files; null selects local storage|provider_id:nullableuuid!|
 GET /classes/{class}/construction|Read the course construction metrics and current revision||
 PATCH /classes/{class}/construction|Save course construction metrics using the current revision|credits:number!,strict:boolean!,version:integer!,records:array!|
-GET /classes/{class}/teaching-drafts|List AI-generated teaching drafts||
+GET /classes/{class}/teaching-drafts|List AI-generated teaching drafts. Set page_size to paginate and use next_offset for the next request.||page_size:integer,offset:integer
 POST /classes/{class}/teaching-drafts|Generate a teaching draft for teacher review|kind:string!,instructions:string,source_ids:uuidarray|
 POST /classes/{class}/teaching-render|Render teaching draft sections for preview|sections:array!|
 GET /classes/{class}/teaching-drafts/{draft}|Read a teaching draft and its revision||
@@ -64,7 +64,7 @@ GET /classes/{id}/collections|List collections linked to a teaching class||
 POST /classes/{id}/collections|Link or update a shared collection in a class|collection_id:uuid!,position:integer,open_at:datetime,allow_download:boolean|
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
-GET /assets/recycle|List files in the accessible recycle bin||
+GET /assets/recycle|List files in the accessible recycle bin. Set page_size to paginate and use next_offset for the next request.||page_size:integer,offset:integer
 GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string,page_size:integer,sort:title/kind/scope/deleted,direction:asc/desc,restorable:boolean
 POST /recycle-bin/{kind}/{id}/restore|Restore an item from the recycle bin; restore its parent collection first when necessary||
 POST /recycle-bin/restore-batch|Restore up to 100 selected entries in dependency order; returns per-item results|items:recycleentryarray!|
