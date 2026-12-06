@@ -131,6 +131,7 @@ fn sensitive_management(path: &str) -> bool {
                 "settings"
                     | "transfer"
                     | "copy"
+                    | "delete"
                     | "members"
                     | "invites"
                     | "collections"
@@ -914,6 +915,7 @@ mod tests {
             "/course-templates",
             "/course-templates/123/instantiate",
             "/me/local-credentials/password",
+            "/classes/123/delete",
         ] {
             assert!(sensitive_management(path), "{path}");
         }

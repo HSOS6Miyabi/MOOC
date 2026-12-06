@@ -21,14 +21,14 @@ pub fn routes() -> Router<Arc<App>> {
 
 const VISIBLE: &str = r#"
     (
-        (r.kind='asset' AND (r.owner_id=$1 OR $2))
+        (r.kind IN ('asset','class') AND (r.owner_id=$1 OR $2))
         OR (r.kind='conversation' AND r.owner_id=$1 AND ($2 OR EXISTS(
             SELECT 1 FROM members m WHERE m.class_id=r.class_id AND m.user_id=$1 AND m.status='active'
         )))
         OR (r.collection_id IS NOT NULL AND ($2 OR r.owner_id=$1 OR EXISTS(
             SELECT 1 FROM collaborators x WHERE x.collection_id=r.collection_id AND x.user_id=$1
         )))
-        OR (r.class_id IS NOT NULL AND r.kind<>'conversation' AND ($2 OR EXISTS(
+        OR (r.class_id IS NOT NULL AND r.kind NOT IN ('conversation','class') AND ($2 OR EXISTS(
             SELECT 1 FROM members m WHERE m.class_id=r.class_id AND m.user_id=$1 AND m.status='active'
                 AND (m.role='teacher' OR (r.kind='comment' AND r.owner_id=$1))
         )))
@@ -36,6 +36,7 @@ const VISIBLE: &str = r#"
 "#;
 
 const KINDS: &[&str] = &[
+    "class",
     "collection",
     "item",
     "comment",
@@ -123,6 +124,18 @@ async fn restore(
     let admin = user.platform_role == "admin";
     if kind == "conversation" {
         crate::assistant::permitted(&app, &user).await?;
+    }
+    if kind == "class" {
+        let restored: bool = sqlx::query_scalar("SELECT restore_teaching_class($1,$2,$3)")
+            .bind(id)
+            .bind(user.id)
+            .bind(admin)
+            .fetch_one(&app.db)
+            .await?;
+        if !restored {
+            return Err(missing());
+        }
+        return Ok(Json(json!({"ok":true})));
     }
     if kind == "asset" {
         let restored: bool = sqlx::query_scalar("SELECT restore_asset_tree($1,$2,$3)")

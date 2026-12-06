@@ -64,7 +64,7 @@ async fn create(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
         .await?;
-    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM classes WHERE id=$1) AND ($3 OR EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND role='teacher' AND status='active')) AND NOT EXISTS(SELECT 1 FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND NOT c.deleted AND NOT ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2)))")
+    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM classes WHERE id=$1 AND deleted_at IS NULL) AND ($3 OR EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND role='teacher' AND status='active')) AND NOT EXISTS(SELECT 1 FROM class_collections cc JOIN collections c ON c.id=cc.collection_id WHERE cc.class_id=$1 AND NOT c.deleted AND NOT ($3 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2)))")
         .bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_one(&mut *tx).await?;
     if !allowed {
         return Err(bad("制作模板需要教学班及全部所含课程集、资料集的管理权限"));

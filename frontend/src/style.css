@@ -761,6 +761,68 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:1000px){.announcement-audience{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.grade-level-row{gap:8px}.grade-level-row label{font-size:.75rem}.grade-level-row button{padding:8px 6px}.notification-entry .section-actions{gap:8px}.notification-entry .section-actions>button{min-height:38px}}
 
+/* Academic administration */
+.academic-dialog { max-width: 860px; width: min(860px, 100%); }
+.academic-dialog .table-scroll { max-height: 320px; }
+.academic-gradebook { max-height: 65vh; }
+.academic-gradebook th { position: sticky; top: 0; z-index: 1; }
+.academic-gradebook td, .academic-gradebook th { min-width: 112px; white-space: normal; }
+.academic-gradebook td:first-child, .academic-gradebook th:first-child { min-width: 150px; }
+.academic-gradebook td small { display: block; }
+
+.academic-account-preview { border: 1px solid #e2e8f0; padding: 12px; border-radius: 8px; }
+.academic-account-preview ul { margin: 8px 0 0; padding-left: 20px; max-height: 150px; overflow-y: auto; overflow-wrap: anywhere; }
+.academic-account-preview li { padding: 3px 0; }
+
+.modal.academic-import-modal { width: min(860px, calc(100vw - 28px)); }
+.academic-import-modal .dialog { max-width: 100%; }
+.academic-import-modal .table-scroll { max-height: min(320px, 38vh); }
+.academic-import-modal td { overflow-wrap: anywhere; }
+.academic-select-cell { width: 44px; }
+.academic-member-form textarea { flex: 1 1 300px; min-width: 0; resize: vertical; }
+.academic-member-form select { width: auto; flex: 0 1 180px; }
+.academic-gradebook { overflow: auto; }
+.academic-gradebook td:first-child, .academic-gradebook th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; box-shadow: 1px 0 #e5eaf2; }
+.academic-gradebook th:first-child { top: 0; background: #f5f7fb; z-index: 2; }
+.academic-gradebook th { overflow-wrap: anywhere; max-width: 220px; }
+@media(min-width:1101px) { .class-directory-filters { grid-template-columns: minmax(220px,2fr) repeat(4,minmax(116px,1fr)); } .class-directory-filters>span { grid-column:1/-1; padding:0; } }
+@media(max-width:760px) {
+ .modal.academic-import-modal .dialog { padding: 16px; }
+ .admin-records .responsive-record-table td.academic-select-cell { display: flex; align-items:center; gap:10px; width:100%; }
+ .academic-member-form { align-items:stretch; }
+ .academic-member-form textarea { flex:1 1 100%; width:100%; }
+ .academic-member-form select { flex:1 1 140px; }
+ .academic-gradebook td:first-child,.academic-gradebook th:first-child { min-width:115px; max-width:140px; overflow-wrap:anywhere; }
+}
+
+.academic-member-select-all { display:inline-flex; align-items:center; margin:0; gap:8px; }
+.academic-member-records .member-table td:nth-child(3) { white-space:normal; }
+.academic-member-records .member-table td:nth-child(2) { min-width:100px; }
+@media(max-width:760px) {
+ .academic-import-modal .table-scroll { max-height:min(220px,24vh); }
+ .academic-member-records .member-table td { white-space:normal; }
+ .academic-member-records .responsive-record-table td.academic-select-cell { grid-column:2; grid-row:1; flex-direction:row; justify-content:flex-end; align-items:center; padding:0; }
+ .academic-member-records td[data-label="姓名"] { grid-column:1; grid-row:1; font-weight:650; }
+ .academic-member-records td[data-label="账号 / 学号"] { grid-column:1/-1; }
+ .academic-member-records td[data-label="操作"]:has(.row-actions:empty) { display:none; }
+ .academic-member-select-all { min-height:40px; }
+}
+
+@media(max-width:760px) {
+ .page-heading:has(.class-directory-actions)>div:first-child { flex:1 1 100%; }
+ .page-heading:has(.class-directory-actions)>.heading-actions { width:100%; flex:1 1 100%; }
+ .class-directory-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:6px; }
+ .class-directory-actions button { min-width:0; min-height:44px; padding:9px 6px; font-size:13px; white-space:normal; }
+ .class-directory-actions button svg { flex-shrink:0; width:16px; }
+ .academic-user-toolbar>.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
+ .academic-user-toolbar>.actions button { min-height:44px; }
+ .admin-records:not(.academic-member-records) td.academic-select-cell { flex-direction:row; justify-content:flex-end; align-items:center; }
+}
+@media(max-width:350px) {
+ .class-directory-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .class-directory-actions button:first-child { grid-column:1/-1; }
+}
+
 /* User identity and avatar editing */
 .user-avatar{display:inline-grid;place-items:center;position:relative;overflow:hidden;flex:none;vertical-align:middle;line-height:1;font-weight:600;isolation:isolate}
 .user-avatar img{display:block;width:100%;height:100%;max-width:none;object-fit:cover;image-rendering:auto;border-radius:50%;user-select:none}

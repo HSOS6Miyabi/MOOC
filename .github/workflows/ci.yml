@@ -703,6 +703,15 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: node frontend/tests/security_admin_e2e.cjs
+      - name: Verify academic management and desktop and mobile interfaces
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+          SMARTCOURSE_VISUAL_PREVIEW: '1'
+        run: |
+          node --experimental-strip-types --test frontend/tests/user_import.test.mjs
+          node frontend/tests/academic_management_e2e.cjs
       - name: Verify site branding and image safety
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

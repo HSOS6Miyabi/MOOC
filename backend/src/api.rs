@@ -65,6 +65,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::notifications::routes())
         .merge(crate::ai_management::routes())
         .merge(crate::security::routes())
+        .merge(crate::management::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -295,7 +296,7 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE $2 OR m.user_id IS NOT NULL ORDER BY c.created_at DESC LIMIT 200")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL) ORDER BY c.created_at DESC LIMIT 200")
         .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }

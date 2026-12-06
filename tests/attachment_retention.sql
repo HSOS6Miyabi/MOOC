@@ -272,3 +272,86 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+BEGIN;
+DO $$
+DECLARE
+    v_admin uuid := gen_random_uuid();
+    v_teacher uuid := gen_random_uuid();
+    v_student uuid := gen_random_uuid();
+    v_other uuid := gen_random_uuid();
+    v_class uuid;
+    v_copy uuid;
+    v_org uuid;
+    v_year uuid;
+    v_term uuid;
+    v_assessment uuid := gen_random_uuid();
+    v_asset_collection uuid := gen_random_uuid();
+    v_result jsonb;
+    v_joined timestamptz;
+BEGIN
+    INSERT INTO users(id,username,display_name,platform_role) VALUES
+        (v_admin,'academic-test-admin','Admin','admin'),
+        (v_teacher,'academic-test-teacher','Teacher','teacher'),
+        (v_student,'academic-test-student','Student','student'),
+        (v_other,'academic-test-other','Other','teacher');
+    v_result := management_command(v_admin,'catalog',NULL,'{"kind":"college","name":"Academic test"}');
+    v_org := (v_result->'ids'->>0)::uuid;
+    v_result := management_command(v_admin,'catalog',NULL,'{"kind":"year","name":"Academic test year","starts_on":"2098-01-01","ends_on":"2098-12-31"}');
+    v_year := (v_result->'ids'->>0)::uuid;
+    v_result := management_command(v_admin,'catalog',NULL,jsonb_build_object('kind','term','name','Term','parent_id',v_year,'starts_on','2098-01-01','ends_on','2098-06-30'));
+    v_term := (v_result->'ids'->>0)::uuid;
+    BEGIN
+        PERFORM management_command(v_admin,'user_import',NULL,'{"rows":[{"username":"academic-test-import","display_name":"Import"},{"username":"academic-test-import","display_name":"Duplicate"}]}');
+        RAISE EXCEPTION 'Duplicate user import should fail';
+    EXCEPTION WHEN SQLSTATE 'MO003' THEN NULL;
+    END;
+    IF EXISTS(SELECT 1 FROM users WHERE username='academic-test-import') THEN RAISE EXCEPTION 'Import must roll back'; END IF;
+    PERFORM management_command(v_admin,'user_import',NULL,'{"rows":[{"username":"academic-test-import","display_name":"Import","student_no":"001"}]}');
+    PERFORM management_command(v_admin,'user_bulk',NULL,jsonb_build_object('user_ids',jsonb_build_array(v_student),'organization_id',v_org,'enabled',false,'confirm_accounts',jsonb_build_array(jsonb_build_object('id',v_student,'username','academic-test-student','expected_role','student','expected_enabled',true))));
+    IF EXISTS(SELECT 1 FROM users WHERE id=v_student AND enabled) THEN RAISE EXCEPTION 'Account disable failed'; END IF;
+    PERFORM management_command(v_admin,'user_bulk',NULL,jsonb_build_object('user_ids',jsonb_build_array(v_student),'enabled',true,'confirm_accounts',jsonb_build_array(jsonb_build_object('id',v_student,'username','academic-test-student','expected_role','student','expected_enabled',false))));
+    v_result := management_command(v_teacher,'classes_bulk',NULL,jsonb_build_object('rows',jsonb_build_array(jsonb_build_object('name','Academic class','period_id',v_term,'organization_id',v_org))));
+    v_class := (v_result->'ids'->>0)::uuid;
+    PERFORM management_command(v_teacher,'members_bulk',v_class,'{"rows":[{"username":"academic-test-student","status":"pending"}]}');
+    PERFORM management_command(v_teacher,'members_bulk',v_class,'{"rows":[{"username":"academic-test-student","status":"active","approve_only":true}]}');
+    SELECT joined_at INTO v_joined FROM members WHERE class_id=v_class AND user_id=v_student;
+    INSERT INTO collections(id,owner_id,kind,name,published) VALUES(v_asset_collection,v_teacher,'course','Shared course',true);
+    INSERT INTO class_collections(class_id,collection_id) VALUES(v_class,v_asset_collection);
+    INSERT INTO question_bank(id,class_id,spec) VALUES(gen_random_uuid(),v_class,'{"prompt":"Question"}');
+    INSERT INTO assessments(id,class_id,title,mode,config,questions,published) VALUES
+        (v_assessment,v_class,'Homework','homework','{"score_policy":"highest"}','[{"id":"q","points":10}]',true);
+    INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES
+        (gen_random_uuid(),v_assessment,v_student,'graded','[{"id":"q","points":10}]',9,now(),now()-interval '1 hour','academic-test'),
+        (gen_random_uuid(),v_assessment,v_student,'graded','[{"id":"q","points":10}]',5,now(),now(),'academic-test');
+    v_result := class_gradebook(v_class);
+    IF (v_result->'students'->0->>'total_score')::double precision IS DISTINCT FROM 9.0 THEN RAISE EXCEPTION 'Gradebook must choose highest grade: %',v_result; END IF;
+    v_result := management_command(v_teacher,'class_copy',v_class,jsonb_build_object('name','Academic copy','period_id',v_term));
+    v_copy := (v_result->'ids'->>0)::uuid;
+    IF NOT EXISTS(SELECT 1 FROM assessments WHERE class_id=v_copy AND NOT published)
+        OR NOT EXISTS(SELECT 1 FROM question_bank WHERE class_id=v_copy)
+        OR EXISTS(SELECT 1 FROM members WHERE class_id=v_copy AND role='student') THEN
+        RAISE EXCEPTION 'Class copy must retain teaching content, not students';
+    END IF;
+    PERFORM management_command(v_teacher,'class_transfer',v_class,'{"username":"academic-test-other"}');
+    PERFORM management_command(v_teacher,'collection_transfer',v_asset_collection,'{"username":"academic-test-other","retain_collaboration":true}');
+    BEGIN
+        PERFORM management_command(v_teacher,'class_delete',v_class,'{}');
+        RAISE EXCEPTION 'Former owner should not delete the class';
+    EXCEPTION WHEN SQLSTATE 'MO004' THEN NULL;
+    END;
+    PERFORM management_command(v_other,'class_delete',v_class,'{}');
+    IF EXISTS(SELECT 1 FROM members WHERE class_id=v_class AND status='active') THEN RAISE EXCEPTION 'Deleted class must disable member access'; END IF;
+    IF NOT EXISTS(SELECT 1 FROM content_recycle_entries WHERE kind='class' AND id=v_class) THEN RAISE EXCEPTION 'Class must appear in recycle bin'; END IF;
+    IF restore_teaching_class(v_class,v_teacher,false) OR NOT restore_teaching_class(v_class,v_other,false) THEN RAISE EXCEPTION 'Class restoration permissions failed'; END IF;
+    IF NOT EXISTS(SELECT 1 FROM members WHERE class_id=v_class AND user_id=v_student AND status='active' AND joined_at=v_joined) THEN RAISE EXCEPTION 'Restoration must retain original membership'; END IF;
+    PERFORM management_command(v_other,'class_delete',v_class,'{}');
+    UPDATE classes SET deleted_at=now()-interval '91 days' WHERE id=v_class;
+    PERFORM maintain_class_retention(90);
+    PERFORM maintain_asset_retention(24,90);
+    IF NOT EXISTS(SELECT 1 FROM classes WHERE id=v_class AND purged_at IS NOT NULL) OR restore_teaching_class(v_class,v_other,false) THEN RAISE EXCEPTION 'Expired teaching class cannot be restored'; END IF;
+    IF NOT EXISTS(SELECT 1 FROM class_collections WHERE class_id=v_copy AND collection_id=v_asset_collection) THEN RAISE EXCEPTION 'Shared collection association must be preserved'; END IF;
+    RAISE NOTICE 'Academic administration: catalog, atomic import, bulk users, members, gradebook, copy, ownership, recycle and expiry passed';
+END;
+$$;
+ROLLBACK;

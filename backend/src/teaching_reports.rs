@@ -82,7 +82,7 @@ fn scope(body: &Value) -> Result<Option<Uuid>> {
 }
 
 async fn validate_scope(app: &App, class: Option<Uuid>, zone: &str) -> Result<()> {
-    let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=$1) AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM classes WHERE id=$2))")
+    let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=$1) AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM classes WHERE id=$2 AND deleted_at IS NULL))")
         .bind(zone).bind(class).fetch_one(&app.db).await?;
     if !valid || zone.len() > 100 {
         return Err(bad("时区或教学班无效"));
@@ -92,7 +92,7 @@ async fn validate_scope(app: &App, class: Option<Uuid>, zone: &str) -> Result<()
 
 async fn schedules(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('class_name',c.name,'due',(s.next_end::timestamp AT TIME ZONE s.time_zone)<=now()) FROM teaching_report_schedules s LEFT JOIN classes c ON c.id=s.class_id ORDER BY s.created_at DESC,s.id")
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('class_name',c.name,'due',c.deleted_at IS NULL AND (s.next_end::timestamp AT TIME ZONE s.time_zone)<=now()) FROM teaching_report_schedules s LEFT JOIN classes c ON c.id=s.class_id ORDER BY s.created_at DESC,s.id")
         .fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -138,7 +138,7 @@ async fn update_schedule(
         .as_bool()
         .ok_or_else(|| bad("请选择是否启用定期报表"))?;
     let mut tx = app.db.begin().await?;
-    let result = sqlx::query("UPDATE teaching_report_schedules SET enabled=$2 WHERE id=$1 AND (period<>'semester' OR NOT $2 OR NOT EXISTS(SELECT 1 FROM teaching_reports r WHERE r.schedule_id=$1))")
+    let result = sqlx::query("UPDATE teaching_report_schedules SET enabled=$2 WHERE id=$1 AND (NOT $2 OR class_id IS NULL OR EXISTS(SELECT 1 FROM classes c WHERE c.id=class_id AND c.deleted_at IS NULL)) AND (period<>'semester' OR NOT $2 OR NOT EXISTS(SELECT 1 FROM teaching_reports r WHERE r.schedule_id=$1))")
         .bind(id).bind(enabled).execute(&mut *tx).await?;
     if result.rows_affected() != 1 {
         return Err(bad("计划不存在或该学期报表已生成"));
@@ -185,7 +185,11 @@ async fn detail(
         .bind(id).fetch_optional(&app.db).await?.ok_or_else(missing)?;
     // Resolve current avatars without changing the historical report snapshot.
     let mut users = Vec::<Uuid>::new();
-    for (section, key) in [("students", "user_id"), ("teachers", "id"), ("classes", "owner_id")] {
+    for (section, key) in [
+        ("students", "user_id"),
+        ("teachers", "id"),
+        ("classes", "owner_id"),
+    ] {
         if let Some(entries) = row["payload"][section].as_array() {
             users.extend(
                 entries
@@ -197,10 +201,11 @@ async fn detail(
     }
     users.sort_unstable();
     users.dedup();
-    row["avatar_assets"] = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id),'{}'::jsonb) FROM users WHERE id=ANY($1) AND avatar_asset_id IS NOT NULL")
+    let avatars: Value = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id),'{}'::jsonb) FROM users WHERE id=ANY($1) AND avatar_asset_id IS NOT NULL")
         .bind(&users)
         .fetch_one(&app.db)
         .await?;
+    row["avatar_assets"] = avatars;
     Ok(Json(row))
 }
 
@@ -273,7 +278,7 @@ pub async fn generate_due(app: &App) -> Result<()> {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
             .await?;
-        let schedule: Option<Schedule> = sqlx::query_as("SELECT id,name,period,class_id,time_zone,next_start,next_end FROM teaching_report_schedules WHERE enabled AND (next_end::timestamp AT TIME ZONE time_zone)<=now() ORDER BY next_end,id FOR UPDATE SKIP LOCKED LIMIT 1")
+        let schedule: Option<Schedule> = sqlx::query_as("SELECT id,name,period,class_id,time_zone,next_start,next_end FROM teaching_report_schedules WHERE enabled AND (class_id IS NULL OR EXISTS(SELECT 1 FROM classes c WHERE c.id=class_id AND c.deleted_at IS NULL)) AND (next_end::timestamp AT TIME ZONE time_zone)<=now() ORDER BY next_end,id FOR UPDATE SKIP LOCKED LIMIT 1")
             .fetch_optional(&mut *tx).await?;
         let Some(schedule) = schedule else {
             tx.rollback().await?;

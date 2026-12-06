@@ -3,7 +3,7 @@ WITH visible_classes AS (
            CASE WHEN $2 THEN 'admin' ELSE m.role END AS my_role
     FROM classes c
     LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active'
-    WHERE NOT c.archived AND ($2 OR m.user_id IS NOT NULL)
+    WHERE c.deleted_at IS NULL AND NOT c.archived AND ($2 OR m.user_id IS NOT NULL)
 ), visible_assessments AS (
     SELECT a.id, a.class_id, a.title, a.mode, a.published, a.config, v.my_role
     FROM assessments a

@@ -1,7 +1,7 @@
 WITH
 class_scope AS MATERIALIZED (
     SELECT c.id,c.name,c.owner_id,c.archived,c.created_at FROM classes c
-    WHERE ($3::uuid IS NULL OR c.id=$3) AND c.created_at<$2
+    WHERE ($3::uuid IS NULL OR c.id=$3) AND c.created_at<$2 AND c.deleted_at IS NULL
 ),
 roster AS MATERIALIZED (
     SELECT m.class_id,m.user_id,m.role,m.joined_at,u.display_name,u.department,u.student_no

@@ -591,6 +591,93 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $filteredAssessmentSummary = @($filteredStatistics.Json.assessments | Where-Object { $_.id -eq $latestAssessmentId })[0]
     Assert-True ([int]$filteredAssessmentSummary.expected_students -eq 1) 'statistics keep the expected student count even when the filtered student has no submission'
 
+    $examSummary = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true" -Cookie $teacherCookie
+    Assert-Status $examSummary 200 'teacher reads server-side assessment summary'
+    Assert-True (@($examSummary.Json.attempts).Count -eq 2 -and $examSummary.Json.attempt_count -eq 2 -and $examSummary.Json.scores.average -eq 50) 'summary selects configured scores and computes exact aggregate'
+    Assert-True (@($examSummary.Json.questions).Count -eq 2 -and @($examSummary.Json.questions | Where-Object { $_.id -eq 'score-policy-choice' }).Count -eq 2) 'same question identifiers in different assessments remain separate'
+    Assert-True (@($examSummary.Json.attempts | Where-Object { $_.ContainsKey('grading') -or $_.ContainsKey('questions') }).Count -eq 0) 'compact attempt rows omit detailed grading and questions'
+    $searchSummary = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&search=Student%20A" -Cookie $teacherCookie
+    Assert-Status $searchSummary 200 'teacher filters all assessment aggregates by student name'
+    Assert-True ($searchSummary.Json.attempt_count -eq 1 -and $searchSummary.Json.scores.average -eq 100 -and @($searchSummary.Json.assessments | Where-Object { $_.expected_students -ne 1 }).Count -eq 0) 'search filters counts scores and assessment denominators consistently'
+    $examFiltered = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$highestAssessmentId" -Cookie $teacherCookie
+    Assert-Status $examFiltered 200 'teacher filters summary by assessment'
+    Assert-True (@($examFiltered.Json.assessment_choices).Count -eq 2 -and @($examFiltered.Json.assessments).Count -eq 1 -and @($examFiltered.Json.student_choices).Count -eq 2) 'filtering preserves all authorized selector options'
+    $allExamSummary = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&selected_only=false&limit=1" -Cookie $teacherCookie
+    Assert-Status $allExamSummary 200 'teacher requests all attempts with one row per page'
+    Assert-True ($allExamSummary.Json.attempt_count -eq 4 -and @($allExamSummary.Json.attempts).Count -eq 1) 'pagination is independent of total scored attempts'
+    $nextExamPage = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&selected_only=false&view=attempts&offset=1&limit=1" -Cookie $teacherCookie
+    Assert-Status $nextExamPage 200 'teacher reads next attempt page'
+    Assert-True ($nextExamPage.Json.attempt_count -eq 4 -and $nextExamPage.Json.attempts[0].id -ne $allExamSummary.Json.attempts[0].id) 'attempt page does not repeat previous row'
+    $examExport = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&selected_only=false&view=export&limit=1" -Cookie $teacherCookie
+    Assert-Status $examExport 200 'teacher exports all matching compact attempts'
+    Assert-True (@($examExport.Json.attempts).Count -eq 4) 'export includes all matching rows rather than only one page'
+    $invalidExamDates = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&from=2026-01-02T00:00:00Z&until=2026-01-01T00:00:00Z" -Cookie $teacherCookie
+    Assert-Status $invalidExamDates 400 'assessment statistics reject reversed dates'
+    $studentCompactExam = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&view=export" -Cookie $studentACookie
+    Assert-Status $studentCompactExam 403 'compact assessment export remains teacher-only'
+
+    # Only assigned students are expected to submit while an enabled roster limits access.
+    $rosterExamId = [guid]::NewGuid().ToString()
+    $rosterPolicyId = [guid]::NewGuid().ToString()
+    $rosterAttemptId = [guid]::NewGuid().ToString()
+    try {
+        Invoke-DbSql -Sql @"
+BEGIN;
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$rosterExamId','$classId','Roster attendance fixture','exam','{}','[{"id":"roster-q","type":"single","prompt":"Roster question","points":1}]',true);
+INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by)
+VALUES('$rosterPolicyId','$rosterExamId',now()-interval '2 days',now()-interval '1 day','$teacherId');
+INSERT INTO secure_exam_participants(policy_id,user_id) VALUES('$rosterPolicyId','$studentAId');
+COMMIT;
+"@ | Out-Null
+        $rosterStats = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $rosterStats 200 'read attendance for a completed roster examination'
+        Assert-True ($rosterStats.Json.assessments[0].expected_students -eq 1 -and $rosterStats.Json.assessments[0].submitted -eq 0) 'only assigned student is expected to submit'
+        $unassignedStats = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId&student_id=$studentBId" -Cookie $teacherCookie
+        Assert-Status $unassignedStats 200 'filter roster examination by an unassigned student'
+        Assert-True ($unassignedStats.Json.assessments[0].expected_students -eq 0) 'unassigned student is not counted as absent'
+        $legacyRoster = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $legacyRoster 200 'legacy assessment statistics retain correct roster attendance'
+        Assert-True ($legacyRoster.Json.assessments[0].expected_students -eq 1) 'legacy and summary attendance agree'
+        $rosterGrades = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/grade-calculation" -Cookie $teacherCookie
+        Assert-Status $rosterGrades 200 'calculate comprehensive grades after the roster deadline'
+        $assignedGrade = @($rosterGrades.Json.items | Where-Object { $_.id -eq $studentAId })[0]
+        $unassignedGrade = @($rosterGrades.Json.items | Where-Object { $_.id -eq $studentBId })[0]
+        $assignedExam = @($assignedGrade.categories | Where-Object { $_.mode -eq 'exam' })[0]
+        $unassignedExam = @($unassignedGrade.categories | Where-Object { $_.mode -eq 'exam' })[0]
+        Assert-True ($assignedExam.absent -eq 1 -and $assignedExam.pending -eq 0 -and $assignedExam.average -eq 0) 'roster end time determines missing examination grade'
+        Assert-True ($unassignedExam.absent -eq 0 -and $unassignedExam.pending -eq 0 -and $null -eq $unassignedExam.average) 'unassigned student has no examination penalty'
+        Invoke-DbSql -Sql "UPDATE secure_exams SET enabled=false WHERE id='$rosterPolicyId';" | Out-Null
+        $openRoster = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $openRoster 200 'read attendance after releasing the roster restriction'
+        Assert-True ($openRoster.Json.assessments[0].expected_students -eq 2) 'released roster returns to class-wide participation'
+        Invoke-DbSql -Sql @"
+BEGIN;
+UPDATE secure_exams SET enabled=true WHERE id='$rosterPolicyId';
+INSERT INTO attempts(id,assessment_id,user_id,status,questions,grading,score,deadline,started_at,submitted_at,session_token)
+VALUES('$rosterAttemptId','$rosterExamId','$studentBId','graded','[{"id":"roster-q","type":"single","prompt":"Roster question","points":1}]','{"roster-q":{"status":"graded","score":1,"max_score":1}}',1,now()-interval '3 days',now()-interval '4 days',now()-interval '3 days','fixture');
+COMMIT;
+"@ | Out-Null
+        $historicalRoster = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $historicalRoster 200 'read attendance including an earlier submitted attempt'
+        Assert-True ($historicalRoster.Json.assessments[0].expected_students -eq 2 -and $historicalRoster.Json.assessments[0].submitted -eq 1) 'earlier submissions remain represented after roster changes'
+        $historicalGrades = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/grade-calculation" -Cookie $teacherCookie
+        Assert-Status $historicalGrades 200 'read earlier examination grade outside current roster'
+        $historicalStudent = @($historicalGrades.Json.items | Where-Object { $_.id -eq $studentBId })[0]
+        $historicalExam = @($historicalStudent.categories | Where-Object { $_.mode -eq 'exam' })[0]
+        Assert-True ($historicalExam.graded -eq 1 -and $historicalExam.average -eq 100 -and $historicalExam.absent -eq 0) 'earlier graded work remains included'
+    }
+    finally {
+        Invoke-DbSql -Sql @"
+BEGIN;
+DELETE FROM attempts WHERE id='$rosterAttemptId';
+DELETE FROM secure_exam_participants WHERE policy_id='$rosterPolicyId';
+DELETE FROM secure_exams WHERE id='$rosterPolicyId';
+DELETE FROM assessments WHERE id='$rosterExamId';
+COMMIT;
+"@ | Out-Null
+    }
+
     $collaboratorAdd = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName }
     Assert-Status $collaboratorAdd 200 'collection owner adds a teacher collaborator'
     $collaboratorList = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $collaboratorCookie
@@ -741,6 +828,30 @@ COMMIT;
         $payloadBytes = [System.Text.Encoding]::UTF8.GetByteCount($large.Text)
         Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $payloadBytes -lt 1048576) 'large statistics response stays below five seconds and one MiB'
         Write-Output ("Learning statistics scale: students=1000 courses=100 progress=100000 events=300000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$payloadBytes)
+        $scaleExamId = [guid]::NewGuid().ToString()
+        Invoke-DbSql -Sql @"
+BEGIN;
+INSERT INTO assessments(id,class_id,title,mode,config,published)
+VALUES('$scaleExamId','$scaleClass','Scale assessment','homework','{"score_policy":"latest"}'::jsonb,true);
+INSERT INTO attempts(id,assessment_id,user_id,status,questions,grading,score,deadline,session_token,submitted_at)
+SELECT gen_random_uuid(),'$scaleExamId',m.user_id,'graded',
+    (SELECT jsonb_agg(jsonb_build_object('id','q'||q,'type','single','prompt','Question '||q,'points',1,'topics',jsonb_build_array('Topic '||q))) FROM generate_series(1,20) q),
+    (SELECT jsonb_object_agg('q'||q,jsonb_build_object('status','graded','score',1,'max_score',1,'comment',repeat('x',300))) FROM generate_series(1,20) q),
+    20,now()+interval '1 day',gen_random_uuid()::text,now()
+FROM members m CROSS JOIN generate_series(1,5) n
+WHERE m.class_id='$scaleClass' AND m.role='student';
+COMMIT;
+"@ | Out-Null
+        $watch.Restart()
+        $largeExam = Invoke-Api -Method GET -Path "/api/v1/classes/$scaleClass/assessment-statistics?summary=true&selected_only=false" -Cookie $teacherCookie
+        $watch.Stop()
+        Assert-Status $largeExam 200 'compact exam statistics for 5000 attempts and 100000 graded questions'
+        Assert-True ($largeExam.Json.attempt_count -eq 5000 -and @($largeExam.Json.attempts).Count -eq 50 -and $largeExam.Json.scores.scored_count -eq 5000 -and $largeExam.Json.scores.average -eq 100) 'large assessment summary counts all attempts with correct scores'
+        Assert-True (@($largeExam.Json.questions).Count -eq 20 -and @($largeExam.Json.questions | Where-Object { $_.count -ne 5000 -or $_.rate -ne 100 }).Count -eq 0) 'large question summary preserves exact counts'
+        Assert-True (@($largeExam.Json.scatter).Count -le 2000 -and $largeExam.Json.assessments[0].submitted -eq 1000 -and $largeExam.Json.assessments[0].expected_students -eq 1000) 'scatter is bounded and participation counts distinct students'
+        $examBytes = [System.Text.Encoding]::UTF8.GetByteCount($largeExam.Text)
+        Assert-True ($watch.Elapsed.TotalMilliseconds -lt 5000 -and $examBytes -lt 1048576) 'large assessment summary responds within five seconds and one MiB'
+        Write-Output ("Assessment statistics scale: students=1000 attempts=5000 grades=100000 latency_ms={0:N2} response_bytes={1}" -f $watch.Elapsed.TotalMilliseconds,$examBytes)
         $filtered = Invoke-Api -Method GET -Path "/api/v1/classes/$scaleClass/statistics?summary=true&chapter=First&search=Scale%20Student%201000" -Cookie $teacherCookie
         Assert-Status $filtered 200 'large statistics apply chapter and student search together'
         Assert-True (@($filtered.Json.students).Count -eq 1 -and @($filtered.Json.courses).Count -eq 50 -and $filtered.Json.students[0].active_seconds -eq 4500 -and $filtered.Json.students[0].completed -eq 25 -and $filtered.Json.daily[0].active_seconds -eq 1500) 'all summaries and daily activity honor the same filters'
@@ -748,6 +859,8 @@ COMMIT;
     finally {
         Invoke-DbSql -Sql @"
 BEGIN;
+DELETE FROM attempts WHERE assessment_id IN (SELECT id FROM assessments WHERE class_id='$scaleClass');
+DELETE FROM assessments WHERE class_id='$scaleClass';
 DELETE FROM learning_events WHERE class_id='$scaleClass';
 DELETE FROM progress WHERE class_id='$scaleClass';
 DELETE FROM items WHERE collection_id='$scaleCollection';

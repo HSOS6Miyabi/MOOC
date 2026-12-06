@@ -46,6 +46,17 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 
 设置 `summary=true` 获取服务端汇总结果，支持附加的 `chapter`（章节名称）和 `search`（学生姓名或学号）筛选。返回 `students`、`courses`、`daily`、`total_courses`、`can_manage` 和可访问的 `student_choices`、`course_choices`。默认返回原有明细格式。学生仅能读取个人统计，教师和管理员按教学班权限读取统计。
 
+考核统计 `GET /classes/{class}/assessment-statistics` 支持 `assessment_id`、`student_id`、`from`、`until` 参数，仅对具有教学班管理权限的用户开放。设置 `summary=true` 获取服务端汇总结果，统计范围为已发布且未删除的考核、当前有效学生及已结束的作答，附加参数如下：
+
+| 参数 | 说明 |
+| --- | --- |
+| `view` | `overview`（默认）：汇总指标、分布、筛选选项及分页明细；`attempts`：作答明细及总数；`export`：当前筛选范围内的全部精简作答记录 |
+| `search` | 按学生姓名或学号搜索，最多使用 200 个字符 |
+| `selected_only` | 默认为 true，按考核配置选取最高成绩或最近一次作答；false 统计所有已结束的作答 |
+| `offset`、`limit` | 分页偏移量及条数，默认 0、50；条数为 1 至 200，导出不受分页范围限制 |
+
+汇总包含 `assessment_choices`、`student_choices`、`assessments`、`scores`、`questions`、`topics`、`events`、`scatter`、`attempts` 和 `attempt_count` 等字段。题目按所属考核及试题内容统计，散点最多返回 2,000 份等距抽样作答。已启用安全考试名单时，预计提交人数按名单及已有作答记录中的当前有效学生去重统计；名单解除后按教学班有效学生统计。未设置 `summary=true` 时保留原有明细响应格式。
+
 相似度报告 `GET /assessments/{id}/similarity?summary=true` 返回任务摘要；完整报告通过原接口读取。
 
 ## 创建作业或考试
@@ -166,6 +177,29 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护会话仅能读取本人认证状态并完成认证。GET /me/mfa 返回当前账号的认证方式元数据、恢复码剩余数量及登记条件。POST /me/mfa/totp/start 与 /finish 用于登记动态验证码；POST /me/mfa/passkey/start 与 /finish 执行 WebAuthn 登记。验证入口为 POST /me/mfa/verify/totp、/verify/passkey/start、/verify/passkey/finish 和 /verify/recovery。挑战绑定当前会话，5 分钟内仅可使用一次。POST /me/mfa/recovery 重新生成一次性恢复码，DELETE /me/mfa/factors/{id} 移除指定认证方式；两者要求近期验证。受保护会话的管理操作缺少近期验证时返回 HTTP 428，客户端可完成验证后重试。认证接口仅使用浏览器会话，写操作要求与 PUBLIC_URL 一致的 Origin。
 
 正式部署中的教师执行重要管理操作时同样需要近期多因素认证。未登记认证方式的教师可在浏览器确认窗口完成登记；外部接入令牌无法替代该验证。已经完成身份验证的考试会话继续遵守安全考试访问限制，不因近期认证有效期届满而中断答题或交卷。
+
+## 教务管理
+
+管理员可以导入机构账号、修改用户信息，以及维护组织机构和学年学期；教师和管理员可以管理其有权限的教学班。所有批量请求均在一个数据库事务中执行，任意记录校验失败时撤销该次请求的修改。
+
+| 方法与路径 | 参数及用途 |
+| --- | --- |
+| POST /admin/users/import | rows：账号、姓名、角色、身份来源、邮箱、学号、院系及组织机构编号；最多 1000 条 |
+| POST /admin/users/bulk | user_ids：账号编号列表；role、enabled、department、organization_id 为可选修改字段。修改角色或状态时须提供 confirm_accounts（id、username、expected_role、expected_enabled）；授予管理员角色时须提供 confirm_admin=true |
+| GET /academic-catalog | 查询组织机构、学年与学期 |
+| POST /admin/academic-catalog | kind、name、parent_id、starts_on、ends_on；提供 id 可编辑，action=delete 可删除未被引用的记录 |
+| POST /classes/bulk | rows：name、description、owner_username、organization_id、period_id；最多 200 条 |
+| POST /classes/{id}/members/bulk | rows：username、role、status、approve_only；最多 1000 条 |
+| POST /classes/{id}/academic | organization_id、period_id；null 表示清除关联 |
+| POST /classes/{id}/copy | name、period_id；共享集合继续引用原内容，题库和活动复制为新记录，活动取消发布并清除开放时间 |
+| POST /classes/{id}/transfer | username：新负责人账号；原负责人保留协作教师身份 |
+| POST /collections/{id}/transfer | username、retain_collaboration：新负责人及是否保留原负责人的协作权限 |
+| POST /classes/{id}/delete | 负责人或管理员将教学班移入回收站 |
+| GET /recycle-bin?kind=class | 查询可恢复的教学班 |
+| POST /recycle-bin/class/{id}/restore | 恢复教学班及原成员关系 |
+| GET /classes/{id}/gradebook | 查询已发布活动的学生成绩、已评分总分和学习完成情况 |
+
+账号导入沿用现有 CAS/LDAP 认证，不设置额外密码。默认身份来源为 legacy；命名 CAS 来源使用其配置编号。停用账号会撤销登录会话及外部接入令牌。教学班自动清理使用系统设置中的回收站保留天数，独立共享集合及历史作答所需的记录继续保留。
 
 ## 用户头像
 

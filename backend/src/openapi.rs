@@ -112,6 +112,18 @@ fn build() -> Value {
         ),
         ("/storage/uploads/{id}/complete", "post", "Media"),
         ("/admin/users", "get post", "Classrooms"),
+        ("/admin/users/import", "post", "Administration"),
+        ("/admin/users/bulk", "post", "Administration"),
+        ("/academic-catalog", "get", "Administration"),
+        ("/admin/academic-catalog", "post", "Administration"),
+        ("/classes/bulk", "post", "Classrooms"),
+        ("/classes/{id}/members/bulk", "post", "Classrooms"),
+        ("/classes/{id}/transfer", "post", "Classrooms"),
+        ("/classes/{id}/academic", "post", "Classrooms"),
+        ("/classes/{id}/copy", "post", "Classrooms"),
+        ("/classes/{id}/delete", "post", "Classrooms"),
+        ("/collections/{id}/transfer", "post", "Content"),
+        ("/classes/{id}/gradebook", "get", "Statistics"),
         ("/admin/users/{user}/profile", "get patch", "Administration"),
         (
             "/admin/users/{user}/profile/avatar",
@@ -369,6 +381,12 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
         suffix,
         "/settings"
             | "/members"
+            | "/members/bulk"
+            | "/transfer"
+            | "/academic"
+            | "/copy"
+            | "/delete"
+            | "/gradebook"
             | "/invites"
             | "/invites/{token}"
             | "/collections/{collection}"
