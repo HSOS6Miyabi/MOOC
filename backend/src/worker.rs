@@ -390,7 +390,7 @@ async fn execute(
     let work = async {
         match kind.as_str() {
             "document" => document(&app, id, lease, &payload).await,
-            "knowledge_index" => crate::knowledge_admin::execute(&app,id,lease,&payload).await,
+            "knowledge_index" => crate::knowledge_admin::execute(&app, id, lease, &payload).await,
             "video" => video(&app, id, lease, &payload).await,
             "probe" => probe(&app, id, lease, &payload).await,
             "judge" => {

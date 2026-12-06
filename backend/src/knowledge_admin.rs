@@ -73,12 +73,29 @@ async fn list(
     let search = query.search.unwrap_or_default();
     let status = query.status.unwrap_or_default();
     let page = page(query.page)?;
-    if search.chars().count()>200 || !["","ready","missing","empty","queued","running","failed","cancelled","source_unavailable","unsupported"].contains(&status.as_str()) {
+    if search.chars().count() > 200
+        || ![
+            "",
+            "ready",
+            "missing",
+            "empty",
+            "queued",
+            "running",
+            "failed",
+            "cancelled",
+            "source_unavailable",
+            "unsupported",
+        ]
+        .contains(&status.as_str())
+    {
         return Err(bad("索引查询条件无效"));
     }
     let filter = "FROM indexed WHERE ($1='' OR index_status=$1) AND strpos(lower(concat_ws(' ',id::text,name,titles,media_type)),lower($2))>0";
     let total: i64 = sqlx::query_scalar(&format!("{SOURCES} SELECT count(*) {filter}"))
-        .bind(&status).bind(&search).fetch_one(&app.db).await?;
+        .bind(&status)
+        .bind(&search)
+        .fetch_one(&app.db)
+        .await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!("{SOURCES} SELECT to_jsonb(indexed) {filter} ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET $3"))
         .bind(status).bind(search).bind((page-1)*50).fetch_all(&app.db).await?;
     let summary: Value = sqlx::query_scalar(&format!("{SOURCES} SELECT COALESCE(jsonb_object_agg(index_status,n),'{{}}'::jsonb) FROM (SELECT index_status,count(*) n FROM indexed GROUP BY index_status) s"))
@@ -97,21 +114,25 @@ async fn reindex(
     Json(body): Json<Reindex>,
 ) -> Result<Json<Value>> {
     let user = crate::notifications::admin(&app, &headers).await?;
-    if body.asset_ids.is_empty() || body.asset_ids.len()>100 {
+    if body.asset_ids.is_empty() || body.asset_ids.len() > 100 {
         return Err(bad("请选择 1 至 100 个文件"));
     }
-    let mut ids=body.asset_ids;
+    let mut ids = body.asset_ids;
     ids.sort_unstable();
     ids.dedup();
-    let mut tx=app.db.begin().await?;
-    let mut queued=Vec::new();
+    let mut tx = app.db.begin().await?;
+    let mut queued = Vec::new();
     for id in ids {
         let valid: Option<Uuid> = sqlx::query_scalar("SELECT a.id FROM assets a WHERE a.id=$1 AND a.recycle_at IS NULL AND a.state='ready' AND (a.media_type='text/vtt' OR lower(a.name) ~ '\\.(docx|pptx|xlsx)$') AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND NOT c.deleted AND (i.asset_id=a.id OR i.subtitle_asset_id=a.id)) FOR SHARE")
             .bind(id).fetch_optional(&mut *tx).await?;
-        if valid.is_none() {return Err(bad("存在不可重建索引的文件"));}
+        if valid.is_none() {
+            return Err(bad("存在不可重建索引的文件"));
+        }
         let job: Option<Uuid> = sqlx::query_scalar("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,'knowledge_index',$2,$3) ON CONFLICT DO NOTHING RETURNING id")
             .bind(Uuid::new_v4()).bind(json!({"asset_id":id})).bind(user.id).fetch_optional(&mut *tx).await?;
-        if let Some(job)=job {queued.push(job);}
+        if let Some(job) = job {
+            queued.push(job);
+        }
     }
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'management_knowledge_reindex',$3)")
         .bind(Uuid::new_v4()).bind(user.id).bind(json!({"jobs":queued})).execute(&mut *tx).await?;
@@ -120,39 +141,55 @@ async fn reindex(
 }
 
 pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
-    let id=crate::domain::id(payload,"asset_id").map_err(|_|anyhow::anyhow!("文件编号无效"))?;
+    let id = crate::domain::id(payload, "asset_id").map_err(|_| anyhow::anyhow!("文件编号无效"))?;
     let (path,name,media_type): (String,String,String)=sqlx::query_as("SELECT path,name,media_type FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL")
         .bind(id).fetch_one(&app.db).await?;
-    let local=app.storage.materialize(&path).await.map_err(|_|anyhow::anyhow!("无法读取原始文件"))?;
-    let subtitle=media_type=="text/vtt";
-    let (metadata,caption)=tokio::task::spawn_blocking(move || -> anyhow::Result<(Value,Option<String>)> {
-        let file=std::fs::File::open(local.path()).map_err(|_|anyhow::anyhow!("无法读取原始文件"))?;
-        if subtitle {
-            let mut bytes=Vec::new();
-            file.take(5*1024*1024+1).read_to_end(&mut bytes)?;
-            anyhow::ensure!(bytes.len()<=5*1024*1024,"字幕超过大小限制");
-            crate::assets::validate_webvtt(&bytes).map_err(|_|anyhow::anyhow!("字幕格式无效"))?;
-            Ok((json!({}),Some(String::from_utf8(bytes)?)))
-        } else {
-            let ext=name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-            anyhow::ensure!(matches!(ext.as_str(),"docx"|"pptx"|"xlsx"),"不支持此文件类型");
-            crate::assets::validate_document(file,&ext).map_err(|_|anyhow::anyhow!("Office 文档验证失败"))?;
-            let file=std::fs::File::open(local.path())?;
-            let metadata=crate::assets::office_metadata(file,&ext).map_err(|_|anyhow::anyhow!("Office 文本提取失败"))?;
-            Ok((metadata,None))
-        }
-    }).await??;
-    let mut tx=app.db.begin().await?;
-    crate::worker::require_lease(&mut tx,job,lease).await?;
+    let local = app
+        .storage
+        .materialize(&path)
+        .await
+        .map_err(|_| anyhow::anyhow!("无法读取原始文件"))?;
+    let subtitle = media_type == "text/vtt";
+    let (metadata, caption) =
+        tokio::task::spawn_blocking(move || -> anyhow::Result<(Value, Option<String>)> {
+            let file = std::fs::File::open(local.path())
+                .map_err(|_| anyhow::anyhow!("无法读取原始文件"))?;
+            if subtitle {
+                let mut bytes = Vec::new();
+                file.take(5 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+                anyhow::ensure!(bytes.len() <= 5 * 1024 * 1024, "字幕超过大小限制");
+                crate::assets::validate_webvtt(&bytes)
+                    .map_err(|_| anyhow::anyhow!("字幕格式无效"))?;
+                Ok((json!({}), Some(String::from_utf8(bytes)?)))
+            } else {
+                let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                anyhow::ensure!(
+                    matches!(ext.as_str(), "docx" | "pptx" | "xlsx"),
+                    "不支持此文件类型"
+                );
+                crate::assets::validate_document(file, &ext)
+                    .map_err(|_| anyhow::anyhow!("Office 文档验证失败"))?;
+                let file = std::fs::File::open(local.path())?;
+                let metadata = crate::assets::office_metadata(file, &ext)
+                    .map_err(|_| anyhow::anyhow!("Office 文本提取失败"))?;
+                Ok((metadata, None))
+            }
+        })
+        .await??;
+    let mut tx = app.db.begin().await?;
+    crate::worker::require_lease(&mut tx, job, lease).await?;
     let changed=sqlx::query("UPDATE assets SET metadata=metadata||$3 WHERE id=$1 AND path=$2 AND state='ready' AND recycle_at IS NULL")
         .bind(id).bind(path).bind(metadata).execute(&mut *tx).await?;
-    anyhow::ensure!(changed.rows_affected()==1,"原始文件已变更，请重新提交索引任务");
-    if let Some(content)=caption {
+    anyhow::ensure!(
+        changed.rows_affected() == 1,
+        "原始文件已变更，请重新提交索引任务"
+    );
+    if let Some(content) = caption {
         sqlx::query("INSERT INTO asset_subtitle_text(asset_id,content) VALUES($1,$2) ON CONFLICT(asset_id) DO UPDATE SET content=excluded.content")
             .bind(id).bind(content).execute(&mut *tx).await?;
     }
-    let result=json!({"asset_id":id,"indexed":true});
-    crate::worker::complete_job(&mut tx,job,lease,&result).await?;
+    let result = json!({"asset_id":id,"indexed":true});
+    crate::worker::complete_job(&mut tx, job, lease, &result).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -162,12 +199,17 @@ async fn dify_list(
     headers: HeaderMap,
     Query(query): Query<Filters>,
 ) -> Result<Json<Value>> {
-    crate::notifications::admin(&app,&headers).await?;
-    let search=query.search.unwrap_or_default();
-    let page=page(query.page)?;
-    if search.chars().count()>200 {return Err(bad("搜索词过长"));}
-    let from="FROM class_dify_settings d JOIN classes c ON c.id=d.class_id WHERE strpos(lower(concat_ws(' ',c.name,d.dataset_id::text)),lower($1))>0";
-    let total:i64=sqlx::query_scalar(&format!("SELECT count(*) {from}")).bind(&search).fetch_one(&app.db).await?;
+    crate::notifications::admin(&app, &headers).await?;
+    let search = query.search.unwrap_or_default();
+    let page = page(query.page)?;
+    if search.chars().count() > 200 {
+        return Err(bad("搜索词过长"));
+    }
+    let from = "FROM class_dify_settings d JOIN classes c ON c.id=d.class_id WHERE strpos(lower(concat_ws(' ',c.name,d.dataset_id::text)),lower($1))>0";
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {from}"))
+        .bind(&search)
+        .fetch_one(&app.db)
+        .await?;
     let items:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('class_id',c.id,'class_name',c.name,'enabled',d.enabled,'mode',d.mode,'dataset_id',d.dataset_id,'key_configured',d.api_key<>'') {from} ORDER BY c.name,c.id LIMIT 50 OFFSET $2"))
         .bind(search).bind((page-1)*50).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
@@ -179,6 +221,8 @@ async fn dify_documents(
     Path(id): Path<Uuid>,
     Query(query): Query<Filters>,
 ) -> Result<Json<Value>> {
-    crate::notifications::admin(&app,&headers).await?;
-    crate::dify::admin_documents(&app,id,page(query.page)?).await.map(Json)
+    crate::notifications::admin(&app, &headers).await?;
+    crate::dify::admin_documents(&app, id, page(query.page)?)
+        .await
+        .map(Json)
 }

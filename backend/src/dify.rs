@@ -206,7 +206,11 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
             .send()
             .await
             .map_err(|error| {
-                error_code = Some(if error.is_timeout() { "timeout" } else { "connection" });
+                error_code = Some(if error.is_timeout() {
+                    "timeout"
+                } else {
+                    "connection"
+                });
                 upstream_error("Dify 连接失败或超时")
             })?;
         upstream_status = Some(response.status().as_u16());
@@ -218,14 +222,14 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
             )));
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| {
-                error_code = Some(if error.is_timeout() { "timeout" } else { "response_read" });
-                upstream_error("读取 Dify 响应失败")
-            })?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            error_code = Some(if error.is_timeout() {
+                "timeout"
+            } else {
+                "response_read"
+            });
+            upstream_error("读取 Dify 响应失败")
+        })? {
             if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
                 error_code = Some("response_too_large");
                 return Err(upstream_error("Dify 响应超过大小限制"));
@@ -368,25 +372,56 @@ mod tests {
     }
 }
 
-
 pub async fn admin_documents(app: &App, class: Uuid, page: i64) -> Result<Value> {
-    let config=stored(app,class).await?.ok_or_else(||bad("尚未配置 Dify"))?;
-    if !config.enabled || config.mode!="dataset" || !allowed_urls(app).await?.contains(&config.base_url) || config.api_key.is_empty() {
+    let config = stored(app, class)
+        .await?
+        .ok_or_else(|| bad("尚未配置 Dify"))?;
+    if !config.enabled
+        || config.mode != "dataset"
+        || !allowed_urls(app).await?.contains(&config.base_url)
+        || config.api_key.is_empty()
+    {
         return Err(bad("Dify 知识库未启用或配置无效"));
     }
-    let dataset=config.dataset_id.ok_or_else(||bad("尚未配置 Dify 知识库"))?;
-    let client=reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(30)).build().map_err(|_|upstream_error("无法初始化 Dify 客户端"))?;
-    let mut response=client.get(format!("{}/datasets/{dataset}/documents",config.base_url))
-        .bearer_auth(&config.api_key).query(&[("page",page),("limit",50)]).send().await
-        .map_err(|_|upstream_error("无法连接 Dify 知识库"))?;
-    if !response.status().is_success() {return Err(upstream_error(&format!("Dify 返回 HTTP {}",response.status().as_u16())));}
-    let mut bytes=Vec::new();
-    while let Some(chunk)=response.chunk().await.map_err(|_|upstream_error("读取 Dify 响应失败"))? {
-        if bytes.len()+chunk.len()>4*1024*1024 {return Err(upstream_error("Dify 响应超过大小限制"));}
+    let dataset = config
+        .dataset_id
+        .ok_or_else(|| bad("尚未配置 Dify 知识库"))?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| upstream_error("无法初始化 Dify 客户端"))?;
+    let mut response = client
+        .get(format!("{}/datasets/{dataset}/documents", config.base_url))
+        .bearer_auth(&config.api_key)
+        .query(&[("page", page), ("limit", 50)])
+        .send()
+        .await
+        .map_err(|_| upstream_error("无法连接 Dify 知识库"))?;
+    if !response.status().is_success() {
+        return Err(upstream_error(&format!(
+            "Dify 返回 HTTP {}",
+            response.status().as_u16()
+        )));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| upstream_error("读取 Dify 响应失败"))?
+    {
+        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+            return Err(upstream_error("Dify 响应超过大小限制"));
+        }
         bytes.extend_from_slice(&chunk);
     }
-    let value:Value=serde_json::from_slice(&bytes).map_err(|_|upstream_error("Dify 响应格式无效"))?;
-    let docs=value["data"].as_array().ok_or_else(||upstream_error("Dify 文档列表格式无效"))?;
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| upstream_error("Dify 响应格式无效"))?;
+    let docs = value["data"]
+        .as_array()
+        .ok_or_else(|| upstream_error("Dify 文档列表格式无效"))?;
     let items:Vec<Value>=docs.iter().map(|d|json!({"id":clipped(&d["id"],100),"name":clipped(&d["name"],300),"indexing_status":clipped(&d["indexing_status"],60),"display_status":clipped(&d["display_status"],60),"enabled":d["enabled"],"error":if d["indexing_status"]=="error" || d["display_status"]=="error" {Some("Dify 文档索引失败，请在知识库控制台查看处理详情")} else {None}})).collect();
-    Ok(json!({"items":items,"total":value["total"].as_i64().unwrap_or(items.len() as i64),"has_more":value["has_more"].as_bool().unwrap_or(false)}))
+    Ok(
+        json!({"items":items,"total":value["total"].as_i64().unwrap_or(items.len() as i64),"has_more":value["has_more"].as_bool().unwrap_or(false)}),
+    )
 }

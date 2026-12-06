@@ -188,9 +188,10 @@ pub async fn reserve_linked(
         }
     }
     let id = Uuid::new_v4();
-    let (job_id, job_lease, job_attempt) = ctx.job.map_or((None, None, None), |(id, lease, attempt)| {
-        (Some(id), Some(lease), Some(attempt))
-    });
+    let (job_id, job_lease, job_attempt) =
+        ctx.job.map_or((None, None, None), |(id, lease, attempt)| {
+            (Some(id), Some(lease), Some(attempt))
+        });
     sqlx::query("INSERT INTO ai_model_usage(id,user_id,class_id,course_ids,platform_role,feature,provider_id,provider_name,model,reserved_tokens,request_group,retry_of,job_id,job_lease,job_attempt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)")
         .bind(id).bind(ctx.user).bind(ctx.class).bind(&ctx.courses).bind(role).bind(ctx.feature).bind(provider).bind(name).bind(model).bind(tokens).bind(ctx.group).bind(retry_of).bind(job_id).bind(job_lease).bind(job_attempt).execute(&mut *tx).await?;
     tx.commit().await?;

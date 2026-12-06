@@ -46,7 +46,15 @@ async fn list(
     let page = query.page.unwrap_or(1);
     if search.chars().count() > 200
         || !["", "pending", "interrupted", "success", "failed"].contains(&status.as_str())
-        || !["", "default", "assistant", "teaching", "quality", "insights"].contains(&feature.as_str())
+        || ![
+            "",
+            "default",
+            "assistant",
+            "teaching",
+            "quality",
+            "insights",
+        ]
+        .contains(&feature.as_str())
         || !(1..=365).contains(&days)
         || !(1..=100000).contains(&page)
     {
@@ -60,9 +68,16 @@ async fn list(
         .bind(&search)
         .fetch_one(&app.db)
         .await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("SELECT {FIELDS} {from} ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET $5"))
-        .bind(days).bind(status).bind(feature).bind(search).bind((page-1)*50)
-        .fetch_all(&app.db).await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT {FIELDS} {from} ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET $5"
+    ))
+    .bind(days)
+    .bind(status)
+    .bind(feature)
+    .bind(search)
+    .bind((page - 1) * 50)
+    .fetch_all(&app.db)
+    .await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 

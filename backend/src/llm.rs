@@ -207,7 +207,11 @@ pub async fn complete_tracked(
             request = request.bearer_auth(key);
         }
         let mut response = request.send().await.map_err(|error| {
-            error_code = Some(if error.is_timeout() { "timeout" } else { "connection" });
+            error_code = Some(if error.is_timeout() {
+                "timeout"
+            } else {
+                "connection"
+            });
             unavailable()
         })?;
         upstream_status = Some(response.status().as_u16());
@@ -221,7 +225,11 @@ pub async fn complete_tracked(
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|error| {
-            error_code = Some(if error.is_timeout() { "timeout" } else { "response_read" });
+            error_code = Some(if error.is_timeout() {
+                "timeout"
+            } else {
+                "response_read"
+            });
             unavailable()
         })? {
             if bytes.len() + chunk.len() > 1024 * 1024 {
