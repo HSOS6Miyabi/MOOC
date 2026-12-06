@@ -113,6 +113,33 @@ async function main(){
  }
  async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
  try{
+  await section('short-workspace-navigation',async()=>{
+   const teacher=await rolePage('teacher');
+   try{
+    const toggle=teacher.getByRole('button',{name:'打开导航',exact:true});
+    const sidebar=teacher.locator('.shell>aside');
+    for(const size of [{width:1024,height:360},{width:320,height:360},{width:390,height:480}]){
+     await teacher.setViewportSize(size);
+     if(size.width<=760){
+      await toggle.click();
+      await teacher.waitForFunction(()=>document.querySelector('aside.mobile-open')?.getBoundingClientRect().left>=-1);
+      await teacher.waitForFunction(()=>document.activeElement?.classList.contains('mobile-nav-close'));
+      check('short mobile navigation makes background inert '+size.width,await teacher.locator('main.workspace').evaluate(el=>el.inert));
+     }
+     const logout=sidebar.getByRole('button',{name:'退出登录',exact:true});
+     check('short navigation logout is reachable '+size.width,await hit(logout));
+     check('short navigation does not wrap horizontally '+size.width,await sidebar.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+     if(size.width<=760){
+      await mobile(teacher,'workspace-navigation-'+size.width+'-short');
+      await logout.focus();await teacher.keyboard.press('Tab');
+      check('navigation retains keyboard focus '+size.width,await sidebar.evaluate(el=>el.contains(document.activeElement)));
+      await teacher.keyboard.press('Escape');
+      await teacher.waitForFunction(()=>!document.querySelector('aside.mobile-open')&&!document.querySelector('main.workspace').inert&&document.activeElement?.getAttribute('aria-label')==='打开导航');
+      check('navigation restores focus '+size.width,await toggle.evaluate(el=>el===document.activeElement));
+     }else await desktop(teacher,'workspace-navigation-1024-short');
+    }
+   }finally{await teacher.context().close();}
+  });
   await section('login',async()=>{
    const login=await rolePage(null);
    await login.getByLabel('机构账号').waitFor();
