@@ -1179,6 +1179,7 @@ jobs:
 
   backup-restore-regression:
     name: Backup and restore integration
+    needs: build-and-unit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -1193,10 +1194,29 @@ jobs:
         run: |
           npm install --prefix .local/playwright playwright@${PLAYWRIGHT_VERSION}
           ./.local/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify maintenance schedule calculations and recovery
+        run: python3 tests/maintenance_schedule_test.py
       - name: Verify independent maintenance service
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
         run: python3 -u tests/maintenance.integration.py
+      - name: Restore tested backend binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: ${{ needs.build-and-unit.outputs.backend-cache-key }}
+          fail-on-cache-miss: true
+      - name: Restore built frontend
+        uses: actions/cache/restore@v6
+        with:
+          path: frontend/dist
+          key: ${{ needs.build-and-unit.outputs.frontend-dist-cache-key }}
+          fail-on-cache-miss: true
+      - name: Verify integrated backup management with real API and browser
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_MAINTENANCE_API_BINARY: ${{ github.workspace }}/.local/build-cache/backend/smartcourse
+        run: python3 -u tests/maintenance_main.integration.py
       - name: Upload backup and restore results
         if: always()
         uses: actions/upload-artifact@v6

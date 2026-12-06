@@ -141,7 +141,9 @@ async fn state(
     );
     match service(connection, &path, None).await {
         Ok(value) => Ok(Json(json!({"url":url,"configured":true,"connected":true,"state":value}))),
-        Err(_) => Ok(Json(json!({"url":url,"configured":true,"connected":false}))),
+        Err(_) => Ok(Json(
+            json!({"url":url,"configured":true,"connected":false}),
+        )),
     }
 }
 

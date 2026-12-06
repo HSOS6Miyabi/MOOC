@@ -548,7 +548,13 @@ def change_plan(body, action, actor=None):
             raise Problem("请确认已停止所有应用服务和外部对象存储写入。")
         ensure_idle()
         # Keep the request pending if the deployment has not been stopped yet.
-        idle_source()
+        try:
+            idle_source()
+        except Problem:
+            raise
+        except Exception as error:
+            print(f"Maintenance connection check failed: {type(error).__name__}", flush=True)
+            raise Problem("无法检查数据库连接，请确认数据库服务正常运行。") from None
         return launch(job)
 
 
