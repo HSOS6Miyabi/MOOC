@@ -60,7 +60,7 @@ export function UserImportDialog({onClose,onDone}:{onClose:()=>void;onDone:()=>v
 }
 
 export type SelectedAccount={id:string;username:string;display_name:string;avatar_asset_id?:string|null;expected_role:string;expected_enabled:boolean};
-export function UserBulkDialog({accounts,onClose,onDone}:{accounts:SelectedAccount[];onClose:()=>void;onDone:()=>void}){
+export function UserBulkDialog({accounts,onClose,onDone,delegated=false}:{accounts:SelectedAccount[];onClose:()=>void;onDone:()=>void;delegated?:boolean}){
  const ids=accounts.map(a=>a.id),[confirmed,setConfirmed]=useState(false),[adminConfirmation,setAdminConfirmation]=useState('');
  const [role,setRole]=useState(''),[enabled,setEnabled]=useState(''),[organization,setOrganization]=useState(''),[department,setDepartment]=useState(''),[changeDepartment,setChangeDepartment]=useState(false);
  const catalog=useCatalog(),mutation=useMutation(onDone);
@@ -68,27 +68,27 @@ export function UserBulkDialog({accounts,onClose,onDone}:{accounts:SelectedAccou
   void mutation.submit('/admin/users/bulk',{user_ids:ids,confirm_accounts:accounts.map(({id,username,expected_role,expected_enabled})=>({id,username,expected_role,expected_enabled})),confirm_admin:role==='admin'&&adminConfirmation==='授权管理员',...(role?{role}:{}),...(enabled?{enabled:enabled==='enabled'}:{}),...(organization?{organization_id:organization==='clear'?null:organization}:{}),...(changeDepartment&&!organization?{department}:{})});
  }
  return <Modal title="批量修改用户" onDismiss={()=>{if(!mutation.busy)onClose();}}><form className="dialog" onSubmit={submit}><h2>批量修改 {ids.length} 个用户</h2><p className="muted">只修改选定的字段。停用账号或修改角色后，相关登录会话将失效。</p>
-  <label>系统角色<select aria-label="系统角色" value={role} onChange={e=>{setRole(e.target.value);setConfirmed(false);setAdminConfirmation('');}}><option value="">保持不变</option><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select></label>
+  {!delegated&&<label>系统角色<select aria-label="系统角色" value={role} onChange={e=>{setRole(e.target.value);setConfirmed(false);setAdminConfirmation('');}}><option value="">保持不变</option><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select></label>}
   <label>账号状态<select aria-label="账号状态" value={enabled} onChange={e=>{setEnabled(e.target.value);setConfirmed(false);}}><option value="">保持不变</option><option value="enabled">启用</option><option value="disabled">停用</option></select></label>
-  <SelectEntry title="所属组织机构" items={[...catalog.data.organizations,{id:'clear',kind:'',name:'清除组织机构',parent_id:null}]} value={organization} onChange={setOrganization} empty="保持不变"/>
+  <SelectEntry title="所属组织机构" items={delegated?catalog.data.organizations:[...catalog.data.organizations,{id:'clear',kind:'',name:'清除组织机构',parent_id:null}]} value={organization} onChange={setOrganization} empty="保持不变"/>
   {!organization&&<><label className="checkbox"><input type="checkbox" checked={changeDepartment} onChange={e=>setChangeDepartment(e.target.checked)}/>修改院系文本</label>{changeDepartment&&<label>院系<input value={department} onChange={e=>setDepartment(e.target.value)}/></label>}</>}
   {(role||enabled)&&<><div className="academic-account-preview"><strong>待修改账号（{accounts.length}）</strong><ul>{accounts.map(a=><li key={a.id}><span className="user-identity"><UserAvatar name={a.display_name} assetId={a.avatar_asset_id} size={26}/><span>{a.display_name}（{a.username}）</span></span></li>)}</ul></div><label className="checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>已核实以上账号及变更内容</label>{role==='admin'&&<label>授予管理员权限须输入“授权管理员”<input autoComplete="off" value={adminConfirmation} onChange={e=>setAdminConfirmation(e.target.value)}/></label>}</>}
   <ErrorMessage message={mutation.error||catalog.error}/><Buttons busy={mutation.busy} disabled={(!role&&!enabled&&!organization&&!changeDepartment)||!!(role||enabled)&&!confirmed||role==='admin'&&adminConfirmation!=='授权管理员'} onClose={onClose}/>
  </form></Modal>;
 }
 
-export function BulkClassDialog({admin,onClose,onDone}:{admin:boolean;onClose:()=>void;onDone:()=>void}){
+export function BulkClassDialog({admin,onClose,onDone,delegated=false}:{admin:boolean;onClose:()=>void;onDone:()=>void;delegated?:boolean}){
  const [names,setNames]=useState(''),[owner,setOwner]=useState(''),[organization,setOrganization]=useState(''),[period,setPeriod]=useState(''),[description,setDescription]=useState('');
  const catalog=useCatalog(),mutation=useMutation(onDone);
  const rows=names.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  return <Modal title="批量创建教学班" onDismiss={()=>{if(!mutation.busy)onClose();}}><form className="dialog" onSubmit={e=>{e.preventDefault();if(rows.length&&rows.length<=200)void mutation.submit('/classes/bulk',{rows:rows.map(name=>({name,description,owner_username:owner,organization_id:organization||null,period_id:period||null}))});}}>
   <h2>批量创建教学班</h2><label>教学班名称（每行一个）<textarea rows={8} required value={names} onChange={e=>setNames(e.target.value)} placeholder={'Java 程序设计一班\nJava 程序设计二班'}/></label>
-  {admin&&<label>负责人账号（留空为当前账号）<input value={owner} onChange={e=>setOwner(e.target.value)}/></label>}
+  {admin&&<label>{delegated?'负责人教师账号':'负责人账号（留空为当前账号）'}<input required={delegated} value={owner} onChange={e=>setOwner(e.target.value)}/></label>}
   <SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization}/>
   <SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} allItems={catalog.data.periods} value={period} onChange={setPeriod}/>
   <label>统一教学班介绍<textarea rows={3} value={description} onChange={e=>setDescription(e.target.value)}/></label>
   <p className="muted" role="status">共 {rows.length} 个教学班，每次最多创建 200 个。{new Set(rows).size!==rows.length?' 教学班名称重复，请检查。':''}{rows.some(name=>name.length>200)?' 教学班名称不得超过 200 个字符。':''}</p><ErrorMessage message={mutation.error||catalog.error}/>
-  <Buttons busy={mutation.busy} disabled={!rows.length||rows.length>200||new Set(rows).size!==rows.length||rows.some(name=>name.length>200)} onClose={onClose} submitLabel="创建教学班"/>
+  <Buttons busy={mutation.busy} disabled={(delegated&&!owner.trim())||!rows.length||rows.length>200||new Set(rows).size!==rows.length||rows.some(name=>name.length>200)} onClose={onClose} submitLabel="创建教学班"/>
  </form></Modal>;
 }
 

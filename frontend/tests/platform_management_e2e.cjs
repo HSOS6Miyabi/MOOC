@@ -65,6 +65,32 @@ async function snap(page,name){
  }
  await page.setViewportSize({width:1440,height:900});
 }
+async function checkDelegatedScheduling(){
+ const name='Queue operations '+suffix;
+ const permissions=['system.jobs.read'];
+ const role=await api('admin','/admin/roles','POST',{name,permissions});
+ try{
+  await api('admin','/admin/role-assignments','POST',{username:'pm-ui-student-'+suffix,role_id:role.id,scope_kind:'global'});
+  for(const canWrite of [false,true]){
+   if(canWrite)await api('admin','/admin/roles','POST',{id:role.id,name,permissions:[...permissions,'system.jobs.write']});
+   const {page,context,errors}=await open('student');
+   try{
+    await page.getByRole('button',{name:'系统管理',exact:true}).click();
+    await tab(page,'后台任务');
+    const queue=page.getByRole('region',{name:'后台任务监控表'});
+    await queue.getByRole('button',{name:'详情',exact:true}).first().waitFor();
+    check(await page.getByRole('button',{name:'批量修改优先级'}).count()===(canWrite?1:0),'delegated queue actions follow write permission');
+    await tab(page,'定时任务管理');
+    const row=page.getByRole('region',{name:'系统定时任务'}).getByRole('row').filter({hasText:'存储容量统计'});
+    await row.getByRole('button',{name:'执行历史'}).click();
+    await page.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭'}).click();
+    check(await row.getByRole('button',{name:'执行间隔'}).count()===(canWrite?1:0),'delegated schedule history and settings follow permissions');
+    check(errors.length===0,'delegated job management runs without browser errors');
+   }finally{await context.close();}
+  }
+ }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
+}
+
 async function main(){
  assert(db);
  sql(roles.map(role=>"INSERT INTO users(id,username,display_name,platform_role,department,student_no) VALUES ('"+users[role]+"','pm-ui-"+role+"-"+suffix+"','"+(role==='student'?studentName:'平台测试 '+role)+"','"+role+"','软件学院','PM"+suffix+"'); INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+cookies[role]+"','"+users[role]+"',now()+interval '1 hour');").join('\n')+
@@ -194,7 +220,25 @@ async function main(){
  await p.getByRole('button',{name:'批量修改优先级',exact:true}).click();
  await p.getByText('已修改 21 个任务的优先级。',{exact:true}).waitFor();
  check(sql("SELECT count(*) FROM jobs WHERE priority=7 AND id IN ('"+jobIds.join("','")+"')")==='21','bulk priority persists for selected jobs across pages');
- await tab(p,'定时任务管理');
+ const schedulePath='**/api/v1/admin/scheduled-tasks';
+ let listRequests=0,releaseResponse;
+ const responseReady=new Promise(resolve=>{releaseResponse=resolve;});
+ await p.route(schedulePath,async route=>{
+  listRequests++;
+  await responseReady;
+  await route.continue();
+ });
+ try{
+  const firstRequest=p.waitForRequest(schedulePath);
+  await tab(p,'定时任务管理');
+  await firstRequest;
+  await p.getByRole('button',{name:'刷新',exact:true}).first().click();
+  await p.waitForTimeout(5250);
+  check(listRequests===1,'manual refresh and polling share the pending schedule request');
+ }finally{
+  releaseResponse();
+  await p.unroute(schedulePath);
+ }
  const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
  await tasks.waitFor();
  const scheduledRow=tasks.getByRole('row').filter({hasText:'存储容量统计'});
@@ -214,6 +258,12 @@ async function main(){
  await scheduledRow.getByRole('button',{name:'执行历史',exact:true}).click();
  await p.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭',exact:true}).click();
  await snap(p,'admin-scheduled-tasks');
+ await p.setViewportSize({width:390,height:844});
+ check(await tasks.locator('thead button:visible').count()===0,'mobile keyboard navigation skips clipped sort buttons');
+ const sortField=await p.getByLabel('排序字段',{exact:true}).first().boundingBox();
+ const sortDirection=await p.getByLabel('排序方向',{exact:true}).first().boundingBox();
+ check(Math.abs(sortField.y-sortDirection.y)<2,'scheduler sort controls share a row on mobile');
+ await p.setViewportSize({width:1440,height:900});
  await tab(p,'文件存储');
  await p.getByText('存储容量趋势',{exact:true}).waitFor();
  await snap(p,'admin-storage-usage');
@@ -247,6 +297,35 @@ async function main(){
  await p.getByLabel('统计维度',{exact:true}).selectOption('users');
  await p.getByText('已知 Token 总量',{exact:true}).waitFor();
  await snap(p,'04-usage');
+ await tab(p,'AI 调用记录');
+ await p.getByRole('heading',{name:'AI 调用记录',exact:true}).waitFor();
+ check(await p.getByText('额度已更新。',{exact:true}).count()===0,'previous tab notice cleared');
+ await p.getByRole('button',{name:'查看详情',exact:true}).first().waitFor();
+ await snap(p,'14-ai-call-records');
+ await p.getByRole('button',{name:'查看详情',exact:true}).first().click();
+ await p.getByRole('heading',{name:'关联调用与重试记录',exact:true}).waitFor();
+ await snap(p,'19-ai-call-detail');
+ await p.setViewportSize({width:320,height:720});
+ const callDialog=await p.getByRole('dialog',{name:'调用详情'}).boundingBox();
+ check(callDialog.x>=0&&callDialog.x+callDialog.width<=320,'AI call detail fits 320px');
+ await p.getByRole('button',{name:'关闭详情',exact:true}).click();
+ await p.setViewportSize({width:1440,height:900});
+ await tab(p,'提示词模板');
+ await p.getByRole('button',{name:'创建新版本',exact:true}).click();
+ await p.getByLabel('模板名称',{exact:true}).fill('浏览器测试 '+suffix);
+ await p.getByLabel('附加提示词',{exact:true}).fill('使用清晰的教学示例。');
+ await p.getByLabel('保存后立即启用',{exact:true}).check();
+ await snap(p,'15-prompt-template-editor');
+ await p.getByRole('button',{name:'保存版本',exact:true}).click();
+ await p.getByText(/当前使用版本 /).waitFor();
+ await p.getByRole('button',{name:'恢复系统默认',exact:true}).click();
+ await p.getByText('当前使用系统默认模板',{exact:true}).waitFor();
+ await tab(p,'知识库管理');
+ await p.getByRole('heading',{name:'本地知识库索引',exact:true}).waitFor();
+ await snap(p,'16-local-knowledge-index');
+ await tab(p,'Dify 知识库');
+ await p.getByRole('heading',{name:'Dify 知识库状态',exact:true}).waitFor();
+ await snap(p,'17-dify-knowledge-index');
  await tab(p,'公告与邮件');
  await p.getByLabel('公告标题',{exact:true}).fill('测试公告 '+suffix);
  await p.getByLabel('公告正文',{exact:true}).fill('教学安排已更新，请及时查看。');
@@ -266,6 +345,17 @@ async function main(){
  check(await p.getByLabel('SMTP 密码',{exact:true}).inputValue()==='','SMTP password not returned to form');
  check(await p.getByRole('button',{name:'发送测试邮件',exact:true}).isDisabled(),'disabled SMTP cannot send mail');
  await snap(p,'06-smtp');
+ await tab(p,'通知模板');
+ await p.getByRole('button',{name:'预览默认邮件',exact:true}).click();
+ await p.frameLocator('iframe[title="邮件预览"]').getByText('课程学习提醒',{exact:true}).waitFor();
+ await snap(p,'18-notification-template-preview');
+ await p.setViewportSize({width:320,height:720});
+ const emailDialog=await p.getByRole('dialog',{name:'邮件效果预览'}).boundingBox();
+ check(emailDialog.x>=0&&emailDialog.x+emailDialog.width<=320,'mail preview fits narrow mobile screen');
+ await p.setViewportSize({width:1440,height:900});
+ await p.getByRole('button',{name:'查看纯文本',exact:true}).click();
+ check(await p.getByText(/此邮件由系统自动发送/).isVisible(),'plain-text alternative is displayed');
+ await p.getByRole('button',{name:'关闭预览',exact:true}).click();
  await tab(p,'用户与角色');
  await p.getByPlaceholder('姓名、账号、学号或院系').fill(studentName);
  await p.getByRole('button',{name:'查询',exact:true}).click();
@@ -341,6 +431,7 @@ async function main(){
  await snap(st,'13-personal-mail-preferences');
  await p.getByRole('checkbox',{name:'成绩更新',exact:true}).check();
  await p.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
+ await checkDelegatedScheduling();
  for(const client of [admin,teacher,student]){check(client.errors.length===0,'no browser runtime errors: '+client.errors.join(';'));await client.context.close();}
  console.log('PLATFORM_MANAGEMENT_CHECKS:'+checks);
 }
@@ -348,6 +439,7 @@ main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).fin
  try{
   sql("DELETE FROM jobs WHERE id IN ('"+jobIds.join("','")+"'); UPDATE scheduled_tasks SET enabled=true,interval_seconds=NULL,run_requested=false WHERE task_key='storage_snapshot'; UPDATE job_scheduling SET paused=false WHERE kind='document'");
   sql("DELETE FROM audit_log WHERE details->>'job_id'='"+taskId+"' OR details->>'asset_id'='"+fileId+"'; DELETE FROM jobs WHERE id='"+taskId+"'; DELETE FROM item_revisions WHERE item_id='"+fileItem+"'; DELETE FROM items WHERE id='"+fileItem+"'; DELETE FROM collections WHERE id='"+fileCollection+"'; DELETE FROM assets WHERE id='"+fileId+"';");
+  sql("DELETE FROM managed_template_active WHERE (family,category,version) IN (SELECT family,category,version FROM managed_template_versions WHERE created_by='"+users.admin+"'); DELETE FROM managed_template_versions WHERE created_by='"+users.admin+"';");
   sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}

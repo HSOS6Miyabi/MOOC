@@ -5,6 +5,8 @@ export type ApiPath =
   | "/access-events"
   | "/admin/academic-catalog"
   | "/admin/ai-assignments"
+  | "/admin/ai-calls"
+  | "/admin/ai-calls/{id}"
   | "/admin/ai-management"
   | "/admin/ai-providers"
   | "/admin/ai-providers/{id}"
@@ -32,6 +34,10 @@ export type ApiPath =
   | "/admin/jobs/batch"
   | "/admin/jobs/priority"
   | "/admin/jobs/scheduling"
+  | "/admin/knowledge"
+  | "/admin/knowledge/dify"
+  | "/admin/knowledge/dify/{id}"
+  | "/admin/knowledge/reindex"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
   | "/admin/maintenance"
@@ -41,6 +47,10 @@ export type ApiPath =
   | "/admin/report-schedules/{id}"
   | "/admin/reports"
   | "/admin/reports/{id}"
+  | "/admin/role-assignments"
+  | "/admin/role-assignments/{id}"
+  | "/admin/roles"
+  | "/admin/roles/{id}"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
   | "/admin/scheduled-tasks"
@@ -59,6 +69,9 @@ export type ApiPath =
   | "/admin/storage/{id}"
   | "/admin/storage/{id}/test"
   | "/admin/storage/default"
+  | "/admin/templates"
+  | "/admin/templates/activate"
+  | "/admin/templates/preview"
   | "/admin/users"
   | "/admin/users/{user}/details"
   | "/admin/users/{user}/identities"
@@ -142,6 +155,7 @@ export type ApiPath =
   | "/classes/{class}/knowledge"
   | "/classes/{class}/knowledge/items/{item}"
   | "/classes/{class}/knowledge/search"
+  | "/classes/{class}/proctoring"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
   | "/classes/{class}/questions/{id}"
@@ -225,6 +239,8 @@ export interface ApiMethodMap {
   "/access-events": "GET";
   "/admin/academic-catalog": "POST";
   "/admin/ai-assignments": "PATCH";
+  "/admin/ai-calls": "GET";
+  "/admin/ai-calls/{id}": "GET";
   "/admin/ai-management": "GET";
   "/admin/ai-providers": "POST";
   "/admin/ai-providers/{id}": "PATCH" | "DELETE";
@@ -252,6 +268,10 @@ export interface ApiMethodMap {
   "/admin/jobs/batch": "POST";
   "/admin/jobs/priority": "PATCH";
   "/admin/jobs/scheduling": "GET" | "PATCH";
+  "/admin/knowledge": "GET";
+  "/admin/knowledge/dify": "GET";
+  "/admin/knowledge/dify/{id}": "GET";
+  "/admin/knowledge/reindex": "POST";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
   "/admin/maintenance": "GET";
@@ -261,6 +281,10 @@ export interface ApiMethodMap {
   "/admin/report-schedules/{id}": "PATCH";
   "/admin/reports": "GET" | "POST";
   "/admin/reports/{id}": "GET";
+  "/admin/role-assignments": "POST";
+  "/admin/role-assignments/{id}": "DELETE";
+  "/admin/roles": "GET" | "POST";
+  "/admin/roles/{id}": "DELETE";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
   "/admin/scheduled-tasks": "GET";
@@ -279,6 +303,9 @@ export interface ApiMethodMap {
   "/admin/storage/{id}": "PATCH";
   "/admin/storage/{id}/test": "POST";
   "/admin/storage/default": "POST";
+  "/admin/templates": "GET" | "POST";
+  "/admin/templates/activate": "POST";
+  "/admin/templates/preview": "POST";
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/details": "GET";
   "/admin/users/{user}/identities": "GET";
@@ -362,6 +389,7 @@ export interface ApiMethodMap {
   "/classes/{class}/knowledge": "GET";
   "/classes/{class}/knowledge/items/{item}": "PATCH";
   "/classes/{class}/knowledge/search": "POST";
+  "/classes/{class}/proctoring": "GET";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";
   "/classes/{class}/questions/{id}": "PATCH" | "DELETE";

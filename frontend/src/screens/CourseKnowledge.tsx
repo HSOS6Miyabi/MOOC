@@ -11,7 +11,7 @@ type Hit={source_id?:string;item_id?:string;collection_id?:string;faq_id?:string
 type Page<T>={items:T[];has_more:boolean};
 const blank=():FaqDraft=>({question:'',answer:'',keywords:'',published:false});
 
-export default function CourseKnowledge({classId,manage,onOpenItem}:{classId:string;manage:boolean;onOpenItem:(collectionId:string,itemId:string)=>Promise<void>}){
+export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=manage,difyReadOnly=false}:{classId:string;manage:boolean;onOpenItem:(collectionId:string,itemId:string)=>Promise<void>;manageDify?:boolean;difyReadOnly?:boolean}){
  const [section,setSection]=useState('faq'),[faq,setFaq]=useState<Faq[]>([]),[publishedCount,setPublishedCount]=useState(0),[total,setTotal]=useState(0),[materials,setMaterials]=useState<Material[]>([]),[difyMode,setDifyMode]=useState<string|null>(null);
  const [filter,setFilter]=useState(''),[applied,setApplied]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);
  const [draft,setDraft]=useState<FaqDraft|null>(null),[editing,setEditing]=useState<string|null>(null),[importOpen,setImportOpen]=useState(false),[importText,setImportText]=useState('');
@@ -92,7 +92,7 @@ export default function CourseKnowledge({classId,manage,onOpenItem}:{classId:str
  const filterForm=<form className="knowledge-search" onSubmit={e=>{e.preventDefault();setApplied(filter.trim());setOffset(0);setRevision(v=>v+1);}}><input aria-label={section==='faq'?'搜索问答':'搜索资料清单'} value={filter} maxLength={250} onChange={e=>setFilter(e.target.value)} placeholder={section==='faq'?'搜索问题、关键词或参考答案':'搜索资料名称、集合或章节'}/><button className="secondary" type="submit" disabled={loading||!!busy}><Search size={16}/>搜索</button></form>;
  const pagination=(offset>0||more)&&<div className="knowledge-pagination"><button className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-50))}>上一页</button><span>第 {Math.floor(offset/50)+1} 页</span><button className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+50)}>下一页</button></div>;
  return <div className="course-knowledge">
-  <Panel title="课程知识库"><p className="muted">查阅高频问题、检索课程资料，并通过出处定位原始教学内容。</p><Tabs wrap value={section} onChange={changeSection} tabs={[{id:'faq',label:'高频问答'},{id:'search',label:'资料检索'},{id:'inventory',label:'资料清单'},...(manage?[{id:'dify',label:'Dify 连接'}]:[])]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  <Panel title="课程知识库"><p className="muted">查阅高频问题、检索课程资料，并通过出处定位原始教学内容。</p><Tabs wrap value={section} onChange={changeSection} tabs={[{id:'faq',label:'高频问答'},{id:'search',label:'资料检索'},{id:'inventory',label:'资料清单'},...(manageDify?[{id:'dify',label:'Dify 连接'}]:[])]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
    {section==='faq'&&<>
     {manage&&<div className="knowledge-summary"><div><strong>{publishedCount} / 20</strong><small>已发布高频问题 · 共 {total} 条（含草稿）</small><progress value={Math.min(publishedCount,20)} max={20} aria-label="高频问答建设进度"/></div><div className="knowledge-actions"><button disabled={!!busy} onClick={()=>begin()}><Plus size={16}/>添加问答</button><button className="secondary" disabled={!!busy} onClick={()=>{setDraft(null);setEditing(null);setImportOpen(v=>!v);}}><Upload size={16}/>批量导入</button></div></div>}
     {manage&&draft&&<div className="knowledge-editor" ref={editor}><h3>{editing?'编辑高频问答':'新增高频问答'}</h3><form onSubmit={e=>{e.preventDefault();void save();}}>
@@ -116,7 +116,7 @@ export default function CourseKnowledge({classId,manage,onOpenItem}:{classId:str
    {section==='inventory'&&<><div className="section-actions"><p className="muted">本班已开放的课程和资料自动同步。{manage?'可单独停用资料的自动检索。':''}</p>{difyMode&&<span className="knowledge-status published">Dify {difyMode==='dataset'?'知识库':'对话应用'}</span>}</div>{filterForm}
     {loading?<p className="muted" role="status">正在读取资料清单…</p>:materials.length===0?<Empty>{applied?'没有匹配的资料。':'暂无已开放资料。'}</Empty>:<div className="knowledge-list">{materials.map(item=><article className="knowledge-card knowledge-material" key={item.id}><BookOpen size={20}/><div><h3>{item.title}</h3><small className="muted">{[item.collection_name,item.chapter].filter(Boolean).join(' · ')}</small><p className="muted">{[item.has_text?'正文或文档文本':'',item.has_subtitle?'视频字幕':''].filter(Boolean).join('、')||'仅资料名称可检索'}</p><span className={'knowledge-status '+(item.included?'published':'draft')}>{item.included?'已纳入检索':'已停用检索'}</span></div><div className="knowledge-actions"><button className="secondary" disabled={!!busy} onClick={()=>void openItem(item.collection_id,item.id)}>查看资料</button>{manage&&<button className="secondary" disabled={!!busy} onClick={()=>void include(item)}>{item.included?'停用检索':'启用检索'}</button>}</div></article>)}</div>}
     {pagination}</>}
-   {section==='dify'&&manage&&<div className="knowledge-dify"><DifySettings key={classId} classId={classId}/></div>}
+   {section==='dify'&&manageDify&&<div className="knowledge-dify"><DifySettings key={classId} classId={classId} readOnly={difyReadOnly}/></div>}
   </Panel>
  </div>;
 }

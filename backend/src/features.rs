@@ -170,7 +170,7 @@ fn classify(parts: &[&str]) -> Option<&'static str> {
         ["classes", _, "knowledge" | "faq", ..] => "knowledge",
         ["classes", _, "comments", ..] => "discussion",
         ["assessments", _, "evaluation", ..] => "evaluation",
-        ["classes", _, "assessments" | "questions", ..]
+        ["classes", _, "assessments" | "questions" | "proctoring", ..]
         | ["assessments", ..]
         | ["attempts", ..] => "assessments",
         [

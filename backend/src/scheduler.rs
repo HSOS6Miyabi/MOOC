@@ -11,6 +11,10 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::{
+    Connection, Either,
+    postgres::{PgAdvisoryLock, PgAdvisoryLockKey},
+};
 use std::{future::Future, sync::Arc};
 
 pub fn routes() -> Router<Arc<App>> {
@@ -117,9 +121,8 @@ async fn history(
     Ok(Json(json!({"items":items})))
 }
 
-// The advisory transaction lock is released even when a worker exits unexpectedly.
-// Claim and completion use short, independent statements so a running task remains visible
-// and administrators can pause future dispatch or request another run during execution.
+// The session lock spans the visible claim and the completion transaction.
+// Both use its connection so that only the current owner can record a run.
 async fn execute<F>(app: &App, key: &str, default_seconds: i32, work: F) -> anyhow::Result<()>
 where
     F: Future<Output = anyhow::Result<()>>,
@@ -135,14 +138,10 @@ where
     let Some((id, previous_default)) = candidate else {
         return Ok(());
     };
-    let mut guard = app.db.begin().await?;
-    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(1935897188,$1)")
-        .bind(id)
-        .fetch_one(&mut *guard)
-        .await?;
-    if !locked {
+    let lock = PgAdvisoryLock::with_key(PgAdvisoryLockKey::IntPair(1935897188, id));
+    let Either::Left(mut guard) = lock.try_acquire(app.db.acquire().await?).await? else {
         return Ok(());
-    }
+    };
     if previous_default != default_seconds {
         sqlx::query(
             "UPDATE scheduled_tasks SET default_interval_seconds=$2,
@@ -153,7 +152,7 @@ where
         )
         .bind(key)
         .bind(default_seconds)
-        .execute(&app.db)
+        .execute(&mut *guard)
         .await?;
     }
     let started: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
@@ -165,7 +164,7 @@ where
     )
     .bind(key)
     .bind(default_seconds)
-    .fetch_optional(&app.db)
+    .fetch_optional(&mut *guard)
     .await?;
     let Some(started) = started else {
         return Ok(());
@@ -191,28 +190,28 @@ where
             tracing::warn!(task = key, ?error, "scheduled task failed");
         }
     }
-    let mut tx = app.db.begin().await?;
-    sqlx::query(
-        "UPDATE scheduled_tasks SET last_finished_at=now(),
-            last_success_at=CASE WHEN $2 THEN now() ELSE last_success_at END,
+    let mut tx = guard.begin().await?;
+    let finished: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE scheduled_tasks SET last_finished_at=statement_timestamp(),
+            last_success_at=CASE WHEN $2 THEN statement_timestamp() ELSE last_success_at END,
             last_status=CASE WHEN $2 THEN 'succeeded' ELSE 'failed' END,
             run_count=run_count+1,
-            next_run_at=now()+make_interval(secs=>CASE WHEN $3 THEN 2
+            next_run_at=statement_timestamp()+make_interval(secs=>CASE WHEN $3 THEN 2
                 ELSE COALESCE(interval_seconds,$4) END)
-         WHERE task_key=$1",
+         WHERE task_key=$1 RETURNING last_finished_at",
     )
     .bind(key)
     .bind(succeeded)
     .bind(retry_soon)
     .bind(default_seconds)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO scheduled_task_runs(task_key,started_at,finished_at,succeeded) VALUES($1,$2,now(),$3)")
-        .bind(key).bind(started).bind(succeeded).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO scheduled_task_runs(task_key,started_at,finished_at,succeeded) VALUES($1,$2,$3,$4)")
+        .bind(key).bind(started).bind(finished).bind(succeeded).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM scheduled_task_runs WHERE task_key=$1 AND id<(SELECT id FROM scheduled_task_runs WHERE task_key=$1 ORDER BY id DESC OFFSET 99 LIMIT 1)")
         .bind(key).execute(&mut *tx).await?;
     tx.commit().await?;
-    guard.commit().await?;
+    guard.release_now().await?;
     Ok(())
 }
 

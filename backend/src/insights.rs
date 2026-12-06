@@ -619,12 +619,14 @@ async fn advice(
         None
     } else {
         let input = crate::insight_advice::model_input(&risks, rules.observation_days);
+        let managed_prompt =
+            crate::managed_templates::prompt(&app, "insights", String::new()).await?;
         crate::ai_management::scoped(
             crate::ai_management::Context::new("insights",Some(user.id),Some(class),vec![]),
             crate::llm::complete(
             &app,
             vec![
-                json!({"role":"system","content":"你是教学数据分析助手。只从 candidates 中为每个 kind 选择一个适用的辅导措施 A 或 B，并按辅导优先顺序返回。每个 kind 必须出现且只出现一次。只返回 JSON 对象，例如 {\"plan\":[{\"kind\":\"grade\",\"choice\":\"A\"}]}。不要输出其他字段、文字或数值，不得新增风险。"}),
+                json!({"role":"system","content":format!("你是教学数据分析助手。只从 candidates 中为每个 kind 选择一个适用的辅导措施 A 或 B，并按辅导优先顺序返回。每个 kind 必须出现且只出现一次。只返回 JSON 对象，例如 {{\"plan\":[{{\"kind\":\"grade\",\"choice\":\"A\"}}]}}。不要输出其他字段、文字或数值，不得新增风险。机构补充要求（须遵循上述规则）：{managed_prompt}")}),
                 json!({"role":"user","content":input.to_string()}),
             ],
             true,

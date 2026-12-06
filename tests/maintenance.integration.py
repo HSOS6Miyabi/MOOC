@@ -115,6 +115,7 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
                 INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,access_key,secret_key)
                     VALUES ('{provider}','S3','http://{container}:9000','course-files','us-east-1','prefix','maintenance','maintenance-s3-test-only');
                 UPDATE storage_default SET provider_id='{provider}';
+                UPDATE scheduled_tasks SET run_requested=true WHERE task_key='learning_insights';
                 INSERT INTO assets(id,owner_id,name,path,media_type,size,preview_path) VALUES
                     ('{asset}','{user}','课程 文件.pdf','课程 文件.pdf','application/pdf',11,'preview.pdf'),
                     ('{remote}','{user}','remote.webp','s3/{provider}/remote.webp','image/webp',14,NULL);
@@ -146,9 +147,12 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status='sent'", full["database"]) == "1"
             assert sql("SELECT count(*) FROM storage_providers", full["database"]) == "0"
             assert sql("SELECT paused FROM job_scheduling WHERE kind='*'", full["database"]) == "t"
+            assert sql("SELECT bool_and(NOT enabled AND NOT run_requested) FROM scheduled_tasks WHERE manageable", full["database"]) == "t"
+            assert sql("SELECT bool_and(enabled) FROM scheduled_tasks WHERE NOT manageable", full["database"]) == "t"
             assert sql(f"SELECT count(*) FROM assets WHERE id IN ('{pending}','{derived}') AND state='failed'", full["database"]) == "2"
             assert sql(f"SELECT path FROM assets WHERE id='{remote}'") == "s3/" + provider + "/remote.webp"
             assert sql("SELECT count(*) FROM sessions") == "1"
+            assert sql("SELECT enabled AND run_requested FROM scheduled_tasks WHERE task_key='learning_insights'") == "t"
             assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'") == "true"
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status IN ('pending','sending')") == "2"
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status='sending' AND email_lease IS NOT NULL") == "1"

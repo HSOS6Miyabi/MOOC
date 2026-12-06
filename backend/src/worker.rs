@@ -35,7 +35,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     crate::storage_usage::snapshot(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -45,7 +45,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     crate::storage_usage::deduplicate(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -57,7 +57,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                         .map_err(|e| anyhow::anyhow!(e.1))
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -67,7 +67,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     crate::assets::cleanup_retention(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -77,7 +77,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     cleanup_uploads(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -89,7 +89,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                         .map_err(|e| anyhow::anyhow!(e.1))
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
     }
@@ -132,7 +132,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
                 .execute(&mut *claim)
                 .await?;
-            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind)) AND ((kind IN ('document','video','probe') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
+            let row=sqlx::query("UPDATE jobs SET status='running',lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind)) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
     .bind(lease)
     .bind(&capabilities["encoders"])
     .bind(capabilities["documents"].as_bool().unwrap_or(false))
@@ -394,6 +394,7 @@ async fn execute(
     let work = async {
         match kind.as_str() {
             "document" => document(&app, id, lease, &payload).await,
+            "knowledge_index" => crate::knowledge_admin::execute(&app, id, lease, &payload).await,
             "video" => video(&app, id, lease, &payload).await,
             "probe" => probe(&app, id, lease, &payload).await,
             "judge" => {
@@ -462,7 +463,7 @@ async fn probe(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     Ok(result)
 }
 
-async fn require_lease(
+pub(crate) async fn require_lease(
     connection: &mut sqlx::PgConnection,
     id: Uuid,
     lease: Uuid,
@@ -478,7 +479,7 @@ async fn require_lease(
     Ok(())
 }
 
-async fn complete_job(
+pub(crate) async fn complete_job(
     connection: &mut sqlx::PgConnection,
     id: Uuid,
     lease: Uuid,

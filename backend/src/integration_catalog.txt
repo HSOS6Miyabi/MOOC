@@ -191,7 +191,7 @@ GET /admin/announcements|List published announcements and delivery counts||searc
 POST /admin/announcements|Publish an announcement after explicit confirmation; audience contains roles departments and classes arrays; all_users must be true for an empty audience|title:string!,body:string!,audience:object!,all_users:boolean,send_email:boolean|
 GET /admin/smtp|Read SMTP configuration without its password||
 PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it|enabled:boolean!,url:string!,username:string!,from:string!,password:string,clear_password:boolean|
-POST /admin/smtp/test|Send a test email to the specified recipient after confirmation|to:string!|
+POST /admin/smtp/test|Send a test email to the specified recipient after confirmation|to:string!,category:string|
 GET /admin/users/{user}/details|Read user profile teaching relationships and usage statistics||
 GET /admin/ai-management|Read configured model providers feature assignments and quotas without API keys||
 POST /admin/ai-providers|Create a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string|
@@ -222,3 +222,19 @@ PATCH /admin/email-preferences|Update school-wide email notification categories;
 GET /me/email-preferences|Read personal email subscriptions and effective delivery settings||
 PATCH /me/email-preferences|Update the authenticated user's email subscriptions|announcement:boolean,membership:boolean,assessment:boolean,grade:boolean,discussion:boolean,learning:boolean|
 POST /assessments/{id}/regrade|Regrade all submitted attempts or selected attempt IDs after confirmation; manual grades are preserved|scope:all/selected!,attempt_ids:uuidarray|
+GET /admin/roles|List custom role definitions and scoped assignments||
+POST /admin/roles|Create or update a role definition|id:uuid,name:string!,description:string,permissions:array!|
+DELETE /admin/roles/{id}|Delete a role and revoke its assignments||
+POST /admin/role-assignments|Grant a role within an organization, class, or the institution|username:string!,role_id:uuid!,scope_kind:global/organization/class!,organization_id:nullableuuid,class_id:nullableuuid|
+DELETE /admin/role-assignments/{id}|Revoke a role assignment||
+GET /classes/{class}/proctoring|Read examination monitoring status without answers or grades||search:string,status:working/submitted/graded,page:integer,page_size:integer
+GET /admin/ai-calls|Search individual model requests without prompts or response content||search:string,status:pending/interrupted/success/failed,feature:default/assistant/teaching/quality/insights,days:integer,page:integer
+GET /admin/ai-calls/{id}|Read model call diagnostics and related attempts without request payloads||
+GET /admin/templates|List categories active version and immutable template history||family:prompt/mail!,category:string,page:integer
+POST /admin/templates|Create a new prompt or notification template version; activate only after confirmation|family:prompt/mail!,category:string!,name:string!,subject:string,body:string!,activate:boolean|
+POST /admin/templates/activate|Activate a version or restore defaults with null|family:prompt/mail!,category:string!,version:nullableinteger!|
+POST /admin/templates/preview|Render a sample notification with the proposed template|family:string!,category:string!,name:string!,subject:string!,body:string!|
+GET /admin/knowledge|List local knowledge source indexing status||search:string,status:string,page:integer
+POST /admin/knowledge/reindex|Queue knowledge source reindexing|asset_ids:uuidarray!|
+GET /admin/knowledge/dify|List configured Dify knowledge sources||search:string,page:integer
+GET /admin/knowledge/dify/{id}|List remote Dify documents and indexing status||page:integer

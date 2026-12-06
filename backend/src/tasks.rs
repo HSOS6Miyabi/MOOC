@@ -29,13 +29,23 @@ pub fn routes() -> Router<Arc<App>> {
             get(compatibility_status).post(compatibility_request),
         )
 }
-async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result<()> {
+async fn owner(app: &App, user: &auth::User, id: Uuid, control: bool) -> Result<()> {
     let row = sqlx::query("SELECT owner_id,class_id,kind FROM jobs WHERE id=$1")
         .bind(id)
         .fetch_optional(&app.db)
         .await?
         .ok_or(crate::domain::missing())?;
     if user.platform_role == "admin" {
+        return Ok(());
+    }
+    if crate::rbac::browser()
+        && sqlx::query_scalar::<_, bool>("SELECT authorization_job($1,$2,$3)")
+            .bind(user.id)
+            .bind(id)
+            .bind(control)
+            .fetch_one(&app.db)
+            .await?
+    {
         return Ok(());
     }
     if ["quality", "similarity"].contains(&row.get::<String, _>("kind").as_str())
@@ -104,12 +114,13 @@ async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result
         ));
     }
     let query = format!(
-        "{JOB_STATUS_SQL} AND ($3 OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
+        "{JOB_STATUS_SQL} AND ($3 OR ($4 AND authorization_job($2,id,false)) OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
     );
     sqlx::query_scalar(&query)
         .bind(id)
         .bind(identity.user.id)
         .bind(identity.user.platform_role == "admin")
+        .bind(!headers.contains_key("authorization"))
         .fetch_optional(&app.db)
         .await?
         .ok_or_else(forbidden)
@@ -216,7 +227,13 @@ async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     if !available {
         return Err(bad("任务所需文件已进入回收站或已清理，请先恢复可用文件"));
     }
-    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await?;
+    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await.map_err(|error| {
+        if error.as_database_error().and_then(|db| db.constraint()) == Some("jobs_knowledge_index_active") {
+            bad("该文件已有等待执行或正在执行的索引任务")
+        } else {
+            error.into()
+        }
+    })?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));
     }
@@ -239,10 +256,7 @@ async fn batch(
     headers: HeaderMap,
     Json(body): Json<BatchRequest>,
 ) -> Result<Json<Value>> {
-    let user = auth::current(&app, &headers).await?;
-    if user.platform_role != "admin" {
-        return Err(forbidden());
-    }
+    let user = crate::local_accounts::admin(&app, &headers).await?;
     if body.ids.is_empty()
         || body.ids.len() > 100
         || !matches!(body.action.as_str(), "cancel" | "retry")

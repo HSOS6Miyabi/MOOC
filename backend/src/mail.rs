@@ -143,16 +143,27 @@ impl Drop for TempMail {
     }
 }
 
-async fn send(config: &Config, to: &str, title: &str, body: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(address(to), "收件人地址无效");
-    let subject = STANDARD.encode(title.as_bytes());
-    let body = STANDARD.encode(body.as_bytes());
-    let wrapped = body
+fn encoded_body(value: &str) -> String {
+    STANDARD
+        .encode(value.as_bytes())
         .as_bytes()
         .chunks(76)
         .map(|chunk| std::str::from_utf8(chunk).unwrap())
         .collect::<Vec<_>>()
-        .join("\r\n");
+        .join("\r\n")
+}
+
+async fn send(
+    config: &Config,
+    to: &str,
+    content: &crate::managed_templates::MailContent,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(address(to), "收件人地址无效");
+    let title = &content.subject;
+    let subject = STANDARD.encode(title.as_bytes());
+    let plain = encoded_body(&content.plain);
+    let html = encoded_body(&content.html);
+    let boundary = format!("smartcourse-{}", Uuid::new_v4());
     // Fold the encoded subject into RFC 2047 words without splitting UTF-8 characters.
     let mut encoded_words = Vec::new();
     let mut current = String::new();
@@ -172,14 +183,13 @@ async fn send(config: &Config, to: &str, title: &str, body: &str) -> anyhow::Res
         encoded_words.join("\r\n ")
     };
     let message = format!(
-        "From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: <{}@{}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n",
+        "From: <{}>\r\nTo: <{}>\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: <{}@{}>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{plain}\r\n--{boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{html}\r\n--{boundary}--\r\n",
         config.from,
         to,
         subject,
         chrono::Utc::now().to_rfc2822(),
         Uuid::new_v4(),
-        config.from.split_once('@').unwrap().1,
-        wrapped
+        config.from.split_once('@').unwrap().1
     );
     let file = TempMail(std::env::temp_dir().join(format!("mooc-mail-{}.eml", Uuid::new_v4())));
     let mut options = std::fs::OpenOptions::new();
@@ -250,7 +260,14 @@ pub async fn test(
     if !address(to) {
         return Err(bad("请输入有效的测试收件人地址"));
     }
-    send(&config, to, "邮件通知测试", "SMTP 邮件通知配置测试成功。")
+    let content = crate::managed_templates::render_mail(
+        &app,
+        body["category"].as_str().unwrap_or("announcement"),
+        "邮件通知测试",
+        "SMTP 邮件通知配置测试成功。",
+    )
+    .await?;
+    send(&config, to, &content)
         .await
         .map_err(|_| bad("邮件发送失败，请检查 SMTP 配置、网络和 TLS 证书"))?;
     Ok(Json(json!({"ok":true})))
@@ -258,9 +275,9 @@ pub async fn test(
 
 async fn deliver(app: &App, config: &Config) -> Result<bool> {
     let lease = Uuid::new_v4();
-    let row: Option<(i64,String,String,String,bool)> = sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body,u.enabled")
+    let row: Option<(i64,String,String,String,bool,String)> = sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body,u.enabled,n.kind")
         .bind(lease).fetch_optional(&app.db).await?;
-    let Some((id, to, title, body, enabled)) = row else {
+    let Some((id, to, title, body, enabled, kind)) = row else {
         return Ok(false);
     };
     let subscribed: bool = sqlx::query_scalar("SELECT email_preference_allows(user_id,kind) AND notification_email_status()='pending' FROM user_notifications WHERE id=$1 AND email_lease=$2")
@@ -269,18 +286,13 @@ async fn deliver(app: &App, config: &Config) -> Result<bool> {
         "disabled"
     } else if !enabled || !address(&to) {
         "skipped"
-    } else if send(
-        config,
-        &to,
-        &title,
-        &format!("{}\n\n请登录系统查看通知：{}", body, app.public_url),
-    )
-    .await
-    .is_ok()
-    {
-        "sent"
     } else {
-        "pending"
+        let content = crate::managed_templates::render_mail(app, &kind, &title, &body).await?;
+        if send(config, &to, &content).await.is_ok() {
+            "sent"
+        } else {
+            "pending"
+        }
     };
     sqlx::query("UPDATE user_notifications SET email_status=CASE WHEN $3='pending' AND email_attempts>=5 THEN 'failed' ELSE $3 END,email_available_at=now()+make_interval(secs=>30*power(2,email_attempts)::int),email_lease=NULL WHERE id=$1 AND email_lease=$2")
         .bind(id).bind(lease).bind(status).execute(&app.db).await?;

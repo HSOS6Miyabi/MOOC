@@ -97,7 +97,8 @@ fn needed() -> Error {
 }
 
 pub fn required(app: &App, identity: &auth::IdentityWithExam) -> bool {
-    identity.has_mfa || (identity.user.platform_role == "admin" && admin_required(app))
+    identity.has_mfa
+        || ((identity.user.platform_role == "admin" || identity.delegated) && admin_required(app))
 }
 
 fn fresh_at(time: Option<chrono::DateTime<Utc>>) -> bool {
@@ -196,7 +197,8 @@ pub async fn guard(
     if identity.exam.is_some() {
         return Ok(());
     }
-    let admin_write = protected && write && identity.user.platform_role == "admin";
+    let admin_write =
+        protected && write && (identity.user.platform_role == "admin" || identity.delegated);
     let protected_write =
         protected && write && (sensitive_management(path) || path.starts_with("/integrations/"));
     if (admin_write || staff_management || protected_write) && !fresh_at(identity.mfa_verified_at) {

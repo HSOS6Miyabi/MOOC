@@ -1669,6 +1669,11 @@ async fn reset_session(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let row = attempt_access(&app, &user, id, &headers, true).await?;
+    if row.get::<String, _>("mode") != "exam"
+        && !crate::rbac::legacy_manager(&app, user.id, row.get("class_id")).await?
+    {
+        return Err(forbidden());
+    }
     let result = sqlx::query(
         "UPDATE attempts SET session_token='' WHERE id=$1 AND status='working' AND deadline>now()",
     )

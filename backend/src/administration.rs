@@ -37,7 +37,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     let user = auth::current(app, headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(forbidden());
     }
     Ok(user)
@@ -120,7 +120,7 @@ async fn directory(
     headers: HeaderMap,
     Query(filters): Query<Filters>,
 ) -> Result<Json<Value>> {
-    admin(&app, &headers).await?;
+    let user = admin(&app, &headers).await?;
     let (search, filter, offset) = filters.values();
     let secondary = filters.secondary();
     let order = filters.order(
@@ -137,8 +137,8 @@ async fn directory(
         "u.username,u.id",
         "u.id",
     );
-    let total: i64=sqlx::query_scalar("SELECT count(*) FROM users WHERE ($2='' OR platform_role=$2) AND strpos(lower(username||' '||display_name||' '||department||' '||student_no),lower($1))>0 AND ($3='' OR enabled=($3='enabled'))").bind(&search).bind(&filter).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'email',u.email,'department',u.department,'student_no',u.student_no,'platform_role',u.platform_role,'enabled',u.enabled,'organization_id',u.organization_id,'sessions',(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>now())) FROM users u WHERE ($2='' OR u.platform_role=$2) AND strpos(lower(u.username||' '||u.display_name||' '||u.department||' '||u.student_no),lower($1))>0 AND ($5='' OR enabled=($5='enabled')) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let total: i64=sqlx::query_scalar("SELECT count(*) FROM users WHERE ($5 OR authorization_user($4,'directory.read',id)) AND ($2='' OR platform_role=$2) AND strpos(lower(username||' '||display_name||' '||department||' '||student_no),lower($1))>0 AND ($3='' OR enabled=($3='enabled'))").bind(&search).bind(&filter).bind(&secondary).bind(user.id).bind(user.platform_role=="admin").fetch_one(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'email',u.email,'department',u.department,'student_no',u.student_no,'platform_role',u.platform_role,'enabled',u.enabled,'organization_id',u.organization_id,'sessions',(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>now())) FROM users u WHERE ($7 OR authorization_user($6,'directory.read',u.id)) AND ($2='' OR u.platform_role=$2) AND strpos(lower(u.username||' '||u.display_name||' '||u.department||' '||u.student_no),lower($1))>0 AND ($5='' OR enabled=($5='enabled')) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -147,7 +147,7 @@ async fn classrooms(
     headers: HeaderMap,
     Query(filters): Query<Filters>,
 ) -> Result<Json<Value>> {
-    admin(&app, &headers).await?;
+    let user = admin(&app, &headers).await?;
     let (search, filter, offset) = filters.values();
     let secondary = filters.secondary();
     let order = filters.order(
@@ -161,8 +161,8 @@ async fn classrooms(
         "c.created_at DESC,c.id",
         "c.id",
     );
-    let total: i64=sqlx::query_scalar("SELECT count(*) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id WHERE c.deleted_at IS NULL AND ($2='' OR c.archived=($2='archived')) AND strpos(lower(concat_ws(' ',c.name,u.display_name,o.name,t.name,y.name)),lower($1))>0 AND ($3='' OR strpos(lower(concat_ws(' ',o.name,t.name,y.name)),lower($3))>0)").bind(&search).bind(&filter).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name),'students',(SELECT count(*) FROM members m WHERE m.class_id=c.id AND m.role='student' AND m.status='active')) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id WHERE c.deleted_at IS NULL AND ($2='' OR c.archived=($2='archived')) AND strpos(lower(concat_ws(' ',c.name,u.display_name,o.name,t.name,y.name)),lower($1))>0 AND ($5='' OR strpos(lower(concat_ws(' ',o.name,t.name,y.name)),lower($5))>0) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let total: i64=sqlx::query_scalar("SELECT count(*) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id WHERE c.deleted_at IS NULL AND ($5 OR authorization_class($4,'class.directory',c.id)) AND ($2='' OR c.archived=($2='archived')) AND strpos(lower(concat_ws(' ',c.name,u.display_name,o.name,t.name,y.name)),lower($1))>0 AND ($3='' OR strpos(lower(concat_ws(' ',o.name,t.name,y.name)),lower($3))>0)").bind(&search).bind(&filter).bind(&secondary).bind(user.id).bind(user.platform_role=="admin").fetch_one(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT to_jsonb(c)||jsonb_build_object('owner',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name),'students',(SELECT count(*) FROM members m WHERE m.class_id=c.id AND m.role='student' AND m.status='active')) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id WHERE c.deleted_at IS NULL AND ($7 OR authorization_class($6,'class.directory',c.id)) AND ($2='' OR c.archived=($2='archived')) AND strpos(lower(concat_ws(' ',c.name,u.display_name,o.name,t.name,y.name)),lower($1))>0 AND ($5='' OR strpos(lower(concat_ws(' ',o.name,t.name,y.name)),lower($5))>0) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -224,6 +224,7 @@ const JOB_KINDS: &[&str] = &[
     "*",
     "video",
     "document",
+    "knowledge_index",
     "probe",
     "judge",
     "java_run",
@@ -364,7 +365,7 @@ async fn audit(
         "a.id",
     );
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0)").bind(&search).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_scheduled_task_updated','admin_recycle_cleanup','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated','admin_file_renamed') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action LIKE 'authorization_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_scheduled_task_updated','admin_recycle_cleanup','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated','admin_file_renamed') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
