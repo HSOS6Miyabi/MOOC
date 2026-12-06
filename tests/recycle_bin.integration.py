@@ -52,10 +52,11 @@ def call(path, who="teacher", method="GET", body=None, expected=200, raw=None, c
         return json.loads(data) if data and response.headers.get("Content-Type", "").startswith("application/json") else data
 
 
-def upload(name):
+def upload(name, content=None):
+    content = content if content is not None else name
     boundary = "retention-" + uuid.uuid4().hex
     raw = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
-           "Content-Type: text/plain\r\n\r\nretention fixture\r\n"
+           f"Content-Type: text/plain\r\n\r\n{content}\r\n"
            f"--{boundary}--\r\n").encode()
     asset = call("/assets", method="POST", raw=raw, content_type="multipart/form-data; boundary=" + boundary)
     path = sql(f"SELECT path FROM assets WHERE id='{asset['id']}'")
@@ -150,8 +151,12 @@ def main():
     sql(f"DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}'; DELETE FROM assessments WHERE id='{ids['ordinary_exam']}';")
     check(not listed("teacher", "item")[ids["item"]]["restorable"], "child cannot be restored before its collection")
     restore("item", expected=400)
-    restore("collection")
-    restore("item")
+    check(ids["collection"] in {e["id"] for e in call("/recycle-bin?search=Recycle%20resources")["items"]}, "recycle search matches collection")
+    batch = {"items": [{"kind": "item", "id": ids["item"]}, {"kind": "collection", "id": ids["collection"]}, {"kind": "item", "id": ids["item"]}]}
+    denied = call("/recycle-bin/restore-batch", "outsider", "POST", batch)
+    check(all(not row["ok"] for row in denied["items"]), "bulk restore checks every record's permission")
+    restored = call("/recycle-bin/restore-batch", "teacher", "POST", batch)
+    check(len(restored["items"]) == 2 and all(row["ok"] for row in restored["items"]), "bulk restore deduplicates selection and restores parents before children")
     restore("comment", "student")
     restore("assessment")
     restore("question")
@@ -178,6 +183,32 @@ def main():
     check(not call("/recycle-bin", "student")["items"], "student recycle bin empty after restore")
     check(not call("/recycle-bin", "teacher")["items"], "teacher recycle bin empty after restore")
 
+    # Manual cleanup uses the same reference protection as expiry.
+    call(routes["faq"][0], "teacher", "DELETE")
+    cleanup = {"items": [{"kind": "faq", "id": ids["faq"]}]}
+    call("/admin/recycle-bin/cleanup", "teacher", "POST", cleanup, expected=403)
+    call("/admin/recycle-bin/cleanup", "admin", "POST", cleanup)
+    check(sql(f"SELECT count(*) FROM class_faq WHERE id='{ids['faq']}'") == "0", "administrator permanently cleans selected deleted FAQ")
+    call("/admin/recycle-bin/cleanup", "admin", "POST", {"items": []})
+    call("/admin/jobs/scheduling", "teacher", expected=403)
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "document", "paused": True})
+    check("document" in call("/admin/jobs/scheduling", "admin")["paused_kinds"], "category pause persists")
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "*", "paused": True})
+    check("*" in call("/admin/jobs/scheduling", "admin")["paused_kinds"], "global pause persists")
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "*", "paused": False})
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "document", "paused": False})
+    sql(f"INSERT INTO jobs(id,kind,payload,owner_id,status,available_at) VALUES('{ids['media_job']}','document','{{}}','{users['teacher']}','queued',now()+interval '1 day')")
+    call(f"/admin/jobs/{ids['media_job']}/priority", "teacher", "PATCH", {"priority": 5}, expected=403)
+    call(f"/admin/jobs/{ids['media_job']}/priority", "admin", "PATCH", {"priority": 11}, expected=400)
+    call(f"/admin/jobs/{ids['media_job']}/priority", "admin", "PATCH", {"priority": 5})
+    jobs = call("/admin/jobs?filter=queued&secondary_filter=document&sort=priority&direction=desc&page_size=500", "admin")["items"]
+    check(any(row["id"] == ids["media_job"] and row["priority"] == 5 for row in jobs), "priority is persisted and exposed through filtered job listing")
+    sql(f"DELETE FROM jobs WHERE id='{ids['media_job']}'")
+    directory = call("/admin/directory?search=Recycle&sort=name&direction=asc&secondary_filter=enabled&page_size=500", "admin")
+    check(directory["total"] == 4 and len(directory["items"]) == 4, "combined directory filters and larger page")
+    storage = call("/admin/storage", "admin")
+    check(storage["local_stored_bytes"] > 0 and len(storage["history"]) > 0, "storage usage and daily history available")
+
     # Expire just the resource item; another live item retains the shared file.
     call(item_path, method="PATCH", body={"deleted": True})
     sql(f"UPDATE items SET deleted_at=now()-interval '91 days' WHERE id='{ids['item']}';"
@@ -190,6 +221,9 @@ def main():
     retry = call(f"/jobs/{ids['media_job']}/retry", method="POST", body={}, expected=400)
     check("文件" in retry["error"], "retry rejects expired attachment with a useful error")
     check(sql(f"SELECT status FROM jobs WHERE id='{ids['media_job']}'") == "failed", "expired attachment task remains failed")
+    duplicate_a = upload("dedup-a.txt", "verified duplicate payload")
+    duplicate_b = upload("dedup-b.txt", "verified duplicate payload")
+    different = upload("dedup-c.txt", "verified different data!!")
     with open(STORAGE.parent / "recycle-worker.log", "wb") as log:
         worker = subprocess.Popen([str(BINARY), "worker"], env=dict(os.environ, WORKER_ROLE="media", STORAGE_PATH=str(STORAGE)),
                                   stdout=log, stderr=subprocess.STDOUT)
@@ -200,6 +234,17 @@ def main():
             time.sleep(0.5)
         check(not files[0][1].exists(), "worker physically removed the expired local attachment")
         check(files[1][1].is_file(), "worker preserved shared physical file")
+        deadline = time.monotonic() + 150
+        while time.monotonic() < deadline:
+            if sql(f"SELECT count(DISTINCT path) FROM assets WHERE id IN ('{duplicate_a}','{duplicate_b}')") == "1":
+                break
+            if worker.poll() is not None:
+                raise RuntimeError("media worker stopped during deduplication")
+            time.sleep(1)
+        check(sql(f"SELECT count(DISTINCT path) FROM assets WHERE id IN ('{duplicate_a}','{duplicate_b}')") == "1", "same-owner identical files share one storage object")
+        check(sql(f"SELECT count(DISTINCT path) FROM assets WHERE id IN ('{duplicate_a}','{different}')") == "2", "different content remains independent")
+        check(call("/admin/storage", "admin")["local_logical_bytes"] > call("/admin/storage", "admin")["local_stored_bytes"], "deduplication reduces independent object capacity")
+        check(call(f"/assets/{duplicate_a}") == call(f"/assets/{duplicate_b}"), "both asset identifiers still download identical content")
     print(f"PASS {checks} recycle bin API and local storage checks", flush=True)
 
 

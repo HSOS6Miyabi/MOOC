@@ -20,7 +20,7 @@ async fn fingerprint(app: &App, path: &str, size: i64) -> anyhow::Result<Vec<u8>
     let mut bytes = 0_u64;
     if let Some((provider, key)) = app.storage.provider(path).await? {
         let mut response = provider.get(&key, None).await?;
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.without_url())? {
             bytes += chunk.len() as u64;
             hash.update(&chunk);
         }

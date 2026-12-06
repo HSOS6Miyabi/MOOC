@@ -66,7 +66,9 @@ impl Filters {
     }
 
     fn order(&self, allowed: &[(&str, &str)], default: &str, tie: &str) -> String {
-        let Some((_, column)) = allowed.iter().find(|(key, _)| Some(*key) == self.sort.as_deref())
+        let Some((_, column)) = allowed
+            .iter()
+            .find(|(key, _)| Some(*key) == self.sort.as_deref())
         else {
             return default.to_owned();
         };
@@ -122,7 +124,10 @@ async fn directory(
             ("name", "u.display_name"),
             ("department", "u.department"),
             ("role", "u.platform_role"),
-            ("sessions", "(SELECT count(*) FROM sessions ss WHERE ss.user_id=u.id AND ss.expires_at>now())"),
+            (
+                "sessions",
+                "(SELECT count(*) FROM sessions ss WHERE ss.user_id=u.id AND ss.expires_at>now())",
+            ),
         ],
         "u.username,u.id",
         "u.id",
@@ -169,7 +174,10 @@ async fn collections(
             ("name", "c.name"),
             ("owner", "u.display_name"),
             ("kind", "c.kind"),
-            ("items", "(SELECT count(*) FROM items ii WHERE ii.collection_id=c.id AND NOT ii.deleted)"),
+            (
+                "items",
+                "(SELECT count(*) FROM items ii WHERE ii.collection_id=c.id AND NOT ii.deleted)",
+            ),
             ("created", "c.created_at"),
         ],
         "c.created_at DESC,c.id",
@@ -312,7 +320,7 @@ async fn audit(
         "a.id",
     );
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0)").bind(&search).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
