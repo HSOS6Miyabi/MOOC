@@ -60,11 +60,13 @@ pub async fn request_grant(
         return Ok(None);
     };
     let allowed: bool = match kind {
-        "global" => sqlx::query_scalar("SELECT authorization_granted($1,$2,NULL,NULL)")
-            .bind(user.id)
-            .bind(code)
-            .fetch_one(&app.db)
-            .await?,
+        "global" => {
+            sqlx::query_scalar("SELECT authorization_granted($1,$2,NULL,NULL)")
+                .bind(user.id)
+                .bind(code)
+                .fetch_one(&app.db)
+                .await?
+        }
         _ if path.starts_with("/admin/") => {
             sqlx::query_scalar("SELECT $2=ANY(authorization_codes($1))")
                 .bind(user.id)
@@ -108,12 +110,7 @@ pub fn request_admin(user: Uuid) -> bool {
         .unwrap_or(false)
 }
 
-pub async fn request_class(
-    app: &App,
-    user: Uuid,
-    class: Uuid,
-    manage: bool,
-) -> Result<bool> {
+pub async fn request_class(app: &App, user: Uuid, class: Uuid, manage: bool) -> Result<bool> {
     let grant = REQUEST_GRANT.try_with(|g| *g).ok().flatten();
     let Some(grant) = grant.filter(|g| g.actor == user && g.kind == "class") else {
         return Ok(false);
@@ -137,11 +134,13 @@ pub async fn request_class(
 }
 
 pub async fn legacy_manager(app: &App, user: Uuid, class: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT authorization_legacy_manager($1,$2)")
-        .bind(user)
-        .bind(class)
-        .fetch_one(&app.db)
-        .await?)
+    Ok(
+        sqlx::query_scalar("SELECT authorization_legacy_manager($1,$2)")
+            .bind(user)
+            .bind(class)
+            .fetch_one(&app.db)
+            .await?,
+    )
 }
 
 pub async fn codes(app: &App, user: Uuid) -> Result<Vec<String>> {
@@ -223,28 +222,33 @@ async fn save_role(
     sqlx::query("LOCK TABLE authorization_roles IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
-    let valid: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM authorization_permissions WHERE code=ANY($1)",
-    )
-    .bind(&permissions)
-    .fetch_one(&mut *tx)
-    .await?;
+    let valid: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM authorization_permissions WHERE code=ANY($1)")
+            .bind(&permissions)
+            .fetch_one(&mut *tx)
+            .await?;
     if valid != permissions.len() as i64 {
         return Err(bad("包含未知权限"));
     }
-    let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM authorization_roles WHERE name=$1 AND id IS DISTINCT FROM $2)")
-        .bind(name).bind(body.id).fetch_one(&mut *tx).await?;
+    let duplicate: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM authorization_roles WHERE name=$1 AND id IS DISTINCT FROM $2)",
+    )
+    .bind(name)
+    .bind(body.id)
+    .fetch_one(&mut *tx)
+    .await?;
     if duplicate {
         return Err(bad("角色名称已存在"));
     }
     let id = body.id.unwrap_or_else(Uuid::new_v4);
     if body.id.is_some() {
-        let changed = sqlx::query("UPDATE authorization_roles SET name=$2,description=$3 WHERE id=$1")
-            .bind(id)
-            .bind(name)
-            .bind(&body.description)
-            .execute(&mut *tx)
-            .await?;
+        let changed =
+            sqlx::query("UPDATE authorization_roles SET name=$2,description=$3 WHERE id=$1")
+                .bind(id)
+                .bind(name)
+                .bind(&body.description)
+                .execute(&mut *tx)
+                .await?;
         if changed.rows_affected() == 0 {
             return Err(missing());
         }
@@ -328,8 +332,13 @@ async fn assign(
         return Err(bad("授权范围无效"));
     }
     let mut tx = app.db.begin().await?;
-    let target: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username=$1 AND enabled AND platform_role<>'admin' FOR UPDATE")
-        .bind(body.username.trim()).fetch_optional(&mut *tx).await?.ok_or(bad("请选择有效的非系统管理员账号"))?;
+    let target: Uuid = sqlx::query_scalar(
+        "SELECT id FROM users WHERE username=$1 AND enabled AND platform_role<>'admin' FOR UPDATE",
+    )
+    .bind(body.username.trim())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(bad("请选择有效的非系统管理员账号"))?;
     let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM authorization_roles WHERE id=$1) AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM organization_units WHERE id=$2)) AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM classes WHERE id=$3 AND deleted_at IS NULL))")
         .bind(body.role_id).bind(body.organization_id).bind(body.class_id).fetch_one(&mut *tx).await?;
     if !valid {
@@ -356,13 +365,20 @@ async fn revoke(
 ) -> Result<Json<Value>> {
     let user = root(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
-    let details: Value =
-        sqlx::query_scalar("DELETE FROM authorization_assignments a WHERE id=$1 RETURNING to_jsonb(a)")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(missing)?;
-    audit(&mut tx, user.id, "authorization_assignment_revoked", details).await?;
+    let details: Value = sqlx::query_scalar(
+        "DELETE FROM authorization_assignments a WHERE id=$1 RETURNING to_jsonb(a)",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    audit(
+        &mut tx,
+        user.id,
+        "authorization_assignment_revoked",
+        details,
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }

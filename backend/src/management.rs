@@ -55,7 +55,8 @@ async fn catalog_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result
             .await?;
         return Ok(Json(result));
     }
-    if headers.contains_key("authorization") || crate::rbac::codes(&app, user.id).await?.is_empty() {
+    if headers.contains_key("authorization") || crate::rbac::codes(&app, user.id).await?.is_empty()
+    {
         return Err(crate::domain::forbidden());
     }
     let result = sqlx::query_scalar("SELECT jsonb_set(management_catalog(),'{organizations}',COALESCE((SELECT jsonb_agg(to_jsonb(o) ORDER BY o.name) FROM organization_units o WHERE EXISTS(SELECT 1 FROM authorization_assignments a WHERE a.user_id=$1 AND (a.scope_kind='global' OR (a.scope_kind='organization' AND authorization_org_contains(a.organization_id,o.id))))),'[]'::jsonb))")
