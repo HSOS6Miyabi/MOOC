@@ -195,10 +195,11 @@ async function main(){
  check(await m.getByRole('tab',{name:'成绩册',exact:true}).count()===0,'proctor has no gradebook');
  check(await m.getByRole('button',{name:'重置作答会话',exact:true}).count()===0,'read-only proctor cannot reset sessions');
  await snap(m,'15-proctor');
+ await p.getByLabel('搜索授权记录',{exact:true}).fill(monitorName);
  await p.getByRole('row').filter({hasText:monitorName}).getByRole('button',{name:'撤销',exact:true}).click();
  await p.getByText('授权已撤销。',{exact:true}).waitFor();
- await m.reload();
- await m.locator('.shell').waitFor();
+ await m.getByRole('heading',{name:'考试监考',exact:true}).waitFor({state:'hidden',timeout:35000});
+ check(await m.getByRole('tab',{name:'监考',exact:true}).count()===0,'revocation closes the active classroom without reloading');
  check(!(await api('monitor','/classes')).items.some(c=>c.id===classId),'revocation removes class from current user directory');
  check(monitor.errors.length===0,'no runtime errors in delegated classroom');
  await monitor.context.close();
