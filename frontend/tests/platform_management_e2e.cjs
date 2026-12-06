@@ -152,12 +152,55 @@ async function main(){
  check(await st.locator('.nav-unread').count()===0,'unread badge updates after reading');
  await st.getByLabel('仅查看未读消息').check();
  await st.getByText('暂无消息。',{exact:true}).waitFor();
+ await tab(p,'功能开关');
+ await p.getByRole('checkbox',{name:/^讨论/}).uncheck();
+ await p.getByText('功能设置已保存。',{exact:true}).waitFor();
+ check(!(await api('admin','/features')).modules.find(v=>v.id==='discussion').enabled,'site module disabled');
+ await snap(p,'10-site-modules');
+ await t.reload();
+ await t.locator('.class-card').filter({hasText:className}).click();
+ await tab(t,'教学班设置');
+ await t.getByRole('checkbox',{name:/^讨论.*学校已停用/}).waitFor();
+ check(await t.getByRole('tab',{name:'自由讨论',exact:true}).count()===0,'school-disabled module hidden in classroom');
+ await t.getByRole('checkbox',{name:/^讨论/}).uncheck();
+ await t.getByText('功能设置已保存。',{exact:true}).waitFor();
+ await snap(t,'11-course-modules');
+ await p.getByRole('checkbox',{name:/^讨论/}).check();
+ await p.getByText('功能设置已保存。',{exact:true}).waitFor();
+ await st.reload();
+ await st.locator('.class-card').filter({hasText:className}).click();
+ await tab(st,'课程与资料');
+ check(await st.getByRole('tab',{name:'自由讨论',exact:true}).count()===0,'course-disabled module hidden after school reenables it');
+ await t.getByRole('checkbox',{name:/^讨论/}).check();
+ await t.getByText('功能设置已保存。',{exact:true}).waitFor();
+ await t.getByRole('tab',{name:'自由讨论',exact:true}).waitFor();
+ await tab(t,'作业与考试');
+ await t.getByRole('button',{name:'作答与安全模式',exact:true}).click();
+ await t.getByRole('checkbox',{name:'选择全部已提交作答',exact:true}).check();
+ await t.getByRole('button',{name:'重新评分所选作答',exact:true}).click();
+ await t.getByText(/已重新评分 1 份作答/).waitFor();
+ check(sql("SELECT grading_revision FROM attempts WHERE id='"+attemptId+"'")==='2','selected regrade increments grading revision');
+ await t.getByRole('button',{name:'重新评分全部作答',exact:true}).click();
+ await t.getByText(/已重新评分 1 份作答/).waitFor();
+ check(sql("SELECT grading_revision FROM attempts WHERE id='"+attemptId+"'")==='3','all-attempt regrade increments grading revision');
+ await snap(t,'12-batch-regrade');
+ await tab(p,'公告与邮件');
+ await tab(p,'邮件通知类型');
+ await p.getByRole('checkbox',{name:'成绩更新',exact:true}).uncheck();
+ await p.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
+ await st.getByRole('button',{name:'个人资料',exact:true}).click();
+ await st.getByRole('checkbox',{name:/^成绩更新.*学校已停用/}).uncheck();
+ await st.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
+ check(!(await api('student','/me/email-preferences')).personal.grade,'personal preference persisted');
+ await snap(st,'13-personal-mail-preferences');
+ await p.getByRole('checkbox',{name:'成绩更新',exact:true}).check();
+ await p.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
  for(const client of [admin,teacher,student]){check(client.errors.length===0,'no browser runtime errors: '+client.errors.join(';'));await client.context.close();}
  console.log('PLATFORM_MANAGEMENT_CHECKS:'+checks);
 }
 main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{
  try{
-  sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key='smtp'; DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
+  sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}
  await browser?.close();
 });

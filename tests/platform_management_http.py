@@ -205,6 +205,31 @@ def main():
                 break
             time.sleep(0.25)
         check(row["emails_sent"] == 1 and row["read"] == 1, "announcement delivery and read statistics")
+        # Both preference levels must suppress mail without suppressing inbox messages.
+        personal_path = "/me/email-preferences"
+        system_path = "/admin/email-preferences"
+        api("student", "GET", system_path, 403)
+        api("teacher", "PATCH", system_path, 403, data={"announcement": False})
+        api("student", "PATCH", personal_path, 400, data={"unknown": False})
+        check(api("student", "GET", personal_path)["effective"]["announcement"], "mail defaults enabled when SMTP is configured")
+        api("student", "PATCH", personal_path, data={"announcement": False})
+        opted_out = api("admin", "POST", "/admin/announcements", data={"title": "Personal opt-out", "body": "Inbox only", "audience": audience, "send_email": True})
+        check(sql(f"SELECT email_status FROM user_notifications WHERE announcement_id='{opted_out['id']}'") == "disabled", "personal opt-out prevents email enqueue")
+        check(any(m["title"] == "Personal opt-out" for m in api("student", "GET", "/notifications")["items"]), "personal opt-out preserves inbox")
+        api("admin", "PATCH", system_path, data={"announcement": False})
+        preference = api("student", "PATCH", personal_path, data={"announcement": True})
+        check(preference["personal"]["announcement"] and not preference["effective"]["announcement"], "system preference overrides personal subscription")
+        opted_out = api("admin", "POST", "/admin/announcements", data={"title": "School opt-out", "body": "Inbox only", "audience": audience, "send_email": True})
+        row = next(a for a in api("admin", "GET", "/admin/announcements")["items"] if a["id"] == opted_out["id"])
+        check(row["emails_disabled"] == 1 and row["emails_pending"] == 0, "school opt-out prevents enqueue and is counted separately")
+        api("admin", "PATCH", system_path, data={"announcement": True})
+        check(api("student", "GET", personal_path)["effective"]["announcement"], "restoring school category restores personal subscription")
+        event = "preference-test:" + suffix
+        sql(f"INSERT INTO user_notifications(user_id,event_key,kind,title,body,email_status,email_available_at) VALUES ('{student}','{event}','membership','Queued preference test','Inbox only','pending',now()+interval '1 hour')")
+        api("student", "PATCH", personal_path, data={"membership": False})
+        check(sql(f"SELECT email_status FROM user_notifications WHERE event_key='{event}'") == "disabled", "unsubscribing cancels pending mail")
+        api("student", "PATCH", personal_path, data={"membership": True})
+        check(sql(f"SELECT email_status FROM user_notifications WHERE event_key='{event}'") == "disabled", "resubscribing does not resend previously suppressed mail")
         for name in ("general", "teaching"):
             provider = api("admin", "POST", "/admin/ai-providers", data={
                 "name": name + suffix, "base_url": f"http://127.0.0.1:{model.server_port}/v1",
@@ -233,13 +258,14 @@ def main():
         check(usage["summary"]["total_tokens"] >= 40, "actual provider Token counts recorded")
         check(any(x["feature"] == "teaching" and x["model"] == "teaching" for x in usage["features"]), "feature and model usage breakdown")
         check(api("admin", "GET", f"/admin/users/{teacher}/details")["counts"]["ai_tokens"] == 20, "user model usage recorded")
+        verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
     finally:
         sql(f"""
           DELETE FROM ai_daily_quotas WHERE subject IN ('{admin}','{course}');
           DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name LIKE '%{suffix}');
           DELETE FROM ai_model_providers WHERE name LIKE '%{suffix}';
-          DELETE FROM system_settings WHERE key='smtp';
+          DELETE FROM system_settings WHERE key IN ('smtp','email_preferences','features');
           DELETE FROM sessions WHERE user_id IN ('{admin}','{teacher}','{student}','{outsider}');
         """)
         model.shutdown()
@@ -247,6 +273,82 @@ def main():
         if smtp:
             smtp.shutdown()
             smtp.server_close()
+
+
+def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix):
+    other_class, assessment, other_assessment, first, second, working, foreign, old_job = [str(uuid.uuid4()) for _ in range(8)]
+    sql(f"""
+      INSERT INTO classes(id,owner_id,name) VALUES ('{other_class}','{teacher}','Feature isolation {suffix}');
+      INSERT INTO members(class_id,user_id,role,status) VALUES ('{other_class}','{teacher}','teacher','active'),('{other_class}','{student}','student','active');
+    """)
+    site_path = "/admin/features"
+    class_path = f"/classes/{classroom}/features"
+    other_path = f"/classes/{other_class}/features"
+    comments = f"/classes/{classroom}/comments"
+    def feature(snapshot, key):
+        return next(module for module in snapshot["modules"] if module["id"] == key)
+    check(feature(api("student", "GET", "/features"), "discussion")["enabled"], "features default enabled")
+    api("teacher", "PATCH", site_path, 403, data={"discussion": False})
+    api("student", "PATCH", class_path, 403, data={"discussion": False})
+    api("outsider", "GET", other_path, 403)
+    api("teacher", "PATCH", class_path, 400, data={"reports": False})
+    api("admin", "PATCH", site_path, 400, data={"unknown": True})
+    api("teacher", "PATCH", class_path, data={"discussion": False})
+    api("student", "GET", comments, 403)
+    api("teacher", "POST", comments, 403, data={"body": "disabled"})
+    api("student", "GET", f"/classes/{other_class}/comments")
+    api("admin", "PATCH", site_path, data={"discussion": False})
+    overridden = api("teacher", "PATCH", class_path, data={"discussion": True})
+    check(feature(overridden, "discussion")["class_enabled"] and not feature(overridden, "discussion")["enabled"], "school disable cannot be overridden by course teacher")
+    api("student", "GET", f"/classes/{other_class}/comments", 403)
+    api("admin", "PATCH", site_path, data={"discussion": True})
+    api("student", "GET", comments)
+    api("teacher", "PATCH", class_path, data={"content": False})
+    check(not feature(api("student", "GET", class_path), "knowledge")["enabled"], "knowledge respects content dependency")
+    api("student", "GET", f"/classes/{classroom}/collections", 403)
+    api("teacher", "PATCH", class_path, data={"content": True})
+    api("student", "GET", f"/classes/{classroom}/collections")
+
+    questions = [{"id": "objective", "type": "single", "points": 5, "answer": "a"},
+                 {"id": "manual", "type": "open", "points": 4}]
+    manual = {"manual": {"status": "graded", "score": 3, "max_score": 4, "manual_override": True}}
+    java = [{"id": "java", "type": "java", "points": 10}]
+    sql(f"""
+      INSERT INTO assessments(id,class_id,title,mode,published) VALUES
+      ('{assessment}','{classroom}','Batch regrade {suffix}','homework',true),
+      ('{other_assessment}','{other_class}','Foreign assessment','homework',true);
+      INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,grading,score,deadline,submitted_at,session_token) VALUES
+      ('{first}','{assessment}','{student}','graded','{json.dumps(questions)}','{{"objective":"a","manual":"response"}}','{json.dumps(manual)}',3,now()+interval '1 day',now(),'fixture'),
+      ('{second}','{assessment}','{student}','submitted','{json.dumps(java)}','{{"java":{{"files":[{{"path":"Main.java","content":"class Main {{}}"}}]}}}}','{{}}',NULL,now()+interval '1 day',now(),'fixture'),
+      ('{working}','{assessment}','{outsider}','working','{json.dumps(questions)}','{{}}','{{}}',NULL,now()+interval '1 day',NULL,'fixture'),
+      ('{foreign}','{other_assessment}','{student}','graded','[]','{{}}','{{}}',0,now()+interval '1 day',now(),'fixture');
+      INSERT INTO jobs(id,kind,payload,status,owner_id,class_id,available_at) VALUES
+      ('{old_job}','judge',jsonb_build_object('attempt_id','{second}','question_id','java','generation',1),'queued','{student}','{classroom}',now()+interval '1 day');
+    """)
+    endpoint = f"/assessments/{assessment}/regrade"
+    api("student", "POST", endpoint, 403, data={"scope": "all"})
+    api("teacher", "POST", endpoint, 400, data={"scope": "selected", "attempt_ids": []})
+    api("teacher", "POST", endpoint, 400, data={"scope": "selected", "attempt_ids": [first, foreign]})
+    api("teacher", "POST", endpoint, 400, data={"scope": "selected", "attempt_ids": [first, working]})
+    check(sql(f"SELECT grading_revision FROM attempts WHERE id='{first}'") == "1", "invalid batches do not change any grades")
+    api("teacher", "PATCH", class_path, data={"assessments": False})
+    api("teacher", "POST", endpoint, 403, data={"scope": "all"})
+    api("student", "GET", f"/attempts/{first}", 403)
+    check(not feature(api("student", "GET", class_path), "evaluation")["enabled"], "evaluation respects assessment dependency")
+    workspace = api("student", "GET", "/workspace/tasks")
+    check(not any(item["id"] == assessment for item in workspace["items"]), "disabled assessment omitted from workspace")
+    api("teacher", "PATCH", class_path, data={"assessments": True})
+    result = api("teacher", "POST", endpoint, data={"scope": "selected", "attempt_ids": [first, first]})
+    check(result["regraded"] == 1 and result["queued_jobs"] == 0, "selected batch deduplicates attempt IDs")
+    check(sql(f"SELECT score=8 AND grading->'manual'->>'manual_override'='true' FROM attempts WHERE id='{first}'") == "t", "objective scoring and manual overrides are preserved")
+    check(sql(f"SELECT grading_revision FROM attempts WHERE id='{second}'") == "1", "unselected attempt unchanged")
+    result = api("teacher", "POST", endpoint, data={"scope": "all"})
+    check(result == {"regraded": 2, "skipped": 1, "queued_jobs": 1}, "all submitted attempts processed and active attempt skipped")
+    check(sql(f"SELECT status='working' AND grading_revision=1 FROM attempts WHERE id='{working}'") == "t", "working attempt untouched")
+    check(sql(f"SELECT status FROM jobs WHERE id='{old_job}'") == "cancelled", "obsolete judge job cancelled")
+    check(sql(f"SELECT count(*) FROM jobs WHERE kind='judge' AND payload->>'attempt_id'='{second}' AND payload->>'generation'='2'") == "1", "new judge job carries updated grading revision")
+    check(sql(f"SELECT grading_revision FROM attempts WHERE id='{foreign}'") == "1", "foreign assessment unchanged")
+    check(sql(f"SELECT count(*) FROM audit_log WHERE action='batch_regrade' AND details->>'assessment_id'='{assessment}'") == "2", "successful batch operations audited")
 
 
 if __name__ == "__main__":
