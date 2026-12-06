@@ -87,7 +87,13 @@ async fn list(
         Err(error) => return Err(error),
     };
     let offset = options.offset.unwrap_or(0).max(0);
-    let search: String = options.search.unwrap_or_default().trim().chars().take(200).collect();
+    let search: String = options
+        .search
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(200)
+        .collect();
     let query = format!(
         r#"SELECT jsonb_build_object(
             'kind',r.kind,'id',r.id,'title',r.title,
@@ -151,12 +157,17 @@ async fn restore_batch(
     if selection.items.is_empty() || selection.items.len() > 100 {
         return Err(bad("请选择 1 至 100 项内容"));
     }
-    selection.items.sort_by_key(|entry| match entry.kind.as_str() {
-        "class" | "collection" => 0,
-        "item" => 1,
-        _ => 2,
-    });
-    selection.items.dedup_by(|a, b| a.kind == b.kind && a.id == b.id);
+    let mut seen = std::collections::HashSet::new();
+    selection
+        .items
+        .retain(|entry| seen.insert((entry.kind.clone(), entry.id)));
+    selection
+        .items
+        .sort_by_key(|entry| match entry.kind.as_str() {
+            "class" | "collection" => 0,
+            "item" => 1,
+            _ => 2,
+        });
     let mut results = Vec::new();
     for entry in selection.items {
         let result = restore_one(&app, &user, entry.kind.clone(), entry.id).await;
@@ -180,10 +191,18 @@ async fn cleanup(
     if selection.items.len() > 100 {
         return Err(bad("每次最多清理 100 项内容"));
     }
-    if selection.items.iter().any(|entry| entry.kind == "conversation") {
+    if selection
+        .items
+        .iter()
+        .any(|entry| entry.kind == "conversation")
+    {
         crate::assistant::permitted(&app, &user).await?;
     }
-    let entries: Vec<Value> = selection.items.iter().map(|e| json!({"kind":e.kind,"id":e.id})).collect();
+    let entries: Vec<Value> = selection
+        .items
+        .iter()
+        .map(|e| json!({"kind":e.kind,"id":e.id}))
+        .collect();
     let mut tx = app.db.begin().await?;
     sqlx::query("LOCK TABLE system_settings,course_template_assets IN EXCLUSIVE MODE NOWAIT")
         .execute(&mut *tx)
@@ -203,12 +222,7 @@ async fn cleanup(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn restore_one(
-    app: &App,
-    user: &auth::User,
-    kind: String,
-    id: Uuid,
-) -> Result<Json<Value>> {
+async fn restore_one(app: &App, user: &auth::User, kind: String, id: Uuid) -> Result<Json<Value>> {
     let admin = user.platform_role == "admin";
     if kind == "conversation" {
         crate::assistant::permitted(app, user).await?;
