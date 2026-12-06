@@ -431,7 +431,9 @@ async fn files(
     )
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(json!({"items":items,"total":total,"providers":providers})))
+    Ok(Json(
+        json!({"items":items,"total":total,"providers":providers}),
+    ))
 }
 
 #[derive(Deserialize)]

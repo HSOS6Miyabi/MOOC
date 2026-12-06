@@ -280,9 +280,13 @@ def isolate_restored_database(target):
         cur.execute("SELECT to_regclass('public.integration_tokens')")
         if cur.fetchone()[0]:
             cur.execute("UPDATE integration_tokens SET revoked_at=now() WHERE revoked_at IS NULL")
+        cur.execute("SELECT to_regclass('public.system_settings')")
+        if cur.fetchone()[0]:
+            cur.execute("""UPDATE system_settings SET value=jsonb_set(value,'{enabled}','false'::jsonb)
+                           WHERE key='smtp'""")
         cur.execute("SELECT to_regclass('public.user_notifications')")
         if cur.fetchone()[0]:
-            cur.execute("UPDATE user_notifications SET email_status='skipped' WHERE email_status IN ('pending','sending')")
+            cur.execute("UPDATE user_notifications SET email_status='skipped',email_lease=NULL WHERE email_status IN ('pending','sending')")
         cur.execute("SELECT to_regclass('public.teaching_report_schedules')")
         if cur.fetchone()[0]:
             cur.execute("UPDATE teaching_report_schedules SET enabled=false")
@@ -294,6 +298,7 @@ def isolate_restored_database(target):
         if cur.fetchone()[0]:
             cur.execute("""INSERT INTO job_scheduling(kind,paused) VALUES('*',true)
                            ON CONFLICT(kind) DO UPDATE SET paused=true""")
+        conn.commit()
 
 
 def restore(job):
