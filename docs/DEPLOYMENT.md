@@ -108,7 +108,7 @@ PowerShell 7 使用 `deploy/Backup.ps1`。Windows 默认通过 Ubuntu2 中的 Do
 
 脚本不会覆盖已有数据库或文件。历史备份由管理人员按机构保留策略管理。
 
-## 独立图形化维护控制台
+## 主站备份管理与独立维护控制台
 
 部署人员生成至少 20 字符的独立维护密码，设置 `MAINTENANCE_PASSWORD`，并按需设置 `MAINTENANCE_ROOT`（默认为 `.local/maintenance`）、`MAINTENANCE_PORT`（默认为 18310）及 `MAINTENANCE_SOURCE_STORAGE`（默认为 `./storage`）。运行：
 
@@ -117,6 +117,16 @@ docker compose -f compose.yaml -f compose.maintenance.yaml up -d --build
 ```
 
 维护服务仅绑定本机端口，账号为 `maintenance`，密码为上述独立密码。通过 SSH 端口转发或具有 TLS 和访问限制的管理网络访问；禁止直接向互联网公开。可在 API 环境中设置 `MAINTENANCE_URL`，管理员即可从系统管理进入控制台。独立服务无需正常教学 API 或已登录的应用会话。
+
+主站集成：另外生成一个不同于维护密码的随机接入令牌（例如 `openssl rand -hex 32`），在 API 和维护服务中共同设置 `MAINTENANCE_API_TOKEN`。设置 `MAINTENANCE_INTERNAL_URL=http://maintenance:18310`（同一 Compose 项目的默认地址），并使用以下命令启动或更新应用及维护服务：
+
+```bash
+docker compose -f compose.yaml -f compose.app.yaml -f compose.maintenance.yaml up -d --build
+```
+
+系统管理员在「系统管理 / 备份与恢复」内可发起在线数据库备份、查询历史和进度、申请或取消停机完整备份，以及设置每天或每周执行的数据库备份计划。独立服务和主站共用备份目录、任务记录及计划；令牌仅用于服务间通信，不发送到浏览器。使用独立维护密码访问控制台时也可编辑定时计划。计划保存在维护目录的 `schedule.json`，维护服务独立调度并防止重复执行；维护服务重启后补执行一次错过的计划，任务繁忙时延后。使用 IANA 时区，夏令时重复时刻执行一次，不存在的时刻跳过。定时备份只包含数据库，备份保留与异地复制由部署人员管理。
+
+主站发起完整备份申请后，部署人员安排维护窗口并停止主站 API、所有本地及远程 Worker、外部对象存储写入；在独立控制台确认执行申请。申请本身不会停止任何生产服务。独立控制台仍支持直接完整备份和恢复，并使用独立密码认证。
 
 在线数据库备份使用 PostgreSQL 自定义格式；完整备份前停止 API、所有本地及远程 Worker、外部对象存储写入。控制台检查其他数据库连接，并在同一数据库快照下复制已登记的本地文件与所有历史 S3 提供商的已登记对象。备份清单保存文件大小及 SHA-256。已上传并登记的原始文件即使仍在处理或处理失败，也纳入备份范围。临时上传分块、尚未生成的编码输出和未登记的桶对象不纳入备份范围。
 

@@ -1,7 +1,29 @@
 const $=id=>document.getElementById(id);
-const labels={database:'数据库',local:'本地文件',objects:'S3 对象',backup:'备份',restore:'恢复',running:'执行中',completed:'已完成',failed:'失败',prepare:'准备',verify:'校验完整性',files:'恢复文件',complete:'完成'};
+const labels={database:'数据库',local:'本地文件',objects:'S3 对象',backup:'备份',restore:'恢复',running:'执行中',completed:'已完成',failed:'失败',prepare:'准备',verify:'校验完整性',files:'恢复文件',complete:'完成',planned:'待停机执行',cancelled:'已取消',awaiting_maintenance:'等待维护窗口',main:'管理后台',independent:'维护控制台',scheduled:'定时备份'};
 let current={jobs:[],backups:[]},sending=false,connected=false,refreshController=null;
 let connectionError='',actionError='',backupSignature='',optionsSignature='',jobSignature='';
+let scheduleRevision=null, scheduleOriginal=null;
+const scheduleKeys=['enabled','frequency','time','timezone','weekday'];
+const scheduleValue=s=>Object.fromEntries(scheduleKeys.map(k=>[k,s[k]]));
+function scheduleDraft(){return {enabled:$('schedule-enabled').checked,frequency:$('schedule-frequency').value,time:$('schedule-time').value,timezone:$('schedule-timezone').value,weekday:Number($('schedule-weekday').value)};}
+function scheduleDirty(){return scheduleOriginal!==null&&JSON.stringify(scheduleDraft())!==JSON.stringify(scheduleOriginal);}
+function loadSchedule(){
+ const s=current.schedule;if(!s)return;
+ $('schedule-enabled').checked=s.enabled;$('schedule-frequency').value=s.frequency;$('schedule-time').value=s.time;$('schedule-timezone').value=s.timezone;$('schedule-weekday').value=String(s.weekday);
+ scheduleRevision=s.revision;scheduleOriginal=scheduleValue(s);
+}
+function renderSchedule(){
+ const s=current.schedule;
+ if(s&&(scheduleRevision===null||(!scheduleDirty()&&scheduleRevision!==s.revision)))loadSchedule();
+ $('schedule-weekday-field').hidden=$('schedule-frequency').value!=='weekly';
+ const conflict=!!s&&scheduleRevision!==s.revision;
+ $('schedule-conflict').hidden=!conflict;
+ $('schedule-next').textContent=s?('已保存计划：'+(s.enabled?(s.frequency==='daily'?'每天':'每周')+' '+s.time+'（'+s.timezone+'）':'已停用')+'；下次执行：'+(s.next_run_at?time(s.next_run_at)+'（本机时间）':'—')):'正在读取备份计划。';
+ for(const field of $('schedule').querySelectorAll('input,select'))field.disabled=!connected||sending||!s;
+ $('save-schedule').disabled=!connected||sending||!s||!scheduleDirty()||conflict;
+ $('reset-schedule').disabled=sending||!s||(!scheduleDirty()&&!conflict);
+}
+
 function element(tag,text,cls){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
 function size(n){return n>=1024**3?(n/1024**3).toFixed(2)+' GiB':n>=1024**2?(n/1024**2).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';}
 function time(value){return new Date(value).toLocaleString('zh-CN');}
@@ -18,7 +40,10 @@ function availability(){
  $('scope').disabled=sending;
  $('source').disabled=sending;
  $('confirm').disabled=sending;
- $('backup').querySelector('button').disabled=busy;
+ $('backup').querySelector('button').disabled=busy||($('scope').value==='full'&&!!current.plan);
+ $('execute-plan').disabled=busy||!current.plan;
+ $('cancel-plan').disabled=!connected||sending||!current.plan;
+ renderSchedule();
  $('restore-button').disabled=busy||!b||$('confirm').value!=='RESTORE'||!selected.length;
  $('restore-summary').textContent=!b?'选择备份后可指定恢复范围。':!selected.length?'请至少选择一项数据。':selected.length===3?'将创建独立数据库和文件目录。':selected.includes('database')?'仅恢复部分数据。使用新数据库前须补齐对应文件。':'仅恢复选定文件至独立目录，不创建数据库。';
 }
@@ -35,7 +60,7 @@ function syncOptions(){
 function renderJob(j){
  const r=record(labels[j.kind]+' · '+time(j.created_at),labels[j.status]);
  r.dataset.jobId=j.id;
- r.append(element('p',components(j.components)+' · '+(labels[j.phase]||j.phase)+' · '+j.progress+'%'));
+ r.append(element('p',components(j.components)+' · '+(labels[j.source||'independent'])+' · '+(labels[j.phase]||j.phase)+' · '+j.progress+'%'));
  const p=element('progress');p.max=100;p.value=j.progress;p.setAttribute('aria-label','任务进度');
  r.append(p,element('small','编号：'+j.id));
  if(j.error)r.append(element('p',j.error,'error'));
@@ -49,6 +74,8 @@ function render(){
  $('count').textContent=valid.length;
  $('bytes').textContent=size(valid.reduce((n,b)=>n+b.bytes,0));
  $('running').textContent=running.length;
+ $('pending-plan').hidden=!current.plan;
+ $('plan-info').textContent=current.plan?'申请时间：'+time(current.plan.created_at)+' · 编号：'+current.plan.id:'';
  syncOptions();
  const nextBackups=JSON.stringify(current.backups);
  if(nextBackups!==backupSignature){
@@ -91,19 +118,27 @@ async function refresh(force=false){
   connected=false;connectionError='维护服务连接中断，请检查连接。';$('connection').textContent='连接中断';reportError();availability();
  }finally{clearTimeout(timer);if(refreshController===controller)refreshController=null;}
 }
-async function submit(body){
- if(sending||!connected||current.jobs.some(j=>j.status==='running'))return;
+async function submit(body,path='/api/jobs',idleRequired=true){
+ if(sending||!connected||(idleRequired&&current.jobs.some(j=>j.status==='running')))return;
  sending=true;availability();actionError='';reportError();
  try{
-  const response=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Maintenance-Request':'1'},body:JSON.stringify(body)});
+  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Maintenance-Request':'1'},body:JSON.stringify(body)});
   const result=await response.json();
   if(!response.ok)throw Error(result.error);
-  $('confirm').value='';
+  if(path==='/api/jobs')$('confirm').value='';
+  if(path==='/api/schedule'){current.schedule=result;loadSchedule();}
   await refresh(true);
  }catch(e){actionError=e.message;reportError();}finally{sending=false;availability();}
 }
 $('backup').addEventListener('submit',e=>{e.preventDefault();if(!connected)return;const full=$('scope').value==='full';if(full&&!window.confirm('确认已停止所有应用服务及对象存储写入？'))return;void submit({kind:'backup',components:full?['database','local','objects']:['database']});});
 $('restore').addEventListener('submit',e=>{e.preventDefault();const selected=[...document.querySelectorAll('[name=component]:checked')].map(e=>e.value);if(!connected||!selectedBackup()||!selected.length||$('confirm').value!=='RESTORE')return;void submit({kind:'restore',backup_id:$('source').value,components:selected,confirm:$('confirm').value});});
+$('execute-plan').addEventListener('click',()=>{if(current.plan&&window.confirm('确认已停止所有应用服务及对象存储写入？'))void submit({id:current.plan.id,confirm:'FULL_BACKUP'},'/api/plan/execute');});
+$('cancel-plan').addEventListener('click',()=>{if(current.plan&&window.confirm('取消待执行的完整备份申请？'))void submit({id:current.plan.id},'/api/plan/cancel',false);});
+$('scope').addEventListener('change',availability);
+$('schedule').addEventListener('input',renderSchedule);
+$('schedule').addEventListener('change',renderSchedule);
+$('schedule').addEventListener('submit',e=>{e.preventDefault();if($('save-schedule').disabled)return;void submit({...scheduleDraft(),revision:scheduleRevision},'/api/schedule',false);});
+$('reset-schedule').addEventListener('click',()=>{loadSchedule();renderSchedule();});
 $('source').addEventListener('change',selectBackup);
 $('source').addEventListener('blur',()=>{syncOptions();availability();});
 $('restore').addEventListener('input',availability);

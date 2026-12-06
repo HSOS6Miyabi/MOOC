@@ -151,3 +151,7 @@ CAS、LDAP 或管理员密钥完成首次身份验证后，已登记认证方式
 遗失全部认证方式时，可由有权操作部署环境的管理员执行 smartcourse mfa-reset <username>。该命令撤销指定账号的认证方式、恢复码、会话和接入令牌；管理员重新登录时仍须重新登记。请核实账号身份并记录恢复操作。Compose 环境可执行 docker compose exec api smartcourse mfa-reset <username>。
 
 多因素认证与系统安全管理策略共同生效。认证成功后保留原会话的设备编号、登录方式及到期时间；维护模式继续限制业务访问。登录日志分别记录首次认证及后续 Passkey、动态验证码和恢复码验证结果，记录中不包含认证密钥或验证码。
+
+## 备份管理接入
+
+`MAINTENANCE_API_TOKEN` 为 API 与维护服务共用的独立接入令牌（至少 32 个字母、数字、下划线或连字符），仅配置在服务端。维护控制台使用独立的 `MAINTENANCE_PASSWORD`。两者不得相同。`MAINTENANCE_INTERNAL_URL` 指定主站 API 到维护服务的内部根地址（同一 Compose 项目默认为 `http://maintenance:18310`），`MAINTENANCE_URL` 指定管理员浏览器可访问的独立控制台地址。未配置接入令牌时仍可单独运行维护控制台。定时数据库备份计划在主站及独立控制台均可设置，随维护目录保存，详见 [部署与恢复](DEPLOYMENT.md)。

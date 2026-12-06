@@ -301,3 +301,7 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 独立维护控制台：数据库在线备份、完整维护窗口备份、进度与历史、校验清单及选择性恢复到新目标。
 - 状态：已完成并通过集成测试。文件管理与批量任务通过权限、历史引用、文件状态、批量操作及审计测试；独立维护控制台通过 PostgreSQL、本地文件、S3 对象备份恢复、完整性校验、恢复目标隔离及服务重启后的任务恢复测试。主站与维护控制台通过桌面和移动端交互及布局检查。
 - 验证记录：[CI（18 项验证任务）](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719012)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719023)、[管理界面截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015/artifacts/15982863835)、[维护控制台截图与测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015/artifacts/15983067045)。
+
+## 主站备份管理与独立维护服务
+
+系统管理员在主站查看备份历史、执行状态和进度，提交在线数据库备份，设置每日或每周备份计划，申请或取消停机完整备份。独立维护服务保存并执行任务与定时计划，停机完整备份须经独立控制台确认，灾难恢复仍由独立控制台执行。主站使用专用服务间接入令牌访问受限接口，浏览器不接触凭据。状态：待测试。验证范围包括权限、凭据隔离、两端同步、定时调度、维护窗口确认、服务断开和恢复、桌面及移动端交互。
