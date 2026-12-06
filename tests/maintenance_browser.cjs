@@ -18,9 +18,25 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   await page.getByRole('checkbox',{name:'S3 对象',exact:true}).uncheck();
   await page.locator('#confirm').fill('RESTORE');
   assert.equal(await page.locator('#restore-button').isEnabled(),true);
+  assert.match(await page.locator('#restore-summary').textContent(),/不创建数据库/);
+  const originalOption=await page.locator('#source option:checked').elementHandle();
+  const originalButton=await page.getByRole('button',{name:'选择此备份'}).first().elementHandle();
+  await page.waitForResponse(r=>r.url().endsWith('/api/state')&&r.status()===200);
+  assert.equal(await originalOption.evaluate(node=>node.isConnected),true);
+  assert.equal(await originalButton.evaluate(node=>node.isConnected),true);
+  assert.equal(await page.getByRole('checkbox',{name:'数据库',exact:true}).isChecked(),false);
+  assert.equal(await page.locator('#confirm').inputValue(),'RESTORE');
+  await page.route('**/api/state',route=>route.abort());
+  await page.getByText('连接中断',{exact:true}).waitFor({timeout:15000});
+  assert.equal(await page.locator('#restore-button').isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'创建备份',exact:true}).isDisabled(),true);
+  await page.unroute('**/api/state');
+  await page.getByText('服务已连接',{exact:true}).waitFor({timeout:15000});
+  assert.equal(await page.locator('#restore-button').isEnabled(),true);
+  assert.equal(await page.locator('#confirm').inputValue(),'RESTORE');
   const output=path.join('tests','.local','backup-restore-validation','maintenance-ui');
   fs.mkdirSync(output,{recursive:true});
-  for(const [width,height] of [[1440,900],[390,844]]){
+  for(const [width,height] of [[1440,900],[390,844],[320,720]]){
    await page.setViewportSize({width,height});
    const geometry=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
    assert(geometry.width<=width+1,JSON.stringify(geometry));

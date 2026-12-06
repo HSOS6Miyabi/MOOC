@@ -146,6 +146,7 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status='sent'", full["database"]) == "1"
             assert sql("SELECT count(*) FROM storage_providers", full["database"]) == "0"
             assert sql("SELECT paused FROM job_scheduling WHERE kind='*'", full["database"]) == "t"
+            assert sql(f"SELECT count(*) FROM assets WHERE id IN ('{pending}','{derived}') AND state='failed'", full["database"]) == "2"
             assert sql(f"SELECT path FROM assets WHERE id='{remote}'") == "s3/" + provider + "/remote.webp"
             assert sql("SELECT count(*) FROM sessions") == "1"
             assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'") == "true"
@@ -160,7 +161,48 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
                     "from pathlib import Path; Path('/backups/backups/" + bid + "/storage/preview.pdf').write_bytes(b'corrupt')")
             corrupted = start("restore", ["local"], backup_id=bid, confirm="RESTORE")
             assert corrupted["status"] == "failed", corrupted
-            print("PASS maintenance authentication, backup history, local and S3 restore, source isolation, selective recovery, and corruption detection")
+            # Completed outputs remain available even if the process stops before
+            # persisting the final task state; abandoned staging files are removed.
+            bad_id, unfinished_id = uuid.uuid4().hex, uuid.uuid4().hex
+            compose("exec", "-T", "maintenance", "/usr/bin/python3", "-c", """
+import json
+from pathlib import Path
+root=Path('/backups')
+for identifier in (""" + repr(full["id"]) + "," + repr(online["id"]) + """):
+    path=root/'jobs'/(identifier+'.json')
+    job=json.loads(path.read_text())
+    job.update(status='running',progress=90,phase='verify')
+    path.write_text(json.dumps(job))
+path=root/'jobs'/(""" + repr(unfinished_id) + """+'.json')
+job=json.loads((root/'jobs'/(""" + repr(online["id"]) + """+'.json')).read_text())
+job.update(id=""" + repr(unfinished_id) + """,status='running',phase='database')
+path.write_text(json.dumps(job))
+partial=root/'backups'/(""" + repr(unfinished_id) + """+'.partial')
+partial.mkdir()
+(partial/'database.dump').write_bytes(b'incomplete')
+invalid=root/'backups'/""" + repr(bad_id) + """
+invalid.mkdir()
+(invalid/'manifest.json').write_text('{}')
+""")
+            compose("restart", "maintenance")
+            for _ in range(60):
+                try:
+                    recovered = request("/api/state")
+                    break
+                except (OSError, urllib.error.URLError):
+                    time.sleep(1)
+            else:
+                raise AssertionError("maintenance did not restart")
+            records = {j["id"]: j for j in recovered["jobs"]}
+            assert records[full["id"]]["status"] == "completed" and records[full["id"]]["database"] == full["database"]
+            assert records[online["id"]]["status"] == "completed"
+            assert records[unfinished_id]["status"] == "failed"
+            compose("exec", "-T", "maintenance", "test", "!", "-d", "/backups/backups/" + unfinished_id + ".partial")
+            assert any(b["id"] == bad_id and b["valid"] is False for b in recovered["backups"])
+            assert any(b["id"] == online["id"] and b["valid"] is True for b in recovered["backups"])
+            request("/api/jobs", {"kind":"restore","components":["database"],"backup_id":bad_id,"confirm":"RESTORE"}, expected=400)
+            assert sql("SELECT count(*) FROM users", full["database"]) == "1"
+            print("PASS maintenance authentication, backup history, local and S3 restore, source isolation, selective recovery, corruption detection, and interrupted task reconciliation")
         finally:
             subprocess.run(["docker", "rm", "-f", container], capture_output=True)
             subprocess.run(

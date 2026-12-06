@@ -72,6 +72,8 @@ def copy_file(source, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     with source.open("rb") as inp, target.open("xb") as out:
         shutil.copyfileobj(inp, out, CHUNK)
+        out.flush()
+        os.fsync(out.fileno())
 
 
 def run(*args, database=DATABASE):
@@ -107,8 +109,9 @@ def idle_source():
 
 def save_job(job, **changes):
     with LOCK:
-        job.update(changes, updated_at=now())
-        atomic_json(ROOT / "jobs" / (job["id"] + ".json"), job)
+        updated = dict(job, **changes, updated_at=now())
+        atomic_json(ROOT / "jobs" / (job["id"] + ".json"), updated)
+        job.update(updated)
 
 
 def jobs():
@@ -126,14 +129,41 @@ def backup_path(identifier):
     return path
 
 
+def load_manifest(path):
+    try:
+        data = read_json(safe_path(path, "manifest.json"))
+        if not isinstance(data, dict) or data.get("format_version") != 2 or data.get("id") != path.name:
+            raise ValueError("invalid backup identity")
+        datetime.datetime.fromisoformat(data["created_at"])
+        values = data["components"]
+        if not isinstance(values, list) or set(values) not in ({"database"}, COMPONENTS):
+            raise ValueError("invalid backup components")
+        entries = data["files"]
+        if not isinstance(entries, dict) or "database.dump" not in entries:
+            raise ValueError("invalid file list")
+        for key, entry in entries.items():
+            component = "database" if key == "database.dump" else "local" if key.startswith("storage/") else "objects" if key.startswith("objects/") else None
+            if component not in values or not isinstance(entry, dict):
+                raise ValueError("invalid file entry")
+            if type(entry.get("bytes")) is not int or entry["bytes"] < 0 or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
+                raise ValueError("invalid file checksum")
+        if data["file_count"] != len(entries) or data["bytes"] != sum(v["bytes"] for v in entries.values()):
+            raise ValueError("invalid file totals")
+        return data
+    except (OSError, ValueError, KeyError, TypeError, Problem):
+        raise Problem("备份清单损坏或格式不受支持。") from None
+
+
 def backups():
     output = []
     for path in (ROOT / "backups").iterdir():
         if IDENTIFIER.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
-            manifest = path / "manifest.json"
-            if manifest.is_file():
-                data = read_json(manifest)
-                output.append({k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")})
+            try:
+                data = load_manifest(path)
+                output.append({**{k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")}, "valid": True})
+            except Problem as error:
+                output.append({"id": path.name, "created_at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat(),
+                               "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error)})
     return sorted(output, key=lambda b: b["created_at"], reverse=True)
 
 
@@ -230,15 +260,15 @@ def backup(job):
                     "file_count": len(entries), "bytes": sum(v["bytes"] for v in entries.values())}
         atomic_json(partial / "manifest.json", manifest)
         partial.rename(ROOT / "backups" / job["id"])
-        save_job(job, status="completed", phase="complete", progress=100)
     finally:
         if partial.exists():
             shutil.rmtree(partial)
+    save_job(job, status="completed", phase="complete", progress=100)
 
 
 def verify_backup(path, selected):
-    manifest = read_json(path / "manifest.json")
-    if manifest["format_version"] != 2 or not selected <= set(manifest["components"]):
+    manifest = load_manifest(path)
+    if not selected <= set(manifest["components"]):
         raise Problem("备份格式无效或不包含选定的数据。")
     for key, entry in manifest["files"].items():
         component = "database" if key == "database.dump" else "local" if key.startswith("storage/") else "objects" if key.startswith("objects/") else None
@@ -292,8 +322,9 @@ def isolate_restored_database(target):
             cur.execute("UPDATE teaching_report_schedules SET enabled=false")
         cur.execute("SELECT to_regclass('public.jobs')")
         if cur.fetchone()[0]:
-            cur.execute("""UPDATE jobs SET status='cancelled',updated_at=now()
+            cur.execute("""UPDATE jobs SET status='cancelled',lease_id=NULL,updated_at=now()
                            WHERE status IN ('queued','running')""")
+            cur.execute("""UPDATE assets SET state='failed' WHERE state='processing'""")
         cur.execute("SELECT to_regclass('public.job_scheduling')")
         if cur.fetchone()[0]:
             cur.execute("""INSERT INTO job_scheduling(kind,paused) VALUES('*',true)
@@ -332,8 +363,6 @@ def restore(job):
         atomic_json(staging / "restore.json", {"backup_id": job["backup_id"], "components": sorted(selected),
                                                "database": target if created else None, "created_at": now()})
         staging.rename(ROOT / "restores" / job["id"])
-        save_job(job, status="completed", phase="complete", progress=100,
-                 database=target if created else None, storage="restores/" + job["id"] + "/storage" if selected & {"local", "objects"} else None)
     except Exception:
         if created:
             try:
@@ -346,6 +375,52 @@ def restore(job):
     finally:
         if staging.exists():
             shutil.rmtree(staging)
+    save_job(job, status="completed", phase="complete", progress=100,
+             database=target if created else None, storage="restores/" + job["id"] + "/storage" if selected & {"local", "objects"} else None)
+
+
+def published_result(job):
+    # Publication is the commit point. Reconcile history after an interruption
+    # between the atomic directory rename and the job record update.
+    identifier = job["id"]
+    if not IDENTIFIER.fullmatch(identifier):
+        return None
+    selected = set(job["components"])
+    try:
+        if job["kind"] == "backup":
+            path = backup_path(identifier)
+            if set(load_manifest(path)["components"]) == selected:
+                return {}
+        elif job["kind"] == "restore":
+            path = ROOT / "restores" / identifier
+            data = read_json(safe_path(path, "restore.json"))
+            database = "smartcourse_restore_" + identifier if "database" in selected else None
+            storage = "restores/" + identifier + "/storage" if selected & {"local", "objects"} else None
+            if (data["backup_id"] == job["backup_id"] and set(data["components"]) == selected
+                    and data["database"] == database and (storage is None or safe_path(path, "storage").is_dir())):
+                return {"database": database, "storage": storage}
+    except (OSError, ValueError, KeyError, TypeError, Problem):
+        pass
+    return None
+
+
+def recover_jobs():
+    for job in jobs():
+        if job["status"] != "running":
+            continue
+        result = published_result(job)
+        if result is not None:
+            save_job(job, status="completed", phase="complete", progress=100, error=None, **result)
+            continue
+        if IDENTIFIER.fullmatch(job["id"]):
+            folder = "backups" if job["kind"] == "backup" else "restores"
+            partial = ROOT / folder / (job["id"] + ".partial")
+            if partial.is_dir() and not partial.is_symlink():
+                shutil.rmtree(partial)
+        message = "维护服务中断，请重新执行。"
+        if job["kind"] == "restore" and job["phase"] == "database":
+            message = "维护服务中断，请检查目标数据库 smartcourse_restore_" + job["id"] + " 后重新执行。"
+        save_job(job, status="failed", phase="failed", error=message)
 
 
 def execute(job):
@@ -354,7 +429,11 @@ def execute(job):
     except Exception as error:
         if not isinstance(error, Problem):
             print(f"Maintenance job failed: {type(error).__name__}", flush=True)
-        save_job(job, status="failed", phase="failed", error=str(error) if isinstance(error, Problem) else "维护操作失败，请检查服务日志。")
+        result = published_result(job)
+        if result is not None:
+            save_job(job, status="completed", phase="complete", progress=100, error=None, **result)
+        else:
+            save_job(job, status="failed", phase="failed", error=str(error) if isinstance(error, Problem) else "维护操作失败，请检查服务日志。")
 
 
 def start(body):
@@ -375,7 +454,7 @@ def start(body):
         if body.get("confirm") != "RESTORE":
             raise Problem("请输入 RESTORE 确认恢复。")
         path = backup_path(backup_id)
-        if not selected <= set(read_json(path / "manifest.json")["components"]):
+        if not selected <= set(load_manifest(path)["components"]):
             raise Problem("备份中没有选定的数据。")
     with LOCK:
         if any(j["status"] == "running" for j in jobs()):
@@ -389,6 +468,8 @@ def start(body):
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    timeout = 30
+
     def log_message(self, fmt, *args):
         pass
 
@@ -460,9 +541,7 @@ def main():
         (ROOT / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     with (ROOT / "service.lock").open("w") as lockfile:
         fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for job in jobs():
-            if job["status"] == "running":
-                save_job(job, status="failed", phase="failed", error="维护服务中断，请检查目标后重新执行。")
+        recover_jobs()
         server = http.server.ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "18310"))), Handler)
         server.password = password
         server.serve_forever()
