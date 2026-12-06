@@ -65,6 +65,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::notifications::routes())
         .merge(crate::email_preferences::routes())
         .merge(crate::features::routes())
+        .merge(crate::ai_calls::routes())
         .merge(crate::ai_management::routes())
         .merge(crate::security::routes())
         .merge(crate::management::routes())

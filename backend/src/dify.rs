@@ -196,6 +196,8 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
         None,
     )
     .await?;
+    let mut error_code = None;
+    let mut upstream_status = None;
     let result: Result<Value> = async {
         let mut response = client
             .post(format!("{}{endpoint}", config.base_url))
@@ -203,8 +205,13 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
             .json(&body)
             .send()
             .await
-            .map_err(|_| upstream_error("Dify 连接失败或超时"))?;
+            .map_err(|error| {
+                error_code = Some(if error.is_timeout() { "timeout" } else { "connection" });
+                upstream_error("Dify 连接失败或超时")
+            })?;
+        upstream_status = Some(response.status().as_u16());
         if !response.status().is_success() {
+            error_code = Some("http_status");
             return Err(upstream_error(&format!(
                 "Dify 返回 HTTP {}",
                 response.status().as_u16()
@@ -214,21 +221,36 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| upstream_error("读取 Dify 响应失败"))?
+            .map_err(|error| {
+                error_code = Some(if error.is_timeout() { "timeout" } else { "response_read" });
+                upstream_error("读取 Dify 响应失败")
+            })?
         {
             if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                error_code = Some("response_too_large");
                 return Err(upstream_error("Dify 响应超过大小限制"));
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).map_err(|_| upstream_error("Dify 响应格式无效"))
+        serde_json::from_slice(&bytes).map_err(|_| {
+            error_code = Some("invalid_json");
+            upstream_error("Dify 响应格式无效")
+        })
     }
     .await;
     let usage = result
         .as_ref()
         .map(|v| &v["metadata"]["usage"])
         .unwrap_or(&Value::Null);
-    crate::ai_management::finish(app, usage_id, result.is_ok(), usage).await?;
+    crate::ai_management::finish(
+        app,
+        usage_id,
+        result.is_ok(),
+        usage,
+        error_code,
+        upstream_status,
+    )
+    .await?;
     result
 }
 

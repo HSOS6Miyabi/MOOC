@@ -213,3 +213,5 @@ PATCH /admin/email-preferences|Update school-wide email notification categories;
 GET /me/email-preferences|Read personal email subscriptions and effective delivery settings||
 PATCH /me/email-preferences|Update the authenticated user's email subscriptions|announcement:boolean,membership:boolean,assessment:boolean,grade:boolean,discussion:boolean,learning:boolean|
 POST /assessments/{id}/regrade|Regrade all submitted attempts or selected attempt IDs after confirmation; manual grades are preserved|scope:all/selected!,attempt_ids:uuidarray|
+GET /admin/ai-calls|Search individual model requests without prompts or response content||search:string,status:pending/interrupted/success/failed,feature:default/assistant/teaching/quality/insights,days:integer,page:integer
+GET /admin/ai-calls/{id}|Read model call diagnostics and related attempts without request payloads||

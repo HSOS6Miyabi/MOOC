@@ -1,4 +1,5 @@
 mod administration;
+mod ai_calls;
 mod ai_management;
 mod api;
 mod assessment;

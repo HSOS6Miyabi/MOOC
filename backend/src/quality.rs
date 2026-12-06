@@ -231,13 +231,14 @@ fn parse_structured(text: &str, dimensions: &Value) -> Option<(String, Vec<f64>)
     Some((comment, scores))
 }
 pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
-    let (owner, class): (Option<Uuid>, Option<Uuid>) =
-        sqlx::query_as("SELECT owner_id,class_id FROM jobs WHERE id=$1")
+    let (owner, class, attempt): (Option<Uuid>, Option<Uuid>, i32) =
+        sqlx::query_as("SELECT owner_id,class_id,tries FROM jobs WHERE id=$1")
             .bind(job)
             .fetch_one(&app.db)
             .await?;
     crate::ai_management::scoped(
-        crate::ai_management::Context::new("quality", owner, class, vec![]),
+        crate::ai_management::Context::new("quality", owner, class, vec![])
+            .with_job(job, lease, attempt),
         execute_scoped(app, job, lease, payload),
     )
     .await
@@ -305,7 +306,7 @@ async fn execute_scoped(
     for _ in 0..payload["rounds"].as_u64().unwrap_or(1) {
         anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
         call_count += 1;
-        let first = llm::complete_with_priority(
+        let (first, first_id) = llm::complete_tracked(
             app,
             vec![
                 json!({"role":"system","content":system}),
@@ -314,6 +315,7 @@ async fn execute_scoped(
             true,
             2600,
             model_priority,
+            None,
         )
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
@@ -326,7 +328,7 @@ async fn execute_scoped(
         if scores.is_none() {
             anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
             call_count += 1;
-            let fixed = llm::complete_with_priority(
+            let (fixed, _) = llm::complete_tracked(
                 app,
                 vec![
                     json!({"role":"system","content":system}),
@@ -337,6 +339,7 @@ async fn execute_scoped(
                 false,
                 200,
                 model_priority,
+                Some(first_id),
             )
             .await
             .map_err(|e| anyhow::anyhow!(e.1))?;

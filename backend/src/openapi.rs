@@ -101,6 +101,8 @@ fn build() -> Value {
         ("/admin/ai-assignments", "patch", "Administration"),
         ("/admin/ai-quotas", "post", "Administration"),
         ("/admin/ai-usage", "get", "Administration"),
+        ("/admin/ai-calls", "get", "Administration"),
+        ("/admin/ai-calls/{id}", "get", "Administration"),
         ("/admin/ai-settings", "get patch", "Administration"),
         ("/admin/runtime-settings", "get patch", "Administration"),
         ("/admin/runtime-settings/test", "post", "Administration"),

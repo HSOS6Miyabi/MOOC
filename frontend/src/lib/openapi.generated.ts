@@ -5,6 +5,8 @@ export type ApiPath =
   | "/access-events"
   | "/admin/academic-catalog"
   | "/admin/ai-assignments"
+  | "/admin/ai-calls"
+  | "/admin/ai-calls/{id}"
   | "/admin/ai-management"
   | "/admin/ai-providers"
   | "/admin/ai-providers/{id}"
@@ -217,6 +219,8 @@ export interface ApiMethodMap {
   "/access-events": "GET";
   "/admin/academic-catalog": "POST";
   "/admin/ai-assignments": "PATCH";
+  "/admin/ai-calls": "GET";
+  "/admin/ai-calls/{id}": "GET";
   "/admin/ai-management": "GET";
   "/admin/ai-providers": "POST";
   "/admin/ai-providers/{id}": "PATCH" | "DELETE";
