@@ -810,6 +810,10 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 @media(max-width:760px) {
  .page-heading:has(.class-directory-actions)>div:first-child { flex:1 1 100%; }
+ .page-heading:has(.classroom-owner)>div:first-child { flex:1 1 100%; }
+ .page-heading:has(.classroom-owner)>.heading-actions { width:100%; flex:1 1 100%; justify-content:space-between; }
+ .page-heading:has(.classroom-owner) .classroom-owner { flex:1 1 120px; }
+ .page-heading:has(.classroom-owner)>.heading-actions>button { flex:none; }
  .page-heading:has(.class-directory-actions)>.heading-actions { width:100%; flex:1 1 100%; }
  .class-directory-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:6px; }
  .class-directory-actions button { min-width:0; min-height:44px; padding:9px 6px; font-size:13px; white-space:normal; }
