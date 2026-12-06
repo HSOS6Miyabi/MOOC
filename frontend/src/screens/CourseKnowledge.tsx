@@ -11,7 +11,7 @@ type Hit={source_id?:string;item_id?:string;collection_id?:string;faq_id?:string
 type Page<T>={items:T[];has_more:boolean};
 const blank=():FaqDraft=>({question:'',answer:'',keywords:'',published:false});
 
-export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=manage}:{classId:string;manage:boolean;onOpenItem:(collectionId:string,itemId:string)=>Promise<void>;manageDify?:boolean}){
+export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=manage,difyReadOnly=false}:{classId:string;manage:boolean;onOpenItem:(collectionId:string,itemId:string)=>Promise<void>;manageDify?:boolean;difyReadOnly?:boolean}){
  const [section,setSection]=useState('faq'),[faq,setFaq]=useState<Faq[]>([]),[publishedCount,setPublishedCount]=useState(0),[total,setTotal]=useState(0),[materials,setMaterials]=useState<Material[]>([]),[difyMode,setDifyMode]=useState<string|null>(null);
  const [filter,setFilter]=useState(''),[applied,setApplied]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);
  const [draft,setDraft]=useState<FaqDraft|null>(null),[editing,setEditing]=useState<string|null>(null),[importOpen,setImportOpen]=useState(false),[importText,setImportText]=useState('');
@@ -116,7 +116,7 @@ export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=ma
    {section==='inventory'&&<><div className="section-actions"><p className="muted">本班已开放的课程和资料自动同步。{manage?'可单独停用资料的自动检索。':''}</p>{difyMode&&<span className="knowledge-status published">Dify {difyMode==='dataset'?'知识库':'对话应用'}</span>}</div>{filterForm}
     {loading?<p className="muted" role="status">正在读取资料清单…</p>:materials.length===0?<Empty>{applied?'没有匹配的资料。':'暂无已开放资料。'}</Empty>:<div className="knowledge-list">{materials.map(item=><article className="knowledge-card knowledge-material" key={item.id}><BookOpen size={20}/><div><h3>{item.title}</h3><small className="muted">{[item.collection_name,item.chapter].filter(Boolean).join(' · ')}</small><p className="muted">{[item.has_text?'正文或文档文本':'',item.has_subtitle?'视频字幕':''].filter(Boolean).join('、')||'仅资料名称可检索'}</p><span className={'knowledge-status '+(item.included?'published':'draft')}>{item.included?'已纳入检索':'已停用检索'}</span></div><div className="knowledge-actions"><button className="secondary" disabled={!!busy} onClick={()=>void openItem(item.collection_id,item.id)}>查看资料</button>{manage&&<button className="secondary" disabled={!!busy} onClick={()=>void include(item)}>{item.included?'停用检索':'启用检索'}</button>}</div></article>)}</div>}
     {pagination}</>}
-   {section==='dify'&&manageDify&&<div className="knowledge-dify"><DifySettings key={classId} classId={classId}/></div>}
+   {section==='dify'&&manageDify&&<div className="knowledge-dify"><DifySettings key={classId} classId={classId} readOnly={difyReadOnly}/></div>}
   </Panel>
  </div>;
 }
