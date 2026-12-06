@@ -101,7 +101,7 @@ function App(){
      if(!next){try{next=await request<Class>(`/classes/${current.id}`);}catch(e){if(!(e instanceof ApiError)||![403,404].includes(e.status))throw e;}}
      if(generation!==refreshGeneration.current)return;
      if(!next){setSelected(value=>value?.id===current.id?null:value);if(selectedRef.current?.id===current.id)setDestination(null);}
-     else {const updated=next;setSelected(value=>value?.id===current.id&&(value.my_role!==updated.my_role||JSON.stringify(value.permissions??[])!==JSON.stringify(updated.permissions??[]))?{...value,...updated}:value);}
+     else {const updated=next;setSelected(value=>value?.id===current.id&&((me.user.platform_role!=='admin'&&value.my_role!==updated.my_role)||JSON.stringify(value.permissions??[])!==JSON.stringify(updated.permissions??[]))?{...value,...updated}:value);}
     }
     setUser(me.user);setClasses(data.items);setExam(null);
     setView(previous=>((['integrations','library'].includes(previous)&&!['admin','teacher'].includes(me.user.platform_role))||(previous==='admin'&&!hasAdministration(me.user)))?'classes':previous);
