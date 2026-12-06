@@ -2,6 +2,7 @@ import UserAvatar from '../components/UserAvatar';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {notifyAccessModeChanged,request} from '../lib/api';
 import {installExamControls} from '../lib/examSecurity';
+import {SerialFlush} from '../lib/latestRequest';
 import {Panel,ErrorMessage,PageHeading} from '../components/ui';
 import JavaAnswer from '../components/JavaAnswer';
 import AskAI from '../components/AskAI';
@@ -24,10 +25,14 @@ function QuestionAttachments({attemptId,attachments}:{attemptId:string;attachmen
  })}</div>;
 }
 
-export default function Attempt({id,onBack,secure=false,classId,userId,assistantEnabled=true,permissions}:{id:string;onBack?:()=>void;secure?:boolean;classId?:string;userId?:string;assistantEnabled?:boolean;permissions?:string[]}){
+type AttemptProps={id:string;onBack?:()=>void;secure?:boolean;classId?:string;userId?:string;assistantEnabled?:boolean;permissions?:string[]};
+export default function Attempt(props:AttemptProps){
+ return <AttemptSession key={props.id} {...props}/>;
+}
+function AttemptSession({id,onBack,secure=false,classId,userId,assistantEnabled=true,permissions}:AttemptProps){
  const permitted=(code:string)=>!permissions||permissions.includes(code);
  const [data,setData]=useState<any>(null),[answers,setAnswers]=useState<any>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now()),[fullscreen,setFullscreen]=useState(!!document.fullscreenElement);
- const current=useRef<any>(null),draft=useRef<any>({}),dirty=useRef(false),saving=useRef<Promise<void>|null>(null),submitting=useRef(false),loadSequence=useRef(0);
+ const current=useRef<any>(null),draft=useRef<any>({}),dirty=useRef(false),saving=useRef(new SerialFlush()).current,submitting=useRef(false),loadSequence=useRef(0);
  const [tabLock,setTabLock]=useState<{id:string;state:'checking'|'owned'|'occupied'|'unsupported'}>({id:'',state:'checking'}),[lockRetry,setLockRetry]=useState(0);
  const working=!!data&&data.status==='working'&&!data.can_manage;
  const examination=data?.mode==='exam';
@@ -55,9 +60,36 @@ export default function Attempt({id,onBack,secure=false,classId,userId,assistant
  async function load(){const sequence=++loadSequence.current;const value=await request(`/attempts/${id}`);if(sequence!==loadSequence.current)return;if(value.server_time){clock.current={server:new Date(value.server_time).getTime(),monotonic:performance.now()};setNow(serverNow());}current.current=value;setData(value);draft.current=value.answers;setAnswers(value.answers);}
  useEffect(()=>{void load().catch(e=>setError(e.message));return()=>{loadSequence.current++;void save().catch(()=>{});};},[id]);
  useEffect(()=>{if(!data||data.can_manage||data.status==='working'||data.score!==null||secure)return;let tries=0;const timer=setInterval(()=>{if(++tries>30){clearInterval(timer);return;}void load().catch(e=>setError(e.message));},10000);return()=>clearInterval(timer);},[id,data?.status,data?.score,data?.can_manage,secure]);
- const change=useCallback((key:string,value:any)=>{draft.current={...draft.current,[key]:value};setAnswers(draft.current);dirty.current=true;setNotice('有尚未保存的更改');},[]);
- async function save(){if(saving.current){await saving.current;if(!dirty.current)return;}if(!dirty.current||current.current?.status!=='working')return;const value=draft.current;dirty.current=false;const work=(async()=>{try{const result=await request(`/attempts/${id}/answers`,'PATCH',{version:current.current.version,answers:value});current.current={...current.current,version:result.version};setNotice('已自动保存');}catch(e){dirty.current=true;throw e;}})();saving.current=work;try{await work;}finally{if(saving.current===work)saving.current=null;}}
- async function submit(){if(submitting.current||!current.current||current.current.status!=='working')return;submitting.current=true;setBusy(true);setError('');try{if(serverNow()<new Date(current.current.deadline).getTime())await save();await request(`/attempts/${id}/submit`,'POST',{version:current.current.version,answers:draft.current});dirty.current=false;await load();setNotice('已提交。');notifyAccessModeChanged();}catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}}
+ const change=useCallback((key:string,value:any)=>{if(submitting.current||current.current?.status!=='working'||current.current.can_manage)return;draft.current={...draft.current,[key]:value};setAnswers(draft.current);dirty.current=true;setNotice('有尚未保存的更改');},[]);
+ function save(){
+  return saving.flush(async()=>{
+   if(!dirty.current||current.current?.status!=='working'||current.current.can_manage||serverNow()>=new Date(current.current.deadline).getTime())return false;
+   const value=draft.current,version=current.current.version;
+   dirty.current=false;
+   try{
+    const result=await request(`/attempts/${id}/answers`,'PATCH',{version,answers:value});
+    current.current={...current.current,version:result.version};
+    setNotice(dirty.current?'有尚未保存的更改':'已自动保存');
+    return true;
+   }catch(e){dirty.current=true;setNotice('答案尚未保存，请重试');throw e;}
+  });
+ }
+ async function submit(){
+  if(submitting.current||!current.current||current.current.status!=='working'||current.current.can_manage)return;
+  submitting.current=true;setBusy(true);setError('');
+  try{
+   try{await save();}catch(e){if(serverNow()<new Date(current.current.deadline).getTime())throw e;}
+   const expired=serverNow()>=new Date(current.current.deadline).getTime();
+   const unsaved=dirty.current;
+   await request(`/attempts/${id}/submit`,'POST',{version:current.current.version,answers:draft.current});
+   dirty.current=false;
+   current.current={...current.current,status:'submitted'};
+   setData((previous:any)=>previous?{...previous,status:'submitted'}:previous);
+   setNotice(expired&&unsaved?'作答已提交，截止后仅保留服务器已保存的答案。':'已提交。');
+   notifyAccessModeChanged();
+   await load();
+  }catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}
+ }
  useEffect(()=>{if(!tabReady)return;const timer=setInterval(()=>{setNow(serverNow());if(!submitting.current&&current.current?.status==='working'&&!current.current.can_manage){if(serverNow()>=new Date(current.current.deadline).getTime())void submit();else void save().catch(e=>setError(e.message));}},5000);return()=>clearInterval(timer);},[id,tabReady]);
  useEffect(()=>{
   if(!working||!tabReady)return;
@@ -75,19 +107,19 @@ export default function Attempt({id,onBack,secure=false,classId,userId,assistant
   let disconnected=!navigator.onLine;
   const offline=()=>{disconnected=true;};
   const online=()=>{if(disconnected){disconnected=false;emit('reconnected',{source:'browser_online'});}};
-  const leave=(event:BeforeUnloadEvent)=>{if(dirty.current){event.preventDefault();event.returnValue='';}};
+  const leave=(event:BeforeUnloadEvent)=>{if(dirty.current||saving.active||submitting.current){event.preventDefault();event.returnValue='';}};
   document.addEventListener('visibilitychange',visibility);
   document.addEventListener('fullscreenchange',fullscreen);
   window.addEventListener('offline',offline);window.addEventListener('online',online);window.addEventListener('beforeunload',leave);
   return()=>{cleanupControls();document.removeEventListener('visibilitychange',visibility);document.removeEventListener('fullscreenchange',fullscreen);window.removeEventListener('offline',offline);window.removeEventListener('online',online);window.removeEventListener('beforeunload',leave);};
  },[id,working,tabReady,clipboardRestricted,browserRestricted]);
- if(!data)return <Panel><ErrorMessage message={error}/><p>正在加载作答…</p></Panel>;
+ if(!data)return <Panel><ErrorMessage message={error}/>{error?<button className="secondary" onClick={()=>{setError('');void load().catch(e=>setError(e.message));}}>重新加载作答</button>:<p role="status">正在加载作答…</p>}</Panel>;
  if(working&&!tabReady)return <><PageHeading eyebrow="SECURE EXAM" title={data.title}/><Panel title={tabLock.id===id&&tabLock.state==='occupied'?'另一个标签页正在作答':'正在检查考试会话'}><ErrorMessage message={error}/><p>同一次作答仅可在一个标签页中进行。请返回原标签页，或关闭原标签页后重试。</p><button className="secondary" onClick={()=>setLockRetry(n=>n+1)}>重新检查</button></Panel></>;
  const remaining=Math.max(0,Math.ceil((new Date(data.deadline).getTime()-now)/1000));
  const remainingLabel=remaining>=86400?`${Math.floor(remaining/86400)} 天 ${Math.floor(remaining%86400/3600)} 小时 ${Math.floor(remaining%3600/60)} 分`:remaining>=3600?`${Math.floor(remaining/3600)} 小时 ${Math.floor(remaining%3600/60)} 分 ${remaining%60} 秒`:`${Math.floor(remaining/60)} 分 ${String(remaining%60).padStart(2,'0')} 秒`;
- return <><PageHeading eyebrow={secure?'SECURE EXAM':'ASSESSMENT'} title={data.title} description={working?`剩余 ${remainingLabel}`:data.status==='working'?'学生正在作答':'作答已提交'}>{!secure&&data.status!=='working'&&<button className="secondary" onClick={()=>void load().catch(e=>setError(e.message))}>刷新评分</button>}{onBack&&!secure&&<button className="secondary" onClick={async()=>{try{await save();onBack();}catch(e){setError((e as Error).message);}}}>返回列表</button>}</PageHeading>{data.can_manage&&!secure&&data.student&&<Panel><div className="profile-summary"><UserAvatar name={data.student.name} assetId={data.student.avatar_asset_id} size={48}/><div><strong>{data.student.name}</strong><p className="muted">{data.student.student_no||'学生'}</p></div></div></Panel>}<ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}{working&&(clipboardRestricted||browserRestricted)&&<p className="muted exam-security-note" role="note">考试期间{clipboardRestricted?'禁止复制、粘贴及拖放；':''}{browserRestricted?'限制开发者工具快捷键、右键菜单、保存网页和打印，窗口切换会被记录。':''}</p>}{working&&data.config.require_fullscreen&&!fullscreen&&<Panel><p>本次考试要求保持全屏，离开全屏会被记录。</p><button onClick={()=>{if(!document.fullscreenEnabled||!document.documentElement.requestFullscreen){setError('当前浏览器不支持全屏，请联系教师或更换浏览器。');return;}void document.documentElement.requestFullscreen().catch(e=>setError(e.message));}}>进入全屏</button></Panel>}
+ return <><PageHeading eyebrow={secure?'SECURE EXAM':'ASSESSMENT'} title={data.title} description={working?`剩余 ${remainingLabel}`:data.status==='working'?'学生正在作答':'作答已提交'}>{!secure&&data.status!=='working'&&<button className="secondary" onClick={()=>void load().catch(e=>setError(e.message))}>刷新评分</button>}{onBack&&!secure&&<button className="secondary" disabled={busy} onClick={async()=>{submitting.current=true;setBusy(true);try{await save();if(dirty.current){setError('作答尚未保存，请提交或重新保存后返回。');return;}onBack();}catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}}}>返回列表</button>}</PageHeading>{data.can_manage&&!secure&&data.student&&<Panel><div className="profile-summary"><UserAvatar name={data.student.name} assetId={data.student.avatar_asset_id} size={48}/><div><strong>{data.student.name}</strong><p className="muted">{data.student.student_no||'学生'}</p></div></div></Panel>}<ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}{working&&(clipboardRestricted||browserRestricted)&&<p className="muted exam-security-note" role="note">考试期间{clipboardRestricted?'禁止复制、粘贴及拖放；':''}{browserRestricted?'限制开发者工具快捷键、右键菜单、保存网页和打印，窗口切换会被记录。':''}</p>}{working&&data.config.require_fullscreen&&!fullscreen&&<Panel><p>本次考试要求保持全屏，离开全屏会被记录。</p><button onClick={()=>{if(!document.fullscreenEnabled||!document.documentElement.requestFullscreen){setError('当前浏览器不支持全屏，请联系教师或更换浏览器。');return;}void document.documentElement.requestFullscreen().catch(e=>setError(e.message));}}>进入全屏</button></Panel>}
  {data.config.instructions&&<Panel><p className="preserve-lines">{data.config.instructions}</p></Panel>}
- {working&&data.config.require_fullscreen&&!fullscreen?<Panel><p>进入全屏后显示试题。</p></Panel>:secure&&!working?<Panel title="考试已提交"><p>请等待统一结束时间或教师解除安全考试模式。</p></Panel>:<>{data.questions.map((q:any,index:number)=><Panel key={q.id} title={`${index+1}. ${q.prompt}`}><p className="muted">{q.points} 分</p><QuestionAttachments attemptId={id} attachments={q.attachments||[]}/>{q.type==='single'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="radio" name={q.id} disabled={!working} checked={answers[q.id]===option.id} onChange={()=>change(q.id,option.id)}/><span>{option.id}. {option.text}</span></label>)}{q.type==='multiple'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="checkbox" disabled={!working} checked={(answers[q.id]||[]).includes(option.id)} onChange={e=>change(q.id,e.target.checked?[...(answers[q.id]||[]),option.id]:(answers[q.id]||[]).filter((v:string)=>v!==option.id))}/><span>{option.id}. {option.text}</span></label>)}{['fill','open'].includes(q.type)&&<textarea aria-label={`第 ${index+1} 题答案`} disabled={!working} rows={q.type==='open'?6:2} value={answers[q.id]||''} onChange={e=>change(q.id,e.target.value)}/>} {q.type==='java'&&<JavaAnswer attemptId={id} question={q} value={answers[q.id]} onChange={change} readOnly={!working} allowImport={!clipboardRestricted} allowRun={q.public_run_allowed!==false}/>}
+ {working&&data.config.require_fullscreen&&!fullscreen?<Panel><p>进入全屏后显示试题。</p></Panel>:secure&&!working?<Panel title="考试已提交"><p>请等待统一结束时间或教师解除安全考试模式。</p></Panel>:<>{data.questions.map((q:any,index:number)=><Panel key={q.id} title={`${index+1}. ${q.prompt}`}><p className="muted">{q.points} 分</p><QuestionAttachments attemptId={id} attachments={q.attachments||[]}/>{q.type==='single'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="radio" name={q.id} disabled={!working||busy} checked={answers[q.id]===option.id} onChange={()=>change(q.id,option.id)}/><span>{option.id}. {option.text}</span></label>)}{q.type==='multiple'&&q.options.map((option:any)=><label className="answer-option" key={option.id}><input type="checkbox" disabled={!working||busy} checked={(answers[q.id]||[]).includes(option.id)} onChange={e=>change(q.id,e.target.checked?[...(answers[q.id]||[]),option.id]:(answers[q.id]||[]).filter((v:string)=>v!==option.id))}/><span>{option.id}. {option.text}</span></label>)}{['fill','open'].includes(q.type)&&<textarea aria-label={`第 ${index+1} 题答案`} disabled={!working||busy} rows={q.type==='open'?6:2} value={answers[q.id]||''} onChange={e=>change(q.id,e.target.value)}/>} {q.type==='java'&&<JavaAnswer attemptId={id} question={q} value={answers[q.id]} onChange={change} readOnly={!working||busy} allowImport={!clipboardRestricted} allowRun={q.public_run_allowed!==false}/>}
  {data.can_manage&&permitted('class.quality.read')&&permitted('class.quality.write')&&data.status!=='working'&&q.type==='java'&&<QualityReview attemptId={id} questionId={q.id} onApplied={async()=>{await load();setNotice('质量审阅计分权重已保存。');}}/>}
  {data.can_manage&&!permissions&&data.grading[q.id]?.job_id&&<JudgeTaskStatus id={data.grading[q.id].job_id} onChange={()=>void load().catch(e=>setError(e.message))}/>}
  {!data.can_manage&&!secure&&(data.judge_jobs||[]).filter((task:any)=>task.question_id===q.id).map((task:any)=><JudgeTaskStatus key={task.job_id} id={task.job_id} attemptId={id} onChange={()=>void load().catch(e=>setError(e.message))}/>)}
