@@ -21,6 +21,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/jobs/{id}/events", get(events))
         .route("/jobs/{id}/cancel", post(cancel))
         .route("/jobs/{id}/retry", post(retry))
+        .route("/admin/jobs/batch", post(batch))
         .route("/media/encoders", get(encoders))
         .route("/assets/{id}/encode", post(encode))
         .route(
@@ -162,6 +163,11 @@ async fn cancel(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
+    cancel_one(&app, &user, id).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn cancel_one(app: &App, user: &auth::User, id: Uuid) -> Result<bool> {
     let mut tx = app.db.begin().await?;
     let changed = sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&mut *tx).await?.rows_affected();
     if changed > 0 {
@@ -169,7 +175,7 @@ async fn cancel(
             .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(changed > 0)
 }
 async fn retry(
     State(app): State<Arc<App>>,
@@ -178,6 +184,11 @@ async fn retry(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
+    retry_one(&app, &user, id).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     let mut tx = app.db.begin().await?;
     // The row lock also prevents the retention sweep from changing attachments
     // between the availability check and the transition back to the queue.
@@ -202,7 +213,49 @@ async fn retry(
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_retried',$3 FROM jobs WHERE id=$4")
         .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct BatchRequest {
+    ids: Vec<Uuid>,
+    action: String,
+}
+
+async fn batch(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<BatchRequest>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    if body.ids.is_empty() || body.ids.len() > 100 || !matches!(body.action.as_str(), "cancel" | "retry") {
+        return Err(bad("请选择 1 至 100 个任务并指定有效操作"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut results = Vec::new();
+    for id in body.ids {
+        if !seen.insert(id) { continue; }
+        let result = async {
+            owner(&app, &user, id, true).await?;
+            if body.action == "cancel" {
+                if !cancel_one(&app, &user, id).await? {
+                    return Err(bad("只有等待或执行中的任务可以取消"));
+                }
+            } else {
+                retry_one(&app, &user, id).await?;
+            }
+            Ok::<(), crate::domain::Error>(())
+        }.await;
+        results.push(match result {
+            Ok(()) => json!({"id":id,"ok":true}),
+            Err(e) => json!({"id":id,"ok":false,"error":e.1}),
+        });
+    }
+    let succeeded = results.iter().filter(|r| r["ok"] == true).count();
+    Ok(Json(json!({"items":results,"succeeded":succeeded,"failed":results.len()-succeeded})))
 }
 async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::current(&app, &headers).await?;
