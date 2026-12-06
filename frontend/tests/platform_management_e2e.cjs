@@ -175,7 +175,7 @@ async function checkDelegatedConfiguration(){
    await writer.getByRole('button',{name:'系统管理',exact:true}).click();
    await tab(writer,'AI 模型与用量');
    await writer.getByRole('button',{name:'添加模型服务',exact:true}).click();
-   const draftName=writer.getByLabel('服务名称',{exact:true});
+   const draftName=writer.getByRole('textbox',{name:'服务名称',exact:true});
    await draftName.fill('Unsaved provider '+suffix);
    writer.removeAllListeners('dialog');
    let guardMessage='';
@@ -399,7 +399,7 @@ async function main(){
  await snap(p,'admin-storage-usage');
  await tab(p,'AI 模型与用量');
  await p.getByRole('button',{name:'添加模型服务',exact:true}).click();
- await p.getByLabel('服务名称',{exact:true}).fill(providerName);
+ await p.getByRole('textbox',{name:'服务名称',exact:true}).fill(providerName);
  await p.getByLabel('兼容接口地址',{exact:true}).fill('http://127.0.0.1:18315/v1');
  await p.getByLabel('模型名称',{exact:true}).fill('smartcourse-test-model');
  await p.getByLabel('API 密钥',{exact:true}).fill('fixture-only');
