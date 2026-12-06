@@ -227,7 +227,13 @@ async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     if !available {
         return Err(bad("任务所需文件已进入回收站或已清理，请先恢复可用文件"));
     }
-    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await?;
+    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await.map_err(|error| {
+        if error.as_database_error().and_then(|db| db.constraint()) == Some("jobs_knowledge_index_active") {
+            bad("该文件已有等待执行或正在执行的索引任务")
+        } else {
+            error.into()
+        }
+    })?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));
     }

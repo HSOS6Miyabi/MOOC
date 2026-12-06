@@ -17,7 +17,8 @@ DB = os.environ["DATABASE_URL"]
 ORIGIN = "http://localhost:5173"
 uid = lambda: str(uuid.uuid4())
 teacher, student, other, outsider, class_id, second_class, collection, item, assessment, attempt, dataset = [uid() for _ in range(11)]
-tokens = {key: uid() for key in (teacher, student, other, outsider)}
+admin = uid()
+tokens = {key: uid() for key in (teacher, student, other, outsider, admin)}
 state = {"retrieval": 0, "chat": 0, "model_context": False}
 
 
@@ -28,6 +29,19 @@ def sql(statement):
 class Mock(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
+
+    def do_GET(self):
+        assert self.path.startswith("/v1/datasets/" + dataset + "/documents?")
+        assert self.headers["Authorization"] == "Bearer dataset-key"
+        data = json.dumps({"data": [
+            {"id": "doc-ready", "name": "Dify Ready", "indexing_status": "completed", "display_status": "available", "enabled": True},
+            {"id": "doc-error", "name": "Dify Error", "indexing_status": "error", "display_status": "error", "enabled": True, "error": "Private upstream detail"}
+        ], "total": 2, "has_more": False}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -106,7 +120,8 @@ INSERT INTO users(id,username,display_name,platform_role) VALUES
  ('{teacher}','insight-teacher-{teacher}','教师','teacher'),
  ('{student}','insight-student-{student}','学生甲','student'),
  ('{other}','insight-other-{other}','学生乙','student'),
- ('{outsider}','insight-outsider-{outsider}','其他班教师','teacher');
+ ('{outsider}','insight-outsider-{outsider}','其他班教师','teacher'),
+ ('{admin}','insight-admin-{admin}','管理员','admin');
 INSERT INTO sessions(token,user_id,expires_at) VALUES
  {','.join("('%s','%s',now()+interval '1 day')" % (token,key) for key,token in tokens.items())};
 INSERT INTO classes(id,owner_id,name) VALUES ('{class_id}','{teacher}','智慧学情专项'),('{second_class}','{outsider}','隔离班级');
@@ -134,7 +149,7 @@ INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload)
 
 
 def cleanup():
-    ids = ",".join("'" + x + "'" for x in (teacher, student, other, outsider))
+    ids = ",".join("'" + x + "'" for x in (teacher, student, other, outsider, admin))
     sql(f"""
 DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE class_id='{class_id}');
 DELETE FROM ai_conversations WHERE class_id='{class_id}';
@@ -163,6 +178,13 @@ def run():
     call(dify, teacher, "PATCH", {**cfg, "base_url": "http://unapproved.invalid/v1"}, 400)
     saved = call(dify, teacher, "PATCH", cfg)
     assert saved["api_key_configured"] and "dataset-key" not in json.dumps(saved)
+    call("/admin/knowledge/dify", teacher, expected=403)
+    inventory = call("/admin/knowledge/dify?search=" + dataset, admin)
+    assert len(inventory["items"]) == 1 and inventory["items"][0]["class_id"] == class_id
+    remote = call("/admin/knowledge/dify/" + class_id, admin)
+    assert remote["total"] == 2 and remote["items"][1]["indexing_status"] == "error"
+    assert "Private upstream detail" not in json.dumps(remote) and "dataset-key" not in json.dumps(remote)
+    print("Dify document inventory and failed index diagnostics passed")
     result = call(dify + "/test", teacher, "POST", {"query": "循环"})
     assert result["count"] == 1
     faq = base + "/faq"

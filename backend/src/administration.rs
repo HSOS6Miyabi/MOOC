@@ -224,6 +224,7 @@ const JOB_KINDS: &[&str] = &[
     "*",
     "video",
     "document",
+    "knowledge_index",
     "probe",
     "judge",
     "java_run",
