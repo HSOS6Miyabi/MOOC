@@ -112,10 +112,16 @@ async function main(){
  await p.getByLabel('每页条数',{exact:true}).selectOption('20');
  await p.getByText(/1 \/ 2 页 · 21 条/).waitFor();
  await p.getByRole('checkbox',{name:'选择当前页等待任务',exact:true}).check();
+ await p.setViewportSize({width:390,height:844});
+ await p.getByRole('button',{name:'取消本页选择',exact:true}).click();
+ await p.getByText(/已选 0 个等待任务/).waitFor();
+ await p.getByRole('button',{name:'选择本页',exact:true}).click();
+ await p.getByText(/已选 20 个等待任务/).waitFor();
  await p.getByRole('button',{name:'下一页',exact:true}).click();
  await p.getByText(/2 \/ 2 页 · 21 条/).waitFor();
- await p.getByRole('checkbox',{name:'选择当前页等待任务',exact:true}).check();
+ await p.getByRole('button',{name:'选择本页',exact:true}).click();
  await p.getByText(/已选 21 个等待任务/).waitFor();
+ await p.setViewportSize({width:1440,height:900});
  await p.getByLabel('批量优先级',{exact:true}).selectOption('7');
  await p.getByRole('button',{name:'批量修改优先级',exact:true}).click();
  await p.getByText('已修改 21 个任务的优先级。',{exact:true}).waitFor();

@@ -1,4 +1,4 @@
-import {useEffect,useState,type ReactNode} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 
 export async function allAdminRows<T extends {id:string}>(endpoint:string,params:URLSearchParams,onProgress:(n:number,total:number)=>void,signal?:AbortSignal):Promise<T[]>{
@@ -59,4 +59,12 @@ export function AdminList<T>({name,rows,columns,filters=[],renderRow,rowKey,labe
 
 export function AdminSortHeader({label,field,sort,direction,onChange,disabled=false}:{label:string;field:string;sort:string;direction:string;onChange:(field:string,direction:string)=>void;disabled?:boolean}){
  return <th role="columnheader" scope="col" aria-sort={sort===field?(direction==='asc'?'ascending':'descending'):undefined}><button type="button" className="text-button" disabled={disabled} onClick={()=>onChange(field,sort===field&&direction==='asc'?'desc':'asc')}>{label}<span aria-hidden="true">{sort===field?(direction==='asc'?' ↑':' ↓'):''}</span></button></th>;
+}
+
+export function AdminPageSelect({label,total,selected,onChange,disabled=false,mobile=false}:{label:string;total:number;selected:number;onChange:(checked:boolean)=>void;disabled?:boolean;mobile?:boolean}){
+ const input=useRef<HTMLInputElement>(null);
+ const all=total>0&&selected===total;
+ useEffect(()=>{if(input.current)input.current.indeterminate=selected>0&&selected<total;},[selected,total]);
+ if(mobile)return <button type="button" className="secondary admin-page-select-mobile" disabled={disabled||total===0} onClick={()=>onChange(!all)}>{all?'取消本页选择':'选择本页'}</button>;
+ return <input ref={input} type="checkbox" aria-label={label} disabled={disabled||total===0} checked={all} onChange={e=>onChange(e.target.checked)}/>;
 }

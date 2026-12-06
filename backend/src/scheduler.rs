@@ -126,7 +126,7 @@ where
 {
     let candidate: Option<(i32, i32)> = sqlx::query_as(
         "SELECT lock_id,default_interval_seconds FROM scheduled_tasks WHERE task_key=$1 AND manageable
-         AND (default_interval_seconds<>$2 OR (enabled AND (run_requested OR next_run_at<=now())))",
+         AND (default_interval_seconds<>$2 OR (enabled AND (run_requested OR next_run_at<=now() OR last_status='running')))",
     )
     .bind(key)
     .bind(default_seconds)
@@ -160,7 +160,7 @@ where
         "UPDATE scheduled_tasks SET last_started_at=now(),last_status='running',
             default_interval_seconds=$2,run_requested=false,
             next_run_at=now()+make_interval(secs=>COALESCE(interval_seconds,$2))
-         WHERE task_key=$1 AND enabled AND (run_requested OR next_run_at<=now())
+         WHERE task_key=$1 AND enabled AND (run_requested OR next_run_at<=now() OR last_status='running')
          RETURNING last_started_at",
     )
     .bind(key)
