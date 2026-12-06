@@ -49,3 +49,24 @@ export function resolveRoster(text: string, members: StudentIdentity[]) {
   }
   return {selected: [...selected], unknown, ambiguous};
 }
+
+/** Coalesce concurrent flushes and drain pending changes with one writer. */
+export class SerialFlush {
+  private pending: Promise<void> | null = null;
+
+  get active(): boolean {
+    return this.pending !== null;
+  }
+
+  flush(writeNext: () => Promise<boolean>): Promise<void> {
+    if (this.pending) return this.pending;
+    const work = Promise.resolve().then(async () => {
+      while (await writeNext()) { /* Continue until all changes are saved. */ }
+    });
+    const pending = work.finally(() => {
+      if (this.pending === pending) this.pending = null;
+    });
+    this.pending = pending;
+    return pending;
+  }
+}
