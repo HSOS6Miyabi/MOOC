@@ -5,6 +5,8 @@ export type ApiPath =
   | "/access-events"
   | "/admin/academic-catalog"
   | "/admin/ai-assignments"
+  | "/admin/ai-calls"
+  | "/admin/ai-calls/{id}"
   | "/admin/ai-management"
   | "/admin/ai-providers"
   | "/admin/ai-providers/{id}"
@@ -32,6 +34,10 @@ export type ApiPath =
   | "/admin/jobs/batch"
   | "/admin/jobs/priority"
   | "/admin/jobs/scheduling"
+  | "/admin/knowledge"
+  | "/admin/knowledge/dify"
+  | "/admin/knowledge/dify/{id}"
+  | "/admin/knowledge/reindex"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
   | "/admin/maintenance"
@@ -63,6 +69,9 @@ export type ApiPath =
   | "/admin/storage/{id}"
   | "/admin/storage/{id}/test"
   | "/admin/storage/default"
+  | "/admin/templates"
+  | "/admin/templates/activate"
+  | "/admin/templates/preview"
   | "/admin/users"
   | "/admin/users/{user}/details"
   | "/admin/users/{user}/identities"
@@ -230,6 +239,8 @@ export interface ApiMethodMap {
   "/access-events": "GET";
   "/admin/academic-catalog": "POST";
   "/admin/ai-assignments": "PATCH";
+  "/admin/ai-calls": "GET";
+  "/admin/ai-calls/{id}": "GET";
   "/admin/ai-management": "GET";
   "/admin/ai-providers": "POST";
   "/admin/ai-providers/{id}": "PATCH" | "DELETE";
@@ -257,6 +268,10 @@ export interface ApiMethodMap {
   "/admin/jobs/batch": "POST";
   "/admin/jobs/priority": "PATCH";
   "/admin/jobs/scheduling": "GET" | "PATCH";
+  "/admin/knowledge": "GET";
+  "/admin/knowledge/dify": "GET";
+  "/admin/knowledge/dify/{id}": "GET";
+  "/admin/knowledge/reindex": "POST";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
   "/admin/maintenance": "GET";
@@ -288,6 +303,9 @@ export interface ApiMethodMap {
   "/admin/storage/{id}": "PATCH";
   "/admin/storage/{id}/test": "POST";
   "/admin/storage/default": "POST";
+  "/admin/templates": "GET" | "POST";
+  "/admin/templates/activate": "POST";
+  "/admin/templates/preview": "POST";
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/details": "GET";
   "/admin/users/{user}/identities": "GET";

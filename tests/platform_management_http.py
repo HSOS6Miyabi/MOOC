@@ -16,10 +16,16 @@ from integrations_http import ORIGIN, check, request, sql
 
 class ModelHandler(http.server.BaseHTTPRequestHandler):
     calls = []
+    messages = []
+    fail = False
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.calls.append((body["model"], self.headers.get("Authorization")))
+        self.messages.append(body.get("messages", []))
+        if self.fail:
+            self.send_error(503, "Provider temporarily unavailable")
+            return
         response = json.dumps({
             "choices": [{"message": {"content": "# 教学设计\n教学目标及学习活动。"}}],
             "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
@@ -239,6 +245,26 @@ def main():
         check(configured["password_configured"] and "smtp-secret" not in json.dumps(configured), "SMTP credential write only")
         api("admin", "POST", smtp_path + "/test", data={"to": address})
         check(len(MailHandler.deliveries) == 1, "test email delivered over verified TLS")
+        delivered = MailHandler.deliveries[0][1]
+        parts = {part.get_content_type(): part.get_payload(decode=True).decode("utf-8")
+                 for part in delivered.walk() if not part.is_multipart()}
+        check(delivered.get_content_type() == "multipart/alternative" and set(parts) == {"text/plain", "text/html"}, "mail provides HTML and plain-text alternatives")
+        check("查看通知" in parts["text/html"] and "SMTP 邮件通知配置测试成功" in parts["text/plain"], "default mail contains branded layout and original notification")
+        template = {"family": "mail", "category": "announcement", "name": "Mail fixture " + suffix,
+                    "subject": "[{{site_name}}] {{title}}", "body": "通知模板 <样例>：{{body}}", "activate": True}
+        for role in ("teacher", "student"):
+            api(role, "GET", "/admin/templates?family=mail", 403)
+            api(role, "POST", "/admin/templates", 403, data=template)
+        api("admin", "POST", "/admin/templates", 400, data={**template, "body": "{{unknown}} {{body}}"})
+        preview = api("admin", "POST", "/admin/templates/preview", data=template)
+        check("&lt;样例&gt;" in preview["html"] and "<样例>" in preview["plain"], "template preview escapes HTML content")
+        v1 = api("admin", "POST", "/admin/templates", data=template)["version"]
+        v2 = api("admin", "POST", "/admin/templates", data={**template, "body": "第二版：{{body}}", "activate": False})["version"]
+        check(v2 == v1 + 1, "template versions increase")
+        api("admin", "POST", "/admin/templates/activate", data={"family": "mail", "category": "announcement", "version": v2})
+        api("admin", "POST", "/admin/templates/activate", data={"family": "mail", "category": "announcement", "version": v1})
+        history = api("admin", "GET", "/admin/templates?family=mail&category=announcement")
+        check(history["active_version"] == v1 and any(v["version"] == v2 for v in history["versions"]), "restoring version preserves history")
         announcement = api("admin", "POST", "/admin/announcements", data={"title": "定向通知", "body": "课程考核通知。", "audience": audience, "send_email": True})
         check(announcement["recipients"] == 1, "intersection of department role and class targets")
         messages = api("student", "GET", "/notifications")
@@ -265,6 +291,11 @@ def main():
                 break
             time.sleep(0.25)
         check(row["emails_sent"] == 1 and row["read"] == 1, "announcement delivery and read statistics")
+        check(any("&lt;样例&gt;" in part.get_payload(decode=True).decode("utf-8")
+                  for _, mail in MailHandler.deliveries[1:] for part in mail.walk()
+                  if part.get_content_type() == "text/html"), "actual SMTP delivery uses restored template")
+        api("admin", "POST", "/admin/templates/activate", data={"family": "mail", "category": "announcement", "version": None})
+        check(api("admin", "GET", "/admin/templates?family=mail&category=announcement")["active_version"] is None, "mail can restore default template")
         # Both preference levels must suppress mail without suppressing inbox messages.
         personal_path = "/me/email-preferences"
         system_path = "/admin/email-preferences"
@@ -312,17 +343,40 @@ def main():
         draft_path = f"/classes/{classroom}/teaching-drafts"
         api("teacher", "POST", draft_path, 429, data=draft)
         api("admin", "POST", "/admin/ai-quotas", data={**quota, "requests": None})
+        prompt = {"family": "prompt", "category": "teaching", "name": "Prompt fixture " + suffix, "body": "INSTITUTION-" + suffix, "activate": True}
+        api("admin", "POST", "/admin/templates", data=prompt)
         api("teacher", "POST", draft_path, data=draft)
+        check(any("INSTITUTION-" + suffix in m.get("content", "") for m in ModelHandler.messages[-1]), "active teaching prompt reaches actual upstream request")
+        api("admin", "POST", "/admin/templates/activate", data={"family": "prompt", "category": "teaching", "version": None})
         check(ModelHandler.calls[-1] == ("teaching", "Bearer fixture-key"), "teaching uses assigned model service")
         usage = api("admin", "GET", "/admin/ai-usage?days=1")
         check(usage["summary"]["total_tokens"] >= 40, "actual provider Token counts recorded")
         check(any(x["feature"] == "teaching" and x["model"] == "teaching" for x in usage["features"]), "feature and model usage breakdown")
         check(api("admin", "GET", f"/admin/users/{teacher}/details")["counts"]["ai_tokens"] == 20, "user model usage recorded")
+        records = api("admin", "GET", "/admin/ai-calls?search=" + suffix + "&feature=teaching")
+        call = next(v for v in records["items"] if v["user_id"] == teacher and v["display_status"] == "success")
+        check(call["elapsed_ms"] >= 0 and call["upstream_status"] == 200 and call["total_tokens"] == 20, "individual successful request contains duration and tokens")
+        detail = api("admin", "GET", "/admin/ai-calls/" + call["id"])
+        check(detail["item"]["id"] == call["id"] and "fixture-key" not in json.dumps(detail), "call detail excludes credentials")
+        for role in ("teacher", "student"):
+            api(role, "GET", "/admin/ai-calls", 403)
+            api(role, "GET", "/admin/ai-calls/" + call["id"], 403)
+        ModelHandler.fail = True
+        try:
+            api("admin", "POST", endpoint, 502, data={})
+        finally:
+            ModelHandler.fail = False
+        failures = api("admin", "GET", "/admin/ai-calls?search=" + suffix + "&status=failed")["items"]
+        check(any(v["upstream_status"] == 503 and v["error_code"] == "http_status" and v["elapsed_ms"] >= 0 for v in failures), "upstream errors retain safe diagnostics")
+        verify_delegated_templates(api, teacher, suffix, call["id"])
         verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
         verify_file_reference_pages(api, teacher, classroom, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
     finally:
         sql(f"""
+          DELETE FROM managed_template_active WHERE (family,category,version) IN
+            (SELECT family,category,version FROM managed_template_versions WHERE created_by='{admin}');
+          DELETE FROM managed_template_versions WHERE created_by='{admin}';
           DELETE FROM ai_daily_quotas WHERE subject IN ('{admin}','{course}');
           DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name LIKE '%{suffix}');
           DELETE FROM ai_model_providers WHERE name LIKE '%{suffix}';
@@ -334,6 +388,38 @@ def main():
         if smtp:
             smtp.shutdown()
             smtp.server_close()
+
+
+def verify_delegated_templates(api, teacher, suffix, call_id):
+    ai_role = api("admin", "POST", "/admin/roles", data={"name": "AI diagnostics " + suffix, "permissions": ["system.ai.read"]})["id"]
+    mail_role = api("admin", "POST", "/admin/roles", data={"name": "Mail templates " + suffix, "permissions": ["system.smtp.read"]})["id"]
+    assignments = []
+    try:
+        for role in (ai_role, mail_role):
+            assignments.append(api("admin", "POST", "/admin/role-assignments", data={
+                "username": "pm-teacher-" + suffix, "role_id": role, "scope_kind": "global"
+            })["id"])
+            if role == ai_role:
+                api("teacher", "GET", "/admin/ai-calls")
+                api("teacher", "GET", "/admin/ai-calls/" + call_id)
+                api("teacher", "GET", "/admin/knowledge")
+                api("teacher", "GET", "/admin/templates?family=prompt")
+                api("teacher", "GET", "/admin/templates?family=mail", 403)
+                api("teacher", "POST", "/admin/knowledge/reindex", 403, data={"asset_ids": [str(uuid.uuid4())]})
+                api("teacher", "POST", "/admin/templates/activate", 403, data={"family": "prompt", "category": "assistant", "version": None})
+                api("admin", "DELETE", "/admin/role-assignments/" + assignments.pop())
+            else:
+                api("teacher", "GET", "/admin/templates?family=mail")
+                api("teacher", "GET", "/admin/templates?family=prompt", 403)
+                api("teacher", "GET", "/admin/ai-calls", 403)
+                api("teacher", "POST", "/admin/templates/preview", data={"family": "mail", "category": "announcement", "name": "Preview", "subject": "{{title}}", "body": "{{body}}"})
+                api("teacher", "POST", "/admin/templates/activate", 403, data={"family": "mail", "category": "announcement", "version": None})
+        check(True, "delegated AI and SMTP read permissions are isolated from each other and from writes")
+    finally:
+        for assignment in assignments:
+            api("admin", "DELETE", "/admin/role-assignments/" + assignment)
+        api("admin", "DELETE", "/admin/roles/" + ai_role)
+        api("admin", "DELETE", "/admin/roles/" + mail_role)
 
 
 def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix):

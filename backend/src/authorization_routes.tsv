@@ -125,3 +125,9 @@ GET	/classes/{id}/features	class.detail	class
 PATCH	/classes/{id}/features	class.settings.write	class
 GET	/admin/email-preferences	system.smtp.read	global
 PATCH	/admin/email-preferences	system.smtp.write	global
+GET	/admin/ai-calls	system.ai.read	global
+GET	/admin/ai-calls/{id}	system.ai.read	global
+GET	/admin/knowledge	system.ai.read	global
+GET	/admin/knowledge/dify	system.ai.read	global
+GET	/admin/knowledge/dify/{id}	system.ai.read	global
+POST	/admin/knowledge/reindex	system.ai.write	global

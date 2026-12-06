@@ -152,6 +152,19 @@ pub async fn complete_with_priority(
     tokens: u32,
     priority: i32,
 ) -> Result<String> {
+    complete_tracked(app, messages, json_mode, tokens, priority, None)
+        .await
+        .map(|(answer, _)| answer)
+}
+
+pub async fn complete_tracked(
+    app: &App,
+    messages: Vec<Value>,
+    json_mode: bool,
+    tokens: u32,
+    priority: i32,
+    retry_of: Option<uuid::Uuid>,
+) -> Result<(String, uuid::Uuid)> {
     let runtime = crate::runtime_settings::load(app).await?;
     let _permit = model_permit(priority, runtime.number("AI_MODEL_CONCURRENCY") as usize).await?;
     let selected = crate::ai_management::selected(app).await?;
@@ -170,14 +183,17 @@ pub async fn complete_with_priority(
     let reservation = (body.to_string().len() as i64)
         .saturating_add(i64::from(tokens))
         .saturating_add(128);
-    let usage_id = crate::ai_management::reserve(
+    let usage_id = crate::ai_management::reserve_linked(
         app,
         selected.provider_id,
         &selected.provider_name,
         &config.model,
         Some(reservation),
+        retry_of,
     )
     .await?;
+    let mut error_code = None;
+    let mut upstream_status = None;
     let result: Result<Value> = async {
         let mut request = app
             .http
@@ -190,24 +206,56 @@ pub async fn complete_with_priority(
         if let Some(key) = config.api_key {
             request = request.bearer_auth(key);
         }
-        let response = request.send().await.map_err(|_| unavailable())?;
+        let mut response = request.send().await.map_err(|error| {
+            error_code = Some(if error.is_timeout() {
+                "timeout"
+            } else {
+                "connection"
+            });
+            unavailable()
+        })?;
+        upstream_status = Some(response.status().as_u16());
         if !response.status().is_success() {
+            error_code = Some("http_status");
             return Err(unavailable());
         }
         if response.content_length().is_some_and(|n| n > 1024 * 1024) {
+            error_code = Some("response_too_large");
             return Err(unavailable());
         }
-        let bytes = response.bytes().await.map_err(|_| unavailable())?;
-        if bytes.len() > 1024 * 1024 {
-            return Err(unavailable());
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            error_code = Some(if error.is_timeout() {
+                "timeout"
+            } else {
+                "response_read"
+            });
+            unavailable()
+        })? {
+            if bytes.len() + chunk.len() > 1024 * 1024 {
+                error_code = Some("response_too_large");
+                return Err(unavailable());
+            }
+            bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).map_err(|_| unavailable())
+        serde_json::from_slice(&bytes).map_err(|_| {
+            error_code = Some("invalid_json");
+            unavailable()
+        })
     }
     .await;
     let value = match result {
         Ok(value) => value,
         Err(error) => {
-            crate::ai_management::finish(app, usage_id, false, &Value::Null).await?;
+            crate::ai_management::finish(
+                app,
+                usage_id,
+                false,
+                &Value::Null,
+                error_code,
+                upstream_status,
+            )
+            .await?;
             return Err(error);
         }
     };
@@ -216,8 +264,16 @@ pub async fn complete_with_priority(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or_else(unavailable);
-    crate::ai_management::finish(app, usage_id, answer.is_ok(), &value["usage"]).await?;
-    answer
+    crate::ai_management::finish(
+        app,
+        usage_id,
+        answer.is_ok(),
+        &value["usage"],
+        answer.is_err().then_some("empty_answer"),
+        upstream_status,
+    )
+    .await?;
+    answer.map(|text| (text, usage_id))
 }
 
 pub fn object(text: &str) -> Result<Value> {

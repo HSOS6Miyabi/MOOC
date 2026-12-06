@@ -23,6 +23,8 @@ pub struct Context {
     class: Option<Uuid>,
     courses: Vec<Uuid>,
     provider: Option<Uuid>,
+    group: Uuid,
+    job: Option<(Uuid, Uuid, i32)>,
 }
 
 impl Context {
@@ -38,7 +40,14 @@ impl Context {
             class,
             courses,
             provider: None,
+            group: Uuid::new_v4(),
+            job: None,
         }
+    }
+
+    pub fn with_job(mut self, id: Uuid, lease: Uuid, attempt: i32) -> Self {
+        self.job = Some((id, lease, attempt));
+        self
     }
 }
 
@@ -115,6 +124,17 @@ pub async fn reserve(
     model: &str,
     tokens: Option<i64>,
 ) -> Result<Uuid> {
+    reserve_linked(app, provider, name, model, tokens, None).await
+}
+
+pub async fn reserve_linked(
+    app: &App,
+    provider: Option<Uuid>,
+    name: &str,
+    model: &str,
+    tokens: Option<i64>,
+    retry_of: Option<Uuid>,
+) -> Result<Uuid> {
     let ctx = context();
     let mut tx = app.db.begin().await?;
     // Serialize the short reservation transaction across API and worker processes.
@@ -168,8 +188,12 @@ pub async fn reserve(
         }
     }
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO ai_model_usage(id,user_id,class_id,course_ids,platform_role,feature,provider_id,provider_name,model,reserved_tokens) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
-        .bind(id).bind(ctx.user).bind(ctx.class).bind(&ctx.courses).bind(role).bind(ctx.feature).bind(provider).bind(name).bind(model).bind(tokens).execute(&mut *tx).await?;
+    let (job_id, job_lease, job_attempt) =
+        ctx.job.map_or((None, None, None), |(id, lease, attempt)| {
+            (Some(id), Some(lease), Some(attempt))
+        });
+    sqlx::query("INSERT INTO ai_model_usage(id,user_id,class_id,course_ids,platform_role,feature,provider_id,provider_name,model,reserved_tokens,request_group,retry_of,job_id,job_lease,job_attempt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)")
+        .bind(id).bind(ctx.user).bind(ctx.class).bind(&ctx.courses).bind(role).bind(ctx.feature).bind(provider).bind(name).bind(model).bind(tokens).bind(ctx.group).bind(retry_of).bind(job_id).bind(job_lease).bind(job_attempt).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -186,10 +210,17 @@ fn token_usage(value: &Value) -> (Option<i64>, Option<i64>, Option<i64>) {
     (input, output, total)
 }
 
-pub async fn finish(app: &App, id: Uuid, success: bool, usage: &Value) -> Result<()> {
+pub async fn finish(
+    app: &App,
+    id: Uuid,
+    success: bool,
+    usage: &Value,
+    error_code: Option<&str>,
+    upstream_status: Option<u16>,
+) -> Result<()> {
     let (input, output, total) = token_usage(usage);
-    sqlx::query("UPDATE ai_model_usage SET status=$2,input_tokens=$3,output_tokens=$4,total_tokens=$5,finished_at=now() WHERE id=$1")
-        .bind(id).bind(if success {"success"} else {"failed"}).bind(input).bind(output).bind(total).execute(&app.db).await?;
+    sqlx::query("UPDATE ai_model_usage SET status=$2,input_tokens=$3,output_tokens=$4,total_tokens=$5,finished_at=now(),error_code=$6,upstream_status=$7 WHERE id=$1 AND status='pending'")
+        .bind(id).bind(if success {"success"} else {"failed"}).bind(input).bind(output).bind(total).bind(error_code).bind(upstream_status.map(i32::from)).execute(&app.db).await?;
     Ok(())
 }
 
