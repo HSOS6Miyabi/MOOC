@@ -4,12 +4,13 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
 use futures_util::{Stream, stream};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use uuid::Uuid;
@@ -304,7 +305,17 @@ async fn access_events(
     )
 }
 
-async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+struct ClassDirectory {
+    page_size: Option<i64>,
+    offset: Option<i64>,
+}
+
+async fn classes(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<ClassDirectory>,
+) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(crate::domain::Error(
@@ -312,9 +323,10 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' WHEN m.role IS NOT NULL THEN m.role ELSE 'delegate' END,'permissions',CASE WHEN $3 THEN authorization_class_codes($1,c.id) ELSE ARRAY[]::text[] END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name),'assistant_enabled',feature_enabled('assistant',c.id)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL OR ($3 AND cardinality(authorization_class_codes($1,c.id))>0)) ORDER BY c.created_at DESC LIMIT 200")
-        .bind(user.id).bind(user.platform_role=="admin").bind(!headers.contains_key("authorization")).fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let (limit, offset) = crate::domain::directory_page(query.page_size, query.offset)?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' WHEN m.role IS NOT NULL THEN m.role ELSE 'delegate' END,'permissions',CASE WHEN $3 THEN authorization_class_codes($1,c.id) ELSE ARRAY[]::text[] END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name),'assistant_enabled',feature_enabled('assistant',c.id)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL OR ($3 AND cardinality(authorization_class_codes($1,c.id))>0)) ORDER BY c.created_at DESC,c.id DESC LIMIT $4 OFFSET $5")
+        .bind(user.id).bind(user.platform_role=="admin").bind(!headers.contains_key("authorization")).bind(limit).bind(offset).fetch_all(&app.db).await?;
+    Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
 
 async fn workspace_tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {

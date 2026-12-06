@@ -40,6 +40,10 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | Dify | /classes/{class}/dify、/classes/{class}/dify/test |
 | 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
 
+教学班目录 `GET /classes` 和共享集合目录 `GET /collections` 默认返回当前账号有权访问的完整记录。两者均支持可选的 `page_size`（1–500）和 `offset`（非负整数，默认 0），按创建时间及记录编号降序排列，响应包含 `items` 与 `next_offset`。使用分页时，将非空的 `next_offset` 作为下一次请求的 `offset`；返回 null 表示没有更多记录。共享集合目录继续支持 `include_deleted`。
+
+入班链接仅在新增成员或恢复已移除的成员时消耗一次使用名额。链接仍有效时，已有的正式成员和待审批成员重复访问将得到原有成员状态，无须额外名额。
+
 学习进度 `GET /classes/{class}/progress` 支持可选的 `item_id` 参数。指定条目编号时仅返回该条目的可访问进度。
 
 学习统计 `GET /classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
