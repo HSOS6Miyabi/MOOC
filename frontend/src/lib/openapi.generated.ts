@@ -33,6 +33,7 @@ export type ApiPath =
   | "/admin/jobs/scheduling"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
+  | "/admin/maintenance"
   | "/admin/overview"
   | "/admin/recycle-bin/cleanup"
   | "/admin/report-schedules"
@@ -248,6 +249,7 @@ export interface ApiMethodMap {
   "/admin/jobs/scheduling": "GET" | "PATCH";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
+  "/admin/maintenance": "GET";
   "/admin/overview": "GET";
   "/admin/recycle-bin/cleanup": "POST";
   "/admin/report-schedules": "GET" | "POST";

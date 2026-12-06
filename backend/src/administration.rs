@@ -22,6 +22,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/collections", get(collections))
         .route("/admin/jobs", get(jobs))
         .route("/admin/files", get(files))
+        .route("/admin/maintenance", get(maintenance_url))
         .route("/admin/files/{id}", get(file_detail).patch(rename_file))
         .route(
             "/admin/jobs/scheduling",
@@ -492,4 +493,19 @@ async fn rename_file(
     .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
+}
+
+async fn maintenance_url(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let url = std::env::var("MAINTENANCE_URL")
+        .ok()
+        .and_then(|value| url::Url::parse(&value).ok())
+        .filter(|value| {
+            matches!(value.scheme(), "http" | "https")
+                && value.host().is_some()
+                && value.username().is_empty()
+                && value.password().is_none()
+        })
+        .map(|value| value.to_string());
+    Ok(Json(json!({"url":url})))
 }

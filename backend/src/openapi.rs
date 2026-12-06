@@ -144,6 +144,7 @@ fn build() -> Value {
         ("/admin/jobs/batch", "post", "Administration"),
         ("/admin/files", "get", "Administration"),
         ("/admin/files/{id}", "get patch", "Administration"),
+        ("/admin/maintenance", "get", "Administration"),
         ("/admin/jobs/scheduling", "get patch", "Administration"),
         ("/admin/jobs/{id}/priority", "patch", "Administration"),
         ("/admin/recycle-bin/cleanup", "post", "Administration"),
