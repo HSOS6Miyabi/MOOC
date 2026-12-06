@@ -93,16 +93,17 @@ pub fn enrich(spec: &mut Value) {
         } else {
             json!(["admin", "teacher"])
         };
-        if let Some((code, kind)) = include_str!("authorization_routes.tsv")
-            .lines()
-            .find_map(|line| {
-                let mut fields = line.split('\t');
-                let verb = fields.next()?;
-                let route = fields.next()?;
-                let code = fields.next()?;
-                let kind = fields.next()?;
-                (verb == method && route == path).then_some((code, kind))
-            })
+        if let Some((code, kind)) =
+            include_str!("authorization_routes.tsv")
+                .lines()
+                .find_map(|line| {
+                    let mut fields = line.split('\t');
+                    let verb = fields.next()?;
+                    let route = fields.next()?;
+                    let code = fields.next()?;
+                    let kind = fields.next()?;
+                    (verb == method && route == path).then_some((code, kind))
+                })
         {
             op["x-delegated-permission"] = json!(code);
             op["x-permission-scope"] = json!(kind);
