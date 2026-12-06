@@ -249,7 +249,17 @@ async function main(){
  await snap(p,'04-usage');
  await tab(p,'AI 调用记录');
  await p.getByRole('heading',{name:'AI 调用记录',exact:true}).waitFor();
+ check(await p.getByText('额度已更新。',{exact:true}).count()===0,'previous tab notice cleared');
+ await p.getByRole('button',{name:'查看详情',exact:true}).first().waitFor();
  await snap(p,'14-ai-call-records');
+ await p.getByRole('button',{name:'查看详情',exact:true}).first().click();
+ await p.getByRole('heading',{name:'关联调用与重试记录',exact:true}).waitFor();
+ await snap(p,'19-ai-call-detail');
+ await p.setViewportSize({width:320,height:720});
+ const callDialog=await p.getByRole('dialog',{name:'调用详情'}).boundingBox();
+ check(callDialog.x>=0&&callDialog.x+callDialog.width<=320,'AI call detail fits 320px');
+ await p.getByRole('button',{name:'关闭详情',exact:true}).click();
+ await p.setViewportSize({width:1440,height:900});
  await tab(p,'提示词模板');
  await p.getByRole('button',{name:'创建新版本',exact:true}).click();
  await p.getByLabel('模板名称',{exact:true}).fill('浏览器测试 '+suffix);
@@ -289,6 +299,10 @@ async function main(){
  await p.getByRole('button',{name:'预览默认邮件',exact:true}).click();
  await p.frameLocator('iframe[title="邮件预览"]').getByText('课程学习提醒',{exact:true}).waitFor();
  await snap(p,'18-notification-template-preview');
+ await p.setViewportSize({width:320,height:720});
+ const emailDialog=await p.getByRole('dialog',{name:'邮件效果预览'}).boundingBox();
+ check(emailDialog.x>=0&&emailDialog.x+emailDialog.width<=320,'mail preview fits narrow mobile screen');
+ await p.setViewportSize({width:1440,height:900});
  await p.getByRole('button',{name:'查看纯文本',exact:true}).click();
  check(await p.getByText(/此邮件由系统自动发送/).isVisible(),'plain-text alternative is displayed');
  await p.getByRole('button',{name:'关闭预览',exact:true}).click();

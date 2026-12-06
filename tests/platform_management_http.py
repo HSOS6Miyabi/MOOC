@@ -368,6 +368,7 @@ def main():
             ModelHandler.fail = False
         failures = api("admin", "GET", "/admin/ai-calls?search=" + suffix + "&status=failed")["items"]
         check(any(v["upstream_status"] == 503 and v["error_code"] == "http_status" and v["elapsed_ms"] >= 0 for v in failures), "upstream errors retain safe diagnostics")
+        verify_delegated_templates(api, teacher, suffix, call["id"])
         verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
         verify_file_reference_pages(api, teacher, classroom, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
@@ -387,6 +388,38 @@ def main():
         if smtp:
             smtp.shutdown()
             smtp.server_close()
+
+
+def verify_delegated_templates(api, teacher, suffix, call_id):
+    ai_role = api("admin", "POST", "/admin/roles", data={"name": "AI diagnostics " + suffix, "permissions": ["system.ai.read"]})["id"]
+    mail_role = api("admin", "POST", "/admin/roles", data={"name": "Mail templates " + suffix, "permissions": ["system.smtp.read"]})["id"]
+    assignments = []
+    try:
+        for role in (ai_role, mail_role):
+            assignments.append(api("admin", "POST", "/admin/role-assignments", data={
+                "username": "pm-teacher-" + suffix, "role_id": role, "scope_kind": "global"
+            })["id"])
+            if role == ai_role:
+                api("teacher", "GET", "/admin/ai-calls")
+                api("teacher", "GET", "/admin/ai-calls/" + call_id)
+                api("teacher", "GET", "/admin/knowledge")
+                api("teacher", "GET", "/admin/templates?family=prompt")
+                api("teacher", "GET", "/admin/templates?family=mail", 403)
+                api("teacher", "POST", "/admin/knowledge/reindex", 403, data={"asset_ids": [str(uuid.uuid4())]})
+                api("teacher", "POST", "/admin/templates/activate", 403, data={"family": "prompt", "category": "assistant", "version": None})
+                api("admin", "DELETE", "/admin/role-assignments/" + assignments.pop())
+            else:
+                api("teacher", "GET", "/admin/templates?family=mail")
+                api("teacher", "GET", "/admin/templates?family=prompt", 403)
+                api("teacher", "GET", "/admin/ai-calls", 403)
+                api("teacher", "POST", "/admin/templates/preview", data={"family": "mail", "category": "announcement", "name": "Preview", "subject": "{{title}}", "body": "{{body}}"})
+                api("teacher", "POST", "/admin/templates/activate", 403, data={"family": "mail", "category": "announcement", "version": None})
+        check(True, "delegated AI and SMTP read permissions are isolated from each other and from writes")
+    finally:
+        for assignment in assignments:
+            api("admin", "DELETE", "/admin/role-assignments/" + assignment)
+        api("admin", "DELETE", "/admin/roles/" + ai_role)
+        api("admin", "DELETE", "/admin/roles/" + mail_role)
 
 
 def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix):

@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 
 ROOT = sys.argv[1].rstrip("/") + "/api/v1"
 STORAGE = pathlib.Path(sys.argv[2]).resolve()
@@ -287,6 +288,37 @@ def main():
     check(state == "completed", "media worker rebuilds actual caption index")
     check("Indexed caption fixture" in sql(f"SELECT content FROM asset_subtitle_text WHERE asset_id='{caption}'"), "rebuilt caption is available to knowledge search")
     check(call("/admin/knowledge?search=" + caption, "admin")["items"][0]["index_status"] == "ready", "knowledge inventory reports rebuilt index")
+    # File names are editable independently of the uploaded MIME type.
+    office = str(uuid.uuid4())
+    office_item = str(uuid.uuid4())
+    office_path = STORAGE / (office + ".docx")
+    with zipfile.ZipFile(office_path, "w") as archive:
+        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Office index fixture</w:t></w:r></w:p></w:body></w:document>')
+    files.append((office, office_path))
+    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES('{office}','{users['teacher']}','fixture.docx','{office_path.name}','application/vnd.openxmlformats-officedocument.wordprocessingml.document',{office_path.stat().st_size},'ready');")
+    sql(f"INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES('{office_item}','{source_collection}','Office index fixture','document','{office}');")
+    call(f"/admin/files/{office}", "admin", "PATCH", {"name": "Renamed document", "expected_name": "fixture.docx"})
+    check(call("/admin/knowledge?search=" + office, "admin")["items"][0]["index_kind"] == "office", "renaming an Office file preserves indexing eligibility")
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "knowledge_index", "paused": True})
+    try:
+        previous = str(uuid.uuid4())
+        sql(f"INSERT INTO jobs(id,kind,payload,status,owner_id,created_at,updated_at) VALUES('{previous}','knowledge_index',jsonb_build_object('asset_id','{office}'),'failed','{users['admin']}',now()-interval '1 hour',now()-interval '1 hour')")
+        active = call("/admin/knowledge/reindex", "admin", "POST", {"asset_ids": [office]})["job_ids"][0]
+        check(call("/admin/knowledge/reindex", "admin", "POST", {"asset_ids": [office]})["queued"] == 0, "duplicate active rebuild is coalesced")
+        error = call(f"/jobs/{previous}/retry", "admin", "POST", {}, 400)
+        check("索引任务" in error["error"], "retry of older job reports active index rebuild")
+        check(call("/admin/knowledge?search=" + office, "admin")["items"][0]["job_id"] == active, "inventory reports the active rebuild")
+    finally:
+        call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "knowledge_index", "paused": False})
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        state = sql(f"SELECT status FROM jobs WHERE id='{active}'")
+        if state in ("completed", "failed"):
+            break
+        time.sleep(0.25)
+    check(state == "completed", "renamed Office document is actually reindexed")
+    check("Office index fixture" in sql(f"SELECT metadata->>'text' FROM assets WHERE id='{office}'"), "Office text cache is restored from original file")
     print(f"PASS {checks} recycle bin API and local storage checks", flush=True)
 
 
@@ -304,7 +336,7 @@ finally:
         DELETE FROM class_faq WHERE id='{ids['faq']}';
         DELETE FROM question_bank WHERE id='{ids['question']}';
         DELETE FROM jobs WHERE id IN ('{ids['media_job']}','{ids['queue_high']}','{ids['queue_low']}');
-        DELETE FROM job_scheduling WHERE kind IN ('*','document','probe');
+        DELETE FROM job_scheduling WHERE kind IN ('*','document','probe','knowledge_index');
         DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}';
         DELETE FROM assessments WHERE id IN ('{ids['assessment']}','{ids['ordinary_exam']}');
         DELETE FROM comment_images WHERE comment_id='{ids['comment']}';
