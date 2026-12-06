@@ -141,6 +141,8 @@ async function checkDelegatedConfiguration(){
      check(await page.getByRole('region',{name:'模型服务列表'}).getByRole('button',{name:'编辑',exact:true}).count()===0,'read-only AI provider actions are hidden');
     }
     if(id==='reports'){
+     check(await page.getByRole('heading',{name:'定期报表计划',exact:true}).isVisible(),'delegated reader can inspect report schedules');
+     check(await page.getByRole('button',{name:'添加计划',exact:true}).count()===0,'delegated reader cannot add report schedules');
      await page.getByRole('row').filter({hasText:'授权报表 '+suffix}).getByRole('button',{name:'查看报表',exact:true}).click();
      await page.getByRole('heading',{name:'综合教学指标',exact:true}).waitFor();
      check(await page.getByRole('button',{name:'导出完整报表 JSON',exact:true}).isVisible(),'delegated reader can inspect and export report');
@@ -167,6 +169,25 @@ async function checkDelegatedConfiguration(){
    check(errors.length===0,'delegated configuration pages run without browser errors');
    }finally{sql("DELETE FROM teaching_reports WHERE id='"+report.id+"'");}
   }finally{await context.close();}
+  await api('admin','/admin/roles','POST',{id:role.id,name,permissions:[...permissions,'system.ai.write']});
+  const {page:writer,context:writerContext,errors:writerErrors}=await open('teacher');
+  try{
+   await writer.getByRole('button',{name:'系统管理',exact:true}).click();
+   await tab(writer,'AI 模型与用量');
+   await writer.getByRole('button',{name:'添加模型服务',exact:true}).click();
+   const draftName=writer.getByLabel('服务名称',{exact:true});
+   await draftName.fill('Unsaved provider '+suffix);
+   writer.removeAllListeners('dialog');
+   let guardMessage='';
+   writer.once('dialog',async dialog=>{guardMessage=dialog.message();await dialog.dismiss();});
+   await writer.getByRole('button',{name:'个人资料',exact:true}).click();
+   check(guardMessage.includes('未保存'),'delegated editor confirms leaving unsaved configuration');
+   check(await draftName.inputValue()==='Unsaved provider '+suffix,'declining navigation preserves delegated configuration draft');
+   writer.once('dialog',dialog=>void dialog.accept());
+   await writer.getByRole('button',{name:'个人资料',exact:true}).click();
+   await draftName.waitFor({state:'detached'});
+   check(writerErrors.length===0,'delegated editing navigation runs without browser errors');
+  }finally{await writerContext.close();}
  }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
 }
 
