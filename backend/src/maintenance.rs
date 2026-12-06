@@ -115,7 +115,9 @@ async fn service(connection: Connection, path: &str, body: Option<Value>) -> Res
 
 async fn configuration(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     administrator(&app, &headers).await?;
-    Ok(Json(json!({"url":public_url(),"configured":connection().is_some()})))
+    Ok(Json(
+        json!({"url":public_url(),"configured":connection().is_some()}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -132,7 +134,9 @@ async fn state(
     administrator(&app, &headers).await?;
     let url = public_url();
     let Some(connection) = connection() else {
-        return Ok(Json(json!({"url":url,"configured":false,"connected":false})));
+        return Ok(Json(
+            json!({"url":url,"configured":false,"connected":false}),
+        ));
     };
     let path = format!(
         "/internal/state?backup_page={}&job_page={}",
@@ -140,10 +144,10 @@ async fn state(
         pages.job_page.unwrap_or(1).clamp(1, 100000)
     );
     match service(connection, &path, None).await {
-        Ok(value) => Ok(Json(json!({"url":url,"configured":true,"connected":true,"state":value}))),
-        Err(_) => Ok(Json(
-            json!({"url":url,"configured":true,"connected":false}),
+        Ok(value) => Ok(Json(
+            json!({"url":url,"configured":true,"connected":true,"state":value}),
         )),
+        Err(_) => Ok(Json(json!({"url":url,"configured":true,"connected":false}))),
     }
 }
 
