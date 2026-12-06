@@ -871,6 +871,7 @@ async fn linked_access(
                         WHERE cc.collection_id=c.id
                           AND m.user_id=$2
                           AND m.status='active'
+                          AND feature_enabled('content',cc.class_id)
                           AND (cc.open_at IS NULL OR cc.open_at<=now())
                           AND (NOT $3 OR cc.allow_download)
                     )
@@ -898,6 +899,7 @@ async fn linked_access(
             JOIN members m ON m.class_id=c.class_id
             WHERE x.asset_id=$1
               AND NOT c.deleted
+              AND feature_enabled('discussion',c.class_id)
               AND m.user_id=$2
               AND m.status='active'
               AND (
@@ -909,6 +911,7 @@ async fn linked_access(
                     JOIN class_collections cc ON cc.collection_id=k.id
                     WHERE i.id=c.item_id
                       AND cc.class_id=c.class_id
+                      AND feature_enabled('content',cc.class_id)
                       AND NOT i.deleted
                       AND NOT k.deleted
                       AND k.published
@@ -923,6 +926,7 @@ async fn linked_access(
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
             JOIN members m ON m.class_id=e.class_id
             WHERE attachment->>'id'=$1::text
+              AND feature_enabled('assessments',e.class_id)
               AND m.user_id=$2
               AND m.status='active'
               AND m.role='teacher'
@@ -933,6 +937,7 @@ async fn linked_access(
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
             JOIN members m ON m.class_id=b.class_id
             WHERE attachment->>'id'=$1::text
+              AND feature_enabled('assessments',b.class_id)
               AND m.user_id=$2
               AND m.status='active'
               AND m.role='teacher'

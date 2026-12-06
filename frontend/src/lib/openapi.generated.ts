@@ -19,6 +19,8 @@ export type ApiPath =
   | "/admin/classrooms"
   | "/admin/collections"
   | "/admin/directory"
+  | "/admin/email-preferences"
+  | "/admin/features"
   | "/admin/identity-merge"
   | "/admin/identity-providers"
   | "/admin/identity-providers/{id}"
@@ -62,6 +64,7 @@ export type ApiPath =
   | "/assessments/{id}/evaluation"
   | "/assessments/{id}/evaluation/{target}"
   | "/assessments/{id}/evaluation/reviews"
+  | "/assessments/{id}/regrade"
   | "/assessments/{id}/secure"
   | "/assessments/{id}/similarity"
   | "/assessments/{id}/start"
@@ -147,6 +150,7 @@ export type ApiPath =
   | "/classes/{id}/comments/{comment}"
   | "/classes/{id}/copy"
   | "/classes/{id}/delete"
+  | "/classes/{id}/features"
   | "/classes/{id}/gradebook"
   | "/classes/{id}/invites"
   | "/classes/{id}/invites/{token}"
@@ -165,6 +169,7 @@ export type ApiPath =
   | "/course-templates"
   | "/course-templates/{id}"
   | "/course-templates/{id}/instantiate"
+  | "/features"
   | "/health"
   | "/jobs/{id}"
   | "/jobs/{id}/cancel"
@@ -172,6 +177,7 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/email-preferences"
   | "/me/local-credentials"
   | "/me/local-credentials/password"
   | "/me/mfa"
@@ -225,6 +231,8 @@ export interface ApiMethodMap {
   "/admin/classrooms": "GET";
   "/admin/collections": "GET";
   "/admin/directory": "GET";
+  "/admin/email-preferences": "GET" | "PATCH";
+  "/admin/features": "GET" | "PATCH";
   "/admin/identity-merge": "POST";
   "/admin/identity-providers": "GET" | "POST";
   "/admin/identity-providers/{id}": "PATCH";
@@ -268,6 +276,7 @@ export interface ApiMethodMap {
   "/assessments/{id}/evaluation": "GET" | "POST" | "PATCH";
   "/assessments/{id}/evaluation/{target}": "GET";
   "/assessments/{id}/evaluation/reviews": "POST";
+  "/assessments/{id}/regrade": "POST";
   "/assessments/{id}/secure": "GET" | "POST";
   "/assessments/{id}/similarity": "GET" | "POST";
   "/assessments/{id}/start": "POST";
@@ -353,6 +362,7 @@ export interface ApiMethodMap {
   "/classes/{id}/comments/{comment}": "PATCH";
   "/classes/{id}/copy": "POST";
   "/classes/{id}/delete": "POST";
+  "/classes/{id}/features": "GET" | "PATCH";
   "/classes/{id}/gradebook": "GET";
   "/classes/{id}/invites": "GET" | "POST";
   "/classes/{id}/invites/{token}": "PATCH";
@@ -371,6 +381,7 @@ export interface ApiMethodMap {
   "/course-templates": "GET" | "POST";
   "/course-templates/{id}": "PATCH";
   "/course-templates/{id}/instantiate": "POST";
+  "/features": "GET";
   "/health": "GET";
   "/jobs/{id}": "GET";
   "/jobs/{id}/cancel": "POST";
@@ -378,6 +389,7 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/email-preferences": "GET" | "PATCH";
   "/me/local-credentials": "GET";
   "/me/local-credentials/password": "POST";
   "/me/mfa": "GET";

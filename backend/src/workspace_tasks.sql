@@ -8,7 +8,7 @@ WITH visible_classes AS (
     SELECT a.id, a.class_id, a.title, a.mode, a.published, a.config, v.my_role
     FROM assessments a
     JOIN visible_classes v ON v.id=a.class_id
-    WHERE NOT a.deleted AND (v.my_role <> 'student' OR a.published)
+    WHERE NOT a.deleted AND feature_enabled('assessments',a.class_id) AND (v.my_role <> 'student' OR a.published)
 ), attempt_summary AS (
     SELECT t.assessment_id,
            count(*) AS attempt_count,
@@ -31,7 +31,7 @@ SELECT jsonb_build_object(
                 (SELECT count(*) FROM members m WHERE m.class_id=v.id AND m.status='pending') ELSE 0 END,
             'pending_alerts', (
                 SELECT count(*) FROM learning_alerts l
-                WHERE l.class_id=v.id AND (
+                WHERE l.class_id=v.id AND feature_enabled('insights',v.id) AND (
                     (v.my_role <> 'student' AND l.status IN ('open','in_progress'))
                     OR (v.my_role='student' AND l.student_id=$1 AND l.acknowledged_at IS NULL
                         AND EXISTS(SELECT 1 FROM learning_interventions i
