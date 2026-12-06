@@ -127,7 +127,7 @@
 ## MCP 与 OpenAPI 外部接入（R43）
 
 - 教师和管理员可创建、撤销个人接入令牌，读取按账号及教学班权限生成的 OpenAPI 规范，并配置 MCP Streamable HTTP 客户端。学生不可见且不可调用。
-- 业务操作共用接口目录、参数说明及原有资源授权。每次外部请求重新读取账号角色和令牌状态；安全考试期间禁止外部接入。管理员撤销目标用户会话或将用户角色改为学生时，同时撤销该用户的接入令牌。
+- 业务操作共用接口目录、参数说明及原有资源授权。每次外部请求重新读取账号角色和令牌状态；安全考试期间禁止外部接入。管理员撤销目标用户会话或调整用户平台角色时，同时撤销该用户的接入令牌。
 - MCP 提供工具发现、调用、操作指南与 OpenAPI 资源；文件与流式接口遵循协议及大小限制。详见 [外部接入](INTEGRATIONS.md)。
 - 155 项业务操作共用接口目录。验证入口：Rust 单元测试、`tests/integrations_http.py`、`frontend/tests/integrations_e2e.cjs`。
 - [CI #474](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088)（提交 `e3135629b4b619c36d1df5c04c75d2bd99538bb0`）的 16 项任务全部通过，外部接入专项通过 200 项检查；[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530073)通过。实际桌面和移动端截图确认令牌创建、配置示例展开、令牌管理与学生入口隐藏，参见[界面截图及布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088/artifacts/15920770716)。
