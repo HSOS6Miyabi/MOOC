@@ -828,6 +828,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .page-heading:has(.classroom-owner)>.heading-actions>button { flex:none; }
  .page-heading:has(.class-directory-actions)>.heading-actions { width:100%; flex:1 1 100%; }
  .class-directory-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:6px; }
+ .class-directory-actions:has(>button:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .class-directory-actions:has(>button:only-child){grid-template-columns:minmax(0,1fr)}
  .class-directory-actions button { min-width:0; min-height:44px; padding:9px 6px; font-size:13px; white-space:normal; }
  .class-directory-actions button svg { flex-shrink:0; width:16px; }
  .academic-user-toolbar>.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
@@ -836,7 +838,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 }
 @media(max-width:350px) {
  .class-directory-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
- .class-directory-actions button:first-child { grid-column:1/-1; }
+ .class-directory-actions:has(>button:nth-child(3):last-child)>button:first-child { grid-column:1/-1; }
 }
 
 /* User identity and avatar editing */
