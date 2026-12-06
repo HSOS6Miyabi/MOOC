@@ -22,6 +22,7 @@ pub struct Grant {
 
 tokio::task_local! {
     static REQUEST_GRANT: Option<Grant>;
+    static BROWSER_REQUEST: bool;
 }
 
 fn route(method: &str, path: &str) -> Option<(&'static str, &'static str)> {
@@ -80,8 +81,18 @@ pub async fn request_grant(
     }))
 }
 
-pub async fn scoped<T>(grant: Option<Grant>, operation: impl Future<Output = T>) -> T {
-    REQUEST_GRANT.scope(grant, operation).await
+pub async fn scoped<T>(
+    grant: Option<Grant>,
+    browser: bool,
+    operation: impl Future<Output = T>,
+) -> T {
+    BROWSER_REQUEST
+        .scope(browser, REQUEST_GRANT.scope(grant, operation))
+        .await
+}
+
+pub fn browser() -> bool {
+    BROWSER_REQUEST.try_with(|value| *value).unwrap_or(false)
 }
 
 pub fn request_admin(user: Uuid) -> bool {

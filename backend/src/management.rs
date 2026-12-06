@@ -33,15 +33,15 @@ async fn command(
     body: Value,
 ) -> Result<Json<Value>> {
     let user = auth::current(app, headers).await?;
-    crate::integration::require_staff(&user)?;
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(crate::domain::forbidden());
     }
-    let result = sqlx::query_scalar("SELECT management_command($1,$2,$3,$4)")
+    let result = sqlx::query_scalar("SELECT management_command_scoped($1,$2,$3,$4,$5)")
         .bind(user.id)
         .bind(operation)
         .bind(scope)
         .bind(body)
+        .bind(!headers.contains_key("authorization"))
         .fetch_one(&app.db)
         .await?;
     Ok(Json(result))

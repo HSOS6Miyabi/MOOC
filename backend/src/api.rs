@@ -169,7 +169,7 @@ async fn write_guard(
             }
         }
     }
-    let mut response = crate::rbac::scoped(grant, next.run(request)).await;
+    let mut response = crate::rbac::scoped(grant, !bearer, next.run(request)).await;
     response.headers_mut().insert(
         "cache-control",
         HeaderValue::from_static("private, no-store"),
@@ -301,8 +301,8 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' WHEN m.role IS NOT NULL THEN m.role ELSE 'delegate' END,'permissions',authorization_class_codes($1,c.id),'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL OR cardinality(authorization_class_codes($1,c.id))>0) ORDER BY c.created_at DESC LIMIT 200")
-        .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' WHEN m.role IS NOT NULL THEN m.role ELSE 'delegate' END,'permissions',CASE WHEN $3 THEN authorization_class_codes($1,c.id) ELSE ARRAY[]::text[] END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL OR ($3 AND cardinality(authorization_class_codes($1,c.id))>0)) ORDER BY c.created_at DESC LIMIT 200")
+        .bind(user.id).bind(user.platform_role=="admin").bind(!headers.contains_key("authorization")).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
@@ -367,6 +367,6 @@ async fn class_detail(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, id, false).await?;
-    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),CASE WHEN cardinality(authorization_class_codes($2,c.id))>0 THEN 'delegate' ELSE '' END),'permissions',authorization_class_codes($2,c.id),'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).fetch_optional(&app.db).await?;
+    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),CASE WHEN $3 AND cardinality(authorization_class_codes($2,c.id))>0 THEN 'delegate' ELSE '' END),'permissions',CASE WHEN $3 THEN authorization_class_codes($2,c.id) ELSE ARRAY[]::text[] END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).bind(!headers.contains_key("authorization")).fetch_optional(&app.db).await?;
     Ok(Json(data.ok_or(crate::domain::missing())?))
 }
