@@ -7,7 +7,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::HeaderMap,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,6 +21,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/classrooms", get(classrooms))
         .route("/admin/collections", get(collections))
         .route("/admin/jobs", get(jobs))
+        .route("/admin/jobs/scheduling", get(scheduling).patch(set_scheduling))
+        .route("/admin/jobs/{id}/priority", patch(set_priority))
         .route("/admin/audit", get(audit))
         .route("/admin/users/{user}/revoke-sessions", post(revoke))
         .route("/admin/ai-test", post(test_ai))
@@ -118,8 +120,86 @@ async fn jobs(
     admin(&app, &headers).await?;
     let (search, filter, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0").bind(&search).bind(&filter).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 ORDER BY updated_at DESC,id LIMIT 50 OFFSET $3").bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'priority',priority,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 ORDER BY updated_at DESC,id LIMIT 50 OFFSET $3").bind(search).bind(filter).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
+}
+
+const JOB_KINDS: &[&str] = &["*", "video", "document", "probe", "judge", "java_run", "quality", "similarity"];
+
+async fn scheduling(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let paused: Vec<String> =
+        sqlx::query_scalar("SELECT kind FROM job_scheduling WHERE paused ORDER BY kind")
+            .fetch_all(&app.db)
+            .await?;
+    Ok(Json(json!({"paused_kinds":paused})))
+}
+
+#[derive(Deserialize)]
+struct SchedulingChange {
+    kind: String,
+    paused: bool,
+}
+
+async fn set_scheduling(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(change): Json<SchedulingChange>,
+) -> Result<Json<Value>> {
+    let user = admin(&app, &headers).await?;
+    if !JOB_KINDS.contains(&change.kind.as_str()) {
+        return Err(bad("任务类型无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO job_scheduling(kind,paused) VALUES($1,$2) ON CONFLICT(kind) DO UPDATE SET paused=EXCLUDED.paused")
+        .bind(&change.kind)
+        .bind(change.paused)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_job_scheduling_updated',$3)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"kind":change.kind,"paused":change.paused}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize)]
+struct PriorityChange {
+    priority: i32,
+}
+
+async fn set_priority(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(change): Json<PriorityChange>,
+) -> Result<Json<Value>> {
+    let user = admin(&app, &headers).await?;
+    if !(-10..=10).contains(&change.priority) {
+        return Err(bad("任务优先级必须在 -10 至 10 之间"));
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
+        .execute(&mut *tx)
+        .await?;
+    if sqlx::query("UPDATE jobs SET priority=$2,updated_at=now() WHERE id=$1 AND status='queued'")
+        .bind(id)
+        .bind(change.priority)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 0
+    {
+        return Err(bad("只能修改仍在等待的任务优先级"));
+    }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_job_priority_updated',$3)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id,"priority":change.priority}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
 }
 
 async fn audit(
@@ -130,7 +210,7 @@ async fn audit(
     admin(&app, &headers).await?;
     let (search, _, offset) = filters.values();
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0").bind(&search).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 ORDER BY a.created_at DESC,a.id LIMIT 50 OFFSET $2").bind(search).bind(offset).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 ORDER BY a.created_at DESC,a.id LIMIT 50 OFFSET $2").bind(search).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 

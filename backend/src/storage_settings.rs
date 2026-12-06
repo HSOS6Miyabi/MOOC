@@ -56,19 +56,34 @@ async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
         sqlx::query_scalar("SELECT provider_id FROM storage_default WHERE singleton")
             .fetch_one(&app.db)
             .await?;
-    let usage:Vec<(String,i64)>=sqlx::query_as("SELECT CASE WHEN path LIKE 's3/%' THEN split_part(path,'/',2) ELSE 'local' END,count(*) FROM assets GROUP BY 1")
-        .fetch_all(&app.db).await?;
-    let usage: std::collections::HashMap<_, _> = usage.into_iter().collect();
+    let usage: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT provider_key,asset_count,logical_bytes,stored_bytes,recycled_bytes FROM storage_usage_current",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let usage: std::collections::HashMap<_, _> = usage
+        .into_iter()
+        .map(|(key, count, logical, stored, recycled)| (key, (count, logical, stored, recycled)))
+        .collect();
+    let history: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(h) FROM storage_usage_history h WHERE day>=((now() AT TIME ZONE 'UTC')::date-89) ORDER BY day,provider_key")
+        .fetch_all(&app.db)
+        .await?;
+    let local = usage.get("local").copied().unwrap_or_default();
     let providers: Vec<Value> = providers
         .iter()
         .map(|p| {
             let mut value = public(p);
-            value["asset_count"] = json!(usage.get(&p.id.to_string()).copied().unwrap_or(0));
+            let (count, logical, stored, recycled) =
+                usage.get(&p.id.to_string()).copied().unwrap_or_default();
+            value["asset_count"] = json!(count);
+            value["logical_bytes"] = json!(logical);
+            value["stored_bytes"] = json!(stored);
+            value["recycled_bytes"] = json!(recycled);
             value
         })
         .collect();
     Ok(Json(
-        json!({"default_provider_id":default,"local_asset_count":usage.get("local").copied().unwrap_or(0),"providers":providers}),
+        json!({"default_provider_id":default,"local_asset_count":local.0,"local_logical_bytes":local.1,"local_stored_bytes":local.2,"local_recycled_bytes":local.3,"providers":providers,"history":history}),
     ))
 }
 

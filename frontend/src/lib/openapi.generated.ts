@@ -24,9 +24,12 @@ export type ApiPath =
   | "/admin/identity-providers/{id}"
   | "/admin/identity-providers/{id}/test"
   | "/admin/jobs"
+  | "/admin/jobs/{id}/priority"
+  | "/admin/jobs/scheduling"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
   | "/admin/overview"
+  | "/admin/recycle-bin/cleanup"
   | "/admin/report-schedules"
   | "/admin/report-schedules/{id}"
   | "/admin/reports"
@@ -191,6 +194,7 @@ export type ApiPath =
   | "/openapi.json"
   | "/recycle-bin"
   | "/recycle-bin/{kind}/{id}/restore"
+  | "/recycle-bin/restore-batch"
   | "/storage/uploads"
   | "/storage/uploads/{id}"
   | "/storage/uploads/{id}/complete"
@@ -226,9 +230,12 @@ export interface ApiMethodMap {
   "/admin/identity-providers/{id}": "PATCH";
   "/admin/identity-providers/{id}/test": "POST";
   "/admin/jobs": "GET";
+  "/admin/jobs/{id}/priority": "PATCH";
+  "/admin/jobs/scheduling": "GET" | "PATCH";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
   "/admin/overview": "GET";
+  "/admin/recycle-bin/cleanup": "POST";
   "/admin/report-schedules": "GET" | "POST";
   "/admin/report-schedules/{id}": "PATCH";
   "/admin/reports": "GET" | "POST";
@@ -393,6 +400,7 @@ export interface ApiMethodMap {
   "/openapi.json": "GET";
   "/recycle-bin": "GET";
   "/recycle-bin/{kind}/{id}/restore": "POST";
+  "/recycle-bin/restore-batch": "POST";
   "/storage/uploads": "POST";
   "/storage/uploads/{id}": "GET" | "DELETE";
   "/storage/uploads/{id}/complete": "POST";

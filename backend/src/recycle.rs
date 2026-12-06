@@ -17,6 +17,8 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/recycle-bin", get(list))
         .route("/recycle-bin/{kind}/{id}/restore", post(restore))
+        .route("/recycle-bin/restore-batch", post(restore_batch))
+        .route("/admin/recycle-bin/cleanup", post(cleanup))
 }
 
 const VISIBLE: &str = r#"
@@ -63,6 +65,7 @@ async fn user(app: &App, headers: &HeaderMap) -> Result<auth::User> {
 struct Options {
     kind: Option<String>,
     offset: Option<i64>,
+    search: Option<String>,
 }
 
 async fn list(
@@ -84,6 +87,7 @@ async fn list(
         Err(error) => return Err(error),
     };
     let offset = options.offset.unwrap_or(0).max(0);
+    let search: String = options.search.unwrap_or_default().trim().chars().take(200).collect();
     let query = format!(
         r#"SELECT jsonb_build_object(
             'kind',r.kind,'id',r.id,'title',r.title,
@@ -97,6 +101,7 @@ async fn list(
         LEFT JOIN collections k ON k.id=r.collection_id
         WHERE ({VISIBLE}) AND ($3::text IS NULL OR r.kind=$3)
             AND ($6 OR r.kind<>'conversation')
+            AND strpos(lower(concat_ws(' ',r.title,c.name,k.name)),lower($7))>0
         ORDER BY r.deleted_at DESC,r.kind,r.id LIMIT 51 OFFSET $4"#
     );
     let items: Vec<Value> = sqlx::query_scalar(&query)
@@ -106,6 +111,7 @@ async fn list(
         .bind(offset)
         .bind(days)
         .bind(conversation_allowed)
+        .bind(search)
         .fetch_all(&app.db)
         .await?;
     Ok(Json(json!({
@@ -121,9 +127,91 @@ async fn restore(
     Path((kind, id)): Path<(String, Uuid)>,
 ) -> Result<Json<Value>> {
     let user = user(&app, &headers).await?;
+    restore_one(&app, &user, kind, id).await
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    kind: String,
+    id: Uuid,
+}
+
+#[derive(Deserialize)]
+struct Selection {
+    #[serde(default)]
+    items: Vec<Entry>,
+}
+
+async fn restore_batch(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(mut selection): Json<Selection>,
+) -> Result<Json<Value>> {
+    let user = user(&app, &headers).await?;
+    if selection.items.is_empty() || selection.items.len() > 100 {
+        return Err(bad("请选择 1 至 100 项内容"));
+    }
+    selection.items.sort_by_key(|entry| match entry.kind.as_str() {
+        "class" | "collection" => 0,
+        "item" => 1,
+        _ => 2,
+    });
+    selection.items.dedup_by(|a, b| a.kind == b.kind && a.id == b.id);
+    let mut results = Vec::new();
+    for entry in selection.items {
+        let result = restore_one(&app, &user, entry.kind.clone(), entry.id).await;
+        results.push(match result {
+            Ok(_) => json!({"kind":entry.kind,"id":entry.id,"ok":true}),
+            Err(error) => json!({"kind":entry.kind,"id":entry.id,"ok":false,"error":error.1}),
+        });
+    }
+    Ok(Json(json!({"items":results})))
+}
+
+async fn cleanup(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(selection): Json<Selection>,
+) -> Result<Json<Value>> {
+    let user = user(&app, &headers).await?;
+    if user.platform_role != "admin" {
+        return Err(crate::domain::forbidden());
+    }
+    if selection.items.len() > 100 {
+        return Err(bad("每次最多清理 100 项内容"));
+    }
+    if selection.items.iter().any(|entry| entry.kind == "conversation") {
+        crate::assistant::permitted(&app, &user).await?;
+    }
+    let entries: Vec<Value> = selection.items.iter().map(|e| json!({"kind":e.kind,"id":e.id})).collect();
+    let mut tx = app.db.begin().await?;
+    sqlx::query("LOCK TABLE system_settings,course_template_assets IN EXCLUSIVE MODE NOWAIT")
+        .execute(&mut *tx)
+        .await?;
+    let runtime = crate::runtime_settings::load_on(&mut *tx).await?;
+    sqlx::query("SELECT admin_clean_recycle($1,$2,$3,$4)")
+        .bind(user.id)
+        .bind(json!(entries))
+        .bind(runtime.number("ORPHAN_ASSET_GRACE_HOURS"))
+        .bind(runtime.number("ASSET_RECYCLE_DAYS"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_recycle_cleanup',$3)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"items":entries}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn restore_one(
+    app: &App,
+    user: &auth::User,
+    kind: String,
+    id: Uuid,
+) -> Result<Json<Value>> {
     let admin = user.platform_role == "admin";
     if kind == "conversation" {
-        crate::assistant::permitted(&app, &user).await?;
+        crate::assistant::permitted(app, user).await?;
     }
     if kind == "class" {
         let restored: bool = sqlx::query_scalar("SELECT restore_teaching_class($1,$2,$3)")

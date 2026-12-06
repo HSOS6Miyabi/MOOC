@@ -14,13 +14,17 @@ POST /admin/users|Change a user's platform role; confirm the intended account an
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer
 GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer
-GET /admin/jobs|Search platform background jobs||search:string,filter:string,page:integer
+GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer
+GET /admin/jobs/scheduling|List paused task categories; * means all categories||
+PATCH /admin/jobs/scheduling|Pause or resume dispatching a category without stopping running jobs|kind:string!,paused:boolean!|
+PATCH /admin/jobs/{id}/priority|Change a queued task priority between -10 and 10|priority:integer!|
+POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or run expiry maintenance when items is empty; retains referenced assets and active assessments|items:array|
 GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
 GET /admin/ai-settings|Read effective model configuration without exposing secrets||
 PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer|
 POST /admin/ai-test|Test the configured AI model service||
-GET /admin/storage|List storage providers, default provider and resource counts without exposing credentials||
+GET /admin/storage|List storage providers, registered logical and unique object bytes, recycled bytes and daily usage history without exposing credentials||
 POST /admin/storage|Register an S3-compatible provider|name:string!,endpoint:string!,bucket:string!,region:string!,key_prefix:string,path_style:boolean,access_key:string!,secret_key:string!,session_token:string,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
 PATCH /admin/storage/{id}|Update storage provider name, credentials and direct transfer options|name:string,access_key:string,secret_key:string,session_token:string,clear_session_token:boolean,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
 POST /admin/storage/{id}/test|Test read/write, byte ranges, multipart and signed URL operations on a storage provider||
@@ -48,8 +52,9 @@ POST /classes/{id}/collections|Link or update a shared collection in a class|col
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
 GET /assets/recycle|List files in the accessible recycle bin||
-GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer
+GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string
 POST /recycle-bin/{kind}/{id}/restore|Restore an item from the recycle bin; restore its parent collection first when necessary||
+POST /recycle-bin/restore-batch|Restore up to 100 selected entries in dependency order; returns per-item results|items:array!|
 GET /assets/{id}|Download an authorized asset; direct storage may return a signed redirect||proxy:integer
 GET /assets/{id}/metadata|Read asset name, type, processing state and metadata||
 GET /assets/{id}/preview|Read an authorized asset preview||proxy:integer
