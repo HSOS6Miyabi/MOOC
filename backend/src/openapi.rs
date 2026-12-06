@@ -227,6 +227,7 @@ fn build() -> Value {
         ("/attempts/{id}/events", "post", "Assessments"),
         ("/attempts/{id}/grade", "post", "Assessments"),
         ("/attempts/{id}/regrade", "post", "Assessments"),
+        ("/assessments/{id}/regrade", "post", "Assessments"),
         ("/attempts/{id}/reset-session", "post", "Assessments"),
         ("/attempts/{id}/run", "post", "Assessments"),
         ("/attempts/{id}/import-code", "post", "Assessments"),

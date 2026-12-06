@@ -59,6 +59,7 @@ export type ApiPath =
   | "/assessments/{id}/evaluation"
   | "/assessments/{id}/evaluation/{target}"
   | "/assessments/{id}/evaluation/reviews"
+  | "/assessments/{id}/regrade"
   | "/assessments/{id}/secure"
   | "/assessments/{id}/similarity"
   | "/assessments/{id}/start"
@@ -108,9 +109,9 @@ export type ApiPath =
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
-  | "/classes/{class}/assistant"
   | "/classes/{class}/assistant-conversations"
   | "/classes/{class}/assistant-usage"
+  | "/classes/{class}/assistant"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
@@ -261,6 +262,7 @@ export interface ApiMethodMap {
   "/assessments/{id}/evaluation": "GET" | "POST" | "PATCH";
   "/assessments/{id}/evaluation/{target}": "GET";
   "/assessments/{id}/evaluation/reviews": "POST";
+  "/assessments/{id}/regrade": "POST";
   "/assessments/{id}/secure": "GET" | "POST";
   "/assessments/{id}/similarity": "GET" | "POST";
   "/assessments/{id}/start": "POST";
