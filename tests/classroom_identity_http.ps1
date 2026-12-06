@@ -324,6 +324,37 @@ COMMIT;
     Assert-Status $joinFull 400 'invite rejects another user after reaching its use limit'
     $usesAtLimit = Invoke-DbSql -Sql "SELECT uses FROM invites WHERE token='$capacityToken';"
     Assert-True ($usesAtLimit -eq '2') 'use count stops at the configured limit'
+    $joinAtLimit = Invoke-Api -Method POST -Path "/api/v1/join/$capacityToken" -Cookie $otherStudentCookie -Origin $script:AllowedOrigin
+    Assert-Status $joinAtLimit 200 'existing member can revisit an exhausted invitation'
+    Assert-True ($joinAtLimit.Json.status -eq 'active') 'revisiting preserves membership status'
+    Assert-True ((Invoke-DbSql -Sql "SELECT uses FROM invites WHERE token='$capacityToken';") -eq '2') 'revisiting does not consume capacity'
+
+    $parallelTokens = @(foreach ($i in 1..8) {
+        $invite = Invoke-Api -Method POST -Path "/api/v1/classes/$createdClassId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ max_uses = 1; approval = ($i % 2 -eq 0) }
+        Assert-Status $invite 200 'teacher creates a concurrent invitation' | Out-Host
+        [string]$invite.Json.token
+    })
+    $pendingRequests = @(foreach ($token in $parallelTokens) {
+        $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$($script:ApiRoot)/join/$token")
+        $null = $req.Headers.TryAddWithoutValidation('Cookie', $applicantCookie)
+        $null = $req.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+        [pscustomobject]@{ Request = $req; Task = $script:HttpClient.SendAsync($req) }
+    })
+    $joinStatuses = @(foreach ($pending in $pendingRequests) {
+        $response = $pending.Task.GetAwaiter().GetResult()
+        try {
+            Assert-True ([int]$response.StatusCode -eq 200) 'concurrent invitation returns success' | Out-Host
+            ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).status
+        }
+        finally {
+            $response.Dispose()
+            $pending.Request.Dispose()
+        }
+    })
+    $parallelTokenList = ConvertTo-SqlList -Values $parallelTokens
+    Assert-True ((Invoke-DbSql -Sql "SELECT SUM(uses) FROM invites WHERE token IN ($parallelTokenList);") -eq '1') 'concurrent invitations consume exactly one use'
+    Assert-True (@($joinStatuses | Select-Object -Unique).Count -eq 1) 'concurrent invitations return the same membership status'
+
 
     $approvalInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ approval = $true }
     Assert-Status $approvalInvite 200 'teacher can create an approval invite'
@@ -536,6 +567,51 @@ COMMIT;
         $response = Invoke-Api -Method $case.Method -Path $case.Path -Cookie $case.Cookie -Origin 'https://evil.example' -Body $case.Body
         Assert-Status $response 403 "foreign Origin blocks $($case.Name)"
     }
+    }
+
+    if (-not $IdentityOnly) {
+        $directoryIds = Invoke-DbSql -Sql @"
+WITH created AS (
+    INSERT INTO classes(id,owner_id,name,description)
+    SELECT gen_random_uuid(),'$teacherId','it-directory-$suffix-' || n,''
+    FROM generate_series(1,205) AS n
+    RETURNING id
+), joined AS (
+    INSERT INTO members(class_id,user_id,role,status)
+    SELECT id,'$teacherId','teacher','active' FROM created
+    RETURNING class_id
+)
+SELECT class_id FROM joined ORDER BY class_id;
+"@
+        $classIds += @($directoryIds -split '\r?\n')
+        $directory = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $teacherCookie
+        Assert-Status $directory 200 'complete class directory'
+        Assert-True (@($directory.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'older class remains visible beyond 200 records'
+        Assert-True (@($directory.Json.items | Where-Object name -like "it-directory-$suffix-*").Count -eq 205) 'complete directory includes all generated classes'
+        $page1 = Invoke-Api -Method GET -Path '/api/v1/classes?page_size=100' -Cookie $teacherCookie
+        Assert-Status $page1 200 'first class directory page'
+        Assert-True ($page1.Json.items.Count -eq 100 -and $page1.Json.next_offset -eq 100) 'first class directory page reports next offset'
+        $page2 = Invoke-Api -Method GET -Path '/api/v1/classes?page_size=100&offset=100' -Cookie $teacherCookie
+        Assert-Status $page2 200 'second class directory page'
+        $pagedIds = @($page1.Json.items.id) + @($page2.Json.items.id)
+        Assert-True (@($pagedIds | Select-Object -Unique).Count -eq 200) 'directory pages do not overlap'
+        $invalidPage = Invoke-Api -Method GET -Path '/api/v1/classes?page_size=0' -Cookie $teacherCookie
+        Assert-Status $invalidPage 400 'invalid directory page size is rejected'
+        try {
+            Invoke-DbSql -Sql "INSERT INTO collections(id,owner_id,kind,name,description) SELECT gen_random_uuid(),'$teacherId','course','it-library-$suffix-' || n,'' FROM generate_series(1,505) AS n;" | Out-Null
+            $library = Invoke-Api -Method GET -Path '/api/v1/collections' -Cookie $teacherCookie
+            Assert-Status $library 200 'complete shared library directory'
+            Assert-True (@($library.Json.items | Where-Object name -like "it-library-$suffix-*").Count -eq 505) 'complete library includes all generated collections'
+            $libraryPage = Invoke-Api -Method GET -Path '/api/v1/collections?page_size=500' -Cookie $teacherCookie
+            Assert-Status $libraryPage 200 'first shared library page'
+            Assert-True ($libraryPage.Json.items.Count -eq 500 -and $libraryPage.Json.next_offset -eq 500) 'library page reports next offset'
+            $libraryLast = Invoke-Api -Method GET -Path '/api/v1/collections?page_size=500&offset=500' -Cookie $teacherCookie
+            Assert-Status $libraryLast 200 'last shared library page'
+            Assert-True ($libraryLast.Json.items.Count -eq 5 -and $null -eq $libraryLast.Json.next_offset) 'last library page returns remaining records'
+        }
+        finally {
+            Invoke-DbSql -Sql "DELETE FROM collections WHERE owner_id='$teacherId' AND name LIKE 'it-library-$suffix-%';" | Out-Null
+        }
     }
 
     $originSession = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$studentSession" -Origin 'https://evil.example'
