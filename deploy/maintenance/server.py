@@ -20,7 +20,6 @@ ROOT = pathlib.Path(os.environ.get("MAINTENANCE_ROOT", ".local/maintenance")).re
 SOURCE = pathlib.Path(os.environ.get("STORAGE_PATH", "storage")).resolve()
 DATABASE = os.environ.get("PGDATABASE", "smartcourse")
 IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
-KEY = re.compile(r"^[A-Za-z0-9_.~-]+$")
 LOCK = threading.RLock()
 COMPONENTS = {"database", "local", "objects"}
 CHUNK = 1024 * 1024
@@ -49,7 +48,7 @@ def read_json(path):
 
 def safe_path(root, key):
     parts = key.split("/")
-    if not all(KEY.fullmatch(p) and p not in (".", "..") for p in parts):
+    if not all(p and p not in (".", "..") and "\\" not in p and not any(ord(c) < 32 or ord(c) == 127 for c in p) for p in parts):
         raise Problem("备份包含不安全的文件路径。")
     result = root.joinpath(*parts)
     if root.resolve() not in result.resolve().parents:
@@ -215,6 +214,7 @@ def backup(job):
                         save_job(job, phase="objects", progress=20 + int(65 * (len(local) + i + 1) / max(1, count)))
                 # The maintenance console requires all application services to remain stopped.
                 with conn.cursor() as cur:
+                    cur.execute("SELECT pg_stat_clear_snapshot()")
                     cur.execute("""SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
                                  AND backend_type='client backend' AND pid<>pg_backend_pid()""")
                     if cur.fetchone()[0]:
@@ -273,10 +273,19 @@ def isolate_restored_database(target):
             cur.execute("DELETE FROM storage_providers")
         # Historical login credentials and token records are retained, but active
         # sessions, integration tokens and outstanding mail must not be replayed.
-        for table in ("sessions", "integration_tokens", "worker_capabilities"):
+        for table in ("sessions", "worker_capabilities"):
             cur.execute("SELECT to_regclass(%s)", ("public." + table,))
             if cur.fetchone()[0]:
                 cur.execute("DELETE FROM " + table)
+        cur.execute("SELECT to_regclass('public.integration_tokens')")
+        if cur.fetchone()[0]:
+            cur.execute("UPDATE integration_tokens SET revoked_at=now() WHERE revoked_at IS NULL")
+        cur.execute("SELECT to_regclass('public.user_notifications')")
+        if cur.fetchone()[0]:
+            cur.execute("UPDATE user_notifications SET email_status='skipped' WHERE email_status IN ('pending','sending')")
+        cur.execute("SELECT to_regclass('public.teaching_report_schedules')")
+        if cur.fetchone()[0]:
+            cur.execute("UPDATE teaching_report_schedules SET enabled=false")
         cur.execute("SELECT to_regclass('public.jobs')")
         if cur.fetchone()[0]:
             cur.execute("""UPDATE jobs SET status='cancelled',updated_at=now()
@@ -311,6 +320,7 @@ def restore(job):
             # Generated name, never a user-selected or existing database.
             run("createdb", "--maintenance-db=postgres", target)
             created = True
+            save_job(job, database=target)
             run("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
                 "--single-transaction", str(path / "database.dump"), database=target)
             isolate_restored_database(target)
@@ -323,6 +333,7 @@ def restore(job):
         if created:
             try:
                 run("dropdb", "--maintenance-db=postgres", target)
+                save_job(job, database=None)
             except Exception:
                 # Preserve the generated name for manual inspection and cleanup.
                 save_job(job, database=target)

@@ -494,6 +494,8 @@ jobs:
           SMARTCOURSE_SMTP_CERT: ${{ github.workspace }}/.local/smtp-cert.pem
           SMARTCOURSE_SMTP_KEY: ${{ github.workspace }}/.local/smtp-key.pem
         run: python3 tests/platform_management_http.py http://127.0.0.1:18303
+      - name: Verify file administration and batch task operations
+        run: python3 tests/admin_file_task_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
         shell: pwsh
         run: ./tests/classroom_identity_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL
@@ -1183,6 +1185,8 @@ jobs:
       - name: Run isolated backup and restore regression
         shell: pwsh
         run: ./tests/backup-restore.integration.ps1 -Image 'postgres:17-alpine'
+      - name: Verify independent maintenance service
+        run: python3 -u tests/maintenance.integration.py
       - name: Upload backup and restore results
         if: always()
         uses: actions/upload-artifact@v6

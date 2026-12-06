@@ -21,15 +21,15 @@ export type ApiPath =
   | "/admin/directory"
   | "/admin/email-preferences"
   | "/admin/features"
+  | "/admin/files"
+  | "/admin/files/{id}"
   | "/admin/identity-merge"
   | "/admin/identity-providers"
   | "/admin/identity-providers/{id}"
   | "/admin/identity-providers/{id}/test"
-  | "/admin/files"
-  | "/admin/files/{id}"
   | "/admin/jobs"
-  | "/admin/jobs/batch"
   | "/admin/jobs/{id}/priority"
+  | "/admin/jobs/batch"
   | "/admin/jobs/scheduling"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
@@ -237,15 +237,15 @@ export interface ApiMethodMap {
   "/admin/directory": "GET";
   "/admin/email-preferences": "GET" | "PATCH";
   "/admin/features": "GET" | "PATCH";
+  "/admin/files": "GET";
+  "/admin/files/{id}": "GET" | "PATCH";
   "/admin/identity-merge": "POST";
   "/admin/identity-providers": "GET" | "POST";
   "/admin/identity-providers/{id}": "PATCH";
   "/admin/identity-providers/{id}/test": "POST";
-  "/admin/files": "GET";
-  "/admin/files/{id}": "GET" | "PATCH";
   "/admin/jobs": "GET";
-  "/admin/jobs/batch": "POST";
   "/admin/jobs/{id}/priority": "PATCH";
+  "/admin/jobs/batch": "POST";
   "/admin/jobs/scheduling": "GET" | "PATCH";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
