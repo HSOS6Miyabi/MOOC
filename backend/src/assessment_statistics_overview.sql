@@ -3,11 +3,31 @@
         avg(percent) AS average,
         100.0*count(*) FILTER(WHERE percent>=60)/NULLIF(count(percent),0) AS pass_rate
     FROM attempt_rows GROUP BY assessment_id
+), enabled_rosters AS (
+    SELECT s.id,s.assessment_id FROM secure_exams s
+    JOIN selected_activities a ON a.id=s.assessment_id
+    WHERE s.enabled AND a.mode='exam'
+), restricted_activities AS (
+    SELECT DISTINCT assessment_id FROM enabled_rosters
+), roster_eligible AS (
+    SELECT r.assessment_id,p.user_id
+    FROM enabled_rosters r JOIN secure_exam_participants p ON p.policy_id=r.id
+    JOIN selected_students s ON s.id=p.user_id
+    UNION
+    SELECT t.assessment_id,t.user_id
+    FROM attempts t JOIN restricted_activities r ON r.assessment_id=t.assessment_id
+    JOIN selected_students s ON s.id=t.user_id
+), roster_counts AS (
+    SELECT assessment_id,count(*) AS expected FROM roster_eligible GROUP BY assessment_id
 ), assessment_rows AS (
     SELECT a.id,a.title,a.mode,a.created_at,
-        (SELECT count(*) FROM selected_students) AS expected_students,
+        CASE WHEN r.assessment_id IS NULL THEN (SELECT count(*) FROM selected_students)
+            ELSE COALESCE(c.expected,0) END AS expected_students,
         COALESCE(p.submitted,0) AS submitted,p.average,p.pass_rate
-    FROM selected_activities a LEFT JOIN participation p ON p.assessment_id=a.id
+    FROM selected_activities a
+    LEFT JOIN participation p ON p.assessment_id=a.id
+    LEFT JOIN restricted_activities r ON r.assessment_id=a.id
+    LEFT JOIN roster_counts c ON c.assessment_id=a.id
 ), score_summary AS (
     SELECT count(percent) AS scored_count,avg(percent) AS average,
         100.0*count(*) FILTER(WHERE percent>=60)/NULLIF(count(percent),0) AS pass_rate,
