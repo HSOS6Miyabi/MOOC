@@ -21,6 +21,9 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/classrooms", get(classrooms))
         .route("/admin/collections", get(collections))
         .route("/admin/jobs", get(jobs))
+        .route("/admin/files", get(files))
+        .route("/admin/maintenance", get(maintenance_url))
+        .route("/admin/files/{id}", get(file_detail).patch(rename_file))
         .route(
             "/admin/jobs/scheduling",
             get(scheduling).patch(set_scheduling),
@@ -321,7 +324,7 @@ async fn audit(
         "a.id",
     );
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0)").bind(&search).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','admin_file_renamed','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -377,4 +380,161 @@ async fn test_ai(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
     Ok(Json(
         json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()}),
     ))
+}
+
+#[derive(Deserialize, Default)]
+struct FileFilters {
+    search: Option<String>,
+    state: Option<String>,
+    media: Option<String>,
+    provider: Option<String>,
+    page: Option<i64>,
+    sort: Option<String>,
+}
+const FILE_WHERE: &str = " FROM assets a JOIN users u ON u.id=a.owner_id WHERE strpos(lower(concat_ws(' ',a.name,a.id::text,u.username,u.display_name)),lower($1))>0 AND ($2='' OR ($2='recycled' AND a.recycle_at IS NOT NULL) OR ($2<>'recycled' AND a.recycle_at IS NULL AND a.state=$2)) AND ($3='' OR starts_with(a.media_type,$3)) AND ($4='' OR storage_provider_key(a.path)=$4)";
+const FILE_FIELDS: &str = "jsonb_build_object('id',a.id,'name',a.name,'owner_id',a.owner_id,'owner',u.display_name,'username',u.username,'media_type',a.media_type,'size',a.size,'state',a.state,'provider',storage_provider_key(a.path),'provider_name',CASE WHEN storage_provider_key(a.path)='local' THEN '本地存储' ELSE COALESCE((SELECT name FROM storage_providers p WHERE p.id::text=storage_provider_key(a.path)),'未知存储提供商') END,'created_at',a.created_at,'recycle_at',a.recycle_at,'purge_after',a.purge_after,'download_ready',a.recycle_at IS NULL AND (a.state='ready' OR a.size>0),'preview_ready',a.recycle_at IS NULL AND (a.preview_path IS NOT NULL OR (a.state='ready' AND a.media_type='application/pdf')))";
+
+async fn files(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(f): Query<FileFilters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let search: String = f.search.unwrap_or_default().chars().take(200).collect();
+    let state = f.state.unwrap_or_default();
+    let media = f.media.unwrap_or_default();
+    let provider = f.provider.unwrap_or_default();
+    let offset = (f.page.unwrap_or(1).clamp(1, 100000) - 1) * 50;
+    let order = match f.sort.as_deref() {
+        Some("name") => "a.name,a.id",
+        Some("size") => "a.size DESC,a.id",
+        _ => "a.created_at DESC,a.id",
+    };
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*){FILE_WHERE}"))
+        .bind(&search)
+        .bind(&state)
+        .bind(&media)
+        .bind(&provider)
+        .fetch_one(&app.db)
+        .await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT {FILE_FIELDS}{FILE_WHERE} ORDER BY {order} LIMIT 50 OFFSET $5"
+    ))
+    .bind(search)
+    .bind(state)
+    .bind(media)
+    .bind(provider)
+    .bind(offset)
+    .fetch_all(&app.db)
+    .await?;
+    let providers: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(p) FROM (SELECT 'local'::text AS id,'本地存储'::text AS name UNION ALL SELECT id::text,name FROM storage_providers) p ORDER BY (p.id<>'local'),p.name,p.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(
+        json!({"items":items,"total":total,"providers":providers}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct FileDetailQuery {
+    reference_page: Option<i64>,
+}
+
+async fn file_detail(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(query): Query<FileDetailQuery>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    // This query combines indexed references and set-returning JSON/text functions.
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    let file: Value = sqlx::query_scalar(&format!(
+        "SELECT {FILE_FIELDS} FROM assets a JOIN users u ON u.id=a.owner_id WHERE a.id=$1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    let page = query.reference_page.unwrap_or(1).clamp(1, 100000);
+    let references: Value = sqlx::query_scalar(include_str!("admin_file_references.sql"))
+        .bind(id)
+        .bind((page - 1) * 20)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(json!({
+        "file":file,
+        "references":references["items"],
+        "reference_total":references["total"],
+        "reference_page":page
+    })))
+}
+
+#[derive(Deserialize)]
+struct FileRename {
+    name: String,
+    expected_name: String,
+}
+
+async fn rename_file(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<FileRename>,
+) -> Result<Json<Value>> {
+    let user = admin(&app, &headers).await?;
+    let name = body.name.trim();
+    if name.is_empty()
+        || matches!(name, "." | "..")
+        || name.len() > 255
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\')
+    {
+        return Err(bad("文件名无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    let changed =
+        sqlx::query("UPDATE assets SET name=$2 WHERE id=$1 AND name=$3 AND recycle_at IS NULL")
+            .bind(id)
+            .bind(name)
+            .bind(&body.expected_name)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    if changed == 0 {
+        return Err(bad("文件已变更、已进入回收站或不存在，请刷新"));
+    }
+    sqlx::query(
+        "INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_file_renamed',$3)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user.id)
+    .bind(json!({"asset_id":id,"previous_name":body.expected_name,"name":name}))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn maintenance_url(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let url = std::env::var("MAINTENANCE_URL")
+        .ok()
+        .and_then(|value| url::Url::parse(&value).ok())
+        .filter(|value| {
+            matches!(value.scheme(), "http" | "https")
+                && value.host().is_some()
+                && value.username().is_empty()
+                && value.password().is_none()
+        })
+        .map(|value| value.to_string());
+    Ok(Json(json!({"url":url})))
 }

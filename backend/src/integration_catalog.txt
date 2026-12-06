@@ -14,6 +14,11 @@ POST /admin/users|Change a user's platform role; confirm the intended account an
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
+GET /admin/maintenance|Get the configured independent maintenance console URL; separate maintenance credentials are required||
+GET /admin/files|Search all registered platform files by name, owner, type, state and storage provider||search:string,state:string,media:string,provider:string,page:integer,sort:string
+GET /admin/files/{id}|Get file details and 20 current or historical references per page, including their total count||reference_page:integer
+PATCH /admin/files/{id}|Rename an active file after confirming its current name|name:string!,expected_name:string!|
+POST /admin/jobs/batch|Cancel or retry up to 100 jobs, returning individual results; confirm first|ids:uuidarray!,action:cancel/retry!|
 GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 GET /admin/jobs/scheduling|List paused task categories; * means all categories||
 PATCH /admin/jobs/scheduling|Pause or resume dispatching a category without stopping running jobs|kind:string!,paused:boolean!|
