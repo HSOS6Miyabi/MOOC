@@ -1,7 +1,7 @@
 import {useRef,type ReactNode} from 'react';
 import {Card,CardTitle} from './ui/card';
 export function PageHeading({eyebrow,title,description,children}:{eyebrow?:string;title:string;description?:string;children?:ReactNode}){return <section className="page-heading"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description&&<p className="muted">{description}</p>}</div>{children&&<div className="heading-actions">{children}</div>}</section>;}
-export function Panel({title,children}:{title?:string;children:ReactNode}){return <Card className="panel">{title&&<CardTitle>{title}</CardTitle>}{children}</Card>;}
+export function Panel({title,actions,children}:{title?:string;actions?:ReactNode;children:ReactNode}){return <Card className="panel">{title&&(actions?<div className="panel-heading"><CardTitle>{title}</CardTitle><div className="panel-heading-actions">{actions}</div></div>:<CardTitle>{title}</CardTitle>)}{children}</Card>;}
 export function ErrorMessage({message}:{message:string}){return message?<p className="error" role="alert">{message}</p>:null;}
 export function Tabs({value,onChange,tabs,wrap=false,disabled=false}:{value:string;onChange:(v:string)=>void;tabs:{id:string;label:string}[];wrap?:boolean;disabled?:boolean}){
  const group=useRef<HTMLDivElement>(null);
