@@ -38,6 +38,9 @@ export type ApiPath =
   | "/admin/reports/{id}"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
+  | "/admin/scheduled-tasks"
+  | "/admin/scheduled-tasks/{key}"
+  | "/admin/scheduled-tasks/{key}/runs"
   | "/admin/security/accounts/{id}"
   | "/admin/security/alerts/{id}"
   | "/admin/security/cleanup"
@@ -250,6 +253,9 @@ export interface ApiMethodMap {
   "/admin/reports/{id}": "GET";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
+  "/admin/scheduled-tasks": "GET";
+  "/admin/scheduled-tasks/{key}": "PATCH";
+  "/admin/scheduled-tasks/{key}/runs": "GET";
   "/admin/security/accounts/{id}": "PATCH";
   "/admin/security/alerts/{id}": "POST";
   "/admin/security/cleanup": "POST";

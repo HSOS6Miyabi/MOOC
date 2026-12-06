@@ -965,7 +965,9 @@ async fn scheduled(app: &App) -> Result<()> {
 
 pub async fn schedule(app: Arc<App>) {
     loop {
-        if let Err(e) = scheduled(&app).await {
+        let result = scheduled(&app).await;
+        crate::scheduler::observe(&app, "security_maintenance", result.is_ok()).await;
+        if let Err(e) = result {
             tracing::error!(?e, "security maintenance failed");
         }
         tokio::time::sleep(Duration::from_secs(60)).await;

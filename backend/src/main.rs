@@ -43,6 +43,7 @@ mod quality;
 mod recycle;
 mod runtime_settings;
 mod s3;
+mod scheduler;
 mod security;
 mod settings;
 mod similarity;
