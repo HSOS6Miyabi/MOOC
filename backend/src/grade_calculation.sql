@@ -1,8 +1,19 @@
-WITH class_assessments AS MATERIALIZED (
- SELECT id,mode,config,
-   COALESCE(CASE WHEN config->'allow_late'='true'::jsonb THEN (config->>'late_until')::timestamptz END,
-     (config->>'closes_at')::timestamptz) AS closes_at
- FROM assessments WHERE class_id=$1 AND published AND NOT deleted
+WITH enabled_rosters AS MATERIALIZED (
+ SELECT s.id,s.assessment_id,s.ends_at FROM secure_exams s
+ JOIN assessments a ON a.id=s.assessment_id
+ WHERE a.class_id=$1 AND a.published AND NOT a.deleted AND a.mode='exam' AND s.enabled
+), roster_windows AS (
+ SELECT assessment_id,max(ends_at) AS ends_at FROM enabled_rosters GROUP BY assessment_id
+), roster_students AS (
+ SELECT DISTINCT r.assessment_id,p.user_id FROM enabled_rosters r
+ JOIN secure_exam_participants p ON p.policy_id=r.id
+), class_assessments AS MATERIALIZED (
+ SELECT a.id,a.mode,a.config,
+   LEAST(COALESCE(CASE WHEN a.config->'allow_late'='true'::jsonb THEN (a.config->>'late_until')::timestamptz END,
+     (a.config->>'closes_at')::timestamptz),r.ends_at) AS closes_at,
+   r.assessment_id IS NOT NULL AS roster_restricted
+ FROM assessments a LEFT JOIN roster_windows r ON r.assessment_id=a.id
+ WHERE a.class_id=$1 AND a.published AND NOT a.deleted
 ), students AS MATERIALIZED (
  SELECT u.id,u.display_name,u.student_no
  FROM members m JOIN users u ON u.id=m.user_id
@@ -27,6 +38,8 @@ WITH class_assessments AS MATERIALIZED (
      'open',a.closes_at IS NULL OR a.closes_at>now())) AS items
  FROM students u CROSS JOIN class_assessments a
  LEFT JOIN chosen t ON t.assessment_id=a.id AND t.user_id=u.id
+ LEFT JOIN roster_students r ON r.assessment_id=a.id AND r.user_id=u.id
+ WHERE NOT a.roster_restricted OR r.user_id IS NOT NULL OR t.id IS NOT NULL
  GROUP BY u.id
 )
 SELECT jsonb_build_object('id',u.id,'name',u.display_name,'student_no',u.student_no,

@@ -616,6 +616,68 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $studentCompactExam = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&view=export" -Cookie $studentACookie
     Assert-Status $studentCompactExam 403 'compact assessment export remains teacher-only'
 
+    # Only assigned students are expected to submit while an enabled roster limits access.
+    $rosterExamId = [guid]::NewGuid().ToString()
+    $rosterPolicyId = [guid]::NewGuid().ToString()
+    $rosterAttemptId = [guid]::NewGuid().ToString()
+    try {
+        Invoke-DbSql -Sql @"
+BEGIN;
+INSERT INTO assessments(id,class_id,title,mode,config,questions,published)
+VALUES('$rosterExamId','$classId','Roster attendance fixture','exam','{}','[{"id":"roster-q","type":"single","prompt":"Roster question","points":1}]',true);
+INSERT INTO secure_exams(id,assessment_id,starts_at,ends_at,created_by)
+VALUES('$rosterPolicyId','$rosterExamId',now()-interval '2 days',now()-interval '1 day','$teacherId');
+INSERT INTO secure_exam_participants(policy_id,user_id) VALUES('$rosterPolicyId','$studentAId');
+COMMIT;
+"@ | Out-Null
+        $rosterStats = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $rosterStats 200 'read attendance for a completed roster examination'
+        Assert-True ($rosterStats.Json.assessments[0].expected_students -eq 1 -and $rosterStats.Json.assessments[0].submitted -eq 0) 'only assigned student is expected to submit'
+        $unassignedStats = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId&student_id=$studentBId" -Cookie $teacherCookie
+        Assert-Status $unassignedStats 200 'filter roster examination by an unassigned student'
+        Assert-True ($unassignedStats.Json.assessments[0].expected_students -eq 0) 'unassigned student is not counted as absent'
+        $legacyRoster = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $legacyRoster 200 'legacy assessment statistics retain correct roster attendance'
+        Assert-True ($legacyRoster.Json.assessments[0].expected_students -eq 1) 'legacy and summary attendance agree'
+        $rosterGrades = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/grade-calculation" -Cookie $teacherCookie
+        Assert-Status $rosterGrades 200 'calculate comprehensive grades after the roster deadline'
+        $assignedGrade = @($rosterGrades.Json.items | Where-Object { $_.id -eq $studentAId })[0]
+        $unassignedGrade = @($rosterGrades.Json.items | Where-Object { $_.id -eq $studentBId })[0]
+        $assignedExam = @($assignedGrade.categories | Where-Object { $_.mode -eq 'exam' })[0]
+        $unassignedExam = @($unassignedGrade.categories | Where-Object { $_.mode -eq 'exam' })[0]
+        Assert-True ($assignedExam.absent -eq 1 -and $assignedExam.pending -eq 0 -and $assignedExam.average -eq 0) 'roster end time determines missing examination grade'
+        Assert-True ($unassignedExam.absent -eq 0 -and $unassignedExam.pending -eq 0 -and $null -eq $unassignedExam.average) 'unassigned student has no examination penalty'
+        Invoke-DbSql -Sql "UPDATE secure_exams SET enabled=false WHERE id='$rosterPolicyId';" | Out-Null
+        $openRoster = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $openRoster 200 'read attendance after releasing the roster restriction'
+        Assert-True ($openRoster.Json.assessments[0].expected_students -eq 2) 'released roster returns to class-wide participation'
+        Invoke-DbSql -Sql @"
+BEGIN;
+UPDATE secure_exams SET enabled=true WHERE id='$rosterPolicyId';
+INSERT INTO attempts(id,assessment_id,user_id,status,questions,grading,score,deadline,started_at,submitted_at,session_token)
+VALUES('$rosterAttemptId','$rosterExamId','$studentBId','graded','[{"id":"roster-q","type":"single","prompt":"Roster question","points":1}]','{"roster-q":{"status":"graded","score":1,"max_score":1}}',1,now()-interval '3 days',now()-interval '4 days',now()-interval '3 days','fixture');
+COMMIT;
+"@ | Out-Null
+        $historicalRoster = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?summary=true&assessment_id=$rosterExamId" -Cookie $teacherCookie
+        Assert-Status $historicalRoster 200 'read attendance including an earlier submitted attempt'
+        Assert-True ($historicalRoster.Json.assessments[0].expected_students -eq 2 -and $historicalRoster.Json.assessments[0].submitted -eq 1) 'earlier submissions remain represented after roster changes'
+        $historicalGrades = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/grade-calculation" -Cookie $teacherCookie
+        Assert-Status $historicalGrades 200 'read earlier examination grade outside current roster'
+        $historicalStudent = @($historicalGrades.Json.items | Where-Object { $_.id -eq $studentBId })[0]
+        $historicalExam = @($historicalStudent.categories | Where-Object { $_.mode -eq 'exam' })[0]
+        Assert-True ($historicalExam.graded -eq 1 -and $historicalExam.average -eq 100 -and $historicalExam.absent -eq 0) 'earlier graded work remains included'
+    }
+    finally {
+        Invoke-DbSql -Sql @"
+BEGIN;
+DELETE FROM attempts WHERE id='$rosterAttemptId';
+DELETE FROM secure_exam_participants WHERE policy_id='$rosterPolicyId';
+DELETE FROM secure_exams WHERE id='$rosterPolicyId';
+DELETE FROM assessments WHERE id='$rosterExamId';
+COMMIT;
+"@ | Out-Null
+    }
+
     $collaboratorAdd = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName }
     Assert-Status $collaboratorAdd 200 'collection owner adds a teacher collaborator'
     $collaboratorList = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $collaboratorCookie
