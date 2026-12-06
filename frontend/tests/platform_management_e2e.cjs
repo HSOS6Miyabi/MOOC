@@ -11,10 +11,10 @@ const capture=createCapture('platform-management');
 const roles=['admin','teacher','student'];
 const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
-const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID();
+const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID(),layoutClassId=randomUUID();
 const fileId=randomUUID(),fileCollection=randomUUID(),fileItem=randomUUID(),taskId=randomUUID();
 const suffix=classId.slice(0,8),jobIds=Array.from({length:21},()=>suffix+randomUUID().slice(8));
-const className='平台管理测试 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
+const className='平台管理测试 '+suffix,layoutClassName='课程卡片布局 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
 let browser,providerId,checks=0;
 function check(condition,message){assert(condition,message);checks++;console.log('[check] '+message);}
@@ -91,9 +91,103 @@ async function checkDelegatedScheduling(){
     await row.getByRole('button',{name:'执行历史'}).click();
     await page.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭'}).click();
     check(await row.getByRole('button',{name:'执行间隔'}).count()===(canWrite?1:0),'delegated schedule history and settings follow permissions');
+    await page.setViewportSize({width:390,height:720});
+    const selector=page.getByLabel('授权管理页面',{exact:true});
+    check(await selector.isVisible(),'delegated management has a compact mobile navigation');
+    await selector.selectOption('jobs');
+    await queue.getByRole('button',{name:'详情',exact:true}).first().waitFor();
+    await selector.selectOption('scheduler');
+    await row.getByRole('button',{name:'执行历史'}).waitFor();
+    await capture(page,'delegated-navigation-'+String(canWrite));
     check(errors.length===0,'delegated job management runs without browser errors');
    }finally{await context.close();}
   }
+ }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
+}
+
+
+async function checkDelegatedConfiguration(){
+ const name='Read-only configuration '+suffix;
+ const permissions=['system.security.read','system.runtime.read','system.storage.read','system.ai.settings.read','system.ai.read','system.smtp.read','system.reports.read'];
+ const role=await api('admin','/admin/roles','POST',{name,permissions});
+ try{
+  await api('admin','/admin/role-assignments','POST',{username:'pm-ui-teacher-'+suffix,role_id:role.id,scope_kind:'global'});
+  const {page,context,errors}=await open('teacher');
+  try{
+   await page.getByRole('button',{name:'系统管理',exact:true}).click();
+   const report=await api('admin','/admin/reports','POST',{name:'授权报表 '+suffix,period:'custom',starts_on:'2026-01-01',ends_on:'2026-01-02',time_zone:'Asia/Shanghai',class_id:classId});
+   try{for(const [id,label,heading,forbidden] of [
+    ['security','安全配置','登录与会话','保存策略'],
+    ['runtime','运行配置','公开访问地址','保存运行配置'],
+    ['ai','AI 服务','默认 AI 服务','保存 AI 服务配置'],
+    ['smtp','邮件服务','SMTP 邮件服务','保存 SMTP 配置'],
+    ['storage','存储配置','文件存储','添加 S3 存储'],
+    ['ai-management','AI 模型与用量','模型服务','添加模型服务'],
+    ['reports','教学报表','历史报表','生成自定义报表']
+   ]){
+    await page.setViewportSize({width:1440,height:900});
+    await tab(page,label);
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+    check(await page.getByRole('button',{name:forbidden,exact:true}).count()===0,label+' hides modification actions');
+    check(await page.locator('main pre').count()===0,label+' uses a readable configuration view');
+    if(id==='security')check(await page.getByText('单个文件最大大小（MiB）',{exact:true}).isVisible(),'security policy displays upload limit');
+    if(id==='smtp'){
+     await page.getByText('smtps://smtp.example.test:465',{exact:true}).waitFor();
+     check(!(await page.locator('main').innerText()).includes('fixture-only'),'SMTP secret remains concealed');
+    }
+    if(id==='storage')await page.getByText('内置本地存储',{exact:true}).waitFor();
+    if(id==='ai-management'){
+     await page.getByRole('region',{name:'模型服务列表'}).getByText(providerName,{exact:true}).waitFor();
+     check(await page.getByRole('region',{name:'模型服务列表'}).getByRole('button',{name:'编辑',exact:true}).count()===0,'read-only AI provider actions are hidden');
+    }
+    if(id==='reports'){
+     check(await page.getByRole('heading',{name:'定期报表计划',exact:true}).isVisible(),'delegated reader can inspect report schedules');
+     check(await page.getByRole('button',{name:'添加计划',exact:true}).count()===0,'delegated reader cannot add report schedules');
+     await page.getByRole('row').filter({hasText:'授权报表 '+suffix}).getByRole('button',{name:'查看报表',exact:true}).click();
+     await page.getByRole('heading',{name:'综合教学指标',exact:true}).waitFor();
+     check(await page.getByRole('button',{name:'导出完整报表 JSON',exact:true}).isVisible(),'delegated reader can inspect and export report');
+     await capture(page,'delegated-report-detail');
+     await page.getByRole('button',{name:'返回报表列表',exact:true}).click();
+    }
+    if(id==='runtime'){
+     await page.getByRole('tab',{name:'站点与品牌',exact:true}).click();
+     await page.getByRole('heading',{name:'站点与品牌',exact:true}).waitFor();
+    }
+    await snap(page,'delegated-config-'+id);
+    await page.setViewportSize({width:390,height:844});
+    check(await page.getByLabel('授权管理页面',{exact:true}).isVisible(),label+' remains navigable on mobile');
+    if(id==='ai-management'){
+     const navigation=page.getByLabel('AI 管理分类',{exact:true});
+     await navigation.selectOption('quotas');
+     await page.getByRole('heading',{name:'AI 每日额度'}).waitFor();
+     check(await page.getByRole('button',{name:'添加额度',exact:true}).count()===0,'read-only AI quotas hide writes');
+     await navigation.selectOption('usage');
+     await page.getByRole('heading',{name:'全站 AI 用量'}).waitFor();
+     await capture(page,'delegated-ai-usage-mobile');
+    }
+   }
+   check(errors.length===0,'delegated configuration pages run without browser errors');
+   }finally{sql("DELETE FROM teaching_reports WHERE id='"+report.id+"'");}
+  }finally{await context.close();}
+  await api('admin','/admin/roles','POST',{id:role.id,name,permissions:[...permissions,'system.ai.write']});
+  const {page:writer,context:writerContext,errors:writerErrors}=await open('teacher');
+  try{
+   await writer.getByRole('button',{name:'系统管理',exact:true}).click();
+   await tab(writer,'AI 模型与用量');
+   await writer.getByRole('button',{name:'添加模型服务',exact:true}).click();
+   const draftName=writer.getByLabel('服务名称',{exact:true});
+   await draftName.fill('Unsaved provider '+suffix);
+   writer.removeAllListeners('dialog');
+   let guardMessage='';
+   writer.once('dialog',async dialog=>{guardMessage=dialog.message();await dialog.dismiss();});
+   await writer.getByRole('button',{name:'个人资料',exact:true}).click();
+   check(guardMessage.includes('未保存'),'delegated editor confirms leaving unsaved configuration');
+   check(await draftName.inputValue()==='Unsaved provider '+suffix,'declining navigation preserves delegated configuration draft');
+   writer.once('dialog',dialog=>void dialog.accept());
+   await writer.getByRole('button',{name:'个人资料',exact:true}).click();
+   await draftName.waitFor({state:'detached'});
+   check(writerErrors.length===0,'delegated editing navigation runs without browser errors');
+  }finally{await writerContext.close();}
  }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
 }
 
@@ -108,7 +202,31 @@ async function main(){
  const admin=await open('admin'),p=admin.page;
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
  await tab(p,'运行概览');
+ await p.locator('.admin-overview-metrics>div').first().waitFor();
  await snap(p,'admin-workbench');
+ for(const width of [320,390,768,1024,1440]){
+  await p.setViewportSize({width,height:900});
+  const layout=await p.locator('.admin-overview-metrics').evaluate(el=>{const parent=el.getBoundingClientRect(),rows={};for(const child of el.children){const r=child.getBoundingClientRect(),button=child.querySelector('button')?.getBoundingClientRect();(rows[r.y]??=[]).push({left:r.left,right:r.right,bottom:r.bottom,buttonBottom:button?.bottom});}return {left:parent.left,right:parent.right,rows:Object.values(rows)};});
+  check(layout.rows.every(row=>Math.abs(row[0].left-layout.left)<2&&Math.abs(row.at(-1).right-layout.right)<2&&row.every(card=>Math.abs(card.bottom-row[0].bottom)<2&&Math.abs(card.buttonBottom-row[0].buttonBottom)<2)),'operations metric cards fill rows and align actions at '+width+'px');
+ }
+ await p.setViewportSize({width:1440,height:900});
+ const managementNavigation=p.getByRole('navigation',{name:'系统管理导航'});
+ for(const width of [768,1024,1199]){
+  await p.setViewportSize({width,height:720});
+  const selector=managementNavigation.getByLabel('系统管理页面',{exact:true});
+  check(await selector.isVisible()&&!(await managementNavigation.getByRole('tablist').isVisible()),'compact administration navigation at '+width+'px');
+  const bounds=await managementNavigation.boundingBox();
+  check(bounds&&bounds.height<=88,'management navigation leaves room for content at '+width+'px');
+  await selector.selectOption('files');
+  await p.getByRole('heading',{name:'全站文件管理',exact:true}).waitFor();
+  await capture(p,'admin-navigation-'+width);
+  await selector.selectOption('overview');
+  await p.getByRole('heading',{name:'管理工作台',exact:true}).waitFor();
+ }
+ for(const width of [1200,1440]){
+  await p.setViewportSize({width,height:900});
+  check(await managementNavigation.getByRole('tablist').isVisible()&&!(await managementNavigation.getByLabel('系统管理页面',{exact:true}).isVisible()),'desktop administration navigation at '+width+'px');
+ }
  sql("INSERT INTO collections(id,owner_id,kind,name) VALUES ('"+fileCollection+"','"+users.teacher+"','course','文件管理测试');"+
  "INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES ('"+fileId+"','"+users.teacher+"','文件管理测试 "+suffix+".pdf','"+fileId+".pdf','application/pdf',4096);"+
  "INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES ('"+fileItem+"','"+fileCollection+"','文件引用测试','document','"+fileId+"');"+
@@ -378,8 +496,16 @@ async function main(){
  await p.getByRole('heading',{name:studentName,exact:true}).waitFor();
  await snap(p,'07-user-detail');
  check((await p.getByText(className,{exact:true}).count())>0,'user detail displays teaching membership');
+ sql("INSERT INTO classes(id,owner_id,name,description) VALUES ('"+layoutClassId+"','"+users.teacher+"','"+layoutClassName+"','"+'使用课堂项目学习程序设计，完成课程资料阅读、练习、讨论及阶段性考核。'.repeat(6)+"'); INSERT INTO members(class_id,user_id,role,status) VALUES ('"+layoutClassId+"','"+users.teacher+"','teacher','active')");
  const teacher=await open('teacher'),t=teacher.page;
- await t.locator('.class-card').filter({hasText:className}).click();
+ const shortCard=t.locator('.class-card').filter({hasText:className}),longCard=t.locator('.class-card').filter({hasText:layoutClassName});
+ await shortCard.waitFor();await longCard.waitFor();
+ const cardBounds=async card=>({card:await card.boundingBox(),cover:await card.locator('.cover').boundingBox(),action:await card.locator('.card-action').boundingBox()});
+ const short=await cardBounds(shortCard),long=await cardBounds(longCard);
+ check(Math.abs(short.card.y-long.card.y)<=1&&Math.abs(short.cover.y-long.cover.y)<=1&&Math.abs(short.action.y+short.action.height-long.action.y-long.action.height)<=1,'course cards align covers and actions when descriptions differ in length');
+ check(await longCard.locator('.card-body>p').evaluate(el=>el.scrollHeight>el.clientHeight&&el.clientHeight<=4*parseFloat(getComputedStyle(el).lineHeight)+1),'long card descriptions fit four lines');
+ await snap(t,'class-card-alignment');
+ await shortCard.click();
  await tab(t,'学习与成绩统计');
  await tab(t,'综合成绩');
  await t.getByLabel('作业权重（%）',{exact:true}).waitFor();
@@ -395,8 +521,43 @@ async function main(){
  check(await st.getByRole('button',{name:'系统管理',exact:true}).count()===0,'student has no administrator navigation');
  await st.getByRole('button',{name:'消息中心',exact:true}).click();
  await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
+ const noticeTime=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'测试公告 '+suffix,exact:true})}).locator('time');
+ check(!!(await noticeTime.getAttribute('datetime'))&&/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/.test(await noticeTime.innerText()),'notification dates use a Chinese 24-hour format');
  await snap(st,'09-inbox');
+ for(const width of [320,390]){
+  await st.setViewportSize({width,height:720});
+  const heading=await st.locator('.page-heading>div:first-child').boundingBox();
+  const actions=await st.locator('.page-heading>.heading-actions').boundingBox();
+  check(heading&&actions&&heading.width>=width-36&&actions.y>=heading.y+heading.height&&actions.x+actions.width<=width,'inbox heading and actions fit '+width+'px');
+ }
+ await st.setViewportSize({width:1440,height:900});
+ sql("INSERT INTO user_notifications(user_id,event_key,kind,title,body) SELECT '"+users.student+"','layout-"+suffix+"-'||n,'announcement','分页消息 "+suffix+" '||lpad(n::text,2,'0'),'分页消息测试' FROM generate_series(1,55) n ORDER BY n");
+ await st.getByRole('button',{name:'刷新',exact:true}).click();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
+ await st.getByRole('button',{name:'加载更多',exact:true}).click();
+ const older=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'分页消息 '+suffix+' 01',exact:true})});
+ await older.waitFor();
+ const loaded=await st.locator('.notification-entry').count();
+ await older.getByRole('button',{name:'标为已读',exact:true}).click();
+ await older.locator('small.muted').filter({hasText:/ · 已读$/}).waitFor();
+ check(await st.locator('.notification-entry').count()===loaded,'marking an older message preserves loaded pages');
+ check(!(await older.getByRole('button',{name:'标为已读',exact:true}).count()),'older message remains visible and marked read');
+ await st.getByLabel('仅查看未读消息').check();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
+ const cursorMessage=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'分页消息 '+suffix+' 06',exact:true})});
+ await cursorMessage.getByRole('button',{name:'标为已读',exact:true}).click();
+ await cursorMessage.waitFor({state:'detached'});
+ await st.getByRole('button',{name:'加载更多',exact:true}).click();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 02',exact:true}).waitFor();
+ check(await st.getByRole('heading',{name:'分页消息 '+suffix+' 06',exact:true}).count()===0,'unread pagination retains its position after marking the cursor message read');
+ await st.getByLabel('仅查看未读消息').uncheck();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
+ await st.getByRole('button',{name:'加载更多',exact:true}).click();
+ await older.waitFor();
+ const loadedBeforeAll=await st.locator('.notification-entry').count();
  await st.getByRole('button',{name:'全部标为已读',exact:true}).click();
+ await st.getByText('未读消息 0 条',{exact:true}).waitFor();
+ check(await st.locator('.notification-entry').count()===loadedBeforeAll,'marking all messages read preserves loaded pages');
  await st.getByText('未读消息 0 条',{exact:true}).waitFor();
  check(await st.locator('.nav-unread').count()===0,'unread badge updates after reading');
  await st.getByLabel('仅查看未读消息').check();
@@ -446,6 +607,7 @@ async function main(){
  await p.getByRole('checkbox',{name:'成绩更新',exact:true}).check();
  await p.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
  await checkDelegatedScheduling();
+ await checkDelegatedConfiguration();
  for(const client of [admin,teacher,student]){check(client.errors.length===0,'no browser runtime errors: '+client.errors.join(';'));await client.context.close();}
  console.log('PLATFORM_MANAGEMENT_CHECKS:'+checks);
 }
@@ -454,7 +616,7 @@ main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).fin
   sql("DELETE FROM jobs WHERE id IN ('"+jobIds.join("','")+"'); UPDATE scheduled_tasks SET enabled=true,interval_seconds=NULL,run_requested=false WHERE task_key='storage_snapshot'; UPDATE job_scheduling SET paused=false WHERE kind='document'");
   sql("DELETE FROM audit_log WHERE details->>'job_id'='"+taskId+"' OR details->>'asset_id'='"+fileId+"'; DELETE FROM jobs WHERE id='"+taskId+"'; DELETE FROM item_revisions WHERE item_id='"+fileItem+"'; DELETE FROM items WHERE id='"+fileItem+"'; DELETE FROM collections WHERE id='"+fileCollection+"'; DELETE FROM assets WHERE id='"+fileId+"';");
   sql("DELETE FROM managed_template_active WHERE (family,category,version) IN (SELECT family,category,version FROM managed_template_versions WHERE created_by='"+users.admin+"'); DELETE FROM managed_template_versions WHERE created_by='"+users.admin+"';");
-  sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
+  sql("DELETE FROM user_notifications WHERE user_id='"+users.student+"' AND event_key LIKE 'layout-"+suffix+"-%'; DELETE FROM members WHERE class_id='"+layoutClassId+"'; DELETE FROM classes WHERE id='"+layoutClassId+"'; DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}
  await browser?.close();
