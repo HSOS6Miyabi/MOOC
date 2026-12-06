@@ -85,6 +85,36 @@ class ScheduleTests(unittest.TestCase):
             launch.assert_called_once()
             self.assertEqual(m.schedule_config()["last_job_id"], scheduled["id"])
 
+    def test_damaged_schedule_does_not_block_maintenance(self):
+        path = m.ROOT / "schedule.json"
+        path.write_text("{")
+        state = m.maintenance_state()
+        self.assertFalse(state["schedule"]["enabled"])
+        self.assertIn("error", state["schedule"])
+        with patch.object(m, "launch") as launch:
+            m.scheduled_tick()
+            launch.assert_not_called()
+        config = state["schedule"]
+        fixed = m.update_schedule(config)
+        self.assertNotIn("error", fixed)
+        self.assertNotEqual(fixed["revision"], config["revision"])
+        self.assertFalse(m.schedule_config()["enabled"])
+
+    def test_backup_summary_cache_invalidates_changed_manifest(self):
+        path = m.ROOT / "backups" / ("a" * 32)
+        path.mkdir()
+        manifest = {"format_version": 2, "id": path.name, "created_at": m.now(),
+                    "components": ["database"], "files": {"database.dump": {"bytes": 12, "sha256": "a" * 64}},
+                    "file_count": 1, "bytes": 12}
+        m.atomic_json(path / "manifest.json", manifest)
+        self.assertTrue(m.backups()[0]["valid"])
+        with patch.object(m, "load_manifest", wraps=m.load_manifest) as load:
+            self.assertTrue(m.backups()[0]["valid"])
+            load.assert_not_called()
+            m.atomic_json(path / "manifest.json", {})
+            self.assertFalse(m.backups()[0]["valid"])
+            load.assert_called_once()
+
     def test_full_backup_plan_requires_independent_confirmation(self):
         job = m.request_full_backup("test")
         self.assertEqual(job["status"], "planned")

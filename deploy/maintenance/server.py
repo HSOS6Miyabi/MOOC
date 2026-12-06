@@ -26,6 +26,7 @@ LOCK = threading.RLock()
 COMPONENTS = {"database", "local", "objects"}
 CHUNK = 1024 * 1024
 PAGE_SIZE = 20
+MANIFEST_SUMMARIES = {}
 
 
 class Problem(Exception):
@@ -158,16 +159,34 @@ def load_manifest(path):
 
 
 def backups():
-    output = []
-    for path in (ROOT / "backups").iterdir():
-        if IDENTIFIER.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
+    # Only the history summary is cached; restore always rereads the manifest
+    # and verifies the selected files. Large manifests need not be parsed every poll.
+    with LOCK:
+        output, seen = [], set()
+        for path in (ROOT / "backups").iterdir():
+            if not IDENTIFIER.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
+                continue
+            seen.add(path)
+            try:
+                info = (path / "manifest.json").lstat()
+                fingerprint = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
+            except OSError:
+                fingerprint = None
+            cached = MANIFEST_SUMMARIES.get(path)
+            if cached is not None and cached[0] == fingerprint:
+                output.append(cached[1])
+                continue
             try:
                 data = load_manifest(path)
-                output.append({**{k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")}, "valid": True})
+                summary = {**{k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")}, "valid": True}
             except Problem as error:
-                output.append({"id": path.name, "created_at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat(),
-                               "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error)})
-    return sorted(output, key=lambda b: b["created_at"], reverse=True)
+                summary = {"id": path.name, "created_at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat(),
+                           "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error)}
+            MANIFEST_SUMMARIES[path] = (fingerprint, summary)
+            output.append(summary)
+        for path in set(MANIFEST_SUMMARIES) - seen:
+            del MANIFEST_SUMMARIES[path]
+        return sorted(output, key=lambda b: b["created_at"], reverse=True)
 
 
 def object_client(provider):
@@ -441,11 +460,37 @@ def execute(job):
 
 def schedule_config():
     path = ROOT / "schedule.json"
+    default = {"enabled": False, "frequency": "daily", "time": "02:00",
+               "timezone": "UTC", "weekday": 0, "revision": "0", "next_run_at": None,
+               "last_job_id": None}
     if not path.exists():
-        return {"enabled": False, "frequency": "daily", "time": "02:00",
-                "timezone": "UTC", "weekday": 0, "revision": "0", "next_run_at": None,
-                "last_job_id": None}
-    return read_json(path)
+        return default
+    raw = None
+    try:
+        raw = path.read_bytes()
+        config = json.loads(raw)
+        if (not isinstance(config, dict) or type(config.get("enabled")) is not bool
+                or config.get("frequency") not in ("daily", "weekly")
+                or not isinstance(config.get("time"), str)
+                or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", config["time"])
+                or not isinstance(config.get("timezone"), str) or len(config["timezone"]) > 80
+                or type(config.get("weekday")) is not int or not 0 <= config["weekday"] <= 6
+                or not isinstance(config.get("revision"), str)):
+            raise ValueError("invalid schedule")
+        ZoneInfo(config["timezone"])
+        due = config.get("next_run_at")
+        if config["enabled"]:
+            if not isinstance(due, str) or datetime.datetime.fromisoformat(due).utcoffset() is None:
+                raise ValueError("invalid next run")
+        elif due is not None:
+            raise ValueError("disabled schedule has next run")
+        return config
+    except (OSError, ValueError, TypeError, ZoneInfoNotFoundError):
+        # A damaged schedule must not block manual backup or disaster recovery.
+        # Disable dispatch until an administrator explicitly saves a new plan.
+        default.update(revision="invalid-" + hashlib.sha256(raw or b"").hexdigest(),
+                       error="定时备份计划损坏，已暂停自动执行。请重新保存计划。")
+        return default
 
 
 def next_schedule(config, instant):
@@ -496,9 +541,10 @@ def update_schedule(body, actor=None):
         if body.get("revision") != previous["revision"]:
             raise Problem("备份计划已被修改，请刷新后重试。")
         values = dict(enabled=enabled, frequency=frequency, time=clock, timezone=zone, weekday=weekday)
-        if all(previous.get(k) == v for k, v in values.items()):
+        if not previous.get("error") and all(previous.get(k) == v for k, v in values.items()):
             return previous
         config = dict(previous, **values)
+        config.pop("error", None)
         config.update(revision=uuid.uuid4().hex, updated_at=now(), updated_by=actor)
         config["next_run_at"] = next_schedule(config, datetime.datetime.now(datetime.timezone.utc)) if enabled else None
         atomic_json(ROOT / "schedule.json", config)
@@ -743,6 +789,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send(202, start(body))
         except (Problem, ValueError) as error:
             self.send(400, {"error": str(error) if isinstance(error, Problem) else "请求格式无效。"})
+        except OSError:
+            self.send(503, {"error": "维护目录写入失败，请检查磁盘空间和目录权限。"})
 
 
 def main():

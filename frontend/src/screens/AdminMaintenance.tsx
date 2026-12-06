@@ -6,7 +6,7 @@ import './admin-maintenance.css';
 
 type Backup={id:string;created_at:string;components:string[];bytes:number;file_count:number;valid:boolean;error?:string};
 type Job={id:string;kind:'backup'|'restore';created_at:string;updated_at:string;components:string[];source?:string;requested_by?:string;status:string;phase:string;progress:number;error?:string;database?:string;storage?:string};
-type Schedule={enabled:boolean;frequency:'daily'|'weekly';time:string;timezone:string;weekday:number;revision:string;next_run_at:string|null;last_job_id:string|null};
+type Schedule={enabled:boolean;frequency:'daily'|'weekly';time:string;timezone:string;weekday:number;revision:string;next_run_at:string|null;last_job_id:string|null;error?:string};
 type MaintenanceState={backups:Backup[];jobs:Job[];active:Job[];plan:Job|null;schedule:Schedule;metrics:{backup_count:number;backup_bytes:number;invalid_count:number;running:number};backup_total:number;job_total:number};
 type Connection={url:string|null;configured:boolean;connected:boolean;state?:MaintenanceState};
 const labels:Record<string,string>={database:'数据库',local:'本地文件',objects:'S3 对象',backup:'备份',restore:'恢复',planned:'待停机执行',running:'执行中',completed:'已完成',available:'可用',invalid:'不可用',failed:'失败',cancelled:'已取消',prepare:'准备',verify:'校验完整性',files:'恢复文件',complete:'完成',awaiting_maintenance:'等待维护窗口',main:'管理后台',independent:'维护控制台',scheduled:'定时备份'};
@@ -85,7 +85,7 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
   void mutate(()=>request('/admin/maintenance/plan/cancel','POST',{id:state.plan!.id}),()=>setNotice('完整备份申请已取消。'));
  }
  function saveSchedule(){
-  if(!draft||conflict||!dirty)return;
+  if(!draft||conflict||(!dirty&&!state?.schedule.error))return;
   if(!window.confirm(draft.enabled?'保存定时数据库备份计划？':'保存并停用定时备份？'))return;
   void mutate(()=>request<Schedule>('/admin/maintenance/schedule','PATCH',scheduleValues(draft)),value=>{setDraft(value);lastSchedule.current=value;setState(s=>s?{...s,schedule:value}:s);setNotice('定时备份计划已保存。');});
  }
@@ -115,8 +115,9 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
      </div>
      <p className="muted maintenance-next">已保存计划：{state.schedule.enabled?(state.schedule.frequency==='daily'?'每天':weekdayNames[state.schedule.weekday])+' '+state.schedule.time+'（'+state.schedule.timezone+'）':'已停用'}<br/>下次执行：{state.schedule.next_run_at?date(state.schedule.next_run_at)+'（本机时间）':'—'}</p>
      <p className="muted">服务重启后会补执行一次错过的备份；已有任务执行时会延后。请定期管理备份占用空间。</p>
+     {state.schedule.error&&<ErrorMessage message={state.schedule.error}/>}
      {conflict&&<ErrorMessage message="其他管理员已修改计划，请重新加载后再保存。"/>}
-     <div className="actions"><button type="submit" disabled={!connected||busy||!dirty||conflict||!draft.time||!draft.timezone.trim()}>保存备份计划</button><button type="button" className="secondary" disabled={busy||!dirty} onClick={()=>setDraft(state.schedule)}>恢复已保存计划</button></div>
+     <div className="actions"><button type="submit" disabled={!connected||busy||(!dirty&&!state.schedule.error)||conflict||!draft.time||!draft.timezone.trim()}>保存备份计划</button><button type="button" className="secondary" disabled={busy||!dirty} onClick={()=>setDraft(state.schedule)}>恢复已保存计划</button></div>
     </form>:<p className="muted">连接维护服务后可配置执行周期、时间和时区。</p>}
    </Panel>
   </div>

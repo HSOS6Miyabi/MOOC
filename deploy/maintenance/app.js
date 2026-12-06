@@ -18,9 +18,9 @@ function renderSchedule(){
  $('schedule-weekday-field').hidden=$('schedule-frequency').value!=='weekly';
  const conflict=!!s&&scheduleRevision!==s.revision;
  $('schedule-conflict').hidden=!conflict;
- $('schedule-next').textContent=s?('已保存计划：'+(s.enabled?(s.frequency==='daily'?'每天':'每周')+' '+s.time+'（'+s.timezone+'）':'已停用')+'；下次执行：'+(s.next_run_at?time(s.next_run_at)+'（本机时间）':'—')):'正在读取备份计划。';
+ $('schedule-next').textContent=s?((s.error?s.error+'；':'')+'已保存计划：'+(s.enabled?(s.frequency==='daily'?'每天':'每周')+' '+s.time+'（'+s.timezone+'）':'已停用')+'；下次执行：'+(s.next_run_at?time(s.next_run_at)+'（本机时间）':'—')):'正在读取备份计划。';
  for(const field of $('schedule').querySelectorAll('input,select'))field.disabled=!connected||sending||!s;
- $('save-schedule').disabled=!connected||sending||!s||!scheduleDirty()||conflict;
+ $('save-schedule').disabled=!connected||sending||!s||(!scheduleDirty()&&!s.error)||conflict;
  $('reset-schedule').disabled=sending||!s||(!scheduleDirty()&&!conflict);
 }
 
