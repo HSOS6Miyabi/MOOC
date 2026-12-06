@@ -11,10 +11,10 @@ const capture=createCapture('platform-management');
 const roles=['admin','teacher','student'];
 const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
-const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID();
+const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID(),layoutClassId=randomUUID();
 const fileId=randomUUID(),fileCollection=randomUUID(),fileItem=randomUUID(),taskId=randomUUID();
 const suffix=classId.slice(0,8),jobIds=Array.from({length:21},()=>suffix+randomUUID().slice(8));
-const className='平台管理测试 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
+const className='平台管理测试 '+suffix,layoutClassName='课程卡片布局 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
 let browser,providerId,checks=0;
 function check(condition,message){assert(condition,message);checks++;console.log('[check] '+message);}
@@ -91,6 +91,14 @@ async function checkDelegatedScheduling(){
     await row.getByRole('button',{name:'执行历史'}).click();
     await page.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭'}).click();
     check(await row.getByRole('button',{name:'执行间隔'}).count()===(canWrite?1:0),'delegated schedule history and settings follow permissions');
+    await page.setViewportSize({width:390,height:720});
+    const selector=page.getByLabel('授权管理页面',{exact:true});
+    check(await selector.isVisible(),'delegated management has a compact mobile navigation');
+    await selector.selectOption('jobs');
+    await queue.getByRole('button',{name:'详情',exact:true}).first().waitFor();
+    await selector.selectOption('scheduler');
+    await row.getByRole('button',{name:'执行历史'}).waitFor();
+    await capture(page,'delegated-navigation-'+String(canWrite));
     check(errors.length===0,'delegated job management runs without browser errors');
    }finally{await context.close();}
   }
@@ -109,6 +117,23 @@ async function main(){
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
  await tab(p,'运行概览');
  await snap(p,'admin-workbench');
+ const managementNavigation=p.getByRole('navigation',{name:'系统管理导航'});
+ for(const width of [768,1024,1199]){
+  await p.setViewportSize({width,height:720});
+  const selector=managementNavigation.getByLabel('系统管理页面',{exact:true});
+  check(await selector.isVisible()&&!(await managementNavigation.getByRole('tablist').isVisible()),'compact administration navigation at '+width+'px');
+  const bounds=await managementNavigation.boundingBox();
+  check(bounds&&bounds.height<=88,'management navigation leaves room for content at '+width+'px');
+  await selector.selectOption('files');
+  await p.getByRole('heading',{name:'全站文件管理',exact:true}).waitFor();
+  await capture(p,'admin-navigation-'+width);
+  await selector.selectOption('overview');
+  await p.getByRole('heading',{name:'管理工作台',exact:true}).waitFor();
+ }
+ for(const width of [1200,1440]){
+  await p.setViewportSize({width,height:900});
+  check(await managementNavigation.getByRole('tablist').isVisible()&&!(await managementNavigation.getByLabel('系统管理页面',{exact:true}).isVisible()),'desktop administration navigation at '+width+'px');
+ }
  sql("INSERT INTO collections(id,owner_id,kind,name) VALUES ('"+fileCollection+"','"+users.teacher+"','course','文件管理测试');"+
  "INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES ('"+fileId+"','"+users.teacher+"','文件管理测试 "+suffix+".pdf','"+fileId+".pdf','application/pdf',4096);"+
  "INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES ('"+fileItem+"','"+fileCollection+"','文件引用测试','document','"+fileId+"');"+
@@ -378,8 +403,15 @@ async function main(){
  await p.getByRole('heading',{name:studentName,exact:true}).waitFor();
  await snap(p,'07-user-detail');
  check((await p.getByText(className,{exact:true}).count())>0,'user detail displays teaching membership');
+ sql("INSERT INTO classes(id,owner_id,name,description) VALUES ('"+layoutClassId+"','"+users.teacher+"','"+layoutClassName+"','"+'使用课堂项目学习程序设计，完成课程资料阅读、练习、讨论及阶段性考核。'.repeat(6)+"'); INSERT INTO members(class_id,user_id,role,status) VALUES ('"+layoutClassId+"','"+users.teacher+"','teacher','active')");
  const teacher=await open('teacher'),t=teacher.page;
- await t.locator('.class-card').filter({hasText:className}).click();
+ const shortCard=t.locator('.class-card').filter({hasText:className}),longCard=t.locator('.class-card').filter({hasText:layoutClassName});
+ await shortCard.waitFor();await longCard.waitFor();
+ const cardBounds=async card=>({card:await card.boundingBox(),cover:await card.locator('.cover').boundingBox(),action:await card.locator('.card-action').boundingBox()});
+ const short=await cardBounds(shortCard),long=await cardBounds(longCard);
+ check(Math.abs(short.card.y-long.card.y)<=1&&Math.abs(short.cover.y-long.cover.y)<=1&&Math.abs(short.action.y+short.action.height-long.action.y-long.action.height)<=1,'course cards align covers and actions when descriptions differ in length');
+ await snap(t,'class-card-alignment');
+ await shortCard.click();
  await tab(t,'学习与成绩统计');
  await tab(t,'综合成绩');
  await t.getByLabel('作业权重（%）',{exact:true}).waitFor();
@@ -396,7 +428,40 @@ async function main(){
  await st.getByRole('button',{name:'消息中心',exact:true}).click();
  await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
  await snap(st,'09-inbox');
+ for(const width of [320,390]){
+  await st.setViewportSize({width,height:720});
+  const heading=await st.locator('.page-heading>div:first-child').boundingBox();
+  const actions=await st.locator('.page-heading>.heading-actions').boundingBox();
+  check(heading&&actions&&heading.width>=width-36&&actions.y>=heading.y+heading.height&&actions.x+actions.width<=width,'inbox heading and actions fit '+width+'px');
+ }
+ await st.setViewportSize({width:1440,height:900});
+ sql("INSERT INTO user_notifications(user_id,event_key,kind,title,body) SELECT '"+users.student+"','layout-"+suffix+"-'||n,'announcement','分页消息 "+suffix+" '||lpad(n::text,2,'0'),'分页消息测试' FROM generate_series(1,55) n ORDER BY n");
+ await st.getByRole('button',{name:'刷新',exact:true}).click();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
+ await st.getByRole('button',{name:'加载更多',exact:true}).click();
+ const older=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'分页消息 '+suffix+' 01',exact:true})});
+ await older.waitFor();
+ const loaded=await st.locator('.notification-entry').count();
+ await older.getByRole('button',{name:'标为已读',exact:true}).click();
+ await older.locator('small.muted').filter({hasText:/ · 已读$/}).waitFor();
+ check(await st.locator('.notification-entry').count()===loaded,'marking an older message preserves loaded pages');
+ check(!(await older.getByRole('button',{name:'标为已读',exact:true}).count()),'older message remains visible and marked read');
+ await st.getByLabel('仅查看未读消息').check();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
+ const cursorMessage=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'分页消息 '+suffix+' 06',exact:true})});
+ await cursorMessage.getByRole('button',{name:'标为已读',exact:true}).click();
+ await cursorMessage.waitFor({state:'detached'});
+ await st.getByRole('button',{name:'加载更多',exact:true}).click();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 02',exact:true}).waitFor();
+ check(await st.getByRole('heading',{name:'分页消息 '+suffix+' 06',exact:true}).count()===0,'unread pagination retains its position after marking the cursor message read');
+ await st.getByLabel('仅查看未读消息').uncheck();
+ await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
+ await st.getByRole('button',{name:'加载更多',exact:true}).click();
+ await older.waitFor();
+ const loadedBeforeAll=await st.locator('.notification-entry').count();
  await st.getByRole('button',{name:'全部标为已读',exact:true}).click();
+ await st.getByText('未读消息 0 条',{exact:true}).waitFor();
+ check(await st.locator('.notification-entry').count()===loadedBeforeAll,'marking all messages read preserves loaded pages');
  await st.getByText('未读消息 0 条',{exact:true}).waitFor();
  check(await st.locator('.nav-unread').count()===0,'unread badge updates after reading');
  await st.getByLabel('仅查看未读消息').check();
@@ -454,7 +519,7 @@ main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).fin
   sql("DELETE FROM jobs WHERE id IN ('"+jobIds.join("','")+"'); UPDATE scheduled_tasks SET enabled=true,interval_seconds=NULL,run_requested=false WHERE task_key='storage_snapshot'; UPDATE job_scheduling SET paused=false WHERE kind='document'");
   sql("DELETE FROM audit_log WHERE details->>'job_id'='"+taskId+"' OR details->>'asset_id'='"+fileId+"'; DELETE FROM jobs WHERE id='"+taskId+"'; DELETE FROM item_revisions WHERE item_id='"+fileItem+"'; DELETE FROM items WHERE id='"+fileItem+"'; DELETE FROM collections WHERE id='"+fileCollection+"'; DELETE FROM assets WHERE id='"+fileId+"';");
   sql("DELETE FROM managed_template_active WHERE (family,category,version) IN (SELECT family,category,version FROM managed_template_versions WHERE created_by='"+users.admin+"'); DELETE FROM managed_template_versions WHERE created_by='"+users.admin+"';");
-  sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
+  sql("DELETE FROM user_notifications WHERE user_id='"+users.student+"' AND event_key LIKE 'layout-"+suffix+"-%'; DELETE FROM classes WHERE id='"+layoutClassId+"'; DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}
  await browser?.close();
