@@ -5,8 +5,8 @@ from integrations_http import check, request, sql, ORIGIN
 
 
 def main():
-    ids = [str(uuid.uuid4()) for _ in range(11)]
-    teacher, student, collection, item, asset, history_asset, queued, failed, complete, missing, broken = ids
+    ids = [str(uuid.uuid4()) for _ in range(14)]
+    teacher, student, collection, item, asset, history_asset, queued, failed, complete, missing, broken, deleted_class, deleted_job, processing_asset = ids
     name = "admin-file-" + asset
     tc, sc, ac = [uuid.uuid4().hex for _ in range(3)]
     sql(f"""
@@ -18,19 +18,24 @@ def main():
             ('{sc}','{student}',now()+interval '1 hour');
         INSERT INTO sessions(token,user_id,expires_at)
             SELECT '{ac}',id,now()+interval '1 hour' FROM users WHERE username='admin';
+        INSERT INTO classes(id,owner_id,name,deleted_at) VALUES ('{deleted_class}','{teacher}','Deleted class',now());
         INSERT INTO collections(id,owner_id,kind,name) VALUES ('{collection}','{teacher}','course','File test course');
         INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
             ('{asset}','{teacher}','{name}','{asset}.pdf','application/pdf',42),
             ('{history_asset}','{teacher}','Historical image','{history_asset}.webp','image/webp',12);
+        INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES
+            ('{processing_asset}','{teacher}','Processing document','{processing_asset}.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',42,'processing');
         INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES
             ('{item}','{collection}','File test content','document','{asset}');
-        INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown)
-            VALUES ('{item}',1,'{history_asset}','History');
+        INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot)
+            VALUES ('{item}',1,'{history_asset}','History','{{"title":"Previous title"}}');
         INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES
-            ('{queued}','probe','{{"asset_id":"{asset}"}}','queued','{teacher}',now()+interval '1 day'),
+            ('{queued}','probe','{{"asset_id":"{processing_asset}"}}','queued','{teacher}',now()+interval '1 day'),
             ('{failed}','probe','{{"asset_id":"{asset}"}}','failed','{teacher}',now()+interval '1 day'),
             ('{complete}','probe','{{}}','completed','{teacher}',now()+interval '1 day'),
             ('{broken}','probe','{{"asset_id":"{missing}"}}','failed','{teacher}',now()+interval '1 day');
+        INSERT INTO jobs(id,kind,payload,status,owner_id,class_id,available_at) VALUES
+            ('{deleted_job}','judge','{{}}','queued','{teacher}','{deleted_class}',now()+interval '1 day');
     """)
     try:
         for cookie in (tc, sc):
@@ -48,11 +53,13 @@ def main():
         check(request("GET", "/admin/files?search=" + asset + "&media=image%2F", 200, cookie=ac)["total"] == 0, "media mismatch excluded")
         current = request("GET", "/admin/files/" + asset, 200, cookie=ac)
         check(current["file"]["owner_id"] == teacher and current["file"]["size"] == 42, "file detail")
-        check(any(r["kind"] == "item" and r["id"] == item for r in current["references"]), "current teaching reference")
+        check(current["file"]["preview_ready"] and current["file"]["download_ready"], "original PDF is previewable and downloadable")
+        check(any(r["kind"] == "item" and r["id"] == item and r["scope"] == "File test course" for r in current["references"]), "current teaching reference and collection")
         history = request("GET", "/admin/files/" + history_asset, 200, cookie=ac)
-        check(any(r["kind"] == "item_history" and r["id"] == item and r["revision"] == 1 for r in history["references"]), "historical reference")
+        check(any(r["kind"] == "item_history" and r["id"] == item and r["revision"] == 1 and r["title"] == "Previous title" and r["scope"] == "File test course" for r in history["references"]), "historical reference")
         check(request("GET", "/admin/files/" + history_asset + "?reference_page=2", 200, cookie=ac)["references"] == [], "reference pagination")
-        request("PATCH", "/admin/files/" + asset, 400, cookie=ac, origin=ORIGIN, data={"name": "../unsafe", "expected_name": name})
+        for invalid_name in ("../unsafe", ".", "..", "文" * 86):
+            request("PATCH", "/admin/files/" + asset, 400, cookie=ac, origin=ORIGIN, data={"name": invalid_name, "expected_name": name})
         request("PATCH", "/admin/files/" + asset, 200, cookie=ac, origin=ORIGIN, data={"name": name + ".renamed", "expected_name": name})
         request("PATCH", "/admin/files/" + asset, 400, cookie=ac, origin=ORIGIN, data={"name": "stale", "expected_name": name})
         check(sql(f"SELECT name FROM assets WHERE id='{asset}'") == name + ".renamed", "rename and optimistic concurrency")
@@ -62,20 +69,30 @@ def main():
                             data={"ids": [queued, queued, complete, missing], "action": "cancel"})
         check(cancelled["succeeded"] == 1 and cancelled["failed"] == 2, "partial cancellation and duplicate IDs")
         check(sql(f"SELECT status FROM jobs WHERE id='{queued}'") == "cancelled", "cancelled state persisted")
+        check(sql(f"SELECT state FROM assets WHERE id='{processing_asset}'") == "failed", "cancelled media file stops showing processing")
+        request("GET", "/jobs/" + deleted_job, 200, cookie=ac)
+        orphan_cancel = request("POST", "/admin/jobs/batch", 200, cookie=ac, origin=ORIGIN,
+                                data={"ids": [deleted_job], "action": "cancel"})
+        check(orphan_cancel["succeeded"] == 1, "administrator can cancel a task in a deleted class")
+        orphan_retry = request("POST", "/admin/jobs/batch", 200, cookie=ac, origin=ORIGIN,
+                               data={"ids": [deleted_job], "action": "retry"})
+        check(orphan_retry["failed"] == 1, "cannot retry a task in a deleted class")
         retried = request("POST", "/admin/jobs/batch", 200, cookie=ac, origin=ORIGIN,
                          data={"ids": [queued, failed, complete, broken], "action": "retry"})
         check(retried["succeeded"] == 2 and retried["failed"] == 2, "partial retry and missing source protection")
         check(sql(f"SELECT count(*) FROM jobs WHERE id IN ('{queued}','{failed}') AND status='queued' AND tries=0") == "2", "retry resets job state")
+        check(sql(f"SELECT state FROM assets WHERE id='{processing_asset}'") == "processing", "retry restores processing state")
         check(sql(f"SELECT count(*) FROM audit_log WHERE action IN ('job_cancelled','job_retried') AND details->>'job_id' IN ('{queued}','{failed}')") == "3", "per-task audit records")
         check(sql(f"SELECT count(*) FROM audit_log WHERE action='admin_file_renamed' AND details->>'asset_id'='{asset}'") == "1", "rename audit record")
     finally:
         sql(f"""
-            DELETE FROM audit_log WHERE details->>'job_id' IN ('{queued}','{failed}','{complete}','{broken}') OR details->>'asset_id'='{asset}';
-            DELETE FROM jobs WHERE id IN ('{queued}','{failed}','{complete}','{broken}');
+            DELETE FROM audit_log WHERE details->>'job_id' IN ('{queued}','{failed}','{complete}','{broken}','{deleted_job}') OR details->>'asset_id'='{asset}';
+            DELETE FROM jobs WHERE id IN ('{queued}','{failed}','{complete}','{broken}','{deleted_job}');
+            DELETE FROM classes WHERE id='{deleted_class}';
             DELETE FROM item_revisions WHERE item_id='{item}';
             DELETE FROM items WHERE id='{item}';
             DELETE FROM collections WHERE id='{collection}';
-            DELETE FROM assets WHERE id IN ('{asset}','{history_asset}');
+            DELETE FROM assets WHERE id IN ('{asset}','{history_asset}','{processing_asset}');
             DELETE FROM sessions WHERE token IN ('{ac}','{tc}','{sc}');
             DELETE FROM users WHERE id IN ('{teacher}','{student}');
         """)

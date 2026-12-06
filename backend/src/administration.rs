@@ -391,7 +391,7 @@ struct FileFilters {
     sort: Option<String>,
 }
 const FILE_WHERE: &str = " FROM assets a JOIN users u ON u.id=a.owner_id WHERE strpos(lower(concat_ws(' ',a.name,a.id::text,u.username,u.display_name)),lower($1))>0 AND ($2='' OR ($2='recycled' AND a.recycle_at IS NOT NULL) OR ($2<>'recycled' AND a.recycle_at IS NULL AND a.state=$2)) AND ($3='' OR starts_with(a.media_type,$3)) AND ($4='' OR storage_provider_key(a.path)=$4)";
-const FILE_FIELDS: &str = "jsonb_build_object('id',a.id,'name',a.name,'owner_id',a.owner_id,'owner',u.display_name,'username',u.username,'media_type',a.media_type,'size',a.size,'state',a.state,'provider',storage_provider_key(a.path),'provider_name',CASE WHEN storage_provider_key(a.path)='local' THEN '本地存储' ELSE COALESCE((SELECT name FROM storage_providers p WHERE p.id::text=storage_provider_key(a.path)),'未知存储提供商') END,'created_at',a.created_at,'recycle_at',a.recycle_at,'purge_after',a.purge_after,'preview_ready',a.preview_path IS NOT NULL)";
+const FILE_FIELDS: &str = "jsonb_build_object('id',a.id,'name',a.name,'owner_id',a.owner_id,'owner',u.display_name,'username',u.username,'media_type',a.media_type,'size',a.size,'state',a.state,'provider',storage_provider_key(a.path),'provider_name',CASE WHEN storage_provider_key(a.path)='local' THEN '本地存储' ELSE COALESCE((SELECT name FROM storage_providers p WHERE p.id::text=storage_provider_key(a.path)),'未知存储提供商') END,'created_at',a.created_at,'recycle_at',a.recycle_at,'purge_after',a.purge_after,'download_ready',a.recycle_at IS NULL AND (a.state='ready' OR a.size>0),'preview_ready',a.recycle_at IS NULL AND (a.preview_path IS NOT NULL OR (a.state='ready' AND a.media_type='application/pdf')))";
 
 async fn files(
     State(app): State<Arc<App>>,
@@ -448,19 +448,28 @@ async fn file_detail(
     Query(query): Query<FileDetailQuery>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    // This query combines indexed references and set-returning JSON/text functions.
+    sqlx::query("SET LOCAL jit = off")
+        .execute(&mut *tx)
+        .await?;
     let file: Value = sqlx::query_scalar(&format!(
         "SELECT {FILE_FIELDS} FROM assets a JOIN users u ON u.id=a.owner_id WHERE a.id=$1"
     ))
     .bind(id)
-    .fetch_optional(&app.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(missing)?;
     let page = query.reference_page.unwrap_or(1).clamp(1, 100000);
     let references: Value = sqlx::query_scalar(include_str!("admin_file_references.sql"))
         .bind(id)
         .bind((page - 1) * 20)
-        .fetch_one(&app.db)
+        .fetch_one(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(Json(json!({
         "file":file,
         "references":references["items"],
@@ -484,7 +493,8 @@ async fn rename_file(
     let user = admin(&app, &headers).await?;
     let name = body.name.trim();
     if name.is_empty()
-        || name.chars().count() > 255
+        || matches!(name, "." | "..")
+        || name.len() > 255
         || name
             .chars()
             .any(|c| c.is_control() || c == '/' || c == '\\')
