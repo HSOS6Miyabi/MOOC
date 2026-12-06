@@ -392,49 +392,104 @@ struct FileFilters {
 const FILE_WHERE: &str = " FROM assets a JOIN users u ON u.id=a.owner_id WHERE strpos(lower(concat_ws(' ',a.name,a.id::text,u.username,u.display_name)),lower($1))>0 AND ($2='' OR ($2='recycled' AND a.recycle_at IS NOT NULL) OR ($2<>'recycled' AND a.recycle_at IS NULL AND a.state=$2)) AND ($3='' OR starts_with(a.media_type,$3)) AND ($4='' OR storage_provider_key(a.path)=$4)";
 const FILE_FIELDS: &str = "jsonb_build_object('id',a.id,'name',a.name,'owner_id',a.owner_id,'owner',u.display_name,'username',u.username,'media_type',a.media_type,'size',a.size,'state',a.state,'provider',storage_provider_key(a.path),'provider_name',COALESCE((SELECT name FROM storage_providers p WHERE p.id::text=storage_provider_key(a.path)),'本地存储'),'created_at',a.created_at,'recycle_at',a.recycle_at,'purge_after',a.purge_after,'preview_ready',a.preview_path IS NOT NULL)";
 
-async fn files(State(app): State<Arc<App>>, headers: HeaderMap, Query(f): Query<FileFilters>) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
+async fn files(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(f): Query<FileFilters>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
     let search: String = f.search.unwrap_or_default().chars().take(200).collect();
     let state = f.state.unwrap_or_default();
     let media = f.media.unwrap_or_default();
     let provider = f.provider.unwrap_or_default();
-    let offset = (f.page.unwrap_or(1).clamp(1,100000)-1)*50;
+    let offset = (f.page.unwrap_or(1).clamp(1, 100000) - 1) * 50;
     let order = match f.sort.as_deref() {
         Some("name") => "a.name,a.id",
         Some("size") => "a.size DESC,a.id",
         _ => "a.created_at DESC,a.id",
     };
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*){FILE_WHERE}"))
-        .bind(&search).bind(&state).bind(&media).bind(&provider).fetch_one(&app.db).await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("SELECT {FILE_FIELDS}{FILE_WHERE} ORDER BY {order} LIMIT 50 OFFSET $5"))
-        .bind(search).bind(state).bind(media).bind(provider).bind(offset).fetch_all(&app.db).await?;
+        .bind(&search)
+        .bind(&state)
+        .bind(&media)
+        .bind(&provider)
+        .fetch_one(&app.db)
+        .await?;
+    let items: Vec<Value> = sqlx::query_scalar(&format!(
+        "SELECT {FILE_FIELDS}{FILE_WHERE} ORDER BY {order} LIMIT 50 OFFSET $5"
+    ))
+    .bind(search)
+    .bind(state)
+    .bind(media)
+    .bind(provider)
+    .bind(offset)
+    .fetch_all(&app.db)
+    .await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
-async fn file_detail(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
-    admin(&app,&headers).await?;
-    let file: Value = sqlx::query_scalar(&format!("SELECT {FILE_FIELDS} FROM assets a JOIN users u ON u.id=a.owner_id WHERE a.id=$1"))
-        .bind(id).fetch_optional(&app.db).await?.ok_or_else(missing)?;
+async fn file_detail(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    admin(&app, &headers).await?;
+    let file: Value = sqlx::query_scalar(&format!(
+        "SELECT {FILE_FIELDS} FROM assets a JOIN users u ON u.id=a.owner_id WHERE a.id=$1"
+    ))
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)?;
     let references: Vec<Value> = sqlx::query_scalar(include_str!("admin_file_references.sql"))
-        .bind(id).fetch_all(&app.db).await?;
+        .bind(id)
+        .fetch_all(&app.db)
+        .await?;
     Ok(Json(json!({"file":file,"references":references})))
 }
 
 #[derive(Deserialize)]
-struct FileRename { name: String, expected_name: String }
+struct FileRename {
+    name: String,
+    expected_name: String,
+}
 
-async fn rename_file(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, Json(body): Json<FileRename>) -> Result<Json<Value>> {
-    let user = admin(&app,&headers).await?;
+async fn rename_file(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<FileRename>,
+) -> Result<Json<Value>> {
+    let user = admin(&app, &headers).await?;
     let name = body.name.trim();
-    if name.is_empty() || name.chars().count()>255 || name.chars().any(|c| c.is_control() || c=='/' || c=='\\') {
+    if name.is_empty()
+        || name.chars().count() > 255
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\')
+    {
         return Err(bad("文件名无效"));
     }
     let mut tx = app.db.begin().await?;
-    let changed = sqlx::query("UPDATE assets SET name=$2 WHERE id=$1 AND name=$3 AND recycle_at IS NULL")
-        .bind(id).bind(name).bind(&body.expected_name).execute(&mut *tx).await?.rows_affected();
-    if changed==0 { return Err(bad("文件已变更、已进入回收站或不存在，请刷新")); }
-    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_file_renamed',$3)")
-        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"asset_id":id,"previous_name":body.expected_name,"name":name})).execute(&mut *tx).await?;
+    let changed =
+        sqlx::query("UPDATE assets SET name=$2 WHERE id=$1 AND name=$3 AND recycle_at IS NULL")
+            .bind(id)
+            .bind(name)
+            .bind(&body.expected_name)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    if changed == 0 {
+        return Err(bad("文件已变更、已进入回收站或不存在，请刷新"));
+    }
+    sqlx::query(
+        "INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_file_renamed',$3)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user.id)
+    .bind(json!({"asset_id":id,"previous_name":body.expected_name,"name":name}))
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }

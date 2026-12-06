@@ -231,13 +231,18 @@ async fn batch(
     if user.platform_role != "admin" {
         return Err(forbidden());
     }
-    if body.ids.is_empty() || body.ids.len() > 100 || !matches!(body.action.as_str(), "cancel" | "retry") {
+    if body.ids.is_empty()
+        || body.ids.len() > 100
+        || !matches!(body.action.as_str(), "cancel" | "retry")
+    {
         return Err(bad("请选择 1 至 100 个任务并指定有效操作"));
     }
     let mut seen = std::collections::HashSet::new();
     let mut results = Vec::new();
     for id in body.ids {
-        if !seen.insert(id) { continue; }
+        if !seen.insert(id) {
+            continue;
+        }
         let result = async {
             owner(&app, &user, id, true).await?;
             if body.action == "cancel" {
@@ -248,14 +253,17 @@ async fn batch(
                 retry_one(&app, &user, id).await?;
             }
             Ok::<(), crate::domain::Error>(())
-        }.await;
+        }
+        .await;
         results.push(match result {
             Ok(()) => json!({"id":id,"ok":true}),
             Err(e) => json!({"id":id,"ok":false,"error":e.1}),
         });
     }
     let succeeded = results.iter().filter(|r| r["ok"] == true).count();
-    Ok(Json(json!({"items":results,"succeeded":succeeded,"failed":results.len()-succeeded})))
+    Ok(Json(
+        json!({"items":results,"succeeded":succeeded,"failed":results.len()-succeeded}),
+    ))
 }
 async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::current(&app, &headers).await?;
