@@ -33,6 +33,7 @@ mod learning;
 mod llm;
 mod local_accounts;
 mod mail;
+mod maintenance;
 mod managed_templates;
 mod management;
 mod mcp;

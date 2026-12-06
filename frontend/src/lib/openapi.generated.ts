@@ -41,6 +41,10 @@ export type ApiPath =
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
   | "/admin/maintenance"
+  | "/admin/maintenance/backup"
+  | "/admin/maintenance/plan/cancel"
+  | "/admin/maintenance/schedule"
+  | "/admin/maintenance/state"
   | "/admin/overview"
   | "/admin/recycle-bin/cleanup"
   | "/admin/report-schedules"
@@ -275,6 +279,10 @@ export interface ApiMethodMap {
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
   "/admin/maintenance": "GET";
+  "/admin/maintenance/backup": "POST";
+  "/admin/maintenance/plan/cancel": "POST";
+  "/admin/maintenance/schedule": "PATCH";
+  "/admin/maintenance/state": "GET";
   "/admin/overview": "GET";
   "/admin/recycle-bin/cleanup": "POST";
   "/admin/report-schedules": "GET" | "POST";
