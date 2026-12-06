@@ -871,6 +871,7 @@ async fn linked_access(
                           AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=cc.class_id
                                 AND m.user_id=$2 AND m.status='active')
                             OR ($4 AND authorization_class($2,'class.content.read',cc.class_id)))
+                          AND feature_enabled('content',cc.class_id)
                           AND (cc.open_at IS NULL OR cc.open_at<=now())
                           AND (NOT $3 OR cc.allow_download)
                     )
@@ -897,6 +898,7 @@ async fn linked_access(
             JOIN comments c ON c.id=x.comment_id
             WHERE x.asset_id=$1
               AND NOT c.deleted
+              AND feature_enabled('discussion',c.class_id)
               AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=c.class_id
                     AND m.user_id=$2 AND m.status='active')
                 OR ($4 AND authorization_class($2,'class.discussion.read',c.class_id)))
@@ -909,6 +911,7 @@ async fn linked_access(
                     JOIN class_collections cc ON cc.collection_id=k.id
                     WHERE i.id=c.item_id
                       AND cc.class_id=c.class_id
+                      AND feature_enabled('content',cc.class_id)
                       AND NOT i.deleted
                       AND NOT k.deleted
                       AND k.published
@@ -922,6 +925,7 @@ async fn linked_access(
             CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
             WHERE attachment->>'id'=$1::text
+              AND feature_enabled('assessments',e.class_id)
               AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=e.class_id
                     AND m.user_id=$2 AND m.status='active' AND m.role='teacher')
                 OR ($4 AND authorization_class($2,'class.assessment.read',e.class_id)))
@@ -931,6 +935,7 @@ async fn linked_access(
             FROM question_bank b
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
             WHERE attachment->>'id'=$1::text
+              AND feature_enabled('assessments',b.class_id)
               AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=b.class_id
                     AND m.user_id=$2 AND m.status='active' AND m.role='teacher')
                 OR ($4 AND authorization_class($2,'class.question.read',b.class_id)))

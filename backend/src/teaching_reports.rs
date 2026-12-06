@@ -273,6 +273,9 @@ async fn generate_custom(
 // Multiple media workers may invoke this concurrently. Row locks and the unique
 // report period constraint guarantee at most one immutable snapshot per period.
 pub async fn generate_due(app: &App) -> Result<()> {
+    if !crate::features::enabled(app, "reports", None).await? {
+        return Ok(());
+    }
     for _ in 0..4 {
         let mut tx = app.db.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")

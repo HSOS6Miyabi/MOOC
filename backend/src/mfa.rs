@@ -130,6 +130,7 @@ fn sensitive_management(path: &str) -> bool {
                 "classes",
                 _,
                 "settings"
+                    | "features"
                     | "transfer"
                     | "copy"
                     | "delete"
@@ -145,7 +146,7 @@ fn sensitive_management(path: &str) -> bool {
             | ["collections", _]
             | ["collections", _, "collaborators" | "transfer", ..]
             | ["assessments", _]
-            | ["assessments", _, "secure" | "evaluation"]
+            | ["assessments", _, "secure" | "evaluation" | "regrade"]
             | ["attempts", _, "grade" | "regrade" | "reset-session"]
             | ["attempts", _, "quality", _, "apply"]
             | ["recycle-bin", ..]

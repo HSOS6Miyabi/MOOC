@@ -120,3 +120,8 @@ PATCH	/admin/ai-settings	system.ai.settings.write	global
 GET	/admin/smtp	system.smtp.read	global
 PATCH	/admin/smtp	system.smtp.write	global
 POST	/admin/smtp/test	system.smtp.write	global
+POST	/assessments/{id}/regrade	class.grade.write	class
+GET	/classes/{id}/features	class.detail	class
+PATCH	/classes/{id}/features	class.settings.write	class
+GET	/admin/email-preferences	system.smtp.read	global
+PATCH	/admin/email-preferences	system.smtp.write	global

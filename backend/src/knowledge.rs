@@ -344,6 +344,9 @@ pub async fn local_search(
     limit: usize,
 ) -> Result<Vec<Value>> {
     auth::class_access(app, user, class, false).await?;
+    if !crate::features::enabled(app, "knowledge", Some(class)).await? {
+        return Ok(Vec::new());
+    }
     let query: String = query.chars().take(500).collect();
     let terms = SearchTerms::new(&query);
     let mut ranked = Vec::new();

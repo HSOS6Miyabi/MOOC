@@ -199,8 +199,23 @@ def main():
         sql(f"UPDATE members SET role='student' WHERE class_id='{classroom}' AND user_id='{teacher}'")
         check("get_classes_id_members" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "class role change removes management tools")
         request("GET", "/classes/"+classroom+"/members", 403, token=teacher_token)
+        check("patch_classes_id_features" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "class student cannot discover feature management tools")
         sql(f"UPDATE members SET role='teacher' WHERE class_id='{classroom}' AND user_id='{teacher}'")
         check("get_classes_id_members" in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "restored class role restores management tools")
+        try:
+            request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":False})
+            local_spec = request("GET", "/openapi.json", 200, token=teacher_token)
+            check("/classes/{id}/comments" not in local_spec["paths"], "course-disabled module removed from teacher OpenAPI")
+            check("get_classes_id_comments" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "course-disabled module removed from teacher MCP")
+            request("GET", "/classes/"+classroom+"/comments", 403, token=teacher_token)
+            request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":True})
+            request("PATCH", "/admin/features", 200, token=admin_token, data={"discussion":False})
+            site_spec = request("GET", "/openapi.json", 200, token=admin_token)
+            check("/classes/{id}/comments" not in site_spec["paths"], "site-disabled module removed from administrator OpenAPI")
+            check("get_classes_id_comments" not in {t["name"] for t in rpc(admin_token, "tools/list")["result"]["tools"]}, "site-disabled module removed from administrator MCP")
+        finally:
+            request("PATCH", "/admin/features", 200, token=admin_token, data={"discussion":True})
+            request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":True})
         collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}})
         collection_id = collection["id"]
         call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})
