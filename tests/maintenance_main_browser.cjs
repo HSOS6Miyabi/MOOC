@@ -53,6 +53,7 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   await page.getByText('完整备份申请已创建。',{exact:true}).waitFor();
   await consolePage.locator('#pending-plan').waitFor();
   await page.getByRole('button',{name:'取消完整备份申请',exact:true}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'前往维护控制台确认',exact:true}).getAttribute('href'),service+'/');
   for(const [width,height] of [[1440,900],[390,844],[320,720]]){
    await page.setViewportSize({width,height});
    await page.evaluate(async()=>{window.scrollTo(0,0);await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
@@ -62,6 +63,12 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
     return {width:document.documentElement.scrollWidth,viewport:innerWidth,overflow:controls.filter(e=>{const r=e.getBoundingClientRect();return r.left<-1||r.right>innerWidth+1;}).map(e=>e.textContent||e.getAttribute('aria-label')||e.tagName)};
    });
    assert(geometry.width<=width+1&&geometry.overflow.length===0,JSON.stringify(geometry));
+   const header=await page.locator('.maintenance-intro').evaluate(el=>{
+    const title=el.querySelector('h2').getBoundingClientRect(),button=el.querySelector('button');
+    const rect=button.getBoundingClientRect();
+    return {singleLine:getComputedStyle(button).whiteSpace==='nowrap',sameRow:Math.abs((title.top+title.height/2)-(rect.top+rect.height/2))<3,visible:button.scrollWidth<=button.clientWidth+1};
+   });
+   assert(header.singleLine&&header.sameRow&&header.visible,JSON.stringify(header));
    await page.screenshot({path:path.join(output,'backup-'+width+'.jpg'),type:'jpeg',quality:88,fullPage:true});
    if(width<500){
     await page.getByRole('heading',{name:'定时备份',exact:true}).scrollIntoViewIfNeeded();

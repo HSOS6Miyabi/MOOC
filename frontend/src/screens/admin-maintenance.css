@@ -1,7 +1,10 @@
 .maintenance-workspace{display:grid;gap:14px;min-width:0}
 .maintenance-workspace .panel{margin:0;min-width:0}
 .maintenance-intro{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.maintenance-intro p{margin:0;flex:1 1 220px}
+.maintenance-intro h2{margin:0;min-width:0;flex:1}
+.maintenance-intro button{flex:none;white-space:nowrap;min-height:44px}
+.maintenance-description{margin:8px 0 0;line-height:1.6}
+.maintenance-plan-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .maintenance-connection{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;margin:14px 0}
 .maintenance-dot{width:9px;height:9px;border-radius:50%;background:#a16207;flex:none}
 .maintenance-dot.connected{background:#16a34a}
@@ -34,4 +37,4 @@
 .maintenance-workspace progress{display:block;width:100%;height:10px;accent-color:#2563eb;min-width:48px;margin:4px 0}
 .maintenance-external{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;background:#edf3ff;color:#1d4ed8;border-radius:8px;font-size:13px;font-weight:600;min-height:42px;text-decoration:none;max-width:100%}
 @media(max-width:1150px){.maintenance-grid{grid-template-columns:1fr}}
-@media(max-width:760px){.maintenance-workspace{gap:10px}.maintenance-grid{gap:10px}.maintenance-intro button{flex:1}.maintenance-option{grid-template-columns:20px minmax(0,1fr);gap:8px}.maintenance-schedule-fields{gap:8px}.maintenance-schedule .actions button{flex:1 1 130px;white-space:normal;min-height:44px}.maintenance-option button,.maintenance-external{min-height:44px;max-width:100%;white-space:normal}.maintenance-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.maintenance-workspace{gap:10px}.maintenance-grid{gap:10px}.maintenance-intro button{flex:none}.maintenance-plan-actions>*{flex:1 1 auto;justify-content:center}.maintenance-option{grid-template-columns:20px minmax(0,1fr);gap:8px}.maintenance-schedule-fields{gap:8px}.maintenance-schedule .actions button{flex:1 1 130px;white-space:normal;min-height:44px}.maintenance-option button,.maintenance-external{min-height:44px;max-width:100%;white-space:normal}.maintenance-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

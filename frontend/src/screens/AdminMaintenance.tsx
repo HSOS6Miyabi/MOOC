@@ -92,8 +92,9 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
  const working=!!state?.active.length;
  return <div className="maintenance-workspace">
   <ErrorMessage message={loadError||error}/>{notice&&<p className="notice" role="status">{notice}</p>}
-  <Panel title="备份与恢复">
-   <div className="maintenance-intro"><p className="muted">在此管理日常备份、计划及任务。停机完整备份和选择性恢复由独立维护控制台执行。</p><button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/>刷新</button></div>
+  <Panel>
+   <div className="maintenance-intro"><h2>备份与恢复</h2><button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/>刷新</button></div>
+   <p className="muted maintenance-description">在此管理日常备份、计划及任务。停机完整备份和选择性恢复由独立维护控制台执行。</p>
    <div className="maintenance-connection" role="status"><span className={'maintenance-dot'+(connected?' connected':'')}/>{loading?'正在连接维护服务…':connected?'维护服务已连接':connection?.configured?'维护服务连接中断':connection?'尚未配置主站维护接入':'无法读取维护服务状态'}</div>
    {!connected&&<p className="muted">{connection?.configured?'请检查维护服务是否运行、内部服务地址和接入凭据。':connection?'部署人员可在 API 和维护服务中设置 MAINTENANCE_API_TOKEN，并配置 MAINTENANCE_INTERNAL_URL。':'请重新查询。'}{state?' 以下保留上次成功查询的记录，连接恢复前不能提交操作。':''}</p>}
    {state&&<div className="workspace-metrics maintenance-metrics"><div><small>可用备份</small><strong>{state.metrics.backup_count}</strong></div><div><small>备份占用空间</small><strong>{size(state.metrics.backup_bytes)}</strong></div><div><small>执行中任务</small><strong>{state.metrics.running}</strong></div><div><small>不可用备份</small><strong>{state.metrics.invalid_count}</strong></div></div>}
@@ -102,7 +103,7 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
   <div className="maintenance-grid">
    <Panel title="创建备份">
     <div className="maintenance-option"><DatabaseBackup size={21}/><div><h3>在线数据库备份</h3><p className="muted">使用一致性快照保存数据库。无需停止教学服务，适用于日常保护。</p><button type="button" disabled={!connected||busy||working} onClick={online}>立即备份数据库</button></div></div>
-    <div className="maintenance-option"><Archive size={21}/><div><h3>停机完整备份</h3><p className="muted">保存数据库、本地文件和已登记的 S3 对象。先提交申请，再安排维护窗口。</p>{state?.plan?<><Status status="planned"/><p className="muted">申请时间：{date(state.plan.created_at)}</p><button type="button" className="secondary" disabled={!connected||busy} onClick={cancelPlan}>取消完整备份申请</button></>:<button type="button" className="secondary" disabled={!connected||busy} onClick={full}>申请完整备份</button>}</div></div>
+    <div className="maintenance-option"><Archive size={21}/><div><h3>停机完整备份</h3><p className="muted">保存数据库、本地文件和已登记的 S3 对象。先提交申请，再安排维护窗口。</p>{state?.plan?<><Status status="planned"/><p className="muted">申请时间：{date(state.plan.created_at)}</p><div className="maintenance-plan-actions">{connection?.url&&<a className="maintenance-external secondary" href={connection.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/>前往维护控制台确认</a>}<button type="button" className="secondary" disabled={!connected||busy} onClick={cancelPlan}>取消完整备份申请</button></div></>:<button type="button" className="secondary" disabled={!connected||busy} onClick={full}>申请完整备份</button>}</div></div>
    </Panel>
    <Panel title="定时备份">
     {draft&&state?<form className="maintenance-schedule" onSubmit={e=>{e.preventDefault();saveSchedule();}}>
