@@ -1,19 +1,62 @@
-import {memo,useCallback,useEffect,useState} from 'react';
+import {memo,useCallback,useEffect,useRef,useState} from 'react';
 import {Play,Upload} from 'lucide-react';
 import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
-import {request} from '../lib/api';
+import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
 export default memo(function JavaAnswer({attemptId,question,value,onChange,readOnly=false,allowImport=true,allowRun=true}:{attemptId:string;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean}){
  const parts=String(question.entrypoint||'Main').split('.'),className=parts.pop()||'Main';
  const fallback:JavaFile[]=[{name:[...parts,className+'.java'].join('/'),content:(parts.length?'package '+parts.join('.')+';\n\n':'')+'public class '+className+' {\n    public static void main(String[] args) {\n        \n    }\n}\n'}];
  const files:JavaFile[]=value?.files?.length?value.files:readOnly?[]:question.starter_files?.length?question.starter_files:fallback;
  const [importRevision,setImportRevision]=useState(0),[stdin,setStdin]=useState(''),[job,setJob]=useState<string|null>(null),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [expectedSample,setExpectedSample]=useState<string|null>(null);
+ const [expectedSample,setExpectedSample]=useState<string|null>(null),[importing,setImporting]=useState(false),[jobRetry,setJobRetry]=useState(0),[statusUnavailable,setStatusUnavailable]=useState(false);
+ const importRequest=useRef<AbortController|null>(null);
+ const latest=useRef({value,readOnly,allowImport});latest.current={value,readOnly,allowImport};
+ useEffect(()=>()=>importRequest.current?.abort(),[]);
+ useEffect(()=>{if(readOnly||!allowImport)importRequest.current?.abort();},[readOnly,allowImport]);
  const updateFiles=useCallback((files:JavaFile[])=>onChange(question.id,{files}),[onChange,question.id]);
- useEffect(()=>{if(!job)return;let stopped=false,timer:ReturnType<typeof setInterval>|undefined;const apply=(value:any)=>{if(stopped)return;if(['completed','failed','cancelled'].includes(value.status)){setJob(null);setResult(value.result||{status:value.status,stderr:value.error});}};const poll=()=>void request(`/attempts/${attemptId}/jobs/${job}`).then(apply).catch(e=>{if(!stopped){setError(e.message);setJob(null);}});const source=new EventSource(`/api/v1/attempts/${attemptId}/jobs/${job}/events`);source.addEventListener('job',(event)=>{try{apply(JSON.parse((event as MessageEvent).data));}catch{}});source.onerror=()=>{source.close();poll();if(!timer)timer=setInterval(poll,1000);};return()=>{stopped=true;source.close();if(timer)clearInterval(timer);};},[job,attemptId]);
- async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly)return;setError('');setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function importFiles(input:FileList|null){if(!allowImport||readOnly||!input?.length)return;setError('');setBusy(true);try{const form=new FormData();for(const file of Array.from(input))form.append('file',file);const value=await request(`/attempts/${attemptId}/import-code?${new URLSearchParams({question_id:question.id})}`,'POST',form);onChange(question.id,value);setImportRevision(value=>value+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- return <div className="java-answer"><ErrorMessage message={error}/><JavaFileWorkspace key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 Java / ZIP<input type="file" multiple accept=".java,.zip" disabled={busy} onChange={e=>void importFiles(e.target.files)}/></label>:undefined}/>
- {!readOnly&&<>{!allowRun&&<p className="muted">本题含教师专用源码，仅在正式判题时执行。</p>}{(question.samples||[]).length>0&&<div className="public-samples"><strong>公开样例</strong>{question.samples.map((sample:any,index:number)=><div className="run-output" key={index}><div className="section-actions"><span>样例 {index+1}</span><button type="button" className="secondary" disabled={!allowRun||busy||!!job} onClick={()=>void run(sample.input||'',sample.expected||'')}>运行样例</button></div><small className="muted">输入</small><pre>{sample.input||'（空输入）'}</pre><small className="muted">预期输出</small><pre>{sample.expected||'（空输出）'}</pre></div>)}</div>}<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label><div className="section-actions"><span className="muted">{question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" disabled={!allowRun||busy||!!job} onClick={()=>void run()}><Play size={15}/>{job?'排队或运行中…':'运行代码'}</button></div></>}
- {result&&<div className="run-output"><strong>{({completed:'运行完成',compile_error:'编译错误',runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制',failed:'执行服务暂不可用',cancelled:'运行已取消'} as Record<string,string>)[result.status]||result.status}</strong><pre>{result.stdout||result.stderr||'无输出'}</pre>{expectedSample!==null&&<><small className="muted">预期输出</small><pre>{expectedSample||'（空输出）'}</pre></>}</div>}</div>;
+ useEffect(()=>{
+  if(!job)return;
+  const controller=new AbortController();
+  let finished=false,timer:ReturnType<typeof setTimeout>|undefined,source:EventSource|undefined,failures=0;
+  const stop=()=>{source?.close();if(timer)clearTimeout(timer);};
+  const apply=(value:any)=>{
+   if(controller.signal.aborted||finished)return;
+   failures=0;setStatusUnavailable(false);setError('');
+   if(['completed','failed','cancelled'].includes(value.status)){finished=true;stop();setJob(null);setResult(value.result||{status:value.status,stderr:value.error});}
+  };
+  const poll=async()=>{
+   if(controller.signal.aborted||finished)return;
+   try{apply(await request(`/attempts/${attemptId}/jobs/${job}`,'GET',undefined,controller.signal));}
+   catch(e){
+    if(controller.signal.aborted||finished)return;
+    if(e instanceof ApiError&&[401,403,404,410,423,428].includes(e.status)){finished=true;stop();setStatusUnavailable(true);setError(e.message);return;}
+    failures++;
+    if(failures>=3){setStatusUnavailable(true);setError('暂时无法读取运行状态，可重新查询当前任务。');return;}
+   }
+   if(!finished&&!controller.signal.aborted)timer=setTimeout(poll,1000);
+  };
+  source=new EventSource(`/api/v1/attempts/${attemptId}/jobs/${job}/events`);
+  source.addEventListener('job',event=>{try{apply(JSON.parse((event as MessageEvent).data));}catch{}});
+  source.onerror=()=>{source?.close();if(!finished&&!controller.signal.aborted&&!timer){timer=setTimeout(poll,0);}};
+  return()=>{controller.abort();stop();};
+ },[job,attemptId,jobRetry]);
+ async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly||busy||importing||job)return;setError('');setStatusUnavailable(false);setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ async function importFiles(input:File[]){
+  if(!allowImport||readOnly||busy||importRequest.current||!input.length)return;
+  const controller=new AbortController(),original=latest.current.value;
+  importRequest.current=controller;setError('');setImporting(true);
+  try{
+   const form=new FormData();for(const file of input)form.append('file',file);
+   const value=await request(`/attempts/${attemptId}/import-code?${new URLSearchParams({question_id:question.id})}`,'POST',form,controller.signal);
+   if(controller.signal.aborted||latest.current.readOnly||!latest.current.allowImport)return;
+   if(latest.current.value!==original){setError('导入期间源代码已修改，请重新导入。');return;}
+   onChange(question.id,value);setImportRevision(value=>value+1);
+  }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
+  finally{if(importRequest.current===controller){importRequest.current=null;setImporting(false);}}
+ }
+ return <div className="java-answer"><ErrorMessage message={error}/><JavaFileWorkspace key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 Java / ZIP<input type="file" multiple accept=".java,.zip" disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
+ {!readOnly&&<>{!allowRun&&<p className="muted">本题含教师专用源码，仅在正式判题时执行。</p>}{(question.samples||[]).length>0&&<div className="public-samples"><strong>公开样例</strong>{question.samples.map((sample:any,index:number)=><div className="run-output" key={index}><div className="section-actions"><span>样例 {index+1}</span><button type="button" className="secondary" disabled={!allowRun||busy||importing||!!job} onClick={()=>void run(sample.input||'',sample.expected||'')}>运行样例</button></div><small className="muted">输入</small><pre>{sample.input||'（空输入）'}</pre><small className="muted">预期输出</small><pre>{sample.expected||'（空输出）'}</pre></div>)}</div>}<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label><div className="section-actions"><span className="muted">{question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" disabled={!allowRun||busy||importing||!!job} onClick={()=>void run()}><Play size={15}/>{job?'排队或运行中…':'运行代码'}</button></div></>}
+ {importing&&<p className="muted" role="status">正在导入源代码…</p>}
+ {statusUnavailable&&job&&!readOnly&&<button type="button" className="secondary" onClick={()=>{setStatusUnavailable(false);setError('');setJobRetry(n=>n+1);}}>重新查询运行状态</button>}
+ {result&&<div className="run-output"><strong>{({completed:'运行完成',compile_error:'编译错误',runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制',failed:'执行服务暂不可用',cancelled:'运行已取消'} as Record<string,string>)[result.status]||result.status}</strong>{result.stdout&&<><small className="muted">标准输出</small><pre>{result.stdout}</pre></>}{result.stderr&&<><small className="muted">标准错误</small><pre>{result.stderr}</pre></>}{!result.stdout&&!result.stderr&&<pre>无输出</pre>}{expectedSample!==null&&<><small className="muted">预期输出</small><pre>{expectedSample||'（空输出）'}</pre></>}</div>}</div>;
 });
