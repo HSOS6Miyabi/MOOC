@@ -1,6 +1,6 @@
 export const adminGroups=[
  {label:'工作台',items:[{id:'overview',label:'运行概览'}]},
- {label:'教学与用户',items:[{id:'directory',label:'用户管理'},{id:'roles',label:'角色与权限'},{id:'academic',label:'组织机构与教学周期'},{id:'classrooms',label:'教学班管理'},{id:'courses',label:'课程与资料管理'},{id:'reports',label:'教学报表'}]},
+ {label:'教学与用户',items:[{id:'directory',label:'用户与角色'},{id:'roles',label:'角色与权限'},{id:'academic',label:'组织机构与教学周期'},{id:'classrooms',label:'教学班管理'},{id:'courses',label:'课程与资料管理'},{id:'reports',label:'教学报表'}]},
  {label:'服务与通信',items:[{id:'ai',label:'AI 服务'},{id:'ai-management',label:'AI 模型与用量'},{id:'announcements',label:'公告与邮件'}]},
  {label:'系统运维',items:[{id:'features',label:'功能开关'},{id:'runtime',label:'运行配置'},{id:'storage',label:'文件存储'},{id:'jobs',label:'后台任务'},{id:'recycle',label:'回收站'},{id:'security',label:'安全管理'},{id:'audit',label:'操作日志'}]},
 ];

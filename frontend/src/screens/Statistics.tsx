@@ -15,7 +15,7 @@ const axis=(labels:string[],values:number[],name:string)=>({
  series:[{name,type:'bar',data:values,itemStyle:{color:'#2563eb',borderRadius:[5,5,0,0]}}]
 });
 
-export default function Statistics({classId,manage,onDirtyChange}:{classId:string;manage:boolean;onDirtyChange:(dirty:boolean)=>void}){
+export default function Statistics({classId,manage,onDirtyChange,permissions}:{classId:string;manage:boolean;onDirtyChange:(dirty:boolean)=>void;permissions?:string[]}){
  const [gradeDirty,setGradeDirty]=useState(false);
  const changeGradeDirty=useCallback((value:boolean)=>{setGradeDirty(value);onDirtyChange(value);},[onDirtyChange]);
  const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[collection,setCollection]=useState(''),[chapter,setChapter]=useState<string|null>(null),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
@@ -119,9 +119,9 @@ export default function Statistics({classId,manage,onDirtyChange}:{classId:strin
  const submittedTotal=assessmentRows.reduce((sum,row)=>sum+row.submitted,0);
  const absentTotal=assessmentRows.reduce((sum,row)=>sum+row.absent,0);
 
- const navigation=<Tabs value={tab} onChange={value=>{if(value===tab||gradeDirty&&!window.confirm('当前页面有未保存的修改或正在保存，是否离开？'))return;setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},{id:'grades',label:'综合成绩'},{id:'gradebook',label:'综合成绩册'}]:[])]}/>;
+ const navigation=<Tabs value={tab} onChange={value=>{if(value===tab||gradeDirty&&!window.confirm('当前页面有未保存的修改或正在保存，是否离开？'))return;setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},...(!permissions||permissions.includes('class.grade_rules.read')&&permissions.includes('class.grade_rules.write')?[{id:'grades',label:'综合成绩'}]:[]),...(!permissions||permissions.includes('class.gradebook.read')?[{id:'gradebook',label:'综合成绩册'}]:[])]:[])]}/>;
  if(tab==='grades'&&manage)return <>{navigation}<GradeCalculation classId={classId} onDirtyChange={changeGradeDirty}/></>;
- if(tab==='gradebook'&&manage)return <>{navigation}<Gradebook classId={classId}/></>;
+ if(tab==='gradebook'&&manage)return <>{navigation}<Gradebook classId={classId} permissions={permissions}/></>;
  return <>
   {navigation}
   <ErrorMessage message={error}/>
