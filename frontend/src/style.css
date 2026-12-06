@@ -807,3 +807,18 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .academic-member-records td[data-label="操作"]:has(.row-actions:empty) { display:none; }
  .academic-member-select-all { min-height:40px; }
 }
+
+@media(max-width:760px) {
+ .page-heading:has(.class-directory-actions)>div:first-child { flex:1 1 100%; }
+ .page-heading:has(.class-directory-actions)>.heading-actions { width:100%; flex:1 1 100%; }
+ .class-directory-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:6px; }
+ .class-directory-actions button { min-width:0; min-height:44px; padding:9px 6px; font-size:13px; white-space:normal; }
+ .class-directory-actions button svg { flex-shrink:0; width:16px; }
+ .academic-user-toolbar>.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
+ .academic-user-toolbar>.actions button { min-height:44px; }
+ .admin-records:not(.academic-member-records) td.academic-select-cell { flex-direction:row; justify-content:flex-end; align-items:center; }
+}
+@media(max-width:350px) {
+ .class-directory-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .class-directory-actions button:first-child { grid-column:1/-1; }
+}

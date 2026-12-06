@@ -182,6 +182,10 @@ async function teacherFlow(page){
  await page.locator('.class-card').filter({hasText:className}).waitFor();
  await page.getByLabel('学期',{exact:true}).selectOption(term);
  await both(page,'08-class-directory');
+ await page.setViewportSize({width:390,height:844});
+ const heading=await page.locator('.page-heading h1').boundingBox(),actions=await page.locator('.class-directory-actions').boundingBox();
+ assert.ok(heading&&actions&&heading.width>=280&&actions.y>=heading.y+heading.height,'mobile class heading and management actions occupy separate rows');
+ await page.setViewportSize({width:1440,height:900});
  await page.locator('.class-card').filter({hasText:className}).click();
  await tab(page,'成员与入班').click();
  await page.getByLabel('账号',{exact:true}).fill(user('student')+'\n'+user('excel-inline'));
