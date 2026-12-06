@@ -32,5 +32,14 @@ WITH RECURSIVE related(id) AS (
     UNION ALL SELECT 'job',j.id,j.kind||' / '||j.status,NULL,retention_uuid(j.payload->>'source_asset_id') FROM jobs j
     UNION ALL SELECT 'asset',a.id,a.name,NULL,x.id FROM assets a CROSS JOIN LATERAL retention_asset_dependencies(a.metadata) x(id)
     UNION ALL SELECT 'setting',NULL::uuid,'系统配置',NULL,x.id FROM system_settings s CROSS JOIN LATERAL retention_link_assets(s.value::text) x(id)
+), matched_refs AS MATERIALIZED (
+    SELECT DISTINCT refs.kind,refs.id,refs.title,refs.revision,refs.asset_id
+    FROM refs JOIN related ON refs.asset_id=related.id
+), page AS (
+    SELECT * FROM matched_refs ORDER BY kind,title,id,revision,asset_id
+    LIMIT 20 OFFSET $2
 )
-SELECT to_jsonb(r) FROM (SELECT DISTINCT refs.kind,refs.id,refs.title,refs.revision,refs.asset_id FROM refs JOIN related ON refs.asset_id=related.id ORDER BY refs.kind, refs.title, refs.id, refs.revision, refs.asset_id) r
+SELECT jsonb_build_object(
+    'items',COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.kind,p.title,p.id,p.revision,p.asset_id) FROM page p),'[]'::jsonb),
+    'total',(SELECT count(*) FROM matched_refs)
+)

@@ -323,7 +323,7 @@ async fn audit(
         "a.id",
     );
     let total: i64=sqlx::query_scalar("SELECT count(*) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($2='' OR strpos(lower(a.action),lower($2))>0)").bind(&search).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',a.id,'action',a.action,'actor',COALESCE(u.display_name,'系统'),'actor_avatar_asset_id',u.avatar_asset_id,'class_id',a.class_id,'created_at',a.created_at,'details',CASE WHEN a.action LIKE 'management_%' OR a.action IN ('smtp_settings_updated','announcement_published','class_grade_rules_updated','admin_security_policy_updated','admin_account_status_updated','admin_session_revoked','admin_token_updated','admin_alert_acknowledged','admin_security_cleanup','integration_token_created','integration_token_revoked','storage_provider_created','storage_provider_updated','storage_default_updated','admin_role_updated','admin_sessions_revoked','admin_profile_updated','profile_updated','admin_runtime_settings_updated','teaching_draft_applied','admin_ai_settings_updated','class_settings_updated','job_cancelled','job_retried','admin_job_scheduling_updated','admin_job_priority_updated','admin_recycle_cleanup','admin_file_renamed','site_features_updated','class_features_updated','email_preferences_updated','batch_regrade','local_account_created','local_password_reset','local_password_changed','accounts_merged','identity_provider_created','identity_provider_updated','course_template_created','course_template_updated','course_template_instantiated','teaching_report_schedule_created','teaching_report_schedule_updated','teaching_report_generated') THEN a.details ELSE '{{}}'::jsonb END) FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id WHERE strpos(lower(a.action||' '||COALESCE(u.username,'')||' '||COALESCE(u.display_name,'')),lower($1))>0 AND ($4='' OR strpos(lower(a.action),lower($4))>0) ORDER BY {order} LIMIT $3 OFFSET $2")).bind(search).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -391,7 +391,7 @@ struct FileFilters {
     sort: Option<String>,
 }
 const FILE_WHERE: &str = " FROM assets a JOIN users u ON u.id=a.owner_id WHERE strpos(lower(concat_ws(' ',a.name,a.id::text,u.username,u.display_name)),lower($1))>0 AND ($2='' OR ($2='recycled' AND a.recycle_at IS NOT NULL) OR ($2<>'recycled' AND a.recycle_at IS NULL AND a.state=$2)) AND ($3='' OR starts_with(a.media_type,$3)) AND ($4='' OR storage_provider_key(a.path)=$4)";
-const FILE_FIELDS: &str = "jsonb_build_object('id',a.id,'name',a.name,'owner_id',a.owner_id,'owner',u.display_name,'username',u.username,'media_type',a.media_type,'size',a.size,'state',a.state,'provider',storage_provider_key(a.path),'provider_name',COALESCE((SELECT name FROM storage_providers p WHERE p.id::text=storage_provider_key(a.path)),'本地存储'),'created_at',a.created_at,'recycle_at',a.recycle_at,'purge_after',a.purge_after,'preview_ready',a.preview_path IS NOT NULL)";
+const FILE_FIELDS: &str = "jsonb_build_object('id',a.id,'name',a.name,'owner_id',a.owner_id,'owner',u.display_name,'username',u.username,'media_type',a.media_type,'size',a.size,'state',a.state,'provider',storage_provider_key(a.path),'provider_name',CASE WHEN storage_provider_key(a.path)='local' THEN '本地存储' ELSE COALESCE((SELECT name FROM storage_providers p WHERE p.id::text=storage_provider_key(a.path)),'未知存储提供商') END,'created_at',a.created_at,'recycle_at',a.recycle_at,'purge_after',a.purge_after,'preview_ready',a.preview_path IS NOT NULL)";
 
 async fn files(
     State(app): State<Arc<App>>,
@@ -426,13 +426,24 @@ async fn files(
     .bind(offset)
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(json!({"items":items,"total":total})))
+    let providers: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(p) FROM (SELECT 'local'::text AS id,'本地存储'::text AS name UNION ALL SELECT id::text,name FROM storage_providers) p ORDER BY (p.id<>'local'),p.name,p.id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(json!({"items":items,"total":total,"providers":providers})))
+}
+
+#[derive(Deserialize)]
+struct FileDetailQuery {
+    reference_page: Option<i64>,
 }
 
 async fn file_detail(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(query): Query<FileDetailQuery>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
     let file: Value = sqlx::query_scalar(&format!(
@@ -442,11 +453,18 @@ async fn file_detail(
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(missing)?;
-    let references: Vec<Value> = sqlx::query_scalar(include_str!("admin_file_references.sql"))
+    let page = query.reference_page.unwrap_or(1).clamp(1, 100000);
+    let references: Value = sqlx::query_scalar(include_str!("admin_file_references.sql"))
         .bind(id)
-        .fetch_all(&app.db)
+        .bind((page - 1) * 20)
+        .fetch_one(&app.db)
         .await?;
-    Ok(Json(json!({"file":file,"references":references})))
+    Ok(Json(json!({
+        "file":file,
+        "references":references["items"],
+        "reference_total":references["total"],
+        "reference_page":page
+    })))
 }
 
 #[derive(Deserialize)]

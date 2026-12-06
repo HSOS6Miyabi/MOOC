@@ -259,6 +259,7 @@ def main():
         check(any(x["feature"] == "teaching" and x["model"] == "teaching" for x in usage["features"]), "feature and model usage breakdown")
         check(api("admin", "GET", f"/admin/users/{teacher}/details")["counts"]["ai_tokens"] == 20, "user model usage recorded")
         verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
+        verify_file_reference_pages(api, teacher, classroom, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
     finally:
         sql(f"""
@@ -351,6 +352,33 @@ def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix
     check(sql(f"SELECT count(*) FROM audit_log WHERE action='batch_regrade' AND details->>'assessment_id'='{assessment}'") == "2", "successful batch operations audited")
     audit = api("admin", "GET", "/admin/audit?search=batch_regrade")
     check(any(item["details"].get("assessment_id") == assessment for item in audit["items"]), "batch regrade details visible to administrator")
+
+def verify_file_reference_pages(api, teacher, classroom, suffix):
+    asset = str(uuid.uuid4())
+    path = "file-reference-test-" + suffix
+    sql(f"""
+      INSERT INTO assets(id,owner_id,name,path,media_type,size)
+      VALUES ('{asset}','{teacher}','{path}.txt','{path}','text/plain',1);
+      INSERT INTO jobs(id,kind,payload,owner_id,class_id,status)
+      SELECT gen_random_uuid(),'probe',jsonb_build_object('asset_id','{asset}'),'{teacher}','{classroom}','failed'
+      FROM generate_series(1,25);
+    """)
+    try:
+        api("teacher", "GET", "/admin/files", 403)
+        api("student", "GET", f"/admin/files/{asset}", 403)
+        files = api("admin", "GET", f"/admin/files?search={path}&provider=local")
+        check(files["total"] == 1 and files["items"][0]["id"] == asset, "administrator file filter returns matching registered asset")
+        check(any(p["id"] == "local" for p in files["providers"]), "file filters include named local storage")
+        first = api("admin", "GET", f"/admin/files/{asset}")
+        second = api("admin", "GET", f"/admin/files/{asset}?reference_page=2")
+        check(first["reference_total"] == second["reference_total"] == 25, "file reference count includes all matching rows")
+        check(len(first["references"]) == 20 and len(second["references"]) == 5, "file references are paginated on server")
+        check(not ({r["id"] for r in first["references"]} & {r["id"] for r in second["references"]}), "reference pagination has no duplicates")
+        api("admin", "PATCH", f"/admin/files/{asset}", data={"name":path+"-renamed.txt","expected_name":path+".txt"})
+        audit = api("admin", "GET", "/admin/audit?search=admin_file_renamed")
+        check(any(a["details"].get("asset_id") == asset for a in audit["items"]), "file rename details visible in audit history")
+    finally:
+        sql(f"DELETE FROM jobs WHERE payload->>'asset_id'='{asset}'; DELETE FROM assets WHERE id='{asset}';")
 
 
 if __name__ == "__main__":
