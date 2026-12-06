@@ -2013,7 +2013,9 @@ async fn attempt_job(
     Path((id, job)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    Ok(Json(attempt_job_state(&app, &user, &headers, id, job).await?))
+    Ok(Json(
+        attempt_job_state(&app, &user, &headers, id, job).await?,
+    ))
 }
 
 async fn attempt_job_events(
