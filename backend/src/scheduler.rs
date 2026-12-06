@@ -182,7 +182,11 @@ where
     let succeeded = result.is_ok();
     if let Err(error) = result {
         if retry_soon {
-            tracing::warn!(task = key, ?error, "recycle bin cleanup postponed due to database contention");
+            tracing::warn!(
+                task = key,
+                ?error,
+                "recycle bin cleanup postponed due to database contention"
+            );
         } else {
             tracing::warn!(task = key, ?error, "scheduled task failed");
         }
