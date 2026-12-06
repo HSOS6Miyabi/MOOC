@@ -20,8 +20,10 @@ const AssistantCenter=lazy(()=>import('./AssistantCenter'));
 const Evaluation=lazy(()=>import('./Evaluation'));
 type Member={id:string;username:string;display_name:string;avatar_asset_id?:string|null;role:string;status:string;student_no:string};
 type Invite={token:string;enabled:boolean;expires_at:string|null;approval:boolean;uses:number;max_uses:number|null};
-type ClassroomInfo={id:string;name:string;description:string;archived:boolean;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;my_role?:string;organization_id?:string|null;period_id?:string|null};
-export default function Classroom({classroom,userId,admin,onBack,initialTab,initialAssessmentId,initialInsightsTab,backLabel='返回教学班'}:{classroom:ClassroomInfo;userId:string;admin:boolean;onBack:()=>void;initialTab?:string;initialAssessmentId?:string;initialInsightsTab?:'alerts';backLabel?:string}){
+import DelegatedClassroom from './DelegatedClassroom';
+
+type ClassroomInfo={id:string;name:string;description:string;archived:boolean;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;my_role?:string;permissions?:string[];organization_id?:string|null;period_id?:string|null};
+function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssessmentId,initialInsightsTab,backLabel='返回教学班'}:{classroom:ClassroomInfo;userId:string;admin:boolean;onBack:()=>void;initialTab?:string;initialAssessmentId?:string;initialInsightsTab?:'alerts';backLabel?:string}){
  const [info,setInfo]=useState(classroom),[tab,setTab]=useState(initialTab??'content'),[assessmentTarget,setAssessmentTarget]=useState(initialAssessmentId??''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[collections,setCollections]=useState<Collection[]>([]),[available,setAvailable]=useState<Collection[]>([]),[selected,setSelected]=useState<Collection|null>(null),[courses,setCourses]=useState<Course[]>([]),[course,setCourse]=useState<Course|null>(null),[members,setMembers]=useState<Member[]>([]),[invites,setInvites]=useState<Invite[]>([]),[memberName,setMemberName]=useState(''),[memberRole,setMemberRole]=useState('student'),[collectionId,setCollectionId]=useState(''),[inviteSettings,setInviteSettings]=useState({approval:false,max_uses:'',expires_at:''});
  const [selectedMembers,setSelectedMembers]=useState<string[]>([]),[memberBusy,setMemberBusy]=useState(false);
  const manage=admin||info.owner_id===userId||info.my_role==='teacher';
@@ -77,3 +79,11 @@ export default function Classroom({classroom,userId,admin,onBack,initialTab,init
  </>;
 }
 
+
+export default function Classroom(props:Parameters<typeof MemberClassroom>[0]){
+ const [delegated,setDelegated]=useState(props.classroom.my_role==='delegate');
+ const only=props.classroom.my_role==='delegate';
+ const available=!props.admin&&props.classroom.my_role!=='teacher'&&!!props.classroom.permissions?.length;
+ if(only||(available&&delegated))return <>{!only&&<button className="secondary" onClick={()=>setDelegated(false)}>返回学习空间</button>}<DelegatedClassroom classroom={props.classroom} userId={props.userId} onBack={props.onBack}/></>;
+ return <>{available&&<button className="secondary" onClick={()=>setDelegated(true)}>进入授权管理空间</button>}<MemberClassroom {...props}/></>;
+}

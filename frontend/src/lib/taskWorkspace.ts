@@ -1,11 +1,11 @@
-export type ClassSummary={organization_id?:string|null;period_id?:string|null;organization_name?:string|null;period_name?:string|null;id:string;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;name:string;description:string;archived:boolean;my_role?:string};
+export type ClassSummary={organization_id?:string|null;period_id?:string|null;organization_name?:string|null;period_name?:string|null;id:string;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;name:string;description:string;archived:boolean;my_role?:string;permissions?:string[]};
 export type WorkspaceClass=ClassSummary&{my_role:'student'|'teacher'|'admin';pending_members:number;pending_alerts:number};
 export type Task={id:string;class_id:string;title:string;mode:'homework'|'lab'|'exam';published:boolean;my_role:WorkspaceClass['my_role'];opens_at:string|null;closes_at:string|null;allow_late:boolean;late_until:string|null;max_attempts:number;evaluation_started:boolean;attempt_count:number;pending_grading:number;graded_count:number;submitted_count:number;working_count:number;submitted_students:number;working_deadline:string|null};
 export type WorkspaceData={server_time:string;classes:WorkspaceClass[];items:Task[]};
 export type TaskStatus='draft'|'grading'|'upcoming'|'working'|'finalizing'|'todo'|'late'|'submitted'|'graded'|'missed'|'closed'|'open';
 export const statusLabels:Record<TaskStatus,string>={draft:'待发布',grading:'待完成评分',upcoming:'未开放',working:'作答中',finalizing:'等待系统提交',todo:'待完成',late:'可迟交',submitted:'已提交',graded:'已评分',missed:'已截止（未提交）',closed:'已结束',open:'进行中'};
 export const modeLabels={homework:'作业',lab:'实验',exam:'考试'};
-export const roleLabels:Record<string,string>={student:'学生',teacher:'教师',admin:'管理员'};
+export const roleLabels:Record<string,string>={student:'学生',teacher:'教师',admin:'管理员',delegate:'授权管理'};
 export function time(value:string|null|undefined):number|null{
  if(!value)return null;
  const ms=Date.parse(value);

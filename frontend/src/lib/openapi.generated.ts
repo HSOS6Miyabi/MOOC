@@ -34,6 +34,10 @@ export type ApiPath =
   | "/admin/report-schedules/{id}"
   | "/admin/reports"
   | "/admin/reports/{id}"
+  | "/admin/role-assignments"
+  | "/admin/role-assignments/{id}"
+  | "/admin/roles"
+  | "/admin/roles/{id}"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
   | "/admin/security/accounts/{id}"
@@ -131,6 +135,7 @@ export type ApiPath =
   | "/classes/{class}/knowledge"
   | "/classes/{class}/knowledge/items/{item}"
   | "/classes/{class}/knowledge/search"
+  | "/classes/{class}/proctoring"
   | "/classes/{class}/progress"
   | "/classes/{class}/questions"
   | "/classes/{class}/questions/{id}"
@@ -240,6 +245,10 @@ export interface ApiMethodMap {
   "/admin/report-schedules/{id}": "PATCH";
   "/admin/reports": "GET" | "POST";
   "/admin/reports/{id}": "GET";
+  "/admin/role-assignments": "POST";
+  "/admin/role-assignments/{id}": "DELETE";
+  "/admin/roles": "GET" | "POST";
+  "/admin/roles/{id}": "DELETE";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
   "/admin/security/accounts/{id}": "PATCH";
@@ -337,6 +346,7 @@ export interface ApiMethodMap {
   "/classes/{class}/knowledge": "GET";
   "/classes/{class}/knowledge/items/{item}": "PATCH";
   "/classes/{class}/knowledge/search": "POST";
+  "/classes/{class}/proctoring": "GET";
   "/classes/{class}/progress": "GET";
   "/classes/{class}/questions": "GET" | "POST";
   "/classes/{class}/questions/{id}": "PATCH" | "DELETE";

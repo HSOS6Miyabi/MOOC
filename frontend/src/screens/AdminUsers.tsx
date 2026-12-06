@@ -11,6 +11,7 @@ import SecurityCenter from './SecurityCenter';
 import RuntimeSettings from './RuntimeSettings';
 import StorageSettings from '../components/StorageSettings';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
+import RoleManagement from './RoleManagement';
 import AdminNavigation,{adminGroups} from '../components/AdminNavigation';
 import RecycleBin from './RecycleBin';
 
@@ -59,6 +60,7 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
  }
  function navigate(v:string){if(v===tab||busy)return;if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;setTab(v);setError('');setNotice('');}
  return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><div className="admin-workspace"><AdminNavigation value={tab} onChange={navigate} disabled={busy}/><div className="admin-workspace-content"><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+ {tab==='roles'&&<RoleManagement/>}
  {tab==='ai-management'&&<AiManagement onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>} {tab==='announcements'&&<AdminNotifications onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>}
  {tab==='overview'&&<><AdminOverview/><Panel title="管理工作台"><div className="admin-workbench">{adminGroups.filter(g=>g.items.some(i=>i.id!=='overview')).map(g=><section key={g.label}><h3>{g.label}</h3>{g.items.filter(i=>i.id!=='overview').map(i=><button key={i.id} type="button" className="secondary" disabled={busy} onClick={()=>navigate(i.id)}>{i.label}</button>)}</section>)}</div></Panel></>}{tab==='recycle'&&<RecycleBin isAdmin embedded/>}{tab==='academic'&&<AcademicCatalog/>}{tab==='security'&&<SecurityCenter initialTab={initialAlerts?'alerts':'policy'} onDirtyChange={setSecurityDirty} onBusyChange={setSecurityBusy}/>}{tab==='storage'&&<StorageSettings/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty} onBusyChange={setRuntimeBusy}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass} onProfileSaved={onProfileSaved}/>}{tab==='courses'&&<AdminCourses/>}{tab==='reports'&&<AdminReports/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
   <fieldset disabled={busy} className="settings-fields"><div className="form-grid">
