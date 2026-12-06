@@ -153,7 +153,7 @@ def object_rows(conn):
         cur.execute("SELECT * FROM storage_providers")
         providers = {str(p["id"]): p for p in cur.fetchall()}
         cur.execute("""SELECT DISTINCT path FROM (
-                          SELECT path FROM assets WHERE state='ready'
+                          SELECT path FROM assets WHERE (state='ready' OR size>0)
                           UNION SELECT preview_path AS path FROM assets WHERE preview_path IS NOT NULL
                        ) a WHERE path LIKE 's3/%'""")
         return providers, [r["path"] for r in cur.fetchall()]
@@ -161,7 +161,7 @@ def object_rows(conn):
 
 def local_rows(conn):
     with conn.cursor() as cur:
-        cur.execute("""SELECT path FROM assets WHERE state='ready' AND path NOT LIKE 's3/%'
+        cur.execute("""SELECT path FROM assets WHERE (state='ready' OR size>0) AND path NOT LIKE 's3/%'
                        UNION SELECT preview_path FROM assets WHERE preview_path IS NOT NULL
                              AND preview_path NOT LIKE 's3/%'""")
         return [row[0] for row in cur.fetchall()]

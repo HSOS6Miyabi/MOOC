@@ -28,6 +28,7 @@ def main():
         source.mkdir(mode=0o755)
         (source / "课程 文件.pdf").write_bytes(b"course file")
         (source / "preview.pdf").write_bytes(b"preview")
+        (source / "pending.docx").write_bytes(b"pending original")
         project = "maint" + uuid.uuid4().hex[:12]
         env = dict(os.environ, POSTGRES_PASSWORD="maintenance-db-test-only",
                    MAINTENANCE_PASSWORD=PASSWORD, MAINTENANCE_ROOT=str(root / "backup"),
@@ -69,7 +70,7 @@ def main():
         def read_backup_file(path):
             return compose("exec", "-T", "maintenance", "cat", "/backups/" + path,
                            capture_output=True).stdout
-        provider, user, asset, remote = [str(uuid.uuid4()) for _ in range(4)]
+        provider, user, asset, remote, pending, derived = [str(uuid.uuid4()) for _ in range(6)]
         container = project + "-s3"
         try:
             compose("up", "-d", "--build", "maintenance")
@@ -117,6 +118,9 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
                 INSERT INTO assets(id,owner_id,name,path,media_type,size,preview_path) VALUES
                     ('{asset}','{user}','课程 文件.pdf','课程 文件.pdf','application/pdf',11,'preview.pdf'),
                     ('{remote}','{user}','remote.webp','s3/{provider}/remote.webp','image/webp',14,NULL);
+                INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES
+                    ('{pending}','{user}','pending.docx','pending.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',16,'processing'),
+                    ('{derived}','{user}','output.mp4','output.mp4','video/mp4',0,'processing');
             """)
             request("/api/state", expected=401, authenticated=False)
             request("/api/jobs", {"kind":"backup","components":COMPONENTS}, expected=403, guard=False)
@@ -125,12 +129,13 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert backup["status"] == "completed", backup
             bid = backup["id"]
             history = request("/api/state")["backups"]
-            assert any(b["id"] == bid and b["file_count"] == 4 for b in history), history
+            assert any(b["id"] == bid and b["file_count"] == 5 for b in history), history
             request("/api/jobs", {"kind":"restore","components":["local"],"backup_id":"../bad","confirm":"RESTORE"}, expected=400)
             request("/api/jobs", {"kind":"restore","components":["local"],"backup_id":bid,"confirm":"wrong"}, expected=400)
             partial = start("restore", ["local"], backup_id=bid, confirm="RESTORE")
             assert partial["status"] == "completed" and partial.get("database") is None, partial
             assert read_backup_file(partial["storage"] + "/课程 文件.pdf") == "course file"
+            assert read_backup_file(partial["storage"] + "/pending.docx") == "pending original"
             full = start("restore", COMPONENTS, backup_id=bid, confirm="RESTORE")
             assert full["status"] == "completed", full
             assert sql(f"SELECT path FROM assets WHERE id='{remote}'", full["database"]) == "restored-s3/" + provider + "/remote.webp"
@@ -146,6 +151,8 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'") == "true"
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status IN ('pending','sending')") == "2"
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status='sending' AND email_lease IS NOT NULL") == "1"
+            if os.environ.get("SMARTCOURSE_PLAYWRIGHT_PACKAGE"):
+                run("node", str(ROOT / "tests/maintenance_browser.cjs"), cwd=ROOT)
             online = start("backup", ["database"])
             assert online["status"] == "completed", online
             request("/api/jobs", {"kind":"restore","components":["objects"],"backup_id":online["id"],"confirm":"RESTORE"}, expected=400)
