@@ -9,5 +9,5 @@ export function useModuleFeatures(classId?:string,enabled=true){
  return useQuery({queryKey:featureKey(classId),queryFn:({signal})=>request<FeatureSnapshot>(classId?`/classes/${classId}/features`:'/features','GET',undefined,signal),enabled,refetchInterval:15000,retry:false});
 }
 export function allows(snapshot:FeatureSnapshot|undefined,id:string):boolean{
- return snapshot?.modules.find(module=>module.id===id)?.enabled===true;
+ return Array.isArray(snapshot?.modules)&&snapshot.modules.some(module=>module.id===id&&module.enabled===true);
 }

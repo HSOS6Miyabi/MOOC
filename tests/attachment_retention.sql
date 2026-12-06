@@ -355,3 +355,47 @@ BEGIN
 END;
 $$;
 ROLLBACK;
+
+
+-- Advanced administration uses the same transactional retention rules.
+BEGIN;
+DO $$
+DECLARE
+    v_admin uuid := gen_random_uuid();
+    v_teacher uuid := gen_random_uuid();
+    v_class uuid := gen_random_uuid();
+    v_faq uuid := gen_random_uuid();
+    v_asset1 uuid := gen_random_uuid();
+    v_asset2 uuid := gen_random_uuid();
+    v_asset3 uuid := gen_random_uuid();
+    v_before bigint;
+    v_logical bigint;
+    v_stored bigint;
+BEGIN
+    INSERT INTO users(id,username,display_name,platform_role)
+    VALUES(v_admin,'advanced-retention-admin','Administrator','admin'),
+          (v_teacher,'advanced-retention-teacher','Teacher','teacher');
+    INSERT INTO classes(id,owner_id,name) VALUES(v_class,v_teacher,'Advanced retention');
+    INSERT INTO class_faq(id,class_id,question,answer,published,deleted_at)
+    VALUES(v_faq,v_class,'Delete me','Answer',true,now());
+    BEGIN
+        PERFORM admin_clean_recycle(v_teacher,jsonb_build_array(jsonb_build_object('kind','faq','id',v_faq)),24,90);
+        RAISE EXCEPTION 'Non-administrator cleanup succeeded';
+    EXCEPTION WHEN SQLSTATE 'MO004' THEN NULL;
+    END;
+    PERFORM admin_clean_recycle(v_admin,jsonb_build_array(jsonb_build_object('kind','faq','id',v_faq)),24,90);
+    IF EXISTS(SELECT 1 FROM class_faq WHERE id=v_faq) THEN RAISE EXCEPTION 'Manual cleanup did not purge FAQ'; END IF;
+    SELECT stored_bytes INTO v_before FROM storage_usage_current WHERE provider_key='local';
+    INSERT INTO assets(id,owner_id,name,path,media_type,state,size)
+    VALUES(v_asset1,v_teacher,'First','advanced/duplicate.txt','text/plain','ready',10),
+          (v_asset2,v_teacher,'Second','advanced/duplicate.txt','text/plain','ready',10),
+          (v_asset3,v_teacher,'Third','advanced/different.txt','text/plain','ready',20);
+    SELECT logical_bytes,stored_bytes INTO v_logical,v_stored FROM storage_usage_current WHERE provider_key='local';
+    IF v_logical-v_stored<>10 OR v_stored-v_before<>30 THEN RAISE EXCEPTION 'Unique-path storage capacity calculation failed'; END IF;
+    INSERT INTO job_scheduling(kind,paused) VALUES('document',true)
+    ON CONFLICT(kind) DO UPDATE SET paused=EXCLUDED.paused;
+    IF NOT EXISTS(SELECT 1 FROM job_scheduling WHERE kind='document' AND paused) THEN RAISE EXCEPTION 'Scheduling policy was not persisted'; END IF;
+    RAISE NOTICE 'Advanced administration: manual cleanup authorization, storage capacity and scheduling persistence passed';
+END;
+$$;
+ROLLBACK;

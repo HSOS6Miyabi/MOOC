@@ -49,6 +49,7 @@ mod similarity;
 mod statistics;
 mod storage;
 mod storage_settings;
+mod storage_usage;
 mod tasks;
 mod teaching;
 mod teaching_reports;

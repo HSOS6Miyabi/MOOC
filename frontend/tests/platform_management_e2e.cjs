@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const {readFileSync}=require('node:fs');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 const {createCapture}=require('./visual_capture.cjs');
 const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
@@ -47,6 +48,7 @@ async function snap(page,name){
   });
   check(geometry.width<=width+1,name+' fits '+width+'px viewport: '+JSON.stringify(geometry));
   check(geometry.overflow.length===0,name+' form controls remain visible: '+JSON.stringify(geometry.overflow));
+  if(width===390){const heading=await page.locator('.page-heading:has(.classroom-owner) h1').first().boundingBox().catch(()=>null);if(heading)check(heading.width>=width*0.75,name+' classroom title has sufficient width on mobile');}
   await capture(page,name+'-'+width);
   // Compact viewport images supplement full-page screenshot artifacts for visual review.
   const image=await page.screenshot({type:'jpeg',quality:43,animations:'disabled',scale:'css'});
@@ -72,6 +74,38 @@ async function main(){
  browser=await chromium.launch({headless:true});
  const admin=await open('admin'),p=admin.page;
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
+ await tab(p,'运行概览');
+ await snap(p,'admin-workbench');
+ await tab(p,'用户与角色');
+ sql("INSERT INTO users(id,username,display_name,platform_role) SELECT gen_random_uuid(),'export-"+suffix+"-'||lpad(n::text,2,'0'),'Export "+suffix+" '||lpad(n::text,2,'0'),'student' FROM generate_series(1,55) n");
+ await p.getByPlaceholder('姓名、账号、学号或院系').fill('export-'+suffix);
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ await p.getByText(/55 条/).waitFor();
+ const downloadEvent=p.waitForEvent('download');
+ await p.getByRole('button',{name:'导出全部记录',exact:true}).click();
+ const download=await downloadEvent;
+ const csv=readFileSync(await download.path(),'utf8');
+ check(csv.trim().split(/\r?\n/).length===56,'CSV includes all 55 matching rows across normal list pages');
+ await p.getByPlaceholder('姓名、账号、学号或院系').fill('');
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ await p.getByLabel('排序字段',{exact:true}).selectOption('name');
+ await p.getByLabel('账号状态',{exact:true}).selectOption('enabled');
+ await p.getByText('列设置',{exact:true}).click();
+ await p.getByLabel('有效会话',{exact:true}).uncheck();
+ check(await p.getByRole('columnheader',{name:'有效会话',exact:true}).count()===0,'column visibility preference hides session column');
+ await p.getByRole('button',{name:'恢复默认列',exact:true}).click();
+ await p.getByText('列设置',{exact:true}).click();
+ await snap(p,'admin-directory');
+ await tab(p,'后台任务');
+ await p.getByLabel('调度范围',{exact:true}).selectOption('document');
+ await p.getByRole('button',{name:'暂停调度',exact:true}).click();
+ await p.getByRole('button',{name:'恢复调度',exact:true}).waitFor();
+ await snap(p,'admin-job-scheduling');
+ await p.getByRole('button',{name:'恢复调度',exact:true}).click();
+ await p.getByRole('button',{name:'暂停调度',exact:true}).waitFor();
+ await tab(p,'文件存储');
+ await p.getByText('存储容量趋势',{exact:true}).waitFor();
+ await snap(p,'admin-storage-usage');
  await tab(p,'AI 模型与用量');
  await p.getByRole('button',{name:'添加模型服务',exact:true}).click();
  await p.getByLabel('服务名称',{exact:true}).fill(providerName);
@@ -201,6 +235,7 @@ async function main(){
 }
 main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{
  try{
+  sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}
  await browser?.close();

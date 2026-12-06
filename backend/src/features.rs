@@ -155,7 +155,9 @@ pub async fn require(app: &App, key: &str, class: Option<Uuid>) -> Result<()> {
 
 fn classify(parts: &[&str]) -> Option<&'static str> {
     Some(match parts {
-        ["classes", _, "collections" | "items" | "progress", ..] | ["collections", ..] => "content",
+        ["classes", _, "collections" | "items" | "progress", ..]
+        | ["collections", ..]
+        | ["admin", "collections", ..] => "content",
         ["classes", _, "knowledge" | "faq", ..] => "knowledge",
         ["classes", _, "comments", ..] => "discussion",
         ["assessments", _, "evaluation", ..] => "evaluation",
@@ -181,7 +183,10 @@ fn classify(parts: &[&str]) -> Option<&'static str> {
         ["workspace", "tasks"] => "workspace",
         ["notifications", ..] => "notifications",
         ["integrations", ..] | ["mcp"] | ["openapi.json"] => "integrations",
-        ["recycle-bin", ..] | ["assets", "recycle"] | ["assets", _, "restore"] => "recycle",
+        ["recycle-bin", ..]
+        | ["admin", "recycle-bin", ..]
+        | ["assets", "recycle"]
+        | ["assets", _, "restore"] => "recycle",
         ["course-templates", ..] => "templates",
         ["admin", "reports" | "report-schedules", ..] => "reports",
         _ => return None,
@@ -243,6 +248,11 @@ mod tests {
         );
         assert_eq!(classify(&["attempts", "id", "grade"]), Some("assessments"));
         assert_eq!(classify(&["admin", "features"]), None);
+        assert_eq!(classify(&["admin", "collections"]), Some("content"));
+        assert_eq!(
+            classify(&["admin", "recycle-bin", "cleanup"]),
+            Some("recycle")
+        );
         assert!(validate(&BTreeMap::from([("discussion".into(), false)]), true).is_ok());
         assert!(validate(&BTreeMap::from([("reports".into(), false)]), true).is_err());
     }
