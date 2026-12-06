@@ -84,7 +84,7 @@ pub fn directory_result(mut rows: Vec<Value>, limit: Option<i64>, offset: i64) -
     let next_offset = limit.and_then(|limit| {
         if rows.len() as i64 >= limit {
             rows.truncate((limit - 1) as usize);
-            Some(offset + limit - 1)
+            Some(offset + (limit - 1))
         } else {
             None
         }
@@ -211,8 +211,37 @@ pub fn public_questions(questions: &Value, reveal: bool) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_intervals, objective_grade, public_questions};
+    use super::{directory_page, directory_result, merge_intervals, objective_grade, public_questions};
     use serde_json::json;
+
+    #[test]
+    fn directory_pagination_preserves_complete_lists_and_reports_next_offset() {
+        assert_eq!(directory_page(None, None).unwrap(), (None, 0));
+        assert_eq!(directory_page(Some(2), Some(4)).unwrap(), (Some(3), 4));
+        assert_eq!(directory_page(Some(500), None).unwrap(), (Some(501), 0));
+        assert!(directory_page(Some(0), None).is_err());
+        assert!(directory_page(Some(501), None).is_err());
+        assert!(directory_page(None, Some(-1)).is_err());
+        assert!(directory_page(Some(500), Some(i64::MAX)).is_err());
+
+        let rows = vec![json!(1), json!(2), json!(3)];
+        assert_eq!(
+            directory_result(rows.clone(), None, 0),
+            json!({"items":[1,2,3],"next_offset":null})
+        );
+        assert_eq!(
+            directory_result(rows.clone(), Some(3), 4),
+            json!({"items":[1,2],"next_offset":6})
+        );
+        assert_eq!(
+            directory_result(rows, Some(4), 4),
+            json!({"items":[1,2,3],"next_offset":null})
+        );
+        assert_eq!(
+            directory_result(vec![], Some(3), 10),
+            json!({"items":[],"next_offset":null})
+        );
+    }
 
     #[test]
     fn merge_intervals_combines_overlapping_and_duplicate_ranges() {
