@@ -135,7 +135,7 @@ async function checkDelegatedConfiguration(){
      await page.getByText('smtps://smtp.example.test:465',{exact:true}).waitFor();
      check(!(await page.locator('main').innerText()).includes('fixture-only'),'SMTP secret remains concealed');
     }
-    if(id==='storage')await page.getByText('内置本地存储',{exact:true}).waitFor();
+    if(id==='storage')await page.getByRole('region',{name:'存储提供商',exact:true}).getByRole('cell',{name:'内置本地存储',exact:false}).waitFor();
     if(id==='ai-management'){
      await page.getByRole('region',{name:'模型服务列表'}).getByText(providerName,{exact:true}).waitFor();
      check(await page.getByRole('region',{name:'模型服务列表'}).getByRole('button',{name:'编辑',exact:true}).count()===0,'read-only AI provider actions are hidden');
