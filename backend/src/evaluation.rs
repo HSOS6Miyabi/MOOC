@@ -345,7 +345,8 @@ async fn action(
                     let answers: Value = row.get("answers");
                     let grading: Value = row.get("grading");
                     let automatic = automatic_score(&questions, &answers, &grading);
-                    if value["weights"]["automatic"].as_u64().unwrap_or(0) > 0 && automatic.is_none()
+                    if value["weights"]["automatic"].as_u64().unwrap_or(0) > 0
+                        && automatic.is_none()
                     {
                         return Err(bad(
                             "存在未完成或不适用的智能评分，请等待自动评分完成，或调整自动评价权重",
@@ -359,7 +360,8 @@ async fn action(
                     .bind(id).bind(Value::Array(records)).execute(&mut *tx).await?;
             }
             if peer_count > 0 {
-                for (batch_index, batch) in participants.chunks(PARTICIPANT_BATCH_SIZE).enumerate() {
+                for (batch_index, batch) in participants.chunks(PARTICIPANT_BATCH_SIZE).enumerate()
+                {
                     let (reviewers, targets) = peer_assignment_batch(
                         &participants,
                         batch_index * PARTICIPANT_BATCH_SIZE,
@@ -391,7 +393,9 @@ async fn action(
                             "仍有未完成的评价，请完成评价后发布，或明确选择缺失评价按零分处理",
                         ));
                     }
-                    records.push(json!({"attempt_id":crate::domain::id(row,"target_id")?,"result":result}));
+                    records.push(
+                        json!({"attempt_id":crate::domain::id(row,"target_id")?,"result":result}),
+                    );
                 }
                 sqlx::query("UPDATE evaluation_participants p SET result=x.result FROM jsonb_to_recordset($2::jsonb) AS x(attempt_id uuid,result jsonb) WHERE p.assessment_id=$1 AND p.attempt_id=x.attempt_id")
                     .bind(id).bind(Value::Array(records)).execute(&mut *tx).await?;
