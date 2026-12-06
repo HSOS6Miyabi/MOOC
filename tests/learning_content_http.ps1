@@ -480,6 +480,10 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-True ([double]$duplicateVideoRecord.Json.active_seconds -eq 30 -and [Math]::Abs([double]$duplicateVideoRecord.Json.watched_ratio - 0.1) -lt 0.0001 -and [double]$duplicateVideoRecord.Json.last_position -eq 20) 'duplicate event does not add time, watched ranges, or position'
     $duplicateEventCount = [int](Invoke-DbSql -Sql "SELECT count(*) FROM learning_events WHERE id='$videoEventId';")
     Assert-True ($duplicateEventCount -eq 1) 'duplicate event identifier creates one learning event row'
+    $crossUserEvent = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ event_id = $videoEventId; revision = 1; active_seconds = 0 }
+    Assert-Status $crossUserEvent 409 'event identifier cannot be reused by another student'
+    $crossItemEvent = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$readingItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $videoEventId; revision = 1; active_seconds = 0 }
+    Assert-Status $crossItemEvent 409 'event identifier cannot be reused for another item'
 
     $invalidSecondsEventId = [guid]::NewGuid().ToString()
     $invalidSeconds = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $invalidSecondsEventId; revision = 1; active_seconds = 61; ranges = @(); last_position = 0 }

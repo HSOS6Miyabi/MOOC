@@ -109,6 +109,19 @@ async fn set_member(
     if !manager {
         return Err(forbidden());
     }
+    let (target_role, target_enabled): (String, bool) = sqlx::query_as(
+        "SELECT platform_role,enabled FROM users WHERE id=$1 AND username=$2 FOR NO KEY UPDATE",
+    )
+    .bind(target)
+    .bind(username)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| bad("账号尚未登录系统"))?;
+    if (role == "teacher" && !matches!(target_role.as_str(), "teacher" | "admin"))
+        || (status == "active" && !target_enabled)
+    {
+        return Err(bad("成员角色或状态无效"));
+    }
     if target == owner && (role != "teacher" || status != "active") {
         return Err(bad("不能移除或降级教学班所有者"));
     }
@@ -315,7 +328,7 @@ async fn update_role(
     if result.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
-    if role == "student" {
+    if old_role != role {
         sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
             .bind(target)
             .execute(&mut *tx)
