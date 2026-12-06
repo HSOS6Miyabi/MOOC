@@ -46,6 +46,17 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 
 设置 `summary=true` 获取服务端汇总结果，支持附加的 `chapter`（章节名称）和 `search`（学生姓名或学号）筛选。返回 `students`、`courses`、`daily`、`total_courses`、`can_manage` 和可访问的 `student_choices`、`course_choices`。默认返回原有明细格式。学生仅能读取个人统计，教师和管理员按教学班权限读取统计。
 
+考核统计 `GET /classes/{class}/assessment-statistics` 支持 `assessment_id`、`student_id`、`from`、`until` 参数，仅对具有教学班管理权限的用户开放。设置 `summary=true` 获取服务端汇总结果，统计范围为已发布且未删除的考核、当前有效学生及已结束的作答，附加参数如下：
+
+| 参数 | 说明 |
+| --- | --- |
+| `view` | `overview`（默认）：汇总指标、分布、筛选选项及分页明细；`attempts`：作答明细及总数；`export`：当前筛选范围内的全部精简作答记录 |
+| `search` | 按学生姓名或学号搜索，最多使用 200 个字符 |
+| `selected_only` | 默认为 true，按考核配置选取最高成绩或最近一次作答；false 统计所有已结束的作答 |
+| `offset`、`limit` | 分页偏移量及条数，默认 0、50；条数为 1 至 200，导出不受分页范围限制 |
+
+汇总包含 `assessment_choices`、`student_choices`、`assessments`、`scores`、`questions`、`topics`、`events`、`scatter`、`attempts` 和 `attempt_count` 等字段。题目按所属考核及试题内容统计，散点最多返回 2,000 份等距抽样作答。未设置 `summary=true` 时保留原有明细响应格式。
+
 相似度报告 `GET /assessments/{id}/similarity?summary=true` 返回任务摘要；完整报告通过原接口读取。
 
 ## 创建作业或考试

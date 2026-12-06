@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -341,6 +341,60 @@ async function main(){
   await student.setViewportSize({width:1440,height:900});
   await snap(student,'20-ai-context',student.getByLabel('向 AI 提问'));
   await student.context().close();
+  });
+  await section('assessment-statistics-filters',async()=>{
+   const teacher=await rolePage('teacher');await openClass(teacher);await tab(teacher,'学习与成绩统计');
+   const overviewResponse=teacher.waitForResponse(response=>{
+    const url=new URL(response.url());return url.pathname.endsWith('/assessment-statistics')&&url.searchParams.get('view')==='overview';
+   });
+   await tab(teacher,'作业、实验与考试统计');
+   const overview=await overviewResponse;
+   assert.ok(overview.ok(),'assessment statistics overview loads');
+   const overviewPayload=await overview.json();
+   check('assessment statistics offers the generated homework and exam',overviewPayload.assessment_choices.some(a=>a.id===ids.homeworkId)&&overviewPayload.assessment_choices.some(a=>a.id===ids.examId));
+   const selector=teacher.getByLabel('作业、实验或考试',{exact:true});
+   await selector.locator('option[value="'+ids.homeworkId+'"]').waitFor({state:'attached'});
+   await teacher.locator('canvas').first().waitFor();
+   const allOptions=await selector.locator('option').count();
+   await selector.selectOption(ids.homeworkId);
+   await teacher.waitForFunction(name=>{const panel=[...document.querySelectorAll('.panel')].find(el=>el.textContent.includes('活动汇总'));return panel?.querySelectorAll('tbody tr').length===1&&panel.textContent.includes(name);},names.homeworkName);
+   check('assessment filter preserves other assessment choices',await selector.locator('option').count()===allOptions);
+   await selector.selectOption(ids.examId);
+   await teacher.waitForFunction(name=>{const panel=[...document.querySelectorAll('.panel')].find(el=>el.textContent.includes('活动汇总'));return panel?.querySelectorAll('tbody tr').length===1&&panel.textContent.includes(name);},names.examName);
+   await teacher.getByLabel('姓名或学号',{exact:true}).fill('no-match-for-statistics-871');
+   await teacher.getByText('当前筛选条件下暂无作答记录。',{exact:true}).waitFor();
+   check('student search empties filtered attempt details',await teacher.getByRole('button',{name:'导出 CSV',exact:true}).isDisabled());
+   await teacher.getByLabel('姓名或学号',{exact:true}).fill(config.users.student.studentNo);
+   await teacher.getByRole('button',{name:'导出 CSV',exact:true}).waitFor();
+   await teacher.waitForFunction(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='导出 CSV');return b&&!b.disabled;});
+   await snap(teacher,'32a-assessment-statistics',teacher.getByRole('heading',{name:'作答与评分情况'}));
+   const attemptTable=teacher.getByRole('table',{name:'作答明细',exact:true});
+   const attemptRow=attemptTable.locator('tbody tr').first();
+   await attemptRow.waitFor();
+   check('desktop statistics retains tabular rows',await attemptRow.evaluate(row=>getComputedStyle(row).display==='table-row'));
+   await snap(teacher,'32b-assessment-attempts',attemptRow);
+   await teacher.setViewportSize({width:390,height:720});
+   await teacher.waitForFunction(()=>[...document.querySelectorAll('.statistics-records tbody tr')].every(row=>getComputedStyle(row).display==='grid'));
+   for(const width of [390,360]){
+    await teacher.setViewportSize({width,height:720});
+    await geometry(teacher,'statistics record cards '+width);
+    const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>{const label=cell.querySelector('.statistics-cell-label');return label?.textContent===cell.dataset.label&&label.getAttribute('aria-hidden')==='true'&&getComputedStyle(label).display!=='none';}),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
+    check('statistics records display all fields without horizontal scrolling at '+width,cards.length===3&&cards.every(card=>card.fits&&card.rows.length>0&&card.rows.every(row=>row.grid&&row.labels&&row.fits)));
+   }
+   await teacher.setViewportSize({width:390,height:720});
+   check('mobile statistics preserves accessible activity cell names',await attemptTable.getByRole('cell',{name:names.examName,exact:true}).count()>0);
+   await attemptRow.scrollIntoViewIfNeeded();
+   await mobile(teacher,'32d-assessment-record-card');await inspectImage(teacher,'32d-assessment-record-card-mobile');
+   const filterButton=teacher.getByRole('button',{name:/筛选条件/});
+   await teacher.waitForFunction(()=>document.querySelector('.filter-toggle')?.getAttribute('aria-expanded')==='false');
+   await filterButton.click();await selector.scrollIntoViewIfNeeded();await geometry(teacher,'assessment filters mobile');
+   check('assessment selector spans the mobile filter form',await selector.evaluate(el=>{const field=el.closest('label').getBoundingClientRect(),form=el.closest('.form-grid').getBoundingClientRect();return field.width>=form.width-2;}));
+   await mobile(teacher,'32c-assessment-filters');await inspectImage(teacher,'32c-assessment-filters-mobile');
+   await teacher.setViewportSize({width:1440,height:900});
+   const download=teacher.waitForEvent('download');
+   await teacher.getByRole('button',{name:'导出 CSV',exact:true}).click();
+   check('filtered exam export produces a CSV',(await download).suggestedFilename()==='作答统计.csv');
+   await teacher.context().close();
   });
   await section('learning-insight-intervention',async()=>{
    const teacher=await rolePage('teacher'),student=await rolePage('student');
