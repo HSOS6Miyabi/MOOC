@@ -12,14 +12,14 @@ POST /join/{token}|Join a class using its invitation token. This may change your
 GET /admin/users|List platform users and their roles||
 POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!,confirm_username:string,expected_role:admin/teacher/student|
 GET /admin/overview|Read platform counts, job totals and service status||
-GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer
-GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer
-GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer
+GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
+GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
+GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 GET /admin/jobs/scheduling|List paused task categories; * means all categories||
 PATCH /admin/jobs/scheduling|Pause or resume dispatching a category without stopping running jobs|kind:string!,paused:boolean!|
 PATCH /admin/jobs/{id}/priority|Change a queued task priority between -10 and 10|priority:integer!|
 POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or run expiry maintenance when items is empty; retains referenced assets and active assessments|items:array|
-GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer
+GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
 GET /admin/ai-settings|Read effective model configuration without exposing secrets||
 PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer|
@@ -159,7 +159,7 @@ GET /me/profile|Read the authenticated account's profile, including identity sou
 PATCH /me/profile|Update personal profile fields; institution-assigned identifiers are managed by administrators|display_name:string,email:string,phone:string,bio:string|
 GET /admin/users/{user}/profile|Read the specified user's profile||
 PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
-GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
+GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/import|Import up to 1000 institution accounts atomically; rows contain username, display_name, role, identity_source, email, student_no, department and organization_id|rows:userimportarray!|
 POST /admin/users/bulk|Update selected user IDs; for role or status changes confirm each target account with its current role and enabled state; administrator grants require confirm_admin|user_ids:uuidarray!,role:admin/teacher/student,department:string,organization_id:nullableuuid,enabled:boolean,confirm_accounts:accountconfirmationarray,confirm_admin:boolean|
 GET /academic-catalog|List organizations, academic years and terms||

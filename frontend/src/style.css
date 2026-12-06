@@ -861,3 +861,13 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .ai-message-identity{display:flex;align-items:center;gap:6px}.ai-message.user .ai-message-identity{justify-content:flex-end}.notification-author{font-size:12px;color:#64748b;margin-top:5px}.evaluation-student-name .user-identity{width:100%}.user-identity .user-avatar{flex-shrink:0}.avatar-editor .avatar-picker{cursor:pointer}.avatar-editor .avatar-crop-controls input[type=range]:focus-visible{outline:2px solid #2563eb;outline-offset:3px}
 
 .avatar-editor .avatar-picker{margin:0}.avatar-editor .avatar-crop-controls label{margin:0}.avatar-editor .avatar-crop-controls input[type=range]{margin:0}.avatar-editor-modal .dialog{padding:20px}@media(max-width:640px){.avatar-editor-modal .dialog{padding:14px}.avatar-crop-stage{width:min(100%,210px)}}
+
+.storage-trend{width:100%;max-width:960px;overflow:hidden}.storage-trend svg{display:block;width:100%;height:auto}.admin-column-picker{position:relative;align-self:end}.admin-column-picker summary{cursor:pointer;padding:10px 14px;border:1px solid #94a3b8;border-radius:8px;white-space:nowrap}.admin-column-picker>div{position:absolute;z-index:20;right:0;min-width:190px;background:var(--panel,#fff);color:var(--text,#172033);padding:12px;border:1px solid #94a3b8;border-radius:8px;box-shadow:0 5px 18px #0002}.admin-column-picker .checkbox{display:flex;margin:5px 0;gap:7px}
+.admin-configurable-table[data-hidden~="1"] :is(th,td):nth-child(1){display:none!important}
+.admin-configurable-table[data-hidden~="2"] :is(th,td):nth-child(2){display:none!important}
+.admin-configurable-table[data-hidden~="3"] :is(th,td):nth-child(3){display:none!important}
+.admin-configurable-table[data-hidden~="4"] :is(th,td):nth-child(4){display:none!important}
+.admin-configurable-table[data-hidden~="5"] :is(th,td):nth-child(5){display:none!important}
+.admin-configurable-table[data-hidden~="6"] :is(th,td):nth-child(6){display:none!important}
+.admin-configurable-table[data-hidden~="7"] :is(th,td):nth-child(7){display:none!important}
+.admin-configurable-table[data-hidden~="8"] :is(th,td):nth-child(8){display:none!important}
