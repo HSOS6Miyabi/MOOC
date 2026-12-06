@@ -420,7 +420,10 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
     ) || matches!(
         (method, suffix),
         ("post", "/collections" | "/assessments" | "/faq")
-            | ("patch", "/assistant" | "/insights/alerts/{alert}" | "/features")
+            | (
+                "patch",
+                "/assistant" | "/insights/alerts/{alert}" | "/features"
+            )
     )
 }
 
