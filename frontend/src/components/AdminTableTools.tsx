@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 
 export async function allAdminRows<T extends {id:string}>(endpoint:string,params:URLSearchParams,onProgress:(n:number,total:number)=>void,signal?:AbortSignal):Promise<T[]>{
@@ -24,4 +24,32 @@ export function useAdminColumns(name:string,columns:string[]){
 }
 export function AdminSort({options,sort,direction,onSort,onDirection,disabled}:{options:Record<string,string>;sort:string;direction:string;onSort:(v:string)=>void;onDirection:(v:string)=>void;disabled:boolean}){
  return <><label>排序字段<select aria-label="排序字段" value={sort} disabled={disabled} onChange={e=>onSort(e.target.value)}><option value="">默认顺序</option>{Object.entries(options).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label>排序方向<select aria-label="排序方向" value={direction} disabled={disabled||!sort} onChange={e=>onDirection(e.target.value)}><option value="asc">升序</option><option value="desc">降序</option></select></label></>;
+}
+
+// Complete, in-memory collections use the same controls as paginated admin lists.
+export type AdminColumn<T>={id:string;label:string;value?:(row:T)=>string|number|boolean|null|undefined;fixed?:boolean;search?:(row:T)=>string};
+export type AdminFilter<T>={id:string;label:string;options:Record<string,string>;value:(row:T)=>string};
+
+export function compareAdminValues(a:string|number|boolean|null|undefined,b:string|number|boolean|null|undefined,direction:string){
+ if(a==null)return b==null?0:1;
+ if(b==null)return -1;
+ const order=typeof a==='number'&&typeof b==='number'?a-b:String(a).localeCompare(String(b),'zh-CN',{numeric:true,sensitivity:'base'});
+ return direction==='desc'?-order:order;
+}
+
+export function AdminPagination({page,total,pageSize,onPage,onPageSize,disabled=false}:{page:number;total:number;pageSize:number;onPage:(page:number)=>void;onPageSize:(size:number)=>void;disabled?:boolean}){
+ const pages=Math.max(1,Math.ceil(total/pageSize));
+ return <div className="workspace-pagination"><button type="button" className="secondary" disabled={disabled||page<=1} onClick={()=>onPage(page-1)}>上一页</button><span>{page} / {pages} 页 · {total} 条</span><button type="button" className="secondary" disabled={disabled||page>=pages} onClick={()=>onPage(page+1)}>下一页</button><label>每页<select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={e=>onPageSize(Number(e.target.value))}>{[20,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>;
+}
+
+export function AdminList<T>({name,rows,columns,filters=[],renderRow,rowKey,label,disabled=false}:{name:string;rows:T[];columns:AdminColumn<T>[];filters?:AdminFilter<T>[];renderRow:(row:T)=>ReactNode;rowKey:(row:T)=>string;label:string;disabled?:boolean}){
+ const [search,setSearch]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('asc'),[values,setValues]=useState<Record<string,string>>({}),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20);
+ const cols=useAdminColumns(name,columns.map(c=>c.fixed?'':c.label));
+ const query=search.trim().toLocaleLowerCase(),selected=columns.find(c=>c.id===sort);
+ const filtered=rows.filter(row=>(!query||columns.some(c=>String(c.search?.(row)??c.value?.(row)??'').toLocaleLowerCase().includes(query)))&&filters.every(f=>!values[f.id]||f.value(row)===values[f.id]));
+ if(selected?.value)filtered.sort((a,b)=>compareAdminValues(selected.value!(a),selected.value!(b),direction));
+ const current=Math.min(page,Math.max(1,Math.ceil(filtered.length/pageSize)));
+ const changeSort=(id:string)=>{setSort(id);setDirection(sort===id&&direction==='asc'?'desc':'asc');setPage(1);};
+ return <><div className="admin-filters"><label>搜索<input aria-label={label+'搜索'} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} disabled={disabled}/></label>{filters.map(f=><label key={f.id}>{f.label}<select value={values[f.id]??''} disabled={disabled} onChange={e=>{setValues(old=>({...old,[f.id]:e.target.value}));setPage(1);}}><option value="">全部</option>{Object.entries(f.options).map(([id,text])=><option key={id} value={id}>{text}</option>)}</select></label>)}<AdminSort options={Object.fromEntries(columns.filter(c=>c.value).map(c=>[c.id,c.label]))} sort={sort} direction={direction} disabled={disabled} onSort={id=>{setSort(id);setPage(1);}} onDirection={d=>{setDirection(d);setPage(1);}}/>{cols.control}<button type="button" className="secondary" disabled={disabled} onClick={()=>{setSearch('');setValues({});setSort('');setDirection('asc');setPage(1);}}>重置筛选</button></div>
+ <div className="table-scroll admin-records" role="region" aria-label={label} tabIndex={0}><table className="responsive-record-table admin-configurable-table" data-hidden={cols.hidden}><thead><tr>{columns.map(c=><th key={c.id} scope="col" aria-sort={sort===c.id?(direction==='asc'?'ascending':'descending'):undefined}>{c.value?<button type="button" className="text-button" disabled={disabled} onClick={()=>changeSort(c.id)}>{c.label}<span aria-hidden="true">{sort===c.id?(direction==='asc'?' ↑':' ↓'):''}</span></button>:c.label}</th>)}</tr></thead><tbody>{filtered.slice((current-1)*pageSize,current*pageSize).map(row=><tr key={rowKey(row)}>{renderRow(row)}</tr>)}</tbody></table></div>{!filtered.length&&<p className="muted" role="status">暂无符合筛选条件的记录。</p>}<AdminPagination page={current} total={filtered.length} pageSize={pageSize} disabled={disabled} onPage={setPage} onPageSize={n=>{setPageSize(n);setPage(1);}}/></>;
 }
