@@ -2222,8 +2222,8 @@ fn append_imported_files(
     use std::io::Read;
     policy.upload(role, name, bytes.len() as u64)?;
     if name.to_ascii_lowercase().ends_with(".zip") {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-            .map_err(|_| bad("ZIP 文件无效"))?;
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad("ZIP 文件无效"))?;
         if archive.len() > 1000 {
             return Err(bad("ZIP 内的文件数量过多"));
         }

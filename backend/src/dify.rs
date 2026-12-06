@@ -192,10 +192,7 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
     }
     let runtime = crate::runtime_settings::load(app).await?;
     let client = http_client()?;
-    let timeout = request_timeout(
-        endpoint,
-        runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64,
-    );
+    let timeout = request_timeout(endpoint, runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64);
     let usage_id = crate::ai_management::reserve(
         app,
         None,
