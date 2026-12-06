@@ -167,7 +167,7 @@ where
         });
     let succeeded = result.is_ok();
     if let Err(error) = result {
-        tracing::warn!(task=key, ?error, "scheduled task failed");
+        tracing::warn!(task = key, ?error, "scheduled task failed");
     }
     let mut tx = app.db.begin().await?;
     sqlx::query(
@@ -199,7 +199,7 @@ where
     F: Future<Output = anyhow::Result<()>>,
 {
     if let Err(error) = execute(app, key, default_seconds, work).await {
-        tracing::warn!(task=key, ?error, "scheduled task dispatch failed");
+        tracing::warn!(task = key, ?error, "scheduled task dispatch failed");
     }
 }
 
@@ -220,6 +220,6 @@ pub async fn observe(app: &App, key: &str, succeeded: bool) {
     .execute(&app.db)
     .await
     {
-        tracing::warn!(task=key, ?error, "scheduled task observation failed");
+        tracing::warn!(task = key, ?error, "scheduled task observation failed");
     }
 }

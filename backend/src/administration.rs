@@ -325,8 +325,14 @@ async fn set_priorities(
     sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
         .execute(&mut *tx)
         .await?;
-    let updated = sqlx::query("UPDATE jobs SET priority=$2,updated_at=now() WHERE id=ANY($1) AND status='queued'")
-        .bind(&change.ids).bind(change.priority).execute(&mut *tx).await?.rows_affected();
+    let updated = sqlx::query(
+        "UPDATE jobs SET priority=$2,updated_at=now() WHERE id=ANY($1) AND status='queued'",
+    )
+    .bind(&change.ids)
+    .bind(change.priority)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     if updated != change.ids.len() as u64 {
         return Err(bad("部分任务已不在等待队列中，请刷新后重新选择"));
     }
