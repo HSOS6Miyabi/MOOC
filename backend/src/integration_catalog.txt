@@ -18,7 +18,7 @@ GET /admin/jobs|Search platform background jobs including priority||search:strin
 GET /admin/jobs/scheduling|List paused task categories; * means all categories||
 PATCH /admin/jobs/scheduling|Pause or resume dispatching a category without stopping running jobs|kind:string!,paused:boolean!|
 PATCH /admin/jobs/{id}/priority|Change a queued task priority between -10 and 10|priority:integer!|
-POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or run expiry maintenance when items is empty; retains referenced assets and active assessments|items:array|
+POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or run expiry maintenance when items is empty; retains referenced assets and active assessments|items:recycleentryarray|
 GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
 GET /admin/ai-settings|Read effective model configuration without exposing secrets||
@@ -54,7 +54,7 @@ POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:
 GET /assets/recycle|List files in the accessible recycle bin||
 GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string
 POST /recycle-bin/{kind}/{id}/restore|Restore an item from the recycle bin; restore its parent collection first when necessary||
-POST /recycle-bin/restore-batch|Restore up to 100 selected entries in dependency order; returns per-item results|items:array!|
+POST /recycle-bin/restore-batch|Restore up to 100 selected entries in dependency order; returns per-item results|items:recycleentryarray!|
 GET /assets/{id}|Download an authorized asset; direct storage may return a signed redirect||proxy:integer
 GET /assets/{id}/metadata|Read asset name, type, processing state and metadata||
 GET /assets/{id}/preview|Read an authorized asset preview||proxy:integer

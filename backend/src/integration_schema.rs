@@ -19,6 +19,12 @@ fn field_type(kind: &str) -> Value {
         "object" => json!({"type":"object","additionalProperties":true}),
         "array" => json!({"type":"array","items":{}}),
         "uuidarray" => json!({"type":"array","items":{"type":"string","format":"uuid"}}),
+        "recycleentryarray" => {
+            let (properties, required) = fields(
+                "kind:class/collection/item/comment/assessment/question/faq/draft/conversation/asset!,id:uuid!",
+            );
+            json!({"type":"array","maxItems":100,"items":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
+        }
         "accountconfirmationarray" => {
             let (properties, required) = fields(
                 "id:uuid!,username:string!,expected_role:admin/teacher/student!,expected_enabled:boolean!",

@@ -223,7 +223,7 @@ def main():
     check(sql(f"SELECT status FROM jobs WHERE id='{ids['media_job']}'") == "failed", "expired attachment task remains failed")
     duplicate_a = upload("dedup-a.txt", "verified duplicate payload")
     duplicate_b = upload("dedup-b.txt", "verified duplicate payload")
-    different = upload("dedup-c.txt", "verified different data!!")
+    different = upload("dedup-c.txt", "verified duplicate payloae")
     with open(STORAGE.parent / "recycle-worker.log", "wb") as log:
         worker = subprocess.Popen([str(BINARY), "worker"], env=dict(os.environ, WORKER_ROLE="media", STORAGE_PATH=str(STORAGE)),
                                   stdout=log, stderr=subprocess.STDOUT)
