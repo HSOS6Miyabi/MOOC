@@ -211,7 +211,9 @@ pub fn public_questions(questions: &Value, reveal: bool) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{directory_page, directory_result, merge_intervals, objective_grade, public_questions};
+    use super::{
+        directory_page, directory_result, merge_intervals, objective_grade, public_questions,
+    };
     use serde_json::json;
 
     #[test]
