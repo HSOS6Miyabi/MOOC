@@ -23,5 +23,5 @@ export function useAdminColumns(name:string,columns:string[]){
  return {hidden:hidden.join(' '),control};
 }
 export function AdminSort({options,sort,direction,onSort,onDirection,disabled}:{options:Record<string,string>;sort:string;direction:string;onSort:(v:string)=>void;onDirection:(v:string)=>void;disabled:boolean}){
- return <><label>排序字段<select value={sort} disabled={disabled} onChange={e=>onSort(e.target.value)}><option value="">默认顺序</option>{Object.entries(options).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label>排序方向<select value={direction} disabled={disabled||!sort} onChange={e=>onDirection(e.target.value)}><option value="asc">升序</option><option value="desc">降序</option></select></label></>;
+ return <><label>排序字段<select aria-label="排序字段" value={sort} disabled={disabled} onChange={e=>onSort(e.target.value)}><option value="">默认顺序</option>{Object.entries(options).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><label>排序方向<select aria-label="排序方向" value={direction} disabled={disabled||!sort} onChange={e=>onDirection(e.target.value)}><option value="asc">升序</option><option value="desc">降序</option></select></label></>;
 }
