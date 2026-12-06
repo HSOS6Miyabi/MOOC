@@ -57,8 +57,16 @@ async function main(){
  await teacher.page.setViewportSize({width:320,height:720});
  await layout(teacher.page,'teacher-small-mobile');
  await teacher.page.setViewportSize({width:1440,height:900});
- await restore(teacher.page,'已删除的共享资料集');
- await restore(teacher.page,'数据库实验讲义与附图');
+ await teacher.page.getByPlaceholder('名称或所属位置').fill('数据库实验讲义');
+ await teacher.page.getByRole('button',{name:'查询',exact:true}).click();
+ await teacher.page.getByRole('row').filter({hasText:'数据库实验讲义与附图'}).waitFor();
+ await teacher.page.getByPlaceholder('名称或所属位置').fill('');
+ await teacher.page.getByRole('button',{name:'查询',exact:true}).click();
+ await teacher.page.getByRole('checkbox',{name:'选择 已删除的共享资料集',exact:true}).check();
+ await teacher.page.getByRole('checkbox',{name:'选择 数据库实验讲义与附图',exact:true}).check();
+ await teacher.page.getByRole('button',{name:'批量恢复',exact:true}).click();
+ await teacher.page.getByText('已恢复 2 项，失败 0 项。',{exact:true}).waitFor();
+ assert.equal(await teacher.page.getByRole('button',{name:'永久清理选中项'}).count(),0);
  await teacher.context.close();
 
  const student=await open('student',{width:390,height:720});
