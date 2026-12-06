@@ -213,3 +213,9 @@ PATCH /admin/email-preferences|Update school-wide email notification categories;
 GET /me/email-preferences|Read personal email subscriptions and effective delivery settings||
 PATCH /me/email-preferences|Update the authenticated user's email subscriptions|announcement:boolean,membership:boolean,assessment:boolean,grade:boolean,discussion:boolean,learning:boolean|
 POST /assessments/{id}/regrade|Regrade all submitted attempts or selected attempt IDs after confirmation; manual grades are preserved|scope:all/selected!,attempt_ids:uuidarray|
+GET /admin/roles|List custom role definitions and scoped assignments||
+POST /admin/roles|Create or update a role definition|id:uuid,name:string!,description:string,permissions:array!|
+DELETE /admin/roles/{id}|Delete a role and revoke its assignments||
+POST /admin/role-assignments|Grant a role within an organization, class, or the institution|username:string!,role_id:uuid!,scope_kind:global/organization/class!,organization_id:nullableuuid,class_id:nullableuuid|
+DELETE /admin/role-assignments/{id}|Revoke a role assignment||
+GET /classes/{class}/proctoring|Read examination monitoring status without answers or grades||
