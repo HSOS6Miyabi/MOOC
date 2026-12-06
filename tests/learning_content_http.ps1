@@ -283,6 +283,15 @@ COMMIT;
     Assert-Status $disableDownload 200 'teacher disables original-file download for the class collection'
     $studentFileMetadata = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
     Assert-Status $studentFileMetadata 200 'student can still read file metadata when original download is disabled'
+    Invoke-DbSql -Sql "UPDATE classes SET archived=true,deleted_at=now() WHERE id='$classId';" | Out-Null
+    try {
+        $recycledClassAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
+        Assert-Status $recycledClassAsset 403 'deleted class cannot authorize attachments even if a membership is still active'
+    } finally {
+        Invoke-DbSql -Sql "UPDATE classes SET archived=false,deleted_at=NULL WHERE id='$classId';" | Out-Null
+    }
+    $restoredClassAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
+    Assert-Status $restoredClassAsset 200 'restored class authorizes its attachments again'
     $studentFileBlocked = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $studentACookie
     Assert-Status $studentFileBlocked 403 'student cannot bypass disabled download permission with the direct asset address'
     $teacherFileAllowed = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $teacherCookie
@@ -733,6 +742,7 @@ COMMIT;
 
     $preservedVideoLearning = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 5; confirm = $true }
     Assert-Status $preservedVideoLearning 200 'video learning record remains valid after note and metadata edits'
+    Assert-True ([double]$preservedVideoLearning.Json.last_position -eq 99) 'learning event without a position preserves the saved video position'
     $progressAfterVideoEdit = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
     Assert-Status $progressAfterVideoEdit 200 'student rereads progress after a non-learning video edit'
     Assert-True (@($progressAfterVideoEdit.Json.items | Where-Object { $_.item_id -eq $videoItemId -and [int]$_.revision -eq 1 }).Count -eq 1) 'video progress remains current when the main media and completion conditions are unchanged'
