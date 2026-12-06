@@ -124,14 +124,15 @@ async fn execute<F>(app: &App, key: &str, default_seconds: i32, work: F) -> anyh
 where
     F: Future<Output = anyhow::Result<()>>,
 {
-    let id: Option<i32> = sqlx::query_scalar(
-        "SELECT lock_id FROM scheduled_tasks WHERE task_key=$1 AND manageable AND enabled
-         AND (run_requested OR next_run_at<=now())",
+    let candidate: Option<(i32, i32)> = sqlx::query_as(
+        "SELECT lock_id,default_interval_seconds FROM scheduled_tasks WHERE task_key=$1 AND manageable
+         AND (default_interval_seconds<>$2 OR (enabled AND (run_requested OR next_run_at<=now())))",
     )
     .bind(key)
+    .bind(default_seconds)
     .fetch_optional(&app.db)
     .await?;
-    let Some(id) = id else {
+    let Some((id, previous_default)) = candidate else {
         return Ok(());
     };
     let mut guard = app.db.begin().await?;
@@ -141,6 +142,19 @@ where
         .await?;
     if !locked {
         return Ok(());
+    }
+    if previous_default != default_seconds {
+        sqlx::query(
+            "UPDATE scheduled_tasks SET default_interval_seconds=$2,
+                next_run_at=CASE WHEN interval_seconds IS NULL THEN
+                    COALESCE(COALESCE(last_finished_at,last_started_at)+make_interval(secs=>$2),next_run_at)
+                    ELSE next_run_at END
+             WHERE task_key=$1 AND default_interval_seconds<>$2",
+        )
+        .bind(key)
+        .bind(default_seconds)
+        .execute(&app.db)
+        .await?;
     }
     let started: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
         "UPDATE scheduled_tasks SET last_started_at=now(),last_status='running',
