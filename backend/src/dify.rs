@@ -236,10 +236,23 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&bytes).map_err(|_| {
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
             error_code = Some("invalid_json");
             upstream_error("Dify 响应格式无效")
-        })
+        })?;
+        if endpoint == "/chat-messages" {
+            if !value["answer"]
+                .as_str()
+                .is_some_and(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
+            {
+                error_code = Some("empty_answer");
+                return Err(upstream_error("Dify 未返回有效答案"));
+            }
+        } else if !value["records"].is_array() {
+            error_code = Some("invalid_payload");
+            return Err(upstream_error("Dify 检索响应缺少 records"));
+        }
+        Ok(value)
     }
     .await;
     let usage = result

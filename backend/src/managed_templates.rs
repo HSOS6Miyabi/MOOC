@@ -98,13 +98,9 @@ async fn list(
     if !(1..=100000).contains(&page) {
         return Err(bad("页码无效"));
     }
-    let selected: Option<i32> = sqlx::query_scalar(
-        "SELECT version FROM managed_template_active WHERE family=$1 AND category=$2",
-    )
-    .bind(&query.family)
-    .bind(category)
-    .fetch_optional(&app.db)
-    .await?;
+    let selected_template: Option<Value> = sqlx::query_scalar("SELECT to_jsonb(v)||jsonb_build_object('author',u.display_name) FROM managed_template_active a JOIN managed_template_versions v USING(family,category,version) LEFT JOIN users u ON u.id=v.created_by WHERE a.family=$1 AND a.category=$2")
+        .bind(&query.family).bind(category).fetch_optional(&app.db).await?;
+    let selected = selected_template.as_ref().and_then(|v| v["version"].as_i64());
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM managed_template_versions WHERE family=$1 AND category=$2",
     )
@@ -116,7 +112,7 @@ async fn list(
         .bind(&query.family).bind(category).bind((page-1)*25).fetch_all(&app.db).await?;
     let (subject, body) = default_body(&app, &query.family, category).await?;
     Ok(Json(
-        json!({"categories":choices.iter().map(|(key,label)|json!({"key":key,"label":label})).collect::<Vec<_>>(),"category":category,"active_version":selected,"default":{"name":"系统默认","subject":subject,"body":body},"versions":versions,"total":total}),
+        json!({"categories":choices.iter().map(|(key,label)|json!({"key":key,"label":label})).collect::<Vec<_>>(),"category":category,"active_version":selected,"active_template":selected_template,"default":{"name":"系统默认","subject":subject,"body":body},"versions":versions,"total":total}),
     ))
 }
 

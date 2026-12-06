@@ -5,7 +5,7 @@ import {Panel,Empty,ErrorMessage} from '../components/ui';
 type Call={id:string;feature:string;provider_name:string;model:string;user_name?:string;username?:string;class_name?:string;created_at:string;finished_at?:string;display_status:string;elapsed_ms?:number;input_tokens?:number;output_tokens?:number;total_tokens?:number;error_code?:string;upstream_status?:number;request_group?:string;retry_of?:string;job_id?:string;job_attempt?:number};
 const features:Record<string,string>={default:'全站默认',assistant:'AI 助教',teaching:'AI 备课',quality:'代码质量审阅',insights:'学情分析'};
 const statuses:Record<string,string>={pending:'处理中',success:'成功',failed:'失败',interrupted:'处理超时或中断'};
-const errors:Record<string,string>={timeout:'请求超时',connection:'连接失败',http_status:'模型服务返回错误状态',response_read:'响应读取失败',response_too_large:'响应超过大小限制',invalid_json:'响应 JSON 格式无效',empty_answer:'模型响应缺少有效内容'};
+const errors:Record<string,string>={timeout:'请求超时',connection:'连接失败',http_status:'模型服务返回错误状态',response_read:'响应读取失败',response_too_large:'响应超过大小限制',invalid_json:'响应 JSON 格式无效',invalid_payload:'响应缺少必需字段',empty_answer:'模型响应缺少有效内容'};
 const time=(v?:string)=>v?new Date(v).toLocaleString('zh-CN'):'—';
 const number=(v?:number)=>v==null?'—':v.toLocaleString();
 function Records({items,onOpen}:{items:Call[];onOpen:(id:string)=>void}){
