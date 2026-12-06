@@ -21,6 +21,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/jobs/{id}/events", get(events))
         .route("/jobs/{id}/cancel", post(cancel))
         .route("/jobs/{id}/retry", post(retry))
+        .route("/admin/jobs/batch", post(batch))
         .route("/media/encoders", get(encoders))
         .route("/assets/{id}/encode", post(encode))
         .route(
@@ -34,6 +35,9 @@ async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result
         .fetch_optional(&app.db)
         .await?
         .ok_or(crate::domain::missing())?;
+    if user.platform_role == "admin" {
+        return Ok(());
+    }
     if ["quality", "similarity"].contains(&row.get::<String, _>("kind").as_str())
         || row.get::<String, _>("kind") == "judge"
     {
@@ -45,7 +49,7 @@ async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result
         )
         .await;
     }
-    if row.get::<Option<Uuid>, _>("owner_id") == Some(user.id) || user.platform_role == "admin" {
+    if row.get::<Option<Uuid>, _>("owner_id") == Some(user.id) {
         return Ok(());
     }
     if let Some(class) = row.get::<Option<Uuid>, _>("class_id") {
@@ -100,7 +104,7 @@ async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result
         ));
     }
     let query = format!(
-        "{JOB_STATUS_SQL} AND ((kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND ($3 OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM members m WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
+        "{JOB_STATUS_SQL} AND ($3 OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
     );
     sqlx::query_scalar(&query)
         .bind(id)
@@ -162,14 +166,21 @@ async fn cancel(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
+    cancel_one(&app, &user, id).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn cancel_one(app: &App, user: &auth::User, id: Uuid) -> Result<bool> {
     let mut tx = app.db.begin().await?;
     let changed = sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&mut *tx).await?.rows_affected();
     if changed > 0 {
+        sqlx::query("UPDATE assets a SET state='failed' FROM jobs j WHERE j.id=$1 AND j.kind IN ('document','video','probe') AND a.id=retention_uuid(j.payload->>'asset_id') AND a.state='processing' AND NOT EXISTS(SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.status IN ('queued','running') AND other.kind IN ('document','video','probe') AND retention_uuid(other.payload->>'asset_id')=a.id)")
+            .bind(id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_cancelled',$3 FROM jobs WHERE id=$4")
             .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(changed > 0)
 }
 async fn retry(
     State(app): State<Arc<App>>,
@@ -178,31 +189,93 @@ async fn retry(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, true).await?;
+    retry_one(&app, &user, id).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     let mut tx = app.db.begin().await?;
     // The row lock also prevents the retention sweep from changing attachments
     // between the availability check and the transition back to the queue.
-    let available: bool = sqlx::query_scalar(
+    let (available, class_available): (bool, bool) = sqlx::query_as(
         r#"SELECT NOT EXISTS(
             SELECT 1 FROM (VALUES (j.payload->>'asset_id'),(j.payload->>'source_asset_id')) AS ref(id)
             WHERE ref.id IS NOT NULL AND NOT EXISTS(
                 SELECT 1 FROM assets a WHERE a.id=retention_uuid(ref.id) AND a.recycle_at IS NULL
             )
-        ) FROM jobs j WHERE j.id=$1 FOR UPDATE"#,
+        ), ((j.class_id IS NULL AND j.kind NOT IN ('quality','similarity','judge'))
+            OR EXISTS(SELECT 1 FROM classes c WHERE c.id=j.class_id AND c.deleted_at IS NULL))
+        FROM jobs j WHERE j.id=$1 FOR UPDATE"#,
     )
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
+    if !class_available {
+        return Err(bad("任务关联的教学班不可用，请先恢复教学班"));
+    }
     if !available {
         return Err(bad("任务所需文件已进入回收站或已清理，请先恢复可用文件"));
     }
-    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await?;
+    let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));
     }
+    sqlx::query("UPDATE assets a SET state='processing' FROM jobs j WHERE j.id=$1 AND j.kind IN ('document','video','probe') AND a.id=retention_uuid(j.payload->>'asset_id') AND a.state='failed'")
+        .bind(id).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_retried',$3 FROM jobs WHERE id=$4")
         .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(json!({"ok":true})))
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct BatchRequest {
+    ids: Vec<Uuid>,
+    action: String,
+}
+
+async fn batch(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<BatchRequest>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    if user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    if body.ids.is_empty()
+        || body.ids.len() > 100
+        || !matches!(body.action.as_str(), "cancel" | "retry")
+    {
+        return Err(bad("请选择 1 至 100 个任务并指定有效操作"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut results = Vec::new();
+    for id in body.ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        let result = async {
+            owner(&app, &user, id, true).await?;
+            if body.action == "cancel" {
+                if !cancel_one(&app, &user, id).await? {
+                    return Err(bad("只有等待或执行中的任务可以取消"));
+                }
+            } else {
+                retry_one(&app, &user, id).await?;
+            }
+            Ok::<(), crate::domain::Error>(())
+        }
+        .await;
+        results.push(match result {
+            Ok(()) => json!({"id":id,"ok":true}),
+            Err(e) => json!({"id":id,"ok":false,"error":e.1}),
+        });
+    }
+    let succeeded = results.iter().filter(|r| r["ok"] == true).count();
+    Ok(Json(
+        json!({"items":results,"succeeded":succeeded,"failed":results.len()-succeeded}),
+    ))
 }
 async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     auth::current(&app, &headers).await?;
