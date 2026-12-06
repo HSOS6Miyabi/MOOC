@@ -17,6 +17,7 @@ services:
       PGUSER: smartcourse
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       MAINTENANCE_PASSWORD: ${MAINTENANCE_PASSWORD:?Set a separate maintenance password}
+      MAINTENANCE_API_TOKEN: ${MAINTENANCE_API_TOKEN:-}
       MAINTENANCE_ROOT: /backups
       STORAGE_PATH: /source
       PORT: 18310

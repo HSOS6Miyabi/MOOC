@@ -31,6 +31,7 @@ mod learning;
 mod llm;
 mod local_accounts;
 mod mail;
+mod maintenance;
 mod management;
 mod mcp;
 mod media;

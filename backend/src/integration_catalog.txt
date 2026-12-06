@@ -14,7 +14,11 @@ POST /admin/users|Change a user's platform role; confirm the intended account an
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
-GET /admin/maintenance|Get the configured independent maintenance console URL; separate maintenance credentials are required||
+GET /admin/maintenance|Get independent maintenance console URL and whether main application integration is configured||
+POST /admin/maintenance/backup|Create an online database backup or request a full backup; full backup requires independent console confirmation|scope:database/full!|
+POST /admin/maintenance/plan/cancel|Cancel a pending full backup request; confirm before cancelling|id:string!|
+PATCH /admin/maintenance/schedule|Set a daily or weekly database backup schedule; time is local HH:MM in the IANA timezone; weekday is Monday 0 to Sunday 6; use the current revision|enabled:boolean!,frequency:daily/weekly!,time:string!,timezone:string!,weekday:integer!,revision:string!|
+GET /admin/maintenance/state|List backup history, maintenance tasks, service connection, current schedule and pending full backup request||backup_page:integer,job_page:integer
 GET /admin/files|Search all registered platform files by name, owner, type, state and storage provider||search:string,state:string,media:string,provider:string,page:integer,sort:string
 GET /admin/files/{id}|Get file details and 20 current or historical references per page, including their total count||reference_page:integer
 PATCH /admin/files/{id}|Rename an active file after confirming its current name|name:string!,expected_name:string!|
