@@ -29,13 +29,23 @@ pub fn routes() -> Router<Arc<App>> {
             get(compatibility_status).post(compatibility_request),
         )
 }
-async fn owner(app: &App, user: &auth::User, id: Uuid, _control: bool) -> Result<()> {
+async fn owner(app: &App, user: &auth::User, id: Uuid, control: bool) -> Result<()> {
     let row = sqlx::query("SELECT owner_id,class_id,kind FROM jobs WHERE id=$1")
         .bind(id)
         .fetch_optional(&app.db)
         .await?
         .ok_or(crate::domain::missing())?;
     if user.platform_role == "admin" {
+        return Ok(());
+    }
+    if crate::rbac::browser()
+        && sqlx::query_scalar::<_, bool>("SELECT authorization_job($1,$2,$3)")
+            .bind(user.id)
+            .bind(id)
+            .bind(control)
+            .fetch_one(&app.db)
+            .await?
+    {
         return Ok(());
     }
     if ["quality", "similarity"].contains(&row.get::<String, _>("kind").as_str())
@@ -104,12 +114,13 @@ async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result
         ));
     }
     let query = format!(
-        "{JOB_STATUS_SQL} AND ($3 OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
+        "{JOB_STATUS_SQL} AND ($3 OR ($4 AND authorization_job($2,id,false)) OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
     );
     sqlx::query_scalar(&query)
         .bind(id)
         .bind(identity.user.id)
         .bind(identity.user.platform_role == "admin")
+        .bind(!headers.contains_key("authorization"))
         .fetch_optional(&app.db)
         .await?
         .ok_or_else(forbidden)

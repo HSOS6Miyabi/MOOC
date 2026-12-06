@@ -99,6 +99,65 @@ class MailHandler(socketserver.StreamRequestHandler):
                 self.send("250 OK")
 
 
+def verify_scheduled_tasks_and_priorities(api, student):
+    endpoint = "/admin/scheduled-tasks"
+    task = endpoint + "/learning_insights"
+    api("student", "GET", endpoint, 403)
+    api("teacher", "PATCH", task, 403, data={"enabled": False})
+    api("student", "GET", task + "/runs", 403)
+    items = api("admin", "GET", endpoint)["items"]
+    check(len(items) == 12, "scheduled task registry contains all built-in tasks")
+    check(not next(t for t in items if t["task_key"] == "exam_submission")["manageable"], "automatic exam submission is protected")
+    api("admin", "PATCH", endpoint + "/exam_submission", 400, data={"enabled": False})
+    api("admin", "PATCH", endpoint + "/unknown", 400, data={"enabled": False})
+    api("admin", "PATCH", task, 400, data={"interval_seconds": 0})
+    api("admin", "PATCH", task, 400, data={"interval_seconds": 86401})
+    try:
+        api("admin", "PATCH", task, data={"enabled": False, "interval_seconds": 120})
+        api("admin", "PATCH", task, 400, data={"run_now": True})
+        paused = next(t for t in api("admin", "GET", endpoint)["items"] if t["task_key"] == "learning_insights")
+        check(not paused["enabled"] and paused["interval_seconds"] == 120 and paused["next_run_at"] is None, "pause and interval persist")
+        # Allow an already-running scan to finish before measuring paused dispatch.
+        for _ in range(100):
+            if sql("SELECT last_status<>'running' FROM scheduled_tasks WHERE task_key='learning_insights'") == "t":
+                break
+            time.sleep(0.1)
+        before = int(sql("SELECT run_count FROM scheduled_tasks WHERE task_key='learning_insights'"))
+        time.sleep(2.2)
+        check(int(sql("SELECT run_count FROM scheduled_tasks WHERE task_key='learning_insights'")) == before, "paused maintenance is not dispatched")
+        api("admin", "PATCH", task, data={"enabled": True, "run_now": True})
+        for _ in range(150):
+            if int(sql("SELECT run_count FROM scheduled_tasks WHERE task_key='learning_insights'")) > before:
+                break
+            time.sleep(0.1)
+        check(int(sql("SELECT run_count FROM scheduled_tasks WHERE task_key='learning_insights'")) > before, "manual request is executed by the real API scheduler")
+        runs = api("admin", "GET", task + "/runs")["items"]
+        check(bool(runs) and runs[0]["succeeded"], "scheduled task execution history records completion")
+    finally:
+        api("admin", "PATCH", task, data={"enabled": True, "reset_interval": True})
+    check(sql("SELECT interval_seconds IS NULL FROM scheduled_tasks WHERE task_key='learning_insights'") == "t", "default interval restored")
+
+    first, second, completed = [str(uuid.uuid4()) for _ in range(3)]
+    sql(f"""
+        INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES
+        ('{first}','document','{{}}','queued','{student}',now()+interval '1 day'),
+        ('{second}','document','{{}}','queued','{student}',now()+interval '1 day'),
+        ('{completed}','document','{{}}','completed','{student}',now()+interval '1 day');
+    """)
+    priority = "/admin/jobs/priority"
+    try:
+        api("student", "PATCH", priority, 403, data={"ids": [first], "priority": 9})
+        api("admin", "PATCH", priority, 400, data={"ids": [], "priority": 9})
+        api("admin", "PATCH", priority, 400, data={"ids": [first, completed], "priority": 9})
+        check(sql(f"SELECT priority FROM jobs WHERE id='{first}'") == "0", "invalid priority batch is atomic")
+        result = api("admin", "PATCH", priority, data={"ids": [first, second, first], "priority": 9})
+        check(result["updated"] == 2, "bulk priority deduplicates job IDs")
+        rows = api("admin", "GET", "/admin/jobs?filter=queued&secondary_filter=document&priority=9&sort=priority&direction=desc&page_size=500")["items"]
+        check({first, second}.issubset({row["id"] for row in rows}) and all(row["priority"] == 9 for row in rows), "priority filter applies before pagination")
+    finally:
+        sql(f"DELETE FROM jobs WHERE id IN ('{first}','{second}','{completed}')")
+
+
 def main():
     suffix = uuid.uuid4().hex
     admin, teacher, student, outsider, classroom, course, item = [str(uuid.uuid4()) for _ in range(7)]
@@ -125,6 +184,7 @@ def main():
     """)
     def api(role, method, path, expected=200, data=None):
         return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN)
+    verify_scheduled_tasks_and_priorities(api, student)
     grade_path = f"/classes/{classroom}/grade-calculation"
     smtp_path = "/admin/smtp"
     ai_path = "/admin/ai-management"

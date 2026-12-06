@@ -27,6 +27,8 @@ pub struct IdentityWithExam {
     pub user: User,
     pub exam: Option<Uuid>,
     pub has_mfa: bool,
+    #[sqlx(default)]
+    pub delegated: bool,
     pub mfa_verified_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -64,7 +66,7 @@ pub async fn current_with_exam(app: &App, headers: &HeaderMap) -> Result<Identit
         return crate::integration::bearer_user_with_exam(app, headers).await;
     }
     sqlx::query_as::<_, IdentityWithExam>(
-        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id,active_restricted_exam(u.id) AS exam, EXISTS(SELECT 1 FROM mfa_factors f WHERE f.user_id=u.id) AS has_mfa,s.mfa_verified_at FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled",
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id,active_restricted_exam(u.id) AS exam, EXISTS(SELECT 1 FROM mfa_factors f WHERE f.user_id=u.id) AS has_mfa,cardinality(authorization_codes(u.id))>0 AS delegated,s.mfa_verified_at FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=$1 AND s.expires_at>now() AND u.enabled",
     )
     .bind(session_token(headers))
     .fetch_optional(&app.db)
@@ -122,7 +124,10 @@ pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> 
     if user.platform_role == "admin" {
         return Ok(());
     }
-    if role.as_deref() == Some("teacher") || (!manage && role.is_some()) {
+    if role.as_deref() == Some("teacher")
+        || (!manage && role.is_some())
+        || crate::rbac::request_class(app, user.id, class, manage).await?
+    {
         Ok(())
     } else {
         Err(forbidden())

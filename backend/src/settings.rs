@@ -91,7 +91,7 @@ pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
 
 async fn require_admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     let user = auth::current(app, headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(forbidden());
     }
     Ok(user)

@@ -301,15 +301,21 @@ async fn deliver(app: &App, config: &Config) -> Result<bool> {
 
 pub async fn schedule(app: Arc<App>) {
     loop {
-        if let Ok(config) = load(&app).await {
-            if config.enabled && config.validate().is_ok() {
-                let _ = sqlx::query("UPDATE user_notifications SET email_status='failed',email_lease=NULL WHERE email_status='sending' AND email_attempts>=5 AND email_available_at<=now()").execute(&app.db).await;
-                match deliver(&app, &config).await {
-                    Ok(true) => continue,
-                    Ok(false) => (),
-                    Err(error) => tracing::warn!(?error, "notification delivery failed"),
-                }
+        let result = async {
+            let config = load(&app).await?;
+            if !config.enabled {
+                return Ok(false);
             }
+            config.validate()?;
+            sqlx::query("UPDATE user_notifications SET email_status='failed',email_lease=NULL WHERE email_status='sending' AND email_attempts>=5 AND email_available_at<=now()").execute(&app.db).await?;
+            deliver(&app, &config).await
+        }
+        .await;
+        crate::scheduler::observe(&app, "mail_delivery", result.is_ok()).await;
+        match result {
+            Ok(true) => continue,
+            Ok(false) => (),
+            Err(error) => tracing::warn!(?error, "notification delivery failed"),
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }

@@ -19,10 +19,14 @@ GET /admin/files|Search all registered platform files by name, owner, type, stat
 GET /admin/files/{id}|Get file details and 20 current or historical references per page, including their total count||reference_page:integer
 PATCH /admin/files/{id}|Rename an active file after confirming its current name|name:string!,expected_name:string!|
 POST /admin/jobs/batch|Cancel or retry up to 100 jobs, returning individual results; confirm first|ids:uuidarray!,action:cancel/retry!|
-GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
+GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string,priority:integer
 GET /admin/jobs/scheduling|List paused task categories; * means all categories||
 PATCH /admin/jobs/scheduling|Pause or resume dispatching a category without stopping running jobs|kind:string!,paused:boolean!|
 PATCH /admin/jobs/{id}/priority|Change a queued task priority between -10 and 10|priority:integer!|
+PATCH /admin/jobs/priority|Atomically change up to 1000 queued tasks to one priority between -10 and 10|ids:uuidarray!,priority:integer!|
+GET /admin/scheduled-tasks|List maintenance schedules, last execution results and next execution times||
+PATCH /admin/scheduled-tasks/{key}|Change a maintenance schedule; pause, resume, request immediate execution or set the interval in seconds|enabled:boolean,interval_seconds:integer,reset_interval:boolean,run_now:boolean|
+GET /admin/scheduled-tasks/{key}/runs|List the latest 100 completed executions of a maintenance task||
 POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or run expiry maintenance when items is empty; retains referenced assets and active assessments|items:recycleentryarray|
 GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
@@ -57,7 +61,7 @@ POST /classes/{id}/collections|Link or update a shared collection in a class|col
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
 GET /assets/recycle|List files in the accessible recycle bin||
-GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string
+GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string,page_size:integer,sort:title/kind/scope/deleted,direction:asc/desc,restorable:boolean
 POST /recycle-bin/{kind}/{id}/restore|Restore an item from the recycle bin; restore its parent collection first when necessary||
 POST /recycle-bin/restore-batch|Restore up to 100 selected entries in dependency order; returns per-item results|items:recycleentryarray!|
 GET /assets/{id}|Download an authorized asset; direct storage may return a signed redirect||proxy:integer
@@ -183,7 +187,7 @@ GET /notifications|Read the authenticated user's messages and unread count||befo
 POST /notifications/{id}/read|Mark the authenticated user's message as read||
 POST /notifications/read-all|Mark all of the authenticated user's messages as read||
 GET /admin/announcement-audiences|List available departments and active classes for targeted announcements||
-GET /admin/announcements|List published announcements and delivery counts||
+GET /admin/announcements|List published announcements and delivery counts||search:string,email:boolean,page:integer,page_size:integer,sort:title/author/recipients/read/sent/created,direction:asc/desc
 POST /admin/announcements|Publish an announcement after explicit confirmation; audience contains roles departments and classes arrays; all_users must be true for an empty audience|title:string!,body:string!,audience:object!,all_users:boolean,send_email:boolean|
 GET /admin/smtp|Read SMTP configuration without its password||
 PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it|enabled:boolean!,url:string!,username:string!,from:string!,password:string,clear_password:boolean|
@@ -205,7 +209,7 @@ POST /course-templates/{id}/instantiate|Create a new teaching class from a reusa
 GET /admin/report-schedules|List teaching report schedules and next period||
 POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|
 PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!|
-GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer
+GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer,page_size:integer,search:string,scope:school/class,sort:name/period/scope/starts/generated,direction:asc/desc
 POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
 GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||
 GET /features|Read available site feature modules and their effective states||
@@ -218,6 +222,12 @@ PATCH /admin/email-preferences|Update school-wide email notification categories;
 GET /me/email-preferences|Read personal email subscriptions and effective delivery settings||
 PATCH /me/email-preferences|Update the authenticated user's email subscriptions|announcement:boolean,membership:boolean,assessment:boolean,grade:boolean,discussion:boolean,learning:boolean|
 POST /assessments/{id}/regrade|Regrade all submitted attempts or selected attempt IDs after confirmation; manual grades are preserved|scope:all/selected!,attempt_ids:uuidarray|
+GET /admin/roles|List custom role definitions and scoped assignments||
+POST /admin/roles|Create or update a role definition|id:uuid,name:string!,description:string,permissions:array!|
+DELETE /admin/roles/{id}|Delete a role and revoke its assignments||
+POST /admin/role-assignments|Grant a role within an organization, class, or the institution|username:string!,role_id:uuid!,scope_kind:global/organization/class!,organization_id:nullableuuid,class_id:nullableuuid|
+DELETE /admin/role-assignments/{id}|Revoke a role assignment||
+GET /classes/{class}/proctoring|Read examination monitoring status without answers or grades||search:string,status:working/submitted/graded,page:integer,page_size:integer
 GET /admin/ai-calls|Search individual model requests without prompts or response content||search:string,status:pending/interrupted/success/failed,feature:default/assistant/teaching/quality/insights,days:integer,page:integer
 GET /admin/ai-calls/{id}|Read model call diagnostics and related attempts without request payloads||
 GET /admin/templates|List categories active version and immutable template history||family:prompt/mail!,category:string,page:integer

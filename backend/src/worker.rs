@@ -28,74 +28,68 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut tasks = tokio::task::JoinSet::new();
     let mut maintenance = tokio::task::JoinSet::new();
     if media {
-        let usage_app = app.clone();
+        let task_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                if let Err(error) = crate::storage_usage::snapshot(&usage_app).await {
-                    tracing::warn!(error=?error, "storage usage snapshot deferred");
-                }
-                tokio::time::sleep(Duration::from_secs(3600)).await;
+                crate::scheduler::tick(&task_app, "storage_snapshot", 3600, async {
+                    crate::storage_usage::snapshot(&task_app).await
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
-        let dedup_app = app.clone();
+        let task_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                if let Err(error) = crate::storage_usage::deduplicate(&dedup_app).await {
-                    tracing::warn!(error=?error, "storage deduplication deferred");
-                }
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                crate::scheduler::tick(&task_app, "storage_deduplication", 30, async {
+                    crate::storage_usage::deduplicate(&task_app).await
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
-        let report_app = app.clone();
+        let task_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                if let Err(error) = crate::teaching_reports::generate_due(&report_app).await {
-                    tracing::warn!(error=?error, "scheduled teaching report generation deferred");
-                }
-                tokio::time::sleep(Duration::from_secs(60)).await;
+                crate::scheduler::tick(&task_app, "teaching_reports", 60, async {
+                    crate::teaching_reports::generate_due(&task_app)
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e.1))
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
-        let retention_app = app.clone();
+        let task_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                let delay = match crate::assets::cleanup_retention(&retention_app).await {
-                    Ok(()) => Duration::from_secs(60),
-                    Err(error) => {
-                        let contention = error
-                            .downcast_ref::<sqlx::Error>()
-                            .and_then(sqlx::Error::as_database_error)
-                            .and_then(|db| db.code())
-                            .is_some_and(|code| {
-                                matches!(code.as_ref(), "55P03" | "40P01" | "40001")
-                            });
-                        if contention {
-                            tracing::info!(
-                                "recycle bin cleanup postponed due to database contention"
-                            );
-                            Duration::from_secs(2)
-                        } else {
-                            tracing::warn!(error=?error,"recycle bin cleanup deferred");
-                            Duration::from_secs(60)
-                        }
-                    }
-                };
-                tokio::time::sleep(delay).await;
+                crate::scheduler::tick(&task_app, "asset_retention", 60, async {
+                    crate::assets::cleanup_retention(&task_app).await
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
-        let upload_app = app.clone();
+        let task_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                cleanup_uploads(&upload_app).await;
-                tokio::time::sleep(Duration::from_secs(60)).await;
+                crate::scheduler::tick(&task_app, "expired_uploads", 60, async {
+                    cleanup_uploads(&task_app).await
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
-        let deletion_app = app.clone();
+        let task_app = app.clone();
         maintenance.spawn(async move {
             loop {
-                if let Err(error) = crate::direct_uploads::cleanup_deletions(&deletion_app).await {
-                    tracing::warn!(error=?error,"storage deletion deferred");
-                }
-                tokio::time::sleep(Duration::from_secs(15)).await;
+                crate::scheduler::tick(&task_app, "storage_deletions", 15, async {
+                    crate::direct_uploads::cleanup_deletions(&task_app)
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e.1))
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         });
     }
@@ -115,7 +109,9 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             capabilities["java"] = json!(java && crate::judging::available(&app).await);
             capability_checked = std::time::Instant::now();
         }
-        if let Err(error) = crate::assessment::submit_expired(&app).await {
+        let submitted = crate::assessment::submit_expired(&app).await;
+        crate::scheduler::observe(&app, "exam_submission", submitted.is_ok()).await;
+        if let Err(error) = submitted {
             tracing::warn!(error=?error,"automatic submission deferred");
         }
         if advertised_at.elapsed() >= Duration::from_secs(5) {
@@ -123,7 +119,9 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                 .bind(&worker).bind(&capabilities).execute(&app.db).await?;
             advertised_at = std::time::Instant::now();
         }
-        if let Err(error) = recover_expired_jobs(&app).await {
+        let recovered = recover_expired_jobs(&app).await;
+        crate::scheduler::observe(&app, "job_recovery", recovered.is_ok()).await;
+        if let Err(error) = recovered {
             tracing::warn!(%error, "job recovery deferred");
         }
         let llm_configured = java && crate::llm::configured(&app).await;
@@ -169,11 +167,14 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     }
 }
 
-async fn cleanup_uploads(app: &App) {
+async fn cleanup_uploads(app: &App) -> anyhow::Result<()> {
+    let mut failed = false;
     if let Err(error) = crate::uploads::cleanup_expired(app).await {
+        failed = true;
         tracing::warn!(error=?error,"expired upload cleanup deferred");
     }
     if let Err(error) = crate::direct_uploads::cleanup_expired(app).await {
+        failed = true;
         tracing::warn!(error=?error,"S3 upload cleanup deferred");
     }
     if let Err(error) =
@@ -181,8 +182,11 @@ async fn cleanup_uploads(app: &App) {
             .execute(&app.db)
             .await
     {
+        failed = true;
         tracing::warn!(%error, "inactive worker cleanup deferred");
     }
+    anyhow::ensure!(!failed, "upload maintenance failed");
+    Ok(())
 }
 
 async fn recover_expired_jobs(app: &App) -> anyhow::Result<()> {

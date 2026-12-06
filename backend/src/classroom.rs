@@ -82,6 +82,17 @@ async fn set_member(
     {
         return Err(bad("成员角色或状态无效"));
     }
+    if !crate::rbac::legacy_manager(&app, user.id, class).await? {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT management_command_scoped($1,'members_bulk',$2,$3,true)",
+        )
+        .bind(user.id)
+        .bind(class)
+        .bind(json!({"rows":[{"username":username,"role":role,"status":status}]}))
+        .fetch_one(&app.db)
+        .await?;
+        return Ok(Json(json!({"id":target,"role":role,"status":status})));
+    }
     let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM classes WHERE id=$1")
         .bind(class)
         .fetch_one(&app.db)

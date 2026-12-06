@@ -435,7 +435,7 @@ async fn class_collections(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
-    let teacher = auth::class_access(&app, &user, class, true).await.is_ok();
+    let teacher = crate::rbac::legacy_manager(&app, user.id, class).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id JOIN users u ON u.id=c.owner_id WHERE cc.class_id=$1 AND NOT c.deleted AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
  .bind(class).bind(teacher).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))

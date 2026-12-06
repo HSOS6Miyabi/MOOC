@@ -16,7 +16,13 @@
 - 文件存储按提供商统计主文件逻辑容量、独立对象容量、回收站文件容量和去重节省容量。每日记录 UTC 日期，界面显示最近 90 天；预览文件、上传临时文件及等待删除的对象不计入主文件统计。
 - 媒体 Worker 对同一所有者、存储提供商、媒体类型和大小的候选文件进行 SHA-256 校验。相同内容保留独立资产记录及权限，共享物理对象；被替代的对象至少延迟一天清理，并在删除时检查剩余引用。
 - 回收站支持名称和所属位置搜索、跨页选择、批量恢复及管理员手动清理。永久清理沿用内容保留和文件引用检查；任务调度支持全局及分类暂停、恢复和等待任务的 -10 至 10 优先级。调度设置与清理操作写入审计日志。
-- 状态：已提交实现，待专项测试及界面检查。[PR #79](https://github.com/HSOS6Miyabi/MOOC/pull/79)。
+- 状态：已合并并验证。[PR #79](https://github.com/HSOS6Miyabi/MOOC/pull/79)，[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515562)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515564)、[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515579)全部通过。
+- 管理列表的移动端筛选、列显示设置和操作按钮适配 320px 与 390px 视口。[PR #81](https://github.com/HSOS6Miyabi/MOOC/pull/81) 已合并并通过 [完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47633422027) 和 [S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47633421999)，实际界面截图已核查。
+
+## 功能控制、邮件订阅与批量重新评分（2026-12-06）
+
+- 平台、教学班及个人功能设置遵循分级控制规则；邮件通知支持个人订阅偏好；教师可以对指定范围的作答批量重新评分。
+- 状态：已合并并验证。[PR #80](https://github.com/HSOS6Miyabi/MOOC/pull/80)，[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47631356724)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47631356726)、[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47631356843)全部通过。
 
 ## 教务管理（2026-12-05）
 
@@ -300,4 +306,5 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 全站文件管理：按文件名、编号、所有者、类型、状态及提供商查询，查看详情、当前及历史引用；提供重命名、下载、预览、回收文件恢复及永久清理。
 - 后台任务：支持跨页选择、批量取消和重试，逐项返回结果并记录操作日志。
 - 独立维护控制台：数据库在线备份、完整维护窗口备份、进度与历史、校验清单及选择性恢复到新目标。
-- 状态：待测试。验证范围包括 HTTP 权限、历史引用、批量任务状态与审计、真实数据库和文件恢复、对象存储及桌面和移动端界面。
+- 状态：已完成并通过集成测试。文件管理与批量任务通过权限、历史引用、文件状态、批量操作及审计测试；独立维护控制台通过 PostgreSQL、本地文件、S3 对象备份恢复、完整性校验、恢复目标隔离及服务重启后的任务恢复测试。主站与维护控制台通过桌面和移动端交互及布局检查。
+- 验证记录：[CI（18 项验证任务）](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719012)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719023)、[管理界面截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015/artifacts/15982863835)、[维护控制台截图与测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015/artifacts/15983067045)。

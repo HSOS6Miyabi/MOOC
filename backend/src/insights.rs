@@ -355,21 +355,21 @@ pub async fn schedule(app: Arc<App>) {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(60)
         .clamp(1, 60);
-    let mut interval = tokio::time::interval(Duration::from_secs(poll_seconds));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        interval.tick().await;
-        let classes = sqlx::query_scalar::<_,Uuid>("SELECT s.class_id FROM class_insight_settings s JOIN classes c ON c.id=s.class_id WHERE s.enabled AND NOT c.archived AND feature_enabled('insights',s.class_id) AND (s.last_scan_at IS NULL OR s.last_scan_at<now()-interval '5 minutes') ORDER BY s.last_scan_at NULLS FIRST LIMIT 100").fetch_all(&app.db).await;
-        match classes {
-            Ok(classes) => {
-                for class in classes {
-                    if let Err(error) = scan(&app, class, true).await {
-                        tracing::warn!(?error,%class,"learning insight scan failed");
-                    }
+        crate::scheduler::tick(&app, "learning_insights", poll_seconds as i32, async {
+            let classes = sqlx::query_scalar::<_,Uuid>("SELECT s.class_id FROM class_insight_settings s JOIN classes c ON c.id=s.class_id WHERE s.enabled AND NOT c.archived AND feature_enabled('insights',s.class_id) AND (s.last_scan_at IS NULL OR s.last_scan_at<now()-interval '5 minutes') ORDER BY s.last_scan_at NULLS FIRST LIMIT 100").fetch_all(&app.db).await?;
+            let mut failed = false;
+            for class in classes {
+                if let Err(error) = scan(&app, class, true).await {
+                    failed = true;
+                    tracing::warn!(?error,%class,"learning insight scan failed");
                 }
             }
-            Err(error) => tracing::warn!(?error, "learning insight schedule failed"),
-        }
+            anyhow::ensure!(!failed, "learning insight scan failed");
+            Ok(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 

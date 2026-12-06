@@ -234,7 +234,7 @@ async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
         return Err(forbidden());
     }
     let user = auth::current(app, headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(forbidden());
     }
     Ok(user)
@@ -389,6 +389,11 @@ struct Filters {
     search: Option<String>,
     filter: Option<String>,
     page: Option<i64>,
+    page_size: Option<i64>,
+    sort: Option<String>,
+    direction: Option<String>,
+    date_from: Option<chrono::NaiveDate>,
+    date_to: Option<chrono::NaiveDate>,
 }
 
 async fn records(
@@ -401,6 +406,13 @@ async fn records(
     let search: String = q.search.unwrap_or_default().chars().take(200).collect();
     let filter: String = q.filter.unwrap_or_default().chars().take(80).collect();
     let page = q.page.unwrap_or(1).clamp(1, 100000);
+    let page_size = q.page_size.unwrap_or(50).clamp(1, 500);
+    if q.date_from
+        .zip(q.date_to)
+        .is_some_and(|(from, to)| from > to)
+    {
+        return Err(bad("开始日期不能晚于结束日期"));
+    }
     let (from, item, predicate, order) = match kind.as_str() {
         "sessions" => (
             "sessions s JOIN users u ON u.id=s.user_id",
@@ -428,17 +440,54 @@ async fn records(
         ),
         _ => return Err(missing()),
     };
+    let (date_field, id_field) = match kind.as_str() {
+        "sessions" => ("s.created_at", "s.id"),
+        "tokens" => ("t.created_at", "t.id"),
+        "logins" => ("e.created_at", "e.id"),
+        _ => ("a.last_seen", "a.id"),
+    };
+    let sort = match (kind.as_str(), q.sort.as_deref().unwrap_or("")) {
+        ("sessions", "name") | ("tokens", "name") => Some("u.display_name"),
+        ("sessions", "ip") => Some("s.ip"),
+        ("sessions", "expires") => Some("s.expires_at"),
+        ("tokens", "token") => Some("t.name"),
+        ("tokens", "expires") => Some("t.expires_at"),
+        ("tokens", "read_only") => Some("t.read_only"),
+        ("logins", "name") => Some("e.username"),
+        ("logins", "outcome") => Some("e.outcome"),
+        ("logins", "ip") => Some("e.ip"),
+        ("alerts", "name") => Some("a.kind"),
+        ("alerts", "occurrences") => Some("a.occurrences"),
+        (_, "created") => Some(date_field),
+        _ => None,
+    };
+    let direction = if q.direction.as_deref() == Some("desc") {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    let order = sort
+        .map(|column| format!("{column} {direction} NULLS LAST,{id_field}"))
+        .unwrap_or_else(|| order.to_owned());
+    let predicate = format!(
+        "({predicate}) AND ($3::date IS NULL OR {date_field}>=($3::date::timestamp AT TIME ZONE 'UTC')) AND ($4::date IS NULL OR {date_field}<(($4::date+1)::timestamp AT TIME ZONE 'UTC'))"
+    );
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {from} WHERE {predicate}"))
         .bind(&search)
         .bind(&filter)
+        .bind(q.date_from)
+        .bind(q.date_to)
         .fetch_one(&app.db)
         .await?;
     let mut items: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT {item} FROM {from} WHERE {predicate} ORDER BY {order} LIMIT 50 OFFSET $3"
+        "SELECT {item} FROM {from} WHERE {predicate} ORDER BY {order} LIMIT $6 OFFSET $5"
     ))
     .bind(&search)
     .bind(&filter)
-    .bind((page - 1) * 50)
+    .bind(q.date_from)
+    .bind(q.date_to)
+    .bind((page - 1) * page_size)
+    .bind(page_size)
     .fetch_all(&app.db)
     .await?;
     if kind == "sessions" {
@@ -965,7 +1014,9 @@ async fn scheduled(app: &App) -> Result<()> {
 
 pub async fn schedule(app: Arc<App>) {
     loop {
-        if let Err(e) = scheduled(&app).await {
+        let result = scheduled(&app).await;
+        crate::scheduler::observe(&app, "security_maintenance", result.is_ok()).await;
+        if let Err(e) = result {
             tracing::error!(?e, "security maintenance failed");
         }
         tokio::time::sleep(Duration::from_secs(60)).await;

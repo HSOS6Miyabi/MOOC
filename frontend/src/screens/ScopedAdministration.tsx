@@ -1,0 +1,49 @@
+import {useEffect,useState} from 'react';
+import {request,type User,type ApiRequestPath} from '../lib/api';
+import {PageHeading,Panel,ErrorMessage,Tabs,Empty} from '../components/ui';
+import {AdminOverview} from './AdminOperations';
+import AdminReports from './AdminReports';
+import AiManagement from './AiManagement';
+import StorageSettings from '../components/StorageSettings';
+import {allows,useModuleFeatures} from '../lib/features';
+import {UserImportDialog,UserBulkDialog,BulkClassDialog,type SelectedAccount} from '../components/AcademicManagement';
+const sections=[
+ {id:'directory',label:'用户管理',code:'directory.read',path:'/admin/directory'},
+ {id:'classrooms',label:'教学班管理',code:'class.directory',path:'/admin/classrooms'},
+ {id:'overview',label:'运行概览',code:'system.overview',path:'/admin/overview'},
+ {id:'collections',label:'共享内容',code:'system.collections.read',path:'/admin/collections'},
+ {id:'jobs',label:'后台任务',code:'system.jobs.read',path:'/admin/jobs'},
+ {id:'audit',label:'操作日志',code:'system.audit.read',path:'/admin/audit'},
+ {id:'reports',label:'教学报表',code:'system.reports.read',path:'/admin/reports'},
+ {id:'announcements',label:'公告',code:'system.announcements.read',path:'/admin/announcements'},
+ {id:'security',label:'安全配置',code:'system.security.read',path:'/admin/security/policy'},
+ {id:'storage',label:'存储配置',code:'system.storage.read',path:'/admin/storage'},
+ {id:'runtime',label:'运行配置',code:'system.runtime.read',path:'/admin/runtime-settings'},
+ {id:'ai',label:'AI 服务',code:'system.ai.settings.read',path:'/admin/ai-settings'},
+ {id:'ai-management',label:'AI 模型与用量',code:'system.ai.read',path:'/admin/ai-management'},
+ {id:'smtp',label:'邮件服务',code:'system.smtp.read',path:'/admin/smtp'}
+] as const;
+const columns:Record<string,[string,string][]>={
+ directory:[['display_name','姓名'],['username','账号'],['department','院系'],['student_no','学号'],['enabled','启用状态']],
+ classrooms:[['name','教学班'],['owner','负责人'],['organization_name','所属机构'],['period_name','教学周期'],['students','学生人数']],
+ collections:[['name','名称'],['kind','类型'],['owner','负责人']],
+ jobs:[['kind','任务类型'],['status','状态'],['priority','优先级'],['created_at','创建时间']],
+ audit:[['action','操作'],['actor','操作者'],['created_at','时间']],
+ reports:[['name','名称'],['status','状态'],['created_at','时间']],
+ announcements:[['title','标题'],['created_at','发布时间']]
+};
+export default function ScopedAdministration({user,onOpenClass}:{user:User;onOpenClass:(id:string)=>void}){
+ const codes=user.permission_codes??[],has=(code:string)=>codes.includes(code);
+ const features=useModuleFeatures();
+ const available=sections.filter(s=>has(s.code)&&(!['collections','reports'].includes(s.id)||allows(features.data,s.id==='collections'?'content':'reports')));
+ const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
+ const [tab,setTab]=useState<string>(available[0]?.id??'operations'),[query,setQuery]=useState(''),[page,setPage]=useState(1),[data,setData]=useState<any>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[selected,setSelected]=useState<SelectedAccount[]>([]),[dialog,setDialog]=useState('');
+ const current=available.find(s=>s.id===tab);
+ const dedicated=tab==='overview'||tab==='reports'&&has('system.reports.write')&&has('class.directory')||tab==='storage'&&has('system.storage.write')||tab==='ai-management'&&has('system.ai.write');
+ useEffect(()=>{if(!current&&available.length)setTab(available[0].id);},[current,available.map(s=>s.id).join(',')]);
+ useEffect(()=>{if(!current||dedicated){setData(null);return;}const controller=new AbortController();setData(null);setError('');void request((current.path+'?page='+page+'&page_size=50&search='+encodeURIComponent(query)) as ApiRequestPath,'GET',undefined,controller.signal).then(setData).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[current?.path,page,query,refresh,dedicated]);
+ const done=()=>{setDialog('');setSelected([]);setRefresh(x=>x+1);};
+ const rows=Array.isArray(data)?data:Array.isArray(data?.items)?data.items:null;
+ const fields=columns[tab]??[['name','名称'],['status','状态'],['created_at','时间']];
+ return <><PageHeading eyebrow="ADMINISTRATION" title="授权管理" description="按已分配角色及管理范围办理业务。"/><ErrorMessage message={error}/><Panel><div className="actions">{has('directory.import')&&<button onClick={()=>setDialog('import')}>导入用户</button>}{has('directory.write')&&selected.length>0&&<button onClick={()=>setDialog('bulk')}>修改选中的 {selected.length} 个用户</button>}{has('class.create')&&<button onClick={()=>setDialog('class')}>创建教学班</button>}</div>{available.length>0&&<Tabs wrap disabled={busy} value={tab} onChange={v=>{if(dirty&&!window.confirm('当前页面有未保存的修改，是否离开？'))return;setDirty(false);setTab(v);setPage(1);setQuery('');setSelected([]);}} tabs={available.map(s=>({id:s.id,label:s.label}))}/>} {current&&!dedicated&&<><div className="section-actions"><label>搜索<input value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/></label><button className="secondary" onClick={()=>setRefresh(x=>x+1)}>刷新</button></div>{rows?<><div className="table-scroll"><table><thead><tr>{tab==='directory'&&has('directory.write')&&<th>选择</th>}{fields.map(([key,label])=><th key={key}>{label}</th>)}{tab==='classrooms'&&<th>操作</th>}</tr></thead><tbody>{rows.map((r:any,i:number)=><tr key={r.id??i}>{tab==='directory'&&has('directory.write')&&<td><input type="checkbox" aria-label={'选择 '+r.username} disabled={r.id===user.id||r.platform_role==='admin'} checked={selected.some(s=>s.id===r.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,{id:r.id,username:r.username,display_name:r.display_name,expected_role:r.platform_role,expected_enabled:r.enabled}]:old.filter(s=>s.id!==r.id))}/></td>}{fields.map(([key])=><td key={key}>{typeof r[key]==='boolean'?(r[key]?'是':'否'):String(r[key]??'—')}</td>)}{tab==='classrooms'&&<td><button className="text-button" onClick={()=>onOpenClass(r.id)}>进入教学班</button></td>}</tr>)}</tbody></table></div>{rows.length===0&&<Empty>没有符合条件的记录。</Empty>}{typeof data?.total==='number'&&<div className="actions"><button className="secondary" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>第 {page} 页 · 共 {data.total} 条</span><button className="secondary" disabled={page*50>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}</>:data?<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(data,null,2)}</pre>:!error&&<p role="status">正在加载…</p>}</>}</Panel>{current&&dedicated&&tab==='overview'&&<AdminOverview/>}{current&&dedicated&&tab==='reports'&&<AdminReports/>}{current&&dedicated&&tab==='storage'&&<StorageSettings/>}{current&&dedicated&&tab==='ai-management'&&<AiManagement onDirtyChange={setDirty} onBusyChange={setBusy}/>}{dialog==='import'&&<UserImportDialog onClose={()=>setDialog('')} onDone={done}/>}{dialog==='bulk'&&<UserBulkDialog delegated accounts={selected} onClose={()=>setDialog('')} onDone={done}/>}{dialog==='class'&&<BulkClassDialog delegated admin onClose={()=>setDialog('')} onDone={done}/>}</>;
+}

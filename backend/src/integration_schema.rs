@@ -93,6 +93,21 @@ pub fn enrich(spec: &mut Value) {
         } else {
             json!(["admin", "teacher"])
         };
+        if let Some((code, kind)) =
+            include_str!("authorization_routes.tsv")
+                .lines()
+                .find_map(|line| {
+                    let mut fields = line.split('\t');
+                    let verb = fields.next()?;
+                    let route = fields.next()?;
+                    let code = fields.next()?;
+                    let kind = fields.next()?;
+                    (verb == method && route == path).then_some((code, kind))
+                })
+        {
+            op["x-delegated-permission"] = json!(code);
+            op["x-permission-scope"] = json!(kind);
+        }
         let (properties, required) = fields(columns[2]);
         if !properties.is_empty() {
             let mime = if path == "/assets" || path.ends_with("/import-code") {
@@ -117,7 +132,9 @@ pub fn enrich(spec: &mut Value) {
                 let name = p["name"].as_str().unwrap_or("");
                 p["schema"] = if name == "position" || path == "/notifications/{id}/read" {
                     json!({"type":"integer","minimum":0})
-                } else if name == "token" {
+                } else if name == "token"
+                    || (name == "key" && path.starts_with("/admin/scheduled-tasks/"))
+                {
                     json!({"type":"string"})
                 } else {
                     json!({"type":"string","format":"uuid"})
