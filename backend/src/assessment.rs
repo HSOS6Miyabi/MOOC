@@ -1804,7 +1804,9 @@ async fn batch_regrade(
         .bind(json!({"assessment_id":id,"attempt_ids":selected,"regraded":regraded,"skipped":skipped,"queued_jobs":queued}))
         .execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(json!({"regraded":regraded,"skipped":skipped,"queued_jobs":queued})))
+    Ok(Json(
+        json!({"regraded":regraded,"skipped":skipped,"queued_jobs":queued}),
+    ))
 }
 
 async fn event(

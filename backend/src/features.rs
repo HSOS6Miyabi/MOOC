@@ -162,11 +162,19 @@ fn classify(parts: &[&str]) -> Option<&'static str> {
         ["classes", _, "assessments" | "questions", ..]
         | ["assessments", ..]
         | ["attempts", ..] => "assessments",
-        ["classes", _, "statistics" | "assessment-statistics" | "gradebook" | "grade-calculation", ..] => {
-            "statistics"
-        }
+        [
+            "classes",
+            _,
+            "statistics" | "assessment-statistics" | "gradebook" | "grade-calculation",
+            ..,
+        ] => "statistics",
         ["classes", _, "insights", ..] => "insights",
-        ["classes", _, "assistant" | "assistant-conversations" | "assistant-usage" | "dify", ..]
+        [
+            "classes",
+            _,
+            "assistant" | "assistant-conversations" | "assistant-usage" | "dify",
+            ..,
+        ]
         | ["assistant", ..] => "assistant",
         ["classes", _, "teaching-drafts" | "teaching-render", ..] => "teaching",
         ["classes", _, "construction", ..] => "construction",
@@ -225,8 +233,14 @@ mod tests {
     fn course_routes_resolve_to_modules() {
         assert_eq!(classify(&["classes", "id", "features"]), None);
         assert_eq!(classify(&["classes", "id", "comments"]), Some("discussion"));
-        assert_eq!(classify(&["assessments", "id", "regrade"]), Some("assessments"));
-        assert_eq!(classify(&["assessments", "id", "evaluation"]), Some("evaluation"));
+        assert_eq!(
+            classify(&["assessments", "id", "regrade"]),
+            Some("assessments")
+        );
+        assert_eq!(
+            classify(&["assessments", "id", "evaluation"]),
+            Some("evaluation")
+        );
         assert_eq!(classify(&["attempts", "id", "grade"]), Some("assessments"));
         assert_eq!(classify(&["admin", "features"]), None);
         assert!(validate(&BTreeMap::from([("discussion".into(), false)]), true).is_ok());

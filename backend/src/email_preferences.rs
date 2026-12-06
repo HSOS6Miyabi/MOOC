@@ -18,7 +18,10 @@ const KINDS: &[&str] = &[
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
-        .route("/admin/email-preferences", get(admin_read).patch(admin_save))
+        .route(
+            "/admin/email-preferences",
+            get(admin_read).patch(admin_save),
+        )
         .route("/me/email-preferences", get(user_read).patch(user_save))
 }
 
@@ -43,9 +46,14 @@ async fn read(app: &App, user: Uuid) -> Result<Value> {
     for &kind in KINDS {
         system_flags.insert(kind, enabled(&system, kind));
         user_flags.insert(kind, enabled(&personal, kind));
-        effective.insert(kind, smtp && enabled(&system, kind) && enabled(&personal, kind));
+        effective.insert(
+            kind,
+            smtp && enabled(&system, kind) && enabled(&personal, kind),
+        );
     }
-    Ok(json!({"system":system_flags,"personal":user_flags,"effective":effective,"smtp_enabled":smtp}))
+    Ok(
+        json!({"system":system_flags,"personal":user_flags,"effective":effective,"smtp_enabled":smtp}),
+    )
 }
 
 async fn admin_read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
