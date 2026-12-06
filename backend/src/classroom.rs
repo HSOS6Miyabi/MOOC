@@ -93,15 +93,28 @@ async fn set_member(
         .await?;
         return Ok(Json(json!({"id":target,"role":role,"status":status})));
     }
-    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM classes WHERE id=$1")
+    let mut tx = app.db.begin().await?;
+    let owner: Uuid = sqlx::query_scalar(
+        "SELECT owner_id FROM classes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(class)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(forbidden)?;
+    let manager: bool = sqlx::query_scalar("SELECT authorization_legacy_manager($1,$2)")
+        .bind(user.id)
         .bind(class)
-        .fetch_one(&app.db)
+        .fetch_one(&mut *tx)
         .await?;
+    if !manager {
+        return Err(forbidden());
+    }
     if target == owner && (role != "teacher" || status != "active") {
         return Err(bad("不能移除或降级教学班所有者"));
     }
     sqlx::query("INSERT INTO members(class_id,user_id,role,status) VALUES($1,$2,$3,$4) ON CONFLICT(class_id,user_id) DO UPDATE SET role=$3,status=$4")
-      .bind(class).bind(target).bind(role).bind(status).execute(&app.db).await?;
+      .bind(class).bind(target).bind(role).bind(status).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({"id":target,"role":role,"status":status})))
 }
 
@@ -188,7 +201,7 @@ async fn join(
         ));
     }
     let mut tx = app.db.begin().await?;
-    let invite=sqlx::query("SELECT i.class_id,i.approval,c.archived FROM invites i JOIN classes c ON c.id=i.class_id WHERE i.token=$1 AND c.deleted_at IS NULL AND i.enabled AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.max_uses IS NULL OR i.uses<i.max_uses) FOR UPDATE OF i FOR SHARE OF c")
+    let invite=sqlx::query("SELECT i.class_id,i.approval,c.archived,(i.max_uses IS NULL OR i.uses<i.max_uses) AS has_capacity FROM invites i JOIN classes c ON c.id=i.class_id WHERE i.token=$1 AND c.deleted_at IS NULL AND i.enabled AND (i.expires_at IS NULL OR i.expires_at>now()) FOR UPDATE OF i FOR SHARE OF c")
       .bind(&token).fetch_optional(&mut *tx).await?.ok_or(bad("入班链接已失效或人数已满"))?;
     if invite.get::<bool, _>("archived") {
         return Err(bad("教学班已归档"));
@@ -208,14 +221,34 @@ async fn join(
     if existing.as_deref() == Some("active") || existing.as_deref() == Some("pending") {
         return Ok(Json(json!({"class_id":class,"status":existing})));
     }
-    sqlx::query("INSERT INTO members(class_id,user_id,role,status) VALUES($1,$2,'student',$3) ON CONFLICT(class_id,user_id) DO UPDATE SET role='student',status=$3")
-      .bind(class).bind(user.id).bind(status).execute(&mut *tx).await?;
-    sqlx::query("UPDATE invites SET uses=uses+1 WHERE token=$1")
-        .bind(token)
-        .execute(&mut *tx)
-        .await?;
+    if !invite.get::<bool, _>("has_capacity") {
+        return Err(bad("入班链接已失效或人数已满"));
+    }
+    let joined: Option<String> = sqlx::query_scalar(
+        "INSERT INTO members(class_id,user_id,role,status) VALUES($1,$2,'student',$3)
+         ON CONFLICT(class_id,user_id) DO UPDATE SET role='student',status=EXCLUDED.status
+         WHERE members.status='removed' RETURNING status",
+    )
+    .bind(class)
+    .bind(user.id)
+    .bind(status)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let actual_status = if let Some(joined) = joined {
+        sqlx::query("UPDATE invites SET uses=uses+1 WHERE token=$1")
+            .bind(token)
+            .execute(&mut *tx)
+            .await?;
+        joined
+    } else {
+        sqlx::query_scalar("SELECT status FROM members WHERE class_id=$1 AND user_id=$2")
+            .bind(class)
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?
+    };
     tx.commit().await?;
-    Ok(Json(json!({"class_id":class,"status":status})))
+    Ok(Json(json!({"class_id":class,"status":actual_status})))
 }
 
 async fn users(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {

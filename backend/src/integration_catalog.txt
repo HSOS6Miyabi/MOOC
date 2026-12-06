@@ -1,5 +1,5 @@
 GET /me|Read the authenticated account and current access mode||
-GET /classes|List teaching classes visible to the account. Use returned IDs for subsequent operations.||
+GET /classes|List teaching classes visible to the account. Use returned IDs for subsequent operations. Specify page_size (1-500) and follow next_offset until null for large directories; omit page_size for the complete list.||page_size:integer,offset:integer
 POST /classes|Create a teaching class owned by the current staff member|name:string!,description:string|
 GET /classes/{id}|Read a teaching class and the current member role||
 PATCH /classes/{id}/settings|Update class name, description and archive status|name:string!,description:string,archived:boolean|
@@ -51,7 +51,7 @@ GET /classes/{class}/teaching-drafts/{draft}|Read a teaching draft and its revis
 PATCH /classes/{class}/teaching-drafts/{draft}|Edit a draft using the current revision|title:string!,body:string!,version:integer!|
 DELETE /classes/{class}/teaching-drafts/{draft}|Move an unapplied draft to the recycle bin using its revision|version:integer!|
 POST /classes/{class}/teaching-drafts/{draft}/apply|Apply a reviewed draft to its target; confirm the changes first|confirmed:boolean!,version:integer!,collection_id:uuid,chapter:string,title:string|
-GET /collections|List accessible shared content collections||include_deleted:boolean,class_id:uuid
+GET /collections|List accessible shared content collections. Specify page_size (1-500) and follow next_offset until null for large directories; omit page_size for the complete list.||include_deleted:boolean,class_id:uuid,page_size:integer,offset:integer
 POST /collections|Create a shared content collection|name:string!,kind:string!,description:string|
 PATCH /collections/{id}|Update or delete/restore a shared collection. For updates supply the current name and publication state.|name:string,description:string,published:boolean,deleted:boolean|
 GET /collections/{id}/collaborators|List collection collaborators||
