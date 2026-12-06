@@ -420,20 +420,11 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
     ) || matches!(
         (method, suffix),
         ("post", "/collections" | "/assessments" | "/faq")
-            | ("patch", "/assistant" | "/insights/alerts/{alert}")
+            | ("patch", "/assistant" | "/insights/alerts/{alert}" | "/features")
     )
 }
 
 fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
-    let all: Vec<Value> = memberships
-        .iter()
-        .map(|row| row["class_id"].clone())
-        .collect();
-    let managed: Vec<Value> = memberships
-        .iter()
-        .filter(|row| row["role"] == "teacher")
-        .map(|row| row["class_id"].clone())
-        .collect();
     spec["paths"]
         .as_object_mut()
         .unwrap()
@@ -446,7 +437,19 @@ fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
             };
             methods.as_object_mut().unwrap().retain(|method, op| {
                 let manages = manager_operation(method, suffix);
-                let ids = if manages { &managed } else { &all };
+                let module = crate::features::module_for_path(path);
+                let ids: Vec<Value> = memberships
+                    .iter()
+                    .filter(|row| !manages || row["role"] == "teacher")
+                    .filter(|row| {
+                        module.is_none_or(|key| {
+                            row["enabled_modules"].as_array().is_none_or(|modules| {
+                                modules.iter().any(|module| module.as_str() == Some(key))
+                            })
+                        })
+                    })
+                    .map(|row| row["class_id"].clone())
+                    .collect();
                 if ids.is_empty() {
                     return false;
                 }
@@ -482,10 +485,25 @@ pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
     spec["info"]["x-logo"] = json!({"url":format!("{}{}",app.public_url.trim_end_matches('/'),branding["logo_url"].as_str().filter(|value| !value.is_empty()).unwrap_or("/favicon.svg"))});
     spec["x-smartcourse-guide"] = json!(branded_guide_for_role(&user.platform_role, site_name));
     spec["servers"] = json!([{"url":format!("{}/api/v1",app.public_url.trim_end_matches('/'))}]);
+    let keys = crate::features::module_keys();
+    let enabled: Vec<String> = sqlx::query_scalar(
+        "SELECT key FROM unnest($1::text[]) AS modules(key) WHERE feature_enabled(key)",
+    )
+    .bind(&keys)
+    .fetch_all(&app.db)
+    .await?;
+    spec["paths"].as_object_mut().unwrap().retain(|path, _| {
+        crate::features::module_for_path(path)
+            .is_none_or(|key| enabled.iter().any(|module| module == key))
+    });
     let classes: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('class_id',class_id,'role',role) FROM members WHERE user_id=$1 AND status='active' ORDER BY class_id",
+        "SELECT jsonb_build_object('class_id',m.class_id,'role',m.role,'enabled_modules',
+            (SELECT COALESCE(jsonb_agg(key),'[]'::jsonb) FROM unnest($2::text[]) AS modules(key)
+             WHERE feature_enabled(key,m.class_id)))
+         FROM members m WHERE m.user_id=$1 AND m.status='active' ORDER BY m.class_id",
     )
     .bind(user.id)
+    .bind(&keys)
     .fetch_all(&app.db)
     .await?;
     if user.platform_role != "admin" {

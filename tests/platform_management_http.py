@@ -349,6 +349,8 @@ def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix
     check(sql(f"SELECT count(*) FROM jobs WHERE kind='judge' AND payload->>'attempt_id'='{second}' AND payload->>'generation'='2'") == "1", "new judge job carries updated grading revision")
     check(sql(f"SELECT grading_revision FROM attempts WHERE id='{foreign}'") == "1", "foreign assessment unchanged")
     check(sql(f"SELECT count(*) FROM audit_log WHERE action='batch_regrade' AND details->>'assessment_id'='{assessment}'") == "2", "successful batch operations audited")
+    audit = api("admin", "GET", "/admin/audit?search=batch_regrade")
+    check(any(item["details"].get("assessment_id") == assessment for item in audit["items"]), "batch regrade details visible to administrator")
 
 
 if __name__ == "__main__":

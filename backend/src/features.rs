@@ -153,6 +153,15 @@ pub async fn require(app: &App, key: &str, class: Option<Uuid>) -> Result<()> {
     }
 }
 
+pub(crate) fn module_keys() -> Vec<&'static str> {
+    MODULES.iter().map(|(key, _, _)| *key).collect()
+}
+
+pub(crate) fn module_for_path(path: &str) -> Option<&'static str> {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    classify(&parts)
+}
+
 fn classify(parts: &[&str]) -> Option<&'static str> {
     Some(match parts {
         ["classes", _, "collections" | "items" | "progress", ..]
