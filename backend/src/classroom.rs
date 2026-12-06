@@ -4,7 +4,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, patch, post},
 };
@@ -251,13 +251,18 @@ async fn join(
     Ok(Json(json!({"class_id":class,"status":actual_status})))
 }
 
-async fn users(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+async fn users(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(query): Query<crate::domain::DirectoryQuery>,
+) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     if user.platform_role != "admin" {
         return Err(forbidden());
     }
-    let rows:Vec<auth::User>=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users ORDER BY username LIMIT 1000").fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let (limit, offset) = crate::domain::directory_page(query.page_size, query.offset)?;
+    let rows:Vec<auth::User>=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users ORDER BY username,id LIMIT $1 OFFSET $2").bind(limit).bind(offset).fetch_all(&app.db).await?;
+    Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
 
 async fn update_role(

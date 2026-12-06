@@ -70,6 +70,12 @@ pub fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct DirectoryQuery {
+    pub page_size: Option<i64>,
+    pub offset: Option<i64>,
+}
+
 pub fn directory_page(page_size: Option<i64>, offset: Option<i64>) -> Result<(Option<i64>, i64)> {
     let offset = offset.unwrap_or(0);
     if page_size.is_some_and(|size| !(1..=500).contains(&size))
@@ -80,7 +86,11 @@ pub fn directory_page(page_size: Option<i64>, offset: Option<i64>) -> Result<(Op
     Ok((page_size.map(|size| size + 1), offset))
 }
 
-pub fn directory_result(mut rows: Vec<Value>, limit: Option<i64>, offset: i64) -> Value {
+pub fn directory_result<T: serde::Serialize>(
+    mut rows: Vec<T>,
+    limit: Option<i64>,
+    offset: i64,
+) -> Value {
     let next_offset = limit.and_then(|limit| {
         if rows.len() as i64 >= limit {
             rows.truncate((limit - 1) as usize);
@@ -240,7 +250,7 @@ mod tests {
             json!({"items":[1,2,3],"next_offset":null})
         );
         assert_eq!(
-            directory_result(vec![], Some(3), 10),
+            directory_result(Vec::<serde_json::Value>::new(), Some(3), 10),
             json!({"items":[],"next_offset":null})
         );
     }
