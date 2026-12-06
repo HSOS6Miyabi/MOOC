@@ -24,4 +24,5 @@ CREATE OR REPLACE VIEW asset_retention_content_roots AS
     UNION ALL SELECT ref.id FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id
         CROSS JOIN LATERAL retention_link_assets(m.content) AS ref(id) WHERE c.purged_at IS NULL
     UNION ALL SELECT ref.id FROM system_settings s CROSS JOIN LATERAL retention_link_assets(s.value::text) AS ref(id)
+    UNION ALL SELECT asset_id FROM course_template_assets
     UNION ALL SELECT avatar_asset_id FROM users WHERE avatar_asset_id IS NOT NULL;

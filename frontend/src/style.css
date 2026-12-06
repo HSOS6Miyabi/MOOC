@@ -729,6 +729,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 @media(max-width:760px){.branding-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}.branding-sections button{padding:8px 6px;font-size:12px;min-height:40px}.site-breadcrumb-desktop,.site-description-desktop{display:none}.site-breadcrumb-mobile,.site-description-mobile{display:inline}.site-description-mobile{display:block;margin-bottom:12px}.site-breadcrumb{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.intro .site-brand-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}}
 @media(max-width:420px){.intro{padding:22px 20px}.intro .site-login-title{margin:18px 0 10px;font-size:clamp(25px,7vw,32px)}.intro .site-description{line-height:1.65;margin-bottom:12px}.intro .site-logo{width:42px;height:42px}.intro .site-login-badge{font-size:12px}.login-form{padding:26px 20px}.login-form h2{font-size:24px}.login-form>form>svg{margin-bottom:10px}.login-form .site-description{line-height:1.6}}
 
+
+.identity-binding-list{display:grid;gap:8px;margin:12px 0}.identity-binding-list>div{display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:10px;padding:10px 12px;background:#f4f7fb;border-radius:8px}.identity-binding-list dt{font-weight:600;color:#40556d}.identity-binding-list dd{margin:0;overflow-wrap:anywhere}.report-metrics{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.report-metrics strong{font-variant-numeric:tabular-nums}.report-table th button{padding:0;white-space:nowrap}.report-table td{overflow-wrap:anywhere}.report-table-tools label{max-width:320px;min-width:160px}.report-table-tools input{width:100%}@media(max-width:760px){.report-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.identity-binding-list>div{grid-template-columns:minmax(0,1fr)}.report-table-tools label{max-width:none;width:100%}}
 /* Platform administration and personal notifications */
 .notification-list{display:grid;gap:0}
 .notification-entry{padding:1rem 0;border-bottom:1px solid var(--border,#e2e8f0)}
@@ -758,7 +760,6 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .grade-level-row button{align-self:end;min-height:38px}
 @media(max-width:1000px){.announcement-audience{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.grade-level-row{gap:8px}.grade-level-row label{font-size:.75rem}.grade-level-row button{padding:8px 6px}.notification-entry .section-actions{gap:8px}.notification-entry .section-actions>button{min-height:38px}}
-
 
 /* User identity and avatar editing */
 .user-avatar{display:inline-grid;place-items:center;position:relative;overflow:hidden;flex:none;vertical-align:middle;line-height:1;font-weight:600;isolation:isolate}
