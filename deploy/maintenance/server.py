@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import threading
 import uuid
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = pathlib.Path(os.environ.get("MAINTENANCE_ROOT", ".local/maintenance")).resolve()
@@ -23,6 +25,8 @@ IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
 LOCK = threading.RLock()
 COMPONENTS = {"database", "local", "objects"}
 CHUNK = 1024 * 1024
+PAGE_SIZE = 20
+MANIFEST_SUMMARIES = {}
 
 
 class Problem(Exception):
@@ -155,16 +159,34 @@ def load_manifest(path):
 
 
 def backups():
-    output = []
-    for path in (ROOT / "backups").iterdir():
-        if IDENTIFIER.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
+    # Only the history summary is cached; restore always rereads the manifest
+    # and verifies the selected files. Large manifests need not be parsed every poll.
+    with LOCK:
+        output, seen = [], set()
+        for path in (ROOT / "backups").iterdir():
+            if not IDENTIFIER.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
+                continue
+            seen.add(path)
+            try:
+                info = (path / "manifest.json").lstat()
+                fingerprint = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
+            except OSError:
+                fingerprint = None
+            cached = MANIFEST_SUMMARIES.get(path)
+            if cached is not None and cached[0] == fingerprint:
+                output.append(cached[1])
+                continue
             try:
                 data = load_manifest(path)
-                output.append({**{k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")}, "valid": True})
+                summary = {**{k: data[k] for k in ("id", "created_at", "components", "bytes", "file_count")}, "valid": True}
             except Problem as error:
-                output.append({"id": path.name, "created_at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat(),
-                               "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error)})
-    return sorted(output, key=lambda b: b["created_at"], reverse=True)
+                summary = {"id": path.name, "created_at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat(),
+                           "components": [], "bytes": 0, "file_count": 0, "valid": False, "error": str(error)}
+            MANIFEST_SUMMARIES[path] = (fingerprint, summary)
+            output.append(summary)
+        for path in set(MANIFEST_SUMMARIES) - seen:
+            del MANIFEST_SUMMARIES[path]
+        return sorted(output, key=lambda b: b["created_at"], reverse=True)
 
 
 def object_client(provider):
@@ -436,7 +458,204 @@ def execute(job):
             save_job(job, status="failed", phase="failed", error=str(error) if isinstance(error, Problem) else "维护操作失败，请检查服务日志。")
 
 
-def start(body):
+def schedule_config():
+    path = ROOT / "schedule.json"
+    default = {"enabled": False, "frequency": "daily", "time": "02:00",
+               "timezone": "UTC", "weekday": 0, "revision": "0", "next_run_at": None,
+               "last_job_id": None}
+    if not path.exists():
+        return default
+    raw = None
+    try:
+        raw = path.read_bytes()
+        config = json.loads(raw)
+        if (not isinstance(config, dict) or type(config.get("enabled")) is not bool
+                or config.get("frequency") not in ("daily", "weekly")
+                or not isinstance(config.get("time"), str)
+                or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", config["time"])
+                or not isinstance(config.get("timezone"), str) or len(config["timezone"]) > 80
+                or type(config.get("weekday")) is not int or not 0 <= config["weekday"] <= 6
+                or not isinstance(config.get("revision"), str)):
+            raise ValueError("invalid schedule")
+        ZoneInfo(config["timezone"])
+        due = config.get("next_run_at")
+        if config["enabled"]:
+            if not isinstance(due, str) or datetime.datetime.fromisoformat(due).utcoffset() is None:
+                raise ValueError("invalid next run")
+        elif due is not None:
+            raise ValueError("disabled schedule has next run")
+        return config
+    except (OSError, ValueError, TypeError, ZoneInfoNotFoundError):
+        # A damaged schedule must not block manual backup or disaster recovery.
+        # Disable dispatch until an administrator explicitly saves a new plan.
+        default.update(revision="invalid-" + hashlib.sha256(raw or b"").hexdigest(),
+                       error="定时备份计划损坏，已暂停自动执行。请重新保存计划。")
+        return default
+
+
+def next_schedule(config, instant):
+    zone = ZoneInfo(config["timezone"])
+    hour, minute = map(int, config["time"].split(":"))
+    local_date = instant.astimezone(zone).date()
+    for offset in range(15):
+        date = local_date + datetime.timedelta(days=offset)
+        if config["frequency"] == "weekly" and date.weekday() != config["weekday"]:
+            continue
+        # Execute once on the first occurrence of an ambiguous local time.
+        local = datetime.datetime.combine(date, datetime.time(hour, minute), zone)
+        candidate = local.astimezone(datetime.timezone.utc)
+        # Skip times that do not exist during a daylight-saving transition.
+        if candidate.astimezone(zone).replace(tzinfo=None) != local.replace(tzinfo=None):
+            continue
+        if candidate > instant:
+            return candidate.isoformat()
+    raise Problem("无法计算下一次备份时间。")
+
+
+def actor_id(value):
+    if not isinstance(value, str):
+        raise Problem("操作人编号无效。")
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise Problem("操作人编号无效。") from None
+
+
+def update_schedule(body, actor=None):
+    enabled, frequency = body.get("enabled"), body.get("frequency")
+    clock, zone, weekday = body.get("time"), body.get("timezone"), body.get("weekday")
+    if type(enabled) is not bool or frequency not in ("daily", "weekly"):
+        raise Problem("备份周期无效。")
+    if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
+        raise Problem("备份时间须为 HH:MM 格式。")
+    if not isinstance(zone, str) or len(zone) > 80 or not re.fullmatch(r"[A-Za-z0-9_+/-]+", zone):
+        raise Problem("时区无效，请使用 IANA 时区名称。")
+    try:
+        ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise Problem("时区无效，请使用 IANA 时区名称。") from None
+    if type(weekday) is not int or not 0 <= weekday <= 6:
+        raise Problem("星期无效。")
+    with LOCK:
+        previous = schedule_config()
+        if body.get("revision") != previous["revision"]:
+            raise Problem("备份计划已被修改，请刷新后重试。")
+        values = dict(enabled=enabled, frequency=frequency, time=clock, timezone=zone, weekday=weekday)
+        if not previous.get("error") and all(previous.get(k) == v for k, v in values.items()):
+            return previous
+        config = dict(previous, **values)
+        config.pop("error", None)
+        config.update(revision=uuid.uuid4().hex, updated_at=now(), updated_by=actor)
+        config["next_run_at"] = next_schedule(config, datetime.datetime.now(datetime.timezone.utc)) if enabled else None
+        atomic_json(ROOT / "schedule.json", config)
+        return config
+
+
+def launch(job):
+    save_job(job, status="running", phase="prepare", progress=0, started_at=now())
+    threading.Thread(target=execute, args=(job,), daemon=True).start()
+    return dict(job)
+
+
+def new_job(kind, selected, source, actor=None, backup_id=None, identifier=None):
+    return {"id": identifier or uuid.uuid4().hex, "kind": kind, "backup_id": backup_id,
+            "components": sorted(selected), "source": source, "requested_by": actor,
+            "status": "planned", "phase": "awaiting_maintenance", "progress": 0,
+            "created_at": now(), "updated_at": now()}
+
+
+def ensure_idle():
+    if any(j["status"] == "running" for j in jobs()):
+        raise Problem("已有维护任务正在执行。")
+
+
+def pending_plan():
+    return next((j for j in jobs() if j["status"] == "planned"), None)
+
+
+def request_full_backup(actor):
+    with LOCK:
+        if pending_plan():
+            raise Problem("已有待执行的完整备份申请。")
+        job = new_job("backup", COMPONENTS, "main", actor)
+        save_job(job)
+        return dict(job)
+
+
+def change_plan(body, action, actor=None):
+    with LOCK:
+        job = pending_plan()
+        if not job or body.get("id") != job["id"]:
+            raise Problem("完整备份申请已变更，请刷新。")
+        if action == "cancel":
+            save_job(job, status="cancelled", phase="cancelled", cancelled_by=actor)
+            return dict(job)
+        if body.get("confirm") != "FULL_BACKUP":
+            raise Problem("请确认已停止所有应用服务和外部对象存储写入。")
+        ensure_idle()
+        # Keep the request pending if the deployment has not been stopped yet.
+        try:
+            idle_source()
+        except Problem:
+            raise
+        except Exception as error:
+            print(f"Maintenance connection check failed: {type(error).__name__}", flush=True)
+            raise Problem("无法检查数据库连接，请确认数据库服务正常运行。") from None
+        return launch(job)
+
+
+def scheduled_tick(instant=None):
+    instant = instant or datetime.datetime.now(datetime.timezone.utc)
+    with LOCK:
+        config = schedule_config()
+        if not config["enabled"] or not config["next_run_at"]:
+            return
+        due = datetime.datetime.fromisoformat(config["next_run_at"])
+        if due > instant:
+            return
+        # The ID identifies one occurrence even if the service restarts between
+        # publishing a task record and advancing the next run.
+        identifier = uuid.uuid5(uuid.NAMESPACE_URL, "smartcourse-backup:" + config["revision"] + ":" + config["next_run_at"]).hex
+        path = ROOT / "jobs" / (identifier + ".json")
+        if not path.exists():
+            if any(j["status"] == "running" for j in jobs()):
+                return
+            job = new_job("backup", {"database"}, "scheduled", identifier=identifier)
+            job["scheduled_at"] = config["next_run_at"]
+            launch(job)
+        config.update(next_run_at=next_schedule(config, instant), last_job_id=identifier)
+        atomic_json(ROOT / "schedule.json", config)
+
+
+def scheduler(stop):
+    while not stop.is_set():
+        try:
+            scheduled_tick()
+        except Exception as error:
+            print(f"Backup scheduler deferred: {type(error).__name__}", flush=True)
+        stop.wait(5)
+
+
+def maintenance_state(backup_page=None, job_page=None):
+    with LOCK:
+        records, history = backups(), jobs()
+        active = [j for j in history if j["status"] == "running"]
+        plan = next((j for j in history if j["status"] == "planned"), None)
+        result = {"schedule": schedule_config(), "active": active, "plan": plan,
+                  "metrics": {"backup_count": sum(b["valid"] for b in records),
+                              "backup_bytes": sum(b["bytes"] for b in records if b["valid"]),
+                              "invalid_count": sum(not b["valid"] for b in records),
+                              "running": len(active)},
+                  "backup_total": len(records), "job_total": len(history)}
+        if backup_page is not None:
+            records = records[(backup_page - 1) * PAGE_SIZE:backup_page * PAGE_SIZE]
+        if job_page is not None:
+            history = history[(job_page - 1) * PAGE_SIZE:job_page * PAGE_SIZE]
+        result.update(backups=records, jobs=history)
+        return result
+
+
+def start(body, source="independent", actor=None):
     kind = body.get("kind")
     if kind not in ("backup", "restore"):
         raise Problem("操作类型无效。")
@@ -457,14 +676,10 @@ def start(body):
         if not selected <= set(load_manifest(path)["components"]):
             raise Problem("备份中没有选定的数据。")
     with LOCK:
-        if any(j["status"] == "running" for j in jobs()):
-            raise Problem("已有维护任务正在执行。")
-        job = {"id": uuid.uuid4().hex, "kind": kind, "backup_id": backup_id if kind == "restore" else None,
-               "components": sorted(selected), "status": "running", "phase": "prepare",
-               "progress": 0, "created_at": now(), "updated_at": now()}
-        save_job(job)
-        threading.Thread(target=execute, args=(job,), daemon=True).start()
-        return dict(job)
+        ensure_idle()
+        if kind == "backup" and selected == COMPONENTS and pending_plan():
+            raise Problem("请执行或取消现有的完整备份申请。")
+        return launch(new_job(kind, selected, source, actor, backup_id if kind == "restore" else None))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -495,7 +710,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(401, {"error": "需要维护管理员身份验证。"}, challenge=True)
         return False
 
+    def internal_authenticated(self):
+        token = self.server.api_token
+        supplied = self.headers.get("X-Maintenance-Token", "")
+        if token and hmac.compare_digest(supplied.encode(), token.encode()):
+            return True
+        self.send(403, {"error": "维护服务接入凭据无效。"})
+        return False
+
     def do_GET(self):
+        if self.path.startswith("/internal/"):
+            if not self.internal_authenticated():
+                return
+            try:
+                parsed = urlsplit(self.path)
+                if parsed.path != "/internal/state":
+                    self.send(404, {"error": "接口不存在。"})
+                    return
+                query = parse_qs(parsed.query)
+                pages = [int(query.get(k, ["1"])[0]) for k in ("backup_page", "job_page")]
+                if any(not 1 <= page <= 100000 for page in pages):
+                    raise Problem("页码无效。")
+                self.send(200, maintenance_state(*pages))
+            except (Problem, ValueError):
+                self.send(400, {"error": "查询参数无效。"})
+            return
         if not self.authenticated():
             return
         static = {"/": ("index.html", "text/html; charset=utf-8"),
@@ -505,14 +744,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name, mime = static[self.path]
             self.send(200, (HERE / name).read_bytes(), mime)
         elif self.path == "/api/state":
-            self.send(200, {"jobs": jobs(), "backups": backups()})
+            self.send(200, maintenance_state())
         else:
             self.send(404, {"error": "页面不存在。"})
 
     def do_POST(self):
-        if not self.authenticated():
+        internal = self.path.startswith("/internal/")
+        if internal:
+            if not self.internal_authenticated():
+                return
+        elif not self.authenticated():
             return
-        if self.path != "/api/jobs":
+        permitted = ("/internal/backup", "/internal/schedule", "/internal/plan/cancel") if internal else (
+            "/api/jobs", "/api/schedule", "/api/plan/execute", "/api/plan/cancel")
+        if self.path not in permitted:
             self.send(404, {"error": "接口不存在。"})
             return
         if self.headers.get("X-Maintenance-Request") != "1" or self.headers.get_content_type() != "application/json":
@@ -525,9 +770,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise Problem("请求格式无效。")
-            self.send(202, start(body))
+            actor = actor_id(body.get("actor")) if internal else None
+            if self.path.endswith("/schedule"):
+                self.send(200, update_schedule(body, actor))
+            elif self.path.endswith("/plan/cancel"):
+                self.send(200, change_plan(body, "cancel", actor))
+            elif self.path == "/api/plan/execute":
+                self.send(202, change_plan(body, "execute"))
+            elif self.path == "/internal/backup":
+                scope = body.get("scope")
+                if scope == "database":
+                    self.send(202, start({"kind": "backup", "components": ["database"]}, "main", actor))
+                elif scope == "full":
+                    self.send(202, request_full_backup(actor))
+                else:
+                    raise Problem("备份范围无效。")
+            else:
+                self.send(202, start(body))
         except (Problem, ValueError) as error:
             self.send(400, {"error": str(error) if isinstance(error, Problem) else "请求格式无效。"})
+        except OSError:
+            self.send(503, {"error": "维护目录写入失败，请检查磁盘空间和目录权限。"})
 
 
 def main():
@@ -535,6 +798,9 @@ def main():
     password = os.environ.get("MAINTENANCE_PASSWORD", "")
     if len(password) < 20:
         raise SystemExit("MAINTENANCE_PASSWORD must contain at least 20 characters")
+    api_token = os.environ.get("MAINTENANCE_API_TOKEN", "")
+    if api_token and (len(api_token) < 32 or not re.fullmatch(r"[A-Za-z0-9_-]+", api_token) or api_token == password):
+        raise SystemExit("MAINTENANCE_API_TOKEN must be a separate token of at least 32 ASCII characters")
     if SOURCE == ROOT or SOURCE in ROOT.parents or ROOT in SOURCE.parents:
         raise SystemExit("Backup and source directories must not overlap")
     for name in ("jobs", "backups", "restores"):
@@ -544,11 +810,16 @@ def main():
         recover_jobs()
         server = http.server.ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "18310"))), Handler)
         server.password = password
+        server.api_token = api_token
+        stop = threading.Event()
+        thread = threading.Thread(target=scheduler, args=(stop,), daemon=True)
+        thread.start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
+            stop.set()
             server.server_close()
 
 
