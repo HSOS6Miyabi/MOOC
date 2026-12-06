@@ -614,6 +614,53 @@ SELECT class_id FROM joined ORDER BY class_id;
         }
     }
 
+    if (-not $IdentityOnly) {
+        try {
+            Invoke-DbSql -Sql "INSERT INTO users(id,username,display_name) SELECT gen_random_uuid(),'it-admin-directory-$suffix-' || n,'Directory user' FROM generate_series(1,1005) AS n;" | Out-Null
+            $users = Invoke-Api -Method GET -Path '/api/v1/admin/users' -Cookie $adminCookie
+            Assert-Status $users 200 'administrator can retrieve the complete user directory'
+            Assert-True (@($users.Json.items | Where-Object username -like "it-admin-directory-$suffix-*").Count -eq 1005) 'user directory includes records beyond the former limit'
+            $usersPage = Invoke-Api -Method GET -Path '/api/v1/admin/users?page_size=100' -Cookie $adminCookie
+            Assert-Status $usersPage 200 'user directory supports pagination'
+            Assert-True ($usersPage.Json.items.Count -eq 100 -and $usersPage.Json.next_offset -eq 100) 'user directory reports the next offset'
+            $usersForbidden = Invoke-Api -Method GET -Path '/api/v1/admin/users?page_size=100' -Cookie $teacherCookie
+            Assert-Status $usersForbidden 403 'teacher cannot access paginated platform user directory'
+        }
+        finally {
+            Invoke-DbSql -Sql "DELETE FROM users WHERE username LIKE 'it-admin-directory-$suffix-%';" | Out-Null
+        }
+        try {
+            Invoke-DbSql -Sql "INSERT INTO teaching_drafts(id,class_id,author_id,kind,title,body) SELECT gen_random_uuid(),'$classAId','$teacherId','lesson','it-draft-$suffix-' || n,'Synthetic lesson' FROM generate_series(1,205) AS n;" | Out-Null
+            $drafts = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/teaching-drafts" -Cookie $teacherCookie
+            Assert-Status $drafts 200 'teacher can retrieve all teaching drafts'
+            Assert-True (@($drafts.Json.items | Where-Object title -like "it-draft-$suffix-*").Count -eq 205) 'draft directory includes every generated draft'
+            $draftPage = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/teaching-drafts?page_size=200" -Cookie $teacherCookie
+            Assert-Status $draftPage 200 'teaching draft directory supports pagination'
+            Assert-True ($draftPage.Json.items.Count -eq 200 -and $draftPage.Json.next_offset -eq 200) 'draft directory reports the next offset'
+            Assert-True ($draftPage.Json.ContainsKey('sources') -and $draftPage.Json.ContainsKey('collections') -and $draftPage.Json.ContainsKey('configured')) 'paginated draft response retains workspace metadata'
+            $draftForbidden = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/teaching-drafts?page_size=100" -Cookie $otherStudentCookie
+            Assert-Status $draftForbidden 403 'student cannot access paginated teaching drafts'
+        }
+        finally {
+            Invoke-DbSql -Sql "DELETE FROM teaching_drafts WHERE class_id='$classAId' AND title LIKE 'it-draft-$suffix-%';" | Out-Null
+        }
+        try {
+            Invoke-DbSql -Sql "INSERT INTO assets(id,owner_id,name,path,media_type,recycle_at,purge_after) SELECT gen_random_uuid(),'$teacherId','it-recycle-$suffix-' || n,'directory-fixture/$suffix/' || n,'application/octet-stream',now(),now()+interval '1 day' FROM generate_series(1,205) AS n;" | Out-Null
+            $recycle = Invoke-Api -Method GET -Path '/api/v1/assets/recycle' -Cookie $teacherCookie
+            Assert-Status $recycle 200 'teacher can retrieve all files in the legacy recycle directory'
+            Assert-True (@($recycle.Json.items | Where-Object name -like "it-recycle-$suffix-*").Count -eq 205) 'legacy recycle directory includes every generated file'
+            $recyclePage = Invoke-Api -Method GET -Path '/api/v1/assets/recycle?page_size=100' -Cookie $teacherCookie
+            Assert-Status $recyclePage 200 'legacy recycle directory supports pagination'
+            Assert-True ($recyclePage.Json.items.Count -eq 100 -and $recyclePage.Json.next_offset -eq 100) 'recycle directory reports the next offset'
+            $otherRecycle = Invoke-Api -Method GET -Path '/api/v1/assets/recycle' -Cookie $otherTeacherCookie
+            Assert-Status $otherRecycle 200 'another teacher can query their own file recycle directory'
+            Assert-True (@($otherRecycle.Json.items | Where-Object name -like "it-recycle-$suffix-*").Count -eq 0) 'file recycle directory excludes another owner records'
+        }
+        finally {
+            Invoke-DbSql -Sql "DELETE FROM assets WHERE owner_id='$teacherId' AND name LIKE 'it-recycle-$suffix-%';" | Out-Null
+        }
+    }
+
     $originSession = Invoke-Api -Method GET -Path '/api/v1/me' -Cookie "smartcourse_session=$studentSession" -Origin 'https://evil.example'
     Assert-Status $originSession 200 'read-only session request accepts a foreign Origin'
     $cacheControl = $originSession.Headers['Cache-Control']
