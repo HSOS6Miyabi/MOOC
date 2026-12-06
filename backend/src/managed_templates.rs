@@ -100,7 +100,9 @@ async fn list(
     }
     let selected_template: Option<Value> = sqlx::query_scalar("SELECT to_jsonb(v)||jsonb_build_object('author',u.display_name) FROM managed_template_active a JOIN managed_template_versions v USING(family,category,version) LEFT JOIN users u ON u.id=v.created_by WHERE a.family=$1 AND a.category=$2")
         .bind(&query.family).bind(category).fetch_optional(&app.db).await?;
-    let selected = selected_template.as_ref().and_then(|v| v["version"].as_i64());
+    let selected = selected_template
+        .as_ref()
+        .and_then(|v| v["version"].as_i64());
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM managed_template_versions WHERE family=$1 AND category=$2",
     )
