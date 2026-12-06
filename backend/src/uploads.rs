@@ -121,7 +121,9 @@ async fn cleanup_workspaces(app: &App) -> anyhow::Result<()> {
 // be separate from a remote media worker's local storage.
 pub async fn schedule_workspace_cleanup(app: Arc<App>) {
     loop {
-        if let Err(error) = cleanup_workspaces(&app).await {
+        let result = cleanup_workspaces(&app).await;
+        crate::scheduler::observe(&app, "upload_workspaces", result.is_ok()).await;
+        if let Err(error) = result {
             tracing::warn!(error=?error,"upload workspace cleanup failed");
         }
         tokio::time::sleep(Duration::from_secs(15)).await;

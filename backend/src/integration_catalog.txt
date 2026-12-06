@@ -14,10 +14,19 @@ POST /admin/users|Change a user's platform role; confirm the intended account an
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
-GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
+GET /admin/maintenance|Get the configured independent maintenance console URL; separate maintenance credentials are required||
+GET /admin/files|Search all registered platform files by name, owner, type, state and storage provider||search:string,state:string,media:string,provider:string,page:integer,sort:string
+GET /admin/files/{id}|Get file details and 20 current or historical references per page, including their total count||reference_page:integer
+PATCH /admin/files/{id}|Rename an active file after confirming its current name|name:string!,expected_name:string!|
+POST /admin/jobs/batch|Cancel or retry up to 100 jobs, returning individual results; confirm first|ids:uuidarray!,action:cancel/retry!|
+GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string,priority:integer
 GET /admin/jobs/scheduling|List paused task categories; * means all categories||
 PATCH /admin/jobs/scheduling|Pause or resume dispatching a category without stopping running jobs|kind:string!,paused:boolean!|
 PATCH /admin/jobs/{id}/priority|Change a queued task priority between -10 and 10|priority:integer!|
+PATCH /admin/jobs/priority|Atomically change up to 1000 queued tasks to one priority between -10 and 10|ids:uuidarray!,priority:integer!|
+GET /admin/scheduled-tasks|List maintenance schedules, last execution results and next execution times||
+PATCH /admin/scheduled-tasks/{key}|Change a maintenance schedule; pause, resume, request immediate execution or set the interval in seconds|enabled:boolean,interval_seconds:integer,reset_interval:boolean,run_now:boolean|
+GET /admin/scheduled-tasks/{key}/runs|List the latest 100 completed executions of a maintenance task||
 POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or run expiry maintenance when items is empty; retains referenced assets and active assessments|items:recycleentryarray|
 GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
@@ -52,7 +61,7 @@ POST /classes/{id}/collections|Link or update a shared collection in a class|col
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
 GET /assets/recycle|List files in the accessible recycle bin||
-GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string
+GET /recycle-bin|List recoverable business content and files permitted for the current account; includes expiry date and restoration availability||kind:string,offset:integer,search:string,page_size:integer,sort:title/kind/scope/deleted,direction:asc/desc,restorable:boolean
 POST /recycle-bin/{kind}/{id}/restore|Restore an item from the recycle bin; restore its parent collection first when necessary||
 POST /recycle-bin/restore-batch|Restore up to 100 selected entries in dependency order; returns per-item results|items:recycleentryarray!|
 GET /assets/{id}|Download an authorized asset; direct storage may return a signed redirect||proxy:integer
@@ -178,7 +187,7 @@ GET /notifications|Read the authenticated user's messages and unread count||befo
 POST /notifications/{id}/read|Mark the authenticated user's message as read||
 POST /notifications/read-all|Mark all of the authenticated user's messages as read||
 GET /admin/announcement-audiences|List available departments and active classes for targeted announcements||
-GET /admin/announcements|List published announcements and delivery counts||
+GET /admin/announcements|List published announcements and delivery counts||search:string,email:boolean,page:integer,page_size:integer,sort:title/author/recipients/read/sent/created,direction:asc/desc
 POST /admin/announcements|Publish an announcement after explicit confirmation; audience contains roles departments and classes arrays; all_users must be true for an empty audience|title:string!,body:string!,audience:object!,all_users:boolean,send_email:boolean|
 GET /admin/smtp|Read SMTP configuration without its password||
 PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it|enabled:boolean!,url:string!,username:string!,from:string!,password:string,clear_password:boolean|
@@ -200,7 +209,7 @@ POST /course-templates/{id}/instantiate|Create a new teaching class from a reusa
 GET /admin/report-schedules|List teaching report schedules and next period||
 POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|
 PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!|
-GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer
+GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer,page_size:integer,search:string,scope:school/class,sort:name/period/scope/starts/generated,direction:asc/desc
 POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
 GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||
 GET /features|Read available site feature modules and their effective states||

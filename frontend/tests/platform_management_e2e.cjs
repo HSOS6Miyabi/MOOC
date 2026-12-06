@@ -12,7 +12,8 @@ const roles=['admin','teacher','student'];
 const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID();
-const suffix=classId.slice(0,8);
+const fileId=randomUUID(),fileCollection=randomUUID(),fileItem=randomUUID(),taskId=randomUUID();
+const suffix=classId.slice(0,8),jobIds=Array.from({length:21},()=>suffix+randomUUID().slice(8));
 const className='平台管理测试 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
 let browser,providerId,checks=0;
@@ -76,6 +77,59 @@ async function main(){
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
  await tab(p,'运行概览');
  await snap(p,'admin-workbench');
+ sql("INSERT INTO collections(id,owner_id,kind,name) VALUES ('"+fileCollection+"','"+users.teacher+"','course','文件管理测试');"+
+ "INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES ('"+fileId+"','"+users.teacher+"','文件管理测试 "+suffix+".pdf','"+fileId+".pdf','application/pdf',4096);"+
+ "INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES ('"+fileItem+"','"+fileCollection+"','文件引用测试','document','"+fileId+"');"+
+ "INSERT INTO item_revisions(item_id,revision,asset_id) VALUES ('"+fileItem+"',1,'"+fileId+"');"+
+ "INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES ('"+taskId+"','probe','{}','queued','"+users.teacher+"',now()+interval '1 day');");
+ await tab(p,'全站文件管理');
+ await p.getByPlaceholder('文件名、编号、所有者').fill(fileId);
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ await p.getByText('文件管理测试 '+suffix+'.pdf',{exact:true}).waitFor();
+ await snap(p,'admin-files');
+ await p.setViewportSize({width:320,height:720});
+ check(await p.locator('.admin-file-filters').evaluate(el=>el.getBoundingClientRect().width<=innerWidth),'file filters fit narrow mobile screen');
+ await capture(p,'admin-files-320');
+ await p.setViewportSize({width:1440,height:900});
+ await p.getByRole('button',{name:'详情与引用',exact:true}).click();
+ await p.getByRole('heading',{name:/引用记录/}).waitFor();
+ check(await p.getByText('内容历史版本',{exact:true}).count()===1,'file detail displays historical teaching reference');
+ check(await p.getByText('文件管理测试',{exact:true}).count()>=1,'file references show owning collection');
+ check(await p.getByRole('link',{name:'查看预览',exact:true}).count()===1,'native PDF preview is available');
+ check((await p.getByRole('dialog',{name:'文件详情与引用'}).boundingBox()).width>=760,'file details use available desktop width');
+ await snap(p,'admin-file-detail');
+ await p.setViewportSize({width:320,height:720});
+ const modalBounds=await p.getByRole('dialog',{name:'文件详情与引用'}).boundingBox();
+ check(modalBounds.x>=0&&modalBounds.x+modalBounds.width<=320,'file detail dialog fits narrow mobile screen');
+ await capture(p,'admin-file-detail-320');
+ await p.setViewportSize({width:1440,height:900});
+ await p.getByLabel('文件名称',{exact:true}).fill('已重命名 '+suffix+'.pdf');
+ await p.getByRole('button',{name:'保存文件名',exact:true}).click();
+ await p.getByText('文件名已更新。',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'关闭',exact:true}).last().click();
+ check(sql("SELECT name FROM assets WHERE id='"+fileId+"'")==='已重命名 '+suffix+'.pdf','file rename persisted');
+ await tab(p,'后台任务');
+ await p.getByPlaceholder('任务编号或类型').fill(taskId);
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ await p.getByRole('checkbox',{name:'选择任务 '+taskId,exact:true}).check();
+ await snap(p,'admin-job-batch');
+ sql("UPDATE jobs SET status='failed' WHERE id='"+taskId+"'");
+ await p.getByRole('button',{name:'刷新',exact:true}).click();
+ await p.getByRole('button',{name:'批量取消 (0)',exact:true}).waitFor();
+ check(!await p.getByRole('checkbox',{name:'选择任务 '+taskId,exact:true}).isChecked(),'refresh removes selection when the available task operation changes');
+ sql("UPDATE jobs SET status='queued' WHERE id='"+taskId+"'");
+ await p.getByRole('button',{name:'刷新',exact:true}).click();
+ await p.getByRole('checkbox',{name:'选择任务 '+taskId,exact:true}).check();
+ await p.getByRole('button',{name:'批量取消 (1)',exact:true}).click();
+ await p.getByText('成功 1 项，失败 0 项。',{exact:true}).waitFor();
+ check(sql("SELECT status FROM jobs WHERE id='"+taskId+"'")==='cancelled','batch cancellation persisted');
+ await p.getByRole('checkbox',{name:'选择任务 '+taskId,exact:true}).check();
+ await p.getByRole('button',{name:'批量重试 (1)',exact:true}).click();
+ await p.getByText('成功 1 项，失败 0 项。',{exact:true}).waitFor();
+ check(sql("SELECT status FROM jobs WHERE id='"+taskId+"'")==='queued','batch retry persisted');
+ await tab(p,'备份与恢复');
+ await p.getByRole('heading',{name:'备份与恢复',exact:true}).waitFor();
+ await snap(p,'admin-maintenance');
  await tab(p,'用户与角色');
  sql("INSERT INTO users(id,username,display_name,platform_role) SELECT gen_random_uuid(),'export-"+suffix+"-'||lpad(n::text,2,'0'),'Export "+suffix+" '||lpad(n::text,2,'0'),'student' FROM generate_series(1,55) n");
  await p.getByPlaceholder('姓名、账号、学号或院系').fill('export-'+suffix);
@@ -95,6 +149,20 @@ async function main(){
  check(await p.getByRole('columnheader',{name:'有效会话',exact:true}).count()===0,'column visibility preference hides session column');
  await p.getByRole('button',{name:'恢复默认列',exact:true}).click();
  await p.getByText('列设置',{exact:true}).click();
+ for(const width of [320,390]){
+  await p.setViewportSize({width,height:844});
+  const filterGeometry=await p.locator('.admin-filter-form').evaluate(form=>{
+   const field=name=>form.querySelector('[aria-label="'+name+'"]').getBoundingClientRect();
+   const sort=field('排序字段'),direction=field('排序方向'),filter=field('筛选'),status=field('账号状态');
+   return {sortRow:Math.abs(sort.top-direction.top)<3,filterRow:Math.abs(filter.top-status.top)<3,width:document.documentElement.scrollWidth,viewport:innerWidth};
+  });
+  check(filterGeometry.sortRow&&filterGeometry.filterRow&&filterGeometry.width<=width+1,'admin filters fit two-column mobile layout at '+width+'px');
+  await p.getByText('列设置',{exact:true}).click();
+  const picker=await p.locator('.admin-column-picker>div').boundingBox();
+  check(!!picker&&picker.x>=0&&picker.x+picker.width<=width+1,'column settings remain inside '+width+'px viewport');
+  await capture(p,'admin-directory-columns-'+width);
+  await p.getByText('列设置',{exact:true}).click();
+ }
  await snap(p,'admin-directory');
  await tab(p,'后台任务');
  await p.getByLabel('调度范围',{exact:true}).selectOption('document');
@@ -103,6 +171,49 @@ async function main(){
  await snap(p,'admin-job-scheduling');
  await p.getByRole('button',{name:'恢复调度',exact:true}).click();
  await p.getByRole('button',{name:'暂停调度',exact:true}).waitFor();
+ sql("INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES "+jobIds.map(id=>"('"+id+"','document','{}','queued','"+users.student+"',now()+interval '1 day')").join(','));
+ await p.getByLabel('筛选',{exact:true}).selectOption('queued');
+ await p.getByLabel('任务类型',{exact:true}).selectOption('document');
+ await p.getByPlaceholder('任务编号或类型').fill(suffix);
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ await p.getByText(/21 条/).waitFor();
+ await p.getByLabel('每页条数',{exact:true}).selectOption('20');
+ await p.getByText(/1 \/ 2 页 · 21 条/).waitFor();
+ await p.getByRole('checkbox',{name:'选择当前页任务',exact:true}).check();
+ await p.setViewportSize({width:390,height:844});
+ await p.getByRole('button',{name:'取消本页选择',exact:true}).click();
+ await p.getByText(/已选 0 个任务/).waitFor();
+ await p.getByRole('button',{name:'选择本页',exact:true}).click();
+ await p.getByText(/已选 20 个任务/).waitFor();
+ await p.getByRole('button',{name:'下一页',exact:true}).click();
+ await p.getByText(/2 \/ 2 页 · 21 条/).waitFor();
+ await p.getByRole('button',{name:'选择本页',exact:true}).click();
+ await p.getByText(/已选 21 个任务/).waitFor();
+ await p.setViewportSize({width:1440,height:900});
+ await p.getByLabel('批量优先级',{exact:true}).selectOption('7');
+ await p.getByRole('button',{name:'批量修改优先级',exact:true}).click();
+ await p.getByText('已修改 21 个任务的优先级。',{exact:true}).waitFor();
+ check(sql("SELECT count(*) FROM jobs WHERE priority=7 AND id IN ('"+jobIds.join("','")+"')")==='21','bulk priority persists for selected jobs across pages');
+ await tab(p,'定时任务管理');
+ const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
+ await tasks.waitFor();
+ const scheduledRow=tasks.getByRole('row').filter({hasText:'存储容量统计'});
+ await scheduledRow.getByRole('button',{name:'暂停',exact:true}).click();
+ await scheduledRow.getByRole('button',{name:'恢复',exact:true}).waitFor();
+ check(await scheduledRow.getByRole('button',{name:'立即执行',exact:true}).isDisabled(),'paused task cannot request immediate execution');
+ await scheduledRow.getByRole('button',{name:'执行间隔',exact:true}).click();
+ await p.getByRole('dialog',{name:'设置执行间隔'}).getByLabel('执行间隔（秒）').fill('180');
+ await p.getByRole('dialog',{name:'设置执行间隔'}).getByRole('button',{name:'保存',exact:true}).click();
+ await scheduledRow.getByText('180 秒',{exact:true}).waitFor();
+ await scheduledRow.getByRole('button',{name:'执行间隔',exact:true}).click();
+ await p.getByRole('dialog',{name:'设置执行间隔'}).getByRole('button',{name:'恢复默认',exact:true}).click();
+ await scheduledRow.getByText('3600 秒',{exact:true}).waitFor();
+ await scheduledRow.getByRole('button',{name:'恢复',exact:true}).click();
+ await scheduledRow.getByRole('button',{name:'暂停',exact:true}).waitFor();
+ check(await tasks.getByRole('row').filter({hasText:'考试到期自动交卷'}).getByRole('button',{name:'暂停',exact:true}).count()===0,'protected automatic submission cannot be paused');
+ await scheduledRow.getByRole('button',{name:'执行历史',exact:true}).click();
+ await p.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭',exact:true}).click();
+ await snap(p,'admin-scheduled-tasks');
  await tab(p,'文件存储');
  await p.getByText('存储容量趋势',{exact:true}).waitFor();
  await snap(p,'admin-storage-usage');
@@ -235,6 +346,8 @@ async function main(){
 }
 main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{
  try{
+  sql("DELETE FROM jobs WHERE id IN ('"+jobIds.join("','")+"'); UPDATE scheduled_tasks SET enabled=true,interval_seconds=NULL,run_requested=false WHERE task_key='storage_snapshot'; UPDATE job_scheduling SET paused=false WHERE kind='document'");
+  sql("DELETE FROM audit_log WHERE details->>'job_id'='"+taskId+"' OR details->>'asset_id'='"+fileId+"'; DELETE FROM jobs WHERE id='"+taskId+"'; DELETE FROM item_revisions WHERE item_id='"+fileItem+"'; DELETE FROM items WHERE id='"+fileItem+"'; DELETE FROM collections WHERE id='"+fileCollection+"'; DELETE FROM assets WHERE id='"+fileId+"';");
   sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}

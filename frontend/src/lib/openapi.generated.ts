@@ -21,15 +21,20 @@ export type ApiPath =
   | "/admin/directory"
   | "/admin/email-preferences"
   | "/admin/features"
+  | "/admin/files"
+  | "/admin/files/{id}"
   | "/admin/identity-merge"
   | "/admin/identity-providers"
   | "/admin/identity-providers/{id}"
   | "/admin/identity-providers/{id}/test"
   | "/admin/jobs"
   | "/admin/jobs/{id}/priority"
+  | "/admin/jobs/batch"
+  | "/admin/jobs/priority"
   | "/admin/jobs/scheduling"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
+  | "/admin/maintenance"
   | "/admin/overview"
   | "/admin/recycle-bin/cleanup"
   | "/admin/report-schedules"
@@ -42,6 +47,9 @@ export type ApiPath =
   | "/admin/roles/{id}"
   | "/admin/runtime-settings"
   | "/admin/runtime-settings/test"
+  | "/admin/scheduled-tasks"
+  | "/admin/scheduled-tasks/{key}"
+  | "/admin/scheduled-tasks/{key}/runs"
   | "/admin/security/accounts/{id}"
   | "/admin/security/alerts/{id}"
   | "/admin/security/cleanup"
@@ -238,15 +246,20 @@ export interface ApiMethodMap {
   "/admin/directory": "GET";
   "/admin/email-preferences": "GET" | "PATCH";
   "/admin/features": "GET" | "PATCH";
+  "/admin/files": "GET";
+  "/admin/files/{id}": "GET" | "PATCH";
   "/admin/identity-merge": "POST";
   "/admin/identity-providers": "GET" | "POST";
   "/admin/identity-providers/{id}": "PATCH";
   "/admin/identity-providers/{id}/test": "POST";
   "/admin/jobs": "GET";
   "/admin/jobs/{id}/priority": "PATCH";
+  "/admin/jobs/batch": "POST";
+  "/admin/jobs/priority": "PATCH";
   "/admin/jobs/scheduling": "GET" | "PATCH";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";
+  "/admin/maintenance": "GET";
   "/admin/overview": "GET";
   "/admin/recycle-bin/cleanup": "POST";
   "/admin/report-schedules": "GET" | "POST";
@@ -259,6 +272,9 @@ export interface ApiMethodMap {
   "/admin/roles/{id}": "DELETE";
   "/admin/runtime-settings": "GET" | "PATCH";
   "/admin/runtime-settings/test": "POST";
+  "/admin/scheduled-tasks": "GET";
+  "/admin/scheduled-tasks/{key}": "PATCH";
+  "/admin/scheduled-tasks/{key}/runs": "GET";
   "/admin/security/accounts/{id}": "PATCH";
   "/admin/security/alerts/{id}": "POST";
   "/admin/security/cleanup": "POST";
