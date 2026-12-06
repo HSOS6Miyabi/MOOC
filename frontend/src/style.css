@@ -95,7 +95,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .cover{height:88px;padding:18px}
 .class-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;min-width:0;gap:0}
 .class-card>.cover{flex:none;gap:8px}.class-card>.cover svg{flex:none}.class-card>.cover span{min-width:0;overflow-wrap:anywhere}
-.card-body{padding:18px}.class-card>.card-body{display:flex;flex:1;flex-direction:column;min-width:0}.card-body :is(h2,h3,p,small){overflow-wrap:anywhere}.card-body p{min-height:0;margin:8px 0 14px}.card-action{padding-top:12px}.class-card .card-action{margin-top:auto}.class-card .card-action svg{flex:none}
+.card-body{padding:18px}.class-card>.card-body{display:flex;flex:1;flex-direction:column;min-width:0}.card-body :is(h2,h3,p,small){overflow-wrap:anywhere}.card-body p{min-height:0;margin:8px 0 14px}.card-action{padding-top:12px}.class-card:has(>.cover)>.card-body>p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}.class-card .card-action{margin-top:auto}.class-card .card-action svg{flex:none}
 .summary{padding:18px 22px;gap:24px;margin-bottom:20px}
 .table-scroll{overflow-x:auto;border-radius:6px}
 .table-scroll table{min-width:560px}
