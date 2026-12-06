@@ -31,13 +31,13 @@ WITH refs AS (
 ), sources AS (
     SELECT a.id,a.name,a.media_type,a.state,a.created_at,refs.ref_count,refs.titles,
         CASE WHEN a.media_type='text/vtt' THEN 'subtitle'
-             WHEN lower(a.name) ~ '\.(docx|pptx|xlsx)$' THEN 'office' ELSE 'unsupported' END AS index_kind,
+             WHEN a.media_type IN ('application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') THEN 'office' ELSE 'unsupported' END AS index_kind,
         CASE WHEN a.media_type='text/vtt' THEN st.asset_id IS NOT NULL
              ELSE COALESCE(a.metadata->>'text','')<>'' END AS has_index,
         a.metadata ? 'text' AS extracted,j.id AS job_id,j.status AS job_status,j.error,j.tries,j.updated_at AS indexed_at
     FROM assets a JOIN source_refs refs ON refs.id=a.id
     LEFT JOIN asset_subtitle_text st ON st.asset_id=a.id
-    LEFT JOIN LATERAL (SELECT id,status,error,tries,updated_at FROM jobs WHERE kind='knowledge_index' AND payload->>'asset_id'=a.id::text ORDER BY created_at DESC,id DESC LIMIT 1) j ON true
+    LEFT JOIN LATERAL (SELECT id,status,error,tries,updated_at FROM jobs WHERE kind='knowledge_index' AND payload->>'asset_id'=a.id::text ORDER BY (status IN ('queued','running')) DESC,updated_at DESC,id DESC LIMIT 1) j ON true
     WHERE a.recycle_at IS NULL
 ), indexed AS (
     SELECT *,CASE WHEN index_kind='unsupported' THEN 'unsupported'
@@ -123,7 +123,7 @@ async fn reindex(
     let mut tx = app.db.begin().await?;
     let mut queued = Vec::new();
     for id in ids {
-        let valid: Option<Uuid> = sqlx::query_scalar("SELECT a.id FROM assets a WHERE a.id=$1 AND a.recycle_at IS NULL AND a.state='ready' AND (a.media_type='text/vtt' OR lower(a.name) ~ '\\.(docx|pptx|xlsx)$') AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND NOT c.deleted AND (i.asset_id=a.id OR i.subtitle_asset_id=a.id)) FOR SHARE")
+        let valid: Option<Uuid> = sqlx::query_scalar("SELECT a.id FROM assets a WHERE a.id=$1 AND a.recycle_at IS NULL AND a.state='ready' AND (a.media_type='text/vtt' OR a.media_type IN ('application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND NOT c.deleted AND (i.asset_id=a.id OR i.subtitle_asset_id=a.id)) FOR SHARE")
             .bind(id).fetch_optional(&mut *tx).await?;
         if valid.is_none() {
             return Err(bad("存在不可重建索引的文件"));
@@ -140,9 +140,18 @@ async fn reindex(
     Ok(Json(json!({"job_ids":queued,"queued":queued.len()})))
 }
 
+fn office_extension(media_type: &str) -> Option<&'static str> {
+    match media_type {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+        _ => None,
+    }
+}
+
 pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
     let id = crate::domain::id(payload, "asset_id").map_err(|_| anyhow::anyhow!("文件编号无效"))?;
-    let (path,name,media_type): (String,String,String)=sqlx::query_as("SELECT path,name,media_type FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL")
+    let (path,media_type): (String,String)=sqlx::query_as("SELECT path,media_type FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL")
         .bind(id).fetch_one(&app.db).await?;
     let local = app
         .storage
@@ -162,15 +171,12 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
                     .map_err(|_| anyhow::anyhow!("字幕格式无效"))?;
                 Ok((json!({}), Some(String::from_utf8(bytes)?)))
             } else {
-                let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-                anyhow::ensure!(
-                    matches!(ext.as_str(), "docx" | "pptx" | "xlsx"),
-                    "不支持此文件类型"
-                );
-                crate::assets::validate_document(file, &ext)
+                let ext = office_extension(&media_type)
+                    .ok_or_else(|| anyhow::anyhow!("不支持此文件类型"))?;
+                crate::assets::validate_document(file, ext)
                     .map_err(|_| anyhow::anyhow!("Office 文档验证失败"))?;
                 let file = std::fs::File::open(local.path())?;
-                let metadata = crate::assets::office_metadata(file, &ext)
+                let metadata = crate::assets::office_metadata(file, ext)
                     .map_err(|_| anyhow::anyhow!("Office 文本提取失败"))?;
                 Ok((metadata, None))
             }
@@ -205,7 +211,7 @@ async fn dify_list(
     if search.chars().count() > 200 {
         return Err(bad("搜索词过长"));
     }
-    let from = "FROM class_dify_settings d JOIN classes c ON c.id=d.class_id WHERE strpos(lower(concat_ws(' ',c.name,d.dataset_id::text)),lower($1))>0";
+    let from = "FROM class_dify_settings d JOIN classes c ON c.id=d.class_id WHERE c.deleted_at IS NULL AND strpos(lower(concat_ws(' ',c.name,d.dataset_id::text)),lower($1))>0";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {from}"))
         .bind(&search)
         .fetch_one(&app.db)

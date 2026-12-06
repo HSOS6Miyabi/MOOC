@@ -1,6 +1,6 @@
 use crate::{
-    App,
-    domain::{Result, bad, missing},
+    App, auth,
+    domain::{Result, bad, forbidden, missing},
 };
 use axum::{
     Json, Router,
@@ -42,6 +42,35 @@ fn validate_category(family: &str, category: &str) -> Result<()> {
     } else {
         Err(bad("模板分类无效"))
     }
+}
+
+async fn template_actor(
+    app: &App,
+    headers: &HeaderMap,
+    family: &str,
+    write: bool,
+) -> Result<auth::User> {
+    let actor = auth::current(app, headers).await?;
+    if actor.platform_role == "admin" {
+        return Ok(actor);
+    }
+    let permission = match (family, write) {
+        ("prompt", false) => "system.ai.read",
+        ("prompt", true) => "system.ai.write",
+        ("mail", false) => "system.smtp.read",
+        ("mail", true) => "system.smtp.write",
+        _ => return Err(forbidden()),
+    };
+    if headers.contains_key("authorization")
+        || !sqlx::query_scalar::<_, bool>("SELECT authorization_granted($1,$2,NULL,NULL)")
+            .bind(actor.id)
+            .bind(permission)
+            .fetch_one(&app.db)
+            .await?
+    {
+        return Err(forbidden());
+    }
+    Ok(actor)
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -90,7 +119,7 @@ async fn list(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Value>> {
-    crate::notifications::admin(&app, &headers).await?;
+    template_actor(&app, &headers, &query.family, false).await?;
     let choices = categories(&query.family)?;
     let category = query.category.as_deref().unwrap_or(choices[0].0);
     validate_category(&query.family, category)?;
@@ -233,7 +262,7 @@ async fn create(
     headers: HeaderMap,
     Json(value): Json<Template>,
 ) -> Result<Json<Value>> {
-    let actor = crate::notifications::admin(&app, &headers).await?;
+    let actor = template_actor(&app, &headers, &value.family, true).await?;
     validate_template(&value)?;
     let mut tx = app.db.begin().await?;
     lock(&mut tx, &value.family, &value.category).await?;
@@ -262,7 +291,7 @@ async fn activate(
     headers: HeaderMap,
     Json(value): Json<Activation>,
 ) -> Result<Json<Value>> {
-    let actor = crate::notifications::admin(&app, &headers).await?;
+    let actor = template_actor(&app, &headers, &value.family, true).await?;
     validate_category(&value.family, &value.category)?;
     let mut tx = app.db.begin().await?;
     lock(&mut tx, &value.family, &value.category).await?;
@@ -370,7 +399,7 @@ async fn preview(
     headers: HeaderMap,
     Json(value): Json<Template>,
 ) -> Result<Json<Value>> {
-    crate::notifications::admin(&app, &headers).await?;
+    template_actor(&app, &headers, &value.family, false).await?;
     validate_template(&value)?;
     if value.family != "mail" {
         return Err(bad("请选择邮件模板"));

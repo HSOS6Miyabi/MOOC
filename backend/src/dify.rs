@@ -386,6 +386,15 @@ mod tests {
 }
 
 pub async fn admin_documents(app: &App, class: Uuid, page: i64) -> Result<Value> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM classes WHERE id=$1 AND deleted_at IS NULL)",
+    )
+    .bind(class)
+    .fetch_one(&app.db)
+    .await?;
+    if !exists {
+        return Err(crate::domain::missing());
+    }
     let config = stored(app, class)
         .await?
         .ok_or_else(|| bad("尚未配置 Dify"))?;

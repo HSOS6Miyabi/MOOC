@@ -19,7 +19,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/ai-calls/{id}", get(detail))
 }
 
-const FIELDS: &str = "to_jsonb(r)||jsonb_build_object(
+const FIELDS: &str = "(to_jsonb(r)-'job_lease')||jsonb_build_object(
     'user_name',u.display_name,'username',u.username,'class_name',c.name,
     'elapsed_ms',CASE WHEN r.finished_at IS NULL THEN NULL ELSE GREATEST(0,EXTRACT(EPOCH FROM (r.finished_at-r.created_at))*1000)::bigint END,
     'display_status',CASE WHEN r.status='pending' AND r.created_at<now()-interval '15 minutes' THEN 'interrupted' ELSE r.status END)";

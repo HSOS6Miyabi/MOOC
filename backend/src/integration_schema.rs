@@ -108,6 +108,14 @@ pub fn enrich(spec: &mut Value) {
             op["x-delegated-permission"] = json!(code);
             op["x-permission-scope"] = json!(kind);
         }
+        if path.starts_with("/admin/templates") {
+            op["x-permission-scope"] = json!("global");
+            op["x-delegated-permissions-by-family"] = if method == "GET" || path.ends_with("/preview") {
+                json!({"prompt":"system.ai.read","mail":"system.smtp.read"})
+            } else {
+                json!({"prompt":"system.ai.write","mail":"system.smtp.write"})
+            };
+        }
         let (properties, required) = fields(columns[2]);
         if !properties.is_empty() {
             let mime = if path == "/assets" || path.ends_with("/import-code") {
