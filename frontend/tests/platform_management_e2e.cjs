@@ -12,7 +12,7 @@ const roles=['admin','teacher','student'];
 const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const classId=randomUUID(),assessmentId=randomUUID(),attemptId=randomUUID();
-const suffix=classId.slice(0,8);
+const suffix=classId.slice(0,8),jobIds=[randomUUID(),randomUUID()];
 const className='平台管理测试 '+suffix,studentName='成绩测试学生 '+suffix,providerName='教学模型 '+suffix;
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
 let browser,providerId,checks=0;
@@ -103,6 +103,34 @@ async function main(){
  await snap(p,'admin-job-scheduling');
  await p.getByRole('button',{name:'恢复调度',exact:true}).click();
  await p.getByRole('button',{name:'暂停调度',exact:true}).waitFor();
+ sql("INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES "+jobIds.map(id=>"('"+id+"','document','{}','queued','"+users.student+"',now()+interval '1 day')").join(','));
+ await p.getByLabel('筛选',{exact:true}).selectOption('queued');
+ await p.getByLabel('任务类型',{exact:true}).selectOption('document');
+ for(const id of jobIds)await p.getByRole('checkbox',{name:'选择任务 '+id,exact:true}).check();
+ await p.getByLabel('批量优先级',{exact:true}).selectOption('7');
+ await p.getByRole('button',{name:'批量修改优先级',exact:true}).click();
+ await p.getByText('已修改 2 个任务的优先级。',{exact:true}).waitFor();
+ check(sql("SELECT count(*) FROM jobs WHERE priority=7 AND id IN ('"+jobIds.join("','")+"')")==='2','bulk priority persists for selected jobs');
+ await tab(p,'定时任务管理');
+ const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
+ await tasks.waitFor();
+ const row=tasks.getByRole('row').filter({hasText:'存储容量统计'});
+ await row.getByRole('button',{name:'暂停',exact:true}).click();
+ await row.getByRole('button',{name:'恢复',exact:true}).waitFor();
+ check(await row.getByRole('button',{name:'立即执行',exact:true}).isDisabled(),'paused task cannot request immediate execution');
+ await row.getByRole('button',{name:'执行间隔',exact:true}).click();
+ await p.getByRole('dialog',{name:'设置执行间隔'}).getByLabel('执行间隔（秒）').fill('180');
+ await p.getByRole('dialog',{name:'设置执行间隔'}).getByRole('button',{name:'保存',exact:true}).click();
+ await row.getByText('180 秒',{exact:true}).waitFor();
+ await row.getByRole('button',{name:'执行间隔',exact:true}).click();
+ await p.getByRole('dialog',{name:'设置执行间隔'}).getByRole('button',{name:'恢复默认',exact:true}).click();
+ await row.getByText('3600 秒',{exact:true}).waitFor();
+ await row.getByRole('button',{name:'恢复',exact:true}).click();
+ await row.getByRole('button',{name:'暂停',exact:true}).waitFor();
+ check(await tasks.getByRole('row').filter({hasText:'考试到期自动交卷'}).getByRole('button',{name:'暂停',exact:true}).count()===0,'protected automatic submission cannot be paused');
+ await row.getByRole('button',{name:'执行历史',exact:true}).click();
+ await p.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭',exact:true}).click();
+ await snap(p,'admin-scheduled-tasks');
  await tab(p,'文件存储');
  await p.getByText('存储容量趋势',{exact:true}).waitFor();
  await snap(p,'admin-storage-usage');
@@ -235,6 +263,7 @@ async function main(){
 }
 main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{
  try{
+  sql("DELETE FROM jobs WHERE id IN ('"+jobIds.join("','")+"'); UPDATE scheduled_tasks SET enabled=true,interval_seconds=NULL,run_requested=false WHERE task_key='storage_snapshot'; UPDATE job_scheduling SET paused=false WHERE kind='document'");
   sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}
