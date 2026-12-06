@@ -10,7 +10,7 @@ WITH RECURSIVE related(id) AS (
     UNION ALL SELECT 'item_history',i.id,i.title,r.revision,r.asset_id FROM item_revisions r JOIN items i ON i.id=r.item_id
     UNION ALL SELECT 'item_history',i.id,i.title,r.revision,retention_uuid(r.snapshot->>'asset_id') FROM item_revisions r JOIN items i ON i.id=r.item_id
     UNION ALL SELECT 'item_history',i.id,i.title,r.revision,retention_uuid(r.snapshot->>'subtitle_asset_id') FROM item_revisions r JOIN items i ON i.id=r.item_id
-    UNION ALL SELECT 'item_history',i.id,i.title,r.revision,x.asset_id FROM item_revision_images x JOIN items i ON i.id=x.item_id
+    UNION ALL SELECT 'item_history',i.id,i.title,x.revision,x.asset_id FROM item_revision_images x JOIN items i ON i.id=x.item_id
     UNION ALL SELECT 'item',i.id,i.title,NULL,x.id FROM items i CROSS JOIN LATERAL retention_link_assets(i.body_markdown) x(id) WHERE i.purged_at IS NULL
     UNION ALL SELECT 'item_history',i.id,i.title,r.revision,x.id FROM item_revisions r JOIN items i ON i.id=r.item_id CROSS JOIN LATERAL retention_link_assets(r.body_markdown) x(id)
     UNION ALL SELECT 'comment',c.id,'讨论',NULL,x.asset_id FROM comment_images x JOIN comments c ON c.id=x.comment_id
