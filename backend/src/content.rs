@@ -69,9 +69,10 @@ async fn list(
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY c.created_at DESC LIMIT 500")
- .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let (limit, offset) = crate::domain::directory_page(options.page_size, options.offset)?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY c.created_at DESC,c.id DESC LIMIT $4 OFFSET $5")
+ .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).bind(limit).bind(offset).fetch_all(&app.db).await?;
+    Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
 
 async fn create(
@@ -199,6 +200,8 @@ async fn revisions(
 struct Context {
     class_id: Option<Uuid>,
     include_deleted: Option<bool>,
+    page_size: Option<i64>,
+    offset: Option<i64>,
 }
 async fn items(
     State(app): State<Arc<App>>,
