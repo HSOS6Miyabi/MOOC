@@ -139,7 +139,33 @@ def main():
         request("GET", "/classes", 200, cookie=cookies["student"])
         call(credential["token"], "get_classes", {}, 200)
         call(credential["token"], "post_classes", {"body": {"name": "must not exist"}}, 503)
-        change(maintenance_mode="blocked")
+        stream_job = str(uuid.uuid4())
+        sql(f"INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES "
+            f"('{stream_job}','security_test','{{}}','queued','{ids['teacher']}',now()+interval '1 day')")
+        try:
+            stream_req = urllib.request.Request(
+                ROOT + "/jobs/" + stream_job + "/events",
+                headers={"Cookie": "smartcourse_session=" + cookies["teacher"],
+                         "Accept": "text/event-stream"})
+            with urllib.request.urlopen(stream_req, timeout=10) as events:
+                def next_event():
+                    while True:
+                        line = events.readline()
+                        if not line:
+                            raise AssertionError("job stream closed without an event")
+                        if line.startswith(b"event:"):
+                            return line.split(b":", 1)[1].strip()
+
+                check(next_event() == b"job", "read-only maintenance permits task status stream")
+                change(maintenance_mode="blocked")
+                for _ in range(10):
+                    if next_event() == b"error":
+                        break
+                else:
+                    raise AssertionError("blocked maintenance did not terminate task status stream")
+                check(True, "blocked maintenance terminates existing task status stream")
+        finally:
+            sql(f"DELETE FROM jobs WHERE id='{stream_job}'")
         request("GET", "/classes", 503, cookie=cookies["teacher"])
         request("GET", "/me", 200, cookie=cookies["teacher"])
         admin("GET", "policy")
