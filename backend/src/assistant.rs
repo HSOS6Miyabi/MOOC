@@ -627,7 +627,12 @@ async fn tutor(
     if llm::object(&classification)?["allowed"] != true {
         return Ok((REFUSAL.into(), vec![]));
     }
-    let prompt_prefix = runtime.text("ASSISTANT_PROMPT_PREFIX");
+    let prompt_prefix = crate::managed_templates::prompt(
+        app,
+        "assistant",
+        runtime.text("ASSISTANT_PROMPT_PREFIX"),
+    )
+    .await?;
     if prompt_prefix.chars().count() > 4000 {
         return Err(bad("ASSISTANT_PROMPT_PREFIX 过长"));
     }

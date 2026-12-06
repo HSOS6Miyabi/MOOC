@@ -53,6 +53,9 @@ export type ApiPath =
   | "/admin/storage/{id}"
   | "/admin/storage/{id}/test"
   | "/admin/storage/default"
+  | "/admin/templates"
+  | "/admin/templates/activate"
+  | "/admin/templates/preview"
   | "/admin/users"
   | "/admin/users/{user}/details"
   | "/admin/users/{user}/identities"
@@ -267,6 +270,9 @@ export interface ApiMethodMap {
   "/admin/storage/{id}": "PATCH";
   "/admin/storage/{id}/test": "POST";
   "/admin/storage/default": "POST";
+  "/admin/templates": "GET" | "POST";
+  "/admin/templates/activate": "POST";
+  "/admin/templates/preview": "POST";
   "/admin/users": "GET" | "POST";
   "/admin/users/{user}/details": "GET";
   "/admin/users/{user}/identities": "GET";
@@ -425,8 +431,7 @@ export interface ApiMethodMap {
   "/uploads/{id}": "GET";
   "/uploads/{id}/chunks/{position}": "PUT";
   "/uploads/{id}/complete": "POST";
-  "/workspace/tasks": "GET";
-}
+  "/workspace/tasks": "GET";}
 
 export type ApiMethod<P extends ApiPath> = ApiMethodMap[P];
 export type ApiRuntimePath<P extends string = ApiPath> =

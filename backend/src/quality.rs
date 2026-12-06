@@ -287,7 +287,13 @@ async fn execute_scoped(
     let runtime = crate::runtime_settings::load(app)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-    let prompt_prefix = runtime.text("QUALITY_PROMPT_PREFIX");
+    let prompt_prefix = crate::managed_templates::prompt(
+        app,
+        "quality",
+        runtime.text("QUALITY_PROMPT_PREFIX"),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!(e.1))?;
     anyhow::ensure!(
         prompt_prefix.chars().count() <= 4000,
         "QUALITY_PROMPT_PREFIX 过长"
