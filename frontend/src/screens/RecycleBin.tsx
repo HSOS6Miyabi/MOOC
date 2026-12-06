@@ -31,7 +31,7 @@ export default function RecycleBin({isAdmin=false,embedded=false}:{isAdmin?:bool
  const [error,setError]=useState(''),[notice,setNotice]=useState('');
  useEffect(()=>{
   const controller=new AbortController();
-  setLoading(true);setError('');
+  setLoading(true);
   const params=new URLSearchParams({offset:String(offset),search:query});
   if(kind)params.set('kind',kind);
   void request<Response>(('/recycle-bin?'+params.toString()) as ApiRequestPath,'GET',undefined,controller.signal)
