@@ -287,3 +287,10 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - `master` 分支 CI 的全部验证任务成功后，构建 Linux amd64 应用镜像并运行生产 Compose 部署测试。使用仓库 Secrets `DOCKER_USERNAME`、`DOCKER_PASSWORD` 发布 `mooc:latest` 和 `mooc:sha-<完整提交 SHA>`，重新拉取两个标签并检查镜像 ID。
 - API、存储初始化、媒体 Worker 及判题 Worker 共用 `SMARTCOURSE_IMAGE` 配置；本地源码构建默认使用 `smartcourse:local`，生产部署可直接拉取指定 Docker Hub 镜像。
 - 状态：已验证。主分支提交 `fc0d3811d35a2cc0a3e5216a6bf9877b5711bfb6` 的 [镜像发布任务](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47534610660/job/145721985917) 成功构建、部署、推送及重新拉取 `latest` 和对应提交标签，并验证镜像 ID 一致。部署命令见 [部署与恢复](DEPLOYMENT.md)。
+
+## 文件、任务与备份维护（2026-12-06）
+
+- 全站文件管理：按文件名、编号、所有者、类型、状态及提供商查询，查看详情、当前及历史引用；提供重命名、下载、预览、回收文件恢复及永久清理。
+- 后台任务：支持跨页选择、批量取消和重试，逐项返回结果并记录操作日志。
+- 独立维护控制台：数据库在线备份、完整维护窗口备份、进度与历史、校验清单及选择性恢复到新目标。
+- 状态：待测试。验证范围包括 HTTP 权限、历史引用、批量任务状态与审计、真实数据库和文件恢复、对象存储及桌面和移动端界面。
