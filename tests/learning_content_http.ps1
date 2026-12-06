@@ -265,6 +265,12 @@ COMMIT;
     Assert-True ($updatedCollection.name -eq "Learning Test Course $suffix" -and $updatedCollection.description -eq 'Synthetic learning collection updated from the read object' -and $updatedCollection.published -eq $true -and $updatedCollection.deleted -eq $false) 'full course update persists editable fields and retains its active state'
     $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $collectionLink 200 'teacher links the collection to the class'
+    $invalidCollectionPosition = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = [long]2147483648; allow_download = $false }
+    Assert-Status $invalidCollectionPosition 400 'collection link rejects an overflowing position'
+    $linkedCollections = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie
+    Assert-Status $linkedCollections 200 'teacher rereads the class collection'
+    $linkedCollection = @($linkedCollections.Json.items | Where-Object { $_.id -eq $collectionId })[0]
+    Assert-True ($linkedCollection.position -eq 1 -and $linkedCollection.allow_download -eq $true) 'invalid link position leaves existing settings unchanged'
     $discussionCollectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $discussionCollectionLink 200 'teacher links the same shared collection to the second class'
 
@@ -312,6 +318,16 @@ COMMIT;
     $storedResource = @($resourceItems.Json.items | Where-Object { $_.id -eq $resourceItem.Json.id })[0]
     Assert-True ($storedResource.chapter -eq '实验/第一周/附件') 'resource directory path is normalized before storage'
     $resourceItemId = [string]$resourceItem.Json.id
+    $invalidPositionBody = @{ title = 'Invalid position'; kind = 'content'; body_markdown = 'Valid content.'; position = [long]-2147483649 }
+    $invalidItemPosition = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $invalidPositionBody
+    Assert-Status $invalidItemPosition 400 'item creation rejects a position below the integer range'
+    $invalidPositionBody.position = '1'
+    $invalidItemUpdate = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $invalidPositionBody
+    Assert-Status $invalidItemUpdate 400 'item update rejects a noninteger position'
+    $positionItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
+    Assert-Status $positionItems 200 'teacher rereads items after invalid position requests'
+    $positionItem = @($positionItems.Json.items | Where-Object { $_.id -eq $resourceItemId })[0]
+    Assert-True ($positionItems.Json.items.Count -eq $resourceItems.Json.items.Count -and $positionItem.position -eq 1 -and $positionItem.title -eq $storedResource.title -and $positionItem.content_revision -eq $storedResource.content_revision) 'invalid positions leave collection items and revisions unchanged'
     $deleteResourceItem = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ deleted = $true }
     Assert-Status $deleteResourceItem 200 'teacher moves a resource item to the application recycle state'
     $activeResourceItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
