@@ -83,7 +83,12 @@ GET	/admin/collections	system.collections.read	global
 GET	/admin/jobs	system.jobs.read	global
 GET	/admin/jobs/scheduling	system.jobs.read	global
 PATCH	/admin/jobs/scheduling	system.jobs.write	global
+PATCH	/admin/jobs/priority	system.jobs.write	global
 PATCH	/admin/jobs/{id}/priority	system.jobs.write	global
+POST	/admin/jobs/batch	system.jobs.write	global
+GET	/admin/scheduled-tasks	system.jobs.read	global
+GET	/admin/scheduled-tasks/{key}/runs	system.jobs.read	global
+PATCH	/admin/scheduled-tasks/{key}	system.jobs.write	global
 GET	/admin/audit	system.audit.read	global
 GET	/admin/reports	system.reports.read	global
 GET	/admin/reports/{id}	system.reports.read	global

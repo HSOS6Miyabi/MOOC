@@ -35,7 +35,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     crate::storage_usage::snapshot(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -45,7 +45,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     crate::storage_usage::deduplicate(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -57,7 +57,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                         .map_err(|e| anyhow::anyhow!(e.1))
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -67,7 +67,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     crate::assets::cleanup_retention(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -77,7 +77,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                     cleanup_uploads(&task_app).await
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
         let task_app = app.clone();
@@ -89,7 +89,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                         .map_err(|e| anyhow::anyhow!(e.1))
                 })
                 .await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
     }

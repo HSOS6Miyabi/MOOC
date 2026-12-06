@@ -342,6 +342,9 @@ def isolate_restored_database(target):
         cur.execute("SELECT to_regclass('public.teaching_report_schedules')")
         if cur.fetchone()[0]:
             cur.execute("UPDATE teaching_report_schedules SET enabled=false")
+        cur.execute("SELECT to_regclass('public.scheduled_tasks')")
+        if cur.fetchone()[0]:
+            cur.execute("UPDATE scheduled_tasks SET enabled=false, run_requested=false WHERE manageable")
         cur.execute("SELECT to_regclass('public.jobs')")
         if cur.fetchone()[0]:
             cur.execute("""UPDATE jobs SET status='cancelled',lease_id=NULL,updated_at=now()

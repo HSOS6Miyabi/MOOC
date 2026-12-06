@@ -256,10 +256,7 @@ async fn batch(
     headers: HeaderMap,
     Json(body): Json<BatchRequest>,
 ) -> Result<Json<Value>> {
-    let user = auth::current(&app, &headers).await?;
-    if user.platform_role != "admin" {
-        return Err(forbidden());
-    }
+    let user = crate::local_accounts::admin(&app, &headers).await?;
     if body.ids.is_empty()
         || body.ids.len() > 100
         || !matches!(body.action.as_str(), "cancel" | "retry")

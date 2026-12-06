@@ -99,7 +99,7 @@ class MailHandler(socketserver.StreamRequestHandler):
                 self.send("250 OK")
 
 
-def verify_scheduled_tasks_and_priorities(api, student):
+def verify_scheduled_tasks_and_priorities(api, student, suffix):
     endpoint = "/admin/scheduled-tasks"
     task = endpoint + "/learning_insights"
     api("student", "GET", endpoint, 403)
@@ -154,6 +154,29 @@ def verify_scheduled_tasks_and_priorities(api, student):
         check(result["updated"] == 2, "bulk priority deduplicates job IDs")
         rows = api("admin", "GET", "/admin/jobs?filter=queued&secondary_filter=document&priority=9&sort=priority&direction=desc&page_size=500")["items"]
         check({first, second}.issubset({row["id"] for row in rows}) and all(row["priority"] == 9 for row in rows), "priority filter applies before pagination")
+        role_name = "Scheduled task access " + suffix
+        role_id = api("admin", "POST", "/admin/roles", data={"name": role_name, "permissions": ["system.jobs.read"]})["id"]
+        try:
+            api("admin", "POST", "/admin/role-assignments", data={
+                "username": "pm-teacher-" + suffix, "role_id": role_id, "scope_kind": "global"
+            })
+            api("teacher", "GET", endpoint)
+            api("teacher", "GET", task + "/runs")
+            api("teacher", "PATCH", task, 403, data={"reset_interval": True})
+            api("teacher", "PATCH", priority, 403, data={"ids": [first], "priority": 4})
+            cancel = {"ids": [first], "action": "cancel"}
+            api("teacher", "POST", "/admin/jobs/batch", 403, data=cancel)
+            api("admin", "POST", "/admin/roles", data={
+                "id": role_id, "name": role_name, "permissions": ["system.jobs.read", "system.jobs.write"]
+            })
+            api("teacher", "PATCH", task, data={"reset_interval": True})
+            api("teacher", "PATCH", endpoint + "/exam_submission", 400, data={"enabled": False})
+            updated = api("teacher", "PATCH", priority, data={"ids": [first], "priority": 4})
+            check(updated["updated"] == 1, "delegated queue manager can change priorities")
+            cancelled = api("teacher", "POST", "/admin/jobs/batch", data=cancel)
+            check(cancelled["succeeded"] == 1, "delegated queue manager can cancel another user's job")
+        finally:
+            api("admin", "DELETE", "/admin/roles/" + role_id)
     finally:
         sql(f"DELETE FROM jobs WHERE id IN ('{first}','{second}','{completed}')")
 
@@ -184,7 +207,7 @@ def main():
     """)
     def api(role, method, path, expected=200, data=None):
         return request(method, path, expected, cookie=cookies[role], data=data, origin=ORIGIN)
-    verify_scheduled_tasks_and_priorities(api, student)
+    verify_scheduled_tasks_and_priorities(api, student, suffix)
     grade_path = f"/classes/{classroom}/grade-calculation"
     smtp_path = "/admin/smtp"
     ai_path = "/admin/ai-management"
