@@ -56,7 +56,7 @@ fn validate(patch: &BTreeMap<String, bool>, classroom: bool) -> Result<()> {
         || patch.keys().any(|key| {
             !MODULES
                 .iter()
-                .any(|(id, _, local)| *id == key && (!classroom || *local))
+                .any(|(id, _, local)| *id == key.as_str() && (!classroom || *local))
         })
     {
         return Err(bad("功能模块或设置范围无效"));
@@ -155,14 +155,14 @@ pub async fn require(app: &App, key: &str, class: Option<Uuid>) -> Result<()> {
 
 fn classify(parts: &[&str]) -> Option<&'static str> {
     Some(match parts {
-        ["classes", _, "collections" | "items", ..] | ["collections", ..] => "content",
+        ["classes", _, "collections" | "items" | "progress", ..] | ["collections", ..] => "content",
         ["classes", _, "knowledge" | "faq", ..] => "knowledge",
         ["classes", _, "comments", ..] => "discussion",
         ["assessments", _, "evaluation", ..] => "evaluation",
         ["classes", _, "assessments" | "questions", ..]
         | ["assessments", ..]
         | ["attempts", ..] => "assessments",
-        ["classes", _, "statistics" | "progress" | "assessment-statistics" | "gradebook" | "grade-calculation", ..] => {
+        ["classes", _, "statistics" | "assessment-statistics" | "gradebook" | "grade-calculation", ..] => {
             "statistics"
         }
         ["classes", _, "insights", ..] => "insights",

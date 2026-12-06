@@ -24,7 +24,7 @@ function QuestionAttachments({attemptId,attachments}:{attemptId:string;attachmen
  })}</div>;
 }
 
-export default function Attempt({id,onBack,secure=false,classId,userId}:{id:string;onBack?:()=>void;secure?:boolean;classId?:string;userId?:string}){
+export default function Attempt({id,onBack,secure=false,classId,userId,assistantEnabled=true}:{id:string;onBack?:()=>void;secure?:boolean;classId?:string;userId?:string;assistantEnabled?:boolean}){
  const [data,setData]=useState<any>(null),[answers,setAnswers]=useState<any>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now()),[fullscreen,setFullscreen]=useState(!!document.fullscreenElement);
  const current=useRef<any>(null),draft=useRef<any>({}),dirty=useRef(false),saving=useRef<Promise<void>|null>(null),submitting=useRef(false),loadSequence=useRef(0);
  const [tabLock,setTabLock]=useState<{id:string;state:'checking'|'owned'|'occupied'|'unsupported'}>({id:'',state:'checking'}),[lockRetry,setLockRetry]=useState(0);
@@ -94,6 +94,6 @@ export default function Attempt({id,onBack,secure=false,classId,userId}:{id:stri
  {data.grading[q.id]&&<div className="grade-feedback"><strong>{data.grading[q.id].score??'待评分'} / {q.points}</strong><p>{data.grading[q.id].comment}</p><span className="muted">{({queued:'判题排队中',error:'等待教师处理',manual:'等待教师评分',graded:'已评分'} as any)[data.grading[q.id].status]||data.grading[q.id].status}</span></div>}{data.can_manage&&data.status!=='working'&&<ManualGrade attemptId={id} questionId={q.id} points={q.points} grade={data.grading[q.id]} onSaved={async()=>{await load();setNotice('评分已保存。');}}/>}</Panel>)}{!working&&<Panel><strong>总分：{data.score??'等待评分或公布'}</strong></Panel>}</>}
  {working&&<div className="exam-actions"><div className="attempt-status"><strong className={remaining<=300?'time-critical':''}>剩余 {remainingLabel}</strong><small role="status">{notice||'作答自动保存'}</small></div><div className="actions"><button className="secondary" disabled={busy} onClick={()=>void save().catch(e=>setError(e.message))}>保存答案</button><button disabled={busy} onClick={()=>{if(window.confirm('确定提交本次作答吗？'))void submit();}}>{busy?'正在提交…':'提交作答'}</button></div></div>}
  {data.can_manage&&<Panel title="作答管理"><div className="actions">{data.status==='working'?<button onClick={async()=>{try{await request(`/attempts/${id}/reset-session`,'POST',{});setNotice('已解除原会话绑定，学生可重新进入。');}catch(e){setError((e as Error).message);}}}>重置作答会话</button>:<button onClick={async()=>{try{await request(`/attempts/${id}/regrade`,'POST',{});await load();}catch(e){setError((e as Error).message);}}}>重新自动评分</button>}</div><details><summary>考试行为记录（{data.events?.length||0}）</summary><pre>{JSON.stringify(data.events,null,2)}</pre></details></Panel>}
- {!secure&&['homework','lab'].includes(data.mode)&&classId&&userId&&<AskAI classId={classId} userId={userId} assessmentId={data.assessment_id}/>}
+ {assistantEnabled&&!secure&&['homework','lab'].includes(data.mode)&&classId&&userId&&<AskAI classId={classId} userId={userId} assessmentId={data.assessment_id}/>}
  </>;
 }
