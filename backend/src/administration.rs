@@ -453,9 +453,7 @@ async fn file_detail(
         .execute(&mut *tx)
         .await?;
     // This query combines indexed references and set-returning JSON/text functions.
-    sqlx::query("SET LOCAL jit = off")
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
     let file: Value = sqlx::query_scalar(&format!(
         "SELECT {FILE_FIELDS} FROM assets a JOIN users u ON u.id=a.owner_id WHERE a.id=$1"
     ))
