@@ -70,6 +70,28 @@ pub fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     }
 }
 
+pub fn directory_page(page_size: Option<i64>, offset: Option<i64>) -> Result<(Option<i64>, i64)> {
+    let offset = offset.unwrap_or(0);
+    if page_size.is_some_and(|size| !(1..=500).contains(&size))
+        || !(0..=i64::MAX - 500).contains(&offset)
+    {
+        return Err(bad("分页参数无效，每页须为 1 至 500 条，偏移量不得为负数"));
+    }
+    Ok((page_size.map(|size| size + 1), offset))
+}
+
+pub fn directory_result(mut rows: Vec<Value>, limit: Option<i64>, offset: i64) -> Value {
+    let next_offset = limit.and_then(|limit| {
+        if rows.len() as i64 >= limit {
+            rows.truncate((limit - 1) as usize);
+            Some(offset + limit - 1)
+        } else {
+            None
+        }
+    });
+    json!({"items":rows,"next_offset":next_offset})
+}
+
 pub fn merge_intervals(mut values: Vec<[f64; 2]>, next: [f64; 2]) -> Vec<[f64; 2]> {
     if next[0].is_finite() && next[1].is_finite() && next[0] >= 0.0 && next[1] > next[0] {
         values.push(next);
