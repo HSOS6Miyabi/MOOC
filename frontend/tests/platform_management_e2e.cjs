@@ -49,7 +49,13 @@ async function snap(page,name){
   });
   check(geometry.width<=width+1,name+' fits '+width+'px viewport: '+JSON.stringify(geometry));
   check(geometry.overflow.length===0,name+' form controls remain visible: '+JSON.stringify(geometry.overflow));
-  if(width===390){const heading=await page.locator('.page-heading:has(.classroom-owner) h1').first().boundingBox().catch(()=>null);if(heading)check(heading.width>=width*0.75,name+' classroom title has sufficient width on mobile');}
+  if(width===390){
+   const heading=page.locator('.page-heading:has(.classroom-owner) h1').first();
+   if(await heading.isVisible()){
+    const bounds=await heading.boundingBox();
+    check(bounds&&bounds.width>=width*0.75,name+' classroom title has sufficient width on mobile');
+   }
+  }
   await capture(page,name+'-'+width);
   // Compact viewport images supplement full-page screenshot artifacts for visual review.
   const image=await page.screenshot({type:'jpeg',quality:43,animations:'disabled',scale:'css'});
@@ -171,7 +177,7 @@ async function main(){
  await p.getByLabel('排序字段',{exact:true}).selectOption('name');
  await p.getByLabel('账号状态',{exact:true}).selectOption('enabled');
  await p.getByText('列设置',{exact:true}).click();
- await p.getByLabel('有效会话',{exact:true}).uncheck();
+ await p.getByRole('checkbox',{name:'有效会话',exact:true}).uncheck();
  check(await p.getByRole('columnheader',{name:'有效会话',exact:true}).count()===0,'column visibility preference hides session column');
  await p.getByRole('button',{name:'恢复默认列',exact:true}).click();
  await p.getByText('列设置',{exact:true}).click();
@@ -199,7 +205,7 @@ async function main(){
  await p.getByRole('button',{name:'暂停调度',exact:true}).waitFor();
  sql("INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES "+jobIds.map(id=>"('"+id+"','document','{}','queued','"+users.student+"',now()+interval '1 day')").join(','));
  await p.getByLabel('筛选',{exact:true}).selectOption('queued');
- await p.getByLabel('任务类型',{exact:true}).selectOption('document');
+ await p.getByRole('combobox',{name:'任务类型',exact:true}).selectOption('document');
  await p.getByPlaceholder('任务编号或类型').fill(suffix);
  await p.getByRole('button',{name:'查询',exact:true}).click();
  await p.getByText(/21 条/).waitFor();
@@ -223,11 +229,14 @@ async function main(){
  const schedulePath='**/api/v1/admin/scheduled-tasks';
  let listRequests=0,releaseResponse;
  const responseReady=new Promise(resolve=>{releaseResponse=resolve;});
- await p.route(schedulePath,async route=>{
+ const pendingRoutes=[];
+ const holdScheduleRequest=route=>{
   listRequests++;
-  await responseReady;
-  await route.continue();
- });
+  const forwarded=responseReady.then(()=>route.continue());
+  pendingRoutes.push(forwarded);
+  return forwarded;
+ };
+ await p.route(schedulePath,holdScheduleRequest);
  try{
   const firstRequest=p.waitForRequest(schedulePath);
   await tab(p,'定时任务管理');
@@ -237,7 +246,8 @@ async function main(){
   check(listRequests===1,'manual refresh and polling share the pending schedule request');
  }finally{
   releaseResponse();
-  await p.unroute(schedulePath);
+  await Promise.all(pendingRoutes);
+  await p.unroute(schedulePath,holdScheduleRequest);
  }
  const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
  await tasks.waitFor();
@@ -297,12 +307,14 @@ async function main(){
  await p.getByLabel('统计维度',{exact:true}).selectOption('users');
  await p.getByText('已知 Token 总量',{exact:true}).waitFor();
  await snap(p,'04-usage');
+ await api('admin','/admin/ai-providers/'+providerId+'/test','POST',{});
  await tab(p,'AI 调用记录');
  await p.getByRole('heading',{name:'AI 调用记录',exact:true}).waitFor();
  check(await p.getByText('额度已更新。',{exact:true}).count()===0,'previous tab notice cleared');
- await p.getByRole('button',{name:'查看详情',exact:true}).first().waitFor();
+ const callDetails=p.getByRole('row').filter({hasText:providerName}).getByRole('button',{name:'查看详情',exact:true});
+ await callDetails.waitFor();
  await snap(p,'14-ai-call-records');
- await p.getByRole('button',{name:'查看详情',exact:true}).first().click();
+ await callDetails.click();
  await p.getByRole('heading',{name:'关联调用与重试记录',exact:true}).waitFor();
  await snap(p,'19-ai-call-detail');
  await p.setViewportSize({width:320,height:720});
