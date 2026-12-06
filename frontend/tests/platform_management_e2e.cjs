@@ -105,6 +105,52 @@ async function checkDelegatedScheduling(){
  }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
 }
 
+
+async function checkDelegatedConfiguration(){
+ const name='Read-only configuration '+suffix;
+ const permissions=['system.security.read','system.runtime.read','system.storage.read','system.ai.settings.read','system.ai.read','system.smtp.read','system.reports.read'];
+ const role=await api('admin','/admin/roles','POST',{name,permissions});
+ try{
+  await api('admin','/admin/role-assignments','POST',{username:'pm-ui-teacher-'+suffix,role_id:role.id,scope_kind:'global'});
+  const {page,context,errors}=await open('teacher');
+  try{
+   await page.getByRole('button',{name:'系统管理',exact:true}).click();
+   for(const [id,label,heading,forbidden] of [
+    ['security','安全配置','登录与会话','保存安全策略'],
+    ['runtime','运行配置','公开访问地址','保存运行配置'],
+    ['ai','AI 服务','默认 AI 服务','保存 AI 服务配置'],
+    ['smtp','邮件服务','SMTP 邮件服务','保存邮件配置'],
+    ['storage','存储配置','文件存储','添加 S3 存储'],
+    ['ai-management','AI 模型与用量','模型服务','添加模型服务'],
+    ['reports','教学报表','历史报表','生成自定义报表']
+   ]){
+    await page.setViewportSize({width:1440,height:900});
+    await tab(page,label);
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+    check(await page.getByRole('button',{name:forbidden,exact:true}).count()===0,label+' hides modification actions');
+    check(await page.locator('main pre').count()===0,label+' uses a readable configuration view');
+    if(id==='runtime'){
+     await page.getByRole('tab',{name:'站点与品牌',exact:true}).click();
+     await page.getByRole('heading',{name:'站点与品牌',exact:true}).waitFor();
+    }
+    await snap(page,'delegated-config-'+id);
+    await page.setViewportSize({width:390,height:844});
+    check(await page.getByLabel('授权管理页面',{exact:true}).isVisible(),label+' remains navigable on mobile');
+    if(id==='ai-management'){
+     const navigation=page.getByLabel('AI 管理分类',{exact:true});
+     await navigation.selectOption('quotas');
+     await page.getByRole('heading',{name:'AI 每日额度'}).waitFor();
+     check(await page.getByRole('button',{name:'添加额度',exact:true}).count()===0,'read-only AI quotas hide writes');
+     await navigation.selectOption('usage');
+     await page.getByRole('heading',{name:'全站 AI 用量'}).waitFor();
+     await capture(page,'delegated-ai-usage-mobile');
+    }
+   }
+   check(errors.length===0,'delegated configuration pages run without browser errors');
+  }finally{await context.close();}
+ }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
+}
+
 async function main(){
  assert(db);
  sql(roles.map(role=>"INSERT INTO users(id,username,display_name,platform_role,department,student_no) VALUES ('"+users[role]+"','pm-ui-"+role+"-"+suffix+"','"+(role==='student'?studentName:'平台测试 '+role)+"','"+role+"','软件学院','PM"+suffix+"'); INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+cookies[role]+"','"+users[role]+"',now()+interval '1 hour');").join('\n')+
@@ -512,6 +558,7 @@ async function main(){
  await p.getByRole('checkbox',{name:'成绩更新',exact:true}).check();
  await p.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
  await checkDelegatedScheduling();
+ await checkDelegatedConfiguration();
  for(const client of [admin,teacher,student]){check(client.errors.length===0,'no browser runtime errors: '+client.errors.join(';'));await client.context.close();}
  console.log('PLATFORM_MANAGEMENT_CHECKS:'+checks);
 }
