@@ -150,6 +150,25 @@ async function main(){
  await p.getByLabel('统计维度',{exact:true}).selectOption('users');
  await p.getByText('已知 Token 总量',{exact:true}).waitFor();
  await snap(p,'04-usage');
+ await tab(p,'AI 调用记录');
+ await p.getByRole('heading',{name:'AI 调用记录',exact:true}).waitFor();
+ await snap(p,'14-ai-call-records');
+ await tab(p,'提示词模板');
+ await p.getByRole('button',{name:'创建新版本',exact:true}).click();
+ await p.getByLabel('模板名称',{exact:true}).fill('浏览器测试 '+suffix);
+ await p.getByLabel('附加提示词',{exact:true}).fill('使用清晰的教学示例。');
+ await p.getByLabel('保存后立即启用',{exact:true}).check();
+ await snap(p,'15-prompt-template-editor');
+ await p.getByRole('button',{name:'保存版本',exact:true}).click();
+ await p.getByText(/当前使用版本 /).waitFor();
+ await p.getByRole('button',{name:'恢复系统默认',exact:true}).click();
+ await p.getByText('当前使用系统默认模板',{exact:true}).waitFor();
+ await tab(p,'知识库管理');
+ await p.getByRole('heading',{name:'本地知识库索引',exact:true}).waitFor();
+ await snap(p,'16-local-knowledge-index');
+ await tab(p,'Dify 知识库');
+ await p.getByRole('heading',{name:'Dify 知识库状态',exact:true}).waitFor();
+ await snap(p,'17-dify-knowledge-index');
  await tab(p,'公告与邮件');
  await p.getByLabel('公告标题',{exact:true}).fill('测试公告 '+suffix);
  await p.getByLabel('公告正文',{exact:true}).fill('教学安排已更新，请及时查看。');
@@ -169,6 +188,13 @@ async function main(){
  check(await p.getByLabel('SMTP 密码',{exact:true}).inputValue()==='','SMTP password not returned to form');
  check(await p.getByRole('button',{name:'发送测试邮件',exact:true}).isDisabled(),'disabled SMTP cannot send mail');
  await snap(p,'06-smtp');
+ await tab(p,'通知模板');
+ await p.getByRole('button',{name:'预览默认邮件',exact:true}).click();
+ await p.frameLocator('iframe[title="邮件预览"]').getByText('课程学习提醒',{exact:true}).waitFor();
+ await snap(p,'18-notification-template-preview');
+ await p.getByRole('button',{name:'查看纯文本',exact:true}).click();
+ check(await p.getByText(/此邮件由系统自动发送/).isVisible(),'plain-text alternative is displayed');
+ await p.getByRole('button',{name:'关闭预览',exact:true}).click();
  await tab(p,'用户与角色');
  await p.getByPlaceholder('姓名、账号、学号或院系').fill(studentName);
  await p.getByRole('button',{name:'查询',exact:true}).click();
@@ -249,6 +275,7 @@ async function main(){
 }
 main().catch(error=>{console.error(error.stack||error);process.exitCode=1;}).finally(async()=>{
  try{
+  sql("DELETE FROM managed_template_active WHERE (family,category,version) IN (SELECT family,category,version FROM managed_template_versions WHERE created_by='"+users.admin+"'); DELETE FROM managed_template_versions WHERE created_by='"+users.admin+"';");
   sql("DELETE FROM users WHERE username LIKE 'export-"+suffix+"-%'");
   sql("DELETE FROM ai_daily_quotas WHERE subject='"+users.student+"'; DELETE FROM ai_model_assignments WHERE provider_id IN (SELECT id FROM ai_model_providers WHERE name='"+providerName+"'); DELETE FROM ai_model_providers WHERE name='"+providerName+"'; DELETE FROM system_settings WHERE key IN ('smtp','features','email_preferences'); DELETE FROM sessions WHERE user_id IN ('"+roles.map(r=>users[r]).join("','")+"');");
  }catch(error){console.error(error);}

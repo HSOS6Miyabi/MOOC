@@ -265,6 +265,28 @@ def main():
                 time.sleep(0.2)
             check(sql(f"SELECT count(*) FROM jobs WHERE id IN ({queue_ids}) AND tries>0") == "2", "resumed dispatch claims both queued jobs")
             check(sql(f"SELECT (SELECT locked_at FROM jobs WHERE id='{ids['queue_high']}') <= (SELECT locked_at FROM jobs WHERE id='{ids['queue_low']}')") == "t", "higher priority task dispatched first")
+    caption = upload("knowledge-" + uuid.uuid4().hex + ".vtt", "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nIndexed caption fixture\n")
+    source_item = str(uuid.uuid4())
+    source_collection = str(uuid.uuid4())
+    sql(f"INSERT INTO collections(id,owner_id,kind,name,published) VALUES('{source_collection}','{users['teacher']}','resource','Knowledge indexing',true);")
+    sql(f"INSERT INTO items(id,collection_id,title,kind,subtitle_asset_id) VALUES('{source_item}','{source_collection}','Caption indexing fixture','content','{caption}');")
+    call("/admin/knowledge", "teacher", expected=403)
+    call("/admin/knowledge/reindex", "student", "POST", {"asset_ids": [caption]}, 403)
+    sql(f"DELETE FROM asset_subtitle_text WHERE asset_id='{caption}'")
+    result = call("/admin/knowledge?search=" + caption, "admin")
+    check(result["items"][0]["index_status"] == "missing", "knowledge inventory identifies missing caption index")
+    result = call("/admin/knowledge/reindex", "admin", "POST", {"asset_ids": [caption, caption]})
+    check(result["queued"] == 1, "reindex request deduplicates selected assets")
+    job = result["job_ids"][0]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        state = sql(f"SELECT status FROM jobs WHERE id='{job}'")
+        if state in ("completed", "failed"):
+            break
+        time.sleep(0.25)
+    check(state == "completed", "media worker rebuilds actual caption index")
+    check("Indexed caption fixture" in sql(f"SELECT content FROM asset_subtitle_text WHERE asset_id='{caption}'"), "rebuilt caption is available to knowledge search")
+    check(call("/admin/knowledge?search=" + caption, "admin")["items"][0]["index_status"] == "ready", "knowledge inventory reports rebuilt index")
     print(f"PASS {checks} recycle bin API and local storage checks", flush=True)
 
 
