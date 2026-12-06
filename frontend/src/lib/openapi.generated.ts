@@ -50,6 +50,7 @@ export type ApiPath =
   | "/admin/users/{user}/details"
   | "/admin/users/{user}/identities"
   | "/admin/users/{user}/profile"
+  | "/admin/users/{user}/profile/avatar"
   | "/admin/users/{user}/revoke-sessions"
   | "/admin/users/bulk"
   | "/admin/users/import"
@@ -103,6 +104,7 @@ export type ApiPath =
   | "/auth/oidc/{id}"
   | "/auth/oidc/{id}/callback"
   | "/auth/options"
+  | "/avatars/{id}"
   | "/classes"
   | "/classes/{class}/assessment-statistics"
   | "/classes/{class}/assessments"
@@ -181,6 +183,7 @@ export type ApiPath =
   | "/me/mfa/verify/recovery"
   | "/me/mfa/verify/totp"
   | "/me/profile"
+  | "/me/profile/avatar"
   | "/media/encoders"
   | "/notifications"
   | "/notifications/{id}/read"
@@ -249,6 +252,7 @@ export interface ApiMethodMap {
   "/admin/users/{user}/details": "GET";
   "/admin/users/{user}/identities": "GET";
   "/admin/users/{user}/profile": "GET" | "PATCH";
+  "/admin/users/{user}/profile/avatar": "POST" | "DELETE";
   "/admin/users/{user}/revoke-sessions": "POST";
   "/admin/users/bulk": "POST";
   "/admin/users/import": "POST";
@@ -302,6 +306,7 @@ export interface ApiMethodMap {
   "/auth/oidc/{id}": "GET";
   "/auth/oidc/{id}/callback": "GET";
   "/auth/options": "GET";
+  "/avatars/{id}": "GET";
   "/classes": "GET" | "POST";
   "/classes/{class}/assessment-statistics": "GET";
   "/classes/{class}/assessments": "GET" | "POST";
@@ -380,6 +385,7 @@ export interface ApiMethodMap {
   "/me/mfa/verify/recovery": "POST";
   "/me/mfa/verify/totp": "POST";
   "/me/profile": "GET" | "PATCH";
+  "/me/profile/avatar": "POST" | "DELETE";
   "/media/encoders": "GET";
   "/notifications": "GET";
   "/notifications/{id}/read": "POST";

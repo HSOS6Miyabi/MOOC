@@ -320,6 +320,21 @@ def main():
         assert "secret_key" not in str(result) and "access_key" not in str(result)
     call("/admin/storage/" + a["id"], "PATCH", {"bucket": "other"}, "admin", expected=400)
     activate(a["id"])
+    avatar_source = io.BytesIO()
+    Image.new("RGBA", (512, 512), (35, 98, 185, 255)).save(avatar_source, "PNG")
+    profile = call("/me/profile/avatar", "POST", who="student",
+                   files={"file": ("avatar.png", avatar_source.getvalue(), "image/png")})
+    avatar = {"id": profile["avatar_asset_id"]}
+    assert stored(avatar).startswith("s3/" + a["id"] + "/")
+    data = object_bytes(avatar, a["id"], "smartcourse-a")
+    with Image.open(io.BytesIO(data)) as decoded:
+        assert decoded.format == "WEBP" and decoded.size == (512, 512)
+    response = call("/avatars/" + avatar["id"], who="teacher", raw=True)
+    assert response.headers["Content-Type"] == "image/webp" and response.content == data
+    assert call("/me", who="student")["user"]["avatar_asset_id"] == avatar["id"]
+    call("/avatars/" + avatar["id"], who=None, expected=401)
+    assert call("/me/profile/avatar", "DELETE", who="student")["avatar_asset_id"] is None
+    call("/avatars/" + avatar["id"], who="teacher", expected=404)
     original_policy = call("/admin/security/policy", who="admin")
     policy = dict(original_policy, upload_max_mib=1, upload_extensions=["txt"], upload_roles=["teacher"])
     call("/admin/security/policy", "PATCH", {"previous": original_policy, "policy": policy}, "admin")

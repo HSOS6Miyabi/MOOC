@@ -64,6 +64,8 @@ fn build() -> Value {
         ("/me/mfa/recovery", "post", "Identity"),
         ("/me/mfa/factors/{id}", "delete", "Identity"),
         ("/me/profile", "get patch", "Identity"),
+        ("/me/profile/avatar", "post delete", "Identity"),
+        ("/avatars/{id}", "get", "Identity"),
         ("/access-events", "get", "Identity"),
         ("/health", "get", "Service"),
         ("/openapi.json", "get", "Service"),
@@ -123,6 +125,11 @@ fn build() -> Value {
         ("/collections/{id}/transfer", "post", "Content"),
         ("/classes/{id}/gradebook", "get", "Statistics"),
         ("/admin/users/{user}/profile", "get patch", "Administration"),
+        (
+            "/admin/users/{user}/profile/avatar",
+            "post delete",
+            "Administration",
+        ),
         ("/admin/ai-test", "post", "Administration"),
         ("/admin/audit", "get", "Administration"),
         ("/admin/classrooms", "get", "Administration"),
@@ -313,7 +320,10 @@ fn build() -> Value {
                 });
             }
             if ["post", "patch", "put"].contains(&method) {
-                let mime = if path == "/assets" || path.ends_with("/import-code") {
+                let mime = if path == "/assets"
+                    || path.ends_with("/import-code")
+                    || path.ends_with("/profile/avatar")
+                {
                     "multipart/form-data"
                 } else if (path.contains("/chunks/") || path.contains("/parts/")) && method == "put"
                 {

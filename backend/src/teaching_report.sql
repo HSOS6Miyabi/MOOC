@@ -147,7 +147,7 @@ roster_by_class AS (
         count(*) FILTER(WHERE role='student' AND joined_at>=$1) AS new_students FROM roster GROUP BY class_id
 ),
 class_rows AS (
-    SELECT c.id,c.name,c.archived,u.display_name AS owner,
+    SELECT c.id,c.name,c.archived,c.owner_id,u.display_name AS owner,
         COALESCE(r.students,0) AS students,COALESCE(r.teachers,0) AS teachers,
         COALESCE(r.new_students,0) AS new_students,COALESCE(re.collections,0) AS collections,
         COALESCE(re.resources,0) AS resources,COALESCE(re.new_resources,0) AS new_resources,

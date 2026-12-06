@@ -167,11 +167,21 @@ def main():
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": student, "confirm": True}, expected=400)
     check(sql(f"SELECT user_id FROM mfa_factors WHERE id='{factor}'") == duplicate, "account merge preserves enrolled MFA factor")
     sql(f"DELETE FROM mfa_factors WHERE id='{factor}'")
+    avatar = str(uuid.uuid4())
+    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES('{avatar}','{duplicate}','avatar.webp','avatar-fixture/{avatar}','image/webp','ready','{{\"purpose\":\"user_avatar\"}}'); UPDATE users SET avatar_asset_id='{avatar}' WHERE id='{duplicate}'")
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": student, "confirm": True})
     call("GET", "/me", dc, expected=401)
     call("GET", "/me", sc, expected=401)
     user, sc = login(name_dup)
     check(user["user"]["id"] == student, "merged login resolves retained user")
+    check(user["user"]["avatar_asset_id"] == avatar, "merged login retains source avatar when target is empty")
+    check(sql(f"SELECT owner_id FROM assets WHERE id='{avatar}'") == student, "avatar attachment ownership transferred")
+    gradebook = call("GET", f"/classes/{classroom}/gradebook", tc)
+    check(next(s for s in gradebook["students"] if s["id"] == student)["avatar_asset_id"] == avatar, "gradebook displays retained student avatar")
+    summary = call("GET", f"/classes/{classroom}/assessment-statistics?summary=true&view=overview", tc)
+    check(next(s for s in summary["student_choices"] if s["id"] == student)["avatar_asset_id"] == avatar, "assessment roster returns current avatar")
+    page = call("GET", f"/classes/{classroom}/assessment-statistics?summary=true&view=attempts&offset=0&limit=10", tc)
+    check(next(a for a in page["attempts"] if a["id"] == attempt)["avatar_asset_id"] == avatar, "paginated attempt returns current avatar")
     check(sql(f"SELECT user_id FROM attempts WHERE id='{attempt}'") == student, "assessment result transferred")
     check(sql(f"SELECT user_id FROM progress WHERE class_id='{classroom}'") == student, "learning progress transferred")
     check(sql(f"SELECT count(*) FROM users WHERE id='{duplicate}'") == "0", "duplicate user removed")
@@ -199,7 +209,10 @@ def main():
     period = {"name": "Institution report " + SUFFIX, "starts_on": start.isoformat(),
               "ends_on": end.isoformat(), "time_zone": "UTC", "class_id": classroom}
     report_id = call("POST", "/admin/reports", admin, period)["id"]
-    report = call("GET", f"/admin/reports/{report_id}", admin)["payload"]
+    report_detail = call("GET", f"/admin/reports/{report_id}", admin)
+    report = report_detail["payload"]
+    check(report_detail["avatar_assets"].get(student) == avatar, "historical report resolves current student avatar")
+    check("avatar_asset_id" not in report["students"][0], "avatar reference stays outside the historical snapshot")
     check(report["overview"]["students"] == 1 and report["overview"]["teachers"] == 1, "scoped report roster")
     check(report["overview"]["submissions"] == 1 and report["overview"]["average_score_pct"] == 80, "report assessment results")
     check(report["overview"]["active_seconds"] == 180, "report learning time")

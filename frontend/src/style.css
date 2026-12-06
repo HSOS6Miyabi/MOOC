@@ -822,3 +822,42 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .class-directory-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
  .class-directory-actions button:first-child { grid-column:1/-1; }
 }
+
+/* User identity and avatar editing */
+.user-avatar{display:inline-grid;place-items:center;position:relative;overflow:hidden;flex:none;vertical-align:middle;line-height:1;font-weight:600;isolation:isolate}
+.user-avatar img{display:block;width:100%;height:100%;max-width:none;object-fit:cover;image-rendering:auto;border-radius:50%;user-select:none}
+.profile-summary .user-avatar{width:72px;height:72px;flex:none}
+.user-identity{display:inline-flex;align-items:center;gap:9px;min-width:0;max-width:100%;vertical-align:middle;text-align:left}
+.user-identity>span:last-child{min-width:0;overflow-wrap:anywhere}
+.user-identity small{display:block}
+.class-owner{margin:4px 0 14px;color:#64748b;font-size:13px}
+.classroom-owner{color:#475569;font-size:13px;max-width:100%}
+.mobile-user{display:flex;align-items:center;gap:7px;min-width:0;overflow:visible;max-width:40vw}
+.mobile-user>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.avatar-profile-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.avatar-profile-actions small{flex-basis:100%}
+.avatar-editor-modal{width:min(520px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
+.avatar-editor{display:grid;gap:14px;min-width:0}
+.avatar-editor h2,.avatar-editor p{margin:0}
+.avatar-picker{position:relative;display:flex;align-items:center;gap:12px;border:1px dashed #94a3b8;border-radius:12px;background:#f8fafc;padding:12px;min-width:0;transition:border-color .15s,background .15s}
+.avatar-picker:not(.is-disabled):hover,.avatar-picker:focus-within{border-color:#2563eb;background:#eff6ff}
+.avatar-picker:focus-within{outline:2px solid #2563eb;outline-offset:2px}
+.avatar-picker-icon{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:10px;background:#e4edff;color:#2563eb}
+.avatar-picker-text{display:grid;gap:4px;min-width:0;flex:1}
+.avatar-picker-text small{font-weight:400;color:#526479;font-size:12px;overflow-wrap:anywhere}
+.avatar-filename{font-weight:600}
+.avatar-picker input.avatar-file-input{position:absolute;width:1px;height:1px;padding:0;margin:0;border:0;opacity:0;overflow:hidden;clip-path:inset(50%)}
+.avatar-picker.is-disabled{opacity:.65;cursor:default}
+.avatar-crop-stage{position:relative;width:min(100%,288px);aspect-ratio:1;margin:auto;background:#e2e8f0;border-radius:12px;overflow:hidden;isolation:isolate}
+.avatar-crop-stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.avatar-crop-stage canvas:active{cursor:grabbing}
+.avatar-crop-stage:after{content:"";position:absolute;inset:0;border:1px solid white;border-radius:50%;box-shadow:0 0 0 150px #0f172a99;pointer-events:none}
+.avatar-crop-controls{display:grid;gap:10px}
+.avatar-crop-controls label{display:grid;gap:5px;font-size:13px}
+.avatar-crop-controls input[type=range]{width:100%;padding:0;accent-color:#2563eb}
+.avatar-editor .actions{flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:640px){.profile-summary .user-avatar{width:64px;height:64px}.avatar-profile-actions{gap:8px}.avatar-editor{gap:10px}.avatar-crop-stage{width:min(100%,230px)}}
+
+.ai-message-identity{display:flex;align-items:center;gap:6px}.ai-message.user .ai-message-identity{justify-content:flex-end}.notification-author{font-size:12px;color:#64748b;margin-top:5px}.evaluation-student-name .user-identity{width:100%}.user-identity .user-avatar{flex-shrink:0}.avatar-editor .avatar-picker{cursor:pointer}.avatar-editor .avatar-crop-controls input[type=range]:focus-visible{outline:2px solid #2563eb;outline-offset:3px}
+
+.avatar-editor .avatar-picker{margin:0}.avatar-editor .avatar-crop-controls label{margin:0}.avatar-editor .avatar-crop-controls input[type=range]{margin:0}.avatar-editor-modal .dialog{padding:20px}@media(max-width:640px){.avatar-editor-modal .dialog{padding:14px}.avatar-crop-stage{width:min(100%,210px)}}

@@ -1,9 +1,11 @@
+import AvatarEditor from './AvatarEditor';
+import UserAvatar from './UserAvatar';
 import {useEffect,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 
 export type Profile={
- id:string;username:string;display_name:string;email:string;student_no:string;
+ id:string;username:string;display_name:string;avatar_asset_id?:string|null;email:string;student_no:string;
  department:string;phone:string;bio:string;platform_role:string;identity_source:string;
 };
 const personalFields=[
@@ -20,7 +22,8 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
  const endpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile`:'/me/profile';
  const [original,setOriginal]=useState<Profile|null>(null),[draft,setDraft]=useState<Profile|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [generation,setGeneration]=useState(0);
+ const [generation,setGeneration]=useState(0),[editingAvatar,setEditingAvatar]=useState(false);
+ const avatarEndpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile/avatar`:'/me/profile/avatar';
  useEffect(()=>{
   let active=true;setOriginal(null);setDraft(null);setError('');setNotice('');
   request<Profile>(endpoint).then(value=>{if(active){setOriginal(value);setDraft(value);}}).catch(e=>{if(active)setError(e.message);});
@@ -38,9 +41,22 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
    setDraft(value);setOriginal(value);onSaved(value);setNotice('个人资料已保存。');
   }catch(e){setError((e as Error).message);}finally{setBusy(false);onBusyChange?.(false);}
  }
+ async function saveAvatar(file?:File){
+  setBusy(true);onBusyChange?.(true);setError('');setNotice('');
+  try{
+   const data=file?new FormData():undefined;
+   if(file&&data)data.append('file',file);
+   const value=await request<Profile>(avatarEndpoint,file?'POST':'DELETE',data);
+   setOriginal(previous=>previous?{...previous,avatar_asset_id:value.avatar_asset_id}:previous);
+   setDraft(previous=>previous?{...previous,avatar_asset_id:value.avatar_asset_id}:previous);
+   onSaved(value);setNotice(file?'头像已保存。':'已恢复默认头像。');
+  }finally{setBusy(false);onBusyChange?.(false);}
+ }
  if(!draft)return <><ErrorMessage message={error}/>{error?<button type="button" className="secondary" onClick={()=>setGeneration(value=>value+1)}>重新加载</button>:<p role="status">正在加载个人资料…</p>}{onCancel&&<button type="button" className="secondary" onClick={onCancel}>关闭</button>}</>;
  return <form onSubmit={save} className="profile-form" aria-busy={busy}>
-  <div className="profile-summary"><span className="avatar">{draft.display_name.slice(0,1)}</span><div><strong>{draft.display_name}</strong><p className="muted">{roles[draft.platform_role]||draft.platform_role} · {draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source}</p></div></div>
+  <div className="profile-summary"><UserAvatar name={draft.display_name} assetId={draft.avatar_asset_id} size={72} eager/><div><strong>{draft.display_name}</strong><p className="muted">{roles[draft.platform_role]||draft.platform_role} · {draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source}</p></div></div>
+  <div className="avatar-profile-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setEditingAvatar(true)}>更换头像</button>{draft.avatar_asset_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>{if(window.confirm('确定恢复默认头像？'))void saveAvatar().catch(e=>setError(e.message));}}>恢复默认头像</button>}<small className="muted">支持 JPEG、PNG、WebP，裁剪后自动转换为 WebP。</small></div>
+  {editingAvatar&&<AvatarEditor onClose={()=>setEditingAvatar(false)} onSave={saveAvatar}/>}
   <h3>账号信息</h3>
   <div className="form-grid">
    <label>登录账号<input readOnly value={draft.username}/></label>

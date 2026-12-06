@@ -200,3 +200,13 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 | GET /classes/{id}/gradebook | 查询已发布活动的学生成绩、已评分总分和学习完成情况 |
 
 账号导入沿用现有 CAS/LDAP 认证，不设置额外密码。默认身份来源为 legacy；命名 CAS 来源使用其配置编号。停用账号会撤销登录会话及外部接入令牌。教学班自动清理使用系统设置中的回收站保留天数，独立共享集合及历史作答所需的记录继续保留。
+
+## 用户头像
+
+- `GET /me/profile` 和 `GET /me` 返回 `avatar_asset_id`，无头像时为 `null`。
+- `POST /me/profile/avatar`：以 multipart/form-data 的 `file` 字段上传已经在客户端裁剪为 512×512 像素的 PNG 或 WebP 图片，大小不得超过 2 MiB，同时遵循系统上传策略。服务器校验并编码为无损 WebP，使用当前配置的附件存储提供商。
+- `DELETE /me/profile/avatar`：恢复默认头像。管理员可使用 `POST /admin/users/{user}/profile/avatar` 和 `DELETE /admin/users/{user}/profile/avatar` 修改指定用户的头像。
+- `GET /avatars/{id}`：使用登录会话读取仍在使用中的头像资源，返回 `image/webp`。使用不可复用的头像资源标识，替换后旧地址失效；匿名评价接口不包含被评价者的头像标识。安全考试期间不读取头像。
+- 当前头像由附件保留规则保护，已替换或移除且不再引用的头像按附件清理策略回收。头像修改记录写入个人资料操作日志。
+
+账号合并时优先保留目标账号头像；目标账号未设置头像时，将原账号的头像及附件所有权一并转移。教学报表查询时按用户标识补充当前头像，不修改历史报表的统计数据。

@@ -115,7 +115,7 @@ async fn password_work(password: String, existing: Option<String>) -> Result<(bo
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
     let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('login_name',c.login_name,'user_id',u.id,'username',u.username,'display_name',u.display_name,'platform_role',u.platform_role,'locked_until',c.locked_until) FROM local_credentials c JOIN users u ON u.id=c.user_id ORDER BY c.login_name",
+        "SELECT jsonb_build_object('login_name',c.login_name,'user_id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'platform_role',u.platform_role,'locked_until',c.locked_until) FROM local_credentials c JOIN users u ON u.id=c.user_id ORDER BY c.login_name",
     )
     .fetch_all(&app.db)
     .await?;
@@ -223,7 +223,7 @@ async fn login(
     .bind(&name)
     .execute(&mut *tx)
     .await?;
-    let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE id=$1")
+    let user: auth::User = sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users WHERE id=$1")
         .bind(user_id).fetch_one(&mut *tx).await?;
     let response =
         crate::identity::session_on(&app, user, &headers, &mut tx, policy.session_hours).await?;
@@ -369,7 +369,7 @@ async fn merge(
     sqlx::query("SELECT pg_advisory_xact_lock(603502831)")
         .execute(&mut *tx)
         .await?;
-    let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as("SELECT id,username,identity_source,platform_role,enabled FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE")
+    let rows: Vec<(Uuid, String, String, String, bool, Option<Uuid>)> = sqlx::query_as("SELECT id,username,identity_source,platform_role,enabled,avatar_asset_id FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE")
         .bind(source).bind(target).fetch_all(&mut *tx).await?;
     let from = rows.iter().find(|r| r.0 == source).ok_or_else(missing)?;
     let to = rows.iter().find(|r| r.0 == target).ok_or_else(missing)?;
@@ -469,6 +469,18 @@ async fn merge(
             }
             return Err(error.into());
         }
+    }
+    // Keep the retained account's avatar; adopt the source avatar only when needed.
+    if to.5.is_none() && from.5.is_some() {
+        sqlx::query("UPDATE users SET avatar_asset_id=NULL WHERE id=$1")
+            .bind(source)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE users SET avatar_asset_id=$2 WHERE id=$1")
+            .bind(target)
+            .bind(from.5)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("DELETE FROM users WHERE id=$1")
         .bind(source)

@@ -15,7 +15,7 @@ WITH enabled_rosters AS MATERIALIZED (
  FROM assessments a LEFT JOIN roster_windows r ON r.assessment_id=a.id
  WHERE a.class_id=$1 AND a.published AND NOT a.deleted
 ), students AS MATERIALIZED (
- SELECT u.id,u.display_name,u.student_no
+ SELECT u.id,u.display_name,u.student_no,u.avatar_asset_id
  FROM members m JOIN users u ON u.id=m.user_id
  WHERE m.class_id=$1 AND m.status='active' AND m.role='student'
 ), ranked AS (
@@ -42,7 +42,7 @@ WITH enabled_rosters AS MATERIALIZED (
  WHERE NOT a.roster_restricted OR r.user_id IS NOT NULL OR t.id IS NOT NULL
  GROUP BY u.id
 )
-SELECT jsonb_build_object('id',u.id,'name',u.display_name,'student_no',u.student_no,
+SELECT jsonb_build_object('id',u.id,'name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,
  'activities',COALESCE(a.items,'[]'::jsonb))
 FROM students u LEFT JOIN activities a ON a.user_id=u.id
 ORDER BY u.student_no,u.display_name,u.id

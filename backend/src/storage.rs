@@ -98,7 +98,18 @@ impl FileStorage {
     }
 
     pub async fn write_typed(&self, path: &str, data: &[u8], mime: &str) -> io::Result<()> {
-        if let Some((provider, key)) = self.provider(path).await? {
+        let remote = self.provider(path).await?;
+        self.write_typed_resolved(path, data, mime, remote).await
+    }
+
+    pub async fn write_typed_resolved(
+        &self,
+        path: &str,
+        data: &[u8],
+        mime: &str,
+        remote: Option<(Provider, String)>,
+    ) -> io::Result<()> {
+        if let Some((provider, key)) = remote {
             provider
                 .put(&key, axum::body::Bytes::copy_from_slice(data), mime)
                 .await

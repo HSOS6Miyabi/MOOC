@@ -181,8 +181,31 @@ async fn detail(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let row: Value = sqlx::query_scalar("SELECT to_jsonb(r)||jsonb_build_object('class_name',COALESCE(r.payload->>'scope_name',c.name)) FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE r.id=$1")
+    let mut row: Value = sqlx::query_scalar("SELECT to_jsonb(r)||jsonb_build_object('class_name',COALESCE(r.payload->>'scope_name',c.name)) FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE r.id=$1")
         .bind(id).fetch_optional(&app.db).await?.ok_or_else(missing)?;
+    // Resolve current avatars without changing the historical report snapshot.
+    let mut users = Vec::<Uuid>::new();
+    for (section, key) in [
+        ("students", "user_id"),
+        ("teachers", "id"),
+        ("classes", "owner_id"),
+    ] {
+        if let Some(entries) = row["payload"][section].as_array() {
+            users.extend(
+                entries
+                    .iter()
+                    .filter_map(|entry| entry[key].as_str())
+                    .filter_map(|id| Uuid::parse_str(id).ok()),
+            );
+        }
+    }
+    users.sort_unstable();
+    users.dedup();
+    let avatars: Value = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id),'{}'::jsonb) FROM users WHERE id=ANY($1) AND avatar_asset_id IS NOT NULL")
+        .bind(&users)
+        .fetch_one(&app.db)
+        .await?;
+    row["avatar_assets"] = avatars;
     Ok(Json(row))
 }
 

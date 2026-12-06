@@ -63,7 +63,7 @@ async fn gradebook(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let result = sqlx::query_scalar("SELECT class_gradebook($1)")
+    let result = sqlx::query_scalar("WITH data AS (SELECT class_gradebook($1) AS v) SELECT jsonb_set(v,'{students}',COALESCE((SELECT jsonb_agg(s.value||jsonb_build_object('avatar_asset_id',u.avatar_asset_id) ORDER BY s.ordinality) FROM jsonb_array_elements(v->'students') WITH ORDINALITY s(value,ordinality) LEFT JOIN users u ON u.id=(s.value->>'id')::uuid),'[]'::jsonb)) FROM data")
         .bind(class)
         .fetch_one(&app.db)
         .await?;

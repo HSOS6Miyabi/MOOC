@@ -438,7 +438,7 @@ async fn overview(
     )
     .await?;
     let alerts: Vec<Value> = if manage {
-        sqlx::query_scalar("SELECT to_jsonb(a)-'initial_profile'-'latest_profile'||jsonb_build_object('name',u.display_name,'student_no',u.student_no,'overdue',a.responded_at IS NULL AND a.due_at<now()) FROM learning_alerts a JOIN users u ON u.id=a.student_id WHERE a.class_id=$1 ORDER BY (a.status IN ('open','in_progress')) DESC,(a.severity='high') DESC,a.opened_at DESC")
+        sqlx::query_scalar("SELECT to_jsonb(a)-'initial_profile'-'latest_profile'||jsonb_build_object('name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,'overdue',a.responded_at IS NULL AND a.due_at<now()) FROM learning_alerts a JOIN users u ON u.id=a.student_id WHERE a.class_id=$1 ORDER BY (a.status IN ('open','in_progress')) DESC,(a.severity='high') DESC,a.opened_at DESC")
             .bind(class).fetch_all(&mut *connection).await?
     } else {
         sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'status',a.status,'acknowledged_at',a.acknowledged_at,'opened_at',a.opened_at,'message',i.student_message) FROM learning_alerts a JOIN LATERAL (SELECT student_message FROM learning_interventions WHERE alert_id=a.id AND student_message<>'' ORDER BY created_at DESC,id DESC LIMIT 1) i ON true WHERE a.class_id=$1 AND a.student_id=$2 ORDER BY a.opened_at DESC")
@@ -483,14 +483,14 @@ async fn alert_detail(
     let manage = auth::class_access(&app, &user, class, true).await.is_ok();
     if manage {
         let item: Value = sqlx::query_scalar(
-            "SELECT to_jsonb(a) FROM learning_alerts a WHERE id=$1 AND class_id=$2",
+            "SELECT to_jsonb(a)||jsonb_build_object('name',u.display_name,'student_no',u.student_no,'avatar_asset_id',u.avatar_asset_id) FROM learning_alerts a JOIN users u ON u.id=a.student_id WHERE a.id=$1 AND a.class_id=$2",
         )
         .bind(alert)
         .bind(class)
         .fetch_optional(&app.db)
         .await?
         .ok_or(missing())?;
-        let events:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i)||jsonb_build_object('actor',u.display_name) FROM learning_interventions i LEFT JOIN users u ON u.id=i.actor_id WHERE i.alert_id=$1 ORDER BY i.created_at,i.id").bind(alert).fetch_all(&app.db).await?;
+        let events:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(i)||jsonb_build_object('actor',u.display_name,'actor_avatar_asset_id',u.avatar_asset_id) FROM learning_interventions i LEFT JOIN users u ON u.id=i.actor_id WHERE i.alert_id=$1 ORDER BY i.created_at,i.id").bind(alert).fetch_all(&app.db).await?;
         return Ok(Json(json!({"alert":item,"events":events})));
     }
     let item:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',a.id,'status',a.status,'acknowledged_at',a.acknowledged_at) FROM learning_alerts a WHERE id=$1 AND class_id=$2 AND student_id=$3 AND EXISTS(SELECT 1 FROM learning_interventions WHERE alert_id=a.id AND student_message<>'')").bind(alert).bind(class).bind(user.id).fetch_optional(&app.db).await?.ok_or(missing())?;

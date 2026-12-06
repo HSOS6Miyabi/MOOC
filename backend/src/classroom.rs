@@ -56,7 +56,7 @@ async fn members(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'student_no',u.student_no,'role',m.role,'status',m.status) FROM members m JOIN users u ON u.id=m.user_id WHERE class_id=$1 ORDER BY u.username")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',u.id,'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,'role',m.role,'status',m.status) FROM members m JOIN users u ON u.id=m.user_id WHERE class_id=$1 ORDER BY u.username")
       .bind(class).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -212,7 +212,7 @@ async fn users(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<V
     if user.platform_role != "admin" {
         return Err(forbidden());
     }
-    let rows:Vec<auth::User>=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users ORDER BY username LIMIT 1000").fetch_all(&app.db).await?;
+    let rows:Vec<auth::User>=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users ORDER BY username LIMIT 1000").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 
