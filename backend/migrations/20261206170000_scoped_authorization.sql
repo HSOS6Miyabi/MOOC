@@ -202,13 +202,13 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 CREATE FUNCTION authorization_scope_accepts(scope text, permission text) RETURNS boolean
-LANGUAGE sql STABLE AS $
+LANGUAGE sql STABLE AS $$
     SELECT EXISTS(SELECT 1 FROM authorization_permissions p WHERE p.code=permission AND (
         scope='global'
         OR (scope='organization' AND p.scope_kind<>'global')
         OR (scope='class' AND (p.scope_kind='class' OR p.code='directory.read'))
     ))
-$;
+$$;
 
 CREATE FUNCTION authorization_granted(actor uuid, permission text, org uuid, classroom uuid)
 RETURNS boolean LANGUAGE sql STABLE AS $$

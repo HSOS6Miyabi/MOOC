@@ -429,11 +429,13 @@ async fn detail(
     let editable = !manager
         || crate::rbac::legacy_manager(&app, user.id, assessment.get("class_id")).await?
         || (crate::rbac::browser()
-            && sqlx::query_scalar::<_, bool>("SELECT authorization_class($1,'class.evaluation.write',$2)")
-                .bind(user.id)
-                .bind(assessment.get::<Uuid, _>("class_id"))
-                .fetch_one(&app.db)
-                .await?);
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT authorization_class($1,'class.evaluation.write',$2)",
+            )
+            .bind(user.id)
+            .bind(assessment.get::<Uuid, _>("class_id"))
+            .fetch_one(&app.db)
+            .await?);
     Ok(Json(
         json!({"submission":submission,"kind":kind,"previous":previous,"rubric":value["rubric"],"editable":editable&&value["state"]=="open"&&value["weights"][kind].as_u64().unwrap_or(0)>0}),
     ))

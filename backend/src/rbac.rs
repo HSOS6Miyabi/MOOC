@@ -415,7 +415,9 @@ async fn proctoring(
     let page_size = filter.page_size.unwrap_or(50).clamp(1, 100);
     let rows: Vec<Value> = sqlx::query_scalar("WITH matched AS (SELECT t.id,t.assessment_id,t.status,t.started_at,t.deadline,t.submitted_at,a.title,u.username,u.display_name,u.student_no FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN users u ON u.id=t.user_id WHERE a.class_id=$1 AND a.mode='exam' AND NOT a.deleted AND ($2='' OR t.status=$2) AND strpos(lower(concat_ws(' ',a.title,u.username,u.display_name,u.student_no)),lower($3))>0) SELECT jsonb_build_object('id',t.id,'assessment_id',t.assessment_id,'title',t.title,'username',t.username,'display_name',t.display_name,'student_no',t.student_no,'status',t.status,'started_at',t.started_at,'deadline',t.deadline,'submitted_at',t.submitted_at,'event_count',(SELECT count(*) FROM exam_events e WHERE e.attempt_id=t.id),'last_event',(SELECT e.kind FROM exam_events e WHERE e.attempt_id=t.id ORDER BY e.created_at DESC,e.id DESC LIMIT 1)) FROM matched t ORDER BY (t.status='working') DESC,t.started_at DESC,t.id LIMIT $4 OFFSET $5")
         .bind(class).bind(&status).bind(&search).bind(page_size+1).bind((page-1)*page_size).fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows.iter().take(page_size as usize).collect::<Vec<_>>(),"has_more":rows.len()>page_size as usize})))
+    Ok(Json(
+        json!({"items":rows.iter().take(page_size as usize).collect::<Vec<_>>(),"has_more":rows.len()>page_size as usize}),
+    ))
 }
 
 #[cfg(test)]
