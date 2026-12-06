@@ -251,6 +251,17 @@ async (sourcePage, capture = async () => {}) => {
     { recoveredLocalDraft });
   await teacher.getByRole('button', { name: '放弃草稿' }).click();
 
+  const quickDraft = `Immediate local draft ${suffix}`;
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').fill(quickDraft);
+  await teacher.getByRole('button', { name: '取消', exact: true }).click();
+  teacher.once('dialog', dialog => { void dialog.accept(); });
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  check('leaving the editor immediately preserves the latest local draft',
+    (await teacher.locator('[aria-label="editable markdown"]').innerText()).includes(quickDraft));
+  await teacher.getByRole('button', { name: '放弃草稿' }).click();
+
   const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
   const publishResponse = await publishResponsePromise;
@@ -505,6 +516,11 @@ async (sourcePage, capture = async () => {}) => {
     await pdfPageInput.inputValue() === '2');
   await pdfPageInput.fill('1');
   await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Preview Check'));
+  await pdfPageInput.fill('1.5');
+  await pdfPageInput.press('Enter');
+  check('PDF page navigation rejects fractional page numbers without replacing the current page',
+    await pdfPageInput.inputValue() === '1' &&
+    (await student.locator('.pdf-text p').textContent()).includes('SmartCourse PDF.js Preview Check'));
   await student.setViewportSize({ width: 390, height: 844 });
   await student.waitForTimeout(350);
   result.viewports.pdfMobile = await student.evaluate(() => ({
@@ -600,6 +616,38 @@ async (sourcePage, capture = async () => {}) => {
     { status: retryUploadResponse.status(), retryUploadPayload });
   await student.getByRole('button', { name: '移除图片' }).last().click();
   await retriedReadyImage.waitFor({ state: 'detached' });
+
+  const removedPayload = {...retryImagePayload, name: 'ui-comment-removed.png'};
+  let allowRemovedResponse, removedUploaded, removedFinished;
+  const removedGate = new Promise(resolve => { allowRemovedResponse = resolve; });
+  const removedReady = new Promise(resolve => { removedUploaded = resolve; });
+  const removedDone = new Promise(resolve => { removedFinished = resolve; });
+  const delayRemovedUpload = async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    try {
+      const response = await route.fetch();
+      removedUploaded();
+      await removedGate;
+      await route.fulfill({ response }).catch(() => {});
+    } finally { removedFinished(); }
+  };
+  await student.route('**/api/v1/assets', delayRemovedUpload);
+  try {
+    await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(removedPayload);
+    const removedPending = student.locator('.pending-image').filter({ hasText: removedPayload.name });
+    await removedPending.waitFor({ state: 'visible' });
+    await Promise.race([removedReady, removedDone]);
+    await removedPending.getByRole('button', { name: '移除'+removedPayload.name }).click();
+    allowRemovedResponse();
+    await removedDone;
+    await removedPending.waitFor({ state: 'detached' });
+    await student.waitForTimeout(300);
+    check('removing an in-flight attachment prevents its late upload response from restoring it',
+      await student.locator('img[alt="待发布图片"]').count() === 0);
+  } finally {
+    allowRemovedResponse();
+    await student.unroute('**/api/v1/assets', delayRemovedUpload);
+  }
 
   const pngPayloads = [
     { name: 'ui-comment-alpha.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=', 'base64') },
@@ -892,14 +940,58 @@ async (sourcePage, capture = async () => {}) => {
     { cycles: 3 });
   await student.getByRole('button', { name: '保存答案' }).click();
   await student.waitForFunction(() => document.body.innerText.includes('已自动保存'));
+
+  const answerPath = `/api/v1/attempts/${result.ids.homeworkAttemptId}/answers`;
+  const submitPath = `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`;
+  const saveBodies = [];
+  let firstSaveStarted, secondSaveStarted, releaseFirstSave, releaseSecondSave;
+  const firstStarted = new Promise(resolve => { firstSaveStarted = resolve; });
+  const secondStarted = new Promise(resolve => { secondSaveStarted = resolve; });
+  const firstGate = new Promise(resolve => { releaseFirstSave = resolve; });
+  const secondGate = new Promise(resolve => { releaseSecondSave = resolve; });
+  let submitRequests = 0;
+  const observeSubmit = req => { if (req.method() === 'POST' && new URL(req.url()).pathname === submitPath) submitRequests++; };
+  const holdSaves = async route => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    saveBodies.push(route.request().postDataJSON());
+    if (saveBodies.length === 1) { firstSaveStarted(); await firstGate; }
+    else if (saveBodies.length === 2) { secondSaveStarted(); await secondGate; }
+    await route.continue();
+  };
+  await student.route('**'+answerPath, holdSaves);
+  student.on('request', observeSubmit);
+  const finalOpenAnswer = 'Explicit types make intent visible and help a reviewer catch mismatched values. The latest answer must be retained.';
+  await openAnswer.fill('An intermediate answer while the first save is in progress.');
+  await student.getByRole('button', { name: '保存答案' }).click();
+  await firstStarted;
+  await openAnswer.fill(finalOpenAnswer);
+  await student.getByRole('button', { name: '保存答案' }).click();
   const submissionPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`);
   const judgeStreamPromise = student.waitForResponse(response => response.request().method() === 'GET' &&
     new URL(response.url()).pathname.startsWith(`/api/v1/attempts/${result.ids.homeworkAttemptId}/jobs/`) &&
     new URL(response.url()).pathname.endsWith('/events'));
   student.once('dialog', dialog => { void dialog.accept(); });
-  await student.getByRole('button', { name: '提交作答' }).click();
+  try {
+    await student.getByRole('button', { name: '提交作答' }).click();
+    releaseFirstSave();
+    await secondStarted;
+    await student.waitForTimeout(250);
+    check('submission waits for all pending answer writes',
+      submitRequests === 0 && saveBodies.length === 2 &&
+      saveBodies[1].version === saveBodies[0].version + 1 &&
+      saveBodies[1].answers[attemptProjection.questions.find(q => q.type === 'open').id] === finalOpenAnswer,
+      { submitRequests, versions: saveBodies.map(body => body.version) });
+  } finally {
+    releaseFirstSave();releaseSecondSave();
+    await student.unroute('**'+answerPath, holdSaves);
+    student.off('request', observeSubmit);
+  }
   const submissionResponse = await submissionPromise;
   await student.waitForFunction(() => document.body.innerText.includes('作答已提交'));
+  const submittedAttempt = await student.evaluate(async attemptId =>
+    (await (await fetch(`/api/v1/attempts/${attemptId}`)).json()), result.ids.homeworkAttemptId);
+  check('the last answer survives overlapping save and submit actions',
+    submittedAttempt.answers[attemptProjection.questions.find(q => q.type === 'open').id] === finalOpenAnswer);
   check('student autosaves and submits open-response plus Java answers', submissionResponse.status() === 200, { status: submissionResponse.status(), attemptId: result.ids.homeworkAttemptId });
   const submittedJobs = (await submissionResponse.json()).jobs;
   const judgeStream = await judgeStreamPromise;
