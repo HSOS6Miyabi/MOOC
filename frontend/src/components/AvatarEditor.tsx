@@ -6,7 +6,7 @@ import {avatarFile,cropRect,initialCrop,renderCrop,type Crop} from '../lib/avata
 
 export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(file:File)=>Promise<void>}){
  const [image,setImage]=useState<HTMLImageElement|null>(null),[crop,setCrop]=useState<Crop>(initialCrop);
- const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[filename,setFilename]=useState('');
  const generation=useRef(0),preview=useRef<HTMLCanvasElement>(null);
  const drag=useRef<{id:number;x:number;y:number;crop:Crop}|null>(null);
  const alive=useRef(true),imageUrl=useRef<string|null>(null);
@@ -15,7 +15,7 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
  async function select(file?:File){
   if(!file||busy)return;
   const token=++generation.current;
-  setError('');setLoading(true);setImage(null);
+  setError('');setLoading(true);setImage(null);setFilename(file.name);
   if(imageUrl.current){URL.revokeObjectURL(imageUrl.current);imageUrl.current=null;}
   try{
    if(!['image/jpeg','image/png','image/webp'].includes(file.type)&&!(/\.(jpe?g|png|webp)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG 或 WebP 图片。');
@@ -52,8 +52,8 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
  return <Modal title="裁剪头像" className="avatar-editor-modal" onDismiss={()=>{if(!busy)onClose();}}>
   <div className="dialog avatar-editor">
    <h2>裁剪头像</h2><p className="muted">选择照片，调整缩放和位置。圆形区域为头像显示范围。</p>
-   <label className="avatar-picker" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files[0]);}}>
-    <ImagePlus size={20}/>选择或拖放图片<input aria-label="选择头像图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{void select(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
+   <label className={'avatar-picker'+(busy?' is-disabled':'')} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files[0]);}}>
+    <span className="avatar-picker-icon"><ImagePlus size={21}/></span><span className="avatar-picker-text"><strong>{image?'更换图片':'选择或拖放图片'}</strong><small>{filename?<><span className="avatar-filename" title={filename}>{filename}</span>{image&&<span> · {image.naturalWidth} × {image.naturalHeight} 像素</span>}</>:'JPEG、PNG 或 WebP，最大 20 MiB'}</small></span><input className="avatar-file-input" aria-label="选择头像图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{void select(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
    </label>
    {loading&&<p role="status">正在读取图片…</p>}
    {image&&<><div className="avatar-crop-stage"><canvas ref={preview} width={512} height={512} aria-label="头像裁剪预览" onPointerDown={begin} onPointerMove={move} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}}/></div>

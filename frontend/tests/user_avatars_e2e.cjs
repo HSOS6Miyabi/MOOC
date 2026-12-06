@@ -106,6 +106,8 @@ async function main(){
  await page.getByRole('button',{name:'更换头像',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'裁剪头像',exact:true});
  await dialog.getByLabel('选择头像图片').setInputFiles({name:'portrait.png',mimeType:'image/png',buffer:source});
+ await dialog.getByText('portrait.png',{exact:true}).waitFor();
+ await dialog.getByText('1600 × 800 像素',{exact:false}).waitFor();
  await dialog.getByRole('slider',{name:/缩放/}).press('End');
  await dialog.getByRole('slider',{name:'水平位置',exact:true}).press('End');
  await page.waitForFunction(()=>{const canvas=document.querySelector('.avatar-crop-stage canvas');if(!canvas)return false;const pixel=canvas.getContext('2d').getImageData(256,256,1,1).data;return pixel[2]>190&&pixel[0]<80;});
@@ -151,6 +153,14 @@ async function main(){
  await teacher.page.getByRole('tab',{name:'成员与入班',exact:true}).click();
  await loadedAvatar(teacher.page,'.member-table',id);
  await snap(teacher.page,'04-members');
+ await teacher.page.getByRole('tab',{name:'学习与成绩统计',exact:true}).click();
+ await loadedAvatar(teacher.page,'table[aria-label="学生学习明细"]',id);
+ await teacher.page.getByRole('tab',{name:'综合成绩册',exact:true}).click();
+ await loadedAvatar(teacher.page,'.academic-gradebook',id);
+ await snap(teacher.page,'10-gradebook-desktop');
+ await teacher.page.setViewportSize({width:390,height:844});
+ await loadedAvatar(teacher.page,'.academic-gradebook',id);
+ await snap(teacher.page,'11-gradebook-mobile');
  const admin=await open('admin');
  await admin.page.getByRole('button',{name:'系统管理',exact:true}).click();
  await admin.page.getByRole('tab',{name:'用户与角色',exact:true}).click();
