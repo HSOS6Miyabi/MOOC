@@ -151,8 +151,12 @@ fn office_extension(media_type: &str) -> Option<&'static str> {
 
 pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
     let id = crate::domain::id(payload, "asset_id").map_err(|_| anyhow::anyhow!("文件编号无效"))?;
-    let (path,media_type): (String,String)=sqlx::query_as("SELECT path,media_type FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL")
-        .bind(id).fetch_one(&app.db).await?;
+    let (path, media_type): (String, String) = sqlx::query_as(
+        "SELECT path,media_type FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?;
     let local = app
         .storage
         .materialize(&path)
