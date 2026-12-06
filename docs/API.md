@@ -40,7 +40,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | Dify | /classes/{class}/dify、/classes/{class}/dify/test |
 | 智慧学情 | /classes/{class}/insights、/classes/{class}/insights/rules、/classes/{class}/insights/scan、/classes/{class}/insights/advice、/classes/{class}/insights/alerts/{alert}、/classes/{class}/insights/alerts/{alert}/ack |
 
-教学班目录 `GET /classes` 和共享集合目录 `GET /collections` 默认返回当前账号有权访问的完整记录。两者均支持可选的 `page_size`（1–500）和 `offset`（非负整数，默认 0），按创建时间及记录编号降序排列，响应包含 `items` 与 `next_offset`。使用分页时，将非空的 `next_offset` 作为下一次请求的 `offset`；返回 null 表示没有更多记录。共享集合目录继续支持 `include_deleted`。
+教学班目录 `GET /classes` 和共享集合目录 `GET /collections` 默认返回当前账号有权访问的完整记录。两者均支持可选的 `page_size`（1–500）和 `offset`（非负整数，默认 0），按创建时间及记录编号降序排列，响应包含 `items` 与 `next_offset`。使用分页时，将非空的 `next_offset` 作为下一次请求的 `offset`；返回 null 表示没有更多记录。共享集合目录继续支持 `include_deleted`。管理员用户列表 `GET /admin/users`、备课草稿列表 `GET /classes/{class}/teaching-drafts` 和文件回收站 `GET /assets/recycle` 同样支持上述分页参数及返回结构。
 
 入班链接仅在新增成员或恢复已移除的成员时消耗一次使用名额。链接仍有效时，已有的正式成员和待审批成员重复访问将得到原有成员状态，无须额外名额。
 
