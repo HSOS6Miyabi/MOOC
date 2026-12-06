@@ -168,7 +168,7 @@ async function main(){
  sql("INSERT INTO users(id,username,display_name,platform_role) VALUES ('"+monitorId+"','"+monitorName+"','授权监考员','student');"+
   "INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+monitorToken+"','"+monitorId+"',now()+interval '1 hour');"+
   "INSERT INTO assessments(id,class_id,title,mode,published,config) VALUES ('"+examId+"','"+classId+"','授权考试','exam',true,'{}');"+
-  "INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES ('"+examAttempt+"','"+examId+"','"+users.student+"','graded','[{"id":"q","points":100}]',86,now()-interval '1 day',now(),'scope-test');");
+  "INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES ('"+examAttempt+"','"+examId+"','"+users.student+"','graded','[{\"id\":\"q\",\"points\":100}]',86,now()-interval '1 day',now(),'scope-test');");
  await tab(p,'角色与权限');
  await p.getByLabel('角色名称',{exact:true}).fill('监考测试 '+suffix);
  await p.getByLabel(/监考：查看考试状态与异常事件/).check();
