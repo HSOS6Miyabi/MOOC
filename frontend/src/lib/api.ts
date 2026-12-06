@@ -15,24 +15,43 @@ export function notifyAccessModeChanged(){
 let mfaChallengeHandler:(()=>Promise<void>)|null=null;
 export function setMfaChallengeHandler(handler:(()=>Promise<void>)|null){mfaChallengeHandler=handler;}
 
+function errorMessage(raw:string,contentType:string|null,status:number,fallback:string):string{
+ try{
+  const value:unknown=JSON.parse(raw);
+  if(value&&typeof value==='object'&&'error' in value&&typeof value.error==='string'&&value.error.trim())return value.error;
+ }catch{
+  if(status>=400&&status<500&&contentType?.split(';')[0].trim().toLowerCase()==='text/plain'&&raw.trim())return raw.trim();
+ }
+ return fallback;
+}
+
+export async function readApiError(response:Response,fallback=`请求失败 (${response.status})`):Promise<ApiError>{
+ let raw='';
+ try{raw=await response.text();}catch(error){if(error instanceof Error&&error.name==='AbortError')throw error;}
+ return new ApiError(errorMessage(raw,response.headers.get('content-type'),response.status,fallback),response.status);
+}
+
 export async function authorizedFetch(path:string,init:RequestInit):Promise<Response>{
  const send=()=>fetch('/api/v1'+path,init);
+ const safe=['GET','HEAD','OPTIONS'].includes((init.method||'GET').toUpperCase());
  let response=await send();
- if(response.status===428&&['GET','HEAD','OPTIONS'].includes((init.method||'GET').toUpperCase())){
-  notifyAccessModeChanged();
- }else if(response.status===428&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
+ if(response.status===428&&!safe&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
+  if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
   await mfaChallengeHandler();
   if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
   response=await send();
  }
+ if(response.status===423||(response.status===428&&(safe||!path.startsWith('/me/mfa'))))notifyAccessModeChanged();
  return response;
 }
 
 export async function request<T=any>(path:ApiRequestPath,method='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
  const form=body instanceof FormData;
  const response=await authorizedFetch(path,{method,signal,headers:body===undefined||form?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:form?body:JSON.stringify(body)});
- if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);}
- return response.status===204?null:response.json();
+ if(!response.ok)throw await readApiError(response);
+ if(response.status===204)return null as T;
+ try{return await response.json() as T;}
+ catch(error){if(error instanceof SyntaxError)throw new ApiError(`服务器响应格式无效 (${response.status})`,response.status);throw error;}
 }
 export async function streamAssistant(
  path:ApiRequestPath,
@@ -41,39 +60,43 @@ export async function streamAssistant(
  signal?:AbortSignal
 ):Promise<void>{
  const response=await authorizedFetch(path,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- if(!response.ok){
-  if(response.status===423)notifyAccessModeChanged();
-  const value=await response.json().catch(()=>({}));
-  throw new ApiError(value.error||`请求失败 (${response.status})`,response.status);
- }
+ if(!response.ok)throw await readApiError(response);
  if(!response.body)throw new Error('当前浏览器无法读取流式 AI 回复。');
  const reader=response.body.getReader(),decoder=new TextDecoder();
- let buffer='';
- const emit=(block:string)=>{
-  if(!block.trim())return;
-  let event='message';
-  const data:string[]=[];
-  for(const line of block.split(/\r?\n/)){
-   if(line.startsWith('event:'))event=line.slice(6).trim();
-   else if(line.startsWith('data:'))data.push(line.slice(5).trimStart());
+ let buffer='',event='message';
+ let data:string[]=[];
+ const line=(value:string)=>{
+  if(value===''){
+   if(data.length){
+    const raw=data.join('\n');
+    let payload:any=raw;
+    try{payload=JSON.parse(raw);}catch{}
+    onEvent(event||'message',payload);
+   }
+   event='message';data=[];
+   return;
   }
-  if(!data.length)return;
-  const raw=data.join('\n');
-  let value:any=raw;
-  try{value=JSON.parse(raw);}catch{}
-  onEvent(event,value);
+  if(value.startsWith(':'))return;
+  const colon=value.indexOf(':');
+  const field=colon<0?value:value.slice(0,colon);
+  const content=colon<0?'':value.slice(colon+1).replace(/^ /,'');
+  if(field==='event')event=content;
+  else if(field==='data')data.push(content);
  };
- while(true){
-  const {done,value}=await reader.read();
-  buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});
-  let index;
-  while((index=buffer.indexOf('\n\n'))>=0){
-   emit(buffer.slice(0,index));
-   buffer=buffer.slice(index+2);
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});
+   let index;
+   while((index=buffer.search(/[\r\n]/))>=0){
+    if(!done&&buffer[index]==='\r'&&index===buffer.length-1)break;
+    const length=buffer[index]==='\r'&&buffer[index+1]==='\n'?2:1;
+    line(buffer.slice(0,index));
+    buffer=buffer.slice(index+length);
+   }
+   if(done)break;
   }
-  if(done)break;
- }
- if(buffer.trim())emit(buffer);
+ }finally{reader.releaseLock();}
 }
 function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
  return new Promise((resolve,reject)=>{
@@ -81,14 +104,26 @@ function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=
   data.append('lossless',String(lossless));data.append('file',file);
   xhr.open('POST','/api/v1/assets');
   xhr.upload.onprogress=event=>{if(event.lengthComputable)onProgress(event.loaded/event.total*100);};
+  const abort=()=>xhr.abort();
+  const finish=()=>signal?.removeEventListener('abort',abort);
   xhr.onload=()=>{
-   let value:any={};try{value=JSON.parse(xhr.responseText||'{}');}catch{}
-   if(xhr.status>=200&&xhr.status<300){onProgress(100);resolve(value);}
-   else{if(xhr.status===423)notifyAccessModeChanged();reject(new ApiError(value.error||`请求失败 (${xhr.status})`,xhr.status));}
+   finish();
+   if(xhr.status>=200&&xhr.status<300){
+    let value:Asset;
+    try{
+     value=JSON.parse(xhr.responseText);
+     if(!value||typeof value.id!=='string')throw new Error('Invalid asset');
+    }catch{reject(new ApiError(`服务器响应格式无效 (${xhr.status})`,xhr.status));return;}
+    onProgress(100);resolve(value);
+   }else{
+    if(xhr.status===423)notifyAccessModeChanged();
+    reject(new ApiError(errorMessage(xhr.responseText,xhr.getResponseHeader('content-type'),xhr.status,`请求失败 (${xhr.status})`),xhr.status));
+   }
   };
-  xhr.onerror=()=>reject(new Error('上传连接中断，请重试。'));
-  xhr.onabort=()=>reject(new DOMException('操作已取消','AbortError'));
-  if(signal){if(signal.aborted){reject(new DOMException('操作已取消','AbortError'));return;}signal.addEventListener('abort',()=>xhr.abort(),{once:true});}
+  xhr.onerror=()=>{finish();reject(new Error('上传连接中断，请重试。'));};
+  xhr.onabort=()=>{finish();reject(new DOMException('操作已取消','AbortError'));};
+  if(signal?.aborted){reject(new DOMException('操作已取消','AbortError'));return;}
+  signal?.addEventListener('abort',abort,{once:true});
   xhr.send(data);
  });
 }
@@ -143,7 +178,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
    }
    if(proxyOnly){
     const response=await authorizedFetch(path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
-    if(!response.ok){if(response.status===423)notifyAccessModeChanged();const value=await response.json().catch(()=>({}));if([404,410].includes(response.status))saveUploadKey(key,null);throw new ApiError(value.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);}
+    if(!response.ok){if([404,410].includes(response.status))saveUploadKey(key,null);throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');}
    }
   }
   onProgress?.(Math.min(file.size,(position+1)*state.chunk_size)/file.size*100);
@@ -185,11 +220,7 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
     for(let position=0;position<session.chunks;position++){
      if(!received.has(position)){
       const response=await authorizedFetch(`/uploads/${session.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*session.chunk_size,Math.min(file.size,(position+1)*session.chunk_size))});
-      if(!response.ok){
-       if(response.status===423)notifyAccessModeChanged();
-       const error=await response.json().catch(()=>({}));
-       throw new ApiError(error.error||'分片上传失败，请重新选择同一文件继续上传。',response.status);
-      }
+      if(!response.ok)throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');
      }
      onProgress?.((position+1)/session.chunks*100);
     }

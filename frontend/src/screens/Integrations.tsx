@@ -1,7 +1,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {Copy,Download,KeyRound,RefreshCw,Trash2} from 'lucide-react';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
-import {ApiError,authorizedFetch} from '../lib/api';
+import {ApiError,authorizedFetch,readApiError} from '../lib/api';
 import {useBranding} from '../lib/branding';
 
 type Token={id:string;name:string;created_at:string;expires_at:string;revoked_at:string|null;active:boolean;read_only?:boolean};
@@ -13,7 +13,7 @@ const date=(value:string)=>new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',t
 
 async function integrationRequest<T>(path:string,method='GET',body?:object):Promise<T>{
  const response=await authorizedFetch(path.slice('/api/v1'.length),{method,credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});
- if(!response.ok){const value=await response.json().catch(()=>({}));throw new ApiError(value.error||'接入服务暂不可用',response.status);}
+ if(!response.ok)throw await readApiError(response,'接入服务暂不可用');
  return response.status===204?undefined as T:await response.json() as T;
 }
 
