@@ -123,6 +123,8 @@ fn sensitive_management(path: &str) -> bool {
         ["admin", ..]
             | ["classes"]
             | ["classes", "bulk"]
+            | ["course-templates", ..]
+            | ["me", "local-credentials", "password"]
             | [
                 "classes",
                 _,
@@ -910,6 +912,10 @@ mod tests {
             "/attempts/123/grade",
             "/recycle-bin/asset/123/restore",
             "/admin/users",
+            "/course-templates",
+            "/course-templates/123/instantiate",
+            "/me/local-credentials/password",
+            "/classes/123/delete",
         ] {
             assert!(sensitive_management(path), "{path}");
         }

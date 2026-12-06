@@ -1002,6 +1002,9 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
     sqlx::query("LOCK TABLE system_settings IN EXCLUSIVE MODE NOWAIT")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("LOCK TABLE course_template_assets IN EXCLUSIVE MODE NOWAIT")
+        .execute(&mut *tx)
+        .await?;
     let runtime = crate::runtime_settings::load_on(&mut *tx)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;

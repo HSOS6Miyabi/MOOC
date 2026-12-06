@@ -119,6 +119,7 @@ BEGIN
     END IF;
 
     IF command='user_import' THEN
+        PERFORM pg_advisory_xact_lock(1935897187, 32);
         rows_data := body->'rows';
         IF (CASE WHEN jsonb_typeof(rows_data)='array' THEN jsonb_array_length(rows_data) NOT BETWEEN 1 AND 1000 ELSE true END) THEN
             PERFORM management_error('每次导入 1 至 1000 个账号');
@@ -129,12 +130,15 @@ BEGIN
             role_name := COALESCE(NULLIF(row_data->>'role',''),'student');
             name_value := trim(COALESCE(row_data->>'display_name',''));
             IF account='' OR length(account)>200 OR account ~ '[[:cntrl:]]' OR lower(account)='admin'
-                OR lower(account) LIKE 'cas:%' OR role_name NOT IN ('teacher','student') OR name_value=''
+                OR lower(account) ~ '^(cas|local|ldap|oidc):' OR role_name NOT IN ('teacher','student') OR name_value=''
                 OR length(name_value)>200 OR source !~ '^[A-Za-z0-9_-]{1,40}$' THEN
                 PERFORM management_error(format('第 %s 条账号记录无效',affected+1));
             END IF;
             IF source='default' THEN source := 'legacy'; END IF;
             IF source<>'legacy' THEN account := 'cas:'||source||':'||account; END IF;
+            IF EXISTS(SELECT 1 FROM identity_aliases WHERE account_name=account) THEN
+                PERFORM management_error(format('第 %s 条记录的账号已绑定至其他用户：%s',affected+1,account));
+            END IF;
             org := NULLIF(row_data->>'organization_id','')::uuid;
             IF org IS NOT NULL AND NOT EXISTS(SELECT 1 FROM organization_units WHERE id=org) THEN
                 PERFORM management_error(format('第 %s 条记录的组织机构不存在',affected+1));
@@ -507,6 +511,7 @@ BEGIN
     DELETE FROM learning_profile_snapshots WHERE class_id=ANY(expired);
     DELETE FROM construction_profiles WHERE class_id=ANY(expired);
     DELETE FROM class_grade_rules WHERE class_id=ANY(expired);
+    UPDATE teaching_report_schedules SET enabled=false WHERE class_id=ANY(expired);
     DELETE FROM ai_daily_quotas WHERE scope='class' AND subject=ANY(ARRAY(SELECT unnest(expired)::text));
     UPDATE classes SET purged_at=now(),archived_before_delete=NULL,description='',organization_id=NULL,period_id=NULL WHERE id=ANY(expired);
 END;

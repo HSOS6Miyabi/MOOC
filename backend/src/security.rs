@@ -723,6 +723,10 @@ pub async fn observe(
     let login = match (request.method().as_str(), path.as_str()) {
         ("POST", "/auth/admin") => Some("admin"),
         ("POST", "/auth/ldap") => Some("ldap"),
+        ("POST", "/auth/local") => Some("local"),
+        ("POST", p) if p.starts_with("/auth/ldap/") => Some("ldap"),
+        ("GET", p) if p.starts_with("/auth/oidc/") && p.ends_with("/callback") => Some("oidc"),
+        ("GET", p) if p.starts_with("/auth/oidc/") => Some("oidc_start"),
         ("GET", "/auth/cas") => Some("cas_start"),
         ("GET", p) if p == "/auth/cas/callback" || p.starts_with("/auth/cas/callback/") => {
             Some("cas")
@@ -789,12 +793,12 @@ pub async fn observe(
         policy.login_window_seconds,
     )
     .await?;
-    if ip_allowed && matches!(method, "ldap" | "admin") {
+    if ip_allowed && matches!(method, "ldap" | "local" | "admin") {
         let (parts, body) = request.into_parts();
         let bytes = to_bytes(body, 64 * 1024)
             .await
             .map_err(|_| bad("登录请求过大"))?;
-        if method == "ldap" {
+        if matches!(method, "ldap" | "local") {
             if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
                 username = limited(value["username"].as_str().unwrap_or("").trim(), 200);
             }
@@ -854,7 +858,7 @@ pub async fn observe(
         .insert(METHOD_HEADER, HeaderValue::from_static(method));
     let response = next.run(request).await;
     let status = response.status();
-    if method == "cas_start" && status.is_redirection() {
+    if matches!(method, "cas_start" | "oidc_start") && status.is_redirection() {
         return Ok(response);
     }
     let token = response

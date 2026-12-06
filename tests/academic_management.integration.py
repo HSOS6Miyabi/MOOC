@@ -68,6 +68,9 @@ def main():
     call("/admin/users/import","teacher",{"rows":[import_row]},expected=403)
     call("/admin/users/import",body={"rows":[import_row,import_row]},expected=400)
     check(sql(f"SELECT count(*) FROM users WHERE username='{prefix}-import'")=="0","duplicate import rolls back")
+    sql(f"INSERT INTO identity_aliases(account_name,identity_source,user_id) VALUES('{prefix}-alias','legacy','{users['student']}')")
+    call("/admin/users/import",body={"rows":[{**import_row,"username":prefix+"-alias"}]},expected=400)
+    check(sql(f"SELECT count(*) FROM users WHERE username='{prefix}-alias'")=="0","import does not recreate merged identities")
     call("/admin/users/import",body={"rows":[import_row]})
     imported = sql(f"SELECT id FROM users WHERE username='{prefix}-import'")
     check(bool(imported),"account is imported")
@@ -129,6 +132,8 @@ def main():
     joined=sql(f"SELECT joined_at FROM members WHERE class_id='{source}' AND user_id='{users['student']}'")
     call(f"/classes/{source}/delete","other",{})
     call(f"/classes/{source}","student",expected=403)
+    call("/course-templates",body={"class_id":source,"name":prefix+" deleted"},expected=403)
+    call("/admin/reports",body={"name":prefix+" deleted","starts_on":"2020-01-01","ends_on":"2020-01-02","class_id":source},expected=400)
     check(not any(row["id"]==source for row in call("/classes","admin")["items"]),"deleted class hidden from active directory")
     check(any(row["id"]==source for row in call("/recycle-bin?kind=class","other")["items"]),"class appears in recycle bin")
     call(f"/recycle-bin/class/{source}/restore","teacher",{},expected=404)
@@ -158,6 +163,7 @@ finally:
         DELETE FROM collaborators WHERE collection_id='{collection}';
         DELETE FROM collections WHERE id='{collection}';
         DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE username LIKE '{prefix}%');
+        DELETE FROM identity_aliases WHERE user_id IN (SELECT id FROM users WHERE username LIKE '{prefix}%');
         DELETE FROM users WHERE username LIKE '{prefix}%';
     """)
     for entry in reversed(periods):
