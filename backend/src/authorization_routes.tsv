@@ -43,7 +43,6 @@ GET	/classes/{class}/insights/alerts/{alert}	class.insights.read	class
 PATCH	/classes/{class}/insights/rules	class.insights.write	class
 POST	/classes/{class}/insights/scan	class.insights.write	class
 PATCH	/classes/{class}/insights/alerts/{alert}	class.insights.write	class
-POST	/classes/{class}/insights/alerts/{alert}/ack	class.insights.write	class
 POST	/classes/{class}/insights/advice	class.insights.write	class
 GET	/classes/{class}/faq	class.knowledge.read	class
 GET	/classes/{class}/knowledge	class.knowledge.read	class
@@ -64,6 +63,7 @@ GET	/assessments/{id}/evaluation	class.evaluation.read	class
 GET	/assessments/{id}/evaluation/{target}	class.evaluation.read	class
 PATCH	/assessments/{id}/evaluation	class.evaluation.write	class
 POST	/assessments/{id}/evaluation	class.evaluation.write	class
+POST	/assessments/{id}/evaluation/reviews	class.evaluation.write	class
 GET	/attempts/{id}/quality	class.quality.read	class
 POST	/attempts/{id}/quality	class.quality.write	class
 POST	/attempts/{id}/quality/{report}/apply	class.quality.write	class
@@ -74,7 +74,7 @@ PATCH	/classes/{class}/construction	class.construction.write	class
 GET	/classes/{class}/teaching-drafts	class.teaching.read	class
 GET	/classes/{class}/teaching-drafts/{draft}	class.teaching.read	class
 POST	/classes/{class}/teaching-drafts	class.teaching.write	class
-POST	/classes/{class}/teaching-render	class.teaching.write	class
+POST	/classes/{class}/teaching-render	class.teaching.read	class
 PATCH	/classes/{class}/teaching-drafts/{draft}	class.teaching.write	class
 DELETE	/classes/{class}/teaching-drafts/{draft}	class.teaching.write	class
 POST	/classes/{class}/teaching-drafts/{draft}/apply	class.teaching.apply	class

@@ -426,8 +426,16 @@ async fn detail(
     .fetch_one(&mut *connection)
     .await?;
     let previous:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('scores',scores,'comment',comment,'score',score) FROM evaluation_reviews WHERE assessment_id=$1 AND target_id=$2 AND kind=$3 AND ($3='teacher' OR reviewer_id=$4)").bind(id).bind(target).bind(kind).bind(user.id).fetch_optional(&mut *connection).await?;
+    let editable = !manager
+        || crate::rbac::legacy_manager(&app, user.id, assessment.get("class_id")).await?
+        || (crate::rbac::browser()
+            && sqlx::query_scalar::<_, bool>("SELECT authorization_class($1,'class.evaluation.write',$2)")
+                .bind(user.id)
+                .bind(assessment.get::<Uuid, _>("class_id"))
+                .fetch_one(&app.db)
+                .await?);
     Ok(Json(
-        json!({"submission":submission,"kind":kind,"previous":previous,"rubric":value["rubric"],"editable":value["state"]=="open"&&value["weights"][kind].as_u64().unwrap_or(0)>0}),
+        json!({"submission":submission,"kind":kind,"previous":previous,"rubric":value["rubric"],"editable":editable&&value["state"]=="open"&&value["weights"][kind].as_u64().unwrap_or(0)>0}),
     ))
 }
 

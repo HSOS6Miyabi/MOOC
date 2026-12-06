@@ -218,4 +218,4 @@ POST /admin/roles|Create or update a role definition|id:uuid,name:string!,descri
 DELETE /admin/roles/{id}|Delete a role and revoke its assignments||
 POST /admin/role-assignments|Grant a role within an organization, class, or the institution|username:string!,role_id:uuid!,scope_kind:global/organization/class!,organization_id:nullableuuid,class_id:nullableuuid|
 DELETE /admin/role-assignments/{id}|Revoke a role assignment||
-GET /classes/{class}/proctoring|Read examination monitoring status without answers or grades||
+GET /classes/{class}/proctoring|Read examination monitoring status without answers or grades||search:string,status:working/submitted/graded,page:integer,page_size:integer

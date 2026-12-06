@@ -201,6 +201,15 @@ LANGUAGE sql STABLE AS $$
     SELECT EXISTS(SELECT 1 FROM ancestors WHERE id=root)
 $$;
 
+CREATE FUNCTION authorization_scope_accepts(scope text, permission text) RETURNS boolean
+LANGUAGE sql STABLE AS $
+    SELECT EXISTS(SELECT 1 FROM authorization_permissions p WHERE p.code=permission AND (
+        scope='global'
+        OR (scope='organization' AND p.scope_kind<>'global')
+        OR (scope='class' AND (p.scope_kind='class' OR p.code='directory.read'))
+    ))
+$;
+
 CREATE FUNCTION authorization_granted(actor uuid, permission text, org uuid, classroom uuid)
 RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT EXISTS (
@@ -209,6 +218,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
         JOIN authorization_role_permissions rp ON rp.role_id=a.role_id
         JOIN authorization_permissions p ON p.code=rp.permission_code
         WHERE u.id=actor AND u.enabled AND p.code=permission
+        AND authorization_scope_accepts(a.scope_kind,p.code)
         AND (a.scope_kind='global' OR (p.scope_kind<>'global' AND (
             (a.scope_kind='class' AND a.class_id=classroom)
             OR (a.scope_kind='organization' AND authorization_org_contains(a.organization_id,org))
@@ -239,8 +249,8 @@ CREATE FUNCTION authorization_codes(actor uuid) RETURNS text[] LANGUAGE sql STAB
         JOIN users u ON u.id=a.user_id AND u.enabled
         JOIN authorization_role_permissions rp ON rp.role_id=a.role_id
         JOIN authorization_permissions p ON p.code=rp.permission_code
-        WHERE a.user_id=actor AND (p.scope_kind<>'global' OR a.scope_kind='global')
-        AND (a.class_id IS NULL OR (p.code NOT IN ('directory.write','directory.import','class.create') AND EXISTS(SELECT 1 FROM classes c WHERE c.id=a.class_id AND c.deleted_at IS NULL)))
+        WHERE a.user_id=actor AND authorization_scope_accepts(a.scope_kind,p.code)
+        AND (a.class_id IS NULL OR EXISTS(SELECT 1 FROM classes c WHERE c.id=a.class_id AND c.deleted_at IS NULL))
         ORDER BY p.code)
 $$;
 

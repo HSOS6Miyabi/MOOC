@@ -111,6 +111,13 @@ def scoped_authorization(admin):
           "organization grants inherit permissions but exclude global operations")
     call("GET", "/admin/roles", cookie, expected=403)
     call("GET", "/admin/overview", cookie, expected=403)
+    global_role = call("POST", "/admin/roles", admin, {"name": "Global only " + SUFFIX,
+        "permissions": ["system.overview"]})["id"]
+    call("POST", "/admin/role-assignments", admin, {"username": actor_name,
+        "role_id": global_role, "scope_kind": "class", "class_id": a}, expected=400)
+    call("DELETE", f"/admin/roles/{global_role}", admin)
+    call("POST", "/admin/identity-merge", admin, {"source_id": actor,
+         "target_id": inside, "confirm": True}, expected=400)
     visible = call("GET", "/classes", cookie)["items"]
     check({row["id"] for row in visible} == {a}, "class listing restricted to descendants")
     directory = call("GET", "/admin/directory?search=" + SUFFIX, cookie)
@@ -131,6 +138,9 @@ def scoped_authorization(admin):
     exam_grant = call("POST", "/admin/role-assignments", admin, {"username": actor_name,
         "role_id": proctor, "scope_kind": "class", "class_id": b})["id"]
     call("GET", f"/classes/{b}/proctoring", cookie)
+    call("GET", f"/classes/{b}/proctoring?status=invalid", cookie, expected=400)
+    check(call("GET", f"/classes/{b}/proctoring?search=missing-exam&page_size=1", cookie)["items"] == [],
+          "proctoring supports filtered pages")
     call("GET", f"/classes/{a}/proctoring", cookie, expected=403)
     call("GET", f"/classes/{b}/members", cookie, expected=403)
     call("GET", f"/classes/{b}/gradebook", cookie, expected=403)

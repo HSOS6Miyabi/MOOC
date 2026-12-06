@@ -4,7 +4,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, Method},
     routing::{delete, get, post},
 };
@@ -344,6 +344,11 @@ async fn assign(
     if !valid {
         return Err(bad("角色或授权对象不存在"));
     }
+    let effective: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM authorization_role_permissions WHERE role_id=$1 AND authorization_scope_accepts($2,permission_code))")
+        .bind(body.role_id).bind(&body.scope_kind).fetch_one(&mut *tx).await?;
+    if !effective {
+        return Err(bad("该角色在所选范围内没有可用权限"));
+    }
     let id: Uuid = sqlx::query_scalar("INSERT INTO authorization_assignments(user_id,role_id,scope_kind,organization_id,class_id,created_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id")
         .bind(target).bind(body.role_id).bind(&body.scope_kind).bind(body.organization_id).bind(body.class_id).bind(user.id)
         .fetch_optional(&mut *tx).await?.ok_or(bad("该角色及范围已授权"))?;
@@ -383,16 +388,34 @@ async fn revoke(
     Ok(Json(json!({"ok":true})))
 }
 
+#[derive(Deserialize)]
+struct ProctorFilter {
+    search: Option<String>,
+    status: Option<String>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+}
+
 async fn proctoring(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(filter): Query<ProctorFilter>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'assessment_id',a.id,'title',a.title,'username',u.username,'display_name',u.display_name,'status',t.status,'started_at',t.started_at,'deadline',t.deadline,'submitted_at',t.submitted_at,'event_count',(SELECT count(*) FROM exam_events e WHERE e.attempt_id=t.id),'last_event',(SELECT e.kind FROM exam_events e WHERE e.attempt_id=t.id ORDER BY e.created_at DESC LIMIT 1)) FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN users u ON u.id=t.user_id WHERE a.class_id=$1 AND a.mode='exam' AND NOT a.deleted ORDER BY t.started_at DESC LIMIT 500")
-        .bind(class).fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":items})))
+    let search = filter.search.unwrap_or_default();
+    let status = filter.status.unwrap_or_default();
+    if !["", "working", "submitted", "graded"].contains(&status.as_str())
+        || search.chars().count() > 250
+    {
+        return Err(bad("监考筛选条件无效"));
+    }
+    let page = filter.page.unwrap_or(1).clamp(1, 100000);
+    let page_size = filter.page_size.unwrap_or(50).clamp(1, 100);
+    let rows: Vec<Value> = sqlx::query_scalar("WITH matched AS (SELECT t.id,t.assessment_id,t.status,t.started_at,t.deadline,t.submitted_at,a.title,u.username,u.display_name,u.student_no FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN users u ON u.id=t.user_id WHERE a.class_id=$1 AND a.mode='exam' AND NOT a.deleted AND ($2='' OR t.status=$2) AND strpos(lower(concat_ws(' ',a.title,u.username,u.display_name,u.student_no)),lower($3))>0) SELECT jsonb_build_object('id',t.id,'assessment_id',t.assessment_id,'title',t.title,'username',t.username,'display_name',t.display_name,'student_no',t.student_no,'status',t.status,'started_at',t.started_at,'deadline',t.deadline,'submitted_at',t.submitted_at,'event_count',(SELECT count(*) FROM exam_events e WHERE e.attempt_id=t.id),'last_event',(SELECT e.kind FROM exam_events e WHERE e.attempt_id=t.id ORDER BY e.created_at DESC,e.id DESC LIMIT 1)) FROM matched t ORDER BY (t.status='working') DESC,t.started_at DESC,t.id LIMIT $4 OFFSET $5")
+        .bind(class).bind(&status).bind(&search).bind(page_size+1).bind((page-1)*page_size).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows.iter().take(page_size as usize).collect::<Vec<_>>(),"has_more":rows.len()>page_size as usize})))
 }
 
 #[cfg(test)]
@@ -408,6 +431,10 @@ mod tests {
         assert_eq!(
             route("POST", "/classes/a/members"),
             Some(("class.members.write", "class"))
+        );
+        assert_eq!(
+            route("POST", "/assessments/a/evaluation/reviews"),
+            Some(("class.evaluation.write", "class"))
         );
         assert_eq!(route("POST", "/attempts/a/submit"), None);
         assert_eq!(route("PATCH", "/attempts/a/answers"), None);

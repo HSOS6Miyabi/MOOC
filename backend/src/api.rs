@@ -374,6 +374,6 @@ async fn class_detail(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, id, false).await?;
-    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),CASE WHEN $3 AND cardinality(authorization_class_codes($2,c.id))>0 THEN 'delegate' ELSE '' END),'permissions',CASE WHEN $3 THEN authorization_class_codes($2,c.id) ELSE ARRAY[]::text[] END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).bind(!headers.contains_key("authorization")).fetch_optional(&app.db).await?;
+    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $4 THEN 'admin' ELSE COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),CASE WHEN $3 AND cardinality(authorization_class_codes($2,c.id))>0 THEN 'delegate' ELSE '' END) END,'permissions',CASE WHEN $3 THEN authorization_class_codes($2,c.id) ELSE ARRAY[]::text[] END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'assistant_enabled',feature_enabled('assistant',c.id)) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).bind(!headers.contains_key("authorization")).bind(user.platform_role=="admin").fetch_optional(&app.db).await?;
     Ok(Json(data.ok_or(crate::domain::missing())?))
 }
