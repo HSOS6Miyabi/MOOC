@@ -3,6 +3,8 @@ BEGIN;
 DO $$
 DECLARE
     v_avatar uuid := gen_random_uuid();
+    v_template uuid := gen_random_uuid();
+    v_template_asset uuid := gen_random_uuid();
     v_owner uuid := gen_random_uuid();
     v_student uuid := gen_random_uuid();
     v_class uuid := gen_random_uuid();
@@ -243,6 +245,15 @@ BEGIN
     PERFORM maintain_asset_retention(24,1);
     IF EXISTS(SELECT 1 FROM assets WHERE id=v_new) THEN
         RAISE EXCEPTION 'Changing the administrator retention period must update existing expiry';
+    END IF;
+    -- Course templates and avatars both protect their independent attachment references.
+    INSERT INTO course_templates(id,owner_id,name,snapshot) VALUES(v_template,v_owner,'Retention template','{}');
+    INSERT INTO assets(id,owner_id,name,path,media_type,state,created_at)
+    VALUES(v_template_asset,v_owner,'Template attachment','retention/'||v_template_asset::text,'text/plain','ready',v_now-interval '100 days');
+    INSERT INTO course_template_assets(template_id,asset_id) VALUES(v_template,v_template_asset);
+    PERFORM maintain_asset_retention(24,90);
+    IF NOT EXISTS(SELECT 1 FROM assets WHERE id=v_template_asset AND recycle_at IS NULL) THEN
+        RAISE EXCEPTION 'Course template attachments must be retained alongside avatars';
     END IF;
     -- A current user avatar remains a live attachment, and replacing it releases its reference.
     INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata,created_at)

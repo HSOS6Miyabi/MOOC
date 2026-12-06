@@ -7,6 +7,32 @@ const {createCapture}=require('./visual_capture.cjs');
 const origin=process.env.SMARTCOURSE_UI_ORIGIN||'http://localhost:5174';
 const db=process.env.DATABASE_URL;
 const capture=createCapture('user-avatars');
+async function snap(page,name){
+ await capture(page,name);
+ const geometry=await page.evaluate(()=>{
+  const dialog=document.querySelector('dialog[open]');
+  const r=dialog?.getBoundingClientRect();
+  const overflow=[...document.querySelectorAll('dialog[open] button,dialog[open] input,dialog[open] canvas')].filter(el=>{
+   const b=el.getBoundingClientRect();
+   return b.width>0&&b.height>0&&(b.left<0||b.right>innerWidth+1);
+  }).map(el=>el.getAttribute('aria-label')||el.textContent||el.tagName);
+  return {documentWidth:document.documentElement.scrollWidth,viewport:innerWidth,dialog:r?{left:r.left,right:r.right,top:r.top,bottom:r.bottom}:null,overflow};
+ });
+ assert(geometry.documentWidth<=geometry.viewport+1,'page fits viewport: '+JSON.stringify(geometry));
+ assert.deepEqual(geometry.overflow,[],'dialog controls fit viewport');
+ if(geometry.dialog)assert(geometry.dialog.left>=0&&geometry.dialog.right<=geometry.viewport+1,'dialog stays within viewport');
+ console.log('AVATAR_GEOMETRY '+name+' '+JSON.stringify(geometry));
+ const jpeg=await page.screenshot({type:'jpeg',quality:55,scale:'css',animations:'disabled'});
+ const thumb=await page.evaluate(async value=>{
+  const im=new Image();im.src='data:image/jpeg;base64,'+value;await im.decode();
+  const canvas=document.createElement('canvas'),scale=Math.min(1,900/im.width);
+  canvas.width=Math.round(im.width*scale);canvas.height=Math.round(im.height*scale);
+  canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
+  return canvas.toDataURL('image/webp',.64).split(',')[1];
+ },jpeg.toString('base64'));
+ const parts=thumb.match(/.{1,3500}/g)||[];
+ parts.forEach((part,i)=>console.log('AVATAR_IMAGE '+name+' '+i+'/'+parts.length+' '+part));
+}
 const roles=['admin','teacher','student'];
 const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
@@ -83,10 +109,10 @@ async function main(){
  await dialog.getByRole('slider',{name:/缩放/}).press('End');
  await dialog.getByRole('slider',{name:'水平位置',exact:true}).press('End');
  await page.waitForFunction(()=>{const canvas=document.querySelector('.avatar-crop-stage canvas');if(!canvas)return false;const pixel=canvas.getContext('2d').getImageData(256,256,1,1).data;return pixel[2]>190&&pixel[0]<80;});
- await capture(page,'01-crop-desktop');
+ await snap(page,'01-crop-desktop');
  await page.setViewportSize({width:390,height:844});
  assert(await page.evaluate(()=>{const d=document.querySelector('.avatar-editor-modal').getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+1;}),'crop dialog fits mobile viewport');
- await capture(page,'02-crop-mobile');
+ await snap(page,'02-crop-mobile');
  await dialog.getByRole('button',{name:'保存头像',exact:true}).click();
  await page.getByText('头像已保存。',{exact:true}).waitFor();
  const id=(await json('student','/me/profile')).avatar_asset_id;
@@ -94,6 +120,7 @@ async function main(){
  assert.equal((await json('student','/me')).user.avatar_asset_id,id);
  await loadedAvatar(page,'.profile-summary',id);
  await loadedAvatar(page,'.mobile-topbar',id);
+ await snap(page,'06-profile-mobile');
  const downloaded=await api('teacher','/avatars/'+id);
  assert.equal(downloaded.headers.get('content-type'),'image/webp');
  const bytes=Buffer.from(await downloaded.arrayBuffer());
@@ -120,16 +147,20 @@ async function main(){
  await teacher.page.locator('.class-card').filter({hasText:className}).click();
  await teacher.page.getByRole('tab',{name:'自由讨论',exact:true}).click();
  await loadedAvatar(teacher.page,'.comment-list',id);
- await capture(teacher.page,'03-discussion');
+ await snap(teacher.page,'03-discussion');
  await teacher.page.getByRole('tab',{name:'成员与入班',exact:true}).click();
  await loadedAvatar(teacher.page,'.member-table',id);
- await capture(teacher.page,'04-members');
+ await snap(teacher.page,'04-members');
  const admin=await open('admin');
  await admin.page.getByRole('button',{name:'系统管理',exact:true}).click();
  await admin.page.getByRole('tab',{name:'用户与角色',exact:true}).click();
  await admin.page.getByLabel('搜索',{exact:true}).fill(username('student'));
  await admin.page.getByRole('button',{name:'查询',exact:true}).click();
  await loadedAvatar(admin.page,'.responsive-record-table',id);
+ await snap(admin.page,'07-directory-desktop');
+ await admin.page.setViewportSize({width:390,height:844});
+ await snap(admin.page,'08-directory-mobile');
+ await admin.page.setViewportSize({width:1440,height:900});
  await admin.page.getByRole('button',{name:'编辑资料',exact:true}).click();
  await loadedAvatar(admin.page,'.profile-editor',id);
  await admin.page.getByRole('button',{name:'更换头像',exact:true}).click();
@@ -142,6 +173,7 @@ async function main(){
  await api('teacher','/avatars/'+id,'GET',undefined,404);
  assert.equal(sql("SELECT count(*) FROM asset_retention_content_roots WHERE id='"+id+"'"),'0');
  await loadedAvatar(admin.page,'.profile-editor',replacement);
+ await snap(admin.page,'09-admin-profile');
  await admin.page.getByRole('button',{name:'恢复默认头像',exact:true}).click();
  await admin.page.getByText('已恢复默认头像。',{exact:true}).waitFor();
  assert.equal((await json('student','/me/profile')).avatar_asset_id,null);
@@ -149,7 +181,7 @@ async function main(){
  await page.reload();
  await page.locator('.shell').waitFor();
  assert.equal(await page.locator('.mobile-user .user-avatar img').count(),0);
- await capture(page,'05-default-avatar');
+ await snap(page,'05-default-avatar');
  assert.deepEqual(errors,[]);
  console.log('Avatar cropping, image quality, storage, cross-user rendering, permissions, replacement and removal passed.');
 }

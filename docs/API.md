@@ -174,3 +174,5 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 - `DELETE /me/profile/avatar`：恢复默认头像。管理员可使用 `POST /admin/users/{user}/profile/avatar` 和 `DELETE /admin/users/{user}/profile/avatar` 修改指定用户的头像。
 - `GET /avatars/{id}`：使用登录会话读取仍在使用中的头像资源，返回 `image/webp`。使用不可复用的头像资源标识，替换后旧地址失效；匿名评价接口不包含被评价者的头像标识。安全考试期间不读取头像。
 - 当前头像由附件保留规则保护，已替换或移除且不再引用的头像按附件清理策略回收。头像修改记录写入个人资料操作日志。
+
+账号合并时优先保留目标账号头像；目标账号未设置头像时，将原账号的头像及附件所有权一并转移。教学报表查询时按用户标识补充当前头像，不修改历史报表的统计数据。
