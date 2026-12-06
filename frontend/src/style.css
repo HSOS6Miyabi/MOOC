@@ -948,3 +948,10 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .modal.profile-modal{scroll-padding-block-end:0}
 }
 @media(prefers-reduced-motion:reduce){.shell>aside{transition:none}}
+
+/* Operational summary cards expand to fill each row at the available content width. */
+.workspace-metrics.admin-overview-metrics{display:flex;flex-wrap:wrap;align-items:stretch}
+.admin-overview-metrics>div{flex:1 1 155px;min-width:0}
+.admin-overview-metrics>div>small{min-height:2.6em;line-height:1.3}
+.admin-overview-metrics>div>button{margin-top:auto;white-space:normal;min-height:38px;overflow-wrap:anywhere}
+.admin-overview-metrics>div>strong{font-variant-numeric:tabular-nums}

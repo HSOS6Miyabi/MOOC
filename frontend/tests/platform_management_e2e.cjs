@@ -181,7 +181,14 @@ async function main(){
  const admin=await open('admin'),p=admin.page;
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
  await tab(p,'运行概览');
+ await p.locator('.admin-overview-metrics>div').first().waitFor();
  await snap(p,'admin-workbench');
+ for(const width of [320,390,768,1024,1440]){
+  await p.setViewportSize({width,height:900});
+  const layout=await p.locator('.admin-overview-metrics').evaluate(el=>{const parent=el.getBoundingClientRect(),rows={};for(const child of el.children){const r=child.getBoundingClientRect(),button=child.querySelector('button')?.getBoundingClientRect();(rows[r.y]??=[]).push({left:r.left,right:r.right,bottom:r.bottom,buttonBottom:button?.bottom});}return {left:parent.left,right:parent.right,rows:Object.values(rows)};});
+  check(layout.rows.every(row=>Math.abs(row[0].left-layout.left)<2&&Math.abs(row.at(-1).right-layout.right)<2&&row.every(card=>Math.abs(card.bottom-row[0].bottom)<2&&Math.abs(card.buttonBottom-row[0].buttonBottom)<2)),'operations metric cards fill rows and align actions at '+width+'px');
+ }
+ await p.setViewportSize({width:1440,height:900});
  const managementNavigation=p.getByRole('navigation',{name:'系统管理导航'});
  for(const width of [768,1024,1199]){
   await p.setViewportSize({width,height:720});
@@ -493,6 +500,8 @@ async function main(){
  check(await st.getByRole('button',{name:'系统管理',exact:true}).count()===0,'student has no administrator navigation');
  await st.getByRole('button',{name:'消息中心',exact:true}).click();
  await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
+ const noticeTime=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'测试公告 '+suffix,exact:true})}).locator('time');
+ check(!!(await noticeTime.getAttribute('datetime'))&&/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/.test(await noticeTime.innerText()),'notification dates use a Chinese 24-hour format');
  await snap(st,'09-inbox');
  for(const width of [320,390]){
   await st.setViewportSize({width,height:720});
