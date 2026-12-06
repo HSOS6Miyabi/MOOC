@@ -26,6 +26,7 @@ pub fn routes() -> Router<Arc<App>> {
             get(scheduling).patch(set_scheduling),
         )
         .route("/admin/jobs/{id}/priority", patch(set_priority))
+        .route("/admin/jobs/priority", patch(set_priorities))
         .route("/admin/audit", get(audit))
         .route("/admin/users/{user}/revoke-sessions", post(revoke))
         .route("/admin/ai-test", post(test_ai))
@@ -48,6 +49,7 @@ struct Filters {
     sort: Option<String>,
     direction: Option<String>,
     secondary_filter: Option<String>,
+    priority: Option<i32>,
 }
 
 impl Filters {
@@ -210,8 +212,8 @@ async fn jobs(
         "updated_at DESC,id",
         "id",
     );
-    let total: i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($3='' OR kind=$3)").bind(&search).bind(&filter).bind(&secondary).fetch_one(&app.db).await?;
-    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'priority',priority,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($5='' OR kind=$5) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).fetch_all(&app.db).await?;
+    let total: i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($3='' OR kind=$3) AND ($4::integer IS NULL OR priority=$4)").bind(&search).bind(&filter).bind(&secondary).bind(filters.priority).fetch_one(&app.db).await?;
+    let items: Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'tries',tries,'priority',priority,'error',error,'updated_at',updated_at,'created_at',created_at) FROM jobs WHERE ($2='' OR status=$2) AND strpos(lower(id::text||' '||kind),lower($1))>0 AND ($5='' OR kind=$5) AND ($6::integer IS NULL OR priority=$6) ORDER BY {order} LIMIT $4 OFFSET $3")).bind(search).bind(filter).bind(offset).bind(filters.page_size()).bind(secondary).bind(filters.priority).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -300,6 +302,39 @@ async fn set_priority(
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize)]
+struct BulkPriorityChange {
+    ids: Vec<Uuid>,
+    priority: i32,
+}
+
+async fn set_priorities(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(mut change): Json<BulkPriorityChange>,
+) -> Result<Json<Value>> {
+    let user = admin(&app, &headers).await?;
+    if change.ids.is_empty() || change.ids.len() > 1000 || !(-10..=10).contains(&change.priority) {
+        return Err(bad("请选择 1 至 1000 个任务，优先级必须在 -10 至 10 之间"));
+    }
+    change.ids.sort_unstable();
+    change.ids.dedup();
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
+        .execute(&mut *tx)
+        .await?;
+    let updated = sqlx::query("UPDATE jobs SET priority=$2,updated_at=now() WHERE id=ANY($1) AND status='queued'")
+        .bind(&change.ids).bind(change.priority).execute(&mut *tx).await?.rows_affected();
+    if updated != change.ids.len() as u64 {
+        return Err(bad("部分任务已不在等待队列中，请刷新后重新选择"));
+    }
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'admin_job_priority_updated',$3)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_ids":change.ids,"priority":change.priority}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"updated":updated})))
 }
 
 async fn audit(

@@ -27,6 +27,7 @@ export type ApiPath =
   | "/admin/identity-providers/{id}/test"
   | "/admin/jobs"
   | "/admin/jobs/{id}/priority"
+  | "/admin/jobs/priority"
   | "/admin/jobs/scheduling"
   | "/admin/local-accounts"
   | "/admin/local-accounts/{name}/password"
@@ -242,6 +243,7 @@ export interface ApiMethodMap {
   "/admin/identity-providers/{id}/test": "POST";
   "/admin/jobs": "GET";
   "/admin/jobs/{id}/priority": "PATCH";
+  "/admin/jobs/priority": "PATCH";
   "/admin/jobs/scheduling": "GET" | "PATCH";
   "/admin/local-accounts": "GET" | "POST";
   "/admin/local-accounts/{name}/password": "POST";

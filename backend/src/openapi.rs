@@ -142,6 +142,7 @@ fn build() -> Value {
         ("/admin/directory", "get", "Administration"),
         ("/admin/jobs", "get", "Administration"),
         ("/admin/jobs/scheduling", "get patch", "Administration"),
+        ("/admin/jobs/priority", "patch", "Administration"),
         ("/admin/jobs/{id}/priority", "patch", "Administration"),
         ("/admin/scheduled-tasks", "get", "Administration"),
         ("/admin/scheduled-tasks/{key}", "patch", "Administration"),
