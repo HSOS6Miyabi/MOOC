@@ -17,6 +17,23 @@ use uuid::Uuid;
 const SOURCES: [&str; 4] = ["teacher", "self", "peer", "automatic"];
 const PARTICIPANT_BATCH_SIZE: usize = 64;
 
+fn peer_assignment_batch(
+    participants: &[(Uuid, Uuid)],
+    start: usize,
+    len: usize,
+    peer_count: usize,
+) -> (Vec<Uuid>, Vec<Uuid>) {
+    let mut reviewers = Vec::with_capacity(len * peer_count);
+    let mut targets = Vec::with_capacity(len * peer_count);
+    for index in start..start + len {
+        for shift in 1..=peer_count {
+            reviewers.push(participants[index].0);
+            targets.push(participants[(index + shift) % participants.len()].1);
+        }
+    }
+    (reviewers, targets)
+}
+
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route(
@@ -314,7 +331,12 @@ async fn action(
                 return Err(bad("提交人数不足，请减少每人互评份数或关闭互评"));
             }
             let mut participants = Vec::with_capacity(rows.len());
-            for batch in rows.chunks(PARTICIPANT_BATCH_SIZE) {
+            let mut rows = rows.into_iter();
+            loop {
+                let batch: Vec<_> = rows.by_ref().take(PARTICIPANT_BATCH_SIZE).collect();
+                if batch.is_empty() {
+                    break;
+                }
                 let mut records = Vec::with_capacity(batch.len());
                 for row in batch {
                     let attempt: Uuid = row.get("id");
@@ -338,15 +360,12 @@ async fn action(
             }
             if peer_count > 0 {
                 for (batch_index, batch) in participants.chunks(PARTICIPANT_BATCH_SIZE).enumerate() {
-                    let mut reviewers = Vec::with_capacity(batch.len() * peer_count);
-                    let mut targets = Vec::with_capacity(batch.len() * peer_count);
-                    for (offset, (reviewer, _)) in batch.iter().enumerate() {
-                        let index = batch_index * PARTICIPANT_BATCH_SIZE + offset;
-                        for shift in 1..=peer_count {
-                            reviewers.push(*reviewer);
-                            targets.push(participants[(index + shift) % participants.len()].1);
-                        }
-                    }
+                    let (reviewers, targets) = peer_assignment_batch(
+                        &participants,
+                        batch_index * PARTICIPANT_BATCH_SIZE,
+                        batch.len(),
+                        peer_count,
+                    );
                     sqlx::query("INSERT INTO evaluation_assignments(assessment_id,reviewer_id,target_id) SELECT $1,p.reviewer_id,p.target_id FROM unnest($2::uuid[],$3::uuid[]) AS p(reviewer_id,target_id)")
                         .bind(id).bind(&reviewers).bind(&targets).execute(&mut *tx).await?;
                 }
@@ -509,6 +528,40 @@ async fn review(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_assignments_preserve_order_across_batches() {
+        for size in [6, 64, 65, 129, 1000] {
+            let participants: Vec<_> = (0..size)
+                .map(|i| {
+                    (
+                        Uuid::from_u128(i as u128 + 1),
+                        Uuid::from_u128(i as u128 + 2000),
+                    )
+                })
+                .collect();
+            for peer_count in [0, 1, 5] {
+                let mut actual = Vec::new();
+                for (index, batch) in participants.chunks(PARTICIPANT_BATCH_SIZE).enumerate() {
+                    let (reviewers, targets) = peer_assignment_batch(
+                        &participants,
+                        index * PARTICIPANT_BATCH_SIZE,
+                        batch.len(),
+                        peer_count,
+                    );
+                    assert_eq!(reviewers.len(), targets.len());
+                    actual.extend(reviewers.into_iter().zip(targets));
+                }
+                let mut expected = Vec::new();
+                for (index, (reviewer, _)) in participants.iter().enumerate() {
+                    for shift in 1..=peer_count {
+                        expected.push((*reviewer, participants[(index + shift) % size].1));
+                    }
+                }
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn calculation_preserves_weights_and_missing_reviews() {
