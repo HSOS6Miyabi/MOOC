@@ -115,11 +115,12 @@ async function checkDelegatedConfiguration(){
   const {page,context,errors}=await open('teacher');
   try{
    await page.getByRole('button',{name:'系统管理',exact:true}).click();
-   for(const [id,label,heading,forbidden] of [
-    ['security','安全配置','登录与会话','保存安全策略'],
+   const report=await api('admin','/admin/reports','POST',{name:'授权报表 '+suffix,period:'custom',starts_on:'2026-01-01',ends_on:'2026-01-02',time_zone:'Asia/Shanghai',class_id:classId});
+   try{for(const [id,label,heading,forbidden] of [
+    ['security','安全配置','登录与会话','保存策略'],
     ['runtime','运行配置','公开访问地址','保存运行配置'],
     ['ai','AI 服务','默认 AI 服务','保存 AI 服务配置'],
-    ['smtp','邮件服务','SMTP 邮件服务','保存邮件配置'],
+    ['smtp','邮件服务','SMTP 邮件服务','保存 SMTP 配置'],
     ['storage','存储配置','文件存储','添加 S3 存储'],
     ['ai-management','AI 模型与用量','模型服务','添加模型服务'],
     ['reports','教学报表','历史报表','生成自定义报表']
@@ -129,6 +130,23 @@ async function checkDelegatedConfiguration(){
     await page.getByRole('heading',{name:heading,exact:true}).waitFor();
     check(await page.getByRole('button',{name:forbidden,exact:true}).count()===0,label+' hides modification actions');
     check(await page.locator('main pre').count()===0,label+' uses a readable configuration view');
+    if(id==='security')check(await page.getByText('单个文件最大大小（MiB）',{exact:true}).isVisible(),'security policy displays upload limit');
+    if(id==='smtp'){
+     await page.getByText('smtps://smtp.example.test:465',{exact:true}).waitFor();
+     check(!(await page.locator('main').innerText()).includes('fixture-only'),'SMTP secret remains concealed');
+    }
+    if(id==='storage')await page.getByText('内置本地存储',{exact:true}).waitFor();
+    if(id==='ai-management'){
+     await page.getByRole('region',{name:'模型服务列表'}).getByText(providerName,{exact:true}).waitFor();
+     check(await page.getByRole('region',{name:'模型服务列表'}).getByRole('button',{name:'编辑',exact:true}).count()===0,'read-only AI provider actions are hidden');
+    }
+    if(id==='reports'){
+     await page.getByRole('row').filter({hasText:'授权报表 '+suffix}).getByRole('button',{name:'查看报表',exact:true}).click();
+     await page.getByRole('heading',{name:'综合教学指标',exact:true}).waitFor();
+     check(await page.getByRole('button',{name:'导出完整报表 JSON',exact:true}).isVisible(),'delegated reader can inspect and export report');
+     await capture(page,'delegated-report-detail');
+     await page.getByRole('button',{name:'返回报表列表',exact:true}).click();
+    }
     if(id==='runtime'){
      await page.getByRole('tab',{name:'站点与品牌',exact:true}).click();
      await page.getByRole('heading',{name:'站点与品牌',exact:true}).waitFor();
@@ -147,6 +165,7 @@ async function checkDelegatedConfiguration(){
     }
    }
    check(errors.length===0,'delegated configuration pages run without browser errors');
+   }finally{sql("DELETE FROM teaching_reports WHERE id='"+report.id+"'");}
   }finally{await context.close();}
  }finally{await api('admin','/admin/roles/'+role.id,'DELETE');}
 }

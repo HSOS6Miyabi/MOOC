@@ -12,7 +12,8 @@ const scalar=(value:unknown):ReactNode=>value==null||value===''?'未设置':type
 const enabled=(value:unknown)=>value===true?'已启用':value===false?'已停用':'未知';
 const configured=(value:unknown)=>value===true?'已配置':value===false?'未配置':'未知';
 const roleList=(value:unknown)=>Array.isArray(value)?value.length?value.map(v=>roles[String(v)]??String(v)).join('、'):'无':scalar(value);
-const maintenance=(value:unknown)=>({off:'正常运行',read_only:'只读模式',blocked:'暂停访问'}[String(value)]??scalar(value));
+const maintenanceModes:Record<string,string>={off:'正常运行',read_only:'只读维护（限制写入）',blocked:'暂停业务访问'};
+const maintenance=(value:unknown)=>maintenanceModes[String(value)]??scalar(value);
 function Fields({data,fields}:{data:Config;fields:Field[]}){
  return <dl className="read-only-fields">{fields.map(([key,label,format])=><div key={key}><dt>{label}</dt><dd>{format?format(data[key]):scalar(data[key])}</dd></div>)}</dl>;
 }
@@ -20,7 +21,7 @@ function Group({title,data,fields}:{title:string;data:Config;fields:Field[]}){
  return <section className="read-only-group"><h3>{title}</h3><Fields data={data} fields={fields}/></section>;
 }
 const securityGroups:{title:string;fields:Field[]}[]=[
- {title:'登录与会话',fields:[['login_window_seconds','登录频率统计周期（秒）'],['login_ip_limit','每个来源地址的尝试次数'],['login_account_limit','每个账号的尝试次数'],['session_hours','新登录会话有效期（小时）'],['confirm_all_roles','所有角色需要确认'],['trusted_proxies','可信代理']]},
+ {title:'登录与会话',fields:[['login_window_seconds','登录频率统计周期（秒）'],['login_ip_limit','每个来源地址的尝试次数'],['login_account_limit','每个账号的尝试次数'],['session_hours','新登录会话有效期（小时）'],['confirm_all_roles','所有角色变更均需确认'],['trusted_proxies','可信代理']]},
  {title:'API 令牌策略',fields:[['tokens_enabled','API 令牌',enabled],['token_max_days','最长有效期（天）'],['token_max_per_user','每个账号最多有效令牌']]},
  {title:'系统维护',fields:[['maintenance_mode','维护模式',maintenance],['maintenance_roles','受维护限制的角色',roleList],['maintenance_message','维护说明'],['maintenance_allow_active_exams','允许进行中的考试继续作答']]},
  {title:'文件上传策略',fields:[['upload_max_mib','单个文件最大大小（MiB）'],['upload_roles','允许上传的角色',roleList],['upload_extensions','允许的文件扩展名']]},
@@ -39,7 +40,7 @@ function CasSummary({value}:{value:unknown}){
 }
 function RuntimeValue({field}:{field:RuntimeField}){
  if(field.kind==='secret')return <>{configured(field.configured)}</>;
- if(field.kind==='brand_image')return <>{field.value?'已配置自定义图像':'使用默认图像'}</>;
+ if(field.kind==='brand_image')return typeof field.value==='string'&&field.value?<span className="read-only-brand-image"><img src={field.value} alt={field.label+'预览'}/><small>已配置自定义图像</small></span>:<>使用默认图像</>;
  if(field.kind==='cas_sources')return <CasSummary value={field.value}/>;
  if(field.kind==='boolean')return <>{enabled(field.value)}</>;
  if(field.kind==='choice')return <>{field.options?.find(option=>option.value===String(field.value??''))?.label??scalar(field.value)}</>;

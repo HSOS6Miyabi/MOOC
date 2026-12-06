@@ -42,11 +42,13 @@ const columns:Record<string,[string,string][]>={
  reports:[['name','名称'],['status','状态'],['created_at','时间']],
  announcements:[['title','标题'],['created_at','发布时间']]
 };
-export default function ScopedAdministration({user,onOpenClass}:{user:User;onOpenClass:(id:string)=>void}){
+export default function ScopedAdministration({user,onOpenClass,onDirtyChange,onBusyChange}:{user:User;onOpenClass:(id:string)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const codes=user.permission_codes??[],has=(code:string)=>codes.includes(code);
  const features=useModuleFeatures();
  const available=sections.filter(s=>has(s.code)&&(!['ai-calls','prompt-templates','knowledge'].includes(s.id)||!has('system.ai.write'))&&(!['collections','reports'].includes(s.id)||allows(features.data,s.id==='collections'?'content':'reports')));
  const [busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
+ useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
+ useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
  const [tab,setTab]=useState<string>(available[0]?.id??'operations'),[query,setQuery]=useState(''),[page,setPage]=useState(1),[response,setResponse]=useState<{key:string;value:any}|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[selected,setSelected]=useState<SelectedAccount[]>([]),[dialog,setDialog]=useState('');
  const current=available.find(s=>s.id===tab);
  const dedicated=['jobs','scheduler','ai-calls','prompt-templates','knowledge','mail-templates'].includes(tab)||tab==='overview'||['reports','storage','ai-management'].includes(tab);

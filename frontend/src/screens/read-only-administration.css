@@ -12,3 +12,5 @@
 .read-only-cas>section{border:1px solid var(--border,#dbe3ed);border-radius:.5rem;padding:.65rem}
 .read-only-cas .read-only-fields{grid-template-columns:1fr;gap:.25rem}
 @media(max-width:640px){.read-only-group{padding:.8rem}.read-only-fields{grid-template-columns:1fr;gap:.7rem}}
+
+.read-only-brand-image{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem}.read-only-brand-image img{display:block;width:auto;height:auto;max-width:100%;max-height:5rem;object-fit:contain}.read-only-brand-image small{margin:0}
