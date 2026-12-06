@@ -901,3 +901,44 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .admin-scheduler-records td[data-label="操作"] button{white-space:nowrap;padding:6px 8px;min-height:34px}
 @media(min-width:1200px){.admin-navigation{max-height:calc(100dvh - 32px);overflow:auto;scrollbar-gutter:stable}.admin-scheduler-records table{min-width:900px}}
 @media(max-width:760px){.admin-page-select-mobile{display:inline-flex;min-height:44px}.admin-scheduler-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-scheduler-records td[data-label="操作"] button{min-height:44px}.admin-queue-controls .actions{width:100%}.admin-queue-controls select{min-width:0;max-width:100%}.admin-filter-form>.actions{grid-column:1/-1;flex-wrap:wrap;justify-content:flex-start}.admin-configurable-table thead :is(button,input[type="checkbox"]){display:none}.workspace-pagination>label{margin:0}}
+
+/* Workspace navigation, forms and list controls */
+.shell>aside{flex-wrap:nowrap;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain}
+.shell>aside>*{flex-shrink:0}
+.shell>aside>.profile{padding-top:12px}
+.shell>aside .profile>.icon{flex-shrink:0}
+.admin-navigation-group>button{justify-content:flex-start;overflow-wrap:anywhere}
+.workspace :where(input,select,textarea),.modal :where(input,select,textarea),.login-form :where(input,select,textarea),.mfa-entry :where(input,select,textarea){font-weight:400}
+.workspace-pagination>label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
+.workspace-pagination>label>select{width:auto;margin:0;min-height:44px}
+.workspace-pagination>button{min-height:44px}
+.admin-filter-form>label :is(input,select){min-height:44px}
+.admin-filter-form>button,.admin-column-picker summary{min-height:44px;padding-block:10px;line-height:1.5}
+.admin-records td[data-label="操作"] .row-actions{justify-content:flex-start;gap:4px 8px}
+.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.panel-heading h2{margin:0;min-width:0;line-height:1.4}
+.panel-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%;margin-left:auto}
+.knowledge-summary progress{appearance:none;border:0;border-radius:999px;overflow:hidden;background:#dbe5f1}
+.knowledge-summary progress::-webkit-progress-bar{background:#dbe5f1;border-radius:999px}
+.knowledge-summary progress::-webkit-progress-value{background:#2563eb;border-radius:999px}
+.knowledge-summary progress::-moz-progress-bar{background:#2563eb;border-radius:999px}
+.knowledge-editor form>.section-actions{justify-content:flex-end;margin-bottom:0}
+.modal.profile-modal{scroll-padding-block-end:110px;overscroll-behavior:contain}
+.profile-modal .profile-form .actions{position:sticky;bottom:0;z-index:1;background:#fff;border-top:1px solid #e5eaf0;padding:12px 0 4px;margin-top:0;justify-content:flex-start}
+@media(min-width:761px){
+ .admin-records td[data-label="操作"] .text-button{min-height:32px;padding:5px 6px;border-radius:6px;white-space:nowrap}
+}
+@media(max-width:760px){
+ .shell>aside{padding-bottom:max(22px,env(safe-area-inset-bottom))}
+ .tabs.tabs-wrap:has(>button:nth-child(2):last-child),.tabs.tabs-wrap:has(>button:nth-child(4):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tabs.tabs-wrap:has(>button:only-child){grid-template-columns:minmax(0,1fr)}
+}
+@media(max-height:720px){
+ .shell>aside{padding-top:16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+ .shell>aside>.nav-label{margin-top:20px}
+}
+@media(max-height:360px){
+ .profile-modal .profile-form .actions{position:static}
+ .modal.profile-modal{scroll-padding-block-end:0}
+}
+@media(prefers-reduced-motion:reduce){.shell>aside{transition:none}}

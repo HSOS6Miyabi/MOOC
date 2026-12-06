@@ -306,6 +306,44 @@ async (sourcePage, capture = async () => {}) => {
     { collectionId: result.ids.resourceCollectionId, itemId: result.ids.resourceItemId });
 
   await capture(teacher, '11-resource-library');
+
+  // Hold the previous collection response until another collection is visible.
+  await teacher.getByRole('button', { name: '返回内容库' }).click();
+  const oldItemsPath = `/api/v1/collections/${result.ids.collectionId}/items`;
+  const oldItemsMatch = url => url.pathname === oldItemsPath;
+  let releaseOldItems, markOldItemsHeld, markOldItemsFinished;
+  const oldItemsGate = new Promise(resolve => { releaseOldItems = resolve; });
+  const oldItemsHeld = new Promise(resolve => { markOldItemsHeld = resolve; });
+  const oldItemsFinished = new Promise(resolve => { markOldItemsFinished = resolve; });
+  const holdOldItems = async route => {
+    try {
+      const response = await route.fetch();
+      markOldItemsHeld();
+      await oldItemsGate;
+      // The browser may have cancelled this request when the collection was closed.
+      await route.fulfill({ response }).catch(() => {});
+    } finally {
+      markOldItemsFinished();
+    }
+  };
+  await teacher.route(oldItemsMatch, holdOldItems);
+  try {
+    await teacher.getByRole('button', { name: new RegExp(collectionName) }).click();
+    await oldItemsHeld;
+    await teacher.getByRole('button', { name: '返回内容库' }).click();
+    await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
+    await teacher.getByRole('heading', { name: resourceItemName, exact: true }).waitFor();
+    releaseOldItems();
+    await oldItemsFinished;
+    await teacher.waitForTimeout(200);
+    check('a superseded collection request cannot replace the visible resource list',
+      await teacher.getByRole('heading', { name: resourceItemName, exact: true }).isVisible() &&
+      await teacher.getByRole('heading', { name: lessonName, exact: true }).count() === 0);
+  } finally {
+    releaseOldItems();
+    await teacher.unroute(oldItemsMatch, holdOldItems);
+  }
+
   await teacher.getByRole('button', { name: '我的教学班' }).click();
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.getByRole('tab', { name: '课程与资料' }).click();

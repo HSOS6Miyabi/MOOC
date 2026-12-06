@@ -44,7 +44,7 @@ export function compareAdminValues(a:string|number|boolean|null|undefined,b:stri
 
 export function AdminPagination({page,total,pageSize,onPage,onPageSize,disabled=false}:{page:number;total:number;pageSize:number;onPage:(page:number)=>void;onPageSize:(size:number)=>void;disabled?:boolean}){
  const pages=Math.max(1,Math.ceil(total/pageSize));
- return <div className="workspace-pagination"><button type="button" className="secondary" disabled={disabled||page<=1} onClick={()=>onPage(page-1)}>上一页</button><span>{page} / {pages} 页 · {total} 条</span><button type="button" className="secondary" disabled={disabled||page>=pages} onClick={()=>onPage(page+1)}>下一页</button><label>每页<select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={e=>onPageSize(Number(e.target.value))}>{[20,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>;
+ return <div className="workspace-pagination" role="navigation" aria-label="列表分页"><button type="button" className="secondary" disabled={disabled||page<=1} onClick={()=>onPage(page-1)}>上一页</button><span aria-live="polite">{page} / {pages} 页 · {total} 条</span><button type="button" className="secondary" disabled={disabled||page>=pages} onClick={()=>onPage(page+1)}>下一页</button><label>每页<select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={e=>onPageSize(Number(e.target.value))}>{[20,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>;
 }
 
 export function AdminList<T>({name,rows,columns,filters=[],renderRow,rowKey,label,disabled=false,regionClassName=''}:{regionClassName?:string;name:string;rows:T[];columns:AdminColumn<T>[];filters?:AdminFilter<T>[];renderRow:(row:T)=>ReactNode;rowKey:(row:T)=>string;label:string;disabled?:boolean}){
