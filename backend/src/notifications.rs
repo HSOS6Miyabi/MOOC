@@ -30,7 +30,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 pub async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     let user = auth::current(app, headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(forbidden());
     }
     Ok(user)
@@ -123,10 +123,44 @@ async fn audiences(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Js
     Ok(Json(json!({"departments":departments,"classes":classes})))
 }
 
-async fn announcements(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+struct AnnouncementFilter {
+    page: Option<i64>,
+    page_size: Option<i64>,
+    search: Option<String>,
+    email: Option<bool>,
+    sort: Option<String>,
+    direction: Option<String>,
+}
+
+async fn announcements(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(q): Query<AnnouncementFilter>,
+) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'author_avatar_asset_id',u.avatar_asset_id,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending,'emails_disabled',s.disabled) FROM site_announcements a JOIN users u ON u.id=a.author_id CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending,count(*) FILTER(WHERE email_status='disabled') AS disabled FROM user_notifications WHERE announcement_id=a.id) s ORDER BY a.created_at DESC LIMIT 100").fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let page = q.page.unwrap_or(1).clamp(1, 100000);
+    let size = q.page_size.unwrap_or(100).clamp(1, 100);
+    let search: String = q.search.unwrap_or_default().chars().take(200).collect();
+    let column = match q.sort.as_deref() {
+        Some("title") => "a.title",
+        Some("author") => "u.display_name",
+        Some("recipients") => "s.recipients",
+        Some("read") => "s.read",
+        Some("sent") => "s.sent",
+        _ => "a.created_at",
+    };
+    let direction = if q.sort.is_some() && q.direction.as_deref() == Some("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    let predicate = "strpos(lower(concat_ws(' ',a.title,a.body,u.display_name,u.username)),lower($1))>0 AND ($2::boolean IS NULL OR a.send_email=$2)";
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM site_announcements a JOIN users u ON u.id=a.author_id WHERE {predicate}"))
+        .bind(&search).bind(q.email).fetch_one(&app.db).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'author_avatar_asset_id',u.avatar_asset_id,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending,'emails_disabled',s.disabled) FROM site_announcements a JOIN users u ON u.id=a.author_id CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending,count(*) FILTER(WHERE email_status='disabled') AS disabled FROM user_notifications WHERE announcement_id=a.id) s WHERE {predicate} ORDER BY {column} {direction},a.id LIMIT $3 OFFSET $4"))
+        .bind(search).bind(q.email).bind(size).bind((page-1)*size).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":rows,"total":total})))
 }
 
 async fn publish(

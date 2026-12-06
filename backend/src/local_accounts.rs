@@ -30,7 +30,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 pub(crate) async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     let user = auth::current(app, headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(forbidden());
     }
     Ok(user)
@@ -378,6 +378,16 @@ async fn merge(
     }
     if from.3 != to.3 || from.3 == "admin" {
         return Err(bad("仅可合并系统角色相同的非管理员账号"));
+    }
+    let assigned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM authorization_assignments WHERE user_id IN ($1,$2))",
+    )
+    .bind(source)
+    .bind(target)
+    .fetch_one(&mut *tx)
+    .await?;
+    if assigned {
+        return Err(bad("账号存在角色授权，请先撤销并在合并后重新审核授权"));
     }
     let has_mfa: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mfa_factors WHERE user_id IN ($1,$2))")

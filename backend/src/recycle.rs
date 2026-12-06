@@ -66,6 +66,10 @@ struct Options {
     kind: Option<String>,
     offset: Option<i64>,
     search: Option<String>,
+    page_size: Option<i64>,
+    sort: Option<String>,
+    direction: Option<String>,
+    restorable: Option<bool>,
 }
 
 async fn list(
@@ -94,6 +98,18 @@ async fn list(
         .chars()
         .take(200)
         .collect();
+    let page_size = options.page_size.unwrap_or(50).clamp(1, 100);
+    let column = match options.sort.as_deref() {
+        Some("title") => "r.title",
+        Some("kind") => "r.kind",
+        Some("scope") => "COALESCE(c.name,k.name,'个人资源')",
+        _ => "r.deleted_at",
+    };
+    let direction = if options.sort.is_some() && options.direction.as_deref() == Some("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
     let query = format!(
         r#"SELECT jsonb_build_object(
             'kind',r.kind,'id',r.id,'title',r.title,
@@ -108,7 +124,8 @@ async fn list(
         WHERE ({VISIBLE}) AND ($3::text IS NULL OR r.kind=$3)
             AND ($6 OR r.kind<>'conversation')
             AND strpos(lower(concat_ws(' ',r.title,c.name,k.name)),lower($7))>0
-        ORDER BY r.deleted_at DESC,r.kind,r.id LIMIT 51 OFFSET $4"#
+            AND ($8::boolean IS NULL OR r.restorable=$8)
+        ORDER BY {column} {direction},r.kind,r.id LIMIT $9 OFFSET $4"#
     );
     let items: Vec<Value> = sqlx::query_scalar(&query)
         .bind(user.id)
@@ -118,11 +135,13 @@ async fn list(
         .bind(days)
         .bind(conversation_allowed)
         .bind(search)
+        .bind(options.restorable)
+        .bind(page_size + 1)
         .fetch_all(&app.db)
         .await?;
     Ok(Json(json!({
-        "has_more":items.len()>50,
-        "items":items.into_iter().take(50).collect::<Vec<_>>(),
+        "has_more":items.len()>page_size as usize,
+        "items":items.into_iter().take(page_size as usize).collect::<Vec<_>>(),
         "retention_days":days
     })))
 }
@@ -185,7 +204,7 @@ async fn cleanup(
     Json(selection): Json<Selection>,
 ) -> Result<Json<Value>> {
     let user = user(&app, &headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(crate::domain::forbidden());
     }
     if selection.items.len() > 100 {

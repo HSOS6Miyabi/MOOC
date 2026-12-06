@@ -764,6 +764,7 @@ WEBVTT
             Start-Sleep -Milliseconds 200
         } while ([DateTimeOffset]::UtcNow -lt $lockDeadline)
         Assert-True $lockHeld 'hold a business write lock during media worker startup'
+        $null = Invoke-Docker -DockerArgs ($retentionSql + @("UPDATE scheduled_tasks SET run_requested=true WHERE task_key='asset_retention';"))
         $since = [DateTimeOffset]::UtcNow.ToString('O')
         $null = Invoke-Docker -DockerArgs @('start', $script:WorkerContainer)
         $deferred = $false
@@ -774,6 +775,14 @@ WEBVTT
             Start-Sleep -Milliseconds 300
         } while ([DateTimeOffset]::UtcNow -lt $deferDeadline)
         Assert-True $deferred 'retention scan detects the held database write lock'
+        $failedRun = (Invoke-Docker -DockerArgs ($retentionSql + @("SELECT count(*) FROM scheduled_task_runs WHERE task_key='asset_retention' AND NOT succeeded;"))) -join ''
+        # The scheduler records the failed execution after logging the contention.
+        $historyDeadline = [DateTimeOffset]::UtcNow.AddSeconds(5)
+        while ([int]$failedRun -lt 1 -and [DateTimeOffset]::UtcNow -lt $historyDeadline) {
+            Start-Sleep -Milliseconds 200
+            $failedRun = (Invoke-Docker -DockerArgs ($retentionSql + @("SELECT count(*) FROM scheduled_task_runs WHERE task_key='asset_retention' AND NOT succeeded;"))) -join ''
+        }
+        Assert-True ([int]$failedRun -ge 1) 'persistent schedule records the contended execution'
         $stillLive = (Invoke-Docker -DockerArgs ($retentionSql + @("SELECT count(*) FROM assets WHERE id='$orphanId' AND recycle_at IS NULL;"))) -join ''
         Assert-True ($stillLive.Trim() -eq '1') 'contended retention transaction does not partially modify resources'
     }

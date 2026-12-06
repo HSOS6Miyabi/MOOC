@@ -158,6 +158,11 @@ async fn update_schedule(
 struct Filter {
     page: Option<i64>,
     period: Option<String>,
+    page_size: Option<i64>,
+    search: Option<String>,
+    scope: Option<String>,
+    sort: Option<String>,
+    direction: Option<String>,
 }
 
 async fn list(
@@ -167,11 +172,34 @@ async fn list(
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
     let page = filter.page.unwrap_or(1).clamp(1, 100000);
+    let page_size = filter.page_size.unwrap_or(50).clamp(1, 100);
     let period = filter.period.unwrap_or_default();
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'name',r.name,'schedule_id',r.schedule_id,'period',r.period,'class_id',r.class_id,'class_name',COALESCE(r.payload->>'scope_name',c.name),'starts_on',r.starts_on,'ends_on',r.ends_on,'time_zone',r.time_zone,'generated_at',r.generated_at,'overview',r.payload->'overview') FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE ($1='' OR r.period=$1) ORDER BY r.generated_at DESC,r.id LIMIT 51 OFFSET $2")
-        .bind(period).bind((page-1)*50).fetch_all(&app.db).await?;
+    let search: String = filter
+        .search
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect();
+    let scope = filter.scope.unwrap_or_default();
+    let column = match filter.sort.as_deref() {
+        Some("name") => "r.name",
+        Some("period") => "r.period",
+        Some("scope") => "COALESCE(r.payload->>'scope_name',c.name,'全校')",
+        Some("starts") => "r.starts_on",
+        _ => "r.generated_at",
+    };
+    let direction = if filter.sort.is_some() && filter.direction.as_deref() == Some("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    let predicate = "($1='' OR r.period=$1) AND strpos(lower(concat_ws(' ',r.name,r.payload->>'scope_name',c.name)),lower($2))>0 AND ($3='' OR ($3='school' AND r.class_id IS NULL) OR ($3='class' AND r.class_id IS NOT NULL))";
+    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate}"))
+        .bind(&period).bind(&search).bind(&scope).fetch_one(&app.db).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',r.id,'name',r.name,'schedule_id',r.schedule_id,'period',r.period,'class_id',r.class_id,'class_name',COALESCE(r.payload->>'scope_name',c.name),'starts_on',r.starts_on,'ends_on',r.ends_on,'time_zone',r.time_zone,'generated_at',r.generated_at,'overview',r.payload->'overview') FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate} ORDER BY {column} {direction},r.id LIMIT $5 OFFSET $4"))
+        .bind(period).bind(search).bind(scope).bind((page-1)*page_size).bind(page_size+1).fetch_all(&app.db).await?;
     Ok(Json(
-        json!({"has_more":rows.len()>50,"items":rows.into_iter().take(50).collect::<Vec<_>>()}),
+        json!({"total":total,"has_more":rows.len()>page_size as usize,"items":rows.into_iter().take(page_size as usize).collect::<Vec<_>>()}),
     ))
 }
 

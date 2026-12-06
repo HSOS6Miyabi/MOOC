@@ -33,15 +33,15 @@ async fn command(
     body: Value,
 ) -> Result<Json<Value>> {
     let user = auth::current(app, headers).await?;
-    crate::integration::require_staff(&user)?;
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(crate::domain::forbidden());
     }
-    let result = sqlx::query_scalar("SELECT management_command($1,$2,$3,$4)")
+    let result = sqlx::query_scalar("SELECT management_command_scoped($1,$2,$3,$4,$5)")
         .bind(user.id)
         .bind(operation)
         .bind(scope)
         .bind(body)
+        .bind(!headers.contains_key("authorization"))
         .fetch_one(&app.db)
         .await?;
     Ok(Json(result))
@@ -49,8 +49,18 @@ async fn command(
 
 async fn catalog_list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    crate::integration::require_staff(&user)?;
-    let result = sqlx::query_scalar("SELECT management_catalog()")
+    if user.platform_role == "admin" || user.platform_role == "teacher" {
+        let result = sqlx::query_scalar("SELECT management_catalog()")
+            .fetch_one(&app.db)
+            .await?;
+        return Ok(Json(result));
+    }
+    if headers.contains_key("authorization") || crate::rbac::codes(&app, user.id).await?.is_empty()
+    {
+        return Err(crate::domain::forbidden());
+    }
+    let result = sqlx::query_scalar("SELECT jsonb_set(management_catalog(),'{organizations}',COALESCE((SELECT jsonb_agg(to_jsonb(o) ORDER BY o.name) FROM organization_units o WHERE EXISTS(SELECT 1 FROM authorization_assignments a WHERE a.user_id=$1 AND (a.scope_kind='global' OR (a.scope_kind='organization' AND authorization_org_contains(a.organization_id,o.id))))),'[]'::jsonb))")
+        .bind(user.id)
         .fetch_one(&app.db)
         .await?;
     Ok(Json(result))

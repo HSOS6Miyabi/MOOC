@@ -173,7 +173,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     let user = auth::current(app, headers).await?;
-    if user.platform_role != "admin" {
+    if user.platform_role != "admin" && !crate::rbac::request_admin(user.id) {
         return Err(forbidden());
     }
     Ok(user)
