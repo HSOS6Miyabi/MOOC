@@ -504,6 +504,23 @@ def main():
     download(legacy_asset, legacy_data)
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": True}, "admin")
     test_worker(b)
+    # Same bytes on one provider share a physical object, while equal content
+    # on an independent provider retains that provider's storage and routing.
+    activate(b["id"])
+    duplicate_data = ("s3-dedup-" + uuid.uuid4().hex).encode()
+    duplicate1 = upload_bytes("dedup-first.txt", duplicate_data)
+    duplicate2 = upload_bytes("dedup-second.txt", duplicate_data)
+    wait_for("S3 same-owner content deduplication",
+             lambda: stored(duplicate1) == stored(duplicate2), timeout=180)
+    download(duplicate1, duplicate_data)
+    download(duplicate2, duplicate_data)
+    usage = next(row for row in call("/admin/storage", who="admin")["providers"] if row["id"] == b["id"])
+    assert usage["logical_bytes"] - usage["stored_bytes"] >= len(duplicate_data), usage
+    activate(a["id"])
+    independent = upload_bytes("dedup-other-provider.txt", duplicate_data)
+    assert stored(independent).startswith("s3/" + a["id"] + "/")
+    download(independent, duplicate_data)
+    print("S3 deduplication: independent asset downloads, provider isolation and capacity verified")
     activate(None)
     download(local, local_data, direct=False)
     download(first, content)

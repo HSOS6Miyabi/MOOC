@@ -17,7 +17,7 @@ ORIGIN = "http://localhost:5173"
 DB = os.environ["DATABASE_URL"]
 users = {role: str(uuid.uuid4()) for role in ("teacher", "student", "outsider", "admin")}
 tokens = {role: uuid.uuid4().hex for role in users}
-ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job")}
+ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job", "queue_high", "queue_low")}
 files = []
 worker = None
 checks = 0
@@ -221,6 +221,12 @@ def main():
     retry = call(f"/jobs/{ids['media_job']}/retry", method="POST", body={}, expected=400)
     check("文件" in retry["error"], "retry rejects expired attachment with a useful error")
     check(sql(f"SELECT status FROM jobs WHERE id='{ids['media_job']}'") == "failed", "expired attachment task remains failed")
+    # Verify the live dispatch loop separately from the scheduling settings API.
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "*", "paused": True})
+    call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "probe", "paused": True})
+    sql(f"""INSERT INTO jobs(id,kind,payload,owner_id,status,priority,created_at)
+        VALUES('{ids['queue_low']}','probe','{{}}','{users['teacher']}','queued',0,now()-interval '1 hour'),
+              ('{ids['queue_high']}','probe','{{}}','{users['teacher']}','queued',9,now())""")
     duplicate_a = upload("dedup-a.txt", "verified duplicate payload")
     duplicate_b = upload("dedup-b.txt", "verified duplicate payload")
     different = upload("dedup-c.txt", "verified duplicate payloae")
@@ -245,6 +251,20 @@ def main():
         check(sql(f"SELECT count(DISTINCT path) FROM assets WHERE id IN ('{duplicate_a}','{different}')") == "2", "different content remains independent")
         check(call("/admin/storage", "admin")["local_logical_bytes"] > call("/admin/storage", "admin")["local_stored_bytes"], "deduplication reduces independent object capacity")
         check(call(f"/assets/{duplicate_a}") == call(f"/assets/{duplicate_b}"), "both asset identifiers still download identical content")
+        queue_ids = f"'{ids['queue_high']}','{ids['queue_low']}'"
+        check(sql(f"SELECT sum(tries) FROM jobs WHERE id IN ({queue_ids})") == "0", "global pause prevents worker claims")
+        call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "*", "paused": False})
+        time.sleep(2)
+        check(sql(f"SELECT sum(tries) FROM jobs WHERE id IN ({queue_ids})") == "0", "category pause persists after global resume")
+        call("/admin/jobs/scheduling", "admin", "PATCH", {"kind": "probe", "paused": False})
+        if subprocess.run(["sh", "-c", "command -v ffprobe"], capture_output=True).returncode == 0:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if sql(f"SELECT count(*) FROM jobs WHERE id IN ({queue_ids}) AND tries>0") == "2":
+                    break
+                time.sleep(0.2)
+            check(sql(f"SELECT count(*) FROM jobs WHERE id IN ({queue_ids}) AND tries>0") == "2", "resumed dispatch claims both queued jobs")
+            check(sql(f"SELECT (SELECT locked_at FROM jobs WHERE id='{ids['queue_high']}') <= (SELECT locked_at FROM jobs WHERE id='{ids['queue_low']}')") == "t", "higher priority task dispatched first")
     print(f"PASS {checks} recycle bin API and local storage checks", flush=True)
 
 
@@ -261,7 +281,8 @@ finally:
         DELETE FROM teaching_drafts WHERE id='{ids['draft']}';
         DELETE FROM class_faq WHERE id='{ids['faq']}';
         DELETE FROM question_bank WHERE id='{ids['question']}';
-        DELETE FROM jobs WHERE id='{ids['media_job']}';
+        DELETE FROM jobs WHERE id IN ('{ids['media_job']}','{ids['queue_high']}','{ids['queue_low']}');
+        DELETE FROM job_scheduling WHERE kind IN ('*','document','probe');
         DELETE FROM attempts WHERE id='{ids['ordinary_attempt']}';
         DELETE FROM assessments WHERE id IN ('{ids['assessment']}','{ids['ordinary_exam']}');
         DELETE FROM comment_images WHERE comment_id='{ids['comment']}';

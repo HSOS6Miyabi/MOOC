@@ -65,7 +65,7 @@ async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
         .into_iter()
         .map(|(key, count, logical, stored, recycled)| (key, (count, logical, stored, recycled)))
         .collect();
-    let history: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(h) FROM storage_usage_history h WHERE day>=((now() AT TIME ZONE 'UTC')::date-89) ORDER BY day,provider_key")
+    let history: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(h) FROM (SELECT * FROM storage_usage_history WHERE day>=((now() AT TIME ZONE 'UTC')::date-89) AND day<(now() AT TIME ZONE 'UTC')::date UNION ALL SELECT (now() AT TIME ZONE 'UTC')::date,* FROM storage_usage_current) h ORDER BY day,provider_key")
         .fetch_all(&app.db)
         .await?;
     let local = usage.get("local").copied().unwrap_or_default();

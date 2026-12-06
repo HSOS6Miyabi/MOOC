@@ -392,7 +392,8 @@ BEGIN
           (v_asset3,v_teacher,'Third','advanced/different.txt','text/plain','ready',20);
     SELECT logical_bytes,stored_bytes INTO v_logical,v_stored FROM storage_usage_current WHERE provider_key='local';
     IF v_logical-v_stored<>10 OR v_stored-v_before<>30 THEN RAISE EXCEPTION 'Unique-path storage capacity calculation failed'; END IF;
-    INSERT INTO job_scheduling(kind,paused) VALUES('document',true);
+    INSERT INTO job_scheduling(kind,paused) VALUES('document',true)
+    ON CONFLICT(kind) DO UPDATE SET paused=EXCLUDED.paused;
     IF NOT EXISTS(SELECT 1 FROM job_scheduling WHERE kind='document' AND paused) THEN RAISE EXCEPTION 'Scheduling policy was not persisted'; END IF;
     RAISE NOTICE 'Advanced administration: manual cleanup authorization, storage capacity and scheduling persistence passed';
 END;
