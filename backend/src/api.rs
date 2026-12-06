@@ -66,6 +66,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::ai_management::routes())
         .merge(crate::security::routes())
         .merge(crate::management::routes())
+        .merge(crate::rbac::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
@@ -99,6 +100,7 @@ async fn write_guard(
     if public && bearer {
         return Err(forbidden());
     }
+    let mut grant = None;
     if !public {
         let identity = auth::current_with_exam(&app, request.headers()).await?;
         crate::mfa::guard(&app, &identity, path, request.method(), bearer).await?;
@@ -138,6 +140,7 @@ async fn write_guard(
                 return Err(forbidden());
             }
         }
+        grant = crate::rbac::request_grant(&app, &user, request.method(), path, bearer).await?;
         if let Some(exam) = exam {
             if bearer {
                 return Err(crate::domain::Error(
@@ -166,7 +169,7 @@ async fn write_guard(
             }
         }
     }
-    let mut response = next.run(request).await;
+    let mut response = crate::rbac::scoped(grant, next.run(request)).await;
     response.headers_mut().insert(
         "cache-control",
         HeaderValue::from_static("private, no-store"),
@@ -241,8 +244,10 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
     let auth::IdentityWithExam { user, exam, .. } = identity;
     let security = crate::security::load(&app).await?;
     let maintenance_mode = security.effective_maintenance(&user.platform_role, exam.is_some());
+    let mut user_data = serde_json::to_value(&user).map_err(anyhow::Error::from)?;
+    user_data["permission_codes"] = json!(crate::rbac::codes(&app, user.id).await?);
     Ok(Json(
-        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
+        json!({"user":user_data,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
     ))
 }
 
@@ -296,7 +301,7 @@ async fn classes(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json
             "安全考试期间仅可访问指定考试".into(),
         ));
     }
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' ELSE m.role END,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL) ORDER BY c.created_at DESC LIMIT 200")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',CASE WHEN $2 THEN 'admin' WHEN m.role IS NOT NULL THEN m.role ELSE 'delegate' END,'permissions',authorization_class_codes($1,c.id),'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'organization_name',o.name,'period_name',concat_ws(' / ',y.name,t.name)) FROM classes c JOIN users u ON u.id=c.owner_id LEFT JOIN organization_units o ON o.id=c.organization_id LEFT JOIN academic_periods t ON t.id=c.period_id LEFT JOIN academic_periods y ON y.id=t.parent_id LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active' WHERE c.deleted_at IS NULL AND ($2 OR m.user_id IS NOT NULL OR cardinality(authorization_class_codes($1,c.id))>0) ORDER BY c.created_at DESC LIMIT 200")
         .bind(user.id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -362,6 +367,6 @@ async fn class_detail(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, id, false).await?;
-    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),''),'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).fetch_optional(&app.db).await?;
+    let data:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('my_role',COALESCE((SELECT role FROM members WHERE class_id=c.id AND user_id=$2 AND status='active'),CASE WHEN cardinality(authorization_class_codes($2,c.id))>0 THEN 'delegate' ELSE '' END),'permissions',authorization_class_codes($2,c.id),'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM classes c JOIN users u ON u.id=c.owner_id WHERE c.id=$1").bind(id).bind(user.id).fetch_optional(&app.db).await?;
     Ok(Json(data.ok_or(crate::domain::missing())?))
 }

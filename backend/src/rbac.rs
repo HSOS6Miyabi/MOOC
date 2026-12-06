@@ -1,0 +1,395 @@
+use crate::{
+    App, auth,
+    domain::{Result, bad, forbidden, missing},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, Method},
+    routing::{delete, get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{future::Future, sync::Arc};
+use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub struct Grant {
+    actor: Uuid,
+    code: &'static str,
+    kind: &'static str,
+}
+
+tokio::task_local! {
+    static REQUEST_GRANT: Option<Grant>;
+}
+
+fn route(method: &str, path: &str) -> Option<(&'static str, &'static str)> {
+    let method = if method == "HEAD" { "GET" } else { method };
+    include_str!("authorization_routes.tsv")
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split('\t');
+            let verb = fields.next()?;
+            let pattern = fields.next()?;
+            let code = fields.next()?;
+            let kind = fields.next()?;
+            let expected = pattern.split('/');
+            let actual = path.split('/');
+            (method == verb
+                && expected.clone().count() == actual.clone().count()
+                && expected.zip(actual).all(|(a, b)| {
+                    a == b || (a.starts_with('{') && a.ends_with('}') && !b.is_empty())
+                }))
+            .then_some((code, kind))
+        })
+}
+
+pub async fn request_grant(
+    app: &App,
+    user: &auth::User,
+    method: &Method,
+    path: &str,
+    bearer: bool,
+) -> Result<Option<Grant>> {
+    if bearer || user.platform_role == "admin" {
+        return Ok(None);
+    }
+    let Some((code, kind)) = route(method.as_str(), path) else {
+        return Ok(None);
+    };
+    let allowed: bool = match kind {
+        "global" => sqlx::query_scalar("SELECT authorization_granted($1,$2,NULL,NULL)")
+            .bind(user.id)
+            .bind(code)
+            .fetch_one(&app.db)
+            .await?,
+        _ if path.starts_with("/admin/") => {
+            sqlx::query_scalar("SELECT $2=ANY(authorization_codes($1))")
+                .bind(user.id)
+                .bind(code)
+                .fetch_one(&app.db)
+                .await?
+        }
+        _ => true,
+    };
+    Ok(allowed.then_some(Grant {
+        actor: user.id,
+        code,
+        kind,
+    }))
+}
+
+pub async fn scoped<T>(grant: Option<Grant>, operation: impl Future<Output = T>) -> T {
+    REQUEST_GRANT.scope(grant, operation).await
+}
+
+pub fn request_admin(user: Uuid) -> bool {
+    REQUEST_GRANT
+        .try_with(|grant| {
+            grant.is_some_and(|g| {
+                g.actor == user
+                    && (g.kind == "global"
+                        || g.code == "directory.read"
+                        || g.code == "class.directory")
+            })
+        })
+        .unwrap_or(false)
+}
+
+pub async fn request_class(
+    app: &App,
+    user: Uuid,
+    class: Uuid,
+    manage: bool,
+) -> Result<bool> {
+    let grant = REQUEST_GRANT.try_with(|g| *g).ok().flatten();
+    let Some(grant) = grant.filter(|g| g.actor == user && g.kind == "class") else {
+        return Ok(false);
+    };
+    if grant.code == "class.detail" {
+        return Ok(!manage
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT cardinality(authorization_class_codes($1,$2))>0",
+            )
+            .bind(user)
+            .bind(class)
+            .fetch_one(&app.db)
+            .await?);
+    }
+    Ok(sqlx::query_scalar("SELECT authorization_class($1,$2,$3)")
+        .bind(user)
+        .bind(grant.code)
+        .bind(class)
+        .fetch_one(&app.db)
+        .await?)
+}
+
+pub async fn legacy_manager(app: &App, user: Uuid, class: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT authorization_legacy_manager($1,$2)")
+        .bind(user)
+        .bind(class)
+        .fetch_one(&app.db)
+        .await?)
+}
+
+pub async fn codes(app: &App, user: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT authorization_codes($1)")
+        .bind(user)
+        .fetch_one(&app.db)
+        .await?)
+}
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/admin/roles", get(list).post(save_role))
+        .route("/admin/roles/{id}", delete(remove_role))
+        .route("/admin/role-assignments", post(assign))
+        .route("/admin/role-assignments/{id}", delete(revoke))
+        .route("/classes/{class}/proctoring", get(proctoring))
+}
+
+async fn root(app: &App, headers: &HeaderMap) -> Result<auth::User> {
+    let user = auth::current(app, headers).await?;
+    if user.platform_role != "admin" || headers.contains_key("authorization") {
+        return Err(forbidden());
+    }
+    Ok(user)
+}
+
+async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+    root(&app, &headers).await?;
+    let data: Value = sqlx::query_scalar("SELECT jsonb_build_object('permissions',(SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.scope_kind,p.code),'[]') FROM authorization_permissions p),'roles',(SELECT COALESCE(jsonb_agg(to_jsonb(r)||jsonb_build_object('permissions',ARRAY(SELECT permission_code FROM authorization_role_permissions WHERE role_id=r.id ORDER BY permission_code)) ORDER BY r.name),'[]') FROM authorization_roles r),'assignments',(SELECT COALESCE(jsonb_agg(to_jsonb(a)||jsonb_build_object('username',u.username,'display_name',u.display_name,'role_name',r.name,'scope_name',COALESCE(o.name,c.name,'全校')) ORDER BY u.username,r.name),'[]') FROM authorization_assignments a JOIN users u ON u.id=a.user_id JOIN authorization_roles r ON r.id=a.role_id LEFT JOIN organization_units o ON o.id=a.organization_id LEFT JOIN classes c ON c.id=a.class_id))")
+        .fetch_one(&app.db).await?;
+    Ok(Json(data))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleInput {
+    id: Option<Uuid>,
+    name: String,
+    #[serde(default)]
+    description: String,
+    permissions: Vec<String>,
+}
+
+async fn audit(
+    tx: &mut sqlx::PgConnection,
+    actor: Uuid,
+    action: &str,
+    details: Value,
+) -> Result<()> {
+    sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,$3,$4)")
+        .bind(Uuid::new_v4())
+        .bind(actor)
+        .bind(action)
+        .bind(details)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+async fn save_role(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<RoleInput>,
+) -> Result<Json<Value>> {
+    let user = root(&app, &headers).await?;
+    let name = body.name.trim();
+    let mut permissions = body.permissions;
+    permissions.sort();
+    permissions.dedup();
+    if name.is_empty()
+        || name.chars().count() > 100
+        || body.description.chars().count() > 1000
+        || permissions.is_empty()
+        || permissions.len() > 200
+    {
+        return Err(bad("角色名称、描述或权限无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query("LOCK TABLE authorization_roles IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    let valid: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM authorization_permissions WHERE code=ANY($1)",
+    )
+    .bind(&permissions)
+    .fetch_one(&mut *tx)
+    .await?;
+    if valid != permissions.len() as i64 {
+        return Err(bad("包含未知权限"));
+    }
+    let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM authorization_roles WHERE name=$1 AND id IS DISTINCT FROM $2)")
+        .bind(name).bind(body.id).fetch_one(&mut *tx).await?;
+    if duplicate {
+        return Err(bad("角色名称已存在"));
+    }
+    let id = body.id.unwrap_or_else(Uuid::new_v4);
+    if body.id.is_some() {
+        let changed = sqlx::query("UPDATE authorization_roles SET name=$2,description=$3 WHERE id=$1")
+            .bind(id)
+            .bind(name)
+            .bind(&body.description)
+            .execute(&mut *tx)
+            .await?;
+        if changed.rows_affected() == 0 {
+            return Err(missing());
+        }
+    } else {
+        sqlx::query("INSERT INTO authorization_roles(id,name,description) VALUES($1,$2,$3)")
+            .bind(id)
+            .bind(name)
+            .bind(&body.description)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM authorization_role_permissions WHERE role_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO authorization_role_permissions(role_id,permission_code) SELECT $1,unnest($2::text[])")
+        .bind(id).bind(&permissions).execute(&mut *tx).await?;
+    audit(
+        &mut tx,
+        user.id,
+        "authorization_role_saved",
+        json!({"role_id":id,"name":name,"permissions":permissions}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id":id})))
+}
+
+async fn remove_role(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = root(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    if sqlx::query("DELETE FROM authorization_roles WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 0
+    {
+        return Err(missing());
+    }
+    audit(
+        &mut tx,
+        user.id,
+        "authorization_role_deleted",
+        json!({"role_id":id}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignmentInput {
+    username: String,
+    role_id: Uuid,
+    scope_kind: String,
+    organization_id: Option<Uuid>,
+    class_id: Option<Uuid>,
+}
+
+async fn assign(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<AssignmentInput>,
+) -> Result<Json<Value>> {
+    let user = root(&app, &headers).await?;
+    let valid = matches!(
+        (
+            body.scope_kind.as_str(),
+            body.organization_id,
+            body.class_id
+        ),
+        ("global", None, None) | ("organization", Some(_), None) | ("class", None, Some(_))
+    );
+    if !valid {
+        return Err(bad("授权范围无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    let target: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username=$1 AND enabled AND platform_role<>'admin' FOR UPDATE")
+        .bind(body.username.trim()).fetch_optional(&mut *tx).await?.ok_or(bad("请选择有效的非系统管理员账号"))?;
+    let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM authorization_roles WHERE id=$1) AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM organization_units WHERE id=$2)) AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM classes WHERE id=$3 AND deleted_at IS NULL))")
+        .bind(body.role_id).bind(body.organization_id).bind(body.class_id).fetch_one(&mut *tx).await?;
+    if !valid {
+        return Err(bad("角色或授权对象不存在"));
+    }
+    let id: Uuid = sqlx::query_scalar("INSERT INTO authorization_assignments(user_id,role_id,scope_kind,organization_id,class_id,created_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id")
+        .bind(target).bind(body.role_id).bind(&body.scope_kind).bind(body.organization_id).bind(body.class_id).bind(user.id)
+        .fetch_optional(&mut *tx).await?.ok_or(bad("该角色及范围已授权"))?;
+    audit(
+        &mut tx,
+        user.id,
+        "authorization_assignment_created",
+        json!({"id":id,"user_id":target,"role_id":body.role_id,"scope_kind":body.scope_kind,"organization_id":body.organization_id,"class_id":body.class_id}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id":id})))
+}
+
+async fn revoke(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = root(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    let details: Value =
+        sqlx::query_scalar("DELETE FROM authorization_assignments a WHERE id=$1 RETURNING to_jsonb(a)")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(missing)?;
+    audit(&mut tx, user.id, "authorization_assignment_revoked", details).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn proctoring(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    auth::class_access(&app, &user, class, true).await?;
+    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'assessment_id',a.id,'title',a.title,'username',u.username,'display_name',u.display_name,'status',t.status,'started_at',t.started_at,'deadline',t.deadline,'submitted_at',t.submitted_at,'event_count',(SELECT count(*) FROM exam_events e WHERE e.attempt_id=t.id),'last_event',(SELECT e.kind FROM exam_events e WHERE e.attempt_id=t.id ORDER BY e.created_at DESC LIMIT 1)) FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN users u ON u.id=t.user_id WHERE a.class_id=$1 AND a.mode='exam' AND NOT a.deleted ORDER BY t.started_at DESC LIMIT 500")
+        .bind(class).fetch_all(&app.db).await?;
+    Ok(Json(json!({"items":items})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::route;
+
+    #[test]
+    fn permissions_distinguish_read_write_and_student_operations() {
+        assert_eq!(
+            route("GET", "/classes/a/members"),
+            Some(("class.members.read", "class"))
+        );
+        assert_eq!(
+            route("POST", "/classes/a/members"),
+            Some(("class.members.write", "class"))
+        );
+        assert_eq!(route("POST", "/attempts/a/submit"), None);
+        assert_eq!(route("PATCH", "/attempts/a/answers"), None);
+        assert_eq!(route("POST", "/admin/roles"), None);
+        assert_eq!(route("POST", "/admin/users"), None);
+        assert_eq!(
+            route("GET", "/classes/a/proctoring"),
+            Some(("class.exam.monitor", "class"))
+        );
+        assert_eq!(route("GET", "/classes/a/members/extra"), None);
+    }
+}
