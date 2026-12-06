@@ -8,7 +8,7 @@ WITH visible_classes AS (
     SELECT a.id, a.class_id, a.title, a.mode, a.published, a.config, v.my_role
     FROM assessments a
     JOIN visible_classes v ON v.id=a.class_id
-    WHERE NOT a.deleted AND (v.my_role <> 'student' OR a.published)
+    WHERE NOT a.deleted AND feature_enabled('assessments',a.class_id) AND (v.my_role <> 'student' OR a.published)
 ), attempt_summary AS (
     SELECT t.assessment_id,
            count(*) AS attempt_count,
@@ -31,7 +31,7 @@ SELECT jsonb_build_object(
                 (SELECT count(*) FROM members m WHERE m.class_id=v.id AND m.status='pending') ELSE 0 END,
             'pending_alerts', (
                 SELECT count(*) FROM learning_alerts l
-                WHERE l.class_id=v.id AND (
+                WHERE l.class_id=v.id AND feature_enabled('insights',v.id) AND (
                     (v.my_role <> 'student' AND l.status IN ('open','in_progress'))
                     OR (v.my_role='student' AND l.student_id=$1 AND l.acknowledged_at IS NULL
                         AND EXISTS(SELECT 1 FROM learning_interventions i
@@ -48,7 +48,7 @@ SELECT jsonb_build_object(
             'allow_late', COALESCE(NULLIF(a.config->'allow_late','null'::jsonb),'false'::jsonb),
             'late_until', a.config->'late_until',
             'max_attempts', COALESCE(NULLIF(a.config->'max_attempts','null'::jsonb),to_jsonb(CASE WHEN a.mode='exam' THEN 1 ELSE 100 END)),
-            'evaluation_started', EXISTS(SELECT 1 FROM evaluation_policies e WHERE e.assessment_id=a.id AND e.state<>'draft'),
+            'evaluation_started', feature_enabled('evaluation',a.class_id) AND EXISTS(SELECT 1 FROM evaluation_policies e WHERE e.assessment_id=a.id AND e.state<>'draft'),
             'attempt_count', COALESCE(t.attempt_count,0),
             'pending_grading', COALESCE(t.pending_grading,0),
             'graded_count', COALESCE(t.graded_count,0),

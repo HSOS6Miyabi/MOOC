@@ -18,6 +18,7 @@ mod domain;
 mod email_preferences;
 mod evaluation;
 mod federation;
+mod features;
 mod grade_calculation;
 mod identity;
 mod insight_advice;

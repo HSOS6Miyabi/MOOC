@@ -20,6 +20,7 @@ export type ApiPath =
   | "/admin/collections"
   | "/admin/directory"
   | "/admin/email-preferences"
+  | "/admin/features"
   | "/admin/identity-merge"
   | "/admin/identity-providers"
   | "/admin/identity-providers/{id}"
@@ -146,6 +147,7 @@ export type ApiPath =
   | "/classes/{id}/comments/{comment}"
   | "/classes/{id}/copy"
   | "/classes/{id}/delete"
+  | "/classes/{id}/features"
   | "/classes/{id}/gradebook"
   | "/classes/{id}/invites"
   | "/classes/{id}/invites/{token}"
@@ -164,6 +166,7 @@ export type ApiPath =
   | "/course-templates"
   | "/course-templates/{id}"
   | "/course-templates/{id}/instantiate"
+  | "/features"
   | "/health"
   | "/jobs/{id}"
   | "/jobs/{id}/cancel"
@@ -225,6 +228,7 @@ export interface ApiMethodMap {
   "/admin/collections": "GET";
   "/admin/directory": "GET";
   "/admin/email-preferences": "GET" | "PATCH";
+  "/admin/features": "GET" | "PATCH";
   "/admin/identity-merge": "POST";
   "/admin/identity-providers": "GET" | "POST";
   "/admin/identity-providers/{id}": "PATCH";
@@ -351,6 +355,7 @@ export interface ApiMethodMap {
   "/classes/{id}/comments/{comment}": "PATCH";
   "/classes/{id}/copy": "POST";
   "/classes/{id}/delete": "POST";
+  "/classes/{id}/features": "GET" | "PATCH";
   "/classes/{id}/gradebook": "GET";
   "/classes/{id}/invites": "GET" | "POST";
   "/classes/{id}/invites/{token}": "PATCH";
@@ -369,6 +374,7 @@ export interface ApiMethodMap {
   "/course-templates": "GET" | "POST";
   "/course-templates/{id}": "PATCH";
   "/course-templates/{id}/instantiate": "POST";
+  "/features": "GET";
   "/health": "GET";
   "/jobs/{id}": "GET";
   "/jobs/{id}/cancel": "POST";

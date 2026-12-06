@@ -64,6 +64,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::grade_calculation::routes())
         .merge(crate::notifications::routes())
         .merge(crate::email_preferences::routes())
+        .merge(crate::features::routes())
         .merge(crate::ai_management::routes())
         .merge(crate::security::routes())
         .merge(crate::management::routes())
@@ -166,6 +167,7 @@ async fn write_guard(
                 ));
             }
         }
+        crate::features::guard(&app, path, bearer, exam).await?;
     }
     let mut response = next.run(request).await;
     response.headers_mut().insert(

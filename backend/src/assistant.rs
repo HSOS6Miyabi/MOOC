@@ -59,6 +59,7 @@ async fn create(
     permitted(&app, &user).await?;
     let class = crate::domain::id(&body, "class_id")?;
     auth::class_access(&app, &user, class, false).await?;
+    crate::features::require(&app, "assistant", Some(class)).await?;
     crate::assistant_management::require_enabled(&app, class).await?;
     let item = body["item_id"]
         .as_str()
@@ -88,6 +89,7 @@ async fn create(
     Ok(Json(json!({"id":id})))
 }
 async fn homework_access(app: &App, user: &auth::User, class: Uuid, id: Uuid) -> Result<String> {
+    crate::features::require(app, "assessments", Some(class)).await?;
     let row=sqlx::query("SELECT title,published FROM assessments WHERE id=$1 AND class_id=$2 AND mode IN ('homework','lab') AND NOT deleted").bind(id).bind(class).fetch_optional(&app.db).await?.ok_or(missing())?;
     if !row.get::<bool, _>("published") {
         auth::class_access(app, user, class, true).await?;
@@ -235,6 +237,7 @@ async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres
     .ok_or(missing())?;
     let class: Uuid = row.get("class_id");
     auth::class_access(app, user, class, false).await?;
+    crate::features::require(app, "assistant", Some(class)).await?;
     if let Some(item) = row.get::<Option<Uuid>, _>("item_id") {
         course_access(app, user, class, item).await?;
     }
@@ -269,6 +272,7 @@ async fn list_conversations(
     let user = auth::current(&app, &headers).await?;
     permitted(&app, &user).await?;
     auth::class_access(&app, &user, options.class_id, false).await?;
+    crate::features::require(&app, "assistant", Some(options.class_id)).await?;
     if options.q.chars().count() > 250 || !(0..=100000).contains(&options.offset) {
         return Err(bad("检索条件无效"));
     }
