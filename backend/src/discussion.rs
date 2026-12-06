@@ -81,15 +81,30 @@ async fn images(app: &App, user: &auth::User, body: &Value) -> Result<Vec<Uuid>>
             .as_str()
             .and_then(|s| s.parse::<Uuid>().ok())
             .ok_or(bad("图片编号无效"))?;
-        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND owner_id=$2 AND media_type='image/webp' AND state='ready' AND recycle_at IS NULL)").bind(id).bind(user.id).fetch_one(&app.db).await?;
-        if !valid {
-            return Err(bad("图片不可用或没有使用权限"));
-        }
         if !out.contains(&id) {
             out.push(id);
         }
     }
+    if !out.is_empty() {
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND media_type='image/webp' AND state='ready' AND recycle_at IS NULL")
+            .bind(&out).bind(user.id).fetch_one(&app.db).await?;
+        if available != out.len() as i64 {
+            return Err(bad("图片不可用或没有使用权限"));
+        }
+    }
     Ok(out)
+}
+
+async fn insert_images(
+    connection: &mut sqlx::PgConnection,
+    comment: Uuid,
+    images: &[Uuid],
+) -> Result<()> {
+    if !images.is_empty() {
+        sqlx::query("INSERT INTO comment_images(comment_id,asset_id,position) SELECT $1,x.asset_id,(x.ordinality-1)::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS x(asset_id,ordinality)")
+            .bind(comment).bind(images).execute(connection).await?;
+    }
+    Ok(())
 }
 
 fn validate_body(body: &Value, images: &[Uuid]) -> Result<String> {
@@ -140,14 +155,7 @@ async fn create(
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO comments(id,class_id,item_id,author_id,parent_id,body,target_kind) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(id).bind(class).bind(item).bind(user.id).bind(parent).bind(text).bind(kind).execute(&mut *tx).await?;
-    for (position, image) in images.iter().enumerate() {
-        sqlx::query("INSERT INTO comment_images(comment_id,asset_id,position) VALUES($1,$2,$3)")
-            .bind(id)
-            .bind(image)
-            .bind(position as i32)
-            .execute(&mut *tx)
-            .await?;
-    }
+    insert_images(&mut tx, id, &images).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -202,16 +210,7 @@ async fn update(
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        for (position, image) in images.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO comment_images(comment_id,asset_id,position) VALUES($1,$2,$3)",
-            )
-            .bind(id)
-            .bind(image)
-            .bind(position as i32)
-            .execute(&mut *tx)
-            .await?;
-        }
+        insert_images(&mut tx, id, &images).await?;
         tx.commit().await?;
     }
     Ok(Json(json!({"ok":true})))

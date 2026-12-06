@@ -16,7 +16,11 @@ use chrono::{DateTime, Duration, Utc};
 use futures_util::stream;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    convert::Infallible,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -381,52 +385,92 @@ async fn normalize_question_attachments(
     class: Uuid,
     question: &mut Value,
 ) -> Result<()> {
-    let count = question["attachments"].as_array().map_or(0, Vec::len);
-    for index in 0..count {
-        let asset = question["attachments"][index]["id"]
-            .as_str()
-            .and_then(|value| value.parse::<Uuid>().ok())
-            .ok_or(bad("题目附件编号无效"))?;
-        let row = sqlx::query("SELECT owner_id,name,media_type,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=$1")
-            .bind(asset)
-            .fetch_optional(&app.db)
-            .await?
-            .ok_or(bad("题目附件不存在"))?;
-        if row.get::<String, _>("state") != "ready"
-            || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()
-        {
-            return Err(bad("题目附件尚未就绪"));
+    normalize_attachments(app, user, class, std::slice::from_mut(question)).await
+}
+
+async fn normalize_attachments(
+    app: &App,
+    user: &auth::User,
+    class: Uuid,
+    questions: &mut [Value],
+) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    for question in questions.iter() {
+        for attachment in question["attachments"].as_array().into_iter().flatten() {
+            let id = attachment["id"]
+                .as_str()
+                .and_then(|value| value.parse::<Uuid>().ok())
+                .ok_or(bad("题目附件编号无效"))?;
+            ids.insert(id);
         }
-        let owner: Uuid = row.get("owner_id");
-        if owner != user.id && user.platform_role != "admin" {
-            let reused: bool = sqlx::query_scalar(
-                "SELECT EXISTS(
-                    SELECT 1
-                    FROM assessments e
-                    CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
-                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-                    WHERE e.class_id=$1 AND NOT e.deleted AND attachment->>'id'=$2
-                ) OR EXISTS(
-                    SELECT 1
-                    FROM question_bank b
-                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
-                    WHERE b.class_id=$1 AND b.deleted_at IS NULL AND attachment->>'id'=$2
-                )",
-            )
-            .bind(class)
-            .bind(asset.to_string())
-            .fetch_one(&app.db)
-            .await?;
-            if !reused {
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = ids.into_iter().collect();
+    let rows = sqlx::query("SELECT id,owner_id,name,media_type,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
+        .bind(&ids).fetch_all(&app.db).await?;
+    let rows: BTreeMap<Uuid, _> = rows.into_iter().map(|row| (row.get("id"), row)).collect();
+    let foreign: Vec<String> = if user.platform_role == "admin" {
+        Vec::new()
+    } else {
+        rows.iter()
+            .filter(|(_, row)| row.get::<Uuid, _>("owner_id") != user.id)
+            .map(|(id, _)| id.to_string())
+            .collect()
+    };
+    let reused: BTreeSet<String> = if foreign.is_empty() {
+        BTreeSet::new()
+    } else {
+        sqlx::query_scalar::<_, String>(
+            "SELECT attachment->>'id'
+             FROM assessments e
+             CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
+             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
+             WHERE e.class_id=$1 AND NOT e.deleted AND attachment->>'id'=ANY($2)
+             UNION
+             SELECT attachment->>'id'
+             FROM question_bank b
+             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
+             WHERE b.class_id=$1 AND b.deleted_at IS NULL AND attachment->>'id'=ANY($2)",
+        )
+        .bind(class)
+        .bind(&foreign)
+        .fetch_all(&app.db)
+        .await?
+        .into_iter()
+        .collect()
+    };
+    for question in questions.iter_mut() {
+        for attachment in question
+            .get_mut("attachments")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let asset = attachment["id"]
+                .as_str()
+                .and_then(|value| value.parse::<Uuid>().ok())
+                .ok_or(bad("题目附件编号无效"))?;
+            let row = rows.get(&asset).ok_or(bad("题目附件不存在"))?;
+            if row.get::<String, _>("state") != "ready"
+                || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()
+            {
+                return Err(bad("题目附件尚未就绪"));
+            }
+            if row.get::<Uuid, _>("owner_id") != user.id
+                && user.platform_role != "admin"
+                && !reused.contains(&asset.to_string())
+            {
                 return Err(forbidden());
             }
+            *attachment = json!({
+                "id": asset,
+                "name": row.get::<String, _>("name"),
+                "media_type": row.get::<String, _>("media_type"),
+                "preview_ready": row.get::<bool, _>("preview_ready")
+            });
         }
-        question["attachments"][index] = json!({
-            "id": asset,
-            "name": row.get::<String, _>("name"),
-            "media_type": row.get::<String, _>("media_type"),
-            "preview_ready": row.get::<bool, _>("preview_ready")
-        });
     }
     Ok(())
 }
@@ -438,10 +482,7 @@ async fn normalize_question_list_attachments(
     questions: &mut Value,
 ) -> Result<()> {
     let list = questions.as_array_mut().ok_or(bad("题目列表无效"))?;
-    for question in list {
-        normalize_question_attachments(app, user, class, question).await?;
-    }
-    Ok(())
+    normalize_attachments(app, user, class, list).await
 }
 
 fn validate_config(config: &Value, mode: &str) -> Result<()> {
