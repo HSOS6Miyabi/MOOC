@@ -1333,8 +1333,10 @@ async (sourcePage, capture = async () => {}) => {
   const chartCount = await teacher.locator('canvas').count();
   await capture(teacher, '48-exam-statistics');
   check('teacher sees graded homework, secure exam, and statistics charts', statsText.includes(homeworkName) && statsText.includes(examName) && statsText.includes('7 / 7') && chartCount >= 4, { chartCount });
+  const statisticsCanvases = await teacher.locator('canvas').elementHandles();
   await teacher.setViewportSize({ width: 390, height: 844 });
   await teacher.waitForTimeout(350);
+  check('statistics charts reuse their canvases when the viewport changes', (await Promise.all(statisticsCanvases.map(canvas => canvas.evaluate(element => element.isConnected)))).every(Boolean));
   result.viewports.teacherMobile = await teacher.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, chartCount: document.querySelectorAll('canvas').length }));
   await capture(teacher, '49-mobile-statistics');
   check('assessment statistics fit a mobile viewport', result.viewports.teacherMobile.documentWidth <= result.viewports.teacherMobile.viewport, result.viewports.teacherMobile);

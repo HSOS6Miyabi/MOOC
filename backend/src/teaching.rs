@@ -446,14 +446,7 @@ async fn apply(
         sqlx::query("INSERT INTO items(id,collection_id,title,kind,body_markdown,chapter,position) VALUES($1,$2,$3,'content',$4,$5,COALESCE((SELECT max(position)+1 FROM items WHERE collection_id=$2 AND NOT deleted),0))")
             .bind(item).bind(collection).bind(data["title"].as_str().unwrap_or("")).bind(text).bind(chapter).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(item).execute(&mut *tx).await?;
-        for image in images {
-            sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,content_revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).bind(image).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO item_images(item_id,asset_id) VALUES($1,$2)")
-                .bind(item)
-                .bind(image)
-                .execute(&mut *tx)
-                .await?;
-        }
+        crate::content::insert_item_images(&mut tx, item, &images).await?;
         json!({"kind":"content","collection_id":collection,"id":item})
     };
     let result: Value = sqlx::query_scalar("UPDATE teaching_drafts SET applied=$3,version=version+1,updated_at=now() WHERE class_id=$1 AND id=$2 RETURNING to_jsonb(teaching_drafts)")

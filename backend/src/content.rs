@@ -10,7 +10,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -246,23 +246,41 @@ pub(crate) async fn validate_images(
 ) -> Result<Vec<Uuid>> {
     use pulldown_cmark::{Event, Parser, Tag};
     let mut images = Vec::new();
+    let mut seen = BTreeSet::new();
     for event in Parser::new(body["body_markdown"].as_str().unwrap_or("")) {
         if let Event::Start(Tag::Image { dest_url, .. }) = event {
             let id = dest_url
                 .strip_prefix("/api/v1/assets/")
                 .and_then(|s| s.parse::<Uuid>().ok())
                 .ok_or(bad("正文图片必须先上传到本站"))?;
-            let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='image/webp' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4)))")
-   .bind(id).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
-            if !yes {
-                return Err(bad("正文图片不可用或没有使用权限"));
-            }
-            if !images.contains(&id) {
+            if seen.insert(id) {
                 images.push(id);
             }
         }
     }
+    if !images.is_empty() {
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets a WHERE a.id=ANY($1) AND a.media_type='image/webp' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4))")
+            .bind(&images).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
+        if available != images.len() as i64 {
+            return Err(bad("正文图片不可用或没有使用权限"));
+        }
+    }
     Ok(images)
+}
+
+pub(crate) async fn insert_item_images(
+    connection: &mut sqlx::PgConnection,
+    item: Uuid,
+    images: &[Uuid],
+) -> Result<()> {
+    if images.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT i.id,i.content_revision,x.asset_id FROM items i CROSS JOIN unnest($2::uuid[]) AS x(asset_id) WHERE i.id=$1 ON CONFLICT DO NOTHING")
+        .bind(item).bind(images).execute(&mut *connection).await?;
+    sqlx::query("INSERT INTO item_images(item_id,asset_id) SELECT $1,x.asset_id FROM unnest($2::uuid[]) AS x(asset_id)")
+        .bind(item).bind(images).execute(&mut *connection).await?;
+    Ok(())
 }
 
 async fn validate_item(
@@ -370,14 +388,7 @@ async fn create_item(
     sqlx::query::<sqlx::Postgres>("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
  .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
-    for image in images {
-        sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,content_revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(id).bind(image).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO item_images(item_id,asset_id) VALUES($1,$2)")
-            .bind(id)
-            .bind(image)
-            .execute(&mut *tx)
-            .await?;
-    }
+    insert_item_images(&mut tx, id, &images).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -419,14 +430,7 @@ async fn update_item(
         .bind(item)
         .execute(&mut *tx)
         .await?;
-    for image in images {
-        sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT id,content_revision,$2 FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).bind(image).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO item_images(item_id,asset_id) VALUES($1,$2)")
-            .bind(item)
-            .bind(image)
-            .execute(&mut *tx)
-            .await?;
-    }
+    insert_item_images(&mut tx, item, &images).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }

@@ -33,10 +33,12 @@ export function AdminSort({options,sort,direction,onSort,onDirection,disabled}:{
 export type AdminColumn<T>={id:string;label:string;value?:(row:T)=>string|number|boolean|null|undefined;fixed?:boolean;search?:(row:T)=>string};
 export type AdminFilter<T>={id:string;label:string;options:Record<string,string>;value:(row:T)=>string};
 
+const adminCollator=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+
 export function compareAdminValues(a:string|number|boolean|null|undefined,b:string|number|boolean|null|undefined,direction:string){
  if(a==null)return b==null?0:1;
  if(b==null)return -1;
- const order=typeof a==='number'&&typeof b==='number'?a-b:String(a).localeCompare(String(b),'zh-CN',{numeric:true,sensitivity:'base'});
+ const order=typeof a==='number'&&typeof b==='number'?a-b:adminCollator.compare(String(a),String(b));
  return direction==='desc'?-order:order;
 }
 
@@ -49,8 +51,9 @@ export function AdminList<T>({name,rows,columns,filters=[],renderRow,rowKey,labe
  const [search,setSearch]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('asc'),[values,setValues]=useState<Record<string,string>>({}),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20);
  const cols=useAdminColumns(name,columns.map(c=>c.fixed?'':c.label));
  const query=search.trim().toLocaleLowerCase(),selected=columns.find(c=>c.id===sort);
- const filtered=rows.filter(row=>(!query||columns.some(c=>String(c.search?.(row)??c.value?.(row)??'').toLocaleLowerCase().includes(query)))&&filters.every(f=>!values[f.id]||f.value(row)===values[f.id]));
- if(selected?.value)filtered.sort((a,b)=>compareAdminValues(selected.value!(a),selected.value!(b),direction));
+ let filtered=rows.filter(row=>(!query||columns.some(c=>String(c.search?.(row)??c.value?.(row)??'').toLocaleLowerCase().includes(query)))&&filters.every(f=>!values[f.id]||f.value(row)===values[f.id]));
+ const getValue=selected?.value;
+ if(getValue)filtered=filtered.map(row=>({row,value:getValue(row)})).sort((a,b)=>compareAdminValues(a.value,b.value,direction)).map(entry=>entry.row);
  const current=Math.min(page,Math.max(1,Math.ceil(filtered.length/pageSize)));
  const changeSort=(id:string)=>{setSort(id);setDirection(sort===id&&direction==='asc'?'desc':'asc');setPage(1);};
  return <><div className="admin-filter-form"><label>搜索<input aria-label={label+'搜索'} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} disabled={disabled}/></label>{filters.map(f=><label key={f.id}>{f.label}<select value={values[f.id]??''} disabled={disabled} onChange={e=>{setValues(old=>({...old,[f.id]:e.target.value}));setPage(1);}}><option value="">全部</option>{Object.entries(f.options).map(([id,text])=><option key={id} value={id}>{text}</option>)}</select></label>)}<AdminSort options={Object.fromEntries(columns.filter(c=>c.value).map(c=>[c.id,c.label]))} sort={sort} direction={direction} disabled={disabled} onSort={id=>{setSort(id);setPage(1);}} onDirection={d=>{setDirection(d);setPage(1);}}/>{cols.control}<button type="button" className="secondary" disabled={disabled} onClick={()=>{setSearch('');setValues({});setSort('');setDirection('asc');setPage(1);}}>重置筛选</button></div>

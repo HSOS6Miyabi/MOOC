@@ -15,6 +15,24 @@ use std::{collections::HashSet, sync::Arc};
 use uuid::Uuid;
 
 const SOURCES: [&str; 4] = ["teacher", "self", "peer", "automatic"];
+const PARTICIPANT_BATCH_SIZE: usize = 64;
+
+fn peer_assignment_batch(
+    participants: &[(Uuid, Uuid)],
+    start: usize,
+    len: usize,
+    peer_count: usize,
+) -> (Vec<Uuid>, Vec<Uuid>) {
+    let mut reviewers = Vec::with_capacity(len * peer_count);
+    let mut targets = Vec::with_capacity(len * peer_count);
+    for index in start..start + len {
+        for shift in 1..=peer_count {
+            reviewers.push(participants[index].0);
+            targets.push(participants[(index + shift) % participants.len()].1);
+        }
+    }
+    (reviewers, targets)
+}
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -312,27 +330,46 @@ async fn action(
             if rows.len() <= peer_count {
                 return Err(bad("提交人数不足，请减少每人互评份数或关闭互评"));
             }
-            let mut participants = Vec::new();
-            for row in rows {
-                let attempt: Uuid = row.get("id");
-                let student: Uuid = row.get("user_id");
-                let questions: Value = row.get("questions");
-                let answers: Value = row.get("answers");
-                let grading: Value = row.get("grading");
-                let automatic = automatic_score(&questions, &answers, &grading);
-                if value["weights"]["automatic"].as_u64().unwrap_or(0) > 0 && automatic.is_none() {
-                    return Err(bad(
-                        "存在未完成或不适用的智能评分，请等待自动评分完成，或调整自动评价权重",
-                    ));
+            let mut participants = Vec::with_capacity(rows.len());
+            let mut rows = rows.into_iter();
+            loop {
+                let batch: Vec<_> = rows.by_ref().take(PARTICIPANT_BATCH_SIZE).collect();
+                if batch.is_empty() {
+                    break;
                 }
-                let submission = json!({"questions":crate::domain::public_questions(&questions,false),"answers":answers});
-                sqlx::query("INSERT INTO evaluation_participants(assessment_id,attempt_id,user_id,submission,automatic_score) VALUES($1,$2,$3,$4,$5)").bind(id).bind(attempt).bind(student).bind(submission).bind(automatic).execute(&mut *tx).await?;
-                participants.push((student, attempt));
+                let mut records = Vec::with_capacity(batch.len());
+                for row in batch {
+                    let attempt: Uuid = row.get("id");
+                    let student: Uuid = row.get("user_id");
+                    let questions: Value = row.get("questions");
+                    let answers: Value = row.get("answers");
+                    let grading: Value = row.get("grading");
+                    let automatic = automatic_score(&questions, &answers, &grading);
+                    if value["weights"]["automatic"].as_u64().unwrap_or(0) > 0
+                        && automatic.is_none()
+                    {
+                        return Err(bad(
+                            "存在未完成或不适用的智能评分，请等待自动评分完成，或调整自动评价权重",
+                        ));
+                    }
+                    let submission = json!({"questions":crate::domain::public_questions(&questions,false),"answers":answers});
+                    records.push(json!({"attempt_id":attempt,"user_id":student,"submission":submission,"automatic_score":automatic}));
+                    participants.push((student, attempt));
+                }
+                sqlx::query("INSERT INTO evaluation_participants(assessment_id,attempt_id,user_id,submission,automatic_score) SELECT $1,p.attempt_id,p.user_id,p.submission,p.automatic_score FROM jsonb_to_recordset($2::jsonb) AS p(attempt_id uuid,user_id uuid,submission jsonb,automatic_score double precision)")
+                    .bind(id).bind(Value::Array(records)).execute(&mut *tx).await?;
             }
-            for (index, (reviewer, _)) in participants.iter().enumerate() {
-                for shift in 1..=peer_count {
-                    let target = participants[(index + shift) % participants.len()].1;
-                    sqlx::query("INSERT INTO evaluation_assignments(assessment_id,reviewer_id,target_id) VALUES($1,$2,$3)").bind(id).bind(reviewer).bind(target).execute(&mut *tx).await?;
+            if peer_count > 0 {
+                for (batch_index, batch) in participants.chunks(PARTICIPANT_BATCH_SIZE).enumerate()
+                {
+                    let (reviewers, targets) = peer_assignment_batch(
+                        &participants,
+                        batch_index * PARTICIPANT_BATCH_SIZE,
+                        batch.len(),
+                        peer_count,
+                    );
+                    sqlx::query("INSERT INTO evaluation_assignments(assessment_id,reviewer_id,target_id) SELECT $1,p.reviewer_id,p.target_id FROM unnest($2::uuid[],$3::uuid[]) AS p(reviewer_id,target_id)")
+                        .bind(id).bind(&reviewers).bind(&targets).execute(&mut *tx).await?;
                 }
             }
             sqlx::query("UPDATE evaluation_policies SET state='open',version=version+1,opened_at=now() WHERE assessment_id=$1").bind(id).execute(&mut *tx).await?;
@@ -346,14 +383,22 @@ async fn action(
         }
         "publish" if value["state"] == "open" => {
             let zero = body["missing_as_zero"] == true;
-            for row in summaries(&mut tx, id).await? {
-                let result = calculated(&value["weights"], &row, zero);
-                if result["final_score"].is_null() {
-                    return Err(bad(
-                        "仍有未完成的评价，请完成评价后发布，或明确选择缺失评价按零分处理",
-                    ));
+            let rows = summaries(&mut tx, id).await?;
+            for batch in rows.chunks(PARTICIPANT_BATCH_SIZE) {
+                let mut records = Vec::with_capacity(batch.len());
+                for row in batch {
+                    let result = calculated(&value["weights"], row, zero);
+                    if result["final_score"].is_null() {
+                        return Err(bad(
+                            "仍有未完成的评价，请完成评价后发布，或明确选择缺失评价按零分处理",
+                        ));
+                    }
+                    records.push(
+                        json!({"attempt_id":crate::domain::id(row,"target_id")?,"result":result}),
+                    );
                 }
-                sqlx::query("UPDATE evaluation_participants SET result=$3 WHERE assessment_id=$1 AND attempt_id=$2").bind(id).bind(crate::domain::id(&row,"target_id")?).bind(result).execute(&mut *tx).await?;
+                sqlx::query("UPDATE evaluation_participants p SET result=x.result FROM jsonb_to_recordset($2::jsonb) AS x(attempt_id uuid,result jsonb) WHERE p.assessment_id=$1 AND p.attempt_id=x.attempt_id")
+                    .bind(id).bind(Value::Array(records)).execute(&mut *tx).await?;
             }
             sqlx::query("UPDATE evaluation_policies SET state='published',version=version+1,published_at=now() WHERE assessment_id=$1").bind(id).execute(&mut *tx).await?;
         }
@@ -487,6 +532,40 @@ async fn review(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_assignments_preserve_order_across_batches() {
+        for size in [6, 64, 65, 129, 1000] {
+            let participants: Vec<_> = (0..size)
+                .map(|i| {
+                    (
+                        Uuid::from_u128(i as u128 + 1),
+                        Uuid::from_u128(i as u128 + 2000),
+                    )
+                })
+                .collect();
+            for peer_count in [0, 1, 5] {
+                let mut actual = Vec::new();
+                for (index, batch) in participants.chunks(PARTICIPANT_BATCH_SIZE).enumerate() {
+                    let (reviewers, targets) = peer_assignment_batch(
+                        &participants,
+                        index * PARTICIPANT_BATCH_SIZE,
+                        batch.len(),
+                        peer_count,
+                    );
+                    assert_eq!(reviewers.len(), targets.len());
+                    actual.extend(reviewers.into_iter().zip(targets));
+                }
+                let mut expected = Vec::new();
+                for (index, (reviewer, _)) in participants.iter().enumerate() {
+                    for shift in 1..=peer_count {
+                        expected.push((*reviewer, participants[(index + shift) % size].1));
+                    }
+                }
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn calculation_preserves_weights_and_missing_reviews() {
