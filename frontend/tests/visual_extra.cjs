@@ -138,6 +138,27 @@ async function main(){
       check('navigation restores focus '+size.width,await toggle.evaluate(el=>el===document.activeElement));
      }else await desktop(teacher,'workspace-navigation-1024-short');
     }
+    const initialOverflow=await teacher.evaluate(()=>document.body.style.overflow);
+    await toggle.click();
+    await teacher.waitForFunction(()=>document.body.style.overflow==='hidden');
+    const mePath='**/api/v1/me';
+    await teacher.route(mePath,async route=>{
+     const response=await route.fetch();
+     const me=await response.json();
+     await route.fulfill({response,json:{...me,maintenance_mode:'blocked',maintenance_message:'维护测试'}});
+    });
+    await teacher.evaluate(()=>window.dispatchEvent(new Event('access-mode-changed')));
+    await teacher.getByRole('heading',{name:'系统维护中',exact:true}).waitFor();
+    await teacher.waitForFunction(overflow=>document.body.style.overflow===overflow,initialOverflow);
+    check('maintenance transition releases mobile navigation scroll lock',await teacher.evaluate(overflow=>document.body.style.overflow===overflow,initialOverflow));
+    await teacher.unroute(mePath);
+    await teacher.getByRole('button',{name:'重新检查',exact:true}).click();
+    await toggle.waitFor();
+    check('workspace recovery keeps navigation closed and content interactive',await teacher.evaluate(()=>!document.querySelector('aside.mobile-open')&&!document.querySelector('main.workspace').inert));
+    await toggle.click();
+    await teacher.waitForFunction(()=>document.activeElement?.classList.contains('mobile-nav-close'));
+    await teacher.keyboard.press('Escape');
+    await teacher.waitForFunction(()=>!document.querySelector('aside.mobile-open')&&document.activeElement?.getAttribute('aria-label')==='打开导航');
    }finally{await teacher.context().close();}
   });
   await section('login',async()=>{
