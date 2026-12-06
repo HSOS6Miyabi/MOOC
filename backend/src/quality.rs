@@ -58,7 +58,7 @@ async fn enqueue(
     if row.get::<String, _>("status") == "working" {
         return Err(bad("请在学生提交后审阅代码"));
     }
-    if !llm::configured(&app).await {
+    if !crate::ai_management::configured(&app, "quality").await {
         return Err(bad("尚未配置 AI 服务"));
     }
     let question = crate::domain::required(&body, "question_id")?;
@@ -231,6 +231,24 @@ fn parse_structured(text: &str, dimensions: &Value) -> Option<(String, Vec<f64>)
     Some((comment, scores))
 }
 pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyhow::Result<Value> {
+    let (owner, class): (Option<Uuid>, Option<Uuid>) =
+        sqlx::query_as("SELECT owner_id,class_id FROM jobs WHERE id=$1")
+            .bind(job)
+            .fetch_one(&app.db)
+            .await?;
+    crate::ai_management::scoped(
+        crate::ai_management::Context::new("quality", owner, class, vec![]),
+        execute_scoped(app, job, lease, payload),
+    )
+    .await
+}
+
+async fn execute_scoped(
+    app: &App,
+    job: Uuid,
+    lease: Uuid,
+    payload: &Value,
+) -> anyhow::Result<Value> {
     let id = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let key = payload["question_id"]
         .as_str()
@@ -261,9 +279,10 @@ pub async fn execute(app: &App, job: Uuid, lease: Uuid, payload: &Value) -> anyh
     );
     let dimensions = &payload["dimensions"];
     validate(dimensions).map_err(|e| anyhow::anyhow!(e.1))?;
-    let model_config = crate::settings::ai_runtime(app)
+    let model_config = crate::ai_management::selected(app)
         .await
-        .map_err(|e| anyhow::anyhow!(e.1))?;
+        .map_err(|e| anyhow::anyhow!(e.1))?
+        .config;
     let runtime = crate::runtime_settings::load(app)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;

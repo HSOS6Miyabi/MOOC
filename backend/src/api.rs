@@ -31,6 +31,11 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
         .merge(crate::identity::routes())
+        .merge(crate::teaching_reports::routes())
+        .merge(crate::course_templates::routes())
+        .merge(crate::local_accounts::routes())
+        .merge(crate::federation::routes())
+        .merge(crate::mfa::routes())
         .merge(crate::branding::routes())
         .merge(crate::profile::routes())
         .merge(crate::content::routes())
@@ -56,10 +61,18 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::storage_settings::routes())
         .merge(crate::teaching::routes())
         .merge(crate::administration::routes())
+        .merge(crate::grade_calculation::routes())
+        .merge(crate::notifications::routes())
+        .merge(crate::ai_management::routes())
+        .merge(crate::security::routes())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({"error":"接口不存在"}))) })
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             write_guard,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            crate::security::observe,
         ))
         .with_state(app)
 }
@@ -86,8 +99,25 @@ async fn write_guard(
         return Err(forbidden());
     }
     if !public {
-        let auth::IdentityWithExam { user, exam } =
-            auth::current_with_exam(&app, request.headers()).await?;
+        let identity = auth::current_with_exam(&app, request.headers()).await?;
+        crate::mfa::guard(&app, &identity, path, request.method(), bearer).await?;
+        let pending_mfa =
+            crate::mfa::required(&app, &identity) && identity.mfa_verified_at.is_none();
+        let auth::IdentityWithExam { user, exam, .. } = identity;
+        let security = crate::security::load(&app).await?;
+        if security.effective_maintenance(&user.platform_role, exam.is_some()) != "off" {
+            security.maintenance(&user.platform_role, path, request.method())?;
+        }
+        if bearer
+            && path != "/mcp"
+            && !matches!(
+                *request.method(),
+                axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+            )
+            && crate::integration::token_read_only(&app, request.headers()).await?
+        {
+            return Err(forbidden());
+        }
         if bearer || path == "/openapi.json" || path == "/mcp" || path.starts_with("/integrations/")
         {
             crate::integration::require_staff(&user)?;
@@ -118,7 +148,9 @@ async fn write_guard(
                 || path == "/access-events"
                 || path == format!("/assessments/{exam}")
                 || path == format!("/assessments/{exam}/start");
-            allowed = allowed || path == format!("/assessments/{exam}/attempts");
+            allowed = allowed
+                || path == format!("/assessments/{exam}/attempts")
+                || (pending_mfa && (path == "/me/mfa" || path.starts_with("/me/mfa/verify/")));
             let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
             if parts.len() >= 2 && parts[0] == "attempts" {
                 if let Ok(attempt) = parts[1].parse::<Uuid>() {
@@ -148,11 +180,23 @@ async fn login(
 ) -> Result<(HeaderMap, Json<Value>)> {
     check_origin(&app, &headers)?;
     let expected = std::env::var("ADMIN_TOKEN").unwrap_or_default();
-    if expected.len() < 32 || body["token"].as_str() != Some(expected.as_str()) {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let mut expected_mac =
+        Hmac::<Sha256>::new_from_slice(b"smartcourse-admin-login").expect("HMAC key");
+    expected_mac.update(expected.as_bytes());
+    let mut supplied_mac =
+        Hmac::<Sha256>::new_from_slice(b"smartcourse-admin-login").expect("HMAC key");
+    supplied_mac.update(body["token"].as_str().unwrap_or("").as_bytes());
+    if expected.len() < 32
+        || supplied_mac
+            .verify_slice(&expected_mac.finalize().into_bytes())
+            .is_err()
+    {
         return Err(forbidden());
     }
     let user: auth::User=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role FROM users WHERE username='admin'").fetch_one(&app.db).await?;
-    crate::identity::session(&app, user).await
+    crate::identity::session(&app, user, &headers).await
 }
 
 fn check_origin(app: &App, headers: &HeaderMap) -> Result<()> {
@@ -191,9 +235,13 @@ async fn logout(
 }
 
 async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
-    let auth::IdentityWithExam { user, exam } = auth::current_with_exam(&app, &headers).await?;
+    let identity = auth::current_with_exam(&app, &headers).await?;
+    let mfa = crate::mfa::session_status(&app, &identity);
+    let auth::IdentityWithExam { user, exam, .. } = identity;
+    let security = crate::security::load(&app).await?;
+    let maintenance_mode = security.effective_maintenance(&user.platform_role, exam.is_some());
     Ok(Json(
-        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam}),
+        json!({"user":user,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
     ))
 }
 

@@ -44,10 +44,11 @@ async fn upload(
     mut multipart: Multipart,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    let policy = crate::security::load(&app).await?;
     let mut file = None;
     let mut filename = String::new();
     let mut lossless = false;
-    while let Some(field) = multipart
+    while let Some(mut field) = multipart
         .next_field()
         .await
         .map_err(|_| bad("上传格式无效"))?
@@ -66,11 +67,20 @@ async fn upload(
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
-        let bytes = field.bytes().await.map_err(|_| bad("读取上传文件失败"))?;
+        policy.asset_upload(&user.platform_role, &filename, 1)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
+            policy.asset_upload(
+                &user.platform_role,
+                &filename,
+                (bytes.len() + chunk.len()) as u64,
+            )?;
+            bytes.extend_from_slice(&chunk);
+        }
         if bytes.is_empty() {
             return Err(bad("文件不能为空"));
         }
-        file = Some(bytes.to_vec());
+        file = Some(bytes);
     }
     let bytes = file.ok_or(bad("请选择文件"))?;
     let extension = filename
@@ -78,6 +88,7 @@ async fn upload(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
+    policy.asset_upload(&user.platform_role, &filename, bytes.len() as u64)?;
     let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
     if !image && !["admin", "teacher"].contains(&user.platform_role.as_str()) {
         return Err(forbidden());
@@ -989,6 +1000,9 @@ pub async fn cleanup_retention(app: &App) -> anyhow::Result<()> {
     let mut tx = app.db.begin().await?;
     // Serialize policy reads and expiry with administrator setting changes.
     sqlx::query("LOCK TABLE system_settings IN EXCLUSIVE MODE NOWAIT")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("LOCK TABLE course_template_assets IN EXCLUSIVE MODE NOWAIT")
         .execute(&mut *tx)
         .await?;
     let runtime = crate::runtime_settings::load_on(&mut *tx)

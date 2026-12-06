@@ -169,6 +169,9 @@ async fn start(
     if !(1..=8 * 1024 * 1024 * 1024).contains(&size) {
         return Err(bad("文件不能超过 8 GiB"));
     }
+    crate::security::load(&app)
+        .await?
+        .upload(&user.platform_role, name, size as u64)?;
     let chunks = (size + CHUNK - 1) / CHUNK;
     let id = Uuid::new_v4();
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -216,14 +219,24 @@ async fn chunk(
     data: Bytes,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
+        return Err(forbidden());
+    }
+    let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
-    let row =
-        sqlx::query("SELECT size,chunks,state FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
-            .bind(id)
-            .bind(user.id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(forbidden())?;
+    let row = sqlx::query(
+        "SELECT name,size,chunks,state FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(forbidden())?;
+    policy.upload(
+        &user.platform_role,
+        row.get::<String, _>("name").as_str(),
+        row.get::<i64, _>("size") as u64,
+    )?;
     let count: i32 = row.get("chunks");
     if row.get::<String, _>("state") != "uploading" || position < 0 || position >= count {
         return Err(bad("上传状态或分片编号无效"));
@@ -267,6 +280,10 @@ async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
+    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
+        return Err(forbidden());
+    }
+    let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
         .bind(id)
@@ -278,6 +295,8 @@ async fn complete(
         let value:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1").bind(asset).fetch_one(&mut *tx).await?;
         return Ok(Json(value));
     }
+    let name: String = row.get("name");
+    policy.upload(&user.platform_role, &name, row.get::<i64, _>("size") as u64)?;
     let parts = sqlx::query(
         "SELECT path,size,position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
     )
@@ -287,7 +306,6 @@ async fn complete(
     if parts.len() != row.get::<i32, _>("chunks") as usize {
         return Err(bad("仍有分片尚未上传"));
     }
-    let name: String = row.get("name");
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let mime = media_type(&name).ok_or(bad("文件格式无效"))?;
     let asset = id;

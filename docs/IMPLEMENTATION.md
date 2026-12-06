@@ -1,6 +1,6 @@
 # 实施台账
 
-更新时间：2026-12-05（UTC）。
+更新时间：2026-12-06（UTC）。
 
 ## 考核统计与资源清理（2026-12-05）
 
@@ -8,6 +8,31 @@
 - 学习统计与考核统计的桌面端保留表格，移动端按记录展示所有字段；考核选择框占据整行。学生学习明细分页，支持未分章节筛选。筛选变更时取消过期查询、分页和导出请求。
 - 回收站检查、上传会话清理与物理文件删除独立调度。回收站每分钟检查到期记录；遇到数据库锁竞争、死锁或事务序列化冲突时，两秒后重试。物理文件删除队列每十五秒处理一次。
 - 验证记录见 [PR #71](https://github.com/HSOS6Miyabi/MOOC/pull/71)、[PR #72](https://github.com/HSOS6Miyabi/MOOC/pull/72) 与 [测试记录](TESTING.md)。
+
+## 多因素认证与 Passkey
+
+管理员登录及管理操作实行多因素认证；用户可登记 Passkey 和 TOTP，使用一次性恢复码恢复访问。服务端保存一次性会话挑战、验证计数、认证时间及加密后的动态验证码密钥。账号安全界面、权限及实际浏览器流程由专项测试覆盖。
+
+验证：[认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/job/145745822985)通过 65 项浏览器与 HTTP 检查及 3 项 Rust 单元测试；专项是主 CI 发布前的必要测试。
+
+## 机构认证、课程模板及教学报表
+
+- 本地教师和学生账号、加盐密码验证、登录失败限制、密码修改与管理员重置。
+- 独立 LDAP 认证源、OIDC 授权码认证及 Keycloak SAML 身份代理；账号合并、原身份绑定及审计记录。
+- 个人和机构共享课程模板、教学内容快照、选择性复用、附件引用保留。
+- 自动生成周报、月报和学期报告，支持自定义日期、时区、教学班范围、全校统计、分维度表格和导出。
+- 配置说明见 [机构账号、课程模板与教学报表](INSTITUTION_MANAGEMENT.md)。专项测试入口：`tests/institution_management.integration.py`。
+- 验证：机构管理 HTTP 专项 85 项、OIDC 与 SAML 身份代理协议专项 98 项、浏览器专项 64 项全部通过；已检查桌面端和移动端的 26 张实际运行截图。两个独立 OpenLDAP 认证源的 StartTLS 登录和身份隔离、多因素认证、账号合并、模板复用及定时报表均通过测试。
+- 验证记录：[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349846)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349817)、[附件引用与保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349882)、[界面截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47553349846/artifacts/15946623779)。合并记录见 [PR #73](https://github.com/HSOS6Miyabi/MOOC/pull/73)。
+
+## 成绩计算、AI 管理与消息通知（2026-12-05）
+
+- 教学班统计页面支持作业、实验、考试的权重设置、缺考处理、等级转换、综合成绩及 CSV 导出。
+- 系统管理支持配置多个兼容 OpenAI 的模型服务，分别分配默认模型、助教、备课、代码质量审阅与学情分析模型。按角色、用户、教学班及课程设置 UTC 每日请求和 Token 额度；统计模型实际返回的 Token 用量及用量未知的请求。
+- 系统管理支持全站公告和按院系、角色、教学班定向发布；消息中心统一接收公告、考核、评分、成员资格、讨论回复和学情辅导通知。SMTP 支持 TLS、测试邮件、异步投递及失败重试；用户详情显示教学关系及使用情况。
+- OpenAPI 与 MCP 同步提供新增管理接口，继续遵循用户角色及教学班权限。详细操作见 [平台管理](PLATFORM_MANAGEMENT.md)。
+- 内容到期后保留附件清理状态，临时上传会话及任务引用释放后自动清理无引用的原始文件与预览文件；仍有内容引用的附件继续保留。
+- 状态：已合并。[PR #74](https://github.com/HSOS6Miyabi/MOOC/pull/74) 已通过 [完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47549193328)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47549193329) 和 [附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47549193325)。成绩计算、AI 额度与用量、公告、权限及 SMTP 实际投递专项 HTTP 测试均通过；九个新增界面的桌面端和移动端共 49 项浏览器检查通过。正式部署时由管理员配置实际 SMTP 服务。
 
 ## 大规模学习统计、预警、考试及分片上传（2026-12-05）
 

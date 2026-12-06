@@ -10,7 +10,7 @@ POST /classes/{id}/invites|Create an invitation; optionally require approval and
 PATCH /classes/{id}/invites/{token}|Enable or disable a class invitation|enabled:boolean!|
 POST /join/{token}|Join a class using its invitation token. This may change your membership.||
 GET /admin/users|List platform users and their roles||
-POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!|
+POST /admin/users|Change a user's platform role; confirm the intended account and role before calling|user_id:uuid!,role:admin/teacher/student!,confirm_username:string,expected_role:admin/teacher/student|
 GET /admin/overview|Read platform counts, job totals and service status||
 GET /admin/directory|Search the platform user directory||search:string,filter:string,page:integer
 GET /admin/classrooms|Search and inspect teaching classes across the platform||search:string,filter:string,page:integer
@@ -155,3 +155,34 @@ PATCH /me/profile|Update personal profile fields; institution-assigned identifie
 GET /admin/users/{user}/profile|Read the specified user's profile||
 PATCH /admin/users/{user}/profile|Edit the specified user's profile and institution-assigned identifiers|display_name:string,email:string,student_no:string,department:string,phone:string,bio:string|
 GET /admin/collections|Search and inspect shared courses and resource collections across the platform||search:string,filter:string,page:integer
+GET /classes/{class}/grade-calculation|Read weighted class grade rules and calculated results; class managers only||
+PATCH /classes/{class}/grade-calculation|Save class grade rules; weights are homework, lab and exam and must sum to 100; levels descend to zero|weights:array!,absence:zero/exclude!,levels:array!|
+GET /notifications|Read the authenticated user's messages and unread count||before:integer,unread:boolean,count_only:boolean
+POST /notifications/{id}/read|Mark the authenticated user's message as read||
+POST /notifications/read-all|Mark all of the authenticated user's messages as read||
+GET /admin/announcement-audiences|List available departments and active classes for targeted announcements||
+GET /admin/announcements|List published announcements and delivery counts||
+POST /admin/announcements|Publish an announcement after explicit confirmation; audience contains roles departments and classes arrays; all_users must be true for an empty audience|title:string!,body:string!,audience:object!,all_users:boolean,send_email:boolean|
+GET /admin/smtp|Read SMTP configuration without its password||
+PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it|enabled:boolean!,url:string!,username:string!,from:string!,password:string,clear_password:boolean|
+POST /admin/smtp/test|Send a test email to the specified recipient after confirmation|to:string!|
+GET /admin/users/{user}/details|Read user profile teaching relationships and usage statistics||
+GET /admin/ai-management|Read configured model providers feature assignments and quotas without API keys||
+POST /admin/ai-providers|Create a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string|
+PATCH /admin/ai-providers/{id}|Update a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,clear_api_key:boolean|
+DELETE /admin/ai-providers/{id}|Remove an unassigned AI model provider||
+POST /admin/ai-providers/{id}/test|Test the selected AI model provider||
+PATCH /admin/ai-assignments|Assign a provider to a feature or restore the default selection with null|feature:default/assistant/teaching/quality/insights!,provider_id:nullableuuid!|
+POST /admin/ai-quotas|Save a UTC daily quota for a role user class or course; omit both limits to remove the quota|scope:role/user/class/course!,subject:string!,requests:nullableinteger,tokens:nullableinteger|
+GET /admin/ai-usage|Read model requests and token usage for a specified period of 1 to 90 days||days:integer
+GET /admin/users/{user}/identities|List bound identities for a specified account||
+GET /course-templates|List reusable course templates visible to the current staff account||
+POST /course-templates|Create a reusable snapshot of teaching content from a managed class; excludes student records|class_id:uuid!,name:string!,description:string,shared:boolean|
+PATCH /course-templates/{id}|Edit or archive a reusable course template|name:string,description:string,shared:boolean,archived:boolean|
+POST /course-templates/{id}/instantiate|Create a new teaching class from a reusable template; confirm the chosen content and name|name:string!,include_collections:boolean,include_questions:boolean,include_assessments:boolean,include_faq:boolean|
+GET /admin/report-schedules|List teaching report schedules and next period||
+POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|
+PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule|enabled:boolean!|
+GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer
+POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
+GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||

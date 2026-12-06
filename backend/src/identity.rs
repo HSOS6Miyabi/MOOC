@@ -166,28 +166,72 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let enabled: Vec<_> = sources.iter().filter(|source| source.enabled).collect();
     let cas = !enabled.is_empty();
     let ldap = !config.text("LDAP_URL").trim().is_empty();
+    let providers = crate::federation::public_sources(&app).await?;
+    let local: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM local_credentials)")
+        .fetch_one(&app.db)
+        .await?;
     if enabled.iter().any(|source| source.id != "default") {
         let entries: Vec<_> = enabled
             .iter()
             .map(|source| json!({"id":source.id,"label":source.label}))
             .collect();
-        Ok(Json(json!({"cas":cas,"ldap":ldap,"cas_sources":entries})))
+        Ok(Json(
+            json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":local,"providers":providers}),
+        ))
     } else {
-        Ok(Json(json!({"cas":cas,"ldap":ldap})))
+        Ok(Json(
+            json!({"cas":cas,"ldap":ldap,"local":local,"providers":providers}),
+        ))
     }
 }
 
-pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> {
+pub async fn session(
+    app: &App,
+    user: User,
+    request_headers: &HeaderMap,
+) -> Result<(HeaderMap, Json<Value>)> {
+    let policy = crate::security::load(app).await?;
+    let mut connection = app.db.begin().await?;
+    let result = session_on(
+        app,
+        user,
+        request_headers,
+        &mut connection,
+        policy.session_hours,
+    )
+    .await?;
+    connection.commit().await?;
+    Ok(result)
+}
+
+pub(crate) async fn session_on(
+    app: &App,
+    user: User,
+    request_headers: &HeaderMap,
+    connection: &mut sqlx::PgConnection,
+    session_hours: i32,
+) -> Result<(HeaderMap, Json<Value>)> {
     tracing::debug!(user_id=%user.id, stage="session_token", "creating authentication session");
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tracing::debug!(user_id=%user.id, stage="session_pool", pool_size=app.db.size(), pool_idle=app.db.num_idle(), "acquiring session database connection");
-    let mut connection = app.db.acquire().await?;
+    let enabled: bool = sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
+        .bind(user.id)
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(forbidden)?;
+    if !enabled {
+        return Err(forbidden());
+    }
     tracing::debug!(user_id=%user.id, stage="session_insert", "persisting authentication session");
     sqlx::query(
-        "INSERT INTO sessions(token,user_id,expires_at) VALUES($1,$2,now()+interval '8 hours')",
+        "INSERT INTO sessions(token,user_id,expires_at,ip,user_agent,login_method,primary_authenticated_at) VALUES($1,$2,now()+make_interval(hours=>$3),$4,$5,$6,now())",
     )
     .bind(&token)
     .bind(user.id)
+    .bind(session_hours)
+    .bind(crate::security::session_ip(request_headers))
+    .bind(crate::security::session_agent(request_headers))
+    .bind(crate::security::session_method(request_headers))
     .execute(&mut *connection)
     .await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
@@ -200,7 +244,8 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     headers.insert(
         "set-cookie",
         HeaderValue::from_str(&format!(
-            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800{secure}"
+            "smartcourse_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+            session_hours * 3600
         ))
         .map_err(|_| bad("会话创建失败"))?,
     );
@@ -208,7 +253,7 @@ pub async fn session(app: &App, user: User) -> Result<(HeaderMap, Json<Value>)> 
     Ok((headers, Json(json!({"user":user}))))
 }
 
-async fn directory(
+pub(crate) async fn directory(
     config: &RuntimeSettings,
     username: &str,
     password: Option<&str>,
@@ -481,7 +526,10 @@ async fn upsert(
         || username.trim().is_empty()
         || username.len() > 200
         || username.chars().any(char::is_control)
-        || (source.is_none() && username.to_ascii_lowercase().starts_with("cas:"))
+        || (source.is_none()
+            && ["cas:", "local:", "ldap:", "oidc:"]
+                .iter()
+                .any(|prefix| username.to_ascii_lowercase().starts_with(prefix)))
     {
         return Err(forbidden());
     }
@@ -490,6 +538,28 @@ async fn upsert(
         |source| format!("cas:{source}:{username}"),
     );
     let identity_source = source.unwrap_or("legacy");
+    let username = username.to_owned();
+    upsert_account(app, &account, identity_source, &username, attrs, sync_mode).await
+}
+
+pub(crate) async fn upsert_account(
+    app: &App,
+    account: &str,
+    identity_source: &str,
+    username: &str,
+    attrs: HashMap<String, Vec<String>>,
+    sync_mode: &str,
+) -> Result<User> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(1935897187, 32)")
+        .execute(&mut *tx)
+        .await?;
+    let alias: Option<User> = sqlx::query_as("SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role FROM identity_aliases a JOIN users u ON u.id=a.user_id WHERE a.account_name=$1 AND a.identity_source=$2")
+        .bind(account).bind(identity_source).fetch_optional(&mut *tx).await?;
+    if let Some(user) = alias {
+        tx.commit().await?;
+        return Ok(user);
+    }
     let field = |key: &str| {
         attrs
             .get(key)
@@ -505,12 +575,14 @@ async fn upsert(
         return Err(bad("IDENTITY_SYNC_MODE 配置无效"));
     }
     let user=sqlx::query_as::<_,User>("INSERT INTO users(id,username,display_name,email,student_no,department,external_id,identity_source,phone) VALUES($1,$2,COALESCE(NULLIF($3,''),$8),$4,$5,$6,$2,$9,$10) ON CONFLICT(username) DO UPDATE SET display_name=CASE WHEN 'display_name'=ANY(users.profile_overrides) OR $7='preserve' THEN users.display_name WHEN $7='fill_missing' THEN CASE WHEN users.display_name='' AND $3<>'' THEN EXCLUDED.display_name ELSE users.display_name END ELSE CASE WHEN $3='' THEN users.display_name ELSE EXCLUDED.display_name END END,email=CASE WHEN 'email'=ANY(users.profile_overrides) OR $7='preserve' THEN users.email WHEN $7='fill_missing' THEN CASE WHEN users.email='' AND EXCLUDED.email<>'' THEN EXCLUDED.email ELSE users.email END ELSE CASE WHEN EXCLUDED.email='' THEN users.email ELSE EXCLUDED.email END END,student_no=CASE WHEN 'student_no'=ANY(users.profile_overrides) OR $7='preserve' THEN users.student_no WHEN $7='fill_missing' THEN CASE WHEN users.student_no='' AND EXCLUDED.student_no<>'' THEN EXCLUDED.student_no ELSE users.student_no END ELSE CASE WHEN EXCLUDED.student_no='' THEN users.student_no ELSE EXCLUDED.student_no END END,department=CASE WHEN 'department'=ANY(users.profile_overrides) OR $7='preserve' THEN users.department WHEN $7='fill_missing' THEN CASE WHEN users.department='' AND EXCLUDED.department<>'' THEN EXCLUDED.department ELSE users.department END ELSE CASE WHEN EXCLUDED.department='' THEN users.department ELSE EXCLUDED.department END END,phone=CASE WHEN 'phone'=ANY(users.profile_overrides) OR $7='preserve' THEN users.phone WHEN $7='fill_missing' AND users.phone<>'' THEN users.phone WHEN EXCLUDED.phone='' THEN users.phone ELSE EXCLUDED.phone END WHERE users.identity_source=EXCLUDED.identity_source RETURNING id,username,display_name,email,student_no,department,platform_role")
- .bind(Uuid::new_v4()).bind(&account).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).bind(username).bind(identity_source).bind(field("phone")).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
+ .bind(Uuid::new_v4()).bind(account).bind(name).bind(field("mail")).bind(field("employeeNumber")).bind(field("departmentNumber")).bind(sync_mode).bind(username).bind(identity_source).bind(field("phone")).fetch_optional(&mut *tx).await?.ok_or_else(forbidden)?;
+    tx.commit().await?;
     Ok(user)
 }
 
 async fn ldap_login(
     State(app): State<Arc<App>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
     let username = crate::domain::required(&body, "username")?;
@@ -537,7 +609,7 @@ async fn ldap_login(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    session(&app, user).await
+    session(&app, user, &headers).await
 }
 
 #[derive(Deserialize, Default)]
@@ -546,7 +618,7 @@ struct CasStart {
     source: Option<String>,
 }
 
-fn cas_return_to(value: Option<&str>) -> String {
+pub(crate) fn cas_return_to(value: Option<&str>) -> String {
     let Some(path) = value else {
         return "/".into();
     };
@@ -725,7 +797,7 @@ async fn complete_cas(
         &config.text("IDENTITY_SYNC_MODE").to_ascii_lowercase(),
     )
     .await?;
-    let (headers, _) = session(app, user).await?;
+    let (headers, _) = session(app, user, headers).await?;
     Ok((headers, Redirect::to(&return_to)))
 }
 

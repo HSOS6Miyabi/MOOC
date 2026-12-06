@@ -136,7 +136,7 @@ async fn create(
         &app,
         user.id,
         "storage_provider_created",
-        json!({"provider_id":p.id,"name":p.name}),
+        json!({"provider_id":p.id,"before":null,"after":public(&p)}),
     )
     .await?;
     Ok(Json(public(&p)))
@@ -150,6 +150,7 @@ async fn update(
 ) -> Result<Json<Value>> {
     let user = admin(&app, &headers).await?;
     let mut p = get_provider(&app, id).await?;
+    let before = public(&p);
     for key in ["endpoint", "bucket", "region", "key_prefix", "path_style"] {
         if body.get(key).is_some() {
             return Err(bad("存储位置不可修改，请添加新的存储提供商"));
@@ -196,7 +197,7 @@ async fn update(
         &app,
         user.id,
         "storage_provider_updated",
-        json!({"provider_id":id,"credentials_changed":credential_change}),
+        json!({"provider_id":id,"credentials_changed":credential_change,"before":before,"after":public(&p)}),
     )
     .await?;
     Ok(Json(public(&p)))

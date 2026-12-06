@@ -32,6 +32,23 @@ pub struct RuntimeSettings {
 }
 
 impl RuntimeSettings {
+    pub(crate) fn isolated_ldap(raw: &Value) -> Result<Self> {
+        let mut values = Map::new();
+        for descriptor in fields()
+            .iter()
+            .filter(|field| field["key"].as_str().unwrap_or("").starts_with("LDAP_"))
+        {
+            let key = descriptor["key"].as_str().unwrap();
+            let value = raw.get(key).unwrap_or(&descriptor["default"]);
+            values.insert(key.to_owned(), validate(descriptor, value)?);
+        }
+        Ok(Self { values })
+    }
+
+    pub(crate) fn ldap_provider_values(raw: &Value) -> Result<Value> {
+        Ok(Value::Object(Self::isolated_ldap(raw)?.values))
+    }
+
     fn value(&self, key: &str) -> Value {
         let descriptor = field(key).expect("known runtime setting");
         if let Some(value) = self.values.get(key) {
@@ -375,6 +392,24 @@ async fn update(
     {
         return Err(bad("启用 LDAP 时必须填写查询根目录"));
     }
+    let snapshot = |values: &Map<String, Value>| {
+        let mut snapshot = Map::new();
+        for key in &names {
+            let value = values.get(key);
+            let safe = if field(key).is_some_and(|d| d["kind"] == "secret")
+                || key.contains("URL")
+                || key.contains("JSON")
+            {
+                json!({"configured":value.is_some_and(|v| !v.is_null() && v.as_str()!=Some(""))})
+            } else {
+                value.cloned().unwrap_or(Value::Null)
+            };
+            snapshot.insert(key.clone(), safe);
+        }
+        Value::Object(snapshot)
+    };
+    let before = snapshot(&current.as_object().cloned().unwrap_or_default());
+    let after = snapshot(&config.values);
     sqlx::query(
         "UPDATE system_settings SET value=$1,updated_by=$2,updated_at=now() WHERE key='runtime'",
     )
@@ -387,7 +422,7 @@ async fn update(
     )
     .bind(Uuid::new_v4())
     .bind(user.id)
-    .bind(json!({"fields":names}))
+    .bind(json!({"fields":names,"before":before,"after":after}))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

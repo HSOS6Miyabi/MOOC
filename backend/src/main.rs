@@ -1,4 +1,5 @@
 mod administration;
+mod ai_management;
 mod api;
 mod assessment;
 mod assets;
@@ -9,11 +10,14 @@ mod branding;
 mod classroom;
 mod construction;
 mod content;
+mod course_templates;
 mod dify;
 mod direct_uploads;
 mod discussion;
 mod domain;
 mod evaluation;
+mod federation;
+mod grade_calculation;
 mod identity;
 mod insight_advice;
 mod insights;
@@ -23,8 +27,12 @@ mod judging;
 mod knowledge;
 mod learning;
 mod llm;
+mod local_accounts;
+mod mail;
 mod mcp;
 mod media;
+mod mfa;
+mod notifications;
 mod openapi;
 mod process;
 mod profile;
@@ -32,6 +40,7 @@ mod quality;
 mod recycle;
 mod runtime_settings;
 mod s3;
+mod security;
 mod settings;
 mod similarity;
 mod statistics;
@@ -39,6 +48,7 @@ mod storage;
 mod storage_settings;
 mod tasks;
 mod teaching;
+mod teaching_reports;
 mod uploads;
 mod worker;
 
@@ -88,10 +98,18 @@ async fn main() -> anyhow::Result<()> {
         public_url: std::env::var("PUBLIC_URL").unwrap_or("http://localhost:5173".into()),
     });
     auth::bootstrap(&app).await?;
+    if std::env::args().nth(1).as_deref() == Some("mfa-reset") {
+        let username = std::env::args()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("Usage: smartcourse mfa-reset <username>"))?;
+        return mfa::reset(&app, &username).await;
+    }
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
     }
     tokio::spawn(insights::schedule(app.clone()));
+    tokio::spawn(mail::schedule(app.clone()));
+    tokio::spawn(security::schedule(app.clone()));
     tokio::spawn(uploads::schedule_workspace_cleanup(app.clone()));
     let router = Router::new()
         .route(
@@ -107,7 +125,11 @@ async fn main() -> anyhow::Result<()> {
     let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:3000".into());
     tracing::info!(%address, "SmartCourse is ready");
     let listener = tokio::net::TcpListener::bind(address).await?;
-    axum::serve(listener, router).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 

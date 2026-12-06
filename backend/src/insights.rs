@@ -586,7 +586,7 @@ async fn advice(
     Path(class): Path<Uuid>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    teacher(&app, &headers, class).await?;
+    let user = teacher(&app, &headers, class).await?;
     let student = crate::domain::id(&body, "student_id")?;
     let (rules, _) = configured(&app, class).await?;
     let mut connection = app.db.acquire().await?;
@@ -619,7 +619,9 @@ async fn advice(
         None
     } else {
         let input = crate::insight_advice::model_input(&risks, rules.observation_days);
-        crate::llm::complete(
+        crate::ai_management::scoped(
+            crate::ai_management::Context::new("insights",Some(user.id),Some(class),vec![]),
+            crate::llm::complete(
             &app,
             vec![
                 json!({"role":"system","content":"你是教学数据分析助手。只从 candidates 中为每个 kind 选择一个适用的辅导措施 A 或 B，并按辅导优先顺序返回。每个 kind 必须出现且只出现一次。只返回 JSON 对象，例如 {\"plan\":[{\"kind\":\"grade\",\"choice\":\"A\"}]}。不要输出其他字段、文字或数值，不得新增风险。"}),
@@ -627,7 +629,7 @@ async fn advice(
             ],
             true,
             800,
-        )
+        ))
         .await
         .ok()
         .and_then(|answer| crate::llm::object(&answer).ok())

@@ -1,0 +1,24 @@
+.security-center { min-width: 0; }
+.security-fields { display: grid; gap: 16px; padding: 0; border: 0; min-width: 0; margin: 0; }
+.security-fields > * { min-width: 0; }
+.security-section-heading { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; }
+.security-section-heading svg { flex-shrink: 0; color: var(--primary, #2563eb); margin-top: 3px; }
+.security-section-heading p { margin: 0; line-height: 1.6; color: var(--muted-foreground, #667085); }
+.security-field-title { margin: 16px 0 8px; font-weight: 600; }
+.security-check-grid { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0 16px; }
+.security-center .security-check { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 8px 0; min-height: 28px; }
+.security-center .security-check input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; }
+.security-center .security-check span { overflow-wrap: anywhere; }
+.security-center .security-check-grid .security-check { margin: 0; }
+.security-save-bar { position: static; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--border, #dce3eb); background: var(--card, #fff); border-radius: 12px; box-shadow: 0 -3px 12px #0f172a0d; margin-top: 16px; }
+.security-state { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: .85rem; background: #e8eef7; color: #30435d; }
+.security-state.active { background: #e7f5ed; color: #17643a; }
+.security-state.inactive { background: #fef0e7; color: #92400e; }
+.security-device { display: block; max-width: 300px; overflow-wrap: anywhere; white-space: normal; }
+.security-save-bar.dirty { position: sticky; bottom: 0; z-index: 2; }
+.security-toolbar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.security-warning { border: 1px solid #f1d197; background: #fff4df; color: #7c3e0c; border-radius: 8px; padding: 12px; }
+.security-role-identity { overflow-wrap: anywhere; }
+.security-alert-notice.security-warning { margin-bottom: 16px; }
+.security-alert-notice { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+@media (max-width: 760px) { .security-save-bar.dirty { position: static; } .security-device { max-width: 100%; } .security-check-grid { gap: 10px 16px; } }

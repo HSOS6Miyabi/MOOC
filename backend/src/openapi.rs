@@ -16,6 +16,34 @@ fn build() -> Value {
     for (path, methods, tag) in [
         ("/auth/options", "get", "Identity"),
         ("/auth/admin", "post", "Identity"),
+        ("/admin/identity-providers", "get post", "Administration"),
+        ("/admin/identity-providers/{id}", "patch", "Administration"),
+        (
+            "/admin/identity-providers/{id}/test",
+            "post",
+            "Administration",
+        ),
+        ("/auth/ldap/{id}", "post", "Identity"),
+        ("/auth/oidc/{id}", "get", "Identity"),
+        ("/auth/oidc/{id}/callback", "get", "Identity"),
+        ("/auth/local", "post", "Identity"),
+        ("/admin/local-accounts", "get post", "Administration"),
+        (
+            "/admin/local-accounts/{name}/password",
+            "post",
+            "Administration",
+        ),
+        ("/me/local-credentials", "get", "Identity"),
+        ("/me/local-credentials/password", "post", "Identity"),
+        ("/admin/identity-merge", "post", "Administration"),
+        ("/admin/users/{user}/identities", "get", "Administration"),
+        ("/course-templates", "get post", "Teaching"),
+        ("/course-templates/{id}", "patch", "Teaching"),
+        ("/course-templates/{id}/instantiate", "post", "Teaching"),
+        ("/admin/report-schedules", "get post", "Administration"),
+        ("/admin/report-schedules/{id}", "patch", "Administration"),
+        ("/admin/reports", "get post", "Administration"),
+        ("/admin/reports/{id}", "get", "Administration"),
         ("/auth/branding", "get", "Identity"),
         ("/auth/branding/{kind}", "get", "Identity"),
         ("/auth/ldap", "post", "Identity"),
@@ -24,6 +52,17 @@ fn build() -> Value {
         ("/auth/cas/callback/{source}", "get", "Identity"),
         ("/auth/logout", "post", "Identity"),
         ("/me", "get", "Identity"),
+        ("/me/mfa", "get", "Identity"),
+        ("/me/mfa/totp/start", "post", "Identity"),
+        ("/me/mfa/totp/finish", "post", "Identity"),
+        ("/me/mfa/passkey/start", "post", "Identity"),
+        ("/me/mfa/passkey/finish", "post", "Identity"),
+        ("/me/mfa/verify/totp", "post", "Identity"),
+        ("/me/mfa/verify/passkey/start", "post", "Identity"),
+        ("/me/mfa/verify/passkey/finish", "post", "Identity"),
+        ("/me/mfa/verify/recovery", "post", "Identity"),
+        ("/me/mfa/recovery", "post", "Identity"),
+        ("/me/mfa/factors/{id}", "delete", "Identity"),
         ("/me/profile", "get patch", "Identity"),
         ("/access-events", "get", "Identity"),
         ("/health", "get", "Service"),
@@ -35,6 +74,26 @@ fn build() -> Value {
         ("/classes/{id}/invites", "get post", "Classrooms"),
         ("/classes/{id}/invites/{token}", "patch", "Classrooms"),
         ("/join/{token}", "post", "Classrooms"),
+        (
+            "/classes/{class}/grade-calculation",
+            "get patch",
+            "Statistics",
+        ),
+        ("/notifications", "get", "Notifications"),
+        ("/notifications/{id}/read", "post", "Notifications"),
+        ("/notifications/read-all", "post", "Notifications"),
+        ("/admin/announcement-audiences", "get", "Administration"),
+        ("/admin/announcements", "get post", "Administration"),
+        ("/admin/smtp", "get patch", "Administration"),
+        ("/admin/smtp/test", "post", "Administration"),
+        ("/admin/users/{user}/details", "get", "Administration"),
+        ("/admin/ai-management", "get", "Administration"),
+        ("/admin/ai-providers", "post", "Administration"),
+        ("/admin/ai-providers/{id}", "patch delete", "Administration"),
+        ("/admin/ai-providers/{id}/test", "post", "Administration"),
+        ("/admin/ai-assignments", "patch", "Administration"),
+        ("/admin/ai-quotas", "post", "Administration"),
+        ("/admin/ai-usage", "get", "Administration"),
         ("/admin/ai-settings", "get patch", "Administration"),
         ("/admin/runtime-settings", "get patch", "Administration"),
         ("/admin/runtime-settings/test", "post", "Administration"),
@@ -59,6 +118,13 @@ fn build() -> Value {
         ("/admin/directory", "get", "Administration"),
         ("/admin/jobs", "get", "Administration"),
         ("/admin/overview", "get", "Administration"),
+        ("/admin/security/accounts/{id}", "patch", "Administration"),
+        ("/admin/security/alerts/{id}", "post", "Administration"),
+        ("/admin/security/cleanup", "post", "Administration"),
+        ("/admin/security/policy", "get patch", "Administration"),
+        ("/admin/security/records/{kind}", "get", "Administration"),
+        ("/admin/security/sessions/{id}", "delete", "Administration"),
+        ("/admin/security/tokens/{id}", "patch", "Administration"),
         (
             "/admin/users/{user}/revoke-sessions",
             "post",
@@ -224,7 +290,7 @@ fn build() -> Value {
             .collect();
         let mut operations = serde_json::Map::new();
         for method in methods.split_whitespace() {
-            let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam restriction"},"429":{"description":"Request limit reached"}}});
+            let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam restriction"},"428":{"description":"Multifactor authentication required"},"429":{"description":"Request limit reached"}}});
             if path.starts_with("/auth/") || path == "/health" {
                 operation["security"] = json!([]);
             }
@@ -304,6 +370,7 @@ fn manager_operation(method: &str, suffix: &str) -> bool {
             | "/questions"
             | "/questions/{id}"
             | "/assistant-usage"
+            | "/grade-calculation"
             | "/dify"
             | "/dify/test"
             | "/faq/import"
