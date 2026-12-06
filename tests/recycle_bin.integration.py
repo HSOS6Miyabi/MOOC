@@ -17,7 +17,7 @@ ORIGIN = "http://localhost:5173"
 DB = os.environ["DATABASE_URL"]
 users = {role: str(uuid.uuid4()) for role in ("teacher", "student", "outsider", "admin")}
 tokens = {role: uuid.uuid4().hex for role in users}
-ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job", "queue_high", "queue_low")}
+ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job", "queue_high", "queue_low", "source_item", "source_collection")}
 files = []
 worker = None
 checks = 0
@@ -266,8 +266,8 @@ def main():
             check(sql(f"SELECT count(*) FROM jobs WHERE id IN ({queue_ids}) AND tries>0") == "2", "resumed dispatch claims both queued jobs")
             check(sql(f"SELECT (SELECT locked_at FROM jobs WHERE id='{ids['queue_high']}') <= (SELECT locked_at FROM jobs WHERE id='{ids['queue_low']}')") == "t", "higher priority task dispatched first")
     caption = upload("knowledge-" + uuid.uuid4().hex + ".vtt", "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nIndexed caption fixture\n")
-    source_item = str(uuid.uuid4())
-    source_collection = str(uuid.uuid4())
+    source_item = ids["source_item"]
+    source_collection = ids["source_collection"]
     sql(f"INSERT INTO collections(id,owner_id,kind,name,published) VALUES('{source_collection}','{users['teacher']}','resource','Knowledge indexing',true);")
     sql(f"INSERT INTO items(id,collection_id,title,kind,subtitle_asset_id) VALUES('{source_item}','{source_collection}','Caption indexing fixture','content','{caption}');")
     call("/admin/knowledge", "teacher", expected=403)
@@ -317,6 +317,9 @@ finally:
         DELETE FROM members WHERE class_id='{ids['class']}';
         DELETE FROM audit_log WHERE actor_id IN ({','.join("'" + value + "'" for value in users.values())});
         DELETE FROM classes WHERE id='{ids['class']}';
+        DELETE FROM jobs WHERE kind='knowledge_index' AND owner_id='{users['admin']}';
+        DELETE FROM items WHERE collection_id='{ids['source_collection']}';
+        DELETE FROM collections WHERE id='{ids['source_collection']}';
         DELETE FROM assets WHERE owner_id='{users['teacher']}';
         DELETE FROM sessions WHERE user_id IN ({','.join("'" + value + "'" for value in users.values())});
         DELETE FROM users WHERE id IN ({','.join("'" + value + "'" for value in users.values())});
