@@ -226,6 +226,11 @@ async function main(){
  await p.getByRole('button',{name:'批量修改优先级',exact:true}).click();
  await p.getByText('已修改 21 个任务的优先级。',{exact:true}).waitFor();
  check(sql("SELECT count(*) FROM jobs WHERE priority=7 AND id IN ('"+jobIds.join("','")+"')")==='21','bulk priority persists for selected jobs across pages');
+ await tab(p,'定时任务管理');
+ const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
+ const scheduledRow=tasks.getByRole('row').filter({hasText:'存储容量统计'});
+ await scheduledRow.getByRole('button',{name:'暂停',exact:true}).waitFor();
+ const refreshTasks=p.getByRole('button',{name:'刷新',exact:true}).first();
  const schedulePath='**/api/v1/admin/scheduled-tasks';
  let listRequests=0,releaseResponse;
  const responseReady=new Promise(resolve=>{releaseResponse=resolve;});
@@ -239,9 +244,9 @@ async function main(){
  await p.route(schedulePath,holdScheduleRequest);
  try{
   const firstRequest=p.waitForRequest(schedulePath);
-  await tab(p,'定时任务管理');
+  await refreshTasks.click();
   await firstRequest;
-  await p.getByRole('button',{name:'刷新',exact:true}).first().click();
+  await refreshTasks.click();
   await p.waitForTimeout(5250);
   check(listRequests===1,'manual refresh and polling share the pending schedule request');
  }finally{
@@ -249,9 +254,6 @@ async function main(){
   await Promise.all(pendingRoutes);
   await p.unroute(schedulePath,holdScheduleRequest);
  }
- const tasks=p.getByRole('region',{name:'系统定时任务',exact:true});
- await tasks.waitFor();
- const scheduledRow=tasks.getByRole('row').filter({hasText:'存储容量统计'});
  await scheduledRow.getByRole('button',{name:'暂停',exact:true}).click();
  await scheduledRow.getByRole('button',{name:'恢复',exact:true}).waitFor();
  check(await scheduledRow.getByRole('button',{name:'立即执行',exact:true}).isDisabled(),'paused task cannot request immediate execution');
