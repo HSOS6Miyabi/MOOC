@@ -117,7 +117,7 @@ pub fn enrich(spec: &mut Value) {
                 let name = p["name"].as_str().unwrap_or("");
                 p["schema"] = if name == "position" || path == "/notifications/{id}/read" {
                     json!({"type":"integer","minimum":0})
-                } else if name == "token" {
+                } else if name == "token" || (name == "key" && path.starts_with("/admin/scheduled-tasks/")) {
                     json!({"type":"string"})
                 } else {
                     json!({"type":"string","format":"uuid"})

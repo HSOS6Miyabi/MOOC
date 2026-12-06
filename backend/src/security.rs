@@ -407,7 +407,10 @@ async fn records(
     let filter: String = q.filter.unwrap_or_default().chars().take(80).collect();
     let page = q.page.unwrap_or(1).clamp(1, 100000);
     let page_size = q.page_size.unwrap_or(50).clamp(1, 500);
-    if q.date_from.zip(q.date_to).is_some_and(|(from, to)| from > to) {
+    if q.date_from
+        .zip(q.date_to)
+        .is_some_and(|(from, to)| from > to)
+    {
         return Err(bad("开始日期不能晚于结束日期"));
     }
     let (from, item, predicate, order) = match kind.as_str() {
