@@ -293,4 +293,5 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 全站文件管理：按文件名、编号、所有者、类型、状态及提供商查询，查看详情、当前及历史引用；提供重命名、下载、预览、回收文件恢复及永久清理。
 - 后台任务：支持跨页选择、批量取消和重试，逐项返回结果并记录操作日志。
 - 独立维护控制台：数据库在线备份、完整维护窗口备份、进度与历史、校验清单及选择性恢复到新目标。
-- 状态：待测试。验证范围包括 HTTP 权限、历史引用、批量任务状态与审计、真实数据库和文件恢复、对象存储及桌面和移动端界面。
+- 状态：已完成并通过集成测试。文件管理与批量任务通过权限、历史引用、文件状态、批量操作及审计测试；独立维护控制台通过 PostgreSQL、本地文件、S3 对象备份恢复、完整性校验、恢复目标隔离及服务重启后的任务恢复测试。主站与维护控制台通过桌面和移动端交互及布局检查。
+- 验证记录：[CI（18 项验证任务）](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719012)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719023)、[管理界面截图](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015/artifacts/15982863835)、[维护控制台截图与测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47638719015/artifacts/15983067045)。
