@@ -48,7 +48,7 @@ SELECT jsonb_build_object(
             'allow_late', COALESCE(NULLIF(a.config->'allow_late','null'::jsonb),'false'::jsonb),
             'late_until', a.config->'late_until',
             'max_attempts', COALESCE(NULLIF(a.config->'max_attempts','null'::jsonb),to_jsonb(CASE WHEN a.mode='exam' THEN 1 ELSE 100 END)),
-            'evaluation_started', feature_enabled('evaluation',a.class_id) AND EXISTS(SELECT 1 FROM evaluation_policies e WHERE e.assessment_id=a.id AND e.state<>'draft'),
+            'evaluation_started', EXISTS(SELECT 1 FROM evaluation_policies e WHERE e.assessment_id=a.id AND e.state<>'draft'),
             'attempt_count', COALESCE(t.attempt_count,0),
             'pending_grading', COALESCE(t.pending_grading,0),
             'graded_count', COALESCE(t.graded_count,0),

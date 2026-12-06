@@ -68,7 +68,7 @@ async function main(){
  "INSERT INTO classes(id,owner_id,name) VALUES ('"+classId+"','"+users.teacher+"','"+className+"');"+
  "INSERT INTO members(class_id,user_id,role,status) VALUES ('"+classId+"','"+users.teacher+"','teacher','active'),('"+classId+"','"+users.student+"','student','active');"+
  "INSERT INTO assessments(id,class_id,title,mode,published,config) VALUES ('"+assessmentId+"','"+classId+"','期末作业','homework',true,jsonb_build_object('closes_at',now()-interval '1 day'));"+
- "INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"points\":100}]',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
+ "INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"type\":\"single\",\"points\":100,\"answer\":\"a\"}]','{\"q\":\"a\"}',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
  browser=await chromium.launch({headless:true});
  const admin=await open('admin'),p=admin.page;
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
@@ -180,6 +180,7 @@ async function main(){
  await t.getByRole('button',{name:'重新评分所选作答',exact:true}).click();
  await t.getByText(/已重新评分 1 份作答/).waitFor();
  check(sql("SELECT grading_revision FROM attempts WHERE id='"+attemptId+"'")==='2','selected regrade increments grading revision');
+ check(sql("SELECT score FROM attempts WHERE id='"+attemptId+"'")==='100','selected regrade recalculates objective score');
  await t.getByRole('button',{name:'重新评分全部作答',exact:true}).click();
  await t.getByText(/已重新评分 1 份作答/).waitFor();
  check(sql("SELECT grading_revision FROM attempts WHERE id='"+attemptId+"'")==='3','all-attempt regrade increments grading revision');

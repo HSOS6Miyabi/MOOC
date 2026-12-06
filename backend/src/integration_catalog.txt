@@ -198,3 +198,13 @@ PATCH /admin/report-schedules/{id}|Enable or pause the specified report schedule
 GET /admin/reports|List immutable generated teaching report snapshots||period:string,page:integer
 POST /admin/reports|Generate a multidimensional teaching report for a completed custom date range; end date is exclusive|name:string!,starts_on:string!,ends_on:string!,time_zone:string,class_id:nullableuuid|
 GET /admin/reports/{id}|Read the full teaching report snapshot and all aggregate dimensions||
+GET /features|Read available site feature modules and their effective states||
+GET /admin/features|Read school-wide feature policy||
+PATCH /admin/features|Update selected school-wide feature switches after confirmation; unspecified switches retain their values|content:boolean,knowledge:boolean,discussion:boolean,assessments:boolean,statistics:boolean,insights:boolean,evaluation:boolean,assistant:boolean,teaching:boolean,construction:boolean,workspace:boolean,notifications:boolean,integrations:boolean,recycle:boolean,templates:boolean,reports:boolean|
+GET /classes/{id}/features|Read effective course feature availability and inherited school settings||
+PATCH /classes/{id}/features|Update selected course feature switches; school-wide restrictions take precedence|content:boolean,knowledge:boolean,discussion:boolean,assessments:boolean,statistics:boolean,insights:boolean,evaluation:boolean,assistant:boolean,teaching:boolean,construction:boolean|
+GET /admin/email-preferences|Read school-wide email notification categories||
+PATCH /admin/email-preferences|Update school-wide email notification categories; unspecified categories retain their values|announcement:boolean,membership:boolean,assessment:boolean,grade:boolean,discussion:boolean,learning:boolean|
+GET /me/email-preferences|Read personal email subscriptions and effective delivery settings||
+PATCH /me/email-preferences|Update the authenticated user's email subscriptions|announcement:boolean,membership:boolean,assessment:boolean,grade:boolean,discussion:boolean,learning:boolean|
+POST /assessments/{id}/regrade|Regrade all submitted attempts or selected attempt IDs after confirmation; manual grades are preserved|scope:all/selected!,attempt_ids:uuidarray|
