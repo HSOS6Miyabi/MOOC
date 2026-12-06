@@ -659,7 +659,7 @@ async fn tutor(
         json!({"role":"user","content":json!({"question":text,"context":context}).to_string()}),
     );
     let answer = if let Some(config) = config.as_ref().filter(|config| config.mode == "chat") {
-        let query = json!({"question":text,"history":history_for_dify(previous),"context":context,"course_materials":sources,"course_instructions":class_instructions,"instruction":"请提供概念解释和启发式提示，不提供可直接提交的答案或代码。"}).to_string();
+        let query = json!({"question":text,"history":history_for_dify(previous),"context":context,"course_materials":sources,"course_instructions":class_instructions,"institution_instructions":prompt_prefix,"instruction":"请提供概念解释和启发式提示，不提供可直接提交的答案或代码。"}).to_string();
         let (answer, citations) = crate::dify::chat(app, config, &query, conversation).await?;
         external.extend(citations);
         answer

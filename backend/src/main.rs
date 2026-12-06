@@ -28,6 +28,7 @@ mod integration;
 mod integration_schema;
 mod judging;
 mod knowledge;
+mod knowledge_admin;
 mod learning;
 mod llm;
 mod local_accounts;

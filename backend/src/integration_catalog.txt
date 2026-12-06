@@ -219,3 +219,7 @@ GET /admin/templates|List categories active version and immutable template histo
 POST /admin/templates|Create a new prompt or notification template version; activate only after confirmation|family:prompt/mail!,category:string!,name:string!,subject:string,body:string!,activate:boolean|
 POST /admin/templates/activate|Activate a version or restore defaults with null|family:prompt/mail!,category:string!,version:nullableinteger!|
 POST /admin/templates/preview|Render a sample notification with the proposed template|family:string!,category:string!,name:string!,subject:string!,body:string!|
+GET /admin/knowledge|List local knowledge source indexing status||search:string,status:string,page:integer
+POST /admin/knowledge/reindex|Queue knowledge source reindexing|asset_ids:uuidarray!|
+GET /admin/knowledge/dify|List configured Dify knowledge sources||search:string,page:integer
+GET /admin/knowledge/dify/{id}|List remote Dify documents and indexing status||page:integer

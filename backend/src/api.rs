@@ -52,6 +52,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::evaluation::routes())
         .merge(crate::dify::routes())
         .merge(crate::knowledge::routes())
+        .merge(crate::knowledge_admin::routes())
         .merge(crate::insights::routes())
         .merge(crate::quality::routes())
         .merge(crate::statistics::routes())
