@@ -68,6 +68,81 @@ def login(name, password=PASSWORD, expected=200):
                 expected=expected, return_cookie=expected == 200)
 
 
+def scoped_authorization(admin):
+    actor_name, actor = create_account(admin, "delegate", "student")
+    teacher_name, teacher = create_account(admin, "scope-teacher", "teacher")
+    inside_name, inside = create_account(admin, "scope-inside", "student")
+    outside_name, outside = create_account(admin, "scope-outside", "student")
+    _, cookie = login(actor_name)
+    college, department, other = [str(uuid.uuid4()) for _ in range(3)]
+    sql(f"""
+        INSERT INTO organization_units(id,kind,name,parent_id) VALUES
+          ('{college}','college','Scoped college {SUFFIX}',NULL),
+          ('{department}','department','Scoped department {SUFFIX}','{college}'),
+          ('{other}','college','Other college {SUFFIX}',NULL);
+        UPDATE users SET organization_id='{department}' WHERE id IN ('{teacher}','{inside}');
+        UPDATE users SET organization_id='{other}' WHERE id='{outside}';
+    """)
+    def create_class(org, label):
+        return call("POST", "/classes/bulk", admin, {"rows": [
+            {"name": label + " " + SUFFIX, "owner_username": teacher_name,
+             "organization_id": org}]})["ids"][0]
+
+    a, b = create_class(department, "Scoped class"), create_class(other, "Other class")
+    call("POST", f"/classes/{a}/members", admin, {"username": inside_name, "role": "student"})
+    call("POST", f"/classes/{b}/members", admin, {"username": outside_name, "role": "student"})
+    catalog = call("GET", "/admin/roles", admin)
+    check({"教务管理员", "院系管理员", "助教", "监考员"}.issubset(
+        {role["name"] for role in catalog["roles"]}), "built-in role templates")
+    role = call("POST", "/admin/roles", admin, {"name": "Scope test " + SUFFIX, "permissions": [
+        "directory.read", "directory.write", "class.directory", "class.members.read",
+        "class.members.write", "class.settings.write", "system.overview"]})["id"]
+    call("POST", "/admin/roles", admin, {"name": "Invalid permission " + SUFFIX,
+         "permissions": ["invalid.permission"]}, expected=400)
+    call("GET", "/admin/directory", cookie, expected=403)
+    call("GET", f"/classes/{a}/members", cookie, expected=403)
+    assignment = call("POST", "/admin/role-assignments", admin, {
+        "username": actor_name, "role_id": role, "scope_kind": "organization",
+        "organization_id": college})["id"]
+    codes = call("GET", "/me", cookie)["user"]["permission_codes"]
+    check("class.members.read" in codes and "system.overview" not in codes,
+          "organization grants inherit permissions but exclude global operations")
+    call("GET", "/admin/roles", cookie, expected=403)
+    call("GET", "/admin/overview", cookie, expected=403)
+    visible = call("GET", "/classes", cookie)["items"]
+    check({row["id"] for row in visible} == {a}, "class listing restricted to descendants")
+    directory = call("GET", "/admin/directory?search=" + SUFFIX, cookie)
+    check(inside in {row["id"] for row in directory["items"]} and
+          outside not in {row["id"] for row in directory["items"]}, "user listing restricted by organization")
+    call("GET", f"/classes/{a}/members", cookie)
+    call("GET", f"/classes/{b}/members", cookie, expected=403)
+    call("GET", f"/classes/{a}/gradebook", cookie, expected=403)
+    call("POST", f"/classes/{a}/members", cookie, {"username": actor_name, "role": "teacher"}, expected=403)
+    call("POST", f"/classes/{a}/members", cookie, {"username": teacher_name, "role": "student"}, expected=403)
+    call("POST", f"/classes/{a}/academic", cookie, {"organization_id": other}, expected=403)
+    call("POST", "/admin/users/bulk", cookie, {"user_ids": [inside, outside], "department": "Changed"},
+         expected=403)
+    check(sql(f"SELECT count(*) FROM users WHERE id IN ('{inside}','{outside}') AND department='Changed'") == "0",
+          "out-of-scope bulk operation rolls back")
+    call("POST", "/admin/users/bulk", cookie, {"user_ids": [inside], "department": "Scoped department"})
+    proctor = next(r["id"] for r in catalog["roles"] if r["name"] == "监考员")
+    exam_grant = call("POST", "/admin/role-assignments", admin, {"username": actor_name,
+        "role_id": proctor, "scope_kind": "class", "class_id": b})["id"]
+    call("GET", f"/classes/{b}/proctoring", cookie)
+    call("GET", f"/classes/{a}/proctoring", cookie, expected=403)
+    call("GET", f"/classes/{b}/members", cookie, expected=403)
+    call("GET", f"/classes/{b}/gradebook", cookie, expected=403)
+    call("DELETE", f"/admin/role-assignments/{assignment}", admin)
+    call("GET", f"/classes/{a}/members", cookie, expected=403)
+    call("GET", f"/classes/{b}/proctoring", cookie)
+    call("DELETE", f"/admin/role-assignments/{exam_grant}", admin)
+    call("GET", f"/classes/{b}/proctoring", cookie, expected=403)
+    check(call("GET", "/me", cookie)["user"]["permission_codes"] == [], "revocation effective in current session")
+    call("DELETE", f"/admin/roles/{role}", admin)
+    check(sql(f"SELECT count(*) FROM audit_log WHERE action='authorization_assignment_revoked' AND details->>'id' IN ('{assignment}','{exam_grant}')") == "2",
+          "authorization revocations recorded in audit log")
+
+
 def main():
     _, admin = call("POST", "/auth/admin", body={"token": os.environ["ADMIN_TOKEN"]}, return_cookie=True)
     name_t, teacher = create_account(admin, "teacher", "teacher")
@@ -243,6 +318,7 @@ def main():
         finally:
             worker.terminate()
             worker.wait(timeout=15)
+    scoped_authorization(admin)
     print(f"PASS {checks} institution management checks", flush=True)
 
 

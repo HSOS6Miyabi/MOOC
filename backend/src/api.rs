@@ -248,7 +248,11 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
     let security = crate::security::load(&app).await?;
     let maintenance_mode = security.effective_maintenance(&user.platform_role, exam.is_some());
     let mut user_data = serde_json::to_value(&user).map_err(anyhow::Error::from)?;
-    user_data["permission_codes"] = json!(crate::rbac::codes(&app, user.id).await?);
+    user_data["permission_codes"] = json!(if headers.contains_key("authorization") {
+        Vec::<String>::new()
+    } else {
+        crate::rbac::codes(&app, user.id).await?
+    });
     Ok(Json(
         json!({"user":user_data,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
     ))

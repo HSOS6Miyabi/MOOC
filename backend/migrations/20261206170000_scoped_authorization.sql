@@ -230,7 +230,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
             JOIN authorization_assignments a ON a.user_id=actor AND a.scope_kind='class' AND a.class_id=c.id
             JOIN authorization_role_permissions rp ON rp.role_id=a.role_id AND rp.permission_code=permission
             JOIN users actor_user ON actor_user.id=a.user_id AND actor_user.enabled
-            WHERE m.user_id=u.id AND m.status='active' AND c.deleted_at IS NULL)
+            WHERE permission='directory.read' AND m.user_id=u.id AND m.status='active' AND c.deleted_at IS NULL)
     ))
 $$;
 
@@ -240,7 +240,7 @@ CREATE FUNCTION authorization_codes(actor uuid) RETURNS text[] LANGUAGE sql STAB
         JOIN authorization_role_permissions rp ON rp.role_id=a.role_id
         JOIN authorization_permissions p ON p.code=rp.permission_code
         WHERE a.user_id=actor AND (p.scope_kind<>'global' OR a.scope_kind='global')
-        AND (a.class_id IS NULL OR EXISTS(SELECT 1 FROM classes c WHERE c.id=a.class_id AND c.deleted_at IS NULL))
+        AND (a.class_id IS NULL OR (p.code NOT IN ('directory.write','directory.import','class.create') AND EXISTS(SELECT 1 FROM classes c WHERE c.id=a.class_id AND c.deleted_at IS NULL)))
         ORDER BY p.code)
 $$;
 
@@ -335,7 +335,8 @@ BEGIN
                 RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限';
             END IF;
         ELSIF command IN ('members_bulk','class_metadata','class_delete') THEN
-            delegated := actor_role<>'teacher' OR NOT authorization_legacy_manager(actor,scope);
+            delegated := actor_role<>'teacher' OR NOT authorization_legacy_manager(actor,scope)
+                OR (command='class_delete' AND NOT EXISTS(SELECT 1 FROM classes c WHERE c.id=scope AND c.owner_id=actor));
             IF delegated AND (NOT allow_delegation OR NOT authorization_class(actor,
                 CASE command WHEN 'members_bulk' THEN 'class.members.write'
                 WHEN 'class_metadata' THEN 'class.settings.write' ELSE 'class.delete' END,scope)) THEN
@@ -401,6 +402,7 @@ BEGIN
             IF NOT FOUND THEN PERFORM management_error('账号不存在'); END IF;
             IF delegated AND (role_name IS NOT NULL OR target=actor
                 OR NOT authorization_user(actor,'directory.write',target)
+                OR EXISTS(SELECT 1 FROM authorization_assignments WHERE user_id=target)
                 OR (body ? 'organization_id' AND NOT authorization_granted(actor,'directory.write',org,NULL))) THEN
                 RAISE EXCEPTION USING ERRCODE='MO004', MESSAGE='没有访问权限';
             END IF;
@@ -665,4 +667,15 @@ $$;
 CREATE OR REPLACE FUNCTION management_command(actor uuid, command text, scope uuid, body jsonb)
 RETURNS jsonb LANGUAGE sql AS $$
     SELECT management_command_scoped(actor,command,scope,body,false)
+$$;
+
+CREATE FUNCTION authorization_job(actor uuid, job uuid, control boolean) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM jobs j WHERE j.id=job AND (
+        authorization_granted(actor,CASE WHEN control THEN 'system.jobs.write' ELSE 'system.jobs.read' END,NULL,NULL)
+        OR (j.class_id IS NOT NULL AND CASE j.kind
+            WHEN 'quality' THEN authorization_class(actor,CASE WHEN control THEN 'class.quality.write' ELSE 'class.quality.read' END,j.class_id)
+            WHEN 'similarity' THEN authorization_class(actor,CASE WHEN control THEN 'class.similarity.write' ELSE 'class.similarity.read' END,j.class_id)
+            WHEN 'judge' THEN authorization_class(actor,CASE WHEN control THEN 'class.grade.write' ELSE 'class.attempt.read' END,j.class_id)
+            ELSE false END)
+    ))
 $$;
