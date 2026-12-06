@@ -410,6 +410,7 @@ async function main(){
  const cardBounds=async card=>({card:await card.boundingBox(),cover:await card.locator('.cover').boundingBox(),action:await card.locator('.card-action').boundingBox()});
  const short=await cardBounds(shortCard),long=await cardBounds(longCard);
  check(Math.abs(short.card.y-long.card.y)<=1&&Math.abs(short.cover.y-long.cover.y)<=1&&Math.abs(short.action.y+short.action.height-long.action.y-long.action.height)<=1,'course cards align covers and actions when descriptions differ in length');
+ check(await longCard.locator('.card-body>p').evaluate(el=>el.scrollHeight>el.clientHeight&&el.clientHeight<=4*parseFloat(getComputedStyle(el).lineHeight)+1),'long card descriptions fit four lines');
  await snap(t,'class-card-alignment');
  await shortCard.click();
  await tab(t,'学习与成绩统计');
