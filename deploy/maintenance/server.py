@@ -327,7 +327,7 @@ def restore(job):
             created = True
             save_job(job, database=target)
             run("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
-                "--single-transaction", str(path / "database.dump"), database=target)
+                "--single-transaction", "--dbname=" + target, str(path / "database.dump"), database=target)
             isolate_restored_database(target)
         atomic_json(staging / "restore.json", {"backup_id": job["backup_id"], "components": sorted(selected),
                                                "database": target if created else None, "created_at": now()})
