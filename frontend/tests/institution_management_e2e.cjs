@@ -150,6 +150,11 @@ async function main(){
  await p.getByLabel('搜索教学班',{exact:true}).fill(className);
  await p.getByRole('button',{name:'搜索',exact:true}).click();
  await p.getByLabel('统计范围',{exact:true}).selectOption(classId);
+ await p.getByLabel('搜索教学班',{exact:true}).fill('no-matching-class-'+suffix);
+ await p.getByRole('button',{name:'搜索',exact:true}).click();
+ await p.getByText('没有符合搜索条件的教学班。',{exact:true}).waitFor();
+ check(await p.getByLabel('统计范围',{exact:true}).inputValue()===classId,'report retains the selected class when subsequent search has no matches');
+ check(await p.getByLabel('统计范围',{exact:true}).getByRole('option',{name:className,exact:true}).count()===1,'selected report class remains visible');
  await snap(p,'10-report-create');
  await p.getByRole('button',{name:'生成报表',exact:true}).click();
  await p.getByRole('button',{name:'返回报表列表',exact:true}).waitFor();
