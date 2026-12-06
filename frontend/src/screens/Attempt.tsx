@@ -84,7 +84,7 @@ function AttemptSession({id,onBack,secure=false,classId,userId,assistantEnabled=
    await request(`/attempts/${id}/submit`,'POST',{version:current.current.version,answers:draft.current});
    dirty.current=false;
    current.current={...current.current,status:'submitted'};
-   setData((previous:any)=>previous?{...previous,status:'submitted'}:previous);
+   setData((previous:any)=>previous?{...previous,status:'submitted',questions:[],answers:{},grading:{},score:null,judge_jobs:[]}:previous);
    setNotice(expired&&unsaved?'作答已提交，截止后仅保留服务器已保存的答案。':'已提交。');
    notifyAccessModeChanged();
    await load();
