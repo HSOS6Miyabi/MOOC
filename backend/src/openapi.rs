@@ -87,6 +87,8 @@ fn build() -> Value {
         ("/admin/announcement-audiences", "get", "Administration"),
         ("/admin/announcements", "get post", "Administration"),
         ("/admin/smtp", "get patch", "Administration"),
+        ("/admin/email-preferences", "get patch", "Administration"),
+        ("/me/email-preferences", "get patch", "Notifications"),
         ("/admin/smtp/test", "post", "Administration"),
         ("/admin/users/{user}/details", "get", "Administration"),
         ("/admin/ai-management", "get", "Administration"),

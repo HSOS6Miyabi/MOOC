@@ -15,6 +15,7 @@ mod dify;
 mod direct_uploads;
 mod discussion;
 mod domain;
+mod email_preferences;
 mod evaluation;
 mod federation;
 mod grade_calculation;

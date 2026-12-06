@@ -263,7 +263,11 @@ async fn deliver(app: &App, config: &Config) -> Result<bool> {
     let Some((id, to, title, body, enabled)) = row else {
         return Ok(false);
     };
-    let status = if !enabled || !address(&to) {
+    let subscribed: bool = sqlx::query_scalar("SELECT email_preference_allows(user_id,kind) AND notification_email_status()='pending' FROM user_notifications WHERE id=$1 AND email_lease=$2")
+        .bind(id).bind(lease).fetch_optional(&app.db).await?.unwrap_or(false);
+    let status = if !subscribed {
+        "disabled"
+    } else if !enabled || !address(&to) {
         "skipped"
     } else if send(
         config,

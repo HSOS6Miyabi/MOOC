@@ -19,6 +19,7 @@ export type ApiPath =
   | "/admin/classrooms"
   | "/admin/collections"
   | "/admin/directory"
+  | "/admin/email-preferences"
   | "/admin/identity-merge"
   | "/admin/identity-providers"
   | "/admin/identity-providers/{id}"
@@ -170,6 +171,7 @@ export type ApiPath =
   | "/jobs/{id}/retry"
   | "/join/{token}"
   | "/me"
+  | "/me/email-preferences"
   | "/me/local-credentials"
   | "/me/local-credentials/password"
   | "/me/mfa"
@@ -222,6 +224,7 @@ export interface ApiMethodMap {
   "/admin/classrooms": "GET";
   "/admin/collections": "GET";
   "/admin/directory": "GET";
+  "/admin/email-preferences": "GET" | "PATCH";
   "/admin/identity-merge": "POST";
   "/admin/identity-providers": "GET" | "POST";
   "/admin/identity-providers/{id}": "PATCH";
@@ -373,6 +376,7 @@ export interface ApiMethodMap {
   "/jobs/{id}/retry": "POST";
   "/join/{token}": "POST";
   "/me": "GET";
+  "/me/email-preferences": "GET" | "PATCH";
   "/me/local-credentials": "GET";
   "/me/local-credentials/password": "POST";
   "/me/mfa": "GET";
