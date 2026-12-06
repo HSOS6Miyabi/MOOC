@@ -95,6 +95,20 @@ async function main(){
  check(await p.getByRole('columnheader',{name:'有效会话',exact:true}).count()===0,'column visibility preference hides session column');
  await p.getByRole('button',{name:'恢复默认列',exact:true}).click();
  await p.getByText('列设置',{exact:true}).click();
+ for(const width of [320,390]){
+  await p.setViewportSize({width,height:844});
+  const filterGeometry=await p.locator('.admin-filter-form').evaluate(form=>{
+   const field=name=>form.querySelector('[aria-label="'+name+'"]').getBoundingClientRect();
+   const sort=field('排序字段'),direction=field('排序方向'),filter=field('筛选'),status=field('账号状态');
+   return {sortRow:Math.abs(sort.top-direction.top)<3,filterRow:Math.abs(filter.top-status.top)<3,width:document.documentElement.scrollWidth,viewport:innerWidth};
+  });
+  check(filterGeometry.sortRow&&filterGeometry.filterRow&&filterGeometry.width<=width+1,'admin filters fit two-column mobile layout at '+width+'px');
+  await p.getByText('列设置',{exact:true}).click();
+  const picker=await p.locator('.admin-column-picker>div').boundingBox();
+  check(!!picker&&picker.x>=0&&picker.x+picker.width<=width+1,'column settings remain inside '+width+'px viewport');
+  await capture(p,'admin-directory-columns-'+width);
+  await p.getByText('列设置',{exact:true}).click();
+ }
  await snap(p,'admin-directory');
  await tab(p,'后台任务');
  await p.getByLabel('调度范围',{exact:true}).selectOption('document');
