@@ -10,7 +10,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use url::Url;
 use uuid::Uuid;
 
@@ -171,19 +174,28 @@ fn request_timeout(endpoint: &str, chat_seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }
 
+fn http_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+        })
+        .as_ref()
+        .map_err(|_| upstream_error("无法初始化 Dify 客户端"))
+}
+
 async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result<Value> {
     if !allowed_urls(app).await?.contains(&config.base_url) || config.api_key.is_empty() {
         return Err(bad("Dify 地址未获批准或尚未配置密钥"));
     }
     let runtime = crate::runtime_settings::load(app).await?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(request_timeout(
-            endpoint,
-            runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64,
-        ))
-        .build()
-        .map_err(|_| upstream_error("无法初始化 Dify 客户端"))?;
+    let client = http_client()?;
+    let timeout = request_timeout(
+        endpoint,
+        runtime.number("DIFY_CHAT_TIMEOUT_SECONDS") as u64,
+    );
     let usage_id = crate::ai_management::reserve(
         app,
         None,
@@ -201,6 +213,7 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
     let result: Result<Value> = async {
         let mut response = client
             .post(format!("{}{endpoint}", config.base_url))
+            .timeout(timeout)
             .bearer_auth(&config.api_key)
             .json(&body)
             .send()
@@ -365,6 +378,11 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn reuses_http_client() {
+        assert!(std::ptr::eq(http_client().unwrap(), http_client().unwrap()));
+    }
+
     #[test]
     fn validates_api_base_urls() {
         assert_eq!(
@@ -408,13 +426,9 @@ pub async fn admin_documents(app: &App, class: Uuid, page: i64) -> Result<Value>
     let dataset = config
         .dataset_id
         .ok_or_else(|| bad("尚未配置 Dify 知识库"))?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| upstream_error("无法初始化 Dify 客户端"))?;
-    let mut response = client
+    let mut response = http_client()?
         .get(format!("{}/datasets/{dataset}/documents", config.base_url))
+        .timeout(Duration::from_secs(30))
         .bearer_auth(&config.api_key)
         .query(&[("page", page), ("limit", 50)])
         .send()

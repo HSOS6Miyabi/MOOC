@@ -386,6 +386,7 @@ async fn account(
 
 #[derive(Deserialize, Default)]
 struct Filters {
+    count_only: Option<bool>,
     search: Option<String>,
     filter: Option<String>,
     page: Option<i64>,
@@ -396,6 +397,14 @@ struct Filters {
     date_to: Option<chrono::NaiveDate>,
 }
 
+async fn unread_alert_count(app: &App) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM security_alerts WHERE acknowledged_at IS NULL")
+            .fetch_one(&app.db)
+            .await?,
+    )
+}
+
 async fn records(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -403,6 +412,12 @@ async fn records(
     Query(q): Query<Filters>,
 ) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
+    if q.count_only.unwrap_or(false) {
+        if kind != "alerts" {
+            return Err(bad("仅安全告警支持未读数量查询"));
+        }
+        return Ok(Json(json!({"unread":unread_alert_count(&app).await?})));
+    }
     let search: String = q.search.unwrap_or_default().chars().take(200).collect();
     let filter: String = q.filter.unwrap_or_default().chars().take(80).collect();
     let page = q.page.unwrap_or(1).clamp(1, 100000);
@@ -500,9 +515,7 @@ async fn records(
         }
     }
     let unread: i64 = if kind == "alerts" {
-        sqlx::query_scalar("SELECT count(*) FROM security_alerts WHERE acknowledged_at IS NULL")
-            .fetch_one(&app.db)
-            .await?
+        unread_alert_count(&app).await?
     } else {
         0
     };
