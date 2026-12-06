@@ -13,6 +13,7 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   await context.addCookies([{name:'smartcourse_session',value:process.env.MAINTENANCE_TEST_SESSION,url:origin,httpOnly:true,sameSite:'Lax'}]);
   const page=await context.newPage(),errors=[];
+  page.on('pageerror',()=>{void page.screenshot({path:path.join(output,'page-error.jpg'),type:'jpeg',quality:80,fullPage:true}).catch(()=>{});});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>void d.accept());
   await page.goto(origin);
@@ -47,7 +48,7 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   // A change made on the independent console is reflected in the main workspace.
   await consolePage.locator('#schedule-enabled').uncheck();
   await consolePage.locator('#save-schedule').click();
-  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('input[type=checkbox]')).find(e=>e.parentElement.textContent.includes('启用定时数据库备份'))?.checked);
+  await page.waitForFunction(()=>document.querySelector('#maintenance-schedule-enabled')?.checked===false);
   await page.getByRole('button',{name:'申请完整备份',exact:true}).click();
   await page.getByText('完整备份申请已创建。',{exact:true}).waitFor();
   await consolePage.locator('#pending-plan').waitFor();
