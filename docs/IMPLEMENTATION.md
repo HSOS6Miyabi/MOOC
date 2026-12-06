@@ -8,7 +8,7 @@
 - AI 调用记录提供单次请求搜索、耗时、Token、HTTP 状态、错误类型、关联调用和后台任务重试记录。
 - 提示词与通知模板按业务分类保存不可变版本，支持启用、恢复历史版本及默认内容；通知邮件提供品牌化 HTML 与纯文本两种格式、效果预览及实际测试发送。
 - 本地知识库支持文件索引状态、失败原因及批量重新索引；通过媒体 Worker 重建 Office 文本和 WebVTT 字幕索引。Dify 集中查看远程文档状态，其文档重建由外部控制台负责。
-- 状态：已提交实现，待 CI 验证及界面检查。[PR #85](https://github.com/HSOS6Miyabi/MOOC/pull/85)。专项测试入口为 `tests/platform_management_http.py`、`tests/recycle_bin.integration.py` 和 `frontend/tests/platform_management_e2e.cjs`。
+- 状态：已完成实现、代码审查和界面检查，已合并 [PR #85](https://github.com/HSOS6Miyabi/MOOC/pull/85)；[主 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47651166705)、[S3 存储测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47651166696)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47651166676)均通过。专项测试覆盖 AI 调用、模板版本、SMTP 投递、管理权限隔离、Office 文件改名后的索引重建、重复索引任务处理及桌面端和移动端操作；已检查 1440 和 390 像素宽度的实际界面截图，并通过 320 像素宽度的详情与预览弹窗检查。测试入口为 `tests/platform_management_http.py`、`tests/recycle_bin.integration.py`、`tests/dify_insights_http.py` 和 `frontend/tests/platform_management_e2e.cjs`。
 
 ## 系统管理与存储维护（2026-12-06）
 
