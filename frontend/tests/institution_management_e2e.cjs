@@ -163,6 +163,43 @@ async function main(){
  const download=p.waitForEvent('download');
  await p.getByRole('button',{name:'导出完整报表 JSON',exact:true}).click();
  check((await download).suggestedFilename().endsWith('.json'),'complete report download works');
+ const monitorId=randomUUID(),monitorToken=randomUUID(),monitorName='scope-ui-'+suffix,examId=randomUUID(),examAttempt=randomUUID();
+ users.monitor=monitorId;cookies.monitor=monitorToken;
+ sql("INSERT INTO users(id,username,display_name,platform_role) VALUES ('"+monitorId+"','"+monitorName+"','授权监考员','student');"+
+  "INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+monitorToken+"','"+monitorId+"',now()+interval '1 hour');"+
+  "INSERT INTO assessments(id,class_id,title,mode,published,config) VALUES ('"+examId+"','"+classId+"','授权考试','exam',true,'{}');"+
+  "INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token) VALUES ('"+examAttempt+"','"+examId+"','"+users.student+"','graded','[{"id":"q","points":100}]',86,now()-interval '1 day',now(),'scope-test');");
+ await tab(p,'角色与权限');
+ await p.getByLabel('角色名称',{exact:true}).fill('监考测试 '+suffix);
+ await p.getByLabel(/监考：查看考试状态与异常事件/).check();
+ await p.getByRole('button',{name:'保存角色',exact:true}).click();
+ await p.getByText('角色已保存。',{exact:true}).waitFor();
+ const catalog=await api('admin','/admin/roles');
+ const customRole=catalog.roles.find(r=>r.name==='监考测试 '+suffix);
+ check(!!customRole,'custom role created through browser');
+ await p.getByLabel('用户账号',{exact:true}).fill(monitorName);
+ await p.getByLabel('角色',{exact:true}).selectOption(customRole.id);
+ await p.getByLabel('管理范围',{exact:true}).selectOption('class');
+ await p.getByLabel('搜索教学班',{exact:true}).fill(className);
+ await p.getByLabel('教学班',{exact:true}).selectOption(classId);
+ await p.getByRole('button',{name:'确认授权',exact:true}).click();
+ await p.getByText('授权已保存。',{exact:true}).waitFor();
+ await snap(p,'14-role-permissions');
+ const monitor=await open('monitor'),m=monitor.page;
+ await m.getByRole('button',{name:new RegExp(className)}).click();
+ await m.getByRole('heading',{name:'考试监考',exact:true}).waitFor();
+ await m.getByText('授权考试',{exact:true}).waitFor();
+ check(await m.getByRole('tab',{name:'考核管理',exact:true}).count()===0,'proctor has no assessment or grading interface');
+ check(await m.getByRole('tab',{name:'成绩册',exact:true}).count()===0,'proctor has no gradebook');
+ check(await m.getByRole('button',{name:'重置作答会话',exact:true}).count()===0,'read-only proctor cannot reset sessions');
+ await snap(m,'15-proctor');
+ await p.getByRole('row').filter({hasText:monitorName}).getByRole('button',{name:'撤销',exact:true}).click();
+ await p.getByText('授权已撤销。',{exact:true}).waitFor();
+ await m.reload();
+ await m.locator('.shell').waitFor();
+ check(!(await api('monitor','/classes')).items.some(c=>c.id===classId),'revocation removes class from current user directory');
+ check(monitor.errors.length===0,'no runtime errors in delegated classroom');
+ await monitor.context.close();
  for(const c of [admin,teacher,anon]){check(c.errors.length===0,'no browser runtime errors: '+c.errors.join(';'));await c.context.close();}
  console.log('INSTITUTION_MANAGEMENT_CHECKS:'+checks);
 }

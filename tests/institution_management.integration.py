@@ -74,6 +74,8 @@ def scoped_authorization(admin):
     inside_name, inside = create_account(admin, "scope-inside", "student")
     outside_name, outside = create_account(admin, "scope-outside", "student")
     _, cookie = login(actor_name)
+    actor_name, teacher_name, inside_name, outside_name = [
+        "local:" + name for name in (actor_name, teacher_name, inside_name, outside_name)]
     college, department, other = [str(uuid.uuid4()) for _ in range(3)]
     sql(f"""
         INSERT INTO organization_units(id,kind,name,parent_id) VALUES
