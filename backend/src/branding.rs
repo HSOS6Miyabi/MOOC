@@ -119,8 +119,7 @@ pub async fn load(app: &App) -> Result<Value> {
     let name = config.text("SITE_NAME");
     let description = config.text("SITE_DESCRIPTION");
     let (logo_url, logo_mime_type) = image_details(&config.text("SITE_LOGO"), "logo");
-    let (favicon_url, favicon_mime_type) =
-        image_details(&config.text("SITE_FAVICON"), "favicon");
+    let (favicon_url, favicon_mime_type) = image_details(&config.text("SITE_FAVICON"), "favicon");
     let mut landing = serde_json::Map::new();
     for key in [
         "slide_1_label",
@@ -245,7 +244,11 @@ mod tests {
         assert!(url.starts_with("/api/v1/auth/branding/logo?v="));
         assert_eq!(mime, "image/webp");
         assert_eq!(stored_image(webp).unwrap().0, "image/webp");
-        assert!(normalize_config_image(webp, true).unwrap().starts_with(WEBP_PREFIX));
+        assert!(
+            normalize_config_image(webp, true)
+                .unwrap()
+                .starts_with(WEBP_PREFIX)
+        );
         assert!(normalize_image(webp, true).is_err());
         assert!(stored_image("data:image/svg+xml;base64,AAAA").is_none());
         assert_eq!(image_details("", "favicon"), (String::new(), ""));

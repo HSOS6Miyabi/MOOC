@@ -496,7 +496,7 @@ jobs:
       - name: Verify attachment retention including active user avatars
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/attachment_retention.sql
       - name: Run permission-aware MCP and OpenAPI HTTP integration
-        run: python3 tests/integrations_http.py http://127.0.0.1:18303
+        run: python3 tests/integrations_http.py http://127.0.0.1:18303 .local/storage-core
       - name: Verify security administration and policy enforcement
         run: python3 tests/security_administration_http.py http://127.0.0.1:18303
       - name: Verify grade rules, AI management, notifications and SMTP delivery

@@ -310,8 +310,7 @@ pub async fn load_locked(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Resu
 }
 
 fn decode(value: Value) -> Result<Policy> {
-    let mut policy: Policy =
-        serde_json::from_value(value).map_err(|_| bad("安全策略格式无效"))?;
+    let mut policy: Policy = serde_json::from_value(value).map_err(|_| bad("安全策略格式无效"))?;
     let mut extensions = Vec::new();
     for extension in std::mem::take(&mut policy.upload_extensions) {
         let extension = match extension.as_str() {
@@ -1159,8 +1158,8 @@ mod tests {
 
     #[test]
     fn saved_image_permissions_follow_the_current_upload_format() {
-        let policy = decode(json!({"upload_extensions":["pdf","jpg","jpeg","png","webp"]}))
-            .unwrap();
+        let policy =
+            decode(json!({"upload_extensions":["pdf","jpg","jpeg","png","webp"]})).unwrap();
         assert_eq!(policy.upload_extensions, vec!["pdf", "avif"]);
         assert!(policy.validate().is_ok());
         assert!(policy.asset_upload("student", "photo.avif", 100).is_ok());
@@ -1168,8 +1167,17 @@ mod tests {
 
         let restricted = decode(json!({"upload_extensions":["pdf"]})).unwrap();
         assert_eq!(restricted.upload_extensions, vec!["pdf"]);
-        assert!(restricted.asset_upload("student", "photo.avif", 100).is_err());
-        assert!(decode(json!({"upload_extensions":[]})).unwrap().upload_extensions.is_empty());
+        assert!(
+            restricted
+                .asset_upload("student", "photo.avif", 100)
+                .is_err()
+        );
+        assert!(
+            decode(json!({"upload_extensions":[]}))
+                .unwrap()
+                .upload_extensions
+                .is_empty()
+        );
     }
 
     #[test]

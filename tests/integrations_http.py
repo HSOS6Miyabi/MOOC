@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import urllib.error
@@ -93,6 +94,116 @@ def issue(cookie, name="test"):
 
 def operations(spec):
     return {op["operationId"] for methods in spec["paths"].values() for op in methods.values()}
+
+
+def verify_image_upgrade(teacher, teacher_cookie, student_cookie, admin_cookie,
+                         teacher_token, classroom, collection_id, storage):
+    # Use the same bytes a previously deployed WebP encoder stored.
+    brand_data = base64.b64decode("UklGRh4AAABXRUJQVlA4TBEAAAAvH8AHAAdQpl40r/+BiOh/AAA=")
+    avatar_data = base64.b64decode(
+        "UklGRi4AAABXRUJQVlA4TCIAAAAv/8F/AAdQpl40r/8BgUCyv/cMRfQ/4z//+c9//vOf//wf"
+    )
+    brand_value = "data:image/webp;base64," + base64.b64encode(brand_data).decode()
+    photo_id, avatar_id = [str(uuid.uuid4()) for _ in range(2)]
+    photo_path, avatar_path = storage / (photo_id + ".webp"), storage / (avatar_id + ".webp")
+    old_runtime = sql("SELECT value::text FROM system_settings WHERE key='runtime'")
+    old_security = sql("SELECT value::text FROM system_settings WHERE key='security'")
+    item_id = question_id = comment_id = None
+
+    def replace_settings(key, value):
+        if not value:
+            sql(f"DELETE FROM system_settings WHERE key='{key}'")
+            return
+        encoded = value.replace("'", "''")
+        sql(f"INSERT INTO system_settings(key,value) VALUES('{key}','{encoded}'::jsonb) "
+            "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value")
+
+    def image_response(path, expected, cookie=None):
+        headers = {"Cookie":"smartcourse_session="+cookie} if cookie else {}
+        with urllib.request.urlopen(urllib.request.Request(ROOT+path, headers=headers), timeout=20) as response:
+            check(response.headers.get_content_type() == "image/webp", "stored WebP response MIME")
+            check(response.read() == expected, "stored WebP bytes preserved")
+
+    try:
+        runtime = json.loads(old_runtime or "{}")
+        runtime.update(SITE_LOGO=brand_value, SITE_FAVICON=brand_value)
+        replace_settings("runtime", json.dumps(runtime))
+        branding = request("GET", "/auth/branding", 200)
+        for name in ("logo", "favicon"):
+            check(branding[name+"_mime_type"] == "image/webp", name + " preserves stored media type")
+            url = branding[name+"_url"]
+            check(url.startswith("/api/v1/auth/branding/"), name + " remains available")
+            image_response(url.removeprefix("/api/v1"), brand_data)
+        server = rpc(teacher_token, "initialize", {
+            "protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"upgrade-test","version":"1"}
+        })["result"]["serverInfo"]
+        check(server["icons"][0]["mimeType"] == "image/webp", "MCP advertises the actual logo media type")
+
+        security = json.loads(old_security or "{}")
+        security["upload_extensions"] = ["pdf", "jpg", "jpeg", "png", "webp"]
+        replace_settings("security", json.dumps(security))
+        policy = request("GET", "/admin/security/policy", 200, cookie=admin_cookie)
+        check(policy["upload_extensions"] == ["pdf", "avif"], "stored upload policy preserves image permission")
+        request("POST", "/storage/uploads", 200, cookie=teacher_cookie, data={"name":"new.avif","size":100})
+        request("POST", "/storage/uploads", 400, cookie=teacher_cookie, data={"name":"new.webp","size":100})
+        updated = dict(policy, upload_max_mib=policy["upload_max_mib"]-1 if policy["upload_max_mib"]>1 else 2)
+        check(request("PATCH", "/admin/security/policy", 200, cookie=admin_cookie,
+                      data={"previous":policy,"policy":updated}) == updated,
+              "administrator can edit an upgraded upload policy")
+        security["upload_extensions"] = ["pdf"]
+        replace_settings("security", json.dumps(security))
+        request("POST", "/storage/uploads", 400, cookie=teacher_cookie, data={"name":"new.avif","size":100})
+        replace_settings("security", old_security)
+
+        photo_path.write_bytes(brand_data)
+        avatar_path.write_bytes(avatar_data)
+        sql(f"""
+            INSERT INTO assets(id,owner_id,name,path,media_type,size,metadata) VALUES
+                ('{photo_id}','{teacher}','existing.webp','{photo_id}.webp','image/webp',{len(brand_data)},'{{"width":32,"height":32}}'),
+                ('{avatar_id}','{teacher}','avatar.webp','{avatar_id}.webp','image/webp',{len(avatar_data)},'{{"width":512,"height":512,"purpose":"user_avatar"}}');
+            UPDATE users SET avatar_asset_id='{avatar_id}' WHERE id='{teacher}';
+        """)
+        image_response("/avatars/"+avatar_id, avatar_data, student_cookie)
+        request("GET", "/avatars/"+avatar_id, 401)
+        item_path = "/collections/"+collection_id+"/items"
+        item = {"title":"Existing course image","kind":"content",
+                "body_markdown":f"![Existing image](/api/v1/assets/{photo_id})"}
+        item_id = request("POST", item_path, 200, cookie=teacher_cookie, data=item)["id"]
+        item["title"] = "Updated course image"
+        request("PATCH", item_path+"/"+item_id, 200, cookie=teacher_cookie, data=item)
+        check(sql(f"SELECT count(*) FROM item_images WHERE item_id='{item_id}' AND asset_id='{photo_id}'") == "1",
+              "course edit preserves existing WebP reference")
+
+        question_path = "/classes/"+classroom+"/questions"
+        question = {"type":"open","prompt":"Existing image","attachments":[{"id":photo_id}]}
+        question_id = request("POST", question_path, 200, cookie=teacher_cookie, data=question)["id"]
+        question["prompt"] = "Updated existing image"
+        request("PATCH", question_path+"/"+question_id, 200, cookie=teacher_cookie, data=question)
+        check(sql(f"SELECT spec->'attachments'->0->>'media_type' FROM question_bank WHERE id='{question_id}'") == "image/webp",
+              "question edit preserves existing WebP reference")
+
+        comment_path = "/classes/"+classroom+"/comments"
+        comment = {"body":"Existing discussion image","images":[photo_id]}
+        comment_id = request("POST", comment_path, 200, cookie=teacher_cookie, data=comment)["id"]
+        comment["body"] = "Updated discussion image"
+        request("PATCH", comment_path+"/"+comment_id, 200, cookie=teacher_cookie, data=comment)
+        check(sql(f"SELECT count(*) FROM comment_images WHERE comment_id='{comment_id}' AND asset_id='{photo_id}'") == "1",
+              "discussion edit preserves existing WebP reference")
+    finally:
+        replace_settings("runtime", old_runtime)
+        replace_settings("security", old_security)
+        if comment_id:
+            sql(f"DELETE FROM comment_images WHERE comment_id='{comment_id}'; DELETE FROM comments WHERE id='{comment_id}';")
+        if question_id:
+            sql(f"DELETE FROM question_bank WHERE id='{question_id}';")
+        if item_id:
+            sql(f"DELETE FROM item_revision_images WHERE item_id='{item_id}'; DELETE FROM item_images WHERE item_id='{item_id}'; "
+                f"DELETE FROM item_revisions WHERE item_id='{item_id}'; DELETE FROM items WHERE id='{item_id}';")
+        sql(f"UPDATE users SET avatar_asset_id=NULL WHERE id='{teacher}' AND avatar_asset_id='{avatar_id}';"
+            f"DELETE FROM assets WHERE id IN ('{photo_id}','{avatar_id}');")
+        photo_path.unlink(missing_ok=True)
+        avatar_path.unlink(missing_ok=True)
 
 
 def main():
@@ -260,6 +371,9 @@ def main():
         collection_id = collection["id"]
         call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})
         call(teacher_token, "post_classes_id_collections", {"path":{"id":classroom},"body":{"collection_id":collection_id}})
+        if len(sys.argv) > 2:
+            verify_image_upgrade(teacher, teacher_cookie, student_cookie, admin_cookie,
+                                 teacher_token, classroom, collection_id, Path(sys.argv[2]))
         call(teacher_token, "post_classes_class_faq", {"path":{"class":classroom},"body":{"question":"What is MCP?","answer":"A protocol.","keywords":"MCP","published":False}})
         call(teacher_token, "get_classes_class_faq", {"path":{"class":classroom}})
         request("PATCH", "/classes/" + classroom + "/settings", 200, token=teacher_token,

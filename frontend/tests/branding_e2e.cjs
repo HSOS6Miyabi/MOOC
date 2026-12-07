@@ -96,6 +96,7 @@ async function main(){
   const publicData=await api(null,'/auth/branding');
   check(publicData.name===config.SITE_NAME&&publicData.home_title===config.SITE_HOME_TITLE&&publicData.footer===config.SITE_FOOTER,'public branding reflects saved values');
   check(publicData.logo_url.startsWith('/api/v1/auth/branding/logo?v=')&&publicData.favicon_url.startsWith('/api/v1/auth/branding/favicon?v='),'public image URLs are same-origin and versioned');
+  check(publicData.logo_mime_type==='image/avif'&&publicData.favicon_mime_type==='image/avif','public image media types reflect the saved format');
   for(const path of [publicData.logo_url,publicData.favicon_url]){
    const res=await fetch(origin+path);check(res.ok&&res.headers.get('content-type')==='image/avif'&&res.headers.get('x-content-type-options')==='nosniff','safe public AVIF response');
    const bytes=Buffer.from(await res.arrayBuffer());check(bytes.subarray(4,12).toString()==='ftypavif','public asset contains AVIF bytes');
