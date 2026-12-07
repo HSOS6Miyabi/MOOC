@@ -224,6 +224,32 @@ Add-Case $cases 'junit-normal' (New-Request $junitPassFiles @('junit', '256', 'C
     return $null -ne $j -and $j.run.code -eq 0 -and $null -ne $q -and $q.found -eq 2 -and $q.started -eq 2 -and $q.passed -eq 2 -and $q.failed -eq 0
 }
 
+$classCollisionFiles = @(
+    [ordered]@{ name = 'student/Calculator.java'; content = 'public class Calculator { public int add(int a, int b) { return a - b; } }' },
+    [ordered]@{ name = 'student/CalculatorTest.java'; content = 'public class CalculatorTest {}' },
+    [ordered]@{ name = 'tests/CalculatorTest.java'; content = @'
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+public class CalculatorTest {
+    @Test void adds() { assertEquals(5, new Calculator().add(2, 3)); }
+}
+'@ }
+)
+Add-Case $cases 'junit-class-collision' (New-Request $classCollisionFiles @('junit', '256', 'CalculatorTest') '' 3000 3000 256) 'duplicate compiled student and teacher classes are rejected' {
+    param($r)
+    $j = $r.response.response_json
+    return $null -ne $j -and $j.compile.code -ne 0 -and $null -eq (Get-Receipt $j)
+}
+$studentOnlyTestFiles = @(
+    [ordered]@{ name = 'student/StudentOnlyTest.java'; content = 'import org.junit.jupiter.api.Test; public class StudentOnlyTest { @Test void sample() {} }' },
+    [ordered]@{ name = 'tests/TeacherTest.java'; content = 'import org.junit.jupiter.api.Test; public class TeacherTest { @Test void sample() {} }' }
+)
+Add-Case $cases 'junit-student-only-class' (New-Request $studentOnlyTestFiles @('junit', '256', 'StudentOnlyTest') '' 3000 3000 256) 'only classes compiled from teacher tests may be selected' {
+    param($r)
+    $j = $r.response.response_json
+    return $null -ne $j -and $j.compile.code -eq 0 -and $j.run.code -ne 0 -and $null -eq (Get-Receipt $j)
+}
+
 $junitFailFiles = @(
     [ordered]@{ name = 'student/Calculator.java'; content = 'public class Calculator { public int add(int a, int b) { return a - b; } }' },
     [ordered]@{ name = 'tests/CalculatorFailTest.java'; content = @'

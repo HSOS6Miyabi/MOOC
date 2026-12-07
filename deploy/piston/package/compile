@@ -14,4 +14,10 @@ if [ "${#student[@]}" -eq 0 ]; then exit 1; fi
 javac -J-Xmx256m -J-XX:ActiveProcessorCount=2 -proc:none -encoding UTF-8 -cp "$JUNIT_JAR" -d classes/student "${student[@]}"
 if [ "${#tests[@]}" -gt 0 ]; then
     javac -J-Xmx256m -J-XX:ActiveProcessorCount=2 -proc:none -encoding UTF-8 -cp "classes/student:$JUNIT_JAR" -d classes/tests "${tests[@]}"
+    while IFS= read -r -d '' compiled; do
+        if [[ -e "classes/student/${compiled#classes/tests/}" ]]; then
+            printf 'Student and teacher test classes must have distinct names\n' >&2
+            exit 1
+        fi
+    done < <(find classes/tests -type f -name '*.class' -print0)
 fi

@@ -228,22 +228,28 @@ async fn set_inclusion(
 
 struct SearchTerms {
     terms: Vec<(String, usize)>,
-    pairs: Vec<String>,
+    pairs: Vec<(String, usize)>,
 }
 
 impl SearchTerms {
     fn new(query: &str) -> Self {
         let query = query.to_lowercase();
-        let terms = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter_map(|term| {
-                let weight = term.chars().count();
-                (weight >= 2).then(|| (term.to_owned(), weight))
-            })
-            .collect();
+        let mut terms = std::collections::BTreeMap::new();
+        for term in query.split(|c: char| !c.is_alphanumeric()) {
+            let weight = term.chars().count();
+            if weight >= 2 {
+                *terms.entry(term.to_owned()).or_insert(0) += weight;
+            }
+        }
         let chars: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
-        let pairs = chars.windows(2).map(|pair| pair.iter().collect()).collect();
-        Self { terms, pairs }
+        let mut pairs = std::collections::BTreeMap::new();
+        for pair in chars.windows(2) {
+            *pairs.entry(pair.iter().collect::<String>()).or_insert(0) += 1;
+        }
+        Self {
+            terms: terms.into_iter().collect(),
+            pairs: pairs.into_iter().collect(),
+        }
     }
 
     fn score(&self, text: &str) -> usize {
@@ -257,8 +263,9 @@ impl SearchTerms {
             + self
                 .pairs
                 .iter()
-                .filter(|term| lower.contains(term.as_str()))
-                .count()
+                .filter(|(term, _)| lower.contains(term.as_str()))
+                .map(|(_, weight)| weight)
+                .sum::<usize>()
     }
 }
 
@@ -515,6 +522,10 @@ mod tests {
         assert_eq!(SearchTerms::new("课程 课程").score("课程"), 6);
         assert_eq!(SearchTerms::new("ab!").score("AB!"), 4);
         assert_eq!(SearchTerms::new("missing").score("unrelated"), 0);
+        let repeated = SearchTerms::new(&"课程 ".repeat(100));
+        assert_eq!(repeated.terms.len(), 1);
+        assert_eq!(repeated.pairs.len(), 2);
+        assert_eq!(repeated.score("课程"), 300);
     }
 
     #[test]

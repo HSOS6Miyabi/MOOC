@@ -47,7 +47,15 @@ public final class SmartCourseJUnit {
         Policy.setPolicy(new StudentPolicy(students));
         System.setSecurityManager(new SecurityManager());
         LauncherDiscoveryRequestBuilder builder = LauncherDiscoveryRequestBuilder.request();
-        for (String name : args) { builder.selectors(DiscoverySelectors.selectClass(Class.forName(name, false, loader))); }
+        for (String name : args) {
+            Class<?> testClass = Class.forName(name, false, loader);
+            CodeSource source = testClass.getProtectionDomain().getCodeSource();
+            if (source == null || source.getLocation() == null
+                || !Paths.get(source.getLocation().toURI()).toAbsolutePath().normalize().equals(tests)) {
+                throw new SecurityException("JUnit test class must originate from the teacher test directory");
+            }
+            builder.selectors(DiscoverySelectors.selectClass(testClass));
+        }
         Launcher launcher = LauncherFactory.create();
         SummaryGeneratingListener listener = new SummaryGeneratingListener();
         launcher.registerTestExecutionListeners(listener);

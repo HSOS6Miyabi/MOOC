@@ -19,7 +19,7 @@ pub async fn available(app: &App) -> bool {
         .send()
         .await;
     if let Ok(response) = result {
-        if let Ok(runtimes) = response.json::<Value>().await {
+        if let Ok(runtimes) = read_response(response).await {
             return runtimes.as_array().is_some_and(|values| {
                 values.iter().any(|v| {
                     v["language"] == "java" && v["version"].as_str() == Some(version.as_str())
@@ -45,14 +45,53 @@ fn optional_files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
 
 const MAX_JUDGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
+async fn read_response(mut response: reqwest::Response) -> anyhow::Result<Value> {
+    anyhow::ensure!(
+        response.status().is_success(),
+        "判题服务响应错误：{}",
+        response.status()
+    );
+    anyhow::ensure!(
+        !response
+            .content_length()
+            .is_some_and(|size| size > MAX_JUDGE_RESPONSE_BYTES as u64),
+        "判题服务输出超过限制"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+        anyhow::ensure!(
+            chunk.len() <= MAX_JUDGE_RESPONSE_BYTES.saturating_sub(bytes.len()),
+            "判题服务输出超过限制"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+#[cfg(test)]
 fn decode_response(bytes: &[u8]) -> anyhow::Result<Value> {
     anyhow::ensure!(
         bytes.len() <= MAX_JUDGE_RESPONSE_BYTES,
         "判题服务输出超过限制"
     );
-    let value: Value = serde_json::from_slice(bytes)?;
+    validate_response(serde_json::from_slice(bytes)?)
+}
+
+fn validate_response(value: Value) -> anyhow::Result<Value> {
+    let valid_stage = |stage: &Value| {
+        stage.is_object()
+            && (stage["code"].as_i64().is_some()
+                || (stage["code"].is_null() && stage["signal"].is_string()))
+    };
+    let compile = value.get("compile").filter(|stage| !stage.is_null());
+    let run = value.get("run").filter(|stage| !stage.is_null());
     anyhow::ensure!(
-        value.get("run").is_some() || value.get("compile").is_some(),
+        compile.is_none_or(valid_stage)
+            && run.is_none_or(valid_stage)
+            && (run.is_some()
+                || compile.is_some_and(|stage| {
+                    stage["code"].as_i64() != Some(0) || !stage["signal"].is_null()
+                })),
         "判题服务响应格式无效"
     );
     Ok(value)
@@ -80,23 +119,11 @@ async fn execute(
         .json(&request)
         .send()
         .await?;
-    anyhow::ensure!(
-        response.status().is_success(),
-        "判题服务响应错误：{}",
-        response.status()
-    );
-    anyhow::ensure!(
-        !response
-            .content_length()
-            .is_some_and(|size| size > MAX_JUDGE_RESPONSE_BYTES as u64),
-        "判题服务输出超过限制"
-    );
-    let bytes = response.bytes().await?;
-    decode_response(&bytes)
+    validate_response(read_response(response).await?)
 }
 
 fn failure(result: &Value) -> Option<&'static str> {
-    if let Some(compile) = result.get("compile") {
+    if let Some(compile) = result.get("compile").filter(|stage| !stage.is_null()) {
         if compile["code"].as_i64() != Some(0) || !compile["signal"].is_null() {
             return Some("compile_error");
         }
@@ -364,7 +391,7 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response, output_matches};
+    use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response, output_matches, read_response};
 
     #[test]
     fn output_comparison_supports_whitespace_and_exact_modes() {
@@ -379,6 +406,42 @@ mod tests {
         let oversized = vec![b' '; MAX_JUDGE_RESPONSE_BYTES + 1];
         let error = decode_response(&oversized).expect_err("oversized judge output must fail");
         assert!(error.to_string().contains("判题服务输出超过限制"));
+    }
+
+    #[tokio::test]
+    async fn chunked_judge_response_is_bounded_during_download() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).await.unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").await.unwrap();
+            let chunk = vec![b' '; 65536];
+            for _ in 0..33 {
+                if socket.write_all(b"10000\r\n").await.is_err()
+                    || socket.write_all(&chunk).await.is_err()
+                    || socket.write_all(b"\r\n").await.is_err()
+                {
+                    return;
+                }
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        let response = reqwest::get(url).await.unwrap();
+        let error = read_response(response).await.unwrap_err();
+        assert!(error.to_string().contains("判题服务输出超过限制"));
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn judge_response_distinguishes_invalid_protocol_and_program_failure() {
+        assert!(decode_response(br#"{"compile":null,"run":null}"#).is_err());
+        assert!(decode_response(br#"{"compile":{"code":0}}"#).is_err());
+        assert!(decode_response(br#"{"compile":{"code":1}}"#).is_ok());
+        assert!(decode_response(br#"{"run":{"code":null,"signal":"SIGKILL"}}"#).is_ok());
+        assert!(decode_response(br#"{"compile":null,"run":{"code":0,"stdout":"42"}}"#).is_ok());
     }
 
     #[test]
