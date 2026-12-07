@@ -1,0 +1,10 @@
+/* A two-line identity fits inside the original avatar height, including dense rows. */
+.user-identity.compact-user-identity{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;vertical-align:middle;text-align:left}
+.compact-user-identity>.user-avatar{flex:none}
+.identity-text,.user-identity>.identity-text{display:flex;flex-direction:column;justify-content:center;gap:0;min-width:0;max-width:100%;overflow:hidden;overflow-wrap:normal;text-align:left}
+.identity-text>.identity-name,.identity-text>.identity-account{display:block;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0;padding:0}
+.identity-text>.identity-name{font-size:var(--identity-name-size);line-height:var(--identity-name-line);font-weight:600;color:inherit}
+.identity-text>.identity-account{font-size:var(--identity-account-size);line-height:var(--identity-account-line);font-weight:400;color:var(--muted-foreground,#64748b)}
+.mobile-user.compact-user-identity{display:flex;gap:6px;min-width:0;margin-left:auto;max-width:40vw}
+.profile>.compact-user-identity{flex:1;min-width:0}
+.profile-summary>.compact-user-identity{min-width:0;max-width:100%}

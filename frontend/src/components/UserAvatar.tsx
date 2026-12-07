@@ -1,12 +1,32 @@
-import {createContext,useState} from 'react';
+import {createContext,useState,type CSSProperties} from 'react';
+import './user-identity.css';
 
 export type AvatarIdentity={name?:string|null;assetId?:string|null;size?:number;eager?:boolean};
-export const CurrentAvatarContext=createContext<{name:string;userId?:string;assetId?:string|null}>({name:'我'});
+export const CurrentAvatarContext=createContext<{name:string;username?:string;userId?:string;assetId?:string|null}>({name:'我'});
 export default function UserAvatar({name,assetId,size=32,eager=false}:AvatarIdentity){
  const [failed,setFailed]=useState<string|null>(null);
  const initial=Array.from(name?.trim()||'?')[0].toLocaleUpperCase();
  const show=!!assetId&&failed!==assetId;
  return <span className="avatar user-avatar" style={{width:size,height:size,fontSize:Math.max(11,Math.round(size*.42))}} aria-hidden="true" data-avatar-id={assetId||undefined}>
   {show&&assetId?<img src={'/api/v1/avatars/'+encodeURIComponent(assetId)} alt="" width={size} height={size} loading={eager?'eager':'lazy'} decoding="async" draggable={false} onError={()=>setFailed(assetId)}/>:initial}
+ </span>;
+}
+
+export type UserIdentityProps=AvatarIdentity&{username?:string|null;detail?:string|null;className?:string;prefix?:string};
+export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdentityProps){
+ const account=username?.trim()||'',realName=name?.trim()||'',primary=realName||account||'未知用户';
+ const secondary=[realName?account:'',detail?.trim()].filter(Boolean).join(' · ');
+ const nameSize=size<=24?12:size<32?13:size<48?14:16;
+ const accountSize=size<=26?10:size<48?11:12;
+ const style={'--identity-name-size':nameSize+'px','--identity-name-line':(nameSize+2)+'px','--identity-account-size':accountSize+'px','--identity-account-line':(accountSize+1)+'px'} as CSSProperties;
+ return <span className="identity-text" style={style}>
+  <span className="identity-name" title={prefix?prefix+primary:primary}>{prefix}{primary}</span>
+  {secondary&&<span className="identity-account" title={secondary}>{secondary}</span>}
+ </span>;
+}
+export function UserIdentity({name,username,assetId,size=32,eager=false,detail,className='',prefix}:UserIdentityProps){
+ return <span className={['user-identity','compact-user-identity',className].filter(Boolean).join(' ')} data-identity-username={username||undefined}>
+  <UserAvatar name={name||username} assetId={assetId} size={size} eager={eager}/>
+  <UserIdentityText name={name} username={username} size={size} detail={detail} prefix={prefix}/>
  </span>;
 }
