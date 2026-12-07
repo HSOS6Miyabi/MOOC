@@ -10,7 +10,7 @@
 
 接口：
 
-- `GET /api/v1/features`：读取全站设置。
+- `GET /api/v1/features`：读取当前账号可见的全站设置。外部接入模块仅向教师和管理员显示。
 - `GET/PATCH /api/v1/admin/features`：管理员读取或修改全站设置。
 - `GET/PATCH /api/v1/classes/{id}/features`：班级成员读取有效设置，教师和管理员修改教学班设置。
 
