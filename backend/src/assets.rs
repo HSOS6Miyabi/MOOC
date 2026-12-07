@@ -41,10 +41,13 @@ pub fn routes() -> Router<Arc<App>> {
 async fn upload(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    Query(scope): Query<crate::security::AttachmentScope>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
+    let class = scope.discussion_class_id;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut file = None;
     let mut filename = String::new();
     while let Some(mut field) = multipart
@@ -65,13 +68,16 @@ async fn upload(
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
-        policy.asset_upload(&user.platform_role, &filename, 1)?;
+        crate::security::check_scoped_upload(&policy, &user.platform_role, &filename, 1, class, maximum)?;
         let mut bytes = Vec::new();
         while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
-            policy.asset_upload(
+            crate::security::check_scoped_upload(
+                &policy,
                 &user.platform_role,
                 &filename,
                 (bytes.len() + chunk.len()) as u64,
+                class,
+                maximum,
             )?;
             bytes.extend_from_slice(&chunk);
         }
@@ -86,11 +92,8 @@ async fn upload(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    policy.asset_upload(&user.platform_role, &filename, bytes.len() as u64)?;
+    crate::security::check_scoped_upload(&policy, &user.platform_role, &filename, bytes.len() as u64, class, maximum)?;
     let image = extension == "avif";
-    if !image && !["admin", "teacher"].contains(&user.platform_role.as_str()) {
-        return Err(forbidden());
-    }
     let (data, extension, media_type, meta) = if image {
         let runtime = crate::runtime_settings::load(&app).await?;
         let permit = image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
@@ -179,7 +182,7 @@ async fn upload(
     }
     tx.commit().await?;
     Ok(Json(
-        json!({"id":id,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),
+        json!({"id":id,"name":filename,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),
     ))
 }
 

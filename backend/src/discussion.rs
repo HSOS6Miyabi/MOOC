@@ -62,7 +62,7 @@ async fn list(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     check(&app, &user, class, &context.target_kind, context.item_id).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'author_avatar_asset_id',u.avatar_asset_id,'parent_id',c.parent_id,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'purged',c.purged_at IS NOT NULL,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM comments c JOIN users u ON u.id=c.author_id WHERE c.class_id=$1 AND c.target_kind=$2 AND c.item_id IS NOT DISTINCT FROM $3 ORDER BY c.created_at,c.id LIMIT $4 OFFSET $5")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'author_avatar_asset_id',u.avatar_asset_id,'parent_id',c.parent_id,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'purged',c.purged_at IS NOT NULL,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata,'name',a.name,'media_type',a.media_type,'size',a.size,'state',a.state) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM comments c JOIN users u ON u.id=c.author_id WHERE c.class_id=$1 AND c.target_kind=$2 AND c.item_id IS NOT DISTINCT FROM $3 ORDER BY c.created_at,c.id LIMIT $4 OFFSET $5")
  .bind(class).bind(&context.target_kind).bind(context.item_id).bind(context.limit.unwrap_or(100).clamp(1,200)).bind(context.offset.unwrap_or(0).max(0)).fetch_all(&app.db).await?;
     let policy = crate::security::load(&app).await?;
     let limit = crate::security::class_attachment_limit(&app, class).await?;
@@ -72,17 +72,17 @@ async fn list(
 async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Result<Vec<Uuid>> {
     let values = match body.get("images") {
         None => return Ok(Vec::new()),
-        Some(v) => v.as_array().ok_or(bad("图片列表无效"))?,
+        Some(v) => v.as_array().ok_or(bad("附件列表无效"))?,
     };
     if values.len() > 8 {
-        return Err(bad("每条评论最多上传 8 张图片"));
+        return Err(bad("每条评论最多上传 8 个附件"));
     }
     let mut out = Vec::new();
     for value in values {
         let id = value
             .as_str()
             .and_then(|s| s.parse::<Uuid>().ok())
-            .ok_or(bad("图片编号无效"))?;
+            .ok_or(bad("附件编号无效"))?;
         if !out.contains(&id) {
             out.push(id);
         }
@@ -91,10 +91,10 @@ async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Resu
         let policy = crate::security::load(app).await?;
         let limit = crate::security::class_attachment_limit(app, class).await?;
         let maximum = crate::security::effective_attachment_bytes(policy.upload_max_mib, limit, None);
-        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND media_type='image/avif' AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND (media_type='image/avif' OR media_type NOT LIKE 'image/%') AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
             .bind(&out).bind(user.id).bind(maximum as i64).fetch_one(&app.db).await?;
         if available != out.len() as i64 {
-            return Err(bad("图片不可用、超出附件大小限制或没有使用权限"));
+            return Err(bad("附件不可用、超出大小限制或没有使用权限"));
         }
     }
     Ok(out)

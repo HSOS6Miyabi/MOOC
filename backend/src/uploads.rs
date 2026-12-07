@@ -160,9 +160,7 @@ async fn start(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    if !["teacher", "admin"].contains(&user.platform_role.as_str()) {
-        return Err(forbidden());
-    }
+    let class = crate::security::AttachmentScope::from_body(&body)?.discussion_class_id;
     let name = crate::domain::required(&body, "name")?;
     if name.len() > 255 || media_type(name).is_none() {
         return Err(bad("文件名或格式无效"));
@@ -171,15 +169,15 @@ async fn start(
     if !(1..=8 * 1024 * 1024 * 1024).contains(&size) {
         return Err(bad("文件不能超过 8 GiB"));
     }
-    crate::security::load(&app)
-        .await?
-        .upload(&user.platform_role, name, size as u64)?;
+    let policy = crate::security::load(&app).await?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(&policy, &user.platform_role, name, size as u64, class, maximum)?;
     let chunks = (size + CHUNK - 1) / CHUNK;
     let id = Uuid::new_v4();
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let destination = app.storage.allocate(&format!("{id}.{extension}")).await?;
     sqlx::query(
-        "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination,discussion_class_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(id)
     .bind(user.id)
@@ -188,6 +186,7 @@ async fn start(
     .bind(CHUNK as i32)
     .bind(chunks as i32)
     .bind(destination)
+    .bind(class)
     .execute(&app.db)
     .await?;
     Ok(Json(
@@ -221,23 +220,25 @@ async fn chunk(
     data: Bytes,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
-        return Err(forbidden());
-    }
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query(
-        "SELECT name,size,chunks,state FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
+        "SELECT name,size,chunks,state,discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(user.id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(forbidden())?;
-    policy.upload(
+    let class: Option<Uuid> = row.get("discussion_class_id");
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     let count: i32 = row.get("chunks");
     if row.get::<String, _>("state") != "uploading" || position < 0 || position >= count {
@@ -282,9 +283,6 @@ async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
-        return Err(forbidden());
-    }
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
@@ -298,7 +296,16 @@ async fn complete(
         return Ok(Json(value));
     }
     let name: String = row.get("name");
-    policy.upload(&user.platform_role, &name, row.get::<i64, _>("size") as u64)?;
+    let class: Option<Uuid> = row.get("discussion_class_id");
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
+        &user.platform_role,
+        &name,
+        row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
+    )?;
     let parts = sqlx::query(
         "SELECT path,size,position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
     )

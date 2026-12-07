@@ -66,9 +66,7 @@ async fn start(
     if name.len() > 255 || name.contains('\0') {
         return Err(bad("文件名无效"));
     }
-    if !image(&ext) && !matches!(user.platform_role.as_str(), "teacher" | "admin") {
-        return Err(forbidden());
-    }
+    let class = crate::security::AttachmentScope::from_body(&body)?.discussion_class_id;
     let size = body["size"].as_u64().ok_or_else(|| bad("文件大小无效"))?;
     let maximum = if image(&ext) {
         20 * 1024 * 1024
@@ -80,9 +78,9 @@ async fn start(
     if size == 0 || size > maximum {
         return Err(bad("文件大小超出允许范围"));
     }
-    crate::security::load(&app)
-        .await?
-        .asset_upload(&user.platform_role, name, size)?;
+    let policy = crate::security::load(&app).await?;
+    let limit = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(&policy, &user.platform_role, name, size, class, limit)?;
     let Some(provider) = app.storage.default_provider().await? else {
         return Ok(Json(json!({"mode":"proxy"})));
     };
@@ -94,8 +92,8 @@ async fn start(
     let key = format!("{id}.{ext}");
     let path = format!("s3/{}/{key}", provider.id);
     let upload = provider.initiate(&key, media).await?;
-    let result=sqlx::query("INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,lossless) VALUES($1,$2,$3,$4,$5,$6,$7)")
-        .bind(id).bind(user.id).bind(&path).bind(&upload).bind(name).bind(size as i64).bind(lossless)
+    let result=sqlx::query("INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,lossless,discussion_class_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(id).bind(user.id).bind(&path).bind(&upload).bind(name).bind(size as i64).bind(lossless).bind(class)
         .execute(&app.db).await;
     if let Err(error) = result {
         let _ = provider.abort(&key, &upload).await;
@@ -213,10 +211,15 @@ async fn part_url(
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
-    policy.asset_upload(
+    let class: Option<Uuid> = row.get("discussion_class_id");
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     let size = expected(&row, position)?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
@@ -251,10 +254,15 @@ async fn proxy_part(
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
-    policy.asset_upload(
+    let class: Option<Uuid> = row.get("discussion_class_id");
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     if data.len() as u64 != expected(&row, position)? {
         return Err(bad("分片大小不正确"));
@@ -293,10 +301,15 @@ async fn complete(
         let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
         return Ok(Json(existing_asset(&mut tx, asset).await?));
     }
-    policy.asset_upload(
+    let class: Option<Uuid> = row.get("discussion_class_id");
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
     let size = row.get::<i64, _>("size") as u64;

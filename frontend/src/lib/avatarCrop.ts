@@ -1,4 +1,3 @@
-import {encodeCanvasAvif} from './mediaCompression';
 export const AVATAR_SIZE=512;
 export type Crop={zoom:number;x:number;y:number};
 export const initialCrop:Crop={zoom:1,x:50,y:50};
@@ -40,6 +39,7 @@ export async function avatarFile(image:HTMLImageElement,crop:Crop){
  const output=canvas(AVATAR_SIZE);
  renderCrop(image,crop,output);
  try{
+  const {encodeCanvasAvif}=await import('./mediaCompression');
   const blob=await encodeCanvasAvif(output,1024*1024,false);
   return new File([blob],'avatar.avif',{type:'image/avif'});
  }finally{output.width=output.height=0;}

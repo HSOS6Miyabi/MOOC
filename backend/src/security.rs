@@ -43,6 +43,49 @@ pub async fn class_attachment_limit(app: &App, class: Uuid) -> Result<Option<u64
     Ok(value.map(|n| n as u64))
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct AttachmentScope {
+    pub discussion_class_id: Option<Uuid>,
+}
+
+impl AttachmentScope {
+    pub fn from_body(body: &Value) -> Result<Self> {
+        serde_json::from_value(json!({"discussion_class_id": body["discussion_class_id"]}))
+            .map_err(|_| bad("讨论区编号无效"))
+    }
+}
+
+pub async fn scoped_upload_limit(
+    app: &App,
+    user: &auth::User,
+    policy: &Policy,
+    class: Option<Uuid>,
+) -> Result<u64> {
+    let course = if let Some(class) = class {
+        auth::class_access(app, user, class, false).await?;
+        class_attachment_limit(app, class).await?
+    } else {
+        None
+    };
+    Ok(effective_attachment_bytes(policy.upload_max_mib, course, None))
+}
+
+pub fn check_scoped_upload(
+    policy: &Policy,
+    role: &str,
+    name: &str,
+    size: u64,
+    class: Option<Uuid>,
+    maximum: u64,
+) -> Result<()> {
+    if class.is_some() {
+        policy.upload(role, name, size)?;
+    } else {
+        policy.asset_upload(role, name, size)?;
+    }
+    check_attachment_size(size, maximum)
+}
+
 const EXTENSIONS: &[&str] = &[
     "avif", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt",
     "java", "txt", "zip",
