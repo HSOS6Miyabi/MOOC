@@ -86,6 +86,41 @@ pub fn routes(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
+async fn session_policy(
+    app: &App,
+    identity: &auth::IdentityWithExam,
+    path: &str,
+    method: &axum::http::Method,
+    bearer: bool,
+) -> Result<()> {
+    crate::mfa::guard(app, identity, path, method, bearer).await?;
+    let security = crate::security::load(app).await?;
+    if security.effective_maintenance(&identity.user.platform_role, identity.exam.is_some())
+        != "off"
+    {
+        security.maintenance(&identity.user.platform_role, path, method)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn stream_identity(
+    app: &App,
+    headers: &HeaderMap,
+    path: &str,
+) -> Result<auth::IdentityWithExam> {
+    let identity = auth::current_with_exam(app, headers).await?;
+    let bearer = headers.contains_key("authorization");
+    session_policy(app, &identity, path, &axum::http::Method::GET, bearer).await?;
+    if bearer
+        && (identity.exam.is_some()
+            || !crate::integration::allowed_request(path, "GET", &identity.user.platform_role))
+    {
+        return Err(forbidden());
+    }
+    crate::features::guard(app, path, bearer, identity.exam).await?;
+    Ok(identity)
+}
+
 async fn write_guard(
     State(app): State<Arc<App>>,
     request: axum::extract::Request,
@@ -110,14 +145,10 @@ async fn write_guard(
     let mut grant = None;
     if !public {
         let identity = auth::current_with_exam(&app, request.headers()).await?;
-        crate::mfa::guard(&app, &identity, path, request.method(), bearer).await?;
+        session_policy(&app, &identity, path, request.method(), bearer).await?;
         let pending_mfa =
             crate::mfa::required(&app, &identity) && identity.mfa_verified_at.is_none();
         let auth::IdentityWithExam { user, exam, .. } = identity;
-        let security = crate::security::load(&app).await?;
-        if security.effective_maintenance(&user.platform_role, exam.is_some()) != "off" {
-            security.maintenance(&user.platform_role, path, request.method())?;
-        }
         if bearer
             && path != "/mcp"
             && !matches!(

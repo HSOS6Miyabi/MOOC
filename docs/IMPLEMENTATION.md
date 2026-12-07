@@ -35,6 +35,11 @@
 - 状态：已合并并验证。[PR #79](https://github.com/HSOS6Miyabi/MOOC/pull/79)，[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515562)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515564)、[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515579)全部通过。
 - 管理列表的移动端筛选、列显示设置和操作按钮适配 320px 与 390px 视口。[PR #81](https://github.com/HSOS6Miyabi/MOOC/pull/81) 已合并并通过 [完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47633422027) 和 [S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47633421999)，实际界面截图已核查。
 
+## 任务状态推送的访问控制（2026-12-07）
+
+- 普通后台任务和考试作答任务的持续推送在每次读取状态前重新检查会话、多因素认证、维护模式及功能启用状态。
+- 测试入口：`tests/security_administration_http.py`。状态：待完整流程测试。
+
 ## 功能控制、邮件订阅与批量重新评分（2026-12-06）
 
 - 平台、教学班及个人功能设置遵循分级控制规则；邮件通知支持个人订阅偏好；教师可以对指定范围的作答批量重新评分。

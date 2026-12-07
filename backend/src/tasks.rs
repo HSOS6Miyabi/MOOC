@@ -106,7 +106,8 @@ async fn events(
     Ok(job_events(app, id, headers))
 }
 async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result<Value> {
-    let identity = auth::current_with_exam(app, headers).await?;
+    let path = format!("/jobs/{id}/events");
+    let identity = crate::api::stream_identity(app, headers, &path).await?;
     if identity.exam.is_some() {
         return Err(crate::domain::Error(
             axum::http::StatusCode::LOCKED,
