@@ -9,9 +9,10 @@ def verify_media_state(teacher, cookie, admin_cookie):
     source, derived, processing, first, second = [str(uuid.uuid4()) for _ in range(5)]
     sql(f"""
         INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES
-        ('{source}','{teacher}','Source','{source}.mp4','video/mp4','ready',jsonb_build_object('compatibility_asset_id','{derived}')),
+        ('{source}','{teacher}','Source','{source}.mp4','video/mp4','ready','{{}}'),
         ('{derived}','{teacher}','Derived','{derived}.mp4','video/mp4','ready',jsonb_build_object('source_asset_id','{source}','compatibility',true)),
         ('{processing}','{teacher}','Processing','{processing}.mp4','video/mp4','processing','{{}}');
+        UPDATE assets SET metadata=jsonb_build_object('compatibility_asset_id','{derived}') WHERE id='{source}';
         INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES
         ('{first}','probe',jsonb_build_object('asset_id','{processing}'),'queued','{teacher}',now()+interval '1 day'),
         ('{second}','probe',jsonb_build_object('asset_id','{processing}'),'queued','{teacher}',now()+interval '1 day');
