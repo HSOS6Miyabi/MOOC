@@ -76,10 +76,9 @@ async fn record(
     sqlx::query("INSERT INTO progress(class_id,user_id,item_id,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(class).bind(user.id).bind(item).bind(revision).execute(&mut *tx).await?;
     let prior=sqlx::query("SELECT * FROM progress WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4 FOR UPDATE").bind(class).bind(user.id).bind(item).bind(revision).fetch_one(&mut *tx).await?;
     let previous_time: chrono::DateTime<chrono::Utc> = prior.get("updated_at");
-    let recorded_at: chrono::DateTime<chrono::Utc> =
-        sqlx::query_scalar("SELECT clock_timestamp()")
-            .fetch_one(&mut *tx)
-            .await?;
+    let recorded_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *tx)
+        .await?;
     let recorded_at = recorded_at.max(previous_time);
     let elapsed = (recorded_at - previous_time).num_milliseconds() as f64 / 1000.0;
     let accepted = seconds.min(elapsed.clamp(0.0, 30.0));

@@ -147,12 +147,13 @@ async fn create(
     let text = validate_body(&body, &images)?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
-    let archived: bool =
-        sqlx::query_scalar("SELECT archived FROM classes WHERE id=$1 AND deleted_at IS NULL FOR SHARE")
-            .bind(class)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(forbidden)?;
+    let archived: bool = sqlx::query_scalar(
+        "SELECT archived FROM classes WHERE id=$1 AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(class)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(forbidden)?;
     if archived {
         return Err(bad("教学班已归档"));
     }
@@ -197,11 +198,12 @@ async fn update(
         if user.id != author {
             auth::class_access(&app, &user, class, true).await?;
         }
-        let updated = sqlx::query("UPDATE comments SET deleted=$2 WHERE id=$1 AND purged_at IS NULL")
-            .bind(id)
-            .bind(deleted)
-            .execute(&app.db)
-            .await?;
+        let updated =
+            sqlx::query("UPDATE comments SET deleted=$2 WHERE id=$1 AND purged_at IS NULL")
+                .bind(id)
+                .bind(deleted)
+                .execute(&app.db)
+                .await?;
         if updated.rows_affected() != 1 {
             return Err(crate::domain::missing());
         }
