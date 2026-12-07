@@ -263,6 +263,13 @@ COMMIT;
     Assert-Status $updatedCollectionList 200 'teacher rereads the updated course collection'
     $updatedCollection = @($updatedCollectionList.Json.items | Where-Object { $_.id -eq $collectionId })[0]
     Assert-True ($updatedCollection.name -eq "Learning Test Course $suffix" -and $updatedCollection.description -eq 'Synthetic learning collection updated from the read object' -and $updatedCollection.published -eq $true -and $updatedCollection.deleted -eq $false) 'full course update persists editable fields and retains its active state'
+    $nameOnly = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "Learning Test Course $suffix" }
+    Assert-Status $nameOnly 200 'collection accepts an update to only its name'
+    $afterNameOnly = @((Invoke-Api -Method GET -Path '/api/v1/collections' -Cookie $teacherCookie).Json.items | Where-Object { $_.id -eq $collectionId })[0]
+    Assert-True ($afterNameOnly.published -eq $true -and $afterNameOnly.description -eq $updatedCollection.description) 'partial collection update retains description and publication status'
+    $invalidPublish = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ published = 'false' }
+    Assert-Status $invalidPublish 400 'collection rejects a string publication flag'
+
     $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $collectionLink 200 'teacher links the collection to the class'
     $invalidCollectionPosition = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = [long]2147483648; allow_download = $false }
@@ -271,6 +278,19 @@ COMMIT;
     Assert-Status $linkedCollections 200 'teacher rereads the class collection'
     $linkedCollection = @($linkedCollections.Json.items | Where-Object { $_.id -eq $collectionId })[0]
     Assert-True ($linkedCollection.position -eq 1 -and $linkedCollection.allow_download -eq $true) 'invalid link position leaves existing settings unchanged'
+    $futureOpen = [DateTimeOffset]::UtcNow.AddDays(2).ToString('o')
+    $scheduleCollection = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; open_at = $futureOpen; allow_download = $false }
+    Assert-Status $scheduleCollection 200 'teacher schedules a linked course and disables downloads'
+    $reorderCollection = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 2 }
+    Assert-Status $reorderCollection 200 'teacher updates only the course position'
+    $afterReorder = @((Invoke-Api -Method GET -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie).Json.items | Where-Object { $_.id -eq $collectionId })[0]
+    Assert-True ($afterReorder.position -eq 2 -and $afterReorder.allow_download -eq $false -and [DateTimeOffset]::Parse($afterReorder.open_at) -gt [DateTimeOffset]::UtcNow.AddDays(1)) 'partial link update preserves the scheduled opening and download restriction'
+    $scheduledItems = Invoke-Api -Method GET -Path "/api/v1/collections/$collectionId/items?class_id=$classId" -Cookie $studentACookie
+    Assert-Status $scheduledItems 403 'reordering does not open a scheduled collection early'
+    $invalidDownload = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; allow_download = 'false' }
+    Assert-Status $invalidDownload 400 'link rejects a malformed download flag'
+    $restoreLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; open_at = $null; allow_download = $true }
+    Assert-Status $restoreLink 200 'teacher explicitly clears the opening time and restores downloads'
     $discussionCollectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $discussionCollectionLink 200 'teacher links the same shared collection to the second class'
 
@@ -333,6 +353,17 @@ COMMIT;
     $invalidPositionBody.position = '1'
     $invalidItemUpdate = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $invalidPositionBody
     Assert-Status $invalidItemUpdate 400 'item update rejects a noninteger position'
+    foreach ($invalid in @(
+        @{ reading_seconds = '60' }, @{ reading_seconds = 1.5 },
+        @{ completion_ratio = '0.9' }, @{ completion_ratio = $false },
+        @{ asset_id = 123 }, @{ subtitle_asset_id = @() },
+        @{ deleted = 'false' }, @{ chapter = 3 }, @{ description = $true }
+    )) {
+        $badItemBody = @{ title = 'Invalid item'; kind = 'content'; body_markdown = 'Valid content.'; position = 1 }
+        foreach ($key in $invalid.Keys) { $badItemBody[$key] = $invalid[$key] }
+        Assert-Status (Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $badItemBody) 400 'item creation rejects incorrectly typed fields'
+        Assert-Status (Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $badItemBody) 400 'item update rejects incorrectly typed fields'
+    }
     $positionItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
     Assert-Status $positionItems 200 'teacher rereads items after invalid position requests'
     $positionItem = @($positionItems.Json.items | Where-Object { $_.id -eq $resourceItemId })[0]
@@ -823,6 +854,21 @@ COMMIT;
     Assert-Status $restoredAsset 200 'student can access the linked asset after restoration'
     $restoredCollectionImage = Invoke-Api -Method GET -Path "/api/v1/assets/$imageAId/metadata" -Cookie $studentACookie
     Assert-Status $restoredCollectionImage 200 'student can directly access an illustration after collection restoration'
+    # Only the collection's editors can read files which remain in its revision history.
+    $historicSubtitle = [guid]::NewGuid().ToString()
+    Invoke-DbSql -Sql "INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES('$historicSubtitle','$teacherId','historical.vtt','historical-$suffix.vtt','text/vtt',10,'ready','{}');" | Out-Null
+    $historicalVideo = @{ title = 'Video with subtitle'; kind = 'video'; asset_id = $assetId; subtitle_asset_id = $historicSubtitle; position = 92 }
+    $historicVideoCreate = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $historicalVideo
+    Assert-Status $historicVideoCreate 200 'teacher creates a video with a subtitle'
+    $historicalVideo.subtitle_asset_id = $null
+    Assert-Status (Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$($historicVideoCreate.Json.id)" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $historicalVideo) 200 'teacher replaces the subtitle'
+    $historicFileItem = [string]$downloadItem.Json.id
+    Assert-Status (Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$historicFileItem" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ title = 'Text replacing a file'; kind = 'content'; body_markdown = 'Updated content'; position = 90 }) 200 'teacher replaces the original file'
+    foreach ($historicalAsset in @($historicSubtitle, $downloadAssetId)) {
+        Assert-Status (Invoke-Api -Method GET -Path "/api/v1/assets/$historicalAsset/metadata" -Cookie $collaboratorCookie) 200 'collaborator reads a historical file or subtitle'
+        Assert-Status (Invoke-Api -Method GET -Path "/api/v1/assets/$historicalAsset/metadata" -Cookie $studentACookie) 403 'student cannot access historical attachments'
+        Assert-Status (Invoke-Api -Method GET -Path "/api/v1/assets/$historicalAsset/metadata" -Cookie $outsiderCookie) 403 'unrelated account cannot access historical attachments'
+    }
     $collaboratorRemove = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName; remove = $true }
     Assert-Status $collaboratorRemove 200 'owner removes a collaborator'
     $removedCollaboratorEdit = Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$videoItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body @{

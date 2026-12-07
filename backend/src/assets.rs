@@ -963,10 +963,18 @@ async fn linked_access(
         )
         OR EXISTS(
             SELECT 1
-            FROM item_revision_images r
+            FROM (
+                SELECT item_id FROM item_revision_images WHERE asset_id=$1
+                UNION
+                SELECT item_id FROM item_revisions WHERE asset_id=$1
+                UNION
+                SELECT item_id FROM item_revisions WHERE snapshot->>'asset_id'=$1::text
+                UNION
+                SELECT item_id FROM item_revisions WHERE snapshot->>'subtitle_asset_id'=$1::text
+            ) r
             JOIN items i ON i.id=r.item_id
             JOIN collections c ON c.id=i.collection_id
-            WHERE r.asset_id=$1
+            WHERE i.purged_at IS NULL AND c.purged_at IS NULL
               AND (
                 c.owner_id=$2
                 OR EXISTS(
