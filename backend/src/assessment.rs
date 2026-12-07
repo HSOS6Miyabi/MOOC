@@ -673,6 +673,9 @@ async fn bank_create(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
     let id = Uuid::new_v4();
+    if !spec.is_object() {
+        return Err(bad("题目必须是对象"));
+    }
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
@@ -692,6 +695,9 @@ async fn bank_update(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
+    if !spec.is_object() {
+        return Err(bad("题目必须是对象"));
+    }
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
