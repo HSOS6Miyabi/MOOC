@@ -39,6 +39,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::mfa::routes())
         .merge(crate::branding::routes())
         .merge(crate::profile::routes())
+        .merge(crate::profile_completion::routes())
         .merge(crate::content::routes())
         .merge(crate::assets::routes())
         .merge(crate::recycle::routes())
@@ -100,6 +101,7 @@ async fn session_policy(
     {
         security.maintenance(&identity.user.platform_role, path, method)?;
     }
+    crate::profile_completion::guard(app, identity, path, method, bearer).await?;
     Ok(())
 }
 
@@ -283,6 +285,7 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
     let auth::IdentityWithExam { user, exam, .. } = identity;
     let security = crate::security::load(&app).await?;
     let maintenance_mode = security.effective_maintenance(&user.platform_role, exam.is_some());
+    let completion = crate::profile_completion::status(&app, user.id).await?;
     let mut user_data = serde_json::to_value(&user).map_err(anyhow::Error::from)?;
     user_data["permission_codes"] = json!(if headers.contains_key("authorization") {
         Vec::<String>::new()
@@ -290,7 +293,7 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
         crate::rbac::codes(&app, user.id).await?
     });
     Ok(Json(
-        json!({"user":user_data,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
+        json!({"user":user_data,"access_mode":if exam.is_some(){"exam"}else{"normal"},"required_exam_id":exam,"mfa":mfa,"profile_completion":completion,"maintenance_mode":maintenance_mode,"maintenance_message":if maintenance_mode=="off"{""}else{&security.maintenance_message}}),
     ))
 }
 

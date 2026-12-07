@@ -120,6 +120,10 @@ def main():
     try:
         request("GET", "/openapi.json", 401)
         request("GET", "/openapi.json", 403, cookie=student_cookie)
+        for cookie, expected in ((student_cookie, False), (teacher_cookie, True), (admin_cookie, True)):
+            modules = request("GET", "/features", 200, cookie=cookie)["modules"]
+            check(("integrations" in {module["id"] for module in modules}) == expected,
+                  "integration feature discovery follows platform role")
         request("GET", "/integrations/tokens", 403, cookie=student_cookie)
         request("POST", "/integrations/tokens", 403, cookie=student_cookie, data={"name":"denied"})
         request("POST", "/mcp", 403, cookie=student_cookie, data={"jsonrpc":"2.0","id":1,"method":"tools/list"})

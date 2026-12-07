@@ -11,6 +11,14 @@
 - 课程模板与 AI 教师工作台区分列表读取失败和空列表，支持重试；保存、生成、应用及归档期间限制重复操作和页面切换，模板编辑支持未保存修改确认。
 - 测试入口：`frontend/tests/visual_extra.cjs`、`frontend/tests/institution_management_e2e.cjs`。状态：待完整流程测试与合并，参见 [PR #97](https://github.com/HSOS6Miyabi/MOOC/pull/97)。
 
+## 后端参数校验、外部接入可见性及 AI 任务调度（2026-12-07）
+
+- 教学班设置支持保留未指定的简介和归档状态；无效的字段类型返回 HTTP 400，原有记录保持不变。
+- 校验成员角色、成员状态、邀请人数上限、有效期、审批选项及启用状态。未提供邀请有效期或人数上限时保留可选参数的默认行为。
+- 普通功能目录仅向教师及管理员返回外部接入模块信息，与 MCP、OpenAPI 和个人接入令牌的账号角色限制保持一致。
+- 代码质量审阅任务按 `quality` 功能实际选用的 AI 模型服务判断能否执行，支持默认服务停用但已启用专用模型服务的配置。
+- 测试入口：`backend/src/classroom.rs` 单元测试、`tests/classroom_identity_http.ps1`、`tests/integrations_http.py` 和 `tests/quality_review.integration.ps1`。状态：已合并 [PR #103](https://github.com/HSOS6Miyabi/MOOC/pull/103)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47853576829)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47853576881)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47853576831)均通过。84 项 Rust 单元测试、教学班 HTTP 回归测试、三角色外部接入权限测试及专用模型服务代码审阅集成测试均通过。
+
 ## 后端权限与学习记录一致性（2026-12-07）
 
 - 平台账号角色发生变更时撤销已有的外部接入令牌；教学班单个成员修改在事务内校验目标账号的平台角色与启用状态。

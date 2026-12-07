@@ -1,4 +1,5 @@
 import AvatarEditor from './AvatarEditor';
+import EmailCompletion from './EmailCompletion';
 import UserAvatar from './UserAvatar';
 import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
@@ -7,7 +8,7 @@ import {NavigationGuardContext} from '../lib/navigationGuard';
 
 export type Profile={
  id:string;username:string;display_name:string;avatar_asset_id?:string|null;email:string;student_no:string;
- department:string;phone:string;bio:string;platform_role:string;identity_source:string;
+ department:string;phone:string;bio:string;platform_role:string;identity_source:string;email_verified?:boolean;email_verification_required?:boolean;
 };
 const personalFields=[
  {key:'display_name',label:'姓名',max:200,type:'text',required:true,autoComplete:'name'},
@@ -24,7 +25,7 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
  const endpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile`:'/me/profile';
  const [original,setOriginal]=useState<Profile|null>(null),[draft,setDraft]=useState<Profile|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [generation,setGeneration]=useState(0),[editingAvatar,setEditingAvatar]=useState(false);
+ const [generation,setGeneration]=useState(0),[editingAvatar,setEditingAvatar]=useState(false),[editingEmail,setEditingEmail]=useState(false);
  const avatarEndpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile/avatar`:'/me/profile/avatar';
  useEffect(()=>{
   const controller=new AbortController();setOriginal(null);setDraft(null);setError('');setNotice('');
@@ -69,8 +70,9 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
   {!userId&&<p className="muted">学号、工号及院系信息由机构或系统管理员维护。</p>}
   <h3>个人信息</h3>
   <div className="form-grid">
-   {personalFields.map(field=><label key={field.key}>{field.label}<input type={field.type} disabled={busy} required={field.key==='display_name'} maxLength={field.max} autoComplete={field.autoComplete} value={draft[field.key]} onChange={e=>change(field.key,e.target.value)}/></label>)}
+   {personalFields.map(field=><label key={field.key}>{field.label}<input type={field.type} readOnly={field.key==='email'&&!userId&&!!draft.email_verification_required} disabled={busy} required={field.key==='display_name'} maxLength={field.max} autoComplete={field.autoComplete} value={draft[field.key]} onChange={e=>change(field.key,e.target.value)}/></label>)}
   </div>
+  {!userId&&draft.email_verification_required&&<><p className="muted">电子邮箱{draft.email_verified?'已验证':'尚未验证'}。 <button type="button" className="text-button" disabled={busy||changed} onClick={()=>setEditingEmail(true)}>{draft.email_verified?'修改邮箱':'验证或修改邮箱'}</button></p>{editingEmail&&<EmailCompletion editing email={draft.email} verificationRequired onDismiss={()=>setEditingEmail(false)} onSaved={()=>{setEditingEmail(false);setGeneration(value=>value+1);}}/>}</>}
   <label>个人简介<textarea aria-label="个人简介" disabled={busy} rows={4} maxLength={2000} value={draft.bio} onChange={e=>change('bio',e.target.value)}/><small className="muted">{draft.bio.length}/2000</small></label>
   <p className="muted">已手动保存的资料会保留，后续机构登录仍可同步尚未手动修改的字段。</p>
   <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}

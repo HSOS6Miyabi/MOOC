@@ -132,6 +132,8 @@ export type ApiPath =
   | "/auth/ldap/{id}"
   | "/auth/local"
   | "/auth/logout"
+  | "/auth/oauth2/{id}"
+  | "/auth/oauth2/{id}/callback"
   | "/auth/oidc/{id}"
   | "/auth/oidc/{id}/callback"
   | "/auth/options"
@@ -219,6 +221,7 @@ export type ApiPath =
   | "/me/mfa/verify/totp"
   | "/me/profile"
   | "/me/profile/avatar"
+  | "/me/profile/email"
   | "/media/encoders"
   | "/notifications"
   | "/notifications/{id}/read"
@@ -370,6 +373,8 @@ export interface ApiMethodMap {
   "/auth/ldap/{id}": "POST";
   "/auth/local": "POST";
   "/auth/logout": "POST";
+  "/auth/oauth2/{id}": "GET";
+  "/auth/oauth2/{id}/callback": "GET";
   "/auth/oidc/{id}": "GET";
   "/auth/oidc/{id}/callback": "GET";
   "/auth/options": "GET";
@@ -457,6 +462,7 @@ export interface ApiMethodMap {
   "/me/mfa/verify/totp": "POST";
   "/me/profile": "GET" | "PATCH";
   "/me/profile/avatar": "POST" | "DELETE";
+  "/me/profile/email": "POST";
   "/media/encoders": "GET";
   "/notifications": "GET";
   "/notifications/{id}/read": "POST";

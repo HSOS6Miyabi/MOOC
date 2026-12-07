@@ -229,6 +229,7 @@ pub fn exposed(path: &str, role: &str) -> bool {
         && !path.starts_with("/admin/security/")
         && !path.starts_with("/avatars/")
         && !path.ends_with("/profile/avatar")
+        && path != "/me/profile/email"
         && !path.starts_with("/admin/roles")
         && !path.starts_with("/admin/role-assignments")
         && !path.starts_with("/admin/local-accounts")
@@ -285,6 +286,8 @@ mod tests {
         assert!(!allowed_request("/admin/users", "GET", "teacher"));
         assert!(!allowed_request("/classes", "GET", "student"));
         assert!(!allowed_request("/auth/admin", "POST", "admin"));
+        assert!(!allowed_request("/me/profile/email", "POST", "admin"));
+        assert!(!allowed_request("/me/profile/email", "POST", "teacher"));
         assert!(!allowed_request("/integrations/tokens", "POST", "admin"));
         assert!(!allowed_request("/admin/roles", "POST", "admin"));
         assert!(!allowed_request("/admin/role-assignments", "POST", "admin"));

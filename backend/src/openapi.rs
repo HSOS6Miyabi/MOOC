@@ -26,6 +26,8 @@ fn build() -> Value {
         ("/auth/ldap/{id}", "post", "Identity"),
         ("/auth/oidc/{id}", "get", "Identity"),
         ("/auth/oidc/{id}/callback", "get", "Identity"),
+        ("/auth/oauth2/{id}", "get", "Identity"),
+        ("/auth/oauth2/{id}/callback", "get", "Identity"),
         ("/auth/local", "post", "Identity"),
         ("/admin/local-accounts", "get post", "Administration"),
         (
@@ -65,6 +67,7 @@ fn build() -> Value {
         ("/me/mfa/factors/{id}", "delete", "Identity"),
         ("/me/profile", "get patch", "Identity"),
         ("/me/profile/avatar", "post delete", "Identity"),
+        ("/me/profile/email", "post", "Identity"),
         ("/avatars/{id}", "get", "Identity"),
         ("/access-events", "get", "Identity"),
         ("/health", "get", "Service"),
@@ -345,7 +348,7 @@ fn build() -> Value {
             .collect();
         let mut operations = serde_json::Map::new();
         for method in methods.split_whitespace() {
-            let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam restriction"},"428":{"description":"Multifactor authentication required"},"429":{"description":"Request limit reached"}}});
+            let mut operation = json!({"tags":[tag],"summary":format!("{} {}",method.to_uppercase(),path),"parameters":parameters,"responses":{"200":{"description":"Success"},"201":{"description":"Created"},"400":{"description":"Invalid request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"401":{"description":"Authentication required"},"403":{"description":"Access denied"},"404":{"description":"Not found"},"409":{"description":"Version or session conflict"},"423":{"description":"Secure exam or required profile completion restriction"},"428":{"description":"Multifactor authentication required"},"429":{"description":"Request limit reached"}}});
             if path.starts_with("/auth/") || path == "/health" {
                 operation["security"] = json!([]);
             }

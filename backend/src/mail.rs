@@ -35,18 +35,27 @@ async fn load(app: &App) -> Result<Config> {
         .map(|v| v.unwrap_or_default())
 }
 
-fn address(value: &str) -> bool {
+pub(crate) fn address(value: &str) -> bool {
     value.len() <= 254
         && value.is_ascii()
         && value.split_once('@').is_some_and(|(local, host)| {
             !local.is_empty()
-                && !host.is_empty()
+                && local.len() <= 64
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && !local.contains("..")
                 && local
                     .bytes()
                     .all(|v| v.is_ascii_alphanumeric() || b".+_-%".contains(&v))
-                && host
-                    .bytes()
-                    .all(|v| v.is_ascii_alphanumeric() || b".-".contains(&v))
+                && host.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|v| v.is_ascii_alphanumeric() || v == b'-')
+                })
         })
 }
 
@@ -245,6 +254,23 @@ async fn send(
     Ok(())
 }
 
+pub async fn send_verification_code(app: &App, to: &str, code: &str) -> Result<()> {
+    let config = load(app).await?;
+    config.validate()?;
+    if !config.enabled {
+        return Err(bad("邮件服务尚未启用"));
+    }
+    let plain = format!("您的邮箱验证码为 {code}，10 分钟内有效。请勿向他人透露验证码。");
+    let content = crate::managed_templates::MailContent {
+        subject: "电子邮箱验证".to_owned(),
+        html: format!("<p>{plain}</p>"),
+        plain,
+    };
+    send(&config, to, &content)
+        .await
+        .map_err(|_| bad("验证码发送失败，请检查邮箱地址或联系系统管理员"))
+}
+
 pub async fn test(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -330,6 +356,9 @@ mod tests {
         assert!(address("student+mooc@example.org"));
         assert!(!address("student@example.org\r\nBcc: other@example.org"));
         assert!(!address("a@b@c"));
+        assert!(!address("a@."));
+        assert!(!address("a@-example.org"));
+        assert!(!address("a..b@example.org"));
         assert_eq!(quoted("a\"b\\c"), "\"a\\\"b\\\\c\"");
     }
 }

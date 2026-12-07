@@ -8,6 +8,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, patch, post},
 };
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -22,6 +23,18 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/users", get(users).post(update_role))
 }
 
+fn optional_field<T: DeserializeOwned>(body: &Value, key: &str) -> Result<Option<T>> {
+    if !body.is_object() {
+        return Err(bad("请求参数必须为 JSON 对象"));
+    }
+    match body.get(key) {
+        None => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|_| bad(&format!("{key} 参数格式无效"))),
+    }
+}
+
 async fn update(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -34,6 +47,8 @@ async fn update(
     if name.chars().count() > 200 {
         return Err(bad("名称过长"));
     }
+    let description = optional_field::<String>(&body, "description")?;
+    let archived = optional_field::<bool>(&body, "archived")?;
     let mut tx = app.db.begin().await?;
     let before: Value =
         sqlx::query_scalar("SELECT to_jsonb(classes) FROM classes WHERE id=$1 FOR UPDATE")
@@ -41,8 +56,8 @@ async fn update(
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(crate::domain::missing)?;
-    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=$3,archived=$4 WHERE id=$1 AND deleted_at IS NULL RETURNING to_jsonb(classes)")
-      .bind(class).bind(name).bind(body["description"].as_str().unwrap_or("")).bind(body["archived"].as_bool().unwrap_or(false)).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
+    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=COALESCE($3,description),archived=COALESCE($4,archived) WHERE id=$1 AND deleted_at IS NULL RETURNING to_jsonb(classes)")
+      .bind(class).bind(name).bind(description).bind(archived).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'class_settings_updated',$4)")
         .bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"before":before,"after":value})).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -75,8 +90,10 @@ async fn set_member(
         .fetch_optional(&app.db)
         .await?;
     let target = target.ok_or(bad("账号尚未登录系统"))?;
-    let role = body["role"].as_str().unwrap_or("student");
-    let status = body["status"].as_str().unwrap_or("active");
+    let role = optional_field::<String>(&body, "role")?.unwrap_or_else(|| "student".into());
+    let status = optional_field::<String>(&body, "status")?.unwrap_or_else(|| "active".into());
+    let role = role.as_str();
+    let status = status.as_str();
     if !["teacher", "student"].contains(&role)
         || !["active", "pending", "removed"].contains(&status)
     {
@@ -155,13 +172,11 @@ async fn create_invite(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let expiry = body["expires_at"]
-        .as_str()
-        .map(|s| s.parse::<chrono::DateTime<chrono::Utc>>())
-        .transpose()
-        .map_err(|_| bad("到期时间无效"))?;
-    let max = body["max_uses"].as_i64();
-    if max.is_some_and(|v| v <= 0 || v > i32::MAX as i64) {
+    let expiry =
+        optional_field::<Option<chrono::DateTime<chrono::Utc>>>(&body, "expires_at")?.flatten();
+    let max = optional_field::<Option<i32>>(&body, "max_uses")?.flatten();
+    let approval = optional_field::<bool>(&body, "approval")?.unwrap_or(false);
+    if max.is_some_and(|v| v <= 0) {
         return Err(bad("人数上限无效"));
     }
     let token = Uuid::new_v4().simple().to_string();
@@ -171,8 +186,8 @@ async fn create_invite(
     .bind(&token)
     .bind(class)
     .bind(expiry)
-    .bind(max.map(|v| v as i32))
-    .bind(body["approval"].as_bool().unwrap_or(false))
+    .bind(max)
+    .bind(approval)
     .execute(&app.db)
     .await?;
     Ok(Json(
@@ -188,10 +203,13 @@ async fn update_invite(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
+    let enabled = body["enabled"]
+        .as_bool()
+        .ok_or_else(|| bad("请指定有效的邀请启用状态"))?;
     let updated = sqlx::query("UPDATE invites SET enabled=$3 WHERE class_id=$1 AND token=$2")
         .bind(class)
         .bind(token)
-        .bind(body["enabled"].as_bool().unwrap_or(false))
+        .bind(enabled)
         .execute(&app.db)
         .await?;
     if updated.rows_affected() == 0 {
@@ -344,4 +362,39 @@ async fn update_role(
     .await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_fields_distinguish_omission_from_invalid_types() {
+        assert_eq!(
+            optional_field::<bool>(&json!({}), "archived").unwrap(),
+            None
+        );
+        assert_eq!(
+            optional_field::<bool>(&json!({"archived":false}), "archived").unwrap(),
+            Some(false)
+        );
+        assert!(optional_field::<bool>(&json!({"approval":"true"}), "approval").is_err());
+        assert!(optional_field::<i32>(&json!({"max_uses":1.5}), "max_uses").is_err());
+        assert!(optional_field::<i32>(&json!({"max_uses":2147483648_i64}), "max_uses").is_err());
+        assert_eq!(
+            optional_field::<Option<i32>>(&json!({"max_uses":null}), "max_uses").unwrap(),
+            Some(None)
+        );
+        assert!(
+            optional_field::<chrono::DateTime<chrono::Utc>>(
+                &json!({"expires_at":123}),
+                "expires_at"
+            )
+            .is_err()
+        );
+        assert!(optional_field::<bool>(&json!({"approval":null}), "approval").is_err());
+        assert!(optional_field::<String>(&json!({"status":null}), "status").is_err());
+        assert!(optional_field::<i32>(&json!([]), "max_uses").is_err());
+        assert!(optional_field::<String>(&json!({"role":true}), "role").is_err());
+    }
 }
