@@ -951,12 +951,18 @@ async (sourcePage, capture = async () => {}) => {
   const secondGate = new Promise(resolve => { releaseSecondSave = resolve; });
   let submitRequests = 0;
   const observeSubmit = req => { if (req.method() === 'POST' && new URL(req.url()).pathname === submitPath) submitRequests++; };
-  const holdSaves = async route => {
-    if (route.request().method() !== 'PATCH') return route.continue();
-    saveBodies.push(route.request().postDataJSON());
-    if (saveBodies.length === 1) { firstSaveStarted(); await firstGate; }
-    else if (saveBodies.length === 2) { secondSaveStarted(); await secondGate; }
-    await route.continue();
+  const pendingSaveRoutes = new Set();
+  const holdSaves = route => {
+    const work = (async () => {
+      if (route.request().method() === 'PATCH') {
+        saveBodies.push(route.request().postDataJSON());
+        if (saveBodies.length === 1) { firstSaveStarted(); await firstGate; }
+        else if (saveBodies.length === 2) { secondSaveStarted(); await secondGate; }
+      }
+      await route.continue();
+    })();
+    pendingSaveRoutes.add(work);
+    return work.finally(() => pendingSaveRoutes.delete(work));
   };
   await student.route('**'+answerPath, holdSaves);
   student.on('request', observeSubmit);
@@ -983,6 +989,7 @@ async (sourcePage, capture = async () => {}) => {
       { submitRequests, versions: saveBodies.map(body => body.version) });
   } finally {
     releaseFirstSave();releaseSecondSave();
+    await Promise.all([...pendingSaveRoutes]);
     await student.unroute('**'+answerPath, holdSaves);
     student.off('request', observeSubmit);
   }
