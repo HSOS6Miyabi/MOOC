@@ -128,7 +128,8 @@ async function main(){
      }
      const logout=sidebar.getByRole('button',{name:'退出登录',exact:true});
      check('short navigation logout is reachable '+size.width,await hit(logout));
-     check('short navigation does not wrap horizontally '+size.width,await sidebar.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+     const navLayout=await sidebar.evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth,overflow:[...el.querySelectorAll('*')].map(child=>({tag:child.tagName,class:typeof child.className==='string'?child.className:'',right:Math.round(child.getBoundingClientRect().right-el.getBoundingClientRect().left)})).filter(child=>child.right>el.clientWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)}));
+     check('short navigation does not wrap horizontally '+size.width+(navLayout.scroll>navLayout.client+1?' '+JSON.stringify(navLayout):''),navLayout.scroll<=navLayout.client+1);
      if(size.width<=760){
       await mobile(teacher,'workspace-navigation-'+size.width+'-short');
       await logout.focus();await teacher.keyboard.press('Tab');
