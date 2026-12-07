@@ -8,7 +8,7 @@
 - 校验成员角色、成员状态、邀请人数上限、有效期、审批选项及启用状态。未提供邀请有效期或人数上限时保留可选参数的默认行为。
 - 普通功能目录仅向教师及管理员返回外部接入模块信息，与 MCP、OpenAPI 和个人接入令牌的账号角色限制保持一致。
 - 代码质量审阅任务按 `quality` 功能实际选用的 AI 模型服务判断能否执行，支持默认服务停用但已启用专用模型服务的配置。
-- 测试入口：`backend/src/classroom.rs` 单元测试、`tests/classroom_identity_http.ps1`、`tests/integrations_http.py` 和 `tests/quality_review.integration.ps1`。状态：待完整流程测试。
+- 测试入口：`backend/src/classroom.rs` 单元测试、`tests/classroom_identity_http.ps1`、`tests/integrations_http.py` 和 `tests/quality_review.integration.ps1`。状态：已合并 [PR #103](https://github.com/HSOS6Miyabi/MOOC/pull/103)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47853576829)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47853576881)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47853576831)均通过。84 项 Rust 单元测试、教学班 HTTP 回归测试、三角色外部接入权限测试及专用模型服务代码审阅集成测试均通过。
 
 ## 后端权限与学习记录一致性（2026-12-07）
 
