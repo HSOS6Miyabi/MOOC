@@ -18,7 +18,7 @@ export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdent
  const secondary=[realName?account:'',detail?.trim()].filter(Boolean).join(' · ');
  const nameSize=size<=24?12:size<32?13:size<48?14:16;
  const accountSize=size<=26?10:size<48?11:12;
- const style={'--identity-name-size':nameSize+'px','--identity-name-line':(nameSize+2)+'px','--identity-account-size':accountSize+'px','--identity-account-line':(accountSize+1)+'px'} as CSSProperties;
+ const style={'--identity-name-size':nameSize+'px','--identity-name-line':(nameSize+(size<=24?1:2))+'px','--identity-account-size':accountSize+'px','--identity-account-line':(accountSize+1)+'px'} as CSSProperties;
  return <span className="identity-text" style={style}>
   <span className="identity-name" title={prefix?prefix+primary:primary}>{prefix}{primary}</span>
   {secondary&&<span className="identity-account" title={secondary}>{secondary}</span>}
