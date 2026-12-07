@@ -789,6 +789,8 @@ pub async fn observe(
         ("POST", p) if p.starts_with("/auth/ldap/") => Some("ldap"),
         ("GET", p) if p.starts_with("/auth/oidc/") && p.ends_with("/callback") => Some("oidc"),
         ("GET", p) if p.starts_with("/auth/oidc/") => Some("oidc_start"),
+        ("GET", p) if p.starts_with("/auth/oauth2/") && p.ends_with("/callback") => Some("oauth2"),
+        ("GET", p) if p.starts_with("/auth/oauth2/") => Some("oauth2_start"),
         ("GET", "/auth/cas") => Some("cas_start"),
         ("GET", p) if p == "/auth/cas/callback" || p.starts_with("/auth/cas/callback/") => {
             Some("cas")
@@ -920,7 +922,7 @@ pub async fn observe(
         .insert(METHOD_HEADER, HeaderValue::from_static(method));
     let response = next.run(request).await;
     let status = response.status();
-    if matches!(method, "cas_start" | "oidc_start") && status.is_redirection() {
+    if matches!(method, "cas_start" | "oidc_start" | "oauth2_start") && status.is_redirection() {
         return Ok(response);
     }
     let token = response

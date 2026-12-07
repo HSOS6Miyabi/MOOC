@@ -510,7 +510,10 @@ jobs:
         run: ./tests/assessment_http.ps1 -ServerRoot 'http://127.0.0.1:18303' -AllowedOrigin 'http://localhost:5173' -DatabaseUrl $env:DATABASE_URL -WorkerExecutable 'target/debug/smartcourse'
       - name: Verify institution accounts, templates and scheduled reports
         run: python3 tests/institution_management.integration.py http://127.0.0.1:18303 target/debug/smartcourse
-      - name: Verify signed OIDC authentication and SAML broker protocol
+      - name: Verify OIDC, SAML broker, OAuth 2.0 and SSO email completion
+        env:
+          SMARTCOURSE_SMTP_CERT: ${{ github.workspace }}/.local/smtp-cert.pem
+          SMARTCOURSE_SMTP_KEY: ${{ github.workspace }}/.local/smtp-key.pem
         run: python3 tests/federation_oidc.integration.py http://127.0.0.1:18303 .local/identity-tls/ca.pem .local/identity-tls/server.pem .local/identity-tls/server-key.pem || { tail -100 .local/core-api.log; exit 1; }
       - name: Upload core HTTP logs
         if: always()

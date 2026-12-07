@@ -6,7 +6,7 @@
 
 ## 机构认证
 
-在系统管理的运行配置中打开身份认证的 OIDC / SAML / 独立 LDAP 分组，建立认证源，完成配置及连接测试后启用。
+在系统管理的运行配置中打开身份认证的 OAuth 2.0 / OIDC / SAML / 独立 LDAP 分组，建立认证源，完成配置及连接测试后启用。
 
 - OIDC：配置 Issuer、客户端 ID 和客户端密钥，在身份提供商登记页面生成的回调地址。采用授权码流程、PKCE S256、RS256 签名和 JWKS 公钥验证。稳定身份由认证源及 subject 共同确定。
 - SAML 2.0：在 Keycloak 中配置 SAML 身份提供商，并建立 SmartCourse OIDC 客户端；认证源选择 SAML，填写该客户端参数及 SAML 身份提供商别名。SAML 断言由身份代理验证，SmartCourse 验证代理签发的 OIDC ID Token。

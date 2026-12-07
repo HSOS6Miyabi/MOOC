@@ -1,0 +1,15 @@
+.modal.federation-modal{overflow:hidden}
+.modal.federation-modal .identity-editor{display:flex;flex-direction:column;max-height:calc(100dvh - 30px);padding:0;overflow:hidden}
+.federation-modal .identity-editor>h2{flex-shrink:0;padding:22px 24px 14px;margin:0;border-bottom:1px solid #e5eaf2}
+.federation-modal .identity-editor>form{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
+.federation-modal .identity-editor .federation-editor-fields{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:12px;padding:20px 24px 16px}
+.federation-modal .identity-editor>form>.error{flex-shrink:0;margin:0;padding:8px 24px}
+.federation-modal .identity-editor>form>.actions{flex-shrink:0;padding:12px 24px;border-top:1px solid #e5eaf2;margin:0;background:#fff}
+.federation-modal .actions button{min-height:44px}
+@media(max-width:760px){
+ .federation-modal .identity-editor>h2{padding:16px 16px 12px}
+ .federation-modal .identity-editor .federation-editor-fields{padding:16px}
+ .federation-modal .identity-editor>form>.error{padding:6px 16px}
+ .federation-modal .identity-editor>form>.actions{padding:12px 16px}
+ .federation-modal .actions button{flex:1;min-width:0;padding-inline:8px}
+}

@@ -1,0 +1,17 @@
+.modal.email-completion-modal{width:min(460px,calc(100vw - 28px));padding:0;overscroll-behavior:contain}
+.email-completion-modal .email-completion-form{padding:24px;display:flex;flex-direction:column;gap:12px}
+.email-completion-form h2,.email-completion-form p,.email-completion-form label{margin:0}
+.email-completion-description,.email-completion-hint{font-size:14px;line-height:1.6;color:#526479}
+.email-completion-required{font-size:13px;line-height:1.6;color:#475569;background:#f1f5f9;border-radius:8px;padding:10px 12px}
+.email-completion-form label{display:block;font-size:14px;min-width:0}
+.email-completion-form input{width:100%;min-width:0;min-height:44px;margin:6px 0 0}
+.email-completion-code{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;min-width:0}
+.email-completion-code button,.email-completion-form .actions button{min-height:44px;white-space:nowrap}
+.email-completion-form .actions{margin:6px 0 0;display:flex;gap:8px;flex-wrap:wrap}
+.email-completion-hint{font-size:12px}
+@media(max-width:480px){
+ .email-completion-modal .email-completion-form{padding:18px;gap:10px}
+ .email-completion-code{grid-template-columns:minmax(0,1fr)}
+ .email-completion-code button{justify-self:start}
+ .email-completion-form .actions button{flex:1;min-width:0;padding-inline:10px}
+}
