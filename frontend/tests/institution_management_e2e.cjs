@@ -167,6 +167,7 @@ async function main(){
  await retryTemplates.waitFor();
  check(await createTemplate.isDisabled(),'模板读取失败时不能创建模板');
  check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
+ await snap(t,'07-template-read-error');
  await t.unroute(templateListUrl,failTemplateRead);
  const [templateListResponse]=await Promise.all([
   t.waitForResponse(r=>r.url()===templateListUrl&&r.request().method()==='GET'),
@@ -188,6 +189,34 @@ async function main(){
  await t.getByText('新教学班已创建，考核以草稿状态保存。',{exact:true}).waitFor();
  check(sql("SELECT count(*) FROM classes WHERE owner_id='"+users.teacher+"' AND name='复制教学班 "+suffix+"'")==='1','template instantiates a new class');
  await snap(t,'09-template-list');
+ const archiveFilter=t.getByRole('checkbox',{name:'显示已归档模板',exact:true});
+ const archiveLabel=t.getByText('显示已归档模板',{exact:true});
+ for(const width of [320,390,1440]){
+  await t.setViewportSize({width,height:844});
+  const geometry=await archiveFilter.evaluate(el=>{
+   const label=el.closest('label'),box=el.getBoundingClientRect(),bounds=label.getBoundingClientRect();
+   const range=document.createRange();
+   range.setStartAfter(el);range.setEnd(label,label.childNodes.length);
+   const text=Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0);
+   return {boxWidth:box.width,boxHeight:box.height,labelHeight:bounds.height,textLines:text.length,textFits:text.every(r=>r.left>=box.right-1&&r.right<=bounds.right+1&&r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1),pageFits:document.documentElement.scrollWidth<=innerWidth+1};
+  });
+  check(geometry.boxWidth>=14&&geometry.boxWidth<=24&&geometry.boxHeight>=14&&geometry.boxHeight<=24&&Math.abs(geometry.boxWidth-geometry.boxHeight)<=2&&geometry.labelHeight>=44&&geometry.textLines===1&&geometry.textFits&&geometry.pageFits,'课程模板归档筛选布局 '+width+'px: '+JSON.stringify(geometry));
+  await archiveLabel.click();
+  check(await archiveFilter.isChecked(),'点击归档筛选标签可选中 '+width+'px');
+  await archiveLabel.click();
+  check(!await archiveFilter.isChecked(),'点击归档筛选标签可取消选中 '+width+'px');
+ }
+ const templateRow=t.getByRole('row').filter({hasText:'标准课程 '+suffix});
+ await templateRow.getByRole('button',{name:'归档',exact:true}).click();
+ await t.getByText('没有符合条件的模板。',{exact:true}).waitFor();
+ check(await templateRow.count()===0,'默认筛选隐藏已归档模板');
+ await archiveLabel.click();
+ await templateRow.getByRole('button',{name:'恢复',exact:true}).waitFor();
+ check(await templateRow.getByRole('button',{name:'使用模板',exact:true}).isDisabled(),'归档模板不能创建教学班');
+ await templateRow.getByRole('button',{name:'恢复',exact:true}).click();
+ await templateRow.getByRole('button',{name:'归档',exact:true}).waitFor();
+ await archiveLabel.click();
+ check(await templateRow.isVisible()&&await templateRow.getByRole('button',{name:'使用模板',exact:true}).isEnabled(),'恢复后的模板在默认筛选中可用');
  await tab(p,'教学报表');
  await p.getByRole('button',{name:'生成自定义报表',exact:true}).click();
  await p.getByLabel('名称',{exact:true}).fill('教学报告 '+suffix);
