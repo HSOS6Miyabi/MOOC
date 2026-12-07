@@ -161,8 +161,17 @@ async fn status(
     let size = row.get::<i64, _>("size") as u64;
     let chunks = size.div_ceil(PART_SIZE);
     let completed = row.get::<bool, _>("completed");
-    if completed && row.get::<Option<Uuid>, _>("asset_id").is_none() {
-        return Err(missing());
+    if completed {
+        let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
+        let available: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND recycle_at IS NULL)",
+        )
+        .bind(asset)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !available {
+            return Err(missing());
+        }
     }
     let received: Vec<u64> = if completed {
         (0..chunks).collect()
@@ -295,7 +304,7 @@ async fn proxy_part(
 }
 
 async fn existing_asset(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid) -> Result<Value> {
-    let asset:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1")
+    let asset:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1 AND recycle_at IS NULL")
         .bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
     Ok(asset)
 }

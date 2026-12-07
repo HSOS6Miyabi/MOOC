@@ -109,15 +109,19 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
         return Err(bad("题目编号过长"));
     }
     crate::domain::required(question, "prompt")?;
-    let points = question["points"].as_f64().unwrap_or(1.0);
+    let points = match &question["points"] {
+        Value::Null => 1.0,
+        value => value.as_f64().ok_or_else(|| bad("题目分值必须为数字"))?,
+    };
     if !points.is_finite() || points <= 0.0 || points > 1000.0 {
         return Err(bad("题目分值无效"));
     }
     question["points"] = json!(points);
-    let difficulty = question["difficulty"]
-        .as_str()
-        .unwrap_or("medium")
-        .to_string();
+    let difficulty = match &question["difficulty"] {
+        Value::Null => "medium",
+        value => value.as_str().ok_or_else(|| bad("题目难度无效"))?,
+    }
+    .to_string();
     if !["easy", "medium", "hard"].contains(&difficulty.as_str()) {
         return Err(bad("题目难度无效"));
     }
@@ -1471,9 +1475,7 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
                     && !answer.as_str().is_some_and(|v| {
                         question["options"]
                             .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|o| o["id"] == v)
+                            .is_some_and(|options| options.iter().any(|o| o["id"] == v))
                     })
                 {
                     return Err(bad("选择题答案无效"));
@@ -1486,9 +1488,7 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
                         !v.as_str().is_some_and(|v| {
                             question["options"]
                                 .as_array()
-                                .unwrap()
-                                .iter()
-                                .any(|o| o["id"] == v)
+                                .is_some_and(|options| options.iter().any(|o| o["id"] == v))
                         })
                     })
                 {
@@ -2560,6 +2560,28 @@ mod import_performance_tests {
         assert!(validate_files(&json!([{"name":"Main.java","content":"class Main {}"}])).is_ok());
         let mut question = json!({"id":"a","type":"java","prompt":"Implement","judge_mode":"junit","junit":[{"name":"A.java","content":"class A {}"}],"junit_classes":["A","A"]});
         assert!(validate_question(&mut question).is_err());
+    }
+
+    #[test]
+    fn question_validation_rejects_invalid_scalar_types() {
+        let mut question = json!({"id":"a","type":"open","prompt":"Explain","points":"5"});
+        assert!(validate_question(&mut question).is_err());
+        let mut question = json!({"id":"a","type":"open","prompt":"Explain","difficulty":true});
+        assert!(validate_question(&mut question).is_err());
+        let mut question = json!({"id":"a","type":"open","prompt":"Explain"});
+        assert!(validate_question(&mut question).is_ok());
+        assert_eq!(question["points"], json!(1.0));
+        assert_eq!(question["difficulty"], "medium");
+    }
+
+    #[test]
+    fn answer_validation_handles_invalid_saved_options() {
+        let questions = json!([
+            {"id":"a","type":"single"},
+            {"id":"b","type":"multiple","options":null}
+        ]);
+        assert!(validate_answers(&questions, &json!({"a":"A"})).is_err());
+        assert!(validate_answers(&questions, &json!({"b":["A"]})).is_err());
     }
 
     #[test]
