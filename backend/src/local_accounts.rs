@@ -444,6 +444,11 @@ async fn merge(
     .bind(target)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM profile_email_challenges WHERE user_id IN ($1,$2)")
+        .bind(source)
+        .bind(target)
+        .execute(&mut *tx)
+        .await?;
     // Every foreign key to users.id is transferred within the same transaction.
     // Unique constraints reject ambiguous overlapping records.
     let references: Vec<(String, String, String)> = sqlx::query_as("SELECT n.nspname::text,c.relname::text,a.attname::text FROM pg_constraint f JOIN pg_class c ON c.oid=f.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=f.conkey[1] WHERE f.contype='f' AND f.confrelid='users'::regclass AND cardinality(f.conkey)=1 ORDER BY n.nspname,c.relname,a.attname")

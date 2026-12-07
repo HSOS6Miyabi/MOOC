@@ -219,6 +219,7 @@ export type ApiPath =
   | "/me/mfa/verify/totp"
   | "/me/profile"
   | "/me/profile/avatar"
+  | "/me/profile/email"
   | "/media/encoders"
   | "/notifications"
   | "/notifications/{id}/read"
@@ -457,6 +458,7 @@ export interface ApiMethodMap {
   "/me/mfa/verify/totp": "POST";
   "/me/profile": "GET" | "PATCH";
   "/me/profile/avatar": "POST" | "DELETE";
+  "/me/profile/email": "POST";
   "/media/encoders": "GET";
   "/notifications": "GET";
   "/notifications/{id}/read": "POST";

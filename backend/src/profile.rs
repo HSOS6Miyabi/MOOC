@@ -36,14 +36,16 @@ pub fn routes() -> Router<Arc<App>> {
         )
 }
 
-const SELECT_PROFILE: &str = "SELECT jsonb_build_object('id',id,'username',username,'display_name',display_name,'email',email,'student_no',student_no,'department',department,'phone',phone,'bio',bio,'platform_role',platform_role,'identity_source',identity_source,'avatar_asset_id',avatar_asset_id) FROM users WHERE id=$1";
+const SELECT_PROFILE: &str = "SELECT jsonb_build_object('id',id,'username',username,'display_name',display_name,'email',email,'email_verified',email_verified_at IS NOT NULL,'student_no',student_no,'department',department,'phone',phone,'bio',bio,'platform_role',platform_role,'identity_source',identity_source,'avatar_asset_id',avatar_asset_id) FROM users WHERE id=$1";
 
 async fn profile(app: &App, user: Uuid) -> Result<Json<Value>> {
-    let value = sqlx::query_scalar(SELECT_PROFILE)
+    let mut value: Value = sqlx::query_scalar(SELECT_PROFILE)
         .bind(user)
         .fetch_optional(&app.db)
         .await?
         .ok_or_else(missing)?;
+    let status = crate::profile_completion::status(app, user).await?;
+    value["email_verification_required"] = json!(status.verification_required);
     Ok(Json(value))
 }
 
@@ -144,12 +146,20 @@ async fn update(
     if fields.is_empty() {
         return profile(app, target).await;
     }
+    let verification_required = !admin
+        && email.is_some()
+        && crate::profile_completion::status(app, target)
+            .await?
+            .verification_required;
     let mut tx = app.db.begin().await?;
-    let before: Value = sqlx::query_scalar(SELECT_PROFILE)
+    let before: Value = sqlx::query_scalar(&format!("{SELECT_PROFILE} FOR UPDATE"))
         .bind(target)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(missing)?;
+    if verification_required && email.as_deref() != before["email"].as_str() {
+        return Err(bad("请通过邮箱验证功能修改电子邮箱"));
+    }
     let updated = sqlx::query("UPDATE users SET display_name=COALESCE($2,display_name),email=COALESCE($3,email),student_no=COALESCE($4,student_no),department=COALESCE($5,department),phone=COALESCE($6,phone),bio=COALESCE($7,bio),profile_overrides=ARRAY(SELECT DISTINCT unnest(profile_overrides || $8::text[])) WHERE id=$1")
         .bind(target)
         .bind(name)

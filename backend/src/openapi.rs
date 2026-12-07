@@ -65,6 +65,7 @@ fn build() -> Value {
         ("/me/mfa/factors/{id}", "delete", "Identity"),
         ("/me/profile", "get patch", "Identity"),
         ("/me/profile/avatar", "post delete", "Identity"),
+        ("/me/profile/email", "post", "Identity"),
         ("/avatars/{id}", "get", "Identity"),
         ("/access-events", "get", "Identity"),
         ("/health", "get", "Service"),

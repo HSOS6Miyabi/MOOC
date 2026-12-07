@@ -43,6 +43,7 @@ mod notifications;
 mod openapi;
 mod process;
 mod profile;
+mod profile_completion;
 mod quality;
 mod rbac;
 mod recycle;

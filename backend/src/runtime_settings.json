@@ -205,6 +205,36 @@
     ]
   },
   {
+    "group": "identity",
+    "key": "SSO_PROFILE_COMPLETION",
+    "label": "SSO 用户资料补全",
+    "kind": "choice",
+    "default": "remind",
+    "help": "仅针对机构认证账号。每次刷新页面提醒尚未填写邮箱的用户；必须补全时，完成前无法访问业务功能。",
+    "options": [
+      {
+        "value": "off",
+        "label": "不要求"
+      },
+      {
+        "value": "remind",
+        "label": "只弹窗提醒"
+      },
+      {
+        "value": "required",
+        "label": "必须补全"
+      }
+    ]
+  },
+  {
+    "group": "identity",
+    "key": "SSO_EMAIL_VERIFICATION_REQUIRED",
+    "label": "SSO 邮箱验证",
+    "kind": "boolean",
+    "default": false,
+    "help": "启用后，机构认证账号的邮箱须通过邮件验证码验证。请先配置 SMTP 邮件服务。"
+  },
+  {
     "group": "integrations",
     "key": "DIFY_ALLOWED_BASE_URLS",
     "label": "Dify 许可地址",
