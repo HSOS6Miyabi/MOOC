@@ -44,7 +44,7 @@ pub async fn class_attachment_limit(app: &App, class: Uuid) -> Result<Option<u64
 }
 
 const EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt",
+    "avif", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt",
     "java", "txt", "zip",
 ];
 const ROLES: &[&str] = &["admin", "teacher", "student"];
@@ -187,7 +187,7 @@ impl Policy {
             .map(|(_, ext)| ext.to_ascii_lowercase())
             .unwrap_or_default();
         if !matches!(role, "admin" | "teacher")
-            && !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
+            && ext != "avif"
         {
             return Err(forbidden());
         }
@@ -1069,8 +1069,8 @@ mod tests {
     fn policy_defaults_and_validation() {
         let mut p = Policy::default();
         assert!(p.validate().is_ok());
-        assert!(p.upload("student", "a.PNG", 100).is_ok());
-        assert!(p.asset_upload("student", "a.PNG", 100).is_ok());
+        assert!(p.upload("student", "a.AVIF", 100).is_ok());
+        assert!(p.asset_upload("student", "a.AVIF", 100).is_ok());
         assert!(p.asset_upload("student", "a.pdf", 100).is_err());
         assert!(p.asset_upload("teacher", "a.pdf", 100).is_ok());
         assert!(p.upload("teacher", "a.exe", 100).is_err());

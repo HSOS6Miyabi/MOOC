@@ -10,59 +10,34 @@ use axum::{
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{ImageFormat, ImageReader, Limits};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{io::Cursor, sync::Arc};
+use std::sync::Arc;
 
-const PREFIX: &str = "data:image/webp;base64,";
+const PREFIX: &str = "data:image/avif;base64,";
 const MAX_BYTES: usize = 512 * 1024;
 
 pub fn normalize_image(value: &str, favicon: bool) -> Result<String> {
     if value.is_empty() {
         return Ok(String::new());
     }
-    let invalid = || bad("图片无效。请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图片");
-    let (mime, encoded) = value.split_once(',').ok_or_else(invalid)?;
-    if !matches!(
-        mime,
-        "data:image/png;base64" | "data:image/jpeg;base64" | "data:image/webp;base64"
-    ) || encoded.len() > MAX_BYTES.div_ceil(3) * 4
-    {
+    let invalid = || bad("请选择不超过 512 KiB 的 AVIF 图片");
+    let encoded = value.strip_prefix(PREFIX).ok_or_else(invalid)?;
+    if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
         return Err(invalid());
     }
     let bytes = STANDARD.decode(encoded).map_err(|_| invalid())?;
     if bytes.len() > MAX_BYTES {
         return Err(invalid());
     }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| invalid())?;
-    let expected = match mime {
-        "data:image/png;base64" => ImageFormat::Png,
-        "data:image/jpeg;base64" => ImageFormat::Jpeg,
-        _ => ImageFormat::WebP,
-    };
-    if reader.format() != Some(expected) {
-        return Err(invalid());
+    let metadata = crate::assets::validate_avif(&bytes).map_err(|_| invalid())?;
+    let maximum = if favicon { 128 } else { 512 };
+    if metadata["width"].as_u64().unwrap_or(0) > maximum
+        || metadata["height"].as_u64().unwrap_or(0) > maximum
+    {
+        return Err(bad("站点图片尺寸超出限制"));
     }
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode().map_err(|_| invalid())?;
-    let size = if favicon { 128 } else { 512 };
-    let image = image.thumbnail(size, size);
-    let mut output = Cursor::new(Vec::new());
-    image
-        .write_to(&mut output, ImageFormat::WebP)
-        .map_err(|_| invalid())?;
-    let output = output.into_inner();
-    if output.len() > MAX_BYTES {
-        return Err(bad("图片转换后超过 512 KiB，请减小图片尺寸"));
-    }
-    Ok(format!("{PREFIX}{}", STANDARD.encode(output)))
+    Ok(format!("{PREFIX}{}", STANDARD.encode(bytes)))
 }
 
 fn fallback(value: String, default: &str) -> String {
@@ -184,7 +159,7 @@ async fn asset(
         .decode(value.strip_prefix(PREFIX).ok_or_else(missing)?)
         .map_err(|_| missing())?;
     let mut headers = HeaderMap::new();
-    headers.insert("content-type", HeaderValue::from_static("image/webp"));
+    headers.insert("content-type", HeaderValue::from_static("image/avif"));
     headers.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
@@ -202,20 +177,9 @@ mod tests {
         assert!(normalize_image("https://example.org/logo.png", false).is_err());
         assert!(normalize_image("data:image/svg+xml;base64,PHN2Zy8+", false).is_err());
         assert!(normalize_image("data:image/png;base64,AAAA", false).is_err());
-        let image = image::DynamicImage::new_rgba8(1024, 256);
-        let mut bytes = Cursor::new(Vec::new());
-        image.write_to(&mut bytes, ImageFormat::Png).unwrap();
-        let value = format!(
-            "data:image/png;base64,{}",
-            STANDARD.encode(bytes.into_inner())
-        );
-        let normalized = normalize_image(&value, true).unwrap();
-        let bytes = STANDARD
-            .decode(normalized.strip_prefix(PREFIX).unwrap())
-            .unwrap();
-        assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::WebP);
-        let decoded = image::load_from_memory(&bytes).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (128, 32));
-        assert_eq!(decoded.to_rgba8().get_pixel(0, 0).0, [0, 0, 0, 0]);
+        let bytes = crate::assets::avif_fixture();
+        let value = format!("{PREFIX}{}", STANDARD.encode(&bytes));
+        assert_eq!(normalize_image(&value, false).unwrap(), value);
+        assert!(normalize_image(&value, true).is_err());
     }
 }

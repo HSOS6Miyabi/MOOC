@@ -91,7 +91,7 @@ async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Resu
         let policy = crate::security::load(app).await?;
         let limit = crate::security::class_attachment_limit(app, class).await?;
         let maximum = crate::security::effective_attachment_bytes(policy.upload_max_mib, limit, None);
-        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND media_type='image/webp' AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND media_type='image/avif' AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
             .bind(&out).bind(user.id).bind(maximum as i64).fetch_one(&app.db).await?;
         if available != out.len() as i64 {
             return Err(bad("图片不可用、超出附件大小限制或没有使用权限"));

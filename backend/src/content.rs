@@ -268,7 +268,7 @@ pub(crate) async fn validate_images_on<'e>(
         }
     }
     if !images.is_empty() {
-        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets a WHERE a.id=ANY($1) AND a.media_type='image/webp' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4))")
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets a WHERE a.id=ANY($1) AND a.media_type='image/avif' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4))")
             .bind(&images).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(executor).await?;
         if available != images.len() as i64 {
             return Err(bad("正文图片不可用或没有使用权限"));
