@@ -19,9 +19,9 @@ WITH requests AS (
  SELECT platform_role,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
  count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens FROM requests GROUP BY 1 ORDER BY requests DESC
 ), users AS (
- SELECT r.user_id,u.display_name,u.avatar_asset_id,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
+ SELECT r.user_id,u.display_name,u.username,u.avatar_asset_id,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
  count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
- FROM requests r LEFT JOIN public.users u ON u.id=r.user_id GROUP BY 1,2,3 ORDER BY requests DESC
+ FROM requests r LEFT JOIN public.users u ON u.id=r.user_id GROUP BY 1,2,3,4 ORDER BY requests DESC
 ), classes AS (
  SELECT r.class_id,c.name,count(*) AS requests,COALESCE(sum(total_tokens),0) AS tokens,
  count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_tokens
