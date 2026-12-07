@@ -1261,6 +1261,13 @@ async (sourcePage, capture = async () => {}) => {
     labStreamResponse.status() === 200 &&
     (await labAiRegion.innerText()).includes(labName),
     { payload: labConversationPayload, status: labStreamResponse.status() });
+  await labAiRegion.getByLabel('向 AI 提问').fill('Unsent laboratory question');
+  await student.getByRole('button', { name: '关闭 AI' }).click();
+  await student.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+  await student.getByRole('button', { name: '返回列表' }).click();
+  await student.getByRole('button', { name: '问 AI' }).click();
+  check('canceling navigation from a laboratory attempt retains the AI draft',await labAiRegion.getByLabel('向 AI 提问').inputValue()==='Unsent laboratory question');
+  await labAiRegion.getByLabel('向 AI 提问').clear();
   await student.getByRole('button', { name: '关闭 AI' }).click();
   await student.getByRole('button', { name: '返回列表' }).click();
   await student.waitForFunction(title => document.body.innerText.includes(title), labName);

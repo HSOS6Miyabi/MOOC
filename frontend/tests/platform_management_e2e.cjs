@@ -237,6 +237,28 @@ async function main(){
  "INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES ('"+fileItem+"','"+fileCollection+"','文件引用测试','document','"+fileId+"');"+
  "INSERT INTO item_revisions(item_id,revision,asset_id) VALUES ('"+fileItem+"',1,'"+fileId+"');"+
  "INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES ('"+taskId+"','probe','{}','queued','"+users.teacher+"',now()+interval '1 day');");
+ await tab(p,'教学班管理');
+ await p.getByPlaceholder('教学班、负责人、组织机构或学期').fill(className);
+ await p.getByRole('button',{name:'查询',exact:true}).click();
+ const classRow=p.getByRole('row').filter({hasText:className});
+ await classRow.waitFor();
+ const classDetailRoute='**/api/v1/classes/'+classId;
+ let releaseClass;
+ const classGate=new Promise(resolve=>{releaseClass=resolve;});
+ let receivedClass;
+ const classRequested=new Promise(resolve=>{receivedClass=resolve;});
+ const slowClass=async route=>{receivedClass();await classGate;await route.continue().catch(()=>{});};
+ await p.route(classDetailRoute,slowClass);
+ try{
+  await classRow.getByRole('button',{name:'进入教学班',exact:true}).click();
+  await classRequested;
+  await p.getByText('正在读取教学班…',{exact:true}).waitFor();
+  await tab(p,'运行概览');
+  await p.getByRole('heading',{name:'管理工作台',exact:true}).waitFor();
+  releaseClass();
+  await p.getByText('正在读取教学班…',{exact:true}).waitFor({state:'detached'});
+  check(await p.getByRole('heading',{name:'管理工作台',exact:true}).isVisible(),'navigation cancels an outstanding classroom request');
+ }finally{releaseClass();await p.unroute(classDetailRoute,slowClass);}
  await tab(p,'全站文件管理');
  await p.getByPlaceholder('文件名、编号、所有者').fill(fileId);
  await p.getByRole('button',{name:'查询',exact:true}).click();
@@ -476,6 +498,16 @@ async function main(){
  await tab(p,'知识库管理');
  await p.getByRole('heading',{name:'本地知识库索引',exact:true}).waitFor();
  await snap(p,'16-local-knowledge-index');
+ const knowledgeRoute=url=>url.pathname==='/api/v1/admin/knowledge';
+ const rejectKnowledge=route=>route.fulfill({status:503,json:{error:'知识库查询暂不可用'}});
+ await p.route(knowledgeRoute,rejectKnowledge);
+ await p.getByRole('button',{name:'刷新',exact:true}).click();
+ await p.getByText('知识库查询暂不可用',{exact:true}).waitFor();
+ check(await p.getByText('没有符合条件的文件。',{exact:true}).count()===0,'query failure is not shown as an empty knowledge index');
+ check(await p.getByRole('button',{name:/重建所选索引/}).isDisabled(),'stale knowledge rows cannot be reindexed after a failed query');
+ await p.unroute(knowledgeRoute,rejectKnowledge);
+ await p.getByRole('button',{name:'刷新',exact:true}).click();
+ await p.getByText('知识库查询暂不可用',{exact:true}).waitFor({state:'detached'});
  await tab(p,'Dify 知识库');
  await p.getByRole('heading',{name:'Dify 知识库状态',exact:true}).waitFor();
  await snap(p,'17-dify-knowledge-index');
