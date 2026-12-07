@@ -804,7 +804,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .academic-member-form { align-items:stretch; }
  .academic-member-form textarea { flex:1 1 100%; width:100%; }
  .academic-member-form select { flex:1 1 140px; }
- .academic-gradebook td:first-child,.academic-gradebook th:first-child { min-width:115px; max-width:140px; overflow-wrap:anywhere; }
+ .academic-gradebook td:first-child,.academic-gradebook th:first-child { min-width:clamp(148px,43vw,172px); max-width:190px; padding-inline:10px; overflow-wrap:anywhere; }
+ .academic-gradebook td:first-child .user-identity { gap:7px; }
 }
 
 .academic-member-select-all { display:inline-flex; align-items:center; margin:0; gap:8px; }
