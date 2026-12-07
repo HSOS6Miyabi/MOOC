@@ -1645,7 +1645,13 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByRole('tab',{name:'AI 教师工作台',exact:true}).click();
   await teacher.getByLabel('生成标题').waitFor({state:'visible'});
   check('teacher workbench fits mobile viewport',await teacher.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  check('all teacher navigation tabs fit the narrow screen',await teacher.locator('.tabs-wrap').first().locator('[role="tab"]').evaluateAll(tabs=>tabs.every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;})));
+  const teachingRail=teacher.getByRole('tablist',{name:'教学班功能',exact:true});
+  const teachingTabs=teachingRail.getByRole('tab');
+  for(const button of await teachingTabs.all()){
+    await button.scrollIntoViewIfNeeded();
+    check('classroom tab is reachable at mobile width: '+await button.innerText(),await button.evaluate(e=>{const r=e.getBoundingClientRect(),rail=e.closest('[role=tablist]').getBoundingClientRect();return r.left>=rail.left-1&&r.right<=rail.right+1&&rail.left>=0&&rail.right<=innerWidth+1&&document.documentElement.scrollWidth<=innerWidth+1;}));
+  }
+  await teachingRail.getByRole('tab',{selected:true}).scrollIntoViewIfNeeded();
   check('teaching tool selection uses a compact two-column mobile grid',await teacher.locator('.teaching-tool-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length===2));
   await capture(teacher,'56-mobile-teacher-workbench');
   await teacher.setViewportSize({width:1440,height:900});

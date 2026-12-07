@@ -92,8 +92,12 @@ async function main(){
   }
   browser=await chromium.launch({headless:true});
   const teacher=await classroom('teacher');
+  await teacher.route(url=>url.pathname==='/api/v1'+classPath+'/assistant-usage',route=>route.fulfill({status:503,json:{error:'Service unavailable'}}),{times:1});
   await tab(teacher,'AI 助教管理');
+  await teacher.locator('.assistant-center').getByRole('alert').waitFor();
   await tab(teacher,'助教设置');
+  await teacher.getByLabel('助教名称').waitFor();
+  check(await teacher.getByLabel('助教名称').isEnabled(),'settings remain editable when usage request fails');
   await teacher.getByLabel('助教名称').fill('Java 学习助教');
   await teacher.getByLabel('欢迎语').fill('欢迎来到 Java 课程，有问题请告诉我。');
   await teacher.getByLabel('课程教学要求').fill('结合当前课程内容，先解释概念，再提供调试提示。');
@@ -101,6 +105,10 @@ async function main(){
   await teacher.getByText('课程助教设置已保存。',{exact:true}).waitFor();
   await snap(teacher,'01-assistant-settings',1440,900,true);
   await teacher.getByLabel('助教名称').fill('未保存的名称');
+  const assistantSettingsTab=teacher.getByRole('tab',{name:'助教设置',exact:true});
+  teacher.once('dialog',d=>d.dismiss());
+  await assistantSettingsTab.press('Home');
+  check(await assistantSettingsTab.evaluate(e=>e===document.activeElement&&e.getAttribute('aria-selected')==='true'),'cancelled assistant tab navigation retains selection and focus');
   teacher.once('dialog',d=>d.dismiss());
   await tab(teacher,'多主体评价');
   check(await teacher.getByLabel('助教名称').inputValue()==='未保存的名称','assistant unsaved changes protected');
