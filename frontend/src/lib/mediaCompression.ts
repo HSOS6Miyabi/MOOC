@@ -13,6 +13,33 @@ function context(output:HTMLCanvasElement){
  const value=output.getContext('2d',{willReadFrequently:true});if(!value)throw new Error('无法处理图片。');
  value.imageSmoothingEnabled=true;value.imageSmoothingQuality='high';return value;
 }
+export async function fitAvif(width:number,height:number,maximum:number,preferLossless:boolean,encode:(quality:number,lossless?:boolean)=>Promise<Blob>,resize:(width:number,height:number)=>void,signal?:AbortSignal):Promise<Blob>{
+ if(!Number.isSafeInteger(maximum)||maximum<1)throw new Error('附件大小限制无效。');
+ for(let scale=0;scale<10;scale++){
+  abort(signal);
+  resize(width,height);
+  if(preferLossless&&scale===0){
+   const lossless=await encode(100,true);
+   if(lossless.size<=maximum)return lossless;
+  }
+  const high=await encode(95);
+  if(high.size<=maximum)return high;
+  const low=await encode(25);
+  if(low.size<=maximum){
+   let best=low,lo=25,hi=95;
+   while(hi-lo>5){
+    const middle=Math.floor((lo+hi)/2),candidate=await encode(middle);
+    if(candidate.size<=maximum){lo=middle;best=candidate;}else hi=middle;
+   }
+   return best;
+  }
+  if(width===1&&height===1)break;
+  const ratio=Math.min(.8,Math.max(.35,Math.sqrt(maximum/low.size)*.9));
+  width=Math.max(1,Math.floor(width*ratio));
+  height=Math.max(1,Math.floor(height*ratio));
+ }
+ throw new Error(`AVIF 图片压缩后仍超过 ${maximum/MIB} MiB。`);
+}
 export async function encodeCanvasAvif(source:HTMLCanvasElement,maximum:number,preferLossless=false,signal?:AbortSignal):Promise<Blob>{
  abort(signal);
  if(!Number.isSafeInteger(maximum)||maximum<1)throw new Error('附件大小限制无效。');
@@ -36,30 +63,9 @@ export async function encodeCanvasAvif(source:HTMLCanvasElement,maximum:number,p
   });
  }
  try{
-  for(let scale=0;scale<10;scale++){
-   abort(signal);
-   context(output).drawImage(source,0,0,output.width,output.height);
-   if(preferLossless&&scale===0){
-    const lossless=await encode(100,true);
-    if(lossless.size<=maximum)return lossless;
-   }
-   const high=await encode(95);
-   if(high.size<=maximum)return high;
-   const low=await encode(25);
-   if(low.size<=maximum){
-    let best=low,lo=25,hi=95;
-    while(hi-lo>5){
-     const middle=Math.floor((lo+hi)/2),candidate=await encode(middle);
-     if(candidate.size<=maximum){lo=middle;best=candidate;}else hi=middle;
-    }
-    return best;
-   }
-   if(output.width===1&&output.height===1)break;
-   const ratio=Math.min(.8,Math.max(.35,Math.sqrt(maximum/low.size)*.9));
-   output.width=Math.max(1,Math.floor(output.width*ratio));
-   output.height=Math.max(1,Math.floor(output.height*ratio));
-  }
-  throw new Error(`AVIF 图片压缩后仍超过 ${maximum/MIB} MiB。`);
+  return await fitAvif(source.width,source.height,maximum,preferLossless,encode,(width,height)=>{
+   output.width=width;output.height=height;context(output).drawImage(source,0,0,width,height);
+  },signal);
  }finally{worker.terminate();output.width=output.height=0;}
 }
 export async function compressImage(file:File,maximum:number,preferLossless=false,signal?:AbortSignal,maxDimension=16383):Promise<File>{

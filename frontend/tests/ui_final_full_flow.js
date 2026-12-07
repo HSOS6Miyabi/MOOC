@@ -671,7 +671,7 @@ async (sourcePage, capture = async () => {}) => {
     }
     await route.continue();
   };
-  await student.route('**/api/v1/assets', interruptImageUpload);
+  await student.route(/\/api\/v1\/assets(?:\?.*)?$/, interruptImageUpload);
   expectingStudentUploadConnectionReset = true;
   await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(retryImagePayload);
   const retryPendingImage = student.locator('.pending-image').filter({ hasText: retryImagePayload.name });
@@ -683,7 +683,7 @@ async (sourcePage, capture = async () => {}) => {
   expectingStudentUploadConnectionReset = false;
   check('discussion image upload exposes retry after a connection failure',
     (await retryPendingImage.innerText()).includes('上传连接中断，请重试'));
-  await student.unroute('**/api/v1/assets', interruptImageUpload);
+  await student.unroute(/\/api\/v1\/assets(?:\?.*)?$/, interruptImageUpload);
   const retryUploadResponsePromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === '/api/v1/assets' &&
@@ -717,7 +717,7 @@ async (sourcePage, capture = async () => {}) => {
       await route.fulfill({ response }).catch(() => {});
     } finally { removedFinished(); }
   };
-  await student.route('**/api/v1/assets', delayRemovedUpload);
+  await student.route(/\/api\/v1\/assets(?:\?.*)?$/, delayRemovedUpload);
   try {
     await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(removedPayload);
     const removedPending = student.locator('.pending-image').filter({ hasText: removedPayload.name });
@@ -732,7 +732,7 @@ async (sourcePage, capture = async () => {}) => {
       await student.locator('img[alt="待发布图片"]').count() === 0);
   } finally {
     allowRemovedResponse();
-    await student.unroute('**/api/v1/assets', delayRemovedUpload);
+    await student.unroute(/\/api\/v1\/assets(?:\?.*)?$/, delayRemovedUpload);
   }
 
   const pngPayloads = [
