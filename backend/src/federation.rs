@@ -78,7 +78,11 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
             }
         }
         "oauth2" => {
-            for key in ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"] {
+            for key in [
+                "authorization_endpoint",
+                "token_endpoint",
+                "userinfo_endpoint",
+            ] {
                 endpoint(required(settings, key)?)?;
             }
             required(settings, "client_id")?;
@@ -92,9 +96,10 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
                 "scope",
             ] {
                 if let Some(value) = settings.get(key) {
-                    if !value.as_str().is_some_and(|s| {
-                        s.len() <= 1024 && !s.chars().any(char::is_control)
-                    }) {
+                    if !value
+                        .as_str()
+                        .is_some_and(|s| s.len() <= 1024 && !s.chars().any(char::is_control))
+                    {
                         return Err(bad("OAuth 2.0 属性映射或授权范围无效"));
                     }
                 }
@@ -578,7 +583,9 @@ fn oauth2_identity(settings: &Value, profile: &Value) -> Result<IdentityFields> 
         mapped_claim(settings, profile, key, default)
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control))
+            .filter(|s| {
+                !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control)
+            })
     };
     let username = text("username_field", "username")
         .unwrap_or(&subject)
@@ -671,7 +678,10 @@ async fn callback(
             return Err(forbidden());
         }
         let access_token = required(&token, "access_token")?;
-        if access_token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        if access_token
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+        {
             return Err(forbidden());
         }
         let response = http
@@ -737,8 +747,9 @@ async fn callback(
     if current.revision != source.revision || !current.enabled {
         return Err(forbidden());
     }
-    let user = crate::identity::upsert_account(&app, &account, &namespace, &label, attrs, "refresh")
-        .await?;
+    let user =
+        crate::identity::upsert_account(&app, &account, &namespace, &label, attrs, "refresh")
+            .await?;
     if let Some(email) = verified_email {
         sqlx::query("UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()) WHERE id=$1 AND email=$2")
             .bind(user.id)
