@@ -8,7 +8,8 @@
 - 考核编辑和课程知识库在切换页面或替换未保存内容前确认；保存期间限制重复提交与内容修改，题目附件上传期间限制保存和移除操作。附件上传在编辑器卸载时取消。
 - JUnit 测试类名保留输入过程中的换行，入口类支持清空后重新输入。知识库检索结果随检索词更新，问答及资料清单读取失败后可以重试。
 - 学生画像分行展示姓名和学号，生成教学建议时保持按钮文字清晰可读。
-- 测试入口：`frontend/tests/visual_extra.cjs`。状态：待完整流程测试与合并，参见 [PR #97](https://github.com/HSOS6Miyabi/MOOC/pull/97)。
+- 课程模板与 AI 教师工作台区分列表读取失败和空列表，支持重试；保存、生成、应用及归档期间限制重复操作和页面切换，模板编辑支持未保存修改确认。
+- 测试入口：`frontend/tests/visual_extra.cjs`、`frontend/tests/institution_management_e2e.cjs`。状态：待完整流程测试与合并，参见 [PR #97](https://github.com/HSOS6Miyabi/MOOC/pull/97)。
 
 ## 后端权限与学习记录一致性（2026-12-07）
 

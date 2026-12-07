@@ -126,8 +126,15 @@ async function main(){
  await p.getByRole('button',{name:'取消',exact:true}).click();
  await snap(p,'06-identity-list');
  const teacher=await open('teacher'),t=teacher.page;
+ await t.route('**/api/v1/course-templates',route=>route.abort(),{times:1});
  await t.getByRole('button',{name:'课程模板',exact:true}).click();
+ await t.getByRole('button',{name:'重新读取模板',exact:true}).waitFor();
+ check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
+ await t.getByRole('button',{name:'重新读取模板',exact:true}).click();
+ await t.getByRole('button',{name:'创建模板',exact:true}).waitFor();
+
  await t.getByRole('button',{name:'创建模板',exact:true}).click();
+ check(await t.getByRole('button',{name:'保存模板',exact:true}).isDisabled(),'空模板名称及来源禁用保存');
  await t.getByLabel('模板名称',{exact:true}).fill('标准课程 '+suffix);
  await t.getByLabel('来源教学班',{exact:true}).selectOption(classId);
  await t.getByLabel('说明',{exact:true}).fill('保留教学资源及考核配置');
