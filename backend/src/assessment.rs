@@ -458,7 +458,8 @@ async fn normalize_attachments(
     let course_limit = crate::security::class_attachment_limit(app, class).await?;
     for question in questions.iter_mut() {
         let limit = crate::security::attachment_limit(&question["attachment_max_mib"])?;
-        let maximum = crate::security::effective_attachment_bytes(policy.upload_max_mib, course_limit, limit);
+        let maximum =
+            crate::security::effective_attachment_bytes(policy.upload_max_mib, course_limit, limit);
         for attachment in question
             .get_mut("attachments")
             .and_then(Value::as_array_mut)
@@ -2368,11 +2369,23 @@ async fn import_code(
         return Err(forbidden());
     }
     let questions: Value = row.get("questions");
-    let question = questions.as_array().unwrap().iter().find(|q| q["id"] == context.question_id && q["type"] == "java").ok_or_else(|| bad("编程题不存在"))?;
-    let class: Uuid = sqlx::query_scalar("SELECT class_id FROM assessments WHERE id=$1").bind(row.get::<Uuid, _>("assessment_id")).fetch_one(&app.db).await?;
+    let question = questions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["id"] == context.question_id && q["type"] == "java")
+        .ok_or_else(|| bad("编程题不存在"))?;
+    let class: Uuid = sqlx::query_scalar("SELECT class_id FROM assessments WHERE id=$1")
+        .bind(row.get::<Uuid, _>("assessment_id"))
+        .fetch_one(&app.db)
+        .await?;
     let course_limit = crate::security::class_attachment_limit(&app, class).await?;
     let mut policy = policy;
-    let maximum = crate::security::effective_attachment_bytes(policy.upload_max_mib, course_limit, crate::security::attachment_limit(&question["attachment_max_mib"])?);
+    let maximum = crate::security::effective_attachment_bytes(
+        policy.upload_max_mib,
+        course_limit,
+        crate::security::attachment_limit(&question["attachment_max_mib"])?,
+    );
     policy.upload_max_mib = maximum / crate::security::MIB;
     let mut files = Vec::new();
     let mut total = 0;

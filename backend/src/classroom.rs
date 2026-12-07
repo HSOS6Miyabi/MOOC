@@ -49,7 +49,10 @@ async fn update(
     }
     let description = optional_field::<String>(&body, "description")?;
     let archived = optional_field::<bool>(&body, "archived")?;
-    let attachment_limit = body.get("attachment_max_mib").map(crate::security::attachment_limit).transpose()?;
+    let attachment_limit = body
+        .get("attachment_max_mib")
+        .map(crate::security::attachment_limit)
+        .transpose()?;
     let mut tx = app.db.begin().await?;
     let before: Value =
         sqlx::query_scalar("SELECT to_jsonb(classes) FROM classes WHERE id=$1 FOR UPDATE")

@@ -66,7 +66,9 @@ async fn list(
  .bind(class).bind(&context.target_kind).bind(context.item_id).bind(context.limit.unwrap_or(100).clamp(1,200)).bind(context.offset.unwrap_or(0).max(0)).fetch_all(&app.db).await?;
     let policy = crate::security::load(&app).await?;
     let limit = crate::security::class_attachment_limit(&app, class).await?;
-    Ok(Json(json!({"items":rows,"attachment_max_bytes":crate::security::effective_attachment_bytes(policy.upload_max_mib,limit,None)})))
+    Ok(Json(
+        json!({"items":rows,"attachment_max_bytes":crate::security::effective_attachment_bytes(policy.upload_max_mib,limit,None)}),
+    ))
 }
 
 async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Result<Vec<Uuid>> {
@@ -90,7 +92,8 @@ async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Resu
     if !out.is_empty() {
         let policy = crate::security::load(app).await?;
         let limit = crate::security::class_attachment_limit(app, class).await?;
-        let maximum = crate::security::effective_attachment_bytes(policy.upload_max_mib, limit, None);
+        let maximum =
+            crate::security::effective_attachment_bytes(policy.upload_max_mib, limit, None);
         let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND (media_type='image/avif' OR media_type NOT LIKE 'image/%') AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
             .bind(&out).bind(user.id).bind(maximum as i64).fetch_one(&app.db).await?;
         if available != out.len() as i64 {

@@ -171,7 +171,14 @@ async fn start(
     }
     let policy = crate::security::load(&app).await?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
-    crate::security::check_scoped_upload(&policy, &user.platform_role, name, size as u64, class, maximum)?;
+    crate::security::check_scoped_upload(
+        &policy,
+        &user.platform_role,
+        name,
+        size as u64,
+        class,
+        maximum,
+    )?;
     let chunks = (size + CHUNK - 1) / CHUNK;
     let id = Uuid::new_v4();
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();

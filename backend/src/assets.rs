@@ -68,7 +68,14 @@ async fn upload(
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
-        crate::security::check_scoped_upload(&policy, &user.platform_role, &filename, 1, class, maximum)?;
+        crate::security::check_scoped_upload(
+            &policy,
+            &user.platform_role,
+            &filename,
+            1,
+            class,
+            maximum,
+        )?;
         let mut bytes = Vec::new();
         while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
             crate::security::check_scoped_upload(
@@ -92,7 +99,14 @@ async fn upload(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    crate::security::check_scoped_upload(&policy, &user.platform_role, &filename, bytes.len() as u64, class, maximum)?;
+    crate::security::check_scoped_upload(
+        &policy,
+        &user.platform_role,
+        &filename,
+        bytes.len() as u64,
+        class,
+        maximum,
+    )?;
     let image = extension == "avif";
     let (data, extension, media_type, meta) = if image {
         let runtime = crate::runtime_settings::load(&app).await?;
@@ -269,7 +283,8 @@ fn avif_tool(
 ) -> anyhow::Result<Vec<u8>> {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
-    let mut command = Command::new(std::env::var_os(environment).unwrap_or_else(|| executable.into()));
+    let mut command =
+        Command::new(std::env::var_os(environment).unwrap_or_else(|| executable.into()));
     command.args(args).arg(path);
     if !output {
         command.args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]);
@@ -277,7 +292,11 @@ fn avif_tool(
     let mut child = command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .stdout(if output { Stdio::piped() } else { Stdio::null() })
+        .stdout(if output {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -298,21 +317,45 @@ fn avif_tool(
 pub fn validate_avif(bytes: &[u8]) -> anyhow::Result<Value> {
     use std::io::Write;
     anyhow::ensure!(bytes.len() <= 20 * 1024 * 1024, "图片不能超过 20 MiB");
-    anyhow::ensure!(bytes.len() >= 16 && &bytes[4..8] == b"ftyp", "图片必须是 AVIF");
+    anyhow::ensure!(
+        bytes.len() >= 16 && &bytes[4..8] == b"ftyp",
+        "图片必须是 AVIF"
+    );
     let box_size = u32::from_be_bytes(bytes[0..4].try_into()?) as usize;
-    anyhow::ensure!(box_size >= 16 && box_size <= bytes.len() && box_size % 4 == 0, "AVIF 文件头无效");
+    anyhow::ensure!(
+        box_size >= 16 && box_size <= bytes.len() && box_size % 4 == 0,
+        "AVIF 文件头无效"
+    );
     let brands = std::iter::once(&bytes[8..12]).chain(bytes[16..box_size].chunks_exact(4));
     let brands: Vec<_> = brands.collect();
-    anyhow::ensure!(brands.iter().any(|brand| *brand == b"avif") && !brands.iter().any(|brand| *brand == b"avis"), "仅接受静态 AVIF 图片");
-    let temp = TemporaryAvif(std::env::temp_dir().join(format!("smartcourse-{}.avif", Uuid::new_v4())));
+    anyhow::ensure!(
+        brands.iter().any(|brand| *brand == b"avif")
+            && !brands.iter().any(|brand| *brand == b"avis"),
+        "仅接受静态 AVIF 图片"
+    );
+    let temp =
+        TemporaryAvif(std::env::temp_dir().join(format!("smartcourse-{}.avif", Uuid::new_v4())));
     {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp.0)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp.0)?;
         file.write_all(bytes)?;
     }
     let probe = avif_tool(
         "ffprobe",
         "FFPROBE_PATH",
-        &["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height", "-of", "json", "-i"],
+        &[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height",
+            "-of",
+            "json",
+            "-i",
+        ],
         &temp.0,
         true,
     )?;
@@ -321,11 +364,21 @@ pub fn validate_avif(bytes: &[u8]) -> anyhow::Result<Value> {
     let width = stream["width"].as_u64().unwrap_or(0);
     let height = stream["height"].as_u64().unwrap_or(0);
     anyhow::ensure!(
-        stream["codec_name"] == "av1" && width > 0 && height > 0
-            && width <= 16_383 && height <= 16_383 && width * height <= 32_000_000,
+        stream["codec_name"] == "av1"
+            && width > 0
+            && height > 0
+            && width <= 16_383
+            && height <= 16_383
+            && width * height <= 32_000_000,
         "AVIF 图片尺寸或像素数量超出限制"
     );
-    avif_tool("ffmpeg", "FFMPEG_PATH", &["-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i"], &temp.0, false)?;
+    avif_tool(
+        "ffmpeg",
+        "FFMPEG_PATH",
+        &["-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i"],
+        &temp.0,
+        false,
+    )?;
     Ok(json!({"width":width,"height":height}))
 }
 
