@@ -142,6 +142,10 @@ async function main(){
  for(const width of [320,1440]){
   await p.setViewportSize({width,height:844});
   check(await oauthDialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&Array.from(d.querySelectorAll('input,select,button')).every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;})),'OAuth source dialog fits '+width+'px viewport');
+  check(await oauthDialog.evaluate(d=>Array.from(d.querySelectorAll('.actions button')).every(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1&&r.height>=40;})),'OAuth save and cancel remain visible at '+width+'px');
+  const fields=oauthDialog.locator('fieldset');await fields.evaluate(el=>el.scrollTop=el.scrollHeight);
+  check(await oauthDialog.getByLabel('邮箱属性',{exact:true}).evaluate(e=>{const r=e.getBoundingClientRect(),f=e.closest('fieldset').getBoundingClientRect();return r.top>=f.top-1&&r.bottom<=f.bottom+1;}),'OAuth field mappings remain reachable at '+width+'px');
+  await fields.evaluate(el=>el.scrollTop=0);
  }
  await snap(p,'oauth-source');
  await p.getByRole('button',{name:'保存认证源',exact:true}).click();

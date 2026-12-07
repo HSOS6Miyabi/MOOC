@@ -177,6 +177,8 @@ $studentUserSql = ConvertTo-SqlLiteral $studentUser
 $studentNoSql = ConvertTo-SqlLiteral $studentNo
 $teacherNameSql = ConvertTo-SqlLiteral "UI E2E Teacher $suffix"
 $studentNameSql = ConvertTo-SqlLiteral "UI E2E Student $suffix"
+$teacherEmailSql = ConvertTo-SqlLiteral "$teacherUser@example.test"
+$studentEmailSql = ConvertTo-SqlLiteral "$studentUser@example.test"
 $teacherIdSql = ConvertTo-SqlLiteral $teacherId
 $studentIdSql = ConvertTo-SqlLiteral $studentId
 $teacherSessionSql = ConvertTo-SqlLiteral $teacherSession
@@ -184,9 +186,9 @@ $studentSessionSql = ConvertTo-SqlLiteral $studentSession
 $adminSessionSql = ConvertTo-SqlLiteral $adminSession
 $setupSql = @"
 BEGIN;
-INSERT INTO users(id,username,display_name,platform_role,external_id,student_no) VALUES
-($teacherIdSql,$teacherUserSql,$teacherNameSql,'teacher',$teacherUserSql,''),
-($studentIdSql,$studentUserSql,$studentNameSql,'student',$studentUserSql,$studentNoSql);
+INSERT INTO users(id,username,display_name,platform_role,external_id,student_no,email) VALUES
+($teacherIdSql,$teacherUserSql,$teacherNameSql,'teacher',$teacherUserSql,'',$teacherEmailSql),
+($studentIdSql,$studentUserSql,$studentNameSql,'student',$studentUserSql,$studentNoSql,$studentEmailSql);
 INSERT INTO sessions(token,user_id,expires_at) VALUES
 ($teacherSessionSql,$teacherIdSql,now()+interval '8 hours'),
 ($studentSessionSql,$studentIdSql,now()+interval '8 hours'),
