@@ -25,8 +25,8 @@ type Member={id:string;username:string;display_name:string;avatar_asset_id?:stri
 type Invite={token:string;enabled:boolean;expires_at:string|null;approval:boolean;uses:number;max_uses:number|null};
 import DelegatedClassroom from './DelegatedClassroom';
 
-type SettingsDraft=Pick<ClassroomInfo,'name'|'description'|'archived'>;
-type ClassroomInfo={id:string;name:string;description:string;archived:boolean;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;my_role?:string;permissions?:string[];organization_id?:string|null;period_id?:string|null};
+type SettingsDraft=Pick<ClassroomInfo,'name'|'description'|'archived'|'attachment_max_mib'>;
+type ClassroomInfo={id:string;name:string;description:string;archived:boolean;attachment_max_mib?:number|null;upload_max_mib?:number;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;my_role?:string;permissions?:string[];organization_id?:string|null;period_id?:string|null};
 function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssessmentId,initialInsightsTab,backLabel='返回教学班',onDirtyChange}:{classroom:ClassroomInfo;userId:string;admin:boolean;onBack:()=>void;initialTab?:string;initialAssessmentId?:string;initialInsightsTab?:'alerts';backLabel?:string;onDirtyChange?:(dirty:boolean)=>void}){
  const [info,setInfo]=useState(classroom),[requestedTab,setTab]=useState(initialTab??'content'),[assessmentTarget,setAssessmentTarget]=useState(initialAssessmentId??''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[collections,setCollections]=useState<Collection[]>([]),[available,setAvailable]=useState<Collection[]>([]),[selected,setSelected]=useState<Collection|null>(null),[courses,setCourses]=useState<Course[]>([]),[course,setCourse]=useState<Course|null>(null),[members,setMembers]=useState<Member[]>([]),[invites,setInvites]=useState<Invite[]>([]),[memberName,setMemberName]=useState(''),[memberRole,setMemberRole]=useState('student'),[collectionId,setCollectionId]=useState(''),[inviteSettings,setInviteSettings]=useState({approval:false,max_uses:'',expires_at:''});
  const [selectedMembers,setSelectedMembers]=useState<string[]>([]),[memberBusy,setMemberBusy]=useState(false);
@@ -42,8 +42,8 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  const navigation=useContext(NavigationGuardContext);
  useEffect(()=>navigation.register(()=>!settingsLock.current&&!classMutationLock.current&&!memberBusy),[navigation,memberBusy]);
  const changeDirty=useCallback((value:boolean)=>setChildDirty(value),[]);
- const settings=settingsDraft??{name:info.name,description:info.description,archived:info.archived};
- const settingsDirty=!!settingsDraft&&(settingsDraft.name!==info.name||settingsDraft.description!==info.description||settingsDraft.archived!==info.archived);
+ const settings=settingsDraft??{name:info.name,description:info.description,archived:info.archived,attachment_max_mib:info.attachment_max_mib??null};
+ const settingsDirty=!!settingsDraft&&(settingsDraft.name!==info.name||settingsDraft.description!==info.description||settingsDraft.archived!==info.archived||(settingsDraft.attachment_max_mib??null)!==(info.attachment_max_mib??null));
  const dirty=childDirty||settingsDirty||settingsBusy;
  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
  const canNavigate=()=>navigation.check()&&!settingsBusy&&(!dirty||window.confirm('当前页面有未保存的修改，是否放弃？'));
@@ -104,7 +104,7 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  {tab==='settings'&&manage&&<ClassAcademicSettings key={`academic:${info.id}`} classroom={info} owner={admin||info.owner_id===userId} onChange={()=>void load()} onBack={onBack}/>}
  {tab==='settings'&&manage&&<ModuleSettings classId={info.id}/>}
  {tab==='settings'&&manage&&featureEnabled('assistant')&&<DifySettings key={`dify:${info.id}`} classId={info.id}/>}
- {tab==='settings'&&manage&&<Panel title="教学班设置"><form onSubmit={saveSettings}><label>名称<input required disabled={settingsBusy} value={settings.name} onChange={e=>setSettingsDraft({...settings,name:e.target.value})}/></label><label>介绍<textarea rows={5} disabled={settingsBusy} value={settings.description} onChange={e=>setSettingsDraft({...settings,description:e.target.value})}/></label><label className="checkbox"><input type="checkbox" disabled={settingsBusy} checked={settings.archived} onChange={e=>setSettingsDraft({...settings,archived:e.target.checked})}/>归档教学班</label><button type="submit" disabled={settingsBusy||!settingsDirty||!settings.name.trim()}><Settings size={16}/>{settingsBusy?'正在保存…':'保存设置'}</button></form></Panel>}
+ {tab==='settings'&&manage&&<Panel title="教学班设置"><form onSubmit={saveSettings}><label>名称<input required disabled={settingsBusy} value={settings.name} onChange={e=>setSettingsDraft({...settings,name:e.target.value})}/></label><label>介绍<textarea rows={5} disabled={settingsBusy} value={settings.description} onChange={e=>setSettingsDraft({...settings,description:e.target.value})}/></label><label>单个附件大小限制（MiB，留空继承系统设置）<input type="number" min={1} max={8192} step={1} disabled={settingsBusy} value={settings.attachment_max_mib??''} onChange={e=>setSettingsDraft({...settings,attachment_max_mib:e.target.value===''?null:Number(e.target.value)})}/></label>{info.upload_max_mib!==undefined&&<p className="attachment-limit-hint muted">系统上限 {info.upload_max_mib} MiB，实际限制 {Math.min(info.upload_max_mib,settings.attachment_max_mib??Infinity)} MiB。适用于讨论区和本教学班题目附件。</p>}<label className="checkbox"><input type="checkbox" disabled={settingsBusy} checked={settings.archived} onChange={e=>setSettingsDraft({...settings,archived:e.target.checked})}/>归档教学班</label><button type="submit" disabled={settingsBusy||!settingsDirty||!settings.name.trim()}><Settings size={16}/>{settingsBusy?'正在保存…':'保存设置'}</button></form></Panel>}
  {featureEnabled('assistant')&&tab!=='assessments'&&<AskAI classId={info.id} itemId={tab==='content'?course?.id:undefined} userId={userId}/>}
  </>;
 }

@@ -59,7 +59,7 @@ GitHub Actions 复用 Cargo、pnpm、Playwright、Docker Buildx 和 Release 下�
 - `backend/src/api.rs`、`backend/src/auth.rs`：接口组合、写请求来源、安全考试访问限制及访问状态 SSE。
 - `backend/src/content.rs`：共享集合、课程/资料、分层资料目录、修订。
 - `backend/src/storage.rs`：统一文件存储接口、相对存储键校验及媒体工具本地路径解析。
-- `backend/src/assets.rs`、`media.rs`：上传、WebP、Office、视频处理及媒体任务。
+- `backend/src/assets.rs`、`media.rs`：上传、AVIF、Office、视频处理及媒体任务。
 - `backend/src/assessment.rs`：题目、作答、提交、成绩和安全考试名单。
 - `backend/src/judging.rs`、`quality.rs`、`similarity.rs`：Java 执行、质量审阅、教师计分权重和相似位置。
 - `backend/src/assistant.rs`、`llm.rs`、`settings.rs`：AI 助教、带位置的资料引用、模型接口与管理员持久模型配置。

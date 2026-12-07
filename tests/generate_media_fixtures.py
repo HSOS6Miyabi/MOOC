@@ -66,11 +66,11 @@ def make_xlsx(path: Path) -> None:
     workbook.save(path)
 
 
-def make_transparent_png(path: Path) -> None:
+def make_transparent_avif(path: Path) -> None:
     image = Image.new("RGBA", (48, 48), (0, 0, 0, 0))
     drawing = ImageDraw.Draw(image)
     drawing.rectangle((12, 12, 35, 35), fill=(20, 115, 220, 255))
-    image.save(path, format="PNG")
+    image.save(path, format="AVIF", quality=95)
 
 
 def make_fixtures(output: Path) -> None:
@@ -78,13 +78,13 @@ def make_fixtures(output: Path) -> None:
     make_docx(output / "sample.docx")
     make_pptx(output / "sample.pptx")
     make_xlsx(output / "sample.xlsx")
-    make_transparent_png(output / "transparent.png")
+    make_transparent_avif(output / "transparent.avif")
     (output / "invalid.docx").write_bytes(b"This is a synthetic invalid DOCX fixture.\n")
     manifest = {
         "docx": {"file": "sample.docx", "expected_text": "课程资料转换测试"},
         "pptx": {"file": "sample.pptx", "expected_text": "课程演示转换测试"},
         "xlsx": {"file": "sample.xlsx", "expected_text": "课程表格转换测试"},
-        "image": {"file": "transparent.png", "width": 48, "height": 48},
+        "image": {"file": "transparent.avif", "width": 48, "height": 48},
         "invalid_document": {"file": "invalid.docx"},
     }
     (output / "manifest.json").write_text(
@@ -182,17 +182,17 @@ def is_chinese_font_name(name: str) -> bool:
     )
 
 
-def check_webp(path: Path) -> None:
+def check_avif(path: Path) -> None:
     with Image.open(path) as image:
-        if image.format != "WEBP":
-            raise RuntimeError(f"Expected WEBP, received {image.format!r}")
+        if image.format != "AVIF":
+            raise RuntimeError(f"Expected AVIF, received {image.format!r}")
         alpha = image.convert("RGBA").getchannel("A")
         extrema = alpha.getextrema()
         if extrema[0] != 0 or extrema[1] != 255:
             raise RuntimeError(f"Expected transparent and opaque pixels, received {extrema}")
         if image.size != (48, 48):
             raise RuntimeError(f"Expected 48x48 image, received {image.size}")
-    print(f"PASS WebP keeps transparent pixels and 48x48 dimensions in {path.name}")
+    print(f"PASS AVIF keeps transparent pixels and 48x48 dimensions in {path.name}")
 
 
 def main() -> None:
@@ -207,8 +207,8 @@ def main() -> None:
     pdf.add_argument("--manifest", type=Path, required=True)
     pdf.add_argument("--kind", choices=("docx", "pptx", "xlsx"), required=True)
 
-    webp = subparsers.add_parser("check-webp")
-    webp.add_argument("path", type=Path)
+    avif = subparsers.add_parser("check-avif")
+    avif.add_argument("path", type=Path)
 
     args = parser.parse_args()
     if args.command == "build":
@@ -216,8 +216,8 @@ def main() -> None:
         print(f"Created synthetic fixtures in {args.output}")
     elif args.command == "check-pdf":
         check_pdf(args.path, args.manifest, args.kind)
-    elif args.command == "check-webp":
-        check_webp(args.path)
+    elif args.command == "check-avif":
+        check_avif(args.path)
 
 
 if __name__ == "__main__":

@@ -32,13 +32,11 @@ fn extension(name: &str) -> String {
     name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
 }
 fn image(ext: &str) -> bool {
-    matches!(ext, "jpg" | "jpeg" | "png" | "webp")
+    ext == "avif"
 }
 fn mime(ext: &str) -> Option<&'static str> {
     Some(match ext {
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
+        "avif" => "image/avif",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
@@ -68,9 +66,7 @@ async fn start(
     if name.len() > 255 || name.contains('\0') {
         return Err(bad("文件名无效"));
     }
-    if !image(&ext) && !matches!(user.platform_role.as_str(), "teacher" | "admin") {
-        return Err(forbidden());
-    }
+    let class = crate::security::AttachmentScope::from_body(&body)?.discussion_class_id;
     let size = body["size"].as_u64().ok_or_else(|| bad("文件大小无效"))?;
     let maximum = if image(&ext) {
         20 * 1024 * 1024
@@ -82,9 +78,9 @@ async fn start(
     if size == 0 || size > maximum {
         return Err(bad("文件大小超出允许范围"));
     }
-    crate::security::load(&app)
-        .await?
-        .asset_upload(&user.platform_role, name, size)?;
+    let policy = crate::security::load(&app).await?;
+    let limit = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(&policy, &user.platform_role, name, size, class, limit)?;
     let Some(provider) = app.storage.default_provider().await? else {
         return Ok(Json(json!({"mode":"proxy"})));
     };
@@ -93,15 +89,11 @@ async fn start(
     }
     let lossless = body["lossless"].as_bool().unwrap_or(false);
     let id = Uuid::new_v4();
-    let key = if image(&ext) {
-        format!("{id}-source.{ext}")
-    } else {
-        format!("{id}.{ext}")
-    };
+    let key = format!("{id}.{ext}");
     let path = format!("s3/{}/{key}", provider.id);
     let upload = provider.initiate(&key, media).await?;
-    let result=sqlx::query("INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,lossless) VALUES($1,$2,$3,$4,$5,$6,$7)")
-        .bind(id).bind(user.id).bind(&path).bind(&upload).bind(name).bind(size as i64).bind(lossless)
+    let result=sqlx::query("INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,lossless,discussion_class_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(id).bind(user.id).bind(&path).bind(&upload).bind(name).bind(size as i64).bind(lossless).bind(class)
         .execute(&app.db).await;
     if let Err(error) = result {
         let _ = provider.abort(&key, &upload).await;
@@ -217,12 +209,24 @@ async fn part_url(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
+    let class: Option<Uuid> = sqlx::query_scalar(
+        "SELECT discussion_class_id FROM storage_uploads WHERE id=$1 AND owner_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
-    policy.asset_upload(
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     let size = expected(&row, position)?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
@@ -255,12 +259,24 @@ async fn proxy_part(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
+    let class: Option<Uuid> = sqlx::query_scalar(
+        "SELECT discussion_class_id FROM storage_uploads WHERE id=$1 AND owner_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
-    policy.asset_upload(
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     if data.len() as u64 != expected(&row, position)? {
         return Err(bad("分片大小不正确"));
@@ -293,16 +309,28 @@ async fn complete(
     let policy = crate::security::load(&app).await?;
     let runtime = crate::runtime_settings::load(&app).await?;
     let image_limit = runtime.number("IMAGE_CONCURRENCY") as usize;
+    let class: Option<Uuid> = sqlx::query_scalar(
+        "SELECT discussion_class_id FROM storage_uploads WHERE id=$1 AND owner_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     if row.get::<bool, _>("completed") {
         let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
         return Ok(Json(existing_asset(&mut tx, asset).await?));
     }
-    policy.asset_upload(
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     let (provider, key, upload) = locate(&app, &mut tx, &row).await?;
     let size = row.get::<i64, _>("size") as u64;
@@ -322,9 +350,9 @@ async fn complete(
     let name: String = row.get("name");
     let ext = extension(&name);
     let source: String = row.get("storage_path");
-    let mut destination = source.clone();
-    let mut media = mime(&ext).ok_or_else(|| bad("文件格式无效"))?;
-    let mut stored_size = size;
+    let destination = source;
+    let media = mime(&ext).ok_or_else(|| bad("文件格式无效"))?;
+    let stored_size = size;
     let mut subtitle_text = None;
     let metadata = if image(&ext) {
         let input = app
@@ -333,27 +361,14 @@ async fn complete(
             .await
             .map_err(upload_error)?;
         let bytes = tokio::fs::read(input.path()).await?;
-        let lossless = row.get::<bool, _>("lossless");
         let permit = crate::assets::image_permit(image_limit).await;
-        let (data, metadata) = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            crate::assets::encode_image(&bytes, lossless)
+            crate::assets::validate_avif(&bytes)
         })
         .await
         .map_err(anyhow::Error::from)?
-        .map_err(invalid_content)?;
-        let destination_key = format!("{id}.webp");
-        destination = app.storage.related_path(&source, &destination_key)?;
-        media = "image/webp";
-        stored_size = data.len() as u64;
-        provider
-            .put(&destination_key, Bytes::from(data), media)
-            .await?;
-        sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-        metadata
+        .map_err(invalid_content)?
     } else if document(&ext) {
         let input = app
             .storage
@@ -433,13 +448,6 @@ async fn remove_session(
             .bind(&source)
             .execute(&mut **tx)
             .await?;
-        if image(&extension(&row.get::<String, _>("name"))) {
-            let derived = app.storage.related_path(&source, &format!("{id}.webp"))?;
-            sqlx::query("INSERT INTO storage_deletions(path) VALUES($1) ON CONFLICT DO NOTHING")
-                .bind(derived)
-                .execute(&mut **tx)
-                .await?;
-        }
     }
     sqlx::query("DELETE FROM storage_uploads WHERE id=$1")
         .bind(id)

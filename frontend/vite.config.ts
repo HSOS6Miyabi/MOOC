@@ -56,7 +56,8 @@ export default defineConfig(({mode})=>{
   const env=loadEnv(mode,'.','SMARTCOURSE_');
   return {
     plugins:[react(),tailwindcss(),mediaRuntime()],
-    optimizeDeps:{exclude:['@ffmpeg/ffmpeg']},
+    optimizeDeps:{exclude:['@ffmpeg/ffmpeg','@jsquash/avif']},
+    worker:{format:'es'},
     build:{rollupOptions:{input:{main:fileURLToPath(new URL('./index.html',import.meta.url)),encoding:fileURLToPath(new URL('./encoding.html',import.meta.url))}}},
     server:{
       headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},

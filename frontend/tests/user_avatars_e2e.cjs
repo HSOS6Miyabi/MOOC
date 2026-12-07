@@ -72,7 +72,7 @@ async function imageFixture(page,width,height){
   return canvas.toDataURL('image/png').split(',')[1];
  },{width,height}),'base64');
 }
-function form(bytes,name='avatar.png',type='image/png'){
+function form(bytes,name='avatar.avif',type='image/avif'){
  const body=new FormData();body.append('file',new Blob([bytes],{type}),name);return body;
 }
 async function loadedAvatar(page,selector,id){
@@ -124,11 +124,10 @@ async function main(){
  await loadedAvatar(page,'.mobile-topbar',id);
  await snap(page,'06-profile-mobile');
  const downloaded=await api('teacher','/avatars/'+id);
- assert.equal(downloaded.headers.get('content-type'),'image/webp');
+ assert.equal(downloaded.headers.get('content-type'),'image/avif');
  const bytes=Buffer.from(await downloaded.arrayBuffer());
- assert.equal(bytes.subarray(0,4).toString(),'RIFF');
- assert.equal(bytes.subarray(8,12).toString(),'WEBP');
- assert.equal(sql("SELECT media_type||':'||(metadata->>'purpose') FROM assets WHERE id='"+id+"'"),'image/webp:user_avatar');
+ assert.equal(bytes.subarray(4,12).toString(),'ftypavif');
+ assert.equal(sql("SELECT media_type||':'||(metadata->>'purpose') FROM assets WHERE id='"+id+"'"),'image/avif:user_avatar');
  assert.equal(sql("SELECT count(*) FROM asset_retention_content_roots WHERE id='"+id+"'"),'1');
  await api(null,'/avatars/'+id,'GET',undefined,401);
  await api('teacher','/assets/'+id+'/metadata','GET',undefined,403);
@@ -136,7 +135,8 @@ async function main(){
  await api('student','/me/profile/avatar','POST',form(source),400);
  await api('student','/me/profile/avatar','POST',form(Buffer.from('invalid')),400);
  assert.equal((await json('student','/me/profile')).avatar_asset_id,id);
- const owner=await json('teacher','/me/profile/avatar','POST',form(square));
+ const avif=Buffer.from(await page.evaluate(async base64=>{const {compressImage}=await import('/src/lib/mediaCompression.ts');const bytes=Uint8Array.from(atob(base64),v=>v.charCodeAt(0));const file=await compressImage(new File([bytes],'avatar.png',{type:'image/png'}),1024*1024);return Array.from(new Uint8Array(await file.arrayBuffer()));},square.toString('base64')));
+ const owner=await json('teacher','/me/profile/avatar','POST',form(avif));
  assert(owner.avatar_asset_id);
  const directory=(await json('student','/classes')).items.find(c=>c.id===classId);
  assert.equal(directory.owner_avatar_asset_id,owner.avatar_asset_id);

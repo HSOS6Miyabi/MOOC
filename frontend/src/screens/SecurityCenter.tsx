@@ -24,7 +24,7 @@ type SecurityRecord={
 };
 type Page={items:SecurityRecord[];total:number;page:number;unread:number;token_max_days?:number|null};
 const roles:Record<string,string>={admin:'管理员',teacher:'教师',student:'学生'};
-const fileTypes=['jpg','jpeg','png','webp','pdf','docx','pptx','xlsx','mp4','webm','mov','vtt','java','txt','zip'];
+const fileTypes=['avif','pdf','docx','pptx','xlsx','mp4','webm','mov','vtt','java','txt','zip'];
 const sessionMethods:Record<string,string>={admin:'管理员密钥',ldap:'LDAP',cas:'CAS',cas_start:'CAS 登录入口',local:'本地账号',oidc:'OIDC / SAML',oidc_start:'OIDC / SAML 登录入口',oauth2:'OAuth 2.0',oauth2_start:'OAuth 2.0 登录入口'};
 const methods:Record<string,string>={...sessionMethods,mfa_passkey:'Passkey 认证',mfa_totp:'动态验证码认证',mfa_recovery:'恢复码认证'};
 const outcomes:Record<string,string>={success:'成功',failure:'失败',blocked:'已拦截',error:'服务异常'};

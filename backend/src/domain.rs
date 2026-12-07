@@ -322,14 +322,14 @@ mod tests {
             "dependencies":["private dependency"],
             "exact_output":true,
             "prompt":"public prompt",
-            "attachments":[{"id":"00000000-0000-0000-0000-000000000001","name":"figure.webp","media_type":"image/webp","preview_ready":false}]
+            "attachments":[{"id":"00000000-0000-0000-0000-000000000001","name":"figure.avif","media_type":"image/avif","preview_ready":false}]
         }]);
 
         let public = public_questions(&questions, false);
         let item = &public[0];
         assert_eq!(item["prompt"], "public prompt");
         assert_eq!(item["exact_output"], true);
-        assert_eq!(item["attachments"][0]["name"], "figure.webp");
+        assert_eq!(item["attachments"][0]["name"], "figure.avif");
         for key in [
             "answer",
             "explanation",

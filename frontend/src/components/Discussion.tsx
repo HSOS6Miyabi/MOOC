@@ -3,12 +3,12 @@ import {retryAssetMedia} from '../lib/assetMedia';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {LatestRequest} from '../lib/latestRequest';
 import Modal from './Modal';
-import {ImagePlus,MessageCircle,Pencil,Reply,RotateCcw,Trash2,X} from 'lucide-react';
+import {Paperclip,MessageCircle,Pencil,Reply,RotateCcw,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
 import {ErrorMessage,Empty} from './ui';
 
 type Comment={id:string;author_id:string;author_name:string;author_avatar_asset_id?:string|null;parent_id:string|null;body:string;deleted:boolean;purged?:boolean;created_at:string;images:Asset[]};
-type PendingImage={id:string;file:File;progress:number;uploading:boolean;error:string;lossless:boolean};
+type PendingImage={id:string;file:File;progress:number;uploading:boolean;error:string;lossless:boolean;phase:'compressing'|'uploading'|'processing'};
 
 type DiscussionProps={classId:string;itemId?:string;kind?:'class'|'course'|'resource';userId:string;manage?:boolean;compose?:boolean};
 export default function Discussion(props:DiscussionProps){
@@ -17,6 +17,7 @@ export default function Discussion(props:DiscussionProps){
 function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compose=true}:DiscussionProps){
  const [comments,setComments]=useState<Comment[]>([]),[body,setBody]=useState(''),[images,setImages]=useState<Asset[]>([]),[pending,setPending]=useState<PendingImage[]>([]),[reply,setReply]=useState<Comment|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[zoom,setZoom]=useState<string|null>(null),[lossless,setLossless]=useState(false),[editing,setEditing]=useState<Comment|null>(null),[editBody,setEditBody]=useState('');
  const [loading,setLoading]=useState(true);
+ const [attachmentLimit,setAttachmentLimit]=useState<number|null>(null);
  const active=useRef(false),requests=useRef(new LatestRequest()).current;
  const uploads=useRef(new Map<string,AbortController>()).current;
  const commentsById=useMemo(()=>{
@@ -34,9 +35,10 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   try{
    const query=new URLSearchParams({target_kind:kind,offset:String(start),limit:'100'});
    if(itemId)query.set('item_id',itemId);
-   const data=await request<{items:Comment[]}>(`${path}?${query}`,'GET',undefined,controller.signal);
+   const data=await request<{items:Comment[];attachment_max_bytes:number}>(`${path}?${query}`,'GET',undefined,controller.signal);
    if(!requests.isCurrent(controller))return;
    setComments(old=>start?[...old,...data.items.filter(item=>!old.some(existing=>existing.id===item.id))]:data.items);
+   setAttachmentLimit(data.attachment_max_bytes);
    setOffset(start);setMore(data.items.length===100);
   }catch(e){if(requests.isCurrent(controller))setError((e as Error).message);}
   finally{if(requests.isCurrent(controller))setLoading(false);}
@@ -65,14 +67,22 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   const controller=new AbortController();
   uploads.set(item.id,controller);
   const current=()=>active.current&&uploads.get(item.id)===controller&&!controller.signal.aborted;
-  updatePending(item.id,{progress:0,uploading:true,error:''});
+  updatePending(item.id,{progress:0,uploading:true,error:'',phase:'uploading'});
   try{
-   const asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal);
+   let asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,attachmentLimit??undefined,classId,phase=>{if(current())updatePending(item.id,{phase,progress:0});});
+   if(current()&&asset.state==='processing')updatePending(item.id,{phase:'processing',progress:100});
+   for(let attempt=0;asset.state==='processing'&&attempt<120;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,1000));
+    controller.signal.throwIfAborted();
+    asset={...asset,...await request<Asset>(`/assets/${asset.id}/metadata`,'GET',undefined,controller.signal)};
+   }
+   if(asset.state!=='ready')throw new Error('附件尚未处理完成，请稍后重试。');
+   asset={...asset,name:asset.name||item.file.name};
    if(!current())return;
    setImages(old=>[...old,asset]);
    setPending(old=>old.filter(value=>value.id!==item.id));
   }catch(e){
-   if(current())updatePending(item.id,{uploading:false,error:(e as Error).message||'图片上传失败'});
+   if(current())updatePending(item.id,{uploading:false,error:(e as Error).message||'附件上传失败'});
   }finally{if(uploads.get(item.id)===controller)uploads.delete(item.id);}
  }
  function removePending(id:string){
@@ -81,11 +91,11 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   setPending(old=>old.filter(value=>value.id!==id));
  }
  function attach(files:FileList|null){
-  if(!files||busy)return;
+  if(!files||busy||attachmentLimit===null)return;
   setError('');
   const selected=Array.from(files);
-  if(selected.length+images.length+pending.length>8){setError('每条评论最多 8 张图片。');return;}
-  const created=selected.map(file=>({id:crypto.randomUUID(),file,progress:0,uploading:true,error:'',lossless}));
+  if(selected.length+images.length+pending.length>8){setError('每条评论最多 8 个附件。');return;}
+  const created:PendingImage[]=selected.map(file=>({id:crypto.randomUUID(),file,progress:0,uploading:true,error:'',lossless,phase:'uploading'}));
   setPending(old=>[...old,...created]);
   for(const item of created)void uploadPending(item);
  }
@@ -96,12 +106,13 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   {compose&&<div className="comment-compose">
    {reply&&<div className="reply-target"><UserAvatar name={reply.author_name} assetId={reply.author_avatar_asset_id} size={24}/>回复 {reply.author_name}<button className="icon" aria-label="取消回复" disabled={busy} onClick={()=>setReply(null)}><X size={15}/></button></div>}
    <textarea aria-label="讨论内容" placeholder="有什么想和同学们讨论的？" rows={4} disabled={busy} value={body} onChange={e=>setBody(e.target.value)}/>
-   {images.length>0&&<div className="image-list">{images.map(image=><div key={image.id}><img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt="待发布图片"/><button className="icon" aria-label="移除图片" disabled={busy} onClick={()=>setImages(old=>old.filter(i=>i.id!==image.id))}><X size={14}/></button></div>)}</div>}
-   {pending.length>0&&<div className="pending-images" aria-live="polite">{pending.map(item=><div className="pending-image" key={item.id}><div><strong>{item.file.name}</strong><small>{item.error||`上传中 · ${Math.round(item.progress)}%`}</small></div>{item.uploading?<progress max={100} value={item.progress}/>:<button type="button" className="text-button" onClick={()=>void uploadPending(item)}>重试</button>}<button type="button" className="icon" aria-label={`移除${item.file.name}`} onClick={()=>removePending(item.id)}><X size={14}/></button></div>)}</div>}
-   <div className="section-actions"><div className="actions"><label className="file-button"><ImagePlus size={17}/>添加图片<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy||uploading} onChange={e=>{attach(e.target.files);e.currentTarget.value='';}}/></label><label className="checkbox"><input type="checkbox" checked={lossless} disabled={busy||uploading} onChange={e=>setLossless(e.target.checked)}/>无损 WebP</label></div><button disabled={busy||pending.length>0||(!body.trim()&&!images.length)} onClick={()=>void send()}>{busy?'正在发布…':pending.length?'等待图片上传':'发布讨论'}</button></div>
+   {images.length>0&&<div className="image-list discussion-attachments">{images.map(image=><div className={image.media_type==='image/avif'?'discussion-image':'discussion-file'} key={image.id}>{image.media_type==='image/avif'?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt="待发布图片"/>:<a href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>}<button className="icon" aria-label="移除附件" disabled={busy} onClick={()=>setImages(old=>old.filter(i=>i.id!==image.id))}><X size={14}/></button></div>)}</div>}
+   {pending.length>0&&<div className="pending-images" aria-live="polite">{pending.map(item=><div className="pending-image" key={item.id}><div><strong>{item.file.name}</strong><small>{item.error||(item.phase==='compressing'?(item.progress>0?`正在压缩媒体文件 · ${Math.round(item.progress)}%`:'正在压缩媒体文件…'):item.phase==='processing'?'正在处理附件…':`上传中 · ${Math.round(item.progress)}%`)}</small></div>{item.uploading?<progress aria-label={item.phase==='compressing'?'媒体压缩':item.phase==='processing'?'附件处理':'附件上传'} max={100} value={item.phase==='uploading'||(item.phase==='compressing'&&item.progress>0)?item.progress:undefined}/>:<button type="button" className="text-button" onClick={()=>void uploadPending(item)}>重试</button>}<button type="button" className="icon" aria-label={`移除${item.file.name}`} onClick={()=>removePending(item.id)}><X size={14}/></button></div>)}</div>}
+   <p className="attachment-limit-hint muted">{attachmentLimit===null?(loading?'正在读取附件限制…':'暂时无法读取附件限制，请重新加载讨论。'):`每个附件最多 ${attachmentLimit/1024/1024} MiB，每条讨论最多 8 个附件。图片和超限视频将自动压缩。`}</p>
+   <div className="section-actions"><div className="actions"><label className="file-button" aria-disabled={busy||uploading||attachmentLimit===null}><Paperclip size={17}/>添加附件<input type="file" accept="image/*,video/*,.pdf,.docx,.pptx,.xlsx,.txt,.java,.zip,.vtt" multiple disabled={busy||uploading||attachmentLimit===null} onChange={e=>{attach(e.target.files);e.currentTarget.value='';}}/></label><label className="checkbox"><input type="checkbox" checked={lossless} disabled={busy||uploading} onChange={e=>setLossless(e.target.checked)}/>优先无损 AVIF</label></div><button disabled={busy||pending.length>0||(!body.trim()&&!images.length)} onClick={()=>void send()}>{busy?'正在发布…':pending.length?'等待附件上传':'发布讨论'}</button></div>
   </div>}
   <div className="comment-list">
-   {comments.map(comment=>{const parent=comment.parent_id?commentsById.get(comment.parent_id):undefined,canManage=manage||comment.author_id===userId;return <article className={'comment '+(comment.parent_id?'comment-reply':'')} key={comment.id}><UserAvatar name={comment.author_name} assetId={comment.author_avatar_asset_id} size={36}/><div className="comment-content"><div className="section-actions"><strong>{comment.author_name}</strong><small className="muted">{new Date(comment.created_at).toLocaleString()}</small></div>{parent&&<p className="comment-quote">回复 {parent.author_name}：{parent.deleted?'评论已删除':parent.body.slice(0,100)}</p>}{editing?.id===comment.id?<div className="comment-edit"><textarea aria-label="编辑评论内容" rows={4} disabled={busy} value={editBody} onChange={e=>setEditBody(e.target.value)}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setEditing(null);setEditBody('');}}>取消</button><button type="button" disabled={busy||!editBody.trim()} onClick={async()=>{setBusy(true);setError('');try{await request(`${path}/${comment.id}`,'PATCH',{body:editBody,images:comment.images.map(image=>image.id)});setEditing(null);setEditBody('');await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>保存修改</button></div></div>:<p className={comment.deleted?'muted':'comment-text'}>{comment.deleted?'此评论已删除':comment.body}</p>}<div className="image-list">{comment.images.map(image=><button key={image.id} className="image-preview" onClick={()=>setZoom(image.url)}><img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt={`${comment.author_name} 上传的图片`} loading="lazy"/></button>)}</div>{comment.deleted?canManage&&!comment.purged&&<div className="row-actions"><button className="text-button" disabled={busy||loading} onClick={async()=>{setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:false});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><RotateCcw size={14}/>恢复</button></div>:<div className="row-actions">{compose&&<button className="text-button" disabled={busy} onClick={()=>{setReply(comment);document.querySelector('.comment-compose textarea')?.scrollIntoView({behavior:'smooth',block:'center'});}}><Reply size={14}/>回复</button>}{comment.author_id===userId&&<button className="text-button" disabled={busy} onClick={()=>{setEditing(comment);setEditBody(comment.body);}}><Pencil size={14}/>编辑</button>}{canManage&&<button className="text-button" title="移入回收站" disabled={busy||loading} onClick={async()=>{setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:true});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><Trash2 size={14}/>删除</button>}</div>}</div></article>;})}
+   {comments.map(comment=>{const parent=comment.parent_id?commentsById.get(comment.parent_id):undefined,canManage=manage||comment.author_id===userId;return <article className={'comment '+(comment.parent_id?'comment-reply':'')} key={comment.id}><UserAvatar name={comment.author_name} assetId={comment.author_avatar_asset_id} size={36}/><div className="comment-content"><div className="section-actions"><strong>{comment.author_name}</strong><small className="muted">{new Date(comment.created_at).toLocaleString()}</small></div>{parent&&<p className="comment-quote">回复 {parent.author_name}：{parent.deleted?'评论已删除':parent.body.slice(0,100)}</p>}{editing?.id===comment.id?<div className="comment-edit"><textarea aria-label="编辑评论内容" rows={4} disabled={busy} value={editBody} onChange={e=>setEditBody(e.target.value)}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setEditing(null);setEditBody('');}}>取消</button><button type="button" disabled={busy||(!editBody.trim()&&!comment.images.length)} onClick={async()=>{setBusy(true);setError('');try{await request(`${path}/${comment.id}`,'PATCH',{body:editBody,images:comment.images.map(image=>image.id)});setEditing(null);setEditBody('');await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>保存修改</button></div></div>:<p className={comment.deleted?'muted':'comment-text'}>{comment.deleted?'此评论已删除':comment.body}</p>}<div className="image-list discussion-attachments">{comment.images.map(image=>image.media_type==='image/avif'?<button key={image.id} className="image-preview" onClick={()=>setZoom(image.url)}><img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt={`${comment.author_name} 上传的图片`} loading="lazy"/></button>:image.media_type?.startsWith('video/')?<video className="discussion-video" key={image.id} controls playsInline crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} preload="metadata" src={image.url}/>:<a className="discussion-file" key={image.id} href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>)}</div>{comment.deleted?canManage&&!comment.purged&&<div className="row-actions"><button className="text-button" disabled={busy||loading} onClick={async()=>{setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:false});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><RotateCcw size={14}/>恢复</button></div>:<div className="row-actions">{compose&&<button className="text-button" disabled={busy} onClick={()=>{setReply(comment);document.querySelector('.comment-compose textarea')?.scrollIntoView({behavior:'smooth',block:'center'});}}><Reply size={14}/>回复</button>}{comment.author_id===userId&&<button className="text-button" disabled={busy} onClick={()=>{setEditing(comment);setEditBody(comment.body);}}><Pencil size={14}/>编辑</button>}{canManage&&<button className="text-button" title="移入回收站" disabled={busy||loading} onClick={async()=>{setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:true});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><Trash2 size={14}/>删除</button>}</div>}</div></article>;})}
    {comments.length===0&&<Empty>{loading?'正在加载讨论…':error?'暂时无法读取讨论。':'还没有讨论，分享你的第一个问题或发现。'}</Empty>}{error&&!loading&&<button className="secondary" disabled={busy} onClick={()=>void load()}>重新加载讨论</button>}
    {more&&<button className="secondary" disabled={loading||busy} onClick={()=>void load(offset+100)}>{loading?'正在加载…':'加载更多'}</button>}
   </div>

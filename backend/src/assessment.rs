@@ -135,6 +135,7 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
     {
         return Err(bad("知识点数量或长度无效"));
     }
+    crate::security::attachment_limit(&question["attachment_max_mib"])?;
     if question.get("attachments").is_none() || question["attachments"].is_null() {
         question["attachments"] = json!([]);
     }
@@ -420,7 +421,7 @@ async fn normalize_attachments(
         return Ok(());
     }
     let ids: Vec<Uuid> = ids.into_iter().collect();
-    let rows = sqlx::query("SELECT id,owner_id,name,media_type,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
+    let rows = sqlx::query("SELECT id,owner_id,name,media_type,size,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
         .bind(&ids).fetch_all(&app.db).await?;
     let rows: BTreeMap<Uuid, _> = rows.into_iter().map(|row| (row.get("id"), row)).collect();
     let foreign: Vec<String> = if user.platform_role == "admin" {
@@ -453,7 +454,12 @@ async fn normalize_attachments(
         .into_iter()
         .collect()
     };
+    let policy = crate::security::load(app).await?;
+    let course_limit = crate::security::class_attachment_limit(app, class).await?;
     for question in questions.iter_mut() {
+        let limit = crate::security::attachment_limit(&question["attachment_max_mib"])?;
+        let maximum =
+            crate::security::effective_attachment_bytes(policy.upload_max_mib, course_limit, limit);
         for attachment in question
             .get_mut("attachments")
             .and_then(Value::as_array_mut)
@@ -465,6 +471,11 @@ async fn normalize_attachments(
                 .and_then(|value| value.parse::<Uuid>().ok())
                 .ok_or(bad("题目附件编号无效"))?;
             let row = rows.get(&asset).ok_or(bad("题目附件不存在"))?;
+            crate::security::check_attachment_size(row.get::<i64, _>("size") as u64, maximum)?;
+            let media_type: String = row.get("media_type");
+            if media_type.starts_with("image/") && media_type != "image/avif" {
+                return Err(bad("题目图片必须为 AVIF"));
+            }
             if row.get::<String, _>("state") != "ready"
                 || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()
             {
@@ -479,7 +490,8 @@ async fn normalize_attachments(
             *attachment = json!({
                 "id": asset,
                 "name": row.get::<String, _>("name"),
-                "media_type": row.get::<String, _>("media_type"),
+                "media_type": media_type,
+                "size": row.get::<i64, _>("size"),
                 "preview_ready": row.get::<bool, _>("preview_ready")
             });
         }
@@ -2362,14 +2374,24 @@ async fn import_code(
         return Err(forbidden());
     }
     let questions: Value = row.get("questions");
-    if !questions
+    let question = questions
         .as_array()
         .unwrap()
         .iter()
-        .any(|q| q["id"] == context.question_id && q["type"] == "java")
-    {
-        return Err(bad("编程题不存在"));
-    }
+        .find(|q| q["id"] == context.question_id && q["type"] == "java")
+        .ok_or_else(|| bad("编程题不存在"))?;
+    let class: Uuid = sqlx::query_scalar("SELECT class_id FROM assessments WHERE id=$1")
+        .bind(row.get::<Uuid, _>("assessment_id"))
+        .fetch_one(&app.db)
+        .await?;
+    let course_limit = crate::security::class_attachment_limit(&app, class).await?;
+    let mut policy = policy;
+    let maximum = crate::security::effective_attachment_bytes(
+        policy.upload_max_mib,
+        course_limit,
+        crate::security::attachment_limit(&question["attachment_max_mib"])?,
+    );
+    policy.upload_max_mib = maximum / crate::security::MIB;
     let mut files = Vec::new();
     let mut total = 0;
     while let Some(field) = multipart

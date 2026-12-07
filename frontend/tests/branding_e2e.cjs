@@ -86,7 +86,10 @@ async function main(){
   await page.getByAltText('站点 Logo预览',{exact:true}).waitFor();
   await page.locator('#runtime-SITE_FAVICON').setInputFiles({name:'favicon.webp',mimeType:'image/webp',buffer:Buffer.from(images.icon.split(',')[1],'base64')});
   await page.getByAltText('浏览器标签页图标预览',{exact:true}).waitFor();
+  const saveResponse=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname==='/api/v1/admin/runtime-settings');
   await page.getByRole('button',{name:'保存运行配置',exact:true}).click();
+  const saved=await saveResponse;
+  assert.equal(saved.status(),200,'Save AVIF branding: '+(await saved.text()).slice(0,300));
   await page.getByText('运行配置已保存。',{exact:true}).waitFor();
   await page.waitForFunction(title=>document.title===title,config.SITE_BROWSER_TITLE);
   check(await page.locator('.desktop-brand').innerText()===config.SITE_NAME,'saved site name updates current desktop');
@@ -94,8 +97,8 @@ async function main(){
   check(publicData.name===config.SITE_NAME&&publicData.home_title===config.SITE_HOME_TITLE&&publicData.footer===config.SITE_FOOTER,'public branding reflects saved values');
   check(publicData.logo_url.startsWith('/api/v1/auth/branding/logo?v=')&&publicData.favicon_url.startsWith('/api/v1/auth/branding/favicon?v='),'public image URLs are same-origin and versioned');
   for(const path of [publicData.logo_url,publicData.favicon_url]){
-   const res=await fetch(origin+path);check(res.ok&&res.headers.get('content-type')==='image/webp'&&res.headers.get('x-content-type-options')==='nosniff','safe public WebP response');
-   const bytes=Buffer.from(await res.arrayBuffer());check(bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP','public asset contains WebP bytes');
+   const res=await fetch(origin+path);check(res.ok&&res.headers.get('content-type')==='image/avif'&&res.headers.get('x-content-type-options')==='nosniff','safe public AVIF response');
+   const bytes=Buffer.from(await res.arrayBuffer());check(bytes.subarray(4,12).toString()==='ftypavif','public asset contains AVIF bytes');
   }
   await api(null,'/auth/branding/secret','GET',undefined,404);
   await snap(page,'settings-saved-desktop',1440,900);
@@ -162,7 +165,7 @@ async function main(){
   check(openapi.info['x-logo'].url.endsWith(publicData.logo_url),'OpenAPI logo');
   const mcp=await api(null,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'branding-test',version:'1'}}},200,key.token);
   check(mcp.result.serverInfo.name===config.SITE_MCP_NAME&&mcp.result.serverInfo.description===config.SITE_MCP_DESCRIPTION,'MCP server identity');
-  check(mcp.result.instructions.includes(config.SITE_MCP_DESCRIPTION)&&mcp.result.serverInfo.icons[0].src.endsWith(publicData.logo_url)&&mcp.result.serverInfo.icons[0].mimeType==='image/webp','MCP instructions and logo');
+  check(mcp.result.instructions.includes(config.SITE_MCP_DESCRIPTION)&&mcp.result.serverInfo.icons[0].src.endsWith(publicData.logo_url)&&mcp.result.serverInfo.icons[0].mimeType==='image/avif','MCP instructions and logo');
   // Verify long names and untrusted text are rendered as text, without changing navigation geometry.
   await api('admin','/admin/runtime-settings','PATCH',{values:{SITE_NAME:'大学'.repeat(40),SITE_SHORT_NAME:'教学服务'.repeat(10),SITE_LOGIN_TITLE:'<script>alert(1)</script>',SITE_LOGIN_DESCRIPTION:'介绍'.repeat(300)}});
   await login.reload();await login.getByRole('heading',{name:'<script>alert(1)</script>',exact:true}).waitFor();

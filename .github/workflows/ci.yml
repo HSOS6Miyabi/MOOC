@@ -189,6 +189,16 @@ jobs:
         run: |
           mkdir -p target/debug
           install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Install AVIF validation tools
+        if: steps.backend-binary-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Rust checks, unit tests, and application build
         if: steps.backend-binary-cache.outputs.cache-hit != 'true'
         run: |
@@ -223,7 +233,7 @@ jobs:
           path: frontend/dist
           key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
       - name: Verify public knowledge-space geometry and PDF text cache
-        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs frontend/tests/pdf_text_cache.test.mjs
+        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs frontend/tests/pdf_text_cache.test.mjs frontend/tests/media_compression.test.mjs
       - name: Validate deployment configuration
         env:
           POSTGRES_PASSWORD: compose-config-validation-password
@@ -640,6 +650,15 @@ jobs:
         run: |
           mkdir -p target/debug
           install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Install AVIF validation tools
+        timeout-minutes: 8
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Install browser and test tools
         run: |
           if ! command -v psql >/dev/null 2>&1; then
@@ -850,6 +869,12 @@ jobs:
           cat .local/browser-vite.log || true
           cat .local/ai-mock.log || true
           exit 1
+      - name: Verify AVIF encoding and browser capability detection
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/avif_e2e.cjs
       - name: Verify promotional homepage and authentication entry
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
@@ -1183,7 +1208,7 @@ jobs:
             tests/.local/media-*/*.log
             tests/.local/media-*/fixtures/manifest.json
             tests/.local/media-*/downloads/*.pdf
-            tests/.local/media-*/downloads/*.webp
+            tests/.local/media-*/downloads/*.avif
 
 
   backup-restore-regression:

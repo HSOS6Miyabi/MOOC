@@ -41,20 +41,21 @@ pub fn routes() -> Router<Arc<App>> {
 async fn upload(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    Query(scope): Query<crate::security::AttachmentScope>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
+    let class = scope.discussion_class_id;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut file = None;
     let mut filename = String::new();
-    let mut lossless = false;
     while let Some(mut field) = multipart
         .next_field()
         .await
         .map_err(|_| bad("上传格式无效"))?
     {
         if field.name() == Some("lossless") {
-            lossless = field.text().await.map_err(|_| bad("上传设置无效"))? == "true";
             continue;
         }
         if field.name() != Some("file") {
@@ -67,13 +68,23 @@ async fn upload(
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
-        policy.asset_upload(&user.platform_role, &filename, 1)?;
+        crate::security::check_scoped_upload(
+            &policy,
+            &user.platform_role,
+            &filename,
+            1,
+            class,
+            maximum,
+        )?;
         let mut bytes = Vec::new();
         while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
-            policy.asset_upload(
+            crate::security::check_scoped_upload(
+                &policy,
                 &user.platform_role,
                 &filename,
                 (bytes.len() + chunk.len()) as u64,
+                class,
+                maximum,
             )?;
             bytes.extend_from_slice(&chunk);
         }
@@ -88,25 +99,30 @@ async fn upload(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    policy.asset_upload(&user.platform_role, &filename, bytes.len() as u64)?;
-    let image = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp");
-    if !image && !["admin", "teacher"].contains(&user.platform_role.as_str()) {
-        return Err(forbidden());
-    }
+    crate::security::check_scoped_upload(
+        &policy,
+        &user.platform_role,
+        &filename,
+        bytes.len() as u64,
+        class,
+        maximum,
+    )?;
+    let image = extension == "avif";
     let (data, extension, media_type, meta) = if image {
         let runtime = crate::runtime_settings::load(&app).await?;
         let permit = image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            encode_image(&bytes, lossless)
+            let metadata = validate_avif(&bytes)?;
+            Ok::<_, anyhow::Error>((bytes, metadata))
         })
         .await
         .map_err(anyhow::Error::from)?
         .map_err(|e| bad(&e.to_string()))?;
         (
             result.0,
-            "webp".to_string(),
-            "image/webp".to_string(),
+            "avif".to_string(),
+            "image/avif".to_string(),
             result.1,
         )
     } else {
@@ -180,7 +196,7 @@ async fn upload(
     }
     tx.commit().await?;
     Ok(Json(
-        json!({"id":id,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),
+        json!({"id":id,"name":filename,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),
     ))
 }
 
@@ -250,71 +266,126 @@ async fn link_original(
     Ok(Json(json!({"ok":true,"original_asset_id":source})))
 }
 
-fn animated_webp(bytes: &[u8]) -> bool {
-    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
-        return false;
+struct TemporaryAvif(std::path::PathBuf);
+
+impl Drop for TemporaryAvif {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
-    let mut offset = 12usize;
-    while offset.checked_add(8).is_some_and(|end| end <= bytes.len()) {
-        let kind = &bytes[offset..offset + 4];
-        let size = u32::from_le_bytes([
-            bytes[offset + 4],
-            bytes[offset + 5],
-            bytes[offset + 6],
-            bytes[offset + 7],
-        ]) as usize;
-        if kind == b"ANIM" || kind == b"ANMF" {
-            return true;
-        }
-        let Some(next) = offset
-            .checked_add(8)
-            .and_then(|value| value.checked_add(size))
-            .and_then(|value| value.checked_add(size & 1))
-        else {
-            return false;
-        };
-        if next <= offset || next > bytes.len() {
-            return false;
-        }
-        offset = next;
-    }
-    false
 }
 
-pub fn encode_image(bytes: &[u8], lossless: bool) -> anyhow::Result<(Vec<u8>, Value)> {
-    anyhow::ensure!(bytes.len() <= 20 * 1024 * 1024, "图片不能超过 20 MiB");
-    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let format = reader.format();
-    anyhow::ensure!(
-        matches!(
-            format,
-            Some(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)
-        ),
-        "图片实际格式不受支持"
-    );
-    if format == Some(image::ImageFormat::WebP) {
-        anyhow::ensure!(!animated_webp(bytes), "暂不支持动画 WebP");
+fn avif_tool(
+    executable: &str,
+    environment: &str,
+    args: &[&str],
+    path: &std::path::Path,
+    output: bool,
+) -> anyhow::Result<Vec<u8>> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut command =
+        Command::new(std::env::var_os(environment).unwrap_or_else(|| executable.into()));
+    command.args(args).arg(path);
+    if !output {
+        command.args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]);
     }
-    let (width, height) = reader.into_dimensions()?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(if output {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if child.try_wait()?.is_some() {
+            let result = child.wait_with_output()?;
+            anyhow::ensure!(result.status.success(), "AVIF 图片解码失败");
+            return Ok(result.stdout);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("AVIF 图片验证超时");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn validate_avif(bytes: &[u8]) -> anyhow::Result<Value> {
+    use std::io::Write;
+    anyhow::ensure!(bytes.len() <= 20 * 1024 * 1024, "图片不能超过 20 MiB");
     anyhow::ensure!(
-        width > 0
+        bytes.len() >= 16 && &bytes[4..8] == b"ftyp",
+        "图片必须是 AVIF"
+    );
+    let box_size = u32::from_be_bytes(bytes[0..4].try_into()?) as usize;
+    anyhow::ensure!(
+        box_size >= 16 && box_size <= bytes.len() && box_size % 4 == 0,
+        "AVIF 文件头无效"
+    );
+    let brands = std::iter::once(&bytes[8..12]).chain(bytes[16..box_size].chunks_exact(4));
+    let brands: Vec<_> = brands.collect();
+    anyhow::ensure!(
+        brands.iter().any(|brand| *brand == b"avif")
+            && !brands.iter().any(|brand| *brand == b"avis"),
+        "仅接受静态 AVIF 图片"
+    );
+    let temp =
+        TemporaryAvif(std::env::temp_dir().join(format!("smartcourse-{}.avif", Uuid::new_v4())));
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp.0)?;
+        file.write_all(bytes)?;
+    }
+    let probe = avif_tool(
+        "ffprobe",
+        "FFPROBE_PATH",
+        &[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height",
+            "-of",
+            "json",
+            "-i",
+        ],
+        &temp.0,
+        true,
+    )?;
+    let probe: Value = serde_json::from_slice(&probe)?;
+    let stream = &probe["streams"][0];
+    let width = stream["width"].as_u64().unwrap_or(0);
+    let height = stream["height"].as_u64().unwrap_or(0);
+    anyhow::ensure!(
+        stream["codec_name"] == "av1"
+            && width > 0
             && height > 0
             && width <= 16_383
             && height <= 16_383
-            && (width as u64) * (height as u64) <= 32_000_000,
-        "图片尺寸或像素数量超出限制"
+            && width * height <= 32_000_000,
+        "AVIF 图片尺寸或像素数量超出限制"
     );
-    let image = image::load_from_memory(bytes)?.to_rgba8();
-    let encoder = webp::Encoder::from_rgba(image.as_raw(), width, height);
-    let result = if lossless {
-        encoder.encode_lossless()
-    } else {
-        encoder.encode(85.0)
-    };
-    Ok((
-        result.to_vec(),
-        json!({"width":width,"height":height,"lossless":lossless,"quality":if lossless{100}else{85}}),
-    ))
+    avif_tool(
+        "ffmpeg",
+        "FFMPEG_PATH",
+        &["-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i"],
+        &temp.0,
+        false,
+    )?;
+    Ok(json!({"width":width,"height":height}))
+}
+
+#[cfg(test)]
+pub fn avif_fixture() -> Vec<u8> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    STANDARD.decode("AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAASQAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAACAAAAAgAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAQwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAUW1kYXQSAAoKGGI///aICGg0IDI5EEBqkAAeQAAAz8oooskzmJkADZDM9appy2/haALn/xeieKAIotaEvF9q39Z0KRAto3cpaWG1mZM1").unwrap()
 }
 
 pub fn validate_document<R: std::io::Read + std::io::Seek>(
@@ -1297,51 +1368,16 @@ async fn file_response(
 }
 #[cfg(test)]
 mod image_tests {
-    use super::{animated_webp, encode_image, xml_reference};
-
-    fn riff_webp(chunk: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-        let padded = payload.len() + (payload.len() & 1);
-        let riff_size = 4 + 8 + padded;
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(riff_size as u32).to_le_bytes());
-        bytes.extend_from_slice(b"WEBP");
-        bytes.extend_from_slice(chunk);
-        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(payload);
-        if payload.len() & 1 == 1 {
-            bytes.push(0);
-        }
-        bytes
-    }
+    use super::{avif_fixture, validate_avif, xml_reference};
 
     #[test]
-    fn rejects_webp_animation_chunks() {
-        assert!(animated_webp(&riff_webp(b"ANIM", &[0; 6])));
-        assert!(animated_webp(&riff_webp(b"ANMF", &[0; 8])));
-    }
-
-    #[test]
-    fn accepts_static_webp_container_shape() {
-        assert!(!animated_webp(&riff_webp(b"VP8 ", &[0; 8])));
-        assert!(!animated_webp(b"not a webp file"));
-    }
-
-    #[test]
-    fn rejects_dimensions_outside_webp_limits() {
-        for (width, height) in [(16_384, 1), (1, 16_384)] {
-            let mut bytes = std::io::Cursor::new(Vec::new());
-            image::DynamicImage::new_rgba8(width, height)
-                .write_to(&mut bytes, image::ImageFormat::Png)
-                .unwrap();
-            assert!(encode_image(bytes.get_ref(), true).is_err());
-            assert!(encode_image(bytes.get_ref(), false).is_err());
-        }
-    }
-
-    #[test]
-    fn rejects_invalid_image_bytes() {
-        assert!(encode_image(b"this is not an image", false).is_err());
+    fn validates_static_avif_and_rejects_invalid_content() {
+        let bytes = avif_fixture();
+        let metadata = validate_avif(&bytes).unwrap();
+        assert_eq!(metadata["width"], 512);
+        assert_eq!(metadata["height"], 512);
+        assert!(validate_avif(b"not an AVIF file").is_err());
+        assert!(validate_avif(&bytes[..32]).is_err());
     }
 
     #[test]

@@ -18,8 +18,8 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
   setError('');setLoading(true);setImage(null);setFilename(file.name);
   if(imageUrl.current){URL.revokeObjectURL(imageUrl.current);imageUrl.current=null;}
   try{
-   if(!['image/jpeg','image/png','image/webp'].includes(file.type)&&!(/\.(jpe?g|png|webp)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG 或 WebP 图片。');
-   if(!file.size||file.size>20*1024*1024)throw new Error('原始图片大小必须在 20 MiB 以内。');
+   if(!['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)&&!(/\.(jpe?g|png|webp|avif)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG、WebP 或 AVIF 图片。');
+   if(!file.size)throw new Error('图片不能为空。');
    const url=URL.createObjectURL(file);
    try{
     const next=new Image();next.src=url;await next.decode();
@@ -53,7 +53,7 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
   <div className="dialog avatar-editor">
    <h2>裁剪头像</h2><p className="muted">选择照片，调整缩放和位置。圆形区域为头像显示范围。</p>
    <label className={'avatar-picker'+(busy?' is-disabled':'')} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void select(e.dataTransfer.files[0]);}}>
-    <span className="avatar-picker-icon"><ImagePlus size={21}/></span><span className="avatar-picker-text"><strong>{image?'更换图片':'选择或拖放图片'}</strong><small>{filename?<><span className="avatar-filename" title={filename}>{filename}</span>{image&&<span> · {image.naturalWidth} × {image.naturalHeight} 像素</span>}</>:'JPEG、PNG 或 WebP，最大 20 MiB'}</small></span><input className="avatar-file-input" aria-label="选择头像图片" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{void select(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
+    <span className="avatar-picker-icon"><ImagePlus size={21}/></span><span className="avatar-picker-text"><strong>{image?'更换图片':'选择或拖放图片'}</strong><small>{filename?<><span className="avatar-filename" title={filename}>{filename}</span>{image&&<span> · {image.naturalWidth} × {image.naturalHeight} 像素</span>}</>:'JPEG、PNG、WebP 或 AVIF'}</small></span><input className="avatar-file-input" aria-label="选择头像图片" type="file" accept="image/jpeg,image/png,image/webp,image/avif" disabled={busy} onChange={e=>{void select(e.currentTarget.files?.[0]);e.currentTarget.value='';}}/>
    </label>
    {loading&&<p role="status">正在读取图片…</p>}
    {image&&<><div className="avatar-crop-stage"><canvas ref={preview} width={512} height={512} aria-label="头像裁剪预览" onPointerDown={begin} onPointerMove={move} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}}/></div>

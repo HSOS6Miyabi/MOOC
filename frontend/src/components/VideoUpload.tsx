@@ -159,8 +159,9 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   try{
    let asset:Asset;
    let original:Asset|null=null;
-   if(!optimize){
-    setStatus('正在上传视频');
+   const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,controller.signal);
+   if(!optimize||file.size>policy.upload_max_mib*1024*1024){
+    setStatus(file.size>policy.upload_max_mib*1024*1024?'正在压缩视频以满足上传限制':'正在上传视频');
     asset=await upload(file,false,setProgress,controller.signal);
    }else if(method==='browser'){
     original=await readySource(controller.signal);

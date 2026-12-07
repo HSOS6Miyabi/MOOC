@@ -232,8 +232,8 @@ INSERT INTO members(class_id,user_id,role,status) VALUES
 INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata)
 VALUES('$assetId','$teacherId','learning-fixture.mp4','learning-fixture-$suffix.mp4','video/mp4',1,'ready','{"duration":100}'::jsonb);
 INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES
-('$imageAId','$teacherId','learning-fixture-a.webp','learning-fixture-a-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb),
-('$imageBId','$collaboratorId','learning-fixture-b.webp','learning-fixture-b-$suffix.webp','image/webp',1,'ready','{"width":8,"height":8}'::jsonb),
+('$imageAId','$teacherId','learning-fixture-a.avif','learning-fixture-a-$suffix.avif','image/avif',1,'ready','{"width":8,"height":8}'::jsonb),
+('$imageBId','$collaboratorId','learning-fixture-b.avif','learning-fixture-b-$suffix.avif','image/avif',1,'ready','{"width":8,"height":8}'::jsonb),
 ('$downloadAssetId','$teacherId','download-permission.txt','$downloadAssetFile','text/plain',32,'ready','{}'::jsonb);
 COMMIT;
 "@

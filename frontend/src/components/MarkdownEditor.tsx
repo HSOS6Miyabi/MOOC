@@ -12,7 +12,7 @@ const basePlugins=()=>[
 export default function MarkdownEditor({value,onChange}:{value:string;onChange:(value:string)=>void}){
  const [preview,setPreview]=useState(false),[lossless,setLossless]=useState(false);
  return <div className="markdown-editor">
-  <div className="markdown-editor-actions"><label className="checkbox"><input type="checkbox" checked={lossless} disabled={preview} onChange={e=>setLossless(e.target.checked)}/>插图使用无损 WebP</label><button type="button" className="text-button" aria-pressed={!preview} onClick={()=>setPreview(false)}>编辑</button><button type="button" className="text-button" aria-pressed={preview} onClick={()=>setPreview(true)}>预览</button></div>
+  <div className="markdown-editor-actions"><label className="checkbox"><input type="checkbox" checked={lossless} disabled={preview} onChange={e=>setLossless(e.target.checked)}/>插图优先无损 AVIF</label><button type="button" className="text-button" aria-pressed={!preview} onClick={()=>setPreview(false)}>编辑</button><button type="button" className="text-button" aria-pressed={preview} onClick={()=>setPreview(true)}>预览</button></div>
   {preview
    ?<div className="markdown-preview" aria-label="Markdown 预览"><MDXEditor readOnly markdown={value} suppressHtmlProcessing plugins={basePlugins()}/></div>
    :<MDXEditor markdown={value} onChange={onChange} suppressHtmlProcessing plugins={[
