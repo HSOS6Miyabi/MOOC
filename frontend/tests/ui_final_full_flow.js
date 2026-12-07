@@ -250,6 +250,8 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   await teacher.locator('[aria-label="editable markdown"]').fill(localDraftText);
   await teacher.waitForFunction(() => document.body.innerText.includes('草稿已自动保存至本机'), null, { timeout: 5000 });
+  const teacherId=await teacher.evaluate(async()=>{const response=await fetch('/api/v1/me');return (await response.json()).user.id;});
+  check('local course drafts are scoped to the signed-in account',await teacher.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('smartcourse-course-draft:'+id+':')),teacherId));
   await teacher.getByRole('button', { name: '取消', exact: true }).click();
   teacher.once('dialog', dialog => { void dialog.accept(); });
   await lessonRow().getByRole('button', { name: '编辑' }).click();
@@ -273,6 +275,15 @@ async (sourcePage, capture = async () => {}) => {
   check('leaving the editor immediately preserves the latest local draft',
     (await teacher.locator('[aria-label="editable markdown"]').innerText()).includes(quickDraft));
   await teacher.getByRole('button', { name: '放弃草稿' }).click();
+
+  await lessonRow().getByRole('button', { name: '编辑' }).click();
+  await teacher.locator('[aria-label="editable markdown"]').fill('Draft when browser storage is unavailable');
+  await teacher.evaluate(()=>{const original=Storage.prototype.setItem;window.__restoreDraftStorage=()=>{Storage.prototype.setItem=original;delete window.__restoreDraftStorage;};Storage.prototype.setItem=function(key,value){if(key.startsWith('smartcourse-course-draft:'))throw new DOMException('Storage unavailable','QuotaExceededError');return original.call(this,key,value);};});
+  await teacher.getByRole('button',{name:'我的教学班',exact:true}).click();
+  await teacher.getByText('浏览器无法保存本地草稿。请保存课程内容，或明确放弃草稿后退出编辑。',{exact:true}).waitFor();
+  check('workspace navigation preserves the editor when local storage fails',await teacher.locator('[aria-label="editable markdown"]').isVisible());
+  await teacher.evaluate(()=>window.__restoreDraftStorage());
+  await teacher.getByRole('button',{name:'放弃草稿'}).click();
 
   const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();

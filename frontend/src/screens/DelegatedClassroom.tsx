@@ -1,4 +1,5 @@
-import {useEffect,useState,useCallback} from 'react';
+import {useContext,useEffect,useState,useCallback,useRef} from 'react';
+import {NavigationGuardContext} from '../lib/navigationGuard';
 import {request,type ApiRequestPath,type Course,type Collection} from '../lib/api';
 import {allows,useModuleFeatures} from '../lib/features';
 import {PageHeading,Panel,ErrorMessage,Tabs,Empty} from '../components/ui';
@@ -44,6 +45,7 @@ const tabs:PermissionTab[]=[
 const statusLabel:Record<string,string>={active:'已加入',pending:'待审批',removed:'已移除',working:'作答中',submitted:'已提交',graded:'已评分'};
 const kindLabel:Record<string,string>={single:'单选题',multiple:'多选题',fill:'填空题',open:'开放题',java:'Java 编程题'};
 export default function DelegatedClassroom({classroom,userId,onBack,onDirtyChange}:{classroom:Info;userId:string;onBack:()=>void;onDirtyChange?:(dirty:boolean)=>void}){
+ const navigation=useContext(NavigationGuardContext),mutationLock=useRef(false);
  const [info,setInfo]=useState(classroom),[error,setError]=useState(''),[data,setData]=useState<any>(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0),[username,setUsername]=useState(''),[collection,setCollection]=useState<Collection|null>(null),[course,setCourse]=useState<Course|null>(null),[dirty,setDirty]=useState(false),[question,setQuestion]=useState<any>(null),[questionId,setQuestionId]=useState(''),[inviteExpiry,setInviteExpiry]=useState(''),[inviteLimit,setInviteLimit]=useState(''),[inviteApproval,setInviteApproval]=useState(true),[newInvite,setNewInvite]=useState(''),[availableCollections,setAvailableCollections]=useState<Collection[]>([]),[linkId,setLinkId]=useState('');
  useEffect(()=>{setInfo(value=>({...value,permissions:classroom.permissions}));},[classroom.permissions?.join(',')]);
  const features=useModuleFeatures(info.id);
@@ -59,12 +61,13 @@ export default function DelegatedClassroom({classroom,userId,onBack,onDirtyChang
  useEffect(()=>{if(!active){setTab(available[0]?.id??'overview');setCollection(null);setCourse(null);setQuestion(null);}},[active,available.map(t=>t.id).join(',')]);
  useEffect(()=>{if(!path){setData(null);return;}const controller=new AbortController();setData(null);setError('');void request(path as ApiRequestPath,'GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted)setData(value);}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[path,refresh]);
  useEffect(()=>{if(tab==='content'&&has('class.content.link'))void request<{items:Collection[]}>('/collections').then(v=>setAvailableCollections(v.items)).catch(e=>setError(e.message));},[tab,info.id,refresh,codes.join(',')]);
+ useEffect(()=>navigation.register(()=>!busy&&!mutationLock.current),[navigation,busy]);
  useEffect(()=>{onDirtyChange?.(dirty||!!question||busy);return()=>onDirtyChange?.(false);},[dirty,!!question,busy,onDirtyChange]);
- function changeTab(next:string){if(next===tab||busy)return false;if((dirty||question)&&!window.confirm('当前页面有未保存的修改，是否离开？'))return false;setTab(next);setDirty(false);setQuestion(null);setCollection(null);setCourse(null);setNotice('');}
- async function mutate(path:ApiRequestPath,method:string,body:unknown,message:string){if(busy)return false;setBusy(true);setError('');try{await request(path,method,body);setNotice(message);setRefresh(x=>x+1);return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}}
+ function changeTab(next:string){if(next===tab||busy||!navigation.check())return false;if((dirty||question)&&!window.confirm('当前页面有未保存的修改，是否离开？'))return false;setTab(next);setDirty(false);setQuestion(null);setCollection(null);setCourse(null);setNotice('');}
+ async function mutate(path:ApiRequestPath,method:string,body:unknown,message:string){if(busy||mutationLock.current)return false;mutationLock.current=true;setBusy(true);setError('');try{await request(path,method,body);setNotice(message);setRefresh(x=>x+1);return true;}catch(e){setError((e as Error).message);return false;}finally{mutationLock.current=false;setBusy(false);}}
  async function openKnowledge(collectionId:string,itemId:string){if(!has('class.content.read'))throw new Error('当前角色没有查看原始课程内容的权限。');const [collections,items]=await Promise.all([request<{items:Collection[]}>(`/classes/${info.id}/collections`),request<{items:Course[]}>(`/collections/${collectionId}/items?class_id=${info.id}`)]);const selected=collections.items.find(c=>c.id===collectionId),item=items.items.find(c=>c.id===itemId);if(!selected||!item)throw new Error('该教学内容目前不可访问。');setTab('content');setCollection(selected);setCourse(item);}
  const rows=Array.isArray(data)?data:data?.items;
- return <><PageHeading eyebrow="CLASSROOM" title={info.name} description="授权管理空间"><button className="secondary" disabled={busy} onClick={()=>{if(!(dirty||question)||window.confirm('当前页面有未保存的修改，是否离开？'))onBack();}}>返回教学班列表</button></PageHeading><ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}{available.length>0?<Tabs wrap disabled={busy} value={tab} onChange={changeTab} tabs={available}/>:features.isLoading?<p role="status">正在读取教学班功能配置…</p>:<Empty>当前角色没有可在此教学班办理的业务。</Empty>}
+ return <><PageHeading eyebrow="CLASSROOM" title={info.name} description="授权管理空间"><button className="secondary" disabled={busy} onClick={()=>{if(!navigation.check())return;if(!(dirty||question)||window.confirm('当前页面有未保存的修改，是否离开？'))onBack();}}>返回教学班列表</button></PageHeading><ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}{available.length>0?<Tabs wrap disabled={busy} value={tab} onChange={changeTab} tabs={available}/>:features.isLoading?<p role="status">正在读取教学班功能配置…</p>:<Empty>当前角色没有可在此教学班办理的业务。</Empty>}
  {active&&tab==='assessments'&&<Assessments classId={info.id} manage userId={userId} permissions={codes} assistantEnabled={false}/>}
  {active&&tab==='statistics'&&<Statistics classId={info.id} manage permissions={codes} onDirtyChange={changeDirty}/>}
  {active&&tab==='gradebook'&&<Gradebook classId={info.id} permissions={codes}/>}

@@ -1,7 +1,8 @@
 import ModuleSettings from '../components/ModuleSettings';
 import {allows,useModuleFeatures} from '../lib/features';
 import UserAvatar from '../components/UserAvatar';
-import {useEffect,useRef,useState,lazy,useCallback} from 'react';
+import {useContext,useEffect,useRef,useState,lazy,useCallback} from 'react';
+import {NavigationGuardContext} from '../lib/navigationGuard';
 import {ArrowLeft,BookOpen,Link,Plus,Settings,Users} from 'lucide-react';
 import {request,type Collection,type Course} from '../lib/api';
 import {LatestRequest} from '../lib/latestRequest';
@@ -37,12 +38,14 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  useEffect(()=>{if(featureQuery.data&&tab!==requestedTab)setTab(tab);},[featureQuery.data,tab,requestedTab]);
  const [childDirty,setChildDirty]=useState(false),[settingsDraft,setSettingsDraft]=useState<SettingsDraft|null>(null),[settingsBusy,setSettingsBusy]=useState(false);
  const settingsLock=useRef(false),loadRequests=useRef(new LatestRequest()).current;
+ const navigation=useContext(NavigationGuardContext);
+ useEffect(()=>navigation.register(()=>!settingsLock.current&&!memberBusy),[navigation,memberBusy]);
  const changeDirty=useCallback((value:boolean)=>setChildDirty(value),[]);
  const settings=settingsDraft??{name:info.name,description:info.description,archived:info.archived};
  const settingsDirty=!!settingsDraft&&(settingsDraft.name!==info.name||settingsDraft.description!==info.description||settingsDraft.archived!==info.archived);
  const dirty=childDirty||settingsDirty||settingsBusy;
  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
- const canNavigate=()=>!settingsBusy&&(!dirty||window.confirm('当前页面有未保存的修改，是否放弃？'));
+ const canNavigate=()=>navigation.check()&&!settingsBusy&&(!dirty||window.confirm('当前页面有未保存的修改，是否放弃？'));
  useEffect(()=>{if(tab!=='settings')setSettingsDraft(null);},[tab]);
  useEffect(()=>()=>loadRequests.cancel(),[loadRequests]);
  useEffect(()=>{setInfo(previous=>({...previous,...classroom}));},[classroom]);
@@ -103,9 +106,9 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
 
 export default function Classroom(props:Parameters<typeof MemberClassroom>[0]){
  const [delegated,setDelegated]=useState(props.classroom.my_role==='delegate'),[dirty,setDirty]=useState(false);
- const onDirtyChange=props.onDirtyChange;
+ const onDirtyChange=props.onDirtyChange,navigation=useContext(NavigationGuardContext);
  const changeDirty=useCallback((value:boolean)=>{setDirty(value);onDirtyChange?.(value);},[onDirtyChange]);
- function switchWorkspace(value:boolean){if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;changeDirty(false);setDelegated(value);}
+ function switchWorkspace(value:boolean){if(!navigation.check())return;if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return;changeDirty(false);setDelegated(value);}
  const only=props.classroom.my_role==='delegate';
  const available=!props.admin&&props.classroom.my_role!=='teacher'&&!!props.classroom.permissions?.length;
  if(only||(available&&delegated))return <>{!only&&<button className="secondary" onClick={()=>switchWorkspace(false)}>返回学习空间</button>}<DelegatedClassroom classroom={props.classroom} userId={props.userId} onBack={props.onBack} onDirtyChange={changeDirty}/></>;
