@@ -443,11 +443,12 @@ async fn apply(
         let chapter = crate::content::item_location_on(&mut *tx, collection, &item_body).await?;
         let images =
             crate::content::validate_images_on(&mut *tx, &user, collection, &item_body).await?;
-        let position: Option<i32> =
-            sqlx::query_scalar("SELECT max(position) FROM items WHERE collection_id=$1 AND NOT deleted")
-                .bind(collection)
-                .fetch_one(&mut *tx)
-                .await?;
+        let position: Option<i32> = sqlx::query_scalar(
+            "SELECT max(position) FROM items WHERE collection_id=$1 AND NOT deleted",
+        )
+        .bind(collection)
+        .fetch_one(&mut *tx)
+        .await?;
         let position = match position {
             Some(value) => value
                 .checked_add(1)
