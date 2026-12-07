@@ -28,7 +28,7 @@ async fn staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     Ok(user)
 }
 
-const SUMMARY: &str = "jsonb_build_object('id',t.id,'name',t.name,'description',t.description,'owner_id',t.owner_id,'owner',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'shared',t.shared,'archived',t.archived,'created_at',t.created_at,'updated_at',t.updated_at,'collections',jsonb_array_length(t.snapshot->'collections'),'items',COALESCE((SELECT sum(jsonb_array_length(c->'items')) FROM jsonb_array_elements(t.snapshot->'collections') c),0),'questions',jsonb_array_length(t.snapshot->'questions'),'assessments',jsonb_array_length(t.snapshot->'assessments'),'faq',jsonb_array_length(t.snapshot->'faq'))";
+const SUMMARY: &str = "jsonb_build_object('id',t.id,'name',t.name,'description',t.description,'owner_id',t.owner_id,'owner',u.display_name,'owner_username',u.username,'owner_avatar_asset_id',u.avatar_asset_id,'shared',t.shared,'archived',t.archived,'created_at',t.created_at,'updated_at',t.updated_at,'collections',jsonb_array_length(t.snapshot->'collections'),'items',COALESCE((SELECT sum(jsonb_array_length(c->'items')) FROM jsonb_array_elements(t.snapshot->'collections') c),0),'questions',jsonb_array_length(t.snapshot->'questions'),'assessments',jsonb_array_length(t.snapshot->'assessments'),'faq',jsonb_array_length(t.snapshot->'faq'))";
 
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = staff(&app, &headers).await?;
