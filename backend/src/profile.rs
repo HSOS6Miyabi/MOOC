@@ -146,19 +146,31 @@ async fn update(
     if fields.is_empty() {
         return profile(app, target).await;
     }
-    let verification_required = !admin
-        && email.is_some()
-        && crate::profile_completion::status(app, target)
-            .await?
-            .verification_required;
+    let completion = if !admin && email.is_some() {
+        Some(crate::profile_completion::status(app, target).await?)
+    } else {
+        None
+    };
     let mut tx = app.db.begin().await?;
     let before: Value = sqlx::query_scalar(&format!("{SELECT_PROFILE} FOR UPDATE"))
         .bind(target)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(missing)?;
-    if verification_required && email.as_deref() != before["email"].as_str() {
-        return Err(bad("请通过邮箱验证功能修改电子邮箱"));
+    if let Some(completion) = completion {
+        if email.as_deref() != before["email"].as_str() {
+            if completion.verification_required {
+                return Err(bad("请通过邮箱验证功能修改电子邮箱"));
+            }
+            if let Some(value) = &email {
+                if (completion.mode == "required" || !value.is_empty())
+                    && completion.eligible
+                    && !crate::mail::address(value)
+                {
+                    return Err(bad("请输入有效的电子邮箱"));
+                }
+            }
+        }
     }
     let updated = sqlx::query("UPDATE users SET display_name=COALESCE($2,display_name),email=COALESCE($3,email),student_no=COALESCE($4,student_no),department=COALESCE($5,department),phone=COALESCE($6,phone),bio=COALESCE($7,bio),profile_overrides=ARRAY(SELECT DISTINCT unnest(profile_overrides || $8::text[])) WHERE id=$1")
         .bind(target)

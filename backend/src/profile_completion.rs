@@ -37,7 +37,7 @@ fn mode(settings: &RuntimeSettings) -> String {
 }
 
 fn needs_email(email: &str, verified: bool, verification_required: bool) -> bool {
-    email.trim().is_empty() || (verification_required && !verified)
+    !crate::mail::address(email) || (verification_required && !verified)
 }
 
 async fn status_with(app: &App, user: Uuid, settings: &RuntimeSettings) -> Result<Completion> {
@@ -189,7 +189,7 @@ async fn complete(
                     .execute(&mut *tx)
                     .await?;
             }
-            sqlx::query("DELETE FROM profile_email_challenges WHERE user_id=$1")
+            sqlx::query("UPDATE profile_email_challenges SET code_hash='',attempts=5,expires_at=now() WHERE user_id=$1")
                 .bind(user.id)
                 .execute(&mut *tx)
                 .await?;
@@ -214,6 +214,8 @@ mod tests {
     fn missing_and_unverified_email() {
         assert!(needs_email("", false, false));
         assert!(needs_email("  ", false, true));
+        assert!(needs_email("invalid", false, false));
+        assert!(needs_email("a@.", true, true));
         assert!(!needs_email("user@example.test", false, false));
         assert!(needs_email("user@example.test", false, true));
         assert!(!needs_email("user@example.test", true, true));

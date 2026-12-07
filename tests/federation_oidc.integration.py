@@ -292,8 +292,10 @@ def verify_profile_completion(admin, flow, oidc_cookie):
         api("/classes", cookie=cookie, expected=423)
         api("/me/profile", "PATCH", {"email": "bypass@example.test"}, cookie, 423)
         submit(cookie, "save", "invalid", 400)
+        submit(cookie, "save", "user@.", 400)
         submit(cookie, "save", "user@example.test")
         api("/classes", cookie=cookie)
+        api("/me/profile", "PATCH", {"email": ""}, cookie, 400)
         check(not me(cookie)["profile_completion"]["needs_email"], "unverified email sufficient when verification disabled")
         repeated_cookie, repeated = flow("oauth", details=True)
         check(repeated["user"]["id"] == user["id"] and repeated["user"]["email"] == "user@example.test",
@@ -321,6 +323,7 @@ def verify_profile_completion(admin, flow, oidc_cookie):
         submit(other_cookie, "save", address, 400, code=code)
         submit(repeated_cookie, "save", address, code=code)
         submit(repeated_cookie, "save", address, 400, code=code)
+        submit(repeated_cookie, "send", "other@example.test", 429)
         status = me(repeated_cookie)["profile_completion"]
         check(status["email_verified"] and not status["needs_email"], "verified email completes required profile")
         api("/classes", cookie=repeated_cookie)

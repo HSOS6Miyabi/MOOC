@@ -40,13 +40,20 @@ pub(crate) fn address(value: &str) -> bool {
         && value.is_ascii()
         && value.split_once('@').is_some_and(|(local, host)| {
             !local.is_empty()
-                && !host.is_empty()
+                && local.len() <= 64
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && !local.contains("..")
                 && local
                     .bytes()
                     .all(|v| v.is_ascii_alphanumeric() || b".+_-%".contains(&v))
-                && host
-                    .bytes()
-                    .all(|v| v.is_ascii_alphanumeric() || b".-".contains(&v))
+                && host.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label.bytes().all(|v| v.is_ascii_alphanumeric() || v == b'-')
+                })
         })
 }
 
@@ -347,6 +354,9 @@ mod tests {
         assert!(address("student+mooc@example.org"));
         assert!(!address("student@example.org\r\nBcc: other@example.org"));
         assert!(!address("a@b@c"));
+        assert!(!address("a@."));
+        assert!(!address("a@-example.org"));
+        assert!(!address("a..b@example.org"));
         assert_eq!(quoted("a\"b\\c"), "\"a\\\"b\\\\c\"");
     }
 }
