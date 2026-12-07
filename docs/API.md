@@ -166,7 +166,9 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 - `GET /auth/options` 返回 CAS、LDAP 启用状态；存在独立 CAS 认证源时还返回 `cas_sources` 列表（包含 id、label）。
 - `GET /auth/cas?source=<id>` 发起指定认证源登录；`GET /auth/cas/callback/{source}` 验证独立认证源票据。传统 CAS 入口仍使用原有回调地址。
 - `PATCH /admin/runtime-settings` 的 `values.CAS_SOURCES_JSON` 为 JSON 数组字符串，元素包含 id、label、url，可选 enabled、validation_path 和 attributes。认证源标识唯一，最多 20 个独立认证源。所有认证设置使用运行配置接口保存。
-- `GET /me/profile`、`PATCH /me/profile` 读取及修改当前用户个人资料；普通用户可维护姓名、电子邮箱、电话和个人简介。
+- `GET /me/profile`、`PATCH /me/profile` 读取及修改当前用户个人资料；普通用户可维护姓名、电子邮箱、电话和个人简介。用户名（`username`）唯一，真实姓名（`display_name`）允许重复。
+- `GET /me` 返回 `profile_completion`，包括是否属于机构认证账号（`eligible`）、补全模式（`mode`）、是否需要验证邮箱（`verification_required`）、邮箱验证状态（`email_verified`）以及是否需要补全邮箱（`needs_email`）。`SSO_PROFILE_COMPLETION` 支持 `off`、`remind`（默认）、`required`；`SSO_EMAIL_VERIFICATION_REQUIRED` 默认关闭。强制模式下，未完成资料的用户无法访问业务接口（HTTP 423），进行中的安全考试继续按考试访问限制执行。
+- `POST /me/profile/email`：SSO 用户填写或修改邮箱。请求体为 `{"action":"send","email":"user@example.edu"}` 时发送 8 位验证码；验证码 10 分钟内有效，每 60 秒最多发送一次，同一验证码最多尝试 5 次。请求体为 `{"action":"save","email":"user@example.edu","code":"12345678"}` 时验证并保存；关闭验证时可直接保存并省略 `code`。开启验证前须配置 SMTP。已验证的 OIDC 邮箱可直接使用，其他来源的邮箱按配置完成验证。邮箱变更会清除原有验证状态。
 - `GET /admin/users/{user}/profile`、`PATCH /admin/users/{user}/profile` 供系统管理员管理指定用户资料，包括学号或工号与院系。
 - `GET /admin/collections` 供系统管理员搜索和筛选课程集及资料集，返回分页项目及总数。管理员可进入非本人教学班的管理页面及非本人课程集和资料集。
 

@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{OriginalUri, Path, Query, State},
     http::{HeaderMap, HeaderValue},
     response::Redirect,
     routing::{get, post},
@@ -42,6 +42,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/auth/ldap/{id}", post(ldap_login))
         .route("/auth/oidc/{id}", get(start))
         .route("/auth/oidc/{id}/callback", get(callback))
+        .route("/auth/oauth2/{id}", get(start))
+        .route("/auth/oauth2/{id}/callback", get(callback))
 }
 
 fn endpoint(value: &str) -> Result<Url> {
@@ -52,7 +54,7 @@ fn endpoint(value: &str) -> Result<Url> {
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err(bad("OIDC 服务须使用 HTTPS 地址"));
+        return Err(bad("联合认证服务须使用 HTTPS 地址"));
     }
     Ok(url)
 }
@@ -73,6 +75,29 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
                 return Err(bad(
                     "LDAP 须配置目录地址、查询根目录和完整的查询凭据，并使用 TLS",
                 ));
+            }
+        }
+        "oauth2" => {
+            for key in ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"] {
+                endpoint(required(settings, key)?)?;
+            }
+            required(settings, "client_id")?;
+            required(settings, "client_secret")?;
+            required(settings, "subject_field")?;
+            for key in ["subject_field", "username_field", "name_field", "email_field", "scope"] {
+                if let Some(value) = settings.get(key) {
+                    if !value.as_str().is_some_and(|s| {
+                        s.len() <= 1024 && !s.chars().any(char::is_control)
+                    }) {
+                        return Err(bad("OAuth 2.0 属性映射或授权范围无效"));
+                    }
+                }
+            }
+            let method = settings["token_auth_method"]
+                .as_str()
+                .unwrap_or("client_secret_basic");
+            if !matches!(method, "client_secret_basic" | "client_secret_post") {
+                return Err(bad("不支持此令牌端点认证方式"));
             }
         }
         "oidc" | "saml" => {
@@ -97,6 +122,23 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
     Ok(())
 }
 
+fn flow_protocol(protocol: &str) -> &str {
+    if protocol == "oauth2" {
+        "oauth2"
+    } else {
+        "oidc"
+    }
+}
+
+fn callback_url(app: &App, source: &Provider) -> String {
+    format!(
+        "{}/api/v1/auth/{}/{}/callback",
+        app.public_url.trim_end_matches('/'),
+        flow_protocol(&source.protocol),
+        source.id
+    )
+}
+
 fn sanitized(provider: &Provider, app: &App) -> Value {
     let mut settings = provider.settings.clone();
     if let Some(values) = settings.as_object_mut() {
@@ -108,7 +150,7 @@ fn sanitized(provider: &Provider, app: &App) -> Value {
             values.insert(format!("{name}_configured"), json!(configured));
         }
     }
-    json!({"id":provider.id,"protocol":provider.protocol,"label":provider.label,"enabled":provider.enabled,"settings":settings,"callback_url":format!("{}/api/v1/auth/oidc/{}/callback",app.public_url.trim_end_matches('/'),provider.id)})
+    json!({"id":provider.id,"protocol":provider.protocol,"label":provider.label,"enabled":provider.enabled,"settings":settings,"callback_url":callback_url(app,provider)})
 }
 
 async fn providers(app: &App) -> Result<Vec<Provider>> {
@@ -203,6 +245,10 @@ async fn update(
                     | "LDAP_BASE_DN"
                     | "LDAP_IDENTITY_ATTRIBUTE"
                     | "idp_hint"
+                    | "authorization_endpoint"
+                    | "token_endpoint"
+                    | "userinfo_endpoint"
+                    | "subject_field"
             ) && settings.get(key) != Some(value)
             {
                 return Err(bad("认证源身份标识配置不可修改，请新建认证源"));
@@ -293,6 +339,18 @@ async fn test(
         if !crate::identity::test_ldap(&RuntimeSettings::isolated_ldap(&source.settings)?).await {
             return Err(bad("LDAP 连接或目录查询失败"));
         }
+    } else if source.protocol == "oauth2" {
+        let http = client()?;
+        let response = http
+            .get(required(&source.settings, "userinfo_endpoint")?)
+            .send()
+            .await
+            .map_err(anyhow::Error::from)?;
+        if !response.status().is_success()
+            && !matches!(response.status().as_u16(), 401 | 403)
+        {
+            return Err(bad("OAuth 2.0 用户信息端点不可用"));
+        }
     } else {
         let http = client()?;
         let info = discovery(&http, &source.settings).await?;
@@ -369,23 +427,29 @@ struct Start {
 
 async fn start(
     State(app): State<Arc<App>>,
+    OriginalUri(uri): OriginalUri,
     Path(id): Path<Uuid>,
     Query(query): Query<Start>,
 ) -> Result<(HeaderMap, Redirect)> {
     let source = provider(&app, id).await?;
-    if !source.enabled || !matches!(source.protocol.as_str(), "oidc" | "saml") {
+    if !source.enabled
+        || !matches!(source.protocol.as_str(), "oidc" | "saml" | "oauth2")
+        || (uri.path().contains("/auth/oauth2/") != (source.protocol == "oauth2"))
+    {
         return Err(forbidden());
     }
     let http = client()?;
-    let info = discovery(&http, &source.settings).await?;
+    let oauth2 = source.protocol == "oauth2";
+    let info = if oauth2 {
+        source.settings.clone()
+    } else {
+        discovery(&http, &source.settings).await?
+    };
     let state = random();
     let nonce = random();
     let verifier = random();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let callback = format!(
-        "{}/api/v1/auth/oidc/{id}/callback",
-        app.public_url.trim_end_matches('/')
-    );
+    let callback = callback_url(&app, &source);
     let return_to = crate::identity::cas_return_to(query.return_to.as_deref());
     sqlx::query("DELETE FROM oidc_login_flows WHERE expires_at<=now()")
         .execute(&app.db)
@@ -396,12 +460,19 @@ async fn start(
     url.query_pairs_mut()
         .append_pair("client_id", required(&source.settings, "client_id")?)
         .append_pair("response_type", "code")
-        .append_pair("scope", "openid profile email")
         .append_pair("redirect_uri", &callback)
         .append_pair("state", &state)
-        .append_pair("nonce", &nonce)
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "S256");
+    if oauth2 {
+        if let Some(scope) = source.settings["scope"].as_str().filter(|s| !s.is_empty()) {
+            url.query_pairs_mut().append_pair("scope", scope);
+        }
+    } else {
+        url.query_pairs_mut()
+            .append_pair("scope", "openid profile email")
+            .append_pair("nonce", &nonce);
+    }
     if source.protocol == "saml" {
         url.query_pairs_mut()
             .append_pair("kc_idp_hint", required(&source.settings, "idp_hint")?);
@@ -412,7 +483,8 @@ async fn start(
     } else {
         ""
     };
-    headers.insert("set-cookie", HeaderValue::from_str(&format!("smartcourse_oidc={state}; Path=/api/v1/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=300{secure}")).map_err(|_| bad("登录状态创建失败"))?);
+    let protocol = flow_protocol(&source.protocol);
+    headers.insert("set-cookie", HeaderValue::from_str(&format!("smartcourse_{protocol}={state}; Path=/api/v1/auth/{protocol}; HttpOnly; SameSite=Lax; Max-Age=300{secure}")).map_err(|_| bad("登录状态创建失败"))?);
     Ok((headers, Redirect::to(url.as_str())))
 }
 
@@ -489,6 +561,57 @@ fn validate_token(
     Ok(claims)
 }
 
+fn mapped_claim<'a>(
+    settings: &Value,
+    claims: &'a Value,
+    key: &str,
+    default: &str,
+) -> Option<&'a Value> {
+    let field = settings[key].as_str().unwrap_or(default);
+    if field.is_empty() {
+        None
+    } else if field.starts_with('/') {
+        claims.pointer(field)
+    } else {
+        claims.get(field)
+    }
+}
+
+type IdentityFields = (String, String, HashMap<String, Vec<String>>);
+
+fn oauth2_identity(settings: &Value, profile: &Value) -> Result<IdentityFields> {
+    let value = mapped_claim(settings, profile, "subject_field", "id").ok_or_else(forbidden)?;
+    let subject = value
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| value.as_u64().map(|n| n.to_string()))
+        .filter(|s| {
+            !s.trim().is_empty() && s.len() <= 255 && !s.chars().any(char::is_control)
+        })
+        .ok_or_else(forbidden)?;
+    let text = |key, default| {
+        mapped_claim(settings, profile, key, default)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= 200 && !s.chars().any(char::is_control))
+    };
+    let username = text("username_field", "username")
+        .unwrap_or(&subject)
+        .to_owned();
+    let mut attrs = HashMap::new();
+    if let Some(name) = text("name_field", "name") {
+        attrs.insert("displayName".to_owned(), vec![name.to_owned()]);
+    }
+    if let Some(email) = mapped_claim(settings, profile, "email_field", "email")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| crate::mail::address(s))
+    {
+        attrs.insert("mail".to_owned(), vec![email.to_owned()]);
+    }
+    Ok((subject, username, attrs))
+}
+
 #[derive(Deserialize)]
 struct Callback {
     state: String,
@@ -497,34 +620,41 @@ struct Callback {
 
 async fn callback(
     State(app): State<Arc<App>>,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
     Query(query): Query<Callback>,
 ) -> Result<(HeaderMap, Redirect)> {
+    let source = provider(&app, id).await?;
+    if !source.enabled
+        || !matches!(source.protocol.as_str(), "oidc" | "saml" | "oauth2")
+        || (uri.path().contains("/auth/oauth2/") != (source.protocol == "oauth2"))
+    {
+        return Err(forbidden());
+    }
+    let cookie_name = format!("smartcourse_{}=", flow_protocol(&source.protocol));
     let cookie = headers
         .get("cookie")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| {
             v.split(';')
-                .find_map(|s| s.trim().strip_prefix("smartcourse_oidc="))
+                .find_map(|s| s.trim().strip_prefix(cookie_name.as_str()))
         });
     if cookie != Some(query.state.as_str()) || query.code.len() > 4096 {
-        return Err(forbidden());
-    }
-    let source = provider(&app, id).await?;
-    if !source.enabled || !matches!(source.protocol.as_str(), "oidc" | "saml") {
         return Err(forbidden());
     }
     let (verifier, nonce, return_to): (String, String, String) = sqlx::query_as("DELETE FROM oidc_login_flows WHERE state=$1 AND provider_id=$2 AND revision=$3 AND expires_at>now() RETURNING verifier,nonce,return_to")
         .bind(&query.state).bind(id).bind(source.revision).fetch_optional(&app.db).await?.ok_or_else(forbidden)?;
     let http = client()?;
-    let info = discovery(&http, &source.settings).await?;
+    let oauth2 = source.protocol == "oauth2";
+    let info = if oauth2 {
+        source.settings.clone()
+    } else {
+        discovery(&http, &source.settings).await?
+    };
     let client_id = required(&source.settings, "client_id")?;
     let secret = required(&source.settings, "client_secret")?;
-    let callback = format!(
-        "{}/api/v1/auth/oidc/{id}/callback",
-        app.public_url.trim_end_matches('/')
-    );
+    let callback = callback_url(&app, &source);
     let mut form = vec![
         ("grant_type", "authorization_code"),
         ("code", query.code.as_str()),
@@ -550,55 +680,97 @@ async fn callback(
         .json()
         .await
         .map_err(anyhow::Error::from)?;
-    let keys: Value = http
-        .get(required(&info, "jwks_uri")?)
-        .send()
-        .await
-        .map_err(anyhow::Error::from)?
-        .error_for_status()
-        .map_err(anyhow::Error::from)?
-        .json()
-        .await
-        .map_err(anyhow::Error::from)?;
-    let claims = validate_token(
-        required(&token, "id_token")?,
-        &keys,
-        required(&source.settings, "issuer")?,
-        client_id,
-        &nonce,
-    )?;
-    let subject = claims["sub"].as_str().ok_or_else(forbidden)?;
-    // The provider and immutable subject identify the account. Email and display name never authorize linking.
+    let (subject, label, attrs, verified_email) = if oauth2 {
+        if !token["token_type"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("Bearer"))
+        {
+            return Err(forbidden());
+        }
+        let access_token = required(&token, "access_token")?;
+        if access_token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(forbidden());
+        }
+        let profile: Value = http
+            .get(required(&info, "userinfo_endpoint")?)
+            .bearer_auth(access_token)
+            .header("accept", "application/json")
+            .send()
+            .await
+            .map_err(anyhow::Error::from)?
+            .error_for_status()
+            .map_err(anyhow::Error::from)?
+            .json()
+            .await
+            .map_err(anyhow::Error::from)?;
+        let (subject, label, attrs) = oauth2_identity(&source.settings, &profile)?;
+        (subject, label, attrs, None)
+    } else {
+        let keys: Value = http
+            .get(required(&info, "jwks_uri")?)
+            .send()
+            .await
+            .map_err(anyhow::Error::from)?
+            .error_for_status()
+            .map_err(anyhow::Error::from)?
+            .json()
+            .await
+            .map_err(anyhow::Error::from)?;
+        let claims = validate_token(
+            required(&token, "id_token")?,
+            &keys,
+            required(&source.settings, "issuer")?,
+            client_id,
+            &nonce,
+        )?;
+        let subject = claims["sub"].as_str().ok_or_else(forbidden)?.to_owned();
+        let mut attrs = HashMap::new();
+        for (claim, field) in [
+            ("name", "displayName"),
+            ("email", "mail"),
+            ("phone_number", "phone"),
+            ("student_no", "employeeNumber"),
+            ("department", "departmentNumber"),
+        ] {
+            if claim == "email" && claims["email_verified"] != true {
+                continue;
+            }
+            if let Some(value) = claims[claim]
+                .as_str()
+                .filter(|s| s.chars().count() <= 200 && !s.chars().any(char::is_control))
+            {
+                attrs.insert(field.to_owned(), vec![value.to_owned()]);
+            }
+        }
+        let label = claims["preferred_username"]
+            .as_str()
+            .filter(|s| s.len() <= 200 && !s.chars().any(char::is_control))
+            .unwrap_or(&subject)
+            .to_owned();
+        let verified_email = attrs
+            .get("mail")
+            .and_then(|v| v.first())
+            .filter(|s| crate::mail::address(s))
+            .cloned();
+        (subject, label, attrs, verified_email)
+    };
+    // Federated providers share the reserved account namespace. A provider's
+    // immutable subject identifies its account, independently of names or email.
     let namespace = format!("oidc:{id}");
     let account = format!("{namespace}:{}", URL_SAFE_NO_PAD.encode(subject));
-    let mut attrs = HashMap::new();
-    for (claim, field) in [
-        ("name", "displayName"),
-        ("email", "mail"),
-        ("phone_number", "phone"),
-        ("student_no", "employeeNumber"),
-        ("department", "departmentNumber"),
-    ] {
-        if claim == "email" && claims["email_verified"] != true {
-            continue;
-        }
-        if let Some(value) = claims[claim]
-            .as_str()
-            .filter(|s| s.chars().count() <= 200 && !s.chars().any(char::is_control))
-        {
-            attrs.insert(field.to_owned(), vec![value.to_owned()]);
-        }
-    }
-    let label = claims["preferred_username"]
-        .as_str()
-        .filter(|s| s.len() <= 200 && !s.chars().any(char::is_control))
-        .unwrap_or(subject);
     let current = provider(&app, id).await?;
     if current.revision != source.revision || !current.enabled {
         return Err(forbidden());
     }
-    let user = crate::identity::upsert_account(&app, &account, &namespace, label, attrs, "refresh")
+    let user = crate::identity::upsert_account(&app, &account, &namespace, &label, attrs, "refresh")
         .await?;
+    if let Some(email) = verified_email {
+        sqlx::query("UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()) WHERE id=$1 AND email=$2")
+            .bind(user.id)
+            .bind(email)
+            .execute(&app.db)
+            .await?;
+    }
     let (headers, _) = crate::identity::session(&app, user, &headers).await?;
     Ok((
         headers,
@@ -609,6 +781,19 @@ async fn callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oauth2_maps_stable_identity_separately_from_name() {
+        let settings = json!({"subject_field":"/account/id","username_field":"login"});
+        let profile = json!({"account":{"id":42},"login":"student","name":"同名用户"});
+        let (subject, username, attrs) = oauth2_identity(&settings, &profile).unwrap();
+        assert_eq!(subject, "42");
+        assert_eq!(username, "student");
+        assert_eq!(attrs["displayName"], vec!["同名用户".to_owned()]);
+        assert!(!attrs.contains_key("mail"));
+        assert!(oauth2_identity(&settings, &json!({"login":"student"})).is_err());
+        assert!(oauth2_identity(&settings, &json!({"account":{"id":true}})).is_err());
+    }
 
     #[test]
     fn federation_rejects_insecure_and_invalid_urls() {

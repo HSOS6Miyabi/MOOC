@@ -132,6 +132,8 @@ export type ApiPath =
   | "/auth/ldap/{id}"
   | "/auth/local"
   | "/auth/logout"
+  | "/auth/oauth2/{id}"
+  | "/auth/oauth2/{id}/callback"
   | "/auth/oidc/{id}"
   | "/auth/oidc/{id}/callback"
   | "/auth/options"
@@ -371,6 +373,8 @@ export interface ApiMethodMap {
   "/auth/ldap/{id}": "POST";
   "/auth/local": "POST";
   "/auth/logout": "POST";
+  "/auth/oauth2/{id}": "GET";
+  "/auth/oauth2/{id}/callback": "GET";
   "/auth/oidc/{id}": "GET";
   "/auth/oidc/{id}/callback": "GET";
   "/auth/options": "GET";

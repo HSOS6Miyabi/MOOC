@@ -40,7 +40,7 @@ fn needs_email(email: &str, verified: bool, verification_required: bool) -> bool
 }
 
 async fn status_with(app: &App, user: Uuid, settings: &RuntimeSettings) -> Result<Completion> {
-    let (email, verified, eligible): (String, bool, bool) = sqlx::query_as("SELECT email,email_verified_at IS NOT NULL,username<>'admin' AND (external_id IS NOT NULL OR EXISTS(SELECT 1 FROM identity_aliases a WHERE a.user_id=users.id AND a.identity_source<>'local')) FROM users WHERE id=$1 AND enabled")
+    let (email, verified, eligible): (String, bool, bool) = sqlx::query_as("SELECT email,email_verified_at IS NOT NULL,username<>'admin' AND (external_id IS NOT NULL OR EXISTS(SELECT 1 FROM identity_aliases a WHERE a.user_id=users.id AND a.identity_source<>'local')) FROM users WHERE id=$1")
         .bind(user)
         .fetch_optional(&app.db)
         .await?

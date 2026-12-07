@@ -16,7 +16,7 @@ export default function EmailCompletion({email,verificationRequired,onSaved,onDi
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  async function save(event:FormEvent){
-  event.preventDefault();if(busy||!validEmail)return;
+  event.preventDefault();event.stopPropagation();if(busy||!validEmail)return;
   setBusy(true);setError('');setNotice('');
   try{await request('/me/profile/email','POST',{action:'save',email:value.trim(),...(verificationRequired?{code}: {})});onSaved();}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
