@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react';
+import {UserIdentity} from '../components/UserAvatar';
+import {useEffect,useState,type ReactNode} from 'react';
 import {Download,ExternalLink,RefreshCw} from 'lucide-react';
 import {request} from '../lib/api';
 import {allows,useModuleFeatures} from '../lib/features';
@@ -7,7 +8,7 @@ import Modal from '../components/Modal';
 import './admin-files.css';
 
 type FileRecord={
- id:string;name:string;owner:string;username:string;media_type:string;size:number;state:string;
+ id:string;name:string;owner:string;username:string;avatar_asset_id?:string|null;media_type:string;size:number;state:string;
  provider:string;provider_name:string;created_at:string;recycle_at:string|null;purge_after:string|null;
  download_ready:boolean;preview_ready:boolean;
 };
@@ -25,7 +26,7 @@ function previewUrl(file:FileRecord){
  if(file.download_ready&&/^(image|video|audio)\//.test(file.media_type))return fileUrl(file.id);
  return null;
 }
-function Field({label,value,wide=false}:{label:string;value:string;wide?:boolean}){
+function Field({label,value,wide=false}:{label:string;value:ReactNode;wide?:boolean}){
  return <div className={wide?'file-field-wide':''}><dt>{label}</dt><dd>{value}</dd></div>;
 }
 export default function AdminFiles(){
@@ -87,7 +88,7 @@ export default function AdminFiles(){
     </div><div className="admin-filter-actions"><button type="submit" disabled={busy}>查询</button><button type="button" className="secondary" onClick={reset}>重置筛选</button>
    </div></form>
    <div className="section-actions file-list-summary"><p className="muted" role="status">{busy?'正在加载…':error?'查询失败':'共 '+(data?.total||0)+' 个文件'}</p><button type="button" className="secondary" disabled={busy} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={15}/>刷新</button></div>
-   {!error&&(!data?.items.length&&!busy?<Empty>暂无符合条件的文件。</Empty>:<div className="table-scroll admin-records" role="region" aria-label="全站文件表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">文件名称 / 类型</th><th role="columnheader">所有者</th><th role="columnheader">大小</th><th role="columnheader">存储位置</th><th role="columnheader">状态</th><th role="columnheader">创建时间</th><th role="columnheader">操作</th></tr></thead><tbody role="rowgroup">{data?.items.map(f=><tr role="row" key={f.id}><td role="cell" data-label="文件名称 / 类型" className="file-cell"><strong>{f.name}</strong><small>{f.media_type}</small></td><td role="cell" data-label="所有者">{f.owner}<small>{f.username}</small></td><td role="cell" data-label="大小">{size(f.size)}</td><td role="cell" data-label="存储位置">{f.provider_name}</td><td role="cell" data-label="状态"><span className={'file-state file-state-'+fileState(f)}>{states[fileState(f)]||f.state}</span></td><td role="cell" data-label="创建时间">{date(f.created_at)}</td><td role="cell" data-label="操作"><button type="button" className="text-button" disabled={busy} onClick={()=>openDetail(f.id)}>详情与引用</button></td></tr>)}</tbody></table></div>)}
+   {!error&&(!data?.items.length&&!busy?<Empty>暂无符合条件的文件。</Empty>:<div className="table-scroll admin-records" role="region" aria-label="全站文件表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">文件名称 / 类型</th><th role="columnheader">所有者</th><th role="columnheader">大小</th><th role="columnheader">存储位置</th><th role="columnheader">状态</th><th role="columnheader">创建时间</th><th role="columnheader">操作</th></tr></thead><tbody role="rowgroup">{data?.items.map(f=><tr role="row" key={f.id}><td role="cell" data-label="文件名称 / 类型" className="file-cell"><strong>{f.name}</strong><small>{f.media_type}</small></td><td role="cell" data-label="所有者"><UserIdentity name={f.owner} username={f.username} assetId={f.avatar_asset_id}/></td><td role="cell" data-label="大小">{size(f.size)}</td><td role="cell" data-label="存储位置">{f.provider_name}</td><td role="cell" data-label="状态"><span className={'file-state file-state-'+fileState(f)}>{states[fileState(f)]||f.state}</span></td><td role="cell" data-label="创建时间">{date(f.created_at)}</td><td role="cell" data-label="操作"><button type="button" className="text-button" disabled={busy} onClick={()=>openDetail(f.id)}>详情与引用</button></td></tr>)}</tbody></table></div>)}
    <div className="workspace-pagination"><button type="button" className="secondary" disabled={busy||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {pages} 页</span><button type="button" className="secondary" disabled={busy||page>=pages} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
   </Panel>
   {target&&<Modal title="文件详情与引用" className="admin-file-modal" onDismiss={closeDetail}><div className="dialog">
@@ -98,7 +99,7 @@ export default function AdminFiles(){
    {detail&&file&&<>
     <div className="file-detail-heading"><strong>{file.name}</strong><span className={'file-state file-state-'+fileState(file)}>{states[fileState(file)]||file.state}</span></div>
     <dl className="file-detail-grid">
-     <Field label="所有者" value={file.owner+'（'+file.username+'）'}/>
+     <Field label="所有者" value={<UserIdentity name={file.owner} username={file.username} assetId={file.avatar_asset_id}/>}/>
      <Field label="存储位置" value={file.provider_name+' · '+size(file.size)}/>
      <Field label="媒体类型" value={file.media_type}/>
      <Field label="创建时间" value={date(file.created_at)}/>

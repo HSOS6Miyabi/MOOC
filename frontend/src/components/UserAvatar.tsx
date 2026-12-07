@@ -21,7 +21,7 @@ export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdent
  const style={'--identity-name-size':nameSize+'px','--identity-name-line':(nameSize+(size<=24?1:2))+'px','--identity-account-size':accountSize+'px','--identity-account-line':(accountSize+1)+'px'} as CSSProperties;
  return <span className="identity-text" style={style}>
   <span className="identity-name" title={prefix?prefix+primary:primary}>{prefix}{primary}</span>
-  {secondary&&<span className="identity-account" title={secondary}>{secondary}</span>}
+  {secondary&&<span className="identity-account" title={secondary}>{realName&&account&&<span className="identity-account-name">{account}</span>}{realName&&account&&detail?.trim()&&' · '}{detail?.trim()&&<span className="identity-detail">{detail.trim()}</span>}</span>}
  </span>;
 }
 export function UserIdentity({name,username,assetId,size=32,eager=false,detail,className='',prefix}:UserIdentityProps){
