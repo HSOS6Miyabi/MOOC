@@ -6,6 +6,7 @@ import json
 import os
 import socketserver
 import ssl
+import subprocess
 import threading
 import time
 import uuid
@@ -393,6 +394,7 @@ def main():
         check(any(v["upstream_status"] == 503 and v["error_code"] == "http_status" and v["elapsed_ms"] >= 0 for v in failures), "upstream errors retain safe diagnostics")
         verify_delegated_templates(api, teacher, suffix, call["id"])
         verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
+        verify_concurrent_quality_grading(api, classroom, student)
         verify_file_reference_pages(api, teacher, classroom, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
     finally:
@@ -517,10 +519,74 @@ def verify_features_and_batch(api, classroom, teacher, student, outsider, suffix
     check(sql(f"SELECT status='working' AND grading_revision=1 FROM attempts WHERE id='{working}'") == "t", "working attempt untouched")
     check(sql(f"SELECT status FROM jobs WHERE id='{old_job}'") == "cancelled", "obsolete judge job cancelled")
     check(sql(f"SELECT count(*) FROM jobs WHERE kind='judge' AND payload->>'attempt_id'='{second}' AND payload->>'generation'='2'") == "1", "new judge job carries updated grading revision")
+    current_job = sql(f"SELECT id FROM jobs WHERE kind='judge' AND payload->>'attempt_id'='{second}' AND payload->>'generation'='2'")
+    # Keep the synthetic task queued independently of any worker running in this environment.
+    sql(f"UPDATE jobs SET available_at=now()+interval '1 day' WHERE id='{current_job}'")
+    api("teacher", "POST", f"/jobs/{old_job}/retry", 400, data={})
+    api("student", "POST", f"/jobs/{current_job}/cancel", 403, data={})
+    api("teacher", "POST", f"/jobs/{current_job}/cancel", data={})
+    check(sql(f"SELECT status FROM jobs WHERE id='{current_job}'") == "cancelled", "current judge job cancelled")
+    check(sql(f"SELECT grading->'java'->>'status' FROM attempts WHERE id='{second}'") == "error", "cancelled judge grade requires teacher attention")
+    api("teacher", "POST", f"/jobs/{current_job}/retry", data={})
+    check(sql(f"SELECT grading->'java'->>'status' FROM attempts WHERE id='{second}'") == "queued", "retry restores queued grading state")
+    api("teacher", "POST", f"/jobs/{current_job}/cancel", data={})
+    api("teacher", "POST", f"/attempts/{second}/grade", data={"grades": {"java": {"score": 7}}})
+    api("teacher", "POST", f"/jobs/{current_job}/retry", 400, data={})
+    check(sql(f"SELECT score=7 AND grading->'java'->>'manual_override'='true' FROM attempts WHERE id='{second}'") == "t", "obsolete job cannot replace manual grading")
     check(sql(f"SELECT grading_revision FROM attempts WHERE id='{foreign}'") == "1", "foreign assessment unchanged")
     check(sql(f"SELECT count(*) FROM audit_log WHERE action='batch_regrade' AND details->>'assessment_id'='{assessment}'") == "2", "successful batch operations audited")
     audit = api("admin", "GET", "/admin/audit?search=batch_regrade")
     check(any(item["details"].get("assessment_id") == assessment for item in audit["items"]), "batch regrade details visible to administrator")
+
+def verify_concurrent_quality_grading(api, classroom, student):
+    assessment, attempt, report = [str(uuid.uuid4()) for _ in range(3)]
+    questions = [{"id": "java", "type": "java", "points": 100}, {"id": "other", "type": "open", "points": 10}]
+    grades = {"java": {"status": "graded", "score": 50, "max_score": 100},
+              "other": {"status": "graded", "score": 2, "max_score": 10, "manual_override": True}}
+    sql(f"""
+      INSERT INTO assessments(id,class_id,title,mode,published)
+      VALUES ('{assessment}','{classroom}','Concurrent quality grading','homework',true);
+      INSERT INTO attempts(id,assessment_id,user_id,status,questions,grading,score,deadline,submitted_at,session_token)
+      VALUES ('{attempt}','{assessment}','{student}','graded','{json.dumps(questions)}','{json.dumps(grades)}',52,now()+interval '1 day',now(),'fixture');
+      INSERT INTO quality_reports(id,attempt_id,question_id,configuration,report)
+      VALUES ('{report}','{attempt}','java','{{}}','{{"score":80}}');
+    """)
+    locker = subprocess.Popen(
+        ["psql", os.environ["DATABASE_URL"], "-X", "-v", "ON_ERROR_STOP=1", "-Atq"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+    )
+    try:
+        locker.stdin.write(f"BEGIN; SELECT pg_backend_pid(); SELECT id FROM attempts WHERE id='{attempt}' FOR UPDATE;\n")
+        locker.stdin.flush()
+        pid = int(locker.stdout.readline().strip())
+        check(locker.stdout.readline().strip() == attempt, "concurrent grading fixture holds the attempt lock")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(api, "teacher", "POST", f"/attempts/{attempt}/quality/{report}/apply", 200, {"weight": 0.5})
+            try:
+                blocked = False
+                for _ in range(100):
+                    if sql(f"SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE {pid}=ANY(pg_blocking_pids(pid)))") == "t":
+                        blocked = True
+                        break
+                    if future.done():
+                        break
+                    time.sleep(0.05)
+                check(blocked, "quality grade waits for the existing grading transaction")
+                locker.stdin.write(f"UPDATE attempts SET grading=jsonb_set(grading,'{{other,score}}','9'::jsonb),score=59 WHERE id='{attempt}'; COMMIT;\n")
+                locker.stdin.flush()
+            finally:
+                locker.stdin.close()
+                if locker.wait(timeout=10) != 0:
+                    raise RuntimeError("concurrent grading fixture transaction failed")
+            result = future.result(timeout=20)
+        check(result["score"] == 65, "quality weighting uses the current functional grade")
+        check(sql(f"SELECT score=74 AND grading->'other'->>'score'='9' AND (grading->'java'->>'score')::double precision=65 FROM attempts WHERE id='{attempt}'") == "t", "quality grading preserves the concurrent grade on another question")
+    finally:
+        if locker.poll() is None:
+            locker.terminate()
+            locker.wait(timeout=10)
+        sql(f"DELETE FROM quality_reports WHERE id='{report}'; DELETE FROM attempts WHERE id='{attempt}'; DELETE FROM assessments WHERE id='{assessment}';")
+
 
 def verify_file_reference_pages(api, teacher, classroom, suffix):
     asset = str(uuid.uuid4())

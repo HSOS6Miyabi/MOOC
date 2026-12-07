@@ -182,12 +182,45 @@ async fn cancel(
     Ok(Json(json!({"ok":true})))
 }
 
+// Match the lock order used by the judge, manual grading and regrading.
+async fn lock_judge_grade(
+    connection: &mut sqlx::PgConnection,
+    job: Uuid,
+) -> Result<Option<(Uuid, String, Value)>> {
+    let row = sqlx::query("SELECT t.id,t.status,t.grading,t.grading_revision,j.payload FROM jobs j JOIN attempts t ON t.id=retention_uuid(j.payload->>'attempt_id') WHERE j.id=$1 AND j.kind='judge' FOR UPDATE OF t")
+        .bind(job).fetch_optional(connection).await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let payload: Value = row.get("payload");
+    let grading: Value = row.get("grading");
+    let Some(key) = payload["question_id"].as_str() else {
+        return Ok(None);
+    };
+    if row.get::<String, _>("status") == "working"
+        || i64::from(row.get::<i32, _>("grading_revision"))
+            != payload["generation"].as_i64().unwrap_or(1)
+        || grading[key]["job_id"].as_str() != Some(job.to_string().as_str())
+        || grading[key]["manual_override"].as_bool().unwrap_or(false)
+        || !matches!(grading[key]["status"].as_str(), Some("queued" | "error"))
+    {
+        return Ok(None);
+    }
+    Ok(Some((row.get("id"), key.to_owned(), grading)))
+}
+
 async fn cancel_one(app: &App, user: &auth::User, id: Uuid) -> Result<bool> {
     let mut tx = app.db.begin().await?;
+    let judge_grade = lock_judge_grade(&mut tx, id).await?;
     let changed = sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&mut *tx).await?.rows_affected();
     if changed > 0 {
-        sqlx::query("UPDATE assets a SET state='failed' FROM jobs j WHERE j.id=$1 AND j.kind IN ('document','video','probe') AND a.id=retention_uuid(j.payload->>'asset_id') AND a.state='processing' AND NOT EXISTS(SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.status IN ('queued','running') AND other.kind IN ('document','video','probe') AND retention_uuid(other.payload->>'asset_id')=a.id)")
-            .bind(id).execute(&mut *tx).await?;
+        if let Some((attempt, key, mut grading)) = judge_grade {
+            grading[&key]["status"] = json!("error");
+            grading[&key]["score"] = Value::Null;
+            grading[&key]["comment"] = json!("自动判题已取消，请等待教师处理。");
+            crate::assessment::update_grade(&mut tx, attempt, &grading).await?;
+        }
+        crate::worker::mark_media_failed(&mut tx, id).await?;
         sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_cancelled',$3 FROM jobs WHERE id=$4")
             .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
     }
@@ -207,10 +240,11 @@ async fn retry(
 
 async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     let mut tx = app.db.begin().await?;
+    let judge_grade = lock_judge_grade(&mut tx, id).await?;
     // The row lock also prevents the retention sweep from changing attachments
     // between the availability check and the transition back to the queue.
-    let (available, class_available): (bool, bool) = sqlx::query_as(
-        r#"SELECT NOT EXISTS(
+    let (kind, available, class_available): (String, bool, bool) = sqlx::query_as(
+        r#"SELECT j.kind, NOT EXISTS(
             SELECT 1 FROM (VALUES (j.payload->>'asset_id'),(j.payload->>'source_asset_id')) AS ref(id)
             WHERE ref.id IS NOT NULL AND NOT EXISTS(
                 SELECT 1 FROM assets a WHERE a.id=retention_uuid(ref.id) AND a.recycle_at IS NULL
@@ -228,6 +262,10 @@ async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     if !available {
         return Err(bad("任务所需文件已进入回收站或已清理，请先恢复可用文件"));
     }
+    if kind == "judge" && judge_grade.is_none() {
+        return Err(bad("该判题任务已失效，请使用当前评分记录或重新评分"));
+    }
+    let media_asset = crate::worker::lock_media_asset(&mut tx, id).await?;
     let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await.map_err(|error| {
         if error.as_database_error().and_then(|db| db.constraint()) == Some("jobs_knowledge_index_active") {
             bad("该文件已有等待执行或正在执行的索引任务")
@@ -238,8 +276,23 @@ async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));
     }
-    sqlx::query("UPDATE assets a SET state='processing' FROM jobs j WHERE j.id=$1 AND j.kind IN ('document','video','probe') AND a.id=retention_uuid(j.payload->>'asset_id') AND a.state='failed'")
-        .bind(id).execute(&mut *tx).await?;
+    if let Some((attempt, key, mut grading)) = judge_grade {
+        let entry = &mut grading[&key];
+        entry["status"] = json!("queued");
+        entry["score"] = Value::Null;
+        if let Some(fields) = entry.as_object_mut() {
+            fields.remove("comment");
+            fields.remove("verdict");
+            fields.remove("details");
+        }
+        crate::assessment::update_grade(&mut tx, attempt, &grading).await?;
+    }
+    if let Some(asset) = media_asset {
+        sqlx::query("UPDATE assets SET state='processing' WHERE id=$1 AND state='failed'")
+            .bind(asset)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_retried',$3 FROM jobs WHERE id=$4")
         .bind(Uuid::new_v4()).bind(user.id).bind(json!({"job_id":id})).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -300,28 +353,29 @@ async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
     ))
 }
 async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
-    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM assets WHERE id=$1")
-        .bind(id)
-        .fetch_one(&app.db)
-        .await?;
+    let row =
+        sqlx::query("SELECT metadata,media_type FROM assets WHERE id=$1 AND recycle_at IS NULL")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(crate::domain::missing)?;
+    if !row.get::<String, _>("media_type").starts_with("video/") {
+        return Err(bad("只能为视频创建兼容版本"));
+    }
+    let metadata: Value = row.get("metadata");
     if let Some(asset) = metadata["compatibility_asset_id"]
         .as_str()
         .and_then(|value| value.parse::<Uuid>().ok())
     {
-        if let Some(row) = sqlx::query("SELECT state FROM assets WHERE id=$1")
-            .bind(asset)
-            .fetch_optional(&app.db)
-            .await?
-        {
-            let state: String = row.get("state");
-            return Ok(json!({
-                "status":state,
-                "asset_id":asset,
-                "url":if state=="ready"{Some(format!("/api/v1/assets/{asset}"))}else{None::<String>}
-            }));
+        let ready: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL AND media_type='video/mp4' AND metadata->>'compatibility'='true' AND metadata->>'source_asset_id'=$2)")
+            .bind(asset).bind(id.to_string()).fetch_one(&app.db).await?;
+        if ready {
+            return Ok(
+                json!({"status":"ready","asset_id":asset,"url":format!("/api/v1/assets/{asset}")}),
+            );
         }
     }
-    let job:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('status',status,'error',error) FROM jobs WHERE kind='video' AND payload->>'source_asset_id'=$1 AND payload#>>'{options,compatibility}'='true' ORDER BY created_at DESC LIMIT 1")
+    let job:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('status',status,'error',error) FROM jobs WHERE kind='video' AND payload->>'source_asset_id'=$1 AND payload#>>'{options,compatibility}'='true' ORDER BY (status IN ('queued','running')) DESC,created_at DESC,id DESC LIMIT 1")
         .bind(id.to_string())
         .fetch_optional(&app.db)
         .await?;
@@ -369,8 +423,9 @@ async fn compatibility_request(
     let mut tx = app.db.begin().await?;
     let source=sqlx::query("SELECT owner_id,name,media_type,state,metadata FROM assets WHERE id=$1 AND recycle_at IS NULL FOR UPDATE")
         .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(crate::domain::missing)?;
     if source.get::<String, _>("state") != "ready"
         || !source.get::<String, _>("media_type").starts_with("video/")
     {
@@ -381,11 +436,8 @@ async fn compatibility_request(
         .as_str()
         .and_then(|value| value.parse::<Uuid>().ok())
     {
-        let ready: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready')")
-                .bind(existing)
-                .fetch_one(&mut *tx)
-                .await?;
+        let ready: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL AND media_type='video/mp4' AND metadata->>'compatibility'='true' AND metadata->>'source_asset_id'=$2)")
+            .bind(existing).bind(id.to_string()).fetch_one(&mut *tx).await?;
         if ready {
             return Ok(Json(
                 json!({"status":"ready","asset_id":existing,"url":format!("/api/v1/assets/{existing}")}),
@@ -441,6 +493,23 @@ async fn encode(
     if !row.get::<String, _>("media_type").starts_with("video/") {
         return Err(bad("只能对视频文件编码"));
     }
+    if !options.is_object()
+        || options
+            .get("compatibility")
+            .is_some_and(|value| value.as_bool() != Some(false))
+    {
+        return Err(bad("编码参数无效，兼容版本须通过专用接口创建"));
+    }
+    for key in ["crf", "cpu_used", "cq", "sample_seconds"] {
+        if !options[key].is_null() && options[key].as_i64().is_none() {
+            return Err(bad("编码数值参数必须为整数"));
+        }
+    }
+    for key in ["encoder", "preset"] {
+        if !options[key].is_null() && !options[key].is_string() {
+            return Err(bad("编码器及预设必须为字符串"));
+        }
+    }
     let encoder = options["encoder"].as_str().unwrap_or("libvpx-vp9");
     if encoder == "libvpx-vp9" {
         let crf = options["crf"].as_i64().unwrap_or(24);
@@ -487,6 +556,14 @@ async fn encode(
     let mime = if webm { "video/webm" } else { "video/mp4" };
     let path = format!("{}.{}", asset, if webm { "webm" } else { "mp4" });
     let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT owner_id,media_type,name FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL FOR SHARE")
+        .bind(id).fetch_optional(&mut *tx).await?.ok_or_else(|| bad("源文件尚未就绪"))?;
+    if row.get::<Uuid, _>("owner_id") != user.id && user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    if !row.get::<String, _>("media_type").starts_with("video/") {
+        return Err(bad("只能对视频文件编码"));
+    }
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES($1,$2,$3,$4,$5,'processing',$6)")
  .bind(asset).bind(user.id).bind(row.get::<String,_>("name")).bind(path).bind(mime).bind(json!({"source_asset_id":id,"encoding":options})).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,'video',$2,$3)")

@@ -238,8 +238,17 @@ pub fn render(markdown: &str) -> String {
     ammonia::clean(&out)
 }
 
-pub(crate) async fn validate_images(
+async fn validate_images(
     app: &App,
+    user: &auth::User,
+    collection: Uuid,
+    body: &Value,
+) -> Result<Vec<Uuid>> {
+    validate_images_on(&app.db, user, collection, body).await
+}
+
+pub(crate) async fn validate_images_on<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     user: &auth::User,
     collection: Uuid,
     body: &Value,
@@ -260,7 +269,7 @@ pub(crate) async fn validate_images(
     }
     if !images.is_empty() {
         let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets a WHERE a.id=ANY($1) AND a.media_type='image/webp' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4))")
-            .bind(&images).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
+            .bind(&images).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(executor).await?;
         if available != images.len() as i64 {
             return Err(bad("正文图片不可用或没有使用权限"));
         }
@@ -336,11 +345,19 @@ async fn validate_item(
     Ok((asset, subtitle))
 }
 
-pub(crate) async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
+async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
+    item_location_on(&app.db, collection, body).await
+}
+
+pub(crate) async fn item_location_on<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    collection: Uuid,
+    body: &Value,
+) -> Result<String> {
     let kind: String =
         sqlx::query_scalar("SELECT kind FROM collections WHERE id=$1 AND NOT deleted")
             .bind(collection)
-            .fetch_optional(&app.db)
+            .fetch_optional(executor)
             .await?
             .ok_or(crate::domain::missing())?;
     let raw = body["chapter"].as_str().unwrap_or("").trim();

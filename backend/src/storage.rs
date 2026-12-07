@@ -155,6 +155,25 @@ impl FileStorage {
         provider: &Provider,
         key: &str,
     ) -> io::Result<LocalFile> {
+        self.materialize_remote_checked(provider, key, None).await
+    }
+
+    pub async fn materialize_remote_exact(
+        &self,
+        provider: &Provider,
+        key: &str,
+        size: u64,
+    ) -> io::Result<LocalFile> {
+        self.materialize_remote_checked(provider, key, Some(size))
+            .await
+    }
+
+    async fn materialize_remote_checked(
+        &self,
+        provider: &Provider,
+        key: &str,
+        expected: Option<u64>,
+    ) -> io::Result<LocalFile> {
         let name = key
             .rsplit('/')
             .next()
@@ -167,12 +186,36 @@ impl FileStorage {
         };
         let mut file = File::create(&local.path).await?;
         let mut response = provider.get(key, None).await?;
+        if let (Some(expected), Some(actual)) = (expected, response.content_length()) {
+            if actual != expected {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "S3 object size changed",
+                ));
+            }
+        }
+        let mut received = 0_u64;
         while let Some(chunk) = response
             .chunk()
             .await
             .map_err(|e| io::Error::other(e.without_url()))?
         {
+            received = received
+                .checked_add(chunk.len() as u64)
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "S3 object size overflow"))?;
+            if expected.is_some_and(|size| received > size) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "S3 object size changed",
+                ));
+            }
             file.write_all(&chunk).await?;
+        }
+        if expected.is_some_and(|size| received != size) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "S3 object size changed",
+            ));
         }
         file.flush().await?;
         drop(file);
@@ -273,6 +316,62 @@ impl Drop for LocalFile {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn remote_materialization_checks_actual_stream_length() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("smartcourse-storage-{}", Uuid::new_v4()));
+        let storage = FileStorage::new(root.clone()).await?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            for body in [
+                b"3\r\nabc\r\n0\r\n\r\n".as_slice(),
+                b"2\r\nab\r\n0\r\n\r\n".as_slice(),
+                b"4\r\nabcd\r\n0\r\n\r\n".as_slice(),
+            ] {
+                let (mut socket, _) = listener.accept().await?;
+                let mut request = [0; 8192];
+                let _ = socket.read(&mut request).await?;
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                    .await?;
+                socket.write_all(body).await?;
+            }
+            Ok::<(), io::Error>(())
+        });
+        let provider = Provider {
+            id: Uuid::new_v4(),
+            name: "test".into(),
+            endpoint,
+            bucket: "bucket".into(),
+            region: "us-east-1".into(),
+            key_prefix: String::new(),
+            path_style: true,
+            access_key: "test".into(),
+            secret_key: "test".into(),
+            session_token: String::new(),
+            direct_upload: false,
+            direct_download: false,
+            student_direct_download: false,
+        };
+        let file = storage
+            .materialize_remote_exact(&provider, "file.txt", 3)
+            .await?;
+        assert_eq!(fs::read(file.path()).await?, b"abc");
+        drop(file);
+        for _ in 0..2 {
+            let error = storage
+                .materialize_remote_exact(&provider, "file.txt", 3)
+                .await
+                .err()
+                .expect("invalid size must fail");
+            assert_eq!(error.kind(), ErrorKind::InvalidData);
+        }
+        server.await.map_err(io::Error::other)??;
+        assert!(fs::read_dir(&root).await?.next_entry().await?.is_none());
+        fs::remove_dir_all(root).await?;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn local_storage_supports_streaming_nested_previews_and_safe_keys() -> io::Result<()> {

@@ -1,7 +1,46 @@
 """Administrator file and batch job API regression against PostgreSQL."""
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from integrations_http import check, request, sql, ORIGIN
+
+
+def verify_media_state(teacher, cookie, admin_cookie):
+    source, derived, processing, first, second = [str(uuid.uuid4()) for _ in range(5)]
+    sql(f"""
+        INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES
+        ('{source}','{teacher}','Source','{source}.mp4','video/mp4','ready','{{}}'),
+        ('{derived}','{teacher}','Derived','{derived}.mp4','video/mp4','ready',jsonb_build_object('source_asset_id','{source}','compatibility',true)),
+        ('{processing}','{teacher}','Processing','{processing}.mp4','video/mp4','processing','{{}}');
+        UPDATE assets SET metadata=jsonb_build_object('compatibility_asset_id','{derived}') WHERE id='{source}';
+        INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES
+        ('{first}','probe',jsonb_build_object('asset_id','{processing}'),'queued','{teacher}',now()+interval '1 day'),
+        ('{second}','probe',jsonb_build_object('asset_id','{processing}'),'queued','{teacher}',now()+interval '1 day');
+    """)
+    try:
+        endpoint = f"/assets/{source}/compatibility"
+        check(request("GET", endpoint, 200, cookie=cookie)["asset_id"] == derived, "valid compatibility cache is reused")
+        sql(f"UPDATE assets SET recycle_at=now(),purge_after=now()+interval '1 day' WHERE id='{derived}'")
+        check(request("GET", endpoint, 200, cookie=cookie)["status"] == "missing", "recycled compatibility file is not advertised as ready")
+        for options in ({"compatibility": True, "encoder": "libx264", "sample_seconds": 1}, {"crf": "22"}, {"sample_seconds": 1.5}, {"encoder": False}):
+            request("POST", f"/assets/{source}/encode", 400, cookie=cookie, origin=ORIGIN, data=options)
+        sql(f"UPDATE assets SET recycle_at=now(),purge_after=now()+interval '1 day' WHERE id='{source}'")
+        request("GET", endpoint, 404, cookie=cookie)
+        def cancel(job):
+            return request("POST", f"/jobs/{job}/cancel", 200, cookie=admin_cookie, origin=ORIGIN, data={})
+        cancel(first)
+        check(sql(f"SELECT state FROM assets WHERE id='{processing}'") == "processing", "one cancelled task does not fail an asset with another active task")
+        request("POST", f"/jobs/{first}/retry", 200, cookie=admin_cookie, origin=ORIGIN, data={})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(cancel, [first, second]))
+        check(sql(f"SELECT count(*) FROM jobs WHERE id IN ('{first}','{second}') AND status='cancelled'") == "2", "both media jobs are cancelled")
+        check(sql(f"SELECT state FROM assets WHERE id='{processing}'") == "failed", "last concurrent cancellation marks the file failed")
+    finally:
+        sql(f"""
+            DELETE FROM audit_log WHERE details->>'job_id' IN ('{first}','{second}');
+            DELETE FROM jobs WHERE id IN ('{first}','{second}');
+            DELETE FROM assets WHERE id IN ('{source}','{derived}','{processing}');
+        """)
 
 
 def main():
@@ -84,6 +123,7 @@ def main():
         check(sql(f"SELECT state FROM assets WHERE id='{processing_asset}'") == "processing", "retry restores processing state")
         check(sql(f"SELECT count(*) FROM audit_log WHERE action IN ('job_cancelled','job_retried') AND details->>'job_id' IN ('{queued}','{failed}')") == "3", "per-task audit records")
         check(sql(f"SELECT count(*) FROM audit_log WHERE action='admin_file_renamed' AND details->>'asset_id'='{asset}'") == "1", "rename audit record")
+        verify_media_state(teacher, tc, ac)
     finally:
         sql(f"""
             DELETE FROM audit_log WHERE details->>'job_id' IN ('{queued}','{failed}','{complete}','{broken}','{deleted_job}') OR details->>'asset_id'='{asset}';

@@ -139,10 +139,10 @@ async fn locate(
 }
 
 fn upload_error(error: std::io::Error) -> crate::domain::Error {
-    if error.kind() == ErrorKind::NotFound {
-        missing()
-    } else {
-        error.into()
+    match error.kind() {
+        ErrorKind::NotFound => missing(),
+        ErrorKind::InvalidData => bad("S3 对象大小不匹配"),
+        _ => error.into(),
     }
 }
 
@@ -327,7 +327,11 @@ async fn complete(
     let mut stored_size = size;
     let mut subtitle_text = None;
     let metadata = if image(&ext) {
-        let input = app.storage.materialize_remote(&provider, &key).await?;
+        let input = app
+            .storage
+            .materialize_remote_exact(&provider, &key, size)
+            .await
+            .map_err(upload_error)?;
         let bytes = tokio::fs::read(input.path()).await?;
         let lossless = row.get::<bool, _>("lossless");
         let permit = crate::assets::image_permit(image_limit).await;
@@ -351,7 +355,11 @@ async fn complete(
             .await?;
         metadata
     } else if document(&ext) {
-        let input = app.storage.materialize_remote(&provider, &key).await?;
+        let input = app
+            .storage
+            .materialize_remote_exact(&provider, &key, size)
+            .await
+            .map_err(upload_error)?;
         let ext = ext.clone();
         tokio::task::spawn_blocking(move || {
             crate::assets::validate_document(std::fs::File::open(input.path())?, &ext)?;
@@ -361,7 +369,11 @@ async fn complete(
         .map_err(anyhow::Error::from)?
         .map_err(invalid_content)?
     } else if ext == "vtt" {
-        let input = app.storage.materialize_remote(&provider, &key).await?;
+        let input = app
+            .storage
+            .materialize_remote_exact(&provider, &key, size)
+            .await
+            .map_err(upload_error)?;
         let bytes = tokio::fs::read(input.path()).await?;
         crate::assets::validate_webvtt(&bytes).map_err(invalid_content)?;
         subtitle_text = Some(String::from_utf8(bytes).map_err(|_| bad("字幕编码无效"))?);

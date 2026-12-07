@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 pub const PART_SIZE: u64 = 16 * 1024 * 1024;
 
-#[derive(Clone, sqlx::FromRow)]
+#[derive(Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Provider {
     pub id: Uuid,
     pub name: String,

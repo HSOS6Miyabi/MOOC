@@ -137,6 +137,17 @@ class Issuer(http.server.BaseHTTPRequestHandler):
         except (AssertionError, KeyError, ValueError):
             self.reply({"error": "invalid_request"}, 400)
             return
+        if realm == "oversized":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            # Deliberately omit Content-Length; the response must still be bounded.
+            try:
+                for _ in range(33):
+                    self.wfile.write(b" " * 65536)
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                pass
+            return
         if realm == "oauth":
             assert self.headers.get("Accept") == "application/json"
             token = secrets.token_urlsafe(24)
@@ -167,7 +178,7 @@ def main():
     headers, _ = api("/auth/admin", "POST", {"token": os.environ["ADMIN_TOKEN"]})
     admin = headers["Set-Cookie"].split(";", 1)[0]
     providers = {}
-    for realm in ("first", "second", "broker", "nonce", "audience", "expired", "signature"):
+    for realm in ("first", "second", "broker", "nonce", "audience", "expired", "signature", "oversized"):
         settings = {"issuer": ISSUER + "/" + realm, "client_id": CLIENT, "client_secret": SECRET,
                     "token_auth_method": "client_secret_post" if realm == "second" else "client_secret_basic"}
         if realm == "broker":
@@ -210,8 +221,8 @@ def main():
             return (cookie, result) if details else result["user"]["id"]
         check(returned.get("Set-Cookie") is None, "invalid token cannot create a session")
 
-    oidc_cookie, oidc_user = flow("first", wrong_cookie=True, details=True)
-    first = oidc_user["user"]["id"]
+    flow("oversized", expected=502)
+    first = flow("first", wrong_cookie=True)
     check(flow("first") == first, "repeat OIDC login preserves account")
     second = flow("second")
     check(first != second, "equal subjects from separate providers remain independent")
@@ -220,7 +231,8 @@ def main():
     for realm in ("nonce", "audience", "expired", "signature"):
         flow(realm, expected=403)
     api("/admin/identity-merge", "POST", {"source_id": second, "target_id": first, "confirm": True}, admin)
-    check(flow("second") == first, "merged external identity resolves to retained account")
+    oidc_cookie, merged = flow("second", details=True)
+    check(merged["user"]["id"] == first, "merged external identity resolves to retained account")
     verify_profile_completion(admin, flow, oidc_cookie)
     api(f"/admin/identity-providers/{providers['first']}", "PATCH", {"enabled": False}, admin)
     api(f"/auth/oidc/{providers['first']}", expected=403)

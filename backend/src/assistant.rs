@@ -246,8 +246,8 @@ async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres
     }
     Ok(row)
 }
-async fn messages(app: &App, id: Uuid) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'sources',sources,'context_count',context_count,'context',context,'created_at',created_at) FROM (SELECT * FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 24) m ORDER BY created_at,id").bind(id).fetch_all(&app.db).await?)
+async fn messages(connection: &mut sqlx::PgConnection, id: Uuid) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'sources',sources,'context_count',context_count,'context',context,'created_at',created_at) FROM (SELECT * FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 24) m ORDER BY created_at,id").bind(id).fetch_all(connection).await?)
 }
 #[derive(Deserialize)]
 struct ConversationList {
@@ -428,15 +428,22 @@ async fn message(
             source["text"] = json!(material.chars().take(24000).collect::<String>());
         }
     }
+    let source_ids: Vec<Uuid> = sources
+        .iter()
+        .filter_map(|v| v["item_id"].as_str().or_else(|| v["id"].as_str()))
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM items i JOIN collections co ON co.id=i.collection_id JOIN class_collections cc ON cc.collection_id=co.id WHERE cc.class_id=$1 AND co.kind='course' AND NOT co.deleted AND (i.id=ANY($2) OR i.id=(SELECT item_id FROM ai_conversations WHERE id=$3))")
+        .bind(class).bind(&source_ids).bind(id).fetch_all(&app.db).await?;
+    let assistant_rate_limit = crate::settings::ai_runtime(&app)
+        .await?
+        .assistant_rate_limit_per_minute;
     let mut tx = app.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM ai_messages m JOIN ai_conversations c ON c.id=m.conversation_id WHERE c.user_id=$1 AND m.role='user' AND m.created_at>now()-interval '1 minute'").bind(user.id).fetch_one(&mut *tx).await?;
-    let assistant_rate_limit = crate::settings::ai_runtime(&app)
-        .await?
-        .assistant_rate_limit_per_minute;
     if count >= assistant_rate_limit {
         return Err(crate::domain::Error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -448,11 +455,15 @@ async fn message(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(missing())?;
-    let pending:bool=sqlx::query_scalar("SELECT COALESCE((SELECT role='user' AND response_status='pending' AND created_at>now()-interval '5 minutes' FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)").bind(id).fetch_one(&mut *tx).await?;
+    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=$1 AND role='user' AND response_status='pending' AND created_at>clock_timestamp()-interval '5 minutes')").bind(id).fetch_one(&mut *tx).await?;
     if pending {
         return Err(bad("上一条问题仍在处理，请稍候"));
     }
-    let previous = messages(&app, id).await?;
+    sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE conversation_id=$1 AND role='user' AND response_status='pending'")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let previous = messages(&mut tx, id).await?;
     let request_id = Uuid::new_v4();
     let context_count = [selected_text, error_text, code]
         .iter()
@@ -469,20 +480,17 @@ async fn message(
     sqlx::query("UPDATE ai_conversations SET title=CASE WHEN title='' THEN left($2,120) ELSE title END,updated_at=now() WHERE id=$1")
         .bind(id).bind(text).execute(&mut *tx).await?;
     tx.commit().await?;
-    let source_ids: Vec<Uuid> = sources
-        .iter()
-        .filter_map(|v| v["item_id"].as_str().or_else(|| v["id"].as_str()))
-        .filter_map(|v| v.parse().ok())
-        .collect();
-    let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM items i JOIN collections co ON co.id=i.collection_id JOIN class_collections cc ON cc.collection_id=co.id WHERE cc.class_id=$1 AND co.kind='course' AND NOT co.deleted AND (i.id=ANY($2) OR i.id=(SELECT item_id FROM ai_conversations WHERE id=$3))")
-        .bind(class).bind(&source_ids).bind(id).fetch_all(&app.db).await?;
     let result = crate::ai_management::scoped(
         crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
         tutor(&app, &previous, text, &context, &sources, class, id),
     )
     .await;
     let permission = async {
-        access(&app, &user, id).await?;
+        let current_user = auth::current(&app, &headers).await?;
+        if current_user.id != user.id {
+            return Err(forbidden());
+        }
+        access(&app, &current_user, id).await?;
         crate::assistant_management::require_enabled(&app, class).await?;
         let retrieved: Vec<Value> = sources
             .iter()
@@ -493,7 +501,7 @@ async fn message(
     }
     .await;
     if let Err(error) = permission {
-        sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1")
+        sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND response_status='pending'")
             .bind(request_id)
             .execute(&app.db)
             .await?;
@@ -509,7 +517,7 @@ async fn message(
             (answer, external, outcome)
         }
         Err(error) if error.0 == StatusCode::TOO_MANY_REQUESTS => {
-            sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1")
+            sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND response_status='pending'")
                 .bind(request_id)
                 .execute(&app.db)
                 .await?;
@@ -532,12 +540,20 @@ async fn message(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(missing())?;
+    let updated = sqlx::query(
+        "UPDATE ai_messages SET response_status=$2 WHERE id=$1 AND response_status='pending'",
+    )
+    .bind(request_id)
+    .bind(outcome)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(crate::domain::Error(
+            StatusCode::CONFLICT,
+            "该问题已结束处理，请重新提问".into(),
+        ));
+    }
     sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,sources) VALUES($1,$2,'assistant',$3,$4)").bind(message_id).bind(id).bind(&answer).bind(json!(citations)).execute(&mut *tx).await?;
-    sqlx::query("UPDATE ai_messages SET response_status=$2 WHERE id=$1")
-        .bind(request_id)
-        .bind(outcome)
-        .execute(&mut *tx)
-        .await?;
     sqlx::query("UPDATE ai_conversations SET updated_at=now() WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
@@ -577,7 +593,7 @@ async fn stream_message(
     Json(body): Json<Value>,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     let user = auth::current(&app, &headers).await?;
-    let Json(value) = message(State(app.clone()), headers, Path(id), Json(body)).await?;
+    let Json(value) = message(State(app.clone()), headers.clone(), Path(id), Json(body)).await?;
     let message_id = value["id"].clone();
     let sources = value["sources"].clone();
     let content = value["content"].as_str().unwrap_or("").to_string();
@@ -600,12 +616,15 @@ async fn stream_message(
             .data(json!({"id":message_id}).to_string()),
     );
     let stream = stream::unfold(
-        (events.into_iter(), app, user),
-        |(mut events, app, user)| async move {
-            if permitted(&app, &user).await.is_err() {
+        (events.into_iter(), app, headers, user.id),
+        |(mut events, app, headers, user_id)| async move {
+            let user = auth::current(&app, &headers).await.ok()?;
+            if user.id != user_id || permitted(&app, &user).await.is_err() {
                 return None;
             }
-            events.next().map(|event| (Ok(event), (events, app, user)))
+            events
+                .next()
+                .map(|event| (Ok(event), (events, app, headers, user_id)))
         },
     );
     Ok(Sse::new(stream))

@@ -428,6 +428,12 @@ COMMIT;
 
     $crossClassReply = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/comments" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ target_kind = 'course'; item_id = $videoItemId; body = 'cross-class reply must be rejected'; parent_id = $classACommentId }
     Assert-Status $crossClassReply 400 'a reply cannot reference a comment from the other class context'
+    $invalidParent = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/comments" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ target_kind = 'course'; item_id = $videoItemId; body = 'Invalid reply'; parent_id = 123 }
+    Assert-Status $invalidParent 400 'numeric parent identifiers are rejected'
+    $invalidKind = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/comments" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ target_kind = 123; body = 'Invalid target' }
+    Assert-Status $invalidKind 400 'numeric discussion kinds are rejected'
+    $invalidItem = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/comments" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ target_kind = 'class'; item_id = 123; body = 'Invalid item' }
+    Assert-Status $invalidItem 400 'numeric item identifiers are rejected'
     $readingItem = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Reading completion item'
         kind = 'content'
@@ -529,6 +535,12 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $invalidRange = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 60; ranges = $outOfDurationRanges; last_position = 99 }
     Assert-Status $invalidRange 200 'learning API accepts an event with an out-of-duration range'
     Assert-True ([Math]::Abs([double]$invalidRange.Json.watched_ratio - 0.1) -lt 0.0001) 'out-of-duration watch range is ignored'
+    $zeroTimeRanges = [object[]]::new(1)
+    $zeroTimeRanges[0] = [double[]]@(40, 40.25)
+    $zeroTimeRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 0; ranges = $zeroTimeRanges }
+    Assert-Status $zeroTimeRecord 200 'zero-duration heartbeat is accepted'
+    Assert-True ([Math]::Abs([double]$zeroTimeRecord.Json.watched_ratio - 0.1) -lt 0.0001) 'zero-duration heartbeat cannot add a watched range'
+    Assert-True ([double]$zeroTimeRecord.Json.active_seconds -eq [double]$invalidRange.Json.active_seconds) 'zero-duration heartbeat cannot add active time'
 
     $readingEventId = $learningEvents[1].id
     $readingRecord = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$readingItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $readingEventId; revision = 1; active_seconds = 60; confirm = $true; last_position = 0 }

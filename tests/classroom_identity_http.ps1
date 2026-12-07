@@ -503,6 +503,15 @@ COMMIT;
 
         $casReplay = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$casNonce&ticket=ST-$suffix" -Cookie "smartcourse_cas=$casNonce"
         Assert-Status $casReplay 403 'CAS flow cannot be replayed'
+        foreach ($ticketKind in @('large-response','redirect-response')) {
+            $providerFlow = Invoke-Api -Method GET -Path '/api/v1/auth/cas'
+            Assert-Status $providerFlow 303 'CAS login starts for upstream response validation'
+            $providerNonce = Get-CookieValue $providerFlow 'smartcourse_cas'
+            $flowNonces.Add($providerNonce)
+            $invalidProviderResponse = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$providerNonce&ticket=ST-$ticketKind-$suffix" -Cookie "smartcourse_cas=$providerNonce"
+            Assert-Status $invalidProviderResponse 502 "CAS rejects $ticketKind"
+            Assert-True (-not (@($invalidProviderResponse.Headers['Set-Cookie']) -match 'smartcourse_session=')) 'invalid CAS response does not create a session'
+        }
 
         $inviteReturnPath = "/join/$capacityToken"
         $encodedInviteReturn = [Uri]::EscapeDataString($inviteReturnPath)

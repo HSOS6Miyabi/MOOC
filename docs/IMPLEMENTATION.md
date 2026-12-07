@@ -340,3 +340,35 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 系统管理员在主站查看备份历史、执行状态和进度，提交在线数据库备份，设置每日或每周备份计划，申请或取消停机完整备份。独立维护服务保存并执行任务与定时计划，停机完整备份须经独立控制台确认，灾难恢复仍由独立控制台执行。主站使用专用服务间接入令牌访问受限接口，浏览器不接触凭据。状态：已完成并通过集成测试。真实 PostgreSQL 和 S3 环境验证在线备份、完整备份、选择性恢复、管理员权限、凭据隔离、两端同步、并发计划修改、定时调度与服务重启补执行、维护窗口确认、服务断开和恢复；桌面端及 390、320 像素移动端通过浏览器交互与布局检查，并检查实际截图。
 
 验证记录：[完整 CI（18 项验证任务）](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47654404564)、[备份恢复专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47654404564/job/146097866197)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47654404566)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47654404574)、[界面截图及测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47654404564/artifacts/15989843010)。
+
+
+## 后端并发处理与判题一致性（2026-12-07）
+
+- 学习事件在事务内锁定当前课程版本及进度，按数据库时间累计有效时长，重复事件保持幂等；观看区间依据有效时长校验。
+- 评论创建时锁定教学班及父评论，校验讨论对象参数；AI 助教在同一连接中读取事务所需数据，校验请求状态和会话有效性。
+- 考核配置校验整数、布尔值及随机抽题数量，题目编号、选项编号、Java 文件路径及 JUnit 测试类遵循统一校验规则。判题服务响应在下载期间限制为 2 MiB，并检查响应结构。
+- Java 运行包校验学生与教师测试生成的类名及测试类来源。Rust 判题服务校验 JUnit 评分结果的协议版本及唯一性。恢复固定基础镜像时应用当前仓库的运行包。
+- 教师工作台在应用草稿的事务内读取课程目录及图片引用，串行分配课程排序值并处理整数上限。
+- 测试入口：Rust 单元测试、`tests/assistant_http.ps1`、`tests/learning_content_http.ps1`、`tests/teaching_workspace.integration.mjs`、`tests/piston-java-runtime.integration.ps1`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
+
+
+## 评分事务与判题任务状态（2026-12-07）
+
+- 功能判题、质量审阅计分、人工评分和重新评分统一在作答行锁保护下修改评分记录；取消当前判题任务后题目进入待教师处理状态，重试时恢复排队状态。已经被替换或人工评分的任务不得重试或写入评分。
+- 恢复作答会话与审计记录在同一事务内保存。
+- 测试入口：`tests/platform_management_http.py`（并发质量计分、判题取消、重试与人工评分保护）、`tests/java-judge/retry-check.ps1` 及质量审阅集成测试。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
+
+
+## 外部认证响应与日志安全（2026-12-07）
+
+- CAS 与 OIDC 认证请求使用禁止自动重定向的 HTTP 客户端，支持自定义 CA；认证响应在接收过程中限制为 2 MiB，并校验响应状态和格式。
+- CAS 在认证完成前重新检查认证配置版本。应用程序 HTTP 日志记录请求方法及路由模板，认证请求错误日志不包含请求 URL。
+- 测试入口：`tests/classroom_identity_http.ps1`、`tests/federation_oidc.integration.py`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
+
+
+## 媒体任务与对象存储一致性（2026-12-07）
+
+- 媒体任务失败、取消和重试时锁定相应的文件记录。同一文件仍有其他任务等待或执行时保留处理中状态。
+- 兼容视频使用专用编码接口，检查编码参数、源文件及派生文件的有效性，回收文件不再作为可播放的兼容版本。
+- S3 配置更新及默认提供商切换在网络检查后验证配置是否发生并发修改，配置与操作日志在同一事务内保存。上传完成时按预期大小检查需下载处理的对象。
+- 测试入口：Rust 存储单元测试、`tests/admin_file_task_http.py`、`tests/s3_storage.integration.py`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。

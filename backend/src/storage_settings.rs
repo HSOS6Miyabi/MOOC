@@ -88,7 +88,12 @@ async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
 }
 
 fn str_value(body: &Value, key: &str, max: usize, required: bool) -> Result<String> {
-    let value = body.get(key).and_then(Value::as_str).unwrap_or("");
+    let value = match body.get(key) {
+        None | Some(Value::Null) => "",
+        Some(value) => value
+            .as_str()
+            .ok_or_else(|| bad(&format!("存储配置字段 {key} 无效")))?,
+    };
     if value.len() > max
         || (required && value.trim().is_empty())
         || value.chars().any(char::is_control)
@@ -105,13 +110,18 @@ fn bool_value(body: &Value, key: &str, default: bool) -> Result<bool> {
     }
 }
 
-async fn audit(app: &App, user: Uuid, action: &str, details: Value) -> Result<()> {
+async fn audit(
+    connection: &mut sqlx::PgConnection,
+    user: Uuid,
+    action: &str,
+    details: Value,
+) -> Result<()> {
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,$3,$4)")
         .bind(Uuid::new_v4())
         .bind(user)
         .bind(action)
         .bind(details)
-        .execute(&app.db)
+        .execute(connection)
         .await?;
     Ok(())
 }
@@ -142,18 +152,20 @@ async fn create(
         student_direct_download: bool_value(&body, "student_direct_download", false)?,
     };
     p.validate().map_err(|e| bad(&e.to_string()))?;
+    let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
         .bind(p.id).bind(&p.name).bind(&p.endpoint).bind(&p.bucket).bind(&p.region)
         .bind(&p.key_prefix).bind(p.path_style).bind(&p.access_key).bind(&p.secret_key)
         .bind(&p.session_token).bind(p.direct_upload).bind(p.direct_download).bind(p.student_direct_download)
-        .execute(&app.db).await?;
+        .execute(&mut *tx).await?;
     audit(
-        &app,
+        &mut tx,
         user.id,
         "storage_provider_created",
         json!({"provider_id":p.id,"before":null,"after":public(&p)}),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(public(&p)))
 }
 
@@ -164,8 +176,12 @@ async fn update(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = admin(&app, &headers).await?;
-    let mut p = get_provider(&app, id).await?;
-    let before = public(&p);
+    if !body.is_object() {
+        return Err(bad("存储配置格式无效"));
+    }
+    let original = get_provider(&app, id).await?;
+    let mut p = original.clone();
+    let before = public(&original);
     for key in ["endpoint", "bucket", "region", "key_prefix", "path_style"] {
         if body.get(key).is_some() {
             return Err(bad("存储位置不可修改，请添加新的存储提供商"));
@@ -205,16 +221,30 @@ async fn update(
     if credential_change {
         check(&p).await?;
     }
+    let mut tx = app.db.begin().await?;
+    let current: Provider =
+        sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(missing)?;
+    if current != original {
+        return Err(crate::domain::Error(
+            StatusCode::CONFLICT,
+            "存储配置已变更，请刷新后重试".into(),
+        ));
+    }
     sqlx::query("UPDATE storage_providers SET name=$2,access_key=$3,secret_key=$4,session_token=$5,direct_upload=$6,direct_download=$7,student_direct_download=$8 WHERE id=$1")
         .bind(id).bind(&p.name).bind(&p.access_key).bind(&p.secret_key).bind(&p.session_token)
-        .bind(p.direct_upload).bind(p.direct_download).bind(p.student_direct_download).execute(&app.db).await?;
+        .bind(p.direct_upload).bind(p.direct_download).bind(p.student_direct_download).execute(&mut *tx).await?;
     audit(
-        &app,
+        &mut tx,
         user.id,
         "storage_provider_updated",
         json!({"provider_id":id,"credentials_changed":credential_change,"before":before,"after":public(&p)}),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(public(&p)))
 }
 
@@ -347,19 +377,39 @@ async fn set_default(
         ),
         None => return Err(bad("请选择存储提供商")),
     };
-    if let Some(id) = id {
-        check(&get_provider(&app, id).await?).await?;
+    let verified = if let Some(id) = id {
+        let provider = get_provider(&app, id).await?;
+        check(&provider).await?;
+        Some(provider)
+    } else {
+        None
+    };
+    let mut tx = app.db.begin().await?;
+    if let Some(verified) = verified {
+        let current: Provider =
+            sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1 FOR SHARE")
+                .bind(verified.id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(missing)?;
+        if current != verified {
+            return Err(crate::domain::Error(
+                StatusCode::CONFLICT,
+                "存储配置已变更，请刷新后重试".into(),
+            ));
+        }
     }
     sqlx::query("UPDATE storage_default SET provider_id=$1 WHERE singleton")
         .bind(id)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
     audit(
-        &app,
+        &mut tx,
         user.id,
         "storage_default_updated",
         json!({"provider_id":id}),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(json!({"default_provider_id":id})))
 }

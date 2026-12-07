@@ -22,7 +22,13 @@ $psql=Get-Command psql -ErrorAction Stop
 $sql="SELECT id FROM jobs WHERE kind='judge' AND payload->>'question_id'='q-compile' ORDER BY created_at DESC LIMIT 1;"
 $job=(($sql | & $psql.Source $DatabaseUrl -A -t -q) -join '').Trim()
 if(-not $job){throw 'No q-compile judge job found'}
-$sql="UPDATE jobs SET status='failed',error='synthetic retry fixture',lease_id=NULL,locked_at=NULL,heartbeat_at=NULL WHERE id='$job'::uuid;"
+$sql=@"
+BEGIN;
+UPDATE attempts t SET grading=jsonb_set(t.grading,ARRAY[j.payload->>'question_id'],(t.grading->(j.payload->>'question_id'))||'{"status":"error","score":null}'::jsonb),status='submitted',score=NULL
+FROM jobs j WHERE j.id='$job'::uuid AND t.id=(j.payload->>'attempt_id')::uuid;
+UPDATE jobs SET status='failed',error='synthetic retry fixture',lease_id=NULL,locked_at=NULL,heartbeat_at=NULL WHERE id='$job'::uuid;
+COMMIT;
+"@
 $sql | & $psql.Source $DatabaseUrl -v ON_ERROR_STOP=1 -A -t -q | Out-Null
 if($LASTEXITCODE -ne 0){throw 'failed to prepare retry fixture'}
 $retry=Invoke-Api POST "/jobs/$job/retry" @{}

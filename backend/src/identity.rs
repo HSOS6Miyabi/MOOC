@@ -7,7 +7,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::{HeaderMap, HeaderValue},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::Redirect,
     routing::{get, post},
 };
@@ -18,6 +18,56 @@ use std::{
     sync::Arc,
 };
 use uuid::Uuid;
+
+const MAX_IDENTITY_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+pub(crate) fn upstream_error(error: reqwest::Error) -> crate::domain::Error {
+    tracing::warn!(error = %error.without_url(), "identity provider request failed");
+    crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务暂不可用".into())
+}
+
+pub(crate) fn http_client(timeout: std::time::Duration) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout);
+    if let Ok(path) = std::env::var("IDENTITY_CA_FILE") {
+        let pem = std::fs::read(path).map_err(anyhow::Error::from)?;
+        let certificate = reqwest::Certificate::from_pem(&pem).map_err(anyhow::Error::from)?;
+        builder = builder.add_root_certificate(certificate);
+    }
+    builder.build().map_err(upstream_error)
+}
+
+pub(crate) async fn identity_response(mut response: reqwest::Response) -> Result<Vec<u8>> {
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "identity provider returned an unsuccessful status");
+        return Err(crate::domain::Error(
+            StatusCode::BAD_GATEWAY,
+            "认证服务响应异常".into(),
+        ));
+    }
+    let too_large =
+        || crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应超过大小限制".into());
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_IDENTITY_RESPONSE_BYTES as u64)
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(upstream_error)? {
+        if chunk.len() > MAX_IDENTITY_RESPONSE_BYTES.saturating_sub(bytes.len()) {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+pub(crate) async fn identity_json(response: reqwest::Response) -> Result<Value> {
+    serde_json::from_slice(&identity_response(response).await?)
+        .map_err(|_| crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应格式无效".into()))
+}
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -722,7 +772,8 @@ async fn complete_cas(
             v.split(';')
                 .find_map(|s| s.trim().strip_prefix("smartcourse_cas="))
         });
-    if cookie != Some(query.state.as_str()) {
+    if cookie != Some(query.state.as_str()) || query.ticket.is_empty() || query.ticket.len() > 4096
+    {
         return Err(forbidden());
     }
     let config = runtime_settings::load(app).await?;
@@ -747,8 +798,7 @@ async fn complete_cas(
         .find(|source| source.enabled && source.id == source_id)
         .ok_or_else(forbidden)?;
     let endpoint = &source.validation_path;
-    let response = app
-        .http
+    let response = http_client(std::time::Duration::from_secs(30))?
         .get(format!(
             "{}/{}",
             source.url.trim_end_matches('/'),
@@ -760,11 +810,12 @@ async fn complete_cas(
         ])
         .send()
         .await
-        .map_err(anyhow::Error::from)?
-        .error_for_status()
-        .map_err(anyhow::Error::from)?;
-    let xml = response.text().await.map_err(anyhow::Error::from)?;
-    let (username, mut attrs) = parse_cas_response(&xml, source)?;
+        .map_err(upstream_error)?;
+    let bytes = identity_response(response).await?;
+    let xml = std::str::from_utf8(&bytes).map_err(|_| {
+        crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应格式无效".into())
+    })?;
+    let (username, mut attrs) = parse_cas_response(xml, source)?;
     if username.eq_ignore_ascii_case("admin") || username.trim().is_empty() {
         return Err(forbidden());
     }
@@ -787,6 +838,9 @@ async fn complete_cas(
             }
             _ => tracing::warn!("LDAP profile enrichment unavailable"),
         }
+    }
+    if runtime_settings::load(app).await?.identity_revision() != config.identity_revision() {
+        return Err(forbidden());
     }
     let namespace = (source.id != "default").then_some(source.id.as_str());
     let user = upsert(
