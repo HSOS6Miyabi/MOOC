@@ -309,7 +309,10 @@ pub(crate) async fn upload_slot() -> crate::domain::Result<tokio::sync::Semaphor
 
 // Reserve deletion before publishing an object. The publication transaction
 // locks the queue entry and removes it only when the database reference commits.
-pub(crate) async fn reserve_pending_write(app: &crate::App, path: &str) -> crate::domain::Result<()> {
+pub(crate) async fn reserve_pending_write(
+    app: &crate::App,
+    path: &str,
+) -> crate::domain::Result<()> {
     sqlx::query(
         "INSERT INTO storage_deletions(path,created_at) VALUES($1,now()+interval '15 minutes')",
     )

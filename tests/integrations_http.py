@@ -238,7 +238,7 @@ def verify_legacy_question_attachments(owner, classroom, teacher_cookie, student
             check(result["spec"]["attachments"][0]["id"] == asset,
                   "historical malformed JSON does not prevent authorized attachment reuse")
         request("GET", "/assets/" + private_asset + "/metadata", 403, cookie=teacher_cookie)
-        request("POST", bank_path, 400, cookie=teacher_cookie,
+        request("POST", bank_path, 403, cookie=teacher_cookie,
                 data={"type":"open","prompt":"Unrelated attachment","attachments":[{"id":private_asset}]})
     finally:
         all_bank = ",".join(f"'{value}'" for value in (bad_bank, good_bank, *created))

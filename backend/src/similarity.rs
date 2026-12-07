@@ -77,9 +77,7 @@ fn similarity_threshold(body: &Value) -> Result<f64> {
         return Err(bad("相似度请求必须为 JSON 对象"));
     }
     let threshold = match body.get("threshold") {
-        Some(value) => value
-            .as_f64()
-            .ok_or_else(|| bad("相似度阈值必须为数值"))?,
+        Some(value) => value.as_f64().ok_or_else(|| bad("相似度阈值必须为数值"))?,
         None => 0.75,
     };
     if !threshold.is_finite() || !(0.3..=1.).contains(&threshold) {
@@ -400,7 +398,10 @@ mod tests {
     #[test]
     fn similarity_input_validation() {
         assert_eq!(similarity_threshold(&json!({})).unwrap(), 0.75);
-        assert_eq!(similarity_threshold(&json!({"threshold": 0.3})).unwrap(), 0.3);
+        assert_eq!(
+            similarity_threshold(&json!({"threshold": 0.3})).unwrap(),
+            0.3
+        );
         for value in [
             json!("0.8"),
             json!(null),

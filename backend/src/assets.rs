@@ -160,6 +160,20 @@ async fn upload(
     let id = Uuid::new_v4();
     let relative = app.storage.allocate(&format!("{id}.{extension}")).await?;
     let _upload_slot = crate::storage::upload_slot().await?;
+    let current = auth::current(&app, &headers).await?;
+    if current.id != user.id || auth::restricted_exam(&app, user.id).await?.is_some() {
+        return Err(forbidden());
+    }
+    let policy = crate::security::load(&app).await?;
+    let maximum = crate::security::scoped_upload_limit(&app, &current, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
+        &current.platform_role,
+        &filename,
+        data.len() as u64,
+        class,
+        maximum,
+    )?;
     crate::storage::reserve_pending_write(&app, &relative).await?;
     let state = if matches!(
         extension.as_str(),

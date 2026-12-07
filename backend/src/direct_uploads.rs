@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{Acquire, Row, postgres::PgRow};
 use std::{io::ErrorKind, sync::Arc};
 use uuid::Uuid;
 
@@ -491,22 +491,29 @@ pub async fn cleanup_expired(app: &App) -> Result<()> {
     let hours = crate::runtime_settings::load(app)
         .await?
         .number("UPLOAD_SESSION_RETENTION_HOURS");
-    let ids:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 50")
+    let ids:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_uploads WHERE updated_at<now()-($1::text||' hours')::interval AND (cleanup_retry_at IS NULL OR cleanup_retry_at<=now()) ORDER BY COALESCE(cleanup_retry_at,updated_at),id LIMIT 50")
         .bind(hours).fetch_all(&app.db).await?;
+    let mut first_error = None;
     for id in ids {
         let mut tx = app.db.begin().await?;
-        let row=sqlx::query("SELECT * FROM storage_uploads WHERE id=$1 AND updated_at<now()-($2::text||' hours')::interval FOR UPDATE SKIP LOCKED")
+        let row=sqlx::query("SELECT * FROM storage_uploads WHERE id=$1 AND updated_at<now()-($2::text||' hours')::interval AND (cleanup_retry_at IS NULL OR cleanup_retry_at<=now()) FOR UPDATE SKIP LOCKED")
             .bind(id).bind(hours).fetch_optional(&mut *tx).await?;
         if let Some(row) = row {
-            match remove_session(app, &mut tx, &row).await {
-                Ok(()) => {
-                    tx.commit().await?;
+            let mut removal = tx.begin().await?;
+            match remove_session(app, &mut removal, &row).await {
+                Ok(()) => removal.commit().await?,
+                Err(error) => {
+                    removal.rollback().await?;
+                    sqlx::query("UPDATE storage_uploads SET cleanup_retry_at=clock_timestamp()+interval '5 minutes' WHERE id=$1")
+                        .bind(id).execute(&mut *tx).await?;
+                    tracing::warn!(session=%id,error=?error,"S3 upload cleanup deferred");
+                    first_error.get_or_insert(error);
                 }
-                Err(error) => tracing::warn!(session=%id,error=?error,"S3 upload cleanup deferred"),
             }
+            tx.commit().await?;
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 pub async fn cleanup_deletions(app: &App) -> Result<()> {
@@ -515,6 +522,7 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
     )
     .fetch_all(&app.db)
     .await?;
+    let mut first_error = None;
     for path in paths {
         let mut tx = app.db.begin().await?;
         if sqlx::query_scalar::<_, String>(
@@ -551,6 +559,7 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {
                 tracing::warn!(error=?error,"storage object deletion deferred");
+                first_error.get_or_insert_with(|| error.into());
                 sqlx::query("UPDATE storage_deletions SET created_at=now()+interval '1 minute' WHERE path=$1")
                     .bind(&path).execute(&mut *tx).await?;
                 tx.commit().await?;
@@ -563,5 +572,5 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
             .await?;
         tx.commit().await?;
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }

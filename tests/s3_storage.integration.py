@@ -588,9 +588,26 @@ def main():
     # Saved retention settings apply to both direct and server-side upload sessions.
     call("/admin/runtime-settings", "PATCH", {"values": {"UPLOAD_SESSION_RETENTION_HOURS": 1}}, "admin")
     stale = begin("stale-runtime.txt", b"old upload")
-    sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale['id']}'")
-    wait_for("configured S3 upload session retention",
-             lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+    unavailable_provider, unavailable_session = str(uuid.uuid4()), str(uuid.uuid4())
+    sql(f"""
+        BEGIN;
+        INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download)
+        SELECT '{unavailable_provider}','Unavailable cleanup fixture','http://127.0.0.1:1',bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download
+        FROM storage_providers WHERE id='{b["id"]}';
+        INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,updated_at)
+        VALUES('{unavailable_session}','{users["teacher"]}','s3/{unavailable_provider}/{unavailable_session}.txt',
+               'unavailable','unavailable.txt',3,now()-interval '3 hours');
+        UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale["id"]}';
+        COMMIT;
+    """)
+    try:
+        wait_for("configured S3 upload session retention",
+                 lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+        assert sql(f"SELECT (cleanup_retry_at>now())::text FROM storage_uploads WHERE id='{unavailable_session}'") == "true"
+        print("Unavailable provider cleanup is deferred without blocking healthy upload expiry.")
+    finally:
+        sql(f"DELETE FROM storage_uploads WHERE id='{unavailable_session}';"
+            f"DELETE FROM storage_providers WHERE id='{unavailable_provider}';")
     # The API and media worker intentionally have different local storage roots.
     activate(None)
     abandoned = call("/uploads", "POST", {"name": "abandoned.txt", "size": 3})

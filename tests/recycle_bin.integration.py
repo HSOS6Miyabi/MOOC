@@ -78,11 +78,11 @@ def verify_failed_upload():
            f"Content-Type: text/plain\r\n\r\n{marker}\r\n--{boundary}--\r\n").encode()
     before = set(sql("SELECT path FROM storage_deletions").splitlines())
     sql(f"""
-        CREATE FUNCTION reject_test_asset_publication() RETURNS trigger LANGUAGE plpgsql AS $
+        CREATE FUNCTION reject_test_asset_publication() RETURNS trigger LANGUAGE plpgsql AS $fixture$
         BEGIN
             IF NEW.name='{name}' THEN RAISE EXCEPTION 'test publication failure'; END IF;
             RETURN NEW;
-        END $;
+        END; $fixture$;
         CREATE TRIGGER reject_test_asset_publication BEFORE INSERT ON assets
             FOR EACH ROW EXECUTE FUNCTION reject_test_asset_publication();
     """)
@@ -278,7 +278,10 @@ def main():
         check(not files[0][1].exists(), "worker physically removed the expired local attachment")
         check(files[1][1].is_file(), "worker preserved shared physical file")
         deadline = time.monotonic() + 30
-        while (STORAGE / failed_path).exists() and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            if (not (STORAGE / failed_path).exists()
+                    and sql(f"SELECT count(*) FROM storage_deletions WHERE path='{failed_path}'") == "0"):
+                break
             time.sleep(0.25)
         check(not (STORAGE / failed_path).exists(), "worker removes an object from a failed upload")
         check(sql(f"SELECT count(*) FROM storage_deletions WHERE path='{failed_path}'") == "0",
