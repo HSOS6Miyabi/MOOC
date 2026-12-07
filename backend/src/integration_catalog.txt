@@ -2,7 +2,7 @@ GET /me|Read the authenticated account and current access mode||
 GET /classes|List teaching classes visible to the account. Use returned IDs for subsequent operations. Specify page_size (1-500) and follow next_offset until null for large directories; omit page_size for the complete list.||page_size:integer,offset:integer
 POST /classes|Create a teaching class owned by the current staff member|name:string!,description:string|
 GET /classes/{id}|Read a teaching class and the current member role||
-PATCH /classes/{id}/settings|Update class name, description and archive status|name:string!,description:string,archived:boolean|
+PATCH /classes/{id}/settings|Update class name; optionally change description and archive status. Omitted fields retain their current values|name:string!,description:string,archived:boolean|
 GET /classes/{id}/members|List class members and membership status; requires class management rights||
 POST /classes/{id}/members|Add a member by username or change their class role and status|username:string!,role:teacher/student,status:active/pending/removed|
 GET /classes/{id}/invites|List class invitation links and usage limits||

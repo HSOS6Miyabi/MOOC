@@ -84,8 +84,14 @@ async fn snapshot(app: &App, class: Option<Uuid>) -> Result<Value> {
 }
 
 async fn site_read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
-    auth::current(&app, &headers).await?;
-    Ok(Json(snapshot(&app, None).await?))
+    let user = auth::current(&app, &headers).await?;
+    let mut value = snapshot(&app, None).await?;
+    if !crate::integration::eligible(&user) {
+        if let Some(modules) = value["modules"].as_array_mut() {
+            modules.retain(|module| module["id"] != "integrations");
+        }
+    }
+    Ok(Json(value))
 }
 
 async fn admin_read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
