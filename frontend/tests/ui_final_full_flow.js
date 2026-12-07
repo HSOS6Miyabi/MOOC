@@ -84,9 +84,21 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByLabel('教学班名称').fill(className);
   await capture(teacher, '02-create-class');
   await teacher.getByLabel('教学班介绍').fill('Synthetic class created by the repeatable browser flow.');
+  let classCreates = 0, releaseClassCreate;
+  const classCreateGate = new Promise(resolve => { releaseClassCreate = resolve; });
+  const classCreateRoute = async route => { if (route.request().method() === 'POST') { classCreates++; await classCreateGate; } await route.continue(); };
+  await teacher.route('**/api/v1/classes', classCreateRoute);
   const classResponsePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/classes');
-  await teacher.getByRole('button', { name: '创建教学班', exact: true }).last().click();
+  try {
+    await teacher.getByRole('dialog', { name: '创建教学班' }).locator('form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
+    await teacher.getByRole('button', { name: '正在创建…' }).waitFor({state:'visible'});
+    await teacher.keyboard.press('Escape');
+    check('class creation prevents cancellation and duplicate submissions while saving', await teacher.getByRole('dialog', { name: '创建教学班' }).isVisible() && await teacher.getByRole('button', { name: '取消', exact: true }).isDisabled());
+  } finally { releaseClassCreate(); }
   const classResponse = await classResponsePromise;
+  await teacher.getByRole('dialog', { name: '创建教学班' }).waitFor({state:'detached'});
+  await teacher.unroute('**/api/v1/classes', classCreateRoute);
+  check('class creation sends exactly one POST', classCreates === 1, {classCreates});
   const classPayload = await classResponse.json();
   result.ids.classId = classPayload.id;
   check('teacher creates a class through the UI', classResponse.status() === 201 && Boolean(result.ids.classId), { status: classResponse.status(), classId: result.ids.classId });
@@ -357,6 +369,21 @@ async (sourcePage, capture = async () => {}) => {
 
   await teacher.getByRole('button', { name: '我的教学班' }).click();
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.getByRole('tab', {name:'教学班设置'}).click();
+  const classSettings = teacher.locator('.panel').filter({has:teacher.getByRole('button',{name:'保存设置',exact:true})}).filter({has:teacher.getByLabel('归档教学班',{exact:true})});
+  const originalDescription = await classSettings.getByLabel('介绍',{exact:true}).inputValue();
+  await classSettings.getByLabel('介绍',{exact:true}).fill(originalDescription+' draft');
+  teacher.once('dialog', dialog => dialog.dismiss());
+  await teacher.getByRole('button',{name:'共享内容库',exact:true}).click();
+  check('global navigation preserves unsaved classroom settings when declined', await classSettings.getByLabel('介绍',{exact:true}).inputValue()===originalDescription+' draft');
+  teacher.once('dialog', dialog => dialog.dismiss());
+  await teacher.getByRole('tab',{name:'教学班设置'}).press('Home');
+  check('cancelled keyboard tab navigation preserves selected tab and focus', await teacher.getByRole('tab',{name:'教学班设置'}).getAttribute('aria-selected')==='true' && await teacher.getByRole('tab',{name:'教学班设置'}).evaluate(element=>element===document.activeElement));
+  teacher.once('dialog', dialog => dialog.accept());
+  await teacher.getByRole('tab',{name:'课程与资料'}).click();
+  await teacher.getByRole('tab',{name:'教学班设置'}).click();
+  check('confirmed tab navigation discards unsaved classroom settings', await classSettings.getByLabel('介绍',{exact:true}).inputValue()===originalDescription);
+  await teacher.getByRole('tab',{name:'课程与资料'}).click();
   await teacher.getByRole('tab', { name: '课程与资料' }).click();
   await teacher.locator('select').last().selectOption(result.ids.collectionId);
   await capture(teacher, '12-class-collection-link');
