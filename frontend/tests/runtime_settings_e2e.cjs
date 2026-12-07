@@ -194,6 +194,18 @@ async function main(){
  check(await page.locator(setting('IMAGE_CONCURRENCY')).evaluate(e=>!e.validity.valid),'numeric input range enforced');
  await page.getByRole('button',{name:'取消修改',exact:true}).click();
  await snap(page,'06-workers-desktop',1440,900);
+ await page.locator(setting('IMAGE_CONCURRENCY')).fill('4');
+ const workersTab=page.getByRole('tab',{name:'任务与并发',exact:true});
+ const retentionTab=page.getByRole('tab',{name:'资源保留',exact:true});
+ await workersTab.focus();dismissNext=true;await workersTab.press('ArrowRight');
+ check(await workersTab.evaluate(e=>document.activeElement===e&&e.getAttribute('aria-selected')==='true'),'cancelled keyboard category navigation retains focus and selection');
+ dismissNext=true;await retentionTab.click();
+ check(await workersTab.evaluate(e=>document.activeElement===e&&e.getAttribute('aria-selected')==='true'),'cancelled pointer category navigation restores selected focus');
+ const runtimeTab=page.getByRole('tab',{name:'运行配置',exact:true});
+ await runtimeTab.focus();dismissNext=true;await runtimeTab.press('ArrowDown');
+ check(await runtimeTab.evaluate(e=>document.activeElement===e&&e.getAttribute('aria-selected')==='true'),'cancelled management navigation retains focus');
+ check(await page.locator(setting('IMAGE_CONCURRENCY')).inputValue()==='4','rejected navigation preserves draft');
+ await page.getByRole('button',{name:'取消修改',exact:true}).click();
  await tab(page,'资源保留');
  await page.locator(setting('ASSET_RECYCLE_DAYS')).fill('14');await save(page);
  check(field(await api('admin',endpoint),'ASSET_RECYCLE_DAYS').value===14,'retention policy persisted');

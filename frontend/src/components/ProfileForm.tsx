@@ -1,9 +1,10 @@
 import AvatarEditor from './AvatarEditor';
 import EmailCompletion from './EmailCompletion';
 import UserAvatar from './UserAvatar';
-import {useEffect,useState,type FormEvent} from 'react';
+import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
+import {NavigationGuardContext} from '../lib/navigationGuard';
 
 export type Profile={
  id:string;username:string;display_name:string;avatar_asset_id?:string|null;email:string;student_no:string;
@@ -20,30 +21,32 @@ const institutionalFields=[
 ] as const;
 const roles:Record<string,string>={admin:'系统管理员',teacher:'教师',student:'学生'};
 export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{userId?:string;onSaved:(value:Profile)=>void;onCancel?:()=>void;onBusyChange?:(busy:boolean)=>void}){
+ const navigation=useContext(NavigationGuardContext),lock=useRef(false);
  const endpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile`:'/me/profile';
  const [original,setOriginal]=useState<Profile|null>(null),[draft,setDraft]=useState<Profile|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [generation,setGeneration]=useState(0),[editingAvatar,setEditingAvatar]=useState(false),[editingEmail,setEditingEmail]=useState(false);
  const avatarEndpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile/avatar`:'/me/profile/avatar';
  useEffect(()=>{
-  let active=true;setOriginal(null);setDraft(null);setError('');setNotice('');
-  request<Profile>(endpoint).then(value=>{if(active){setOriginal(value);setDraft(value);}}).catch(e=>{if(active)setError(e.message);});
-  return()=>{active=false;};
+  const controller=new AbortController();setOriginal(null);setDraft(null);setError('');setNotice('');
+  request<Profile>(endpoint,'GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted){setOriginal(value);setDraft(value);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
+  return()=>controller.abort();
  },[endpoint,generation]);
  function change(key:keyof Profile,value:string){setDraft(previous=>previous?{...previous,[key]:value}:previous);setNotice('');}
  const editable=[...personalFields.map(field=>field.key),'bio',...(userId?institutionalFields.map(field=>field.key):[])] as (keyof Profile)[];
  const changed=!!draft&&!!original&&editable.some(key=>draft[key]!==original[key]);
+ useEffect(()=>navigation.register(()=>!lock.current&&(!changed||window.confirm('个人资料尚未保存，是否放弃修改？'))),[navigation,changed]);
  async function save(event:FormEvent){
-  event.preventDefault();if(!original||!draft||!changed||busy)return;
-  setBusy(true);onBusyChange?.(true);setError('');setNotice('');
+  event.preventDefault();if(!original||!draft||!changed||busy||lock.current)return;
+  lock.current=true;setBusy(true);onBusyChange?.(true);setError('');setNotice('');
   try{
    const body=Object.fromEntries(editable.filter(key=>draft[key]!==original[key]).map(key=>[key,draft[key]]));
    const value=await request<Profile>(endpoint,'PATCH',body);
    setDraft(value);setOriginal(value);onSaved(value);setNotice('个人资料已保存。');
-  }catch(e){setError((e as Error).message);}finally{setBusy(false);onBusyChange?.(false);}
+  }catch(e){setError((e as Error).message);}finally{lock.current=false;setBusy(false);onBusyChange?.(false);}
  }
  async function saveAvatar(file?:File){
-  setBusy(true);onBusyChange?.(true);setError('');setNotice('');
+  if(lock.current)throw new Error('资料正在保存，请稍后重试。');lock.current=true;setBusy(true);onBusyChange?.(true);setError('');setNotice('');
   try{
    const data=file?new FormData():undefined;
    if(file&&data)data.append('file',file);
@@ -51,7 +54,7 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
    setOriginal(previous=>previous?{...previous,avatar_asset_id:value.avatar_asset_id}:previous);
    setDraft(previous=>previous?{...previous,avatar_asset_id:value.avatar_asset_id}:previous);
    onSaved(value);setNotice(file?'头像已保存。':'已恢复默认头像。');
-  }finally{setBusy(false);onBusyChange?.(false);}
+  }finally{lock.current=false;setBusy(false);onBusyChange?.(false);}
  }
  if(!draft)return <><ErrorMessage message={error}/>{error?<button type="button" className="secondary" onClick={()=>setGeneration(value=>value+1)}>重新加载</button>:<p role="status">正在加载个人资料…</p>}{onCancel&&<button type="button" className="secondary" onClick={onCancel}>关闭</button>}</>;
  return <form onSubmit={save} className="profile-form" aria-busy={busy}>
@@ -73,6 +76,6 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
   <label>个人简介<textarea aria-label="个人简介" disabled={busy} rows={4} maxLength={2000} value={draft.bio} onChange={e=>change('bio',e.target.value)}/><small className="muted">{draft.bio.length}/2000</small></label>
   <p className="muted">已手动保存的资料会保留，后续机构登录仍可同步尚未手动修改的字段。</p>
   <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
-  <div className="actions workspace-actions"><button type="submit" disabled={busy||!changed}>{busy?'正在保存…':'保存个人资料'}</button><button type="button" className="secondary" disabled={busy||!changed} onClick={()=>{setDraft(original);setError('');setNotice('');}}>撤销未保存的修改</button>{onCancel&&<button type="button" className="secondary" disabled={busy} onClick={onCancel}>关闭</button>}</div>
+  <div className="actions workspace-actions"><button type="submit" disabled={busy||!changed}>{busy?'正在保存…':'保存个人资料'}</button><button type="button" className="secondary" disabled={busy||!changed} onClick={()=>{setDraft(original);setError('');setNotice('');}} aria-label="撤销未保存的修改">撤销修改</button>{onCancel&&<button type="button" className="secondary" disabled={busy} onClick={onCancel}>关闭</button>}</div>
  </form>;
 }

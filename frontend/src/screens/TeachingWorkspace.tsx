@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
+import {NavigationGuardContext} from '../lib/navigationGuard';
 import {BookOpen,ClipboardList,Download,FileText,Lightbulb,Presentation,Sparkles} from 'lucide-react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
@@ -30,15 +31,18 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
  const api=<T,>(suffix='',method='GET',body?:unknown)=>request<T>((endpoint+suffix) as ApiRequestPath,method,body);
  const [data,setData]=useState<Workspace|null>(null),[kind,setKind]=useState('lesson'),[title,setTitle]=useState(''),[instructions,setInstructions]=useState(''),[sourceIds,setSourceIds]=useState<string[]>([]),[sourceSearch,setSourceSearch]=useState(''),[from,setFrom]=useState(dateString(new Date(Date.now()-30*86400000))),[until,setUntil]=useState(dateString(new Date())),[draft,setDraft]=useState<Draft|null>(null),[saved,setSaved]=useState<Draft|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(''),[filter,setFilter]=useState(''),[destination,setDestination]=useState(''),[chapter,setChapter]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState(false),[rendered,setRendered]=useState<string[]>([]);
  const dirty=!!draft&&!!saved&&(draft.title!==saved.title||draft.body!==saved.body);
- const editorRef=useRef<HTMLDivElement>(null);
+ const editorRef=useRef<HTMLDivElement>(null),operationLock=useRef(false),navigation=useContext(NavigationGuardContext);
+ const [loadError,setLoadError]=useState(''),[loading,setLoading]=useState(true);
+ const readRequest=useRef<AbortController|null>(null);
+ useEffect(()=>navigation.register(()=>!operationLock.current),[navigation]);
  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
  useEffect(()=>{if(draft?.id)editorRef.current?.scrollIntoView({block:'start',behavior:'auto'});},[draft?.id]);
- useEffect(()=>{if(!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty]);
- async function reload(){setData(await api<Workspace>());}
- useEffect(()=>{void reload().catch(e=>setError(e.message));},[classId]);
+ useEffect(()=>{if(!dirty&&!busy)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,busy]);
+ async function reload(){readRequest.current?.abort();const controller=new AbortController();readRequest.current=controller;setLoading(true);setLoadError('');try{const value=await request<Workspace>(endpoint as ApiRequestPath,'GET',undefined,controller.signal);if(!controller.signal.aborted)setData(value);}catch(e){if(!controller.signal.aborted)setLoadError((e as Error).message);}finally{if(!controller.signal.aborted)setLoading(false);}}
+ useEffect(()=>{setData(null);void reload();return()=>readRequest.current?.abort();},[classId]);
  const selectDraft=(d:Draft)=>{setDraft(d);setSaved(d);setConfirmed(false);setDestination('');setChapter('');setPreview(false);};
- const canLeave=()=>!dirty||window.confirm('当前草稿有未保存的修改，是否放弃？');
- async function perform(action:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ const canLeave=()=>!operationLock.current&&(!dirty||window.confirm('当前草稿有未保存的修改，是否放弃？'));
+ async function perform(action:()=>Promise<void>){if(operationLock.current)return;operationLock.current=true;setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError((e as Error).message);}finally{operationLock.current=false;setBusy(false);}}
  async function open(id:string){if(!canLeave())return;await perform(async()=>selectDraft(await api<Draft>('/'+id)));}
  async function generate(){if(readOnly||!canLeave())return;await perform(async()=>{selectDraft(await api<Draft>('','POST',{kind,title,instructions,source_ids:kind==='report'?[]:sourceIds,from,until}));await reload();setNotice('已生成草稿，请检查内容、修改并保存。');});}
  async function save(){if(readOnly||!draft)return;await perform(async()=>{selectDraft(await api<Draft>('/'+draft.id,'PATCH',{title:draft.title,body:draft.body,version:draft.version}));await reload();setNotice('草稿已保存。');});}
@@ -55,21 +59,21 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
   <ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
   {!readOnly&&<Panel title="AI 教师工作台">
    <p className="muted">选择教学工具、输入要求，并引用本教学班资料。生成内容仅保存在教师草稿区，经审核后才能应用。</p>
-   {!data?<p role="status">正在加载…</p>:!data.configured&&<p className="notice">AI 服务尚未配置。请联系系统管理员；已有草稿仍可编辑和导出。</p>}
+   {!data&&!loadError?<p role="status">正在加载…</p>:data&&!data.configured&&<p className="notice">AI 服务尚未配置。请联系系统管理员；已有草稿仍可编辑和导出。</p>}
    <div className="teaching-tool-grid">{tools.map(({id,name,description,Icon})=><button key={id} type="button" className={'teaching-tool '+(kind===id?'active':'')} aria-pressed={kind===id} onClick={()=>setKind(id)} disabled={busy}><Icon size={21}/><strong>{name}</strong><small>{description}</small></button>)}</div>
    <p className="teaching-selected-description muted">{tools.find(t=>t.id===kind)?.description}</p>
    <form onSubmit={e=>{e.preventDefault();void generate();}}>
     <label>生成标题<input required maxLength={200} placeholder="例如：面向对象程序设计第一章" value={title} onChange={e=>setTitle(e.target.value)} disabled={busy}/></label>
     <label>生成要求<textarea rows={5} maxLength={4000} placeholder="教学对象、课时、难度、教学目标、重点内容或题目数量等" value={instructions} onChange={e=>setInstructions(e.target.value)} disabled={busy}/></label>
-    {kind==='report'&&<><div className="form-grid"><label>报告开始日期（UTC）<input required type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>报告结束日期（UTC）<input required type="date" min={from} value={until} onChange={e=>setUntil(e.target.value)}/></label></div><p className="muted">自动统计只包含班级汇总数据。请勿在生成要求中填写学生个人身份信息或个人成绩。</p></>}
+    {kind==='report'&&<><div className="form-grid"><label>报告开始日期（UTC）<input required disabled={busy} type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>报告结束日期（UTC）<input required disabled={busy} type="date" min={from} value={until} onChange={e=>setUntil(e.target.value)}/></label></div><p className="muted">自动统计只包含班级汇总数据。请勿在生成要求中填写学生个人身份信息或个人成绩。</p></>}
     {kind!=='report'&&<details className="workspace-details"><summary>选择参考资料（{sourceIds.length}/8）</summary><label>搜索参考资料<input value={sourceSearch} onChange={e=>setSourceSearch(e.target.value)}/></label><div className="workspace-checklist">{data?.sources.filter(s=>(s.title+' '+s.collection).toLowerCase().includes(sourceSearch.toLowerCase())).map(s=><label className="checkbox" key={s.id}><input type="checkbox" checked={sourceIds.includes(s.id)} disabled={busy||(!sourceIds.includes(s.id)&&sourceIds.length>=8)} onChange={e=>setSourceIds(ids=>e.target.checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>{s.title} · {s.collection}</label>)}{data?.sources.length===0&&<p className="muted">尚未关联课程资源。</p>}</div></details>}
-    <button type="submit" disabled={busy||!data?.configured}><Sparkles size={16}/>{busy?'正在处理…':'生成教学草稿'}</button>
+    <button type="submit" disabled={busy||loading||!!loadError||!data?.configured}><Sparkles size={16}/>{busy?'正在处理…':'生成教学草稿'}</button>
    </form>
   </Panel>}
   <div className="teaching-workspace-grid">
-   <Panel title="教学草稿"><div className="form-grid"><label>搜索草稿<input value={search} onChange={e=>setSearch(e.target.value)}/></label><label>类型<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部</option>{tools.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
+   <Panel title="教学草稿">{loadError&&<><ErrorMessage message={loadError}/><button type="button" className="secondary" disabled={busy||loading} onClick={()=>void reload()}>重新读取教学草稿</button></>}<div className="form-grid"><label>搜索草稿<input value={search} onChange={e=>setSearch(e.target.value)}/></label><label>类型<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部</option>{tools.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
     <div className="draft-list">{data?.items.filter(d=>(!filter||d.kind===filter)&&d.title.toLowerCase().includes(search.toLowerCase())).map(d=><button type="button" key={d.id} className={'draft-row '+(draft?.id===d.id?'active':'')} disabled={busy} onClick={()=>void open(d.id)}><strong>{d.title}</strong><small>{tools.find(t=>t.id===d.kind)?.name} · {d.applied?'已应用':'草稿'} · {new Date(d.updated_at).toLocaleDateString()}</small></button>)}</div>
-    {data?.items.length===0&&<Empty>生成的教学草稿将在此处显示。</Empty>}
+    {!loadError&&!loading&&data?.items.length===0&&<Empty>生成的教学草稿将在此处显示。</Empty>}{!loadError&&!loading&&!!data?.items.length&&!data.items.some(d=>(!filter||d.kind===filter)&&d.title.toLowerCase().includes(search.toLowerCase()))&&<Empty>没有符合条件的教学草稿。</Empty>}
    </Panel>
    <div className="teaching-draft-editor" ref={editorRef}><Panel title={draft?'草稿编辑与审核':'选择草稿'}>
     {!draft?<Empty>生成新草稿，或选择已有草稿。</Empty>:<>
@@ -89,7 +93,7 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
      </div>
      {canApply&&!draft.applied&&draft.kind!=='report'&&<div className="workspace-apply">
       <h3>{draft.kind==='questions'?'导入题库':'添加到课程资源'}</h3>
-      {draft.kind!=='questions'&&<><label>目标集合<select value={destination} onChange={e=>{setDestination(e.target.value);setConfirmed(false);}}><option value="">选择有编辑权限的关联集合</option>{candidates.map(c=><option key={c.id} value={c.id}>{c.name}（{c.published?'已发布':'未发布'}）</option>)}</select></label><label>章节或目录<input maxLength={500} value={chapter} onChange={e=>setChapter(e.target.value)}/></label><p className="muted">如集合已发布，新资源可能立即对其他关联教学班可见。</p></>}
+      {draft.kind!=='questions'&&<><label>目标集合<select disabled={busy} value={destination} onChange={e=>{setDestination(e.target.value);setConfirmed(false);}}><option value="">选择有编辑权限的关联集合</option>{candidates.map(c=><option key={c.id} value={c.id}>{c.name}（{c.published?'已发布':'未发布'}）</option>)}</select></label><label>章节或目录<input disabled={busy} maxLength={500} value={chapter} onChange={e=>setChapter(e.target.value)}/></label><p className="muted">如集合已发布，新资源可能立即对其他关联教学班可见。</p></>}
       <label className="checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} disabled={dirty||busy}/>我已审核内容及答案，确认应用此草稿。</label>
       <button type="button" disabled={busy||dirty||!confirmed||(draft.kind!=='questions'&&!destination)} onClick={()=>void apply()}>{draft.kind==='questions'?'导入本班题库':'创建课程资源'}</button>
      </div>}

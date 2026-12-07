@@ -1,11 +1,13 @@
 import {useEffect,useMemo,useState,type Dispatch,type SetStateAction} from 'react';
 import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'lucide-react';
 import {request} from '../lib/api';
+import {useBranding} from '../lib/branding';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
 import {actionable,calendarFile,compareTasks,displayDate,effectiveEnd,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
 export type WorkspaceDestination={tab:string;assessmentId?:string;insightsTab?:'alerts'};
 export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpen:(classroom:WorkspaceClass,destination:WorkspaceDestination)=>void;preferences:WorkspacePreferences;setPreferences:Dispatch<SetStateAction<WorkspacePreferences>>}){
+ const {branding}=useBranding();
  const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);
  const {search,classId,role,mode,status,page,advanced,section}=preferences;
  function update(change:Partial<WorkspacePreferences>,resetPage=true){setPreferences(current=>({...current,...(resetPage?{page:1}:{}),...change}));}
@@ -35,7 +37,7 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  const calendar=useMemo(()=>calendarFile(filtered,data?.classes??[],now),[filtered,data,now]);
  function download(){
   const url=URL.createObjectURL(new Blob([calendar.content],{type:'text/calendar;charset=utf-8'}));
-  const a=document.createElement('a');a.href=url;a.download='SmartCourse-教学日程.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const a=document.createElement('a');a.href=url;a.download=(branding.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').trim()||'课程平台')+'-教学日程.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  const dueSoon=scopedTasks.filter(t=>{const deadlines=[time(t.closes_at),effectiveEnd(t),t.my_role==='student'?time(t.working_deadline):null];return t.published&&!['submitted','graded','closed','missed','finalizing'].includes(taskStatus(t,now))&&deadlines.some(end=>end!==null&&end>now&&end-now<=7*86400000);}).length;
  return <div className="task-workspace">

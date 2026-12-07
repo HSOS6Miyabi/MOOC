@@ -182,7 +182,11 @@ async function main(){
   await section('management-and-questions',async()=>{
   const teacher=await rolePage('teacher');
   await teacher.getByRole('button',{name:'创建教学班',exact:true}).click();
-  await dialogCheck(teacher,'02-create-class',teacher.locator('dialog').getByRole('button',{name:'创建教学班'}));
+  const classDialog=teacher.locator('dialog');
+  const createClass=classDialog.getByRole('button',{name:'创建教学班'});
+  check('empty classroom name disables submission',await createClass.isDisabled());
+  await classDialog.getByLabel('教学班名称').fill('界面检查教学班');
+  await dialogCheck(teacher,'02-create-class',createClass);
   await openClass(teacher);
   await tab(teacher,'教学班设置');await teacher.getByRole('heading',{name:'教学班设置',exact:true}).waitFor();await snap(teacher,'03-class-settings');
   await tab(teacher,'自由讨论');await teacher.getByLabel('讨论内容').waitFor();await snap(teacher,'04-class-discussion');
@@ -200,6 +204,23 @@ async function main(){
   const topic=question.getByLabel('知识点（逗号分隔）');
   await topic.fill('Java');await topic.press('End');await topic.pressSequentially(', 类型');
   check('knowledge topics can be typed with separators',await topic.inputValue()==='Java, 类型');
+  teacher.once('dialog',dialog=>dialog.dismiss());
+  await tab(teacher,'课程知识库');
+  check('declining navigation retains the assessment draft',await question.getByLabel('题目',{exact:true}).inputValue()==='以下哪些属于 Java 基本类型？');
+  const uploadPath='**/api/v1/storage/uploads';
+  let releaseUpload;
+  const uploadGate=new Promise(resolve=>{releaseUpload=resolve;});
+  await teacher.route(uploadPath,async route=>{await uploadGate;await route.abort();},{times:1});
+  try{
+   const uploadStarted=teacher.waitForRequest(req=>req.method()==='POST'&&new URL(req.url()).pathname==='/api/v1/storage/uploads');
+   await question.locator('.question-attachment-editor input[type="file"]').setInputFiles({name:'attachment.txt',mimeType:'text/plain',buffer:Buffer.from('Attachment upload test')});
+   await uploadStarted;
+   check('assessment and question bank saves wait for attachment uploads',await teacher.locator('.editor-actions').getByRole('button',{name:'保存',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'保存到教学班题库'}).isDisabled());
+   check('question removal is disabled during attachment upload',await question.getByRole('button',{name:'移除题目'}).isDisabled());
+  }finally{releaseUpload();}
+  await question.locator('.question-attachment-editor [role="alert"]').waitFor();
+  await teacher.waitForFunction(()=>!document.querySelector('.editor-actions button[type="submit"]')?.disabled);
+  check('attachment failure restores saving and leaves the question intact',await question.getByLabel('题目',{exact:true}).inputValue()==='以下哪些属于 Java 基本类型？');
   await snap(teacher,'06-multiple-choice',question.getByLabel('选项 A',{exact:true}));
   await teacher.getByRole('button',{name:'保存到教学班题库'}).click();
   await teacher.getByLabel('从题库添加').locator('option').filter({hasText:'Java 基本类型'}).waitFor({state:'attached'});
@@ -212,7 +233,18 @@ async function main(){
   await question.getByLabel('题型').selectOption('java');
   await question.getByLabel('判题方式').selectOption('junit');
   check('empty Java question does not instantiate or request a code editor',await question.locator('.shared-code-editor').count()===0&&(await sourceResources(teacher)).length===0);
-  await question.getByLabel('测试类名（每行一个）').fill('MainTest');
+  const testClasses=question.getByLabel('测试类名（每行一个）');
+  await testClasses.fill('MainTest');
+  await testClasses.press('End');
+  await testClasses.press('Enter');
+  await testClasses.pressSequentially('OtherTest');
+  check('JUnit class names retain line breaks during keyboard entry',await testClasses.inputValue()==='MainTest\nOtherTest');
+  check('a second test class gets its own weight',await question.getByLabel('OtherTest 权重',{exact:true}).isVisible());
+  await testClasses.fill('MainTest');
+  const entrypoint=question.getByLabel('入口类',{exact:true});
+  await entrypoint.fill('');
+  check('entrypoint can be cleared before entering a replacement',await entrypoint.inputValue()==='');
+  await entrypoint.fill('Main');
   const opened=performance.now();
   await question.getByRole('button',{name:'添加 JUnit 文件'}).click();
   const junit=question.locator('[data-source-kind="junit"]');
@@ -252,6 +284,7 @@ async function main(){
   const saved=await saveQuestion(teacher);
   check('all twelve source files including mobile edits are saved through the real question API',saved.junit.length===12&&saved.junit[0].content===mobileSource&&saved.junit[11].name==='MainTest12.java');
   await snap(teacher,'09-junit-editor',source);
+  teacher.once('dialog',dialog=>dialog.accept());
   await teacher.locator('.editor-actions').getByRole('button',{name:'取消'}).click();
   await teacher.context().close();
   });
@@ -295,7 +328,11 @@ async function main(){
   const teacher=await rolePage('teacher'),student=await rolePage('student');
   await teacher.getByRole('button',{name:'共享内容库'}).click();
   await teacher.getByRole('button',{name:'创建集合',exact:true}).click();
-  await dialogCheck(teacher,'12-create-collection',teacher.locator('dialog').getByRole('button',{name:'创建集合'}));
+  const collectionDialog=teacher.locator('dialog');
+  const createCollection=collectionDialog.getByRole('button',{name:'创建集合'});
+  check('empty collection name disables submission',await createCollection.isDisabled());
+  await collectionDialog.getByLabel('名称',{exact:true}).fill('界面检查集合');
+  await dialogCheck(teacher,'12-create-collection',createCollection);
   await teacher.locator('.class-card').filter({hasText:names.collectionName}).click();
   await teacher.getByRole('button',{name:'集合设置',exact:true}).click();
   await teacher.getByRole('button',{name:'添加协作教师'}).waitFor();
@@ -605,6 +642,12 @@ async function main(){
    await teacher.getByLabel('高频问题',{exact:true}).fill(question);
    await teacher.getByLabel('参考答案',{exact:true}).fill(answer);
    await teacher.getByLabel('问答关键词').fill('循环 终止条件');
+   teacher.once('dialog',dialog=>dialog.dismiss());
+   await teacher.getByRole('button',{name:'批量导入'}).click();
+   check('declining a FAQ editor replacement retains the draft',await teacher.getByLabel('高频问题',{exact:true}).inputValue()===question);
+   teacher.once('dialog',dialog=>dialog.dismiss());
+   await teacher.getByRole('tab',{name:'资料检索',exact:true}).click();
+   check('declining a knowledge tab change retains the selected tab and draft',await teacher.getByRole('tab',{name:'高频问答',exact:true}).getAttribute('aria-selected')==='true'&&await teacher.getByLabel('高频问题',{exact:true}).inputValue()===question);
    await snap(teacher,'29a-faq-editor',teacher.getByRole('button',{name:'保存问答'}));
    await teacher.getByRole('button',{name:'保存问答'}).click();
    await teacher.getByText('问答草稿已保存。',{exact:true}).waitFor();

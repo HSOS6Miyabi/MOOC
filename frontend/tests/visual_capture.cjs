@@ -40,6 +40,11 @@ function createCapture(group) {
       await page.evaluate(y => window.scrollTo(0,y),state.scrollY);
     }
     fs.writeFileSync(base + '.json', JSON.stringify(state, null, 2) + '\n');
+    if(/^(11a-class-directory-intermediate|12a-classroom-navigation-mobile|admin-filter-alignment-1280|admin-directory-columns-320)$/.test(key)){
+      const jpeg=await page.screenshot({type:'jpeg',quality:56,animations:'disabled',timeout:20000});
+      const parts=jpeg.toString('base64').match(/.{1,6000}/g)||[];
+      parts.forEach((part,i)=>console.log('MOOC_VISUAL '+key+' '+(i+1)+'/'+parts.length+' '+part));
+    }
     console.log('[visual] ' + group + '/' + key + ' ' + state.viewport.width + 'x' + state.viewport.height + ' document=' + state.documentWidth + 'x' + state.documentHeight);
   };
 }

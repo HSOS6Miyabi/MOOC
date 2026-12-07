@@ -23,3 +23,50 @@
  .statistics-records.table-scroll tbody td:first-child { font-weight: 650; padding-bottom: 8px; border-bottom: 1px solid #e0e7ef; }
  .statistics-records tbody td small { margin: 0; }
 }
+
+.statistics-summary {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+ align-items: stretch;
+ gap: 12px;
+}
+.statistics-summary > div {
+ display: flex;
+ flex-direction: column;
+ align-items: flex-start;
+ justify-content: flex-start;
+ min-width: 0;
+ gap: 4px;
+}
+.statistics-summary strong {
+ font-variant-numeric: tabular-nums;
+ line-height: 1.25;
+ overflow-wrap: anywhere;
+ max-width: 100%;
+}
+.statistics-summary span {
+ margin: 0;
+ line-height: 1.5;
+ overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+ .statistics-summary {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+ }
+ .statistics-summary > div {
+  grid-column: span 2;
+  padding: 10px;
+  border-radius: 9px;
+  background: #ffffff96;
+ }
+ .statistics-summary > div:nth-child(n+4) { grid-column: span 3; }
+ .statistics-summary strong { font-size: 23px; }
+ .statistics-summary span { font-size: 12px; }
+}
+@media (max-width: 380px) {
+ .statistics-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .statistics-summary > div, .statistics-summary > div:nth-child(n+4) { grid-column: span 1; }
+ .statistics-summary > div:last-child { grid-column: 1 / -1; }
+}

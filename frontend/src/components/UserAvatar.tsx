@@ -1,7 +1,7 @@
 import {createContext,useState} from 'react';
 
 export type AvatarIdentity={name?:string|null;assetId?:string|null;size?:number;eager?:boolean};
-export const CurrentAvatarContext=createContext<{name:string;assetId?:string|null}>({name:'我'});
+export const CurrentAvatarContext=createContext<{name:string;userId?:string;assetId?:string|null}>({name:'我'});
 export default function UserAvatar({name,assetId,size=32,eager=false}:AvatarIdentity){
  const [failed,setFailed]=useState<string|null>(null);
  const initial=Array.from(name?.trim()||'?')[0].toLocaleUpperCase();

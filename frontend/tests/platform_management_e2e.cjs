@@ -299,6 +299,12 @@ async function main(){
  check(await p.getByRole('columnheader',{name:'有效会话',exact:true}).count()===0,'column visibility preference hides session column');
  await p.getByRole('button',{name:'恢复默认列',exact:true}).click();
  await p.getByText('列设置',{exact:true}).click();
+ for(const width of [1024,1280,1440]){
+  await p.setViewportSize({width,height:900});
+  const aligned=await p.locator('.admin-filter-form').evaluate(form=>{const fields=form.querySelector('.admin-filter-fields'),actions=form.querySelector('.admin-filter-actions'),bounds=fields.getBoundingClientRect();const rects=[...fields.querySelectorAll('input,select')].map(el=>el.getBoundingClientRect());const firstLabel=fields.querySelector('label').getBoundingClientRect();return Math.abs(firstLabel.top-bounds.top)<=1&&actions.getBoundingClientRect().top>=bounds.bottom&&rects.every(r=>r.left>=bounds.left-1&&r.right<=bounds.right+1&&Math.abs(r.height-44)<=1)&&document.documentElement.scrollWidth<=innerWidth+1;});
+  check(aligned,'admin fields and actions align at '+width+'px');
+  if(width===1280)await capture(p,'admin-filter-alignment-1280');
+ }
  for(const width of [320,390]){
   await p.setViewportSize({width,height:844});
   const filterGeometry=await p.locator('.admin-filter-form').evaluate(form=>{
@@ -434,7 +440,14 @@ async function main(){
  const callDetails=p.getByRole('row').filter({hasText:providerName}).getByRole('button',{name:'查看详情',exact:true});
  await callDetails.waitFor();
  await snap(p,'14-ai-call-records');
+ const callDetailRoute=url=>/^\/api\/v1\/admin\/ai-calls\/[^/]+$/.test(url.pathname);
+ const unavailableDetail=route=>route.fulfill({status:503,json:{error:'Service unavailable'}});
+ await p.route(callDetailRoute,unavailableDetail);
  await callDetails.click();
+ const callDetailDialog=p.getByRole('dialog',{name:'调用详情'});
+ await callDetailDialog.getByRole('alert').filter({hasText:'Service unavailable'}).waitFor();
+ await p.unroute(callDetailRoute,unavailableDetail);
+ await callDetailDialog.getByRole('button',{name:'重新加载详情',exact:true}).click();
  await p.getByRole('heading',{name:'关联调用与重试记录',exact:true}).waitFor();
  await snap(p,'19-ai-call-detail');
  await p.setViewportSize({width:320,height:720});
@@ -512,8 +525,17 @@ async function main(){
  await t.getByLabel('作业权重（%）',{exact:true}).fill('50');
  check(await t.getByRole('button',{name:'保存成绩规则',exact:true}).isDisabled(),'invalid total weight cannot be saved');
  await t.getByLabel('考试权重（%）',{exact:true}).fill('30');
+ const gradeRoute='**/api/v1/classes/'+classId+'/grade-calculation';
+ let rejectGradeRefresh=true;
+ const gradeHandler=route=>{if(route.request().method()==='GET'&&rejectGradeRefresh){rejectGradeRefresh=false;return route.fulfill({status:503,json:{error:'Service unavailable'}});}return route.continue();};
+ await t.route(gradeRoute,gradeHandler);
  await t.getByRole('button',{name:'保存成绩规则',exact:true}).click();
  await t.getByText('成绩计算规则已保存。',{exact:true}).waitFor();
+ await t.getByText(/成绩规则已保存，但综合成绩刷新失败/).waitFor();
+ check(await t.getByRole('button',{name:'导出 CSV',exact:true}).isDisabled(),'outdated grades cannot be exported');
+ await t.unroute(gradeRoute,gradeHandler);
+ await t.getByRole('button',{name:'刷新',exact:true}).click();
+ await t.getByRole('region',{name:'综合成绩表'}).waitFor();
  check((await api('teacher','/classes/'+classId+'/grade-calculation')).rules.weights[0]===50,'grade rule persisted');
  await snap(t,'08-grade-rules');
  check((await t.getByRole('row').filter({hasText:studentName}).count())===1,'student grade row shown');
@@ -596,7 +618,13 @@ async function main(){
  check(sql("SELECT grading_revision FROM attempts WHERE id='"+attemptId+"'")==='3','all-attempt regrade increments grading revision');
  await snap(t,'12-batch-regrade');
  await tab(p,'公告与邮件');
+ const preferencesRoute='**/api/v1/admin/email-preferences';
+ const unavailablePreferences=route=>route.fulfill({status:503,json:{error:'Service unavailable'}});
+ await p.route(preferencesRoute,unavailablePreferences);
  await tab(p,'邮件通知类型');
+ await p.getByRole('alert').filter({hasText:'Service unavailable'}).waitFor();
+ await p.unroute(preferencesRoute,unavailablePreferences);
+ await p.getByRole('button',{name:'重新加载',exact:true}).click();
  await p.getByRole('checkbox',{name:'成绩更新',exact:true}).uncheck();
  await p.getByText('邮件通知设置已保存。',{exact:true}).waitFor();
  await st.getByRole('button',{name:'个人资料',exact:true}).click();

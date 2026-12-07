@@ -220,6 +220,23 @@ async function teacherFlow(page){
  await gradebook.getByRole('columnheader',{name:'加权综合成绩',exact:true}).waitFor();
  await row(gradebook,'教务测试学生').getByText('90',{exact:true}).waitFor();
  await both(page,'10-gradebook',gradebook);
+ await page.setViewportSize({width:390,height:844});
+ const studentColumn=row(gradebook,'教务测试学生').locator('td').first();
+ const studentName=studentColumn.locator('.user-identity > span:last-child');
+ assert.ok((await studentName.boundingBox()).width>=90,'mobile gradebook student identity has readable width');
+ const scrollMetrics=await gradebook.evaluate(el=>{
+  const cell=el.querySelector('tbody td:first-child');
+  el.scrollLeft=0;const left=cell.getBoundingClientRect().left;
+  el.scrollLeft=el.scrollWidth-el.clientWidth;
+  const scrolled=el.scrollLeft;
+  const pinned=cell.getBoundingClientRect().left;
+  el.scrollLeft=0;
+  return {scrolled,left,pinned,documentWidth:document.documentElement.scrollWidth,viewport:innerWidth};
+ });
+ assert.ok(scrollMetrics.scrolled>0,'mobile gradebook scrolls within its own table');
+ assert.ok(Math.abs(scrollMetrics.left-scrollMetrics.pinned)<2,'student column remains visible while scrolling grades');
+ assert.ok(scrollMetrics.documentWidth<=scrollMetrics.viewport,'gradebook does not cause horizontal page overflow');
+ await page.setViewportSize({width:1440,height:900});
  await page.getByLabel('活动类型',{exact:true}).selectOption('exam');
  assert.equal(await gradebook.getByText('Java 作业',{exact:true}).count(),0);
  await page.getByLabel('活动类型',{exact:true}).selectOption('');

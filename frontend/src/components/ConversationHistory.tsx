@@ -5,16 +5,16 @@ import {ErrorMessage} from './ui';
 
 export type ConversationSummary={id:string;title:string;context_title:string;item_id:string|null;assessment_id:string|null;updated_at:string};
 export default function ConversationHistory({classId,selected,onSelect,onNew,onBack,onRename,onDelete}:{classId:string;selected:string|null;onSelect:(id:string)=>Promise<void>;onNew:()=>void;onBack:()=>void;onRename:(id:string,title:string)=>void;onDelete:(id:string)=>void}){
- const [items,setItems]=useState<ConversationSummary[]>([]),[query,setQuery]=useState(''),[applied,setApplied]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[editing,setEditing]=useState(''),[title,setTitle]=useState(''),[version,setVersion]=useState(0);
+ const [items,setItems]=useState<ConversationSummary[]>([]),[query,setQuery]=useState(''),[applied,setApplied]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[editing,setEditing]=useState(''),[title,setTitle]=useState(''),[version,setVersion]=useState(0),[loadError,setLoadError]=useState('');
  const generation=useRef(0);
  useEffect(()=>{
   const current=++generation.current,controller=new AbortController();
-  setLoading(true);setError('');
+  setLoading(true);setError('');setLoadError('');
   void request<{items:ConversationSummary[];has_more:boolean}>(('/assistant/conversations?class_id='+encodeURIComponent(classId)+'&q='+encodeURIComponent(applied)+'&offset='+offset) as ApiRequestPath,'GET',undefined,controller.signal).then(value=>{
    if(current!==generation.current)return;
    setItems(value.items);setMore(value.has_more);
    if(offset>0&&value.items.length===0)setOffset(Math.max(0,offset-30));
-  }).catch(e=>{if(e.name!=='AbortError'&&current===generation.current)setError(e.message);}).finally(()=>{if(current===generation.current)setLoading(false);});
+  }).catch(e=>{if(e.name!=='AbortError'&&current===generation.current)setLoadError(e.message);}).finally(()=>{if(current===generation.current)setLoading(false);});
   return()=>{generation.current++;controller.abort();};
  },[classId,applied,offset,version]);
  async function select(id:string){
@@ -34,13 +34,13 @@ export default function ConversationHistory({classId,selected,onSelect,onNew,onB
   catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  return <div className="ai-history" aria-label="历史会话管理">
-  <div className="ai-history-toolbar"><button className="text-button" onClick={onBack}><ArrowLeft size={16}/>返回对话</button><button type="button" onClick={onNew} disabled={!!busy}><Plus size={16}/>新对话</button></div>
+  <div className="ai-history-toolbar"><button type="button" className="text-button" disabled={!!busy} onClick={onBack}><ArrowLeft size={16}/>返回对话</button><button type="button" onClick={onNew} disabled={!!busy}><Plus size={16}/>新对话</button></div>
   <form className="knowledge-search" onSubmit={e=>{e.preventDefault();setOffset(0);setApplied(query.trim());setVersion(v=>v+1);}}>
    <input aria-label="搜索历史会话" value={query} maxLength={250} onChange={e=>setQuery(e.target.value)} placeholder="搜索标题或消息内容"/>
    <button className="secondary" type="submit" disabled={loading||!!busy} aria-label="检索历史会话"><Search size={16}/></button>
   </form>
   <ErrorMessage message={error}/>
-  {loading?<p className="muted" role="status">正在读取历史会话…</p>:items.length===0?<div className="ai-history-empty"><MessageSquare size={26}/><strong>{applied?'没有匹配的会话':'还没有历史会话'}</strong><p className="muted">{applied?'尝试其他关键词。':'发送问题后，会话将自动保存到你的账号。'}</p></div>:<div className="ai-history-list">
+  {loading?<p className="muted" role="status">正在读取历史会话…</p>:loadError?<div><ErrorMessage message={loadError}/><button type="button" className="secondary" onClick={()=>setVersion(v=>v+1)}>重新加载历史会话</button></div>:items.length===0?<div className="ai-history-empty"><MessageSquare size={26}/><strong>{applied?'没有匹配的会话':'还没有历史会话'}</strong><p className="muted">{applied?'尝试其他关键词。':'发送问题后，会话将自动保存到你的账号。'}</p></div>:<div className="ai-history-list">
    {items.map(item=><article className={'ai-history-card'+(selected===item.id?' current':'')} key={item.id}>
     {editing===item.id?<form onSubmit={e=>{e.preventDefault();void rename(item.id);}} className="ai-history-edit">
      <label>会话名称<input aria-label="会话名称" required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)} autoFocus/></label>
@@ -51,6 +51,6 @@ export default function ConversationHistory({classId,selected,onSelect,onNew,onB
     </>}
    </article>)}
   </div>}
-  {(offset>0||more)&&<div className="knowledge-pagination"><button className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-30))}>上一页</button><span>第 {Math.floor(offset/30)+1} 页</span><button className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+30)}>下一页</button></div>}
+  {!loadError&&(offset>0||more)&&<div className="knowledge-pagination"><button className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-30))}>上一页</button><span>第 {Math.floor(offset/30)+1} 页</span><button className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+30)}>下一页</button></div>}
  </div>;
 }

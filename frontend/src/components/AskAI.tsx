@@ -1,7 +1,7 @@
 import UserAvatar,{CurrentAvatarContext} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X,History} from 'lucide-react';
-import {request,streamAssistant,type ApiRequestPath} from '../lib/api';
+import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 import CodeEditor from './CodeEditor';
 import ConversationHistory from './ConversationHistory';
@@ -11,7 +11,21 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const identity=useContext(CurrentAvatarContext);
  const [chosenClass,setChosenClass]=useState('');
  const classId=fixedClassId??(classOptions?.some(option=>option.id===chosenClass)?chosenClass:classOptions?.length===1?classOptions[0].id:'');
- const [open,setOpen]=useState(false);
+ const [open,setOpen]=useState(false),[mobile,setMobile]=useState(()=>window.matchMedia('(max-width:760px)').matches);
+ const windowRef=useRef<HTMLElement>(null),launchRef=useRef<HTMLButtonElement>(null),closeRef=useRef<HTMLButtonElement>(null),wasOpen=useRef(false),capturedSelection=useRef('');
+ const [availabilityError,setAvailabilityError]=useState(''),[checkRevision,setCheckRevision]=useState(0);
+ useEffect(()=>{const query=window.matchMedia('(max-width:760px)');const changed=()=>setMobile(query.matches);query.addEventListener('change',changed);return()=>query.removeEventListener('change',changed);},[]);
+ useEffect(()=>{if(open){wasOpen.current=true;closeRef.current?.focus({preventScroll:true});}else if(wasOpen.current){wasOpen.current=false;launchRef.current?.focus({preventScroll:true});}},[open]);
+ useEffect(()=>{if(!open)return;const panel=windowRef.current;if(!panel)return;const overflow=document.body.style.overflow;if(mobile){document.body.style.overflow='hidden';if(!panel.contains(document.activeElement))closeRef.current?.focus({preventScroll:true});}
+  const keydown=(event:KeyboardEvent)=>{if(event.defaultPrevented||document.querySelector('dialog[open]'))return;
+   if(event.key==='Escape'&&panel.contains(document.activeElement)){event.preventDefault();setOpen(false);return;}
+   if(!mobile||event.key!=='Tab')return;
+   const targets=Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex]:not([tabindex="-1"]),[contenteditable="true"]')).filter(element=>element.tabIndex>=0&&element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden');
+   const first=targets[0],last=targets.at(-1);if(!first||!last)return;
+   if(event.shiftKey&&(document.activeElement===first||!panel.contains(document.activeElement))){event.preventDefault();last.focus();}
+   else if(!event.shiftKey&&(document.activeElement===last||!panel.contains(document.activeElement))){event.preventDefault();first.focus();}
+  };document.addEventListener('keydown',keydown);return()=>{document.removeEventListener('keydown',keydown);if(mobile)document.body.style.overflow=overflow;};
+ },[open,mobile]);
  const [available,setAvailable]=useState(false);
  const [configured,setConfigured]=useState(false);
  const [enabled,setEnabled]=useState(true),[assistantName,setAssistantName]=useState('课程 AI 助教'),[welcome,setWelcome]=useState('');
@@ -27,21 +41,24 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
  const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading;
- const generation=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
+ const generation=useRef(0),messageSequence=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
-  let active=true;
-  setAvailable(false);setHistoryAvailable(false);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');
-  const check=()=>void request(classId?`/classes/${classId}/assistant`:'/assistant/options').then(value=>{
-   if(!active)return;
-   setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
+  let active=true;let checkController:AbortController|null=null;
+  setAvailable(false);setHistoryAvailable(false);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');setAvailabilityError('');
+  const check=()=>{
+   checkController?.abort();const controller=new AbortController();checkController=controller;
+   void request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,controller.signal).then(value=>{
+   if(!active||controller.signal.aborted)return;
+   setAvailabilityError('');setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
    if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
-  }).catch(()=>{if(active){setAvailable(false);setHistoryAvailable(false);}});
+  }).catch(e=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);setAvailabilityError((e as Error).message||'暂时无法读取助教状态。');}});
+  };
   check();
   const timer=setInterval(check,15000);
   window.addEventListener('course-assistant-settings-changed',check);
-  return()=>{active=false;clearInterval(timer);window.removeEventListener('course-assistant-settings-changed',check);};
- },[classId]);
+  return()=>{active=false;checkController?.abort();clearInterval(timer);window.removeEventListener('course-assistant-settings-changed',check);};
+ },[classId,checkRevision]);
  useEffect(()=>()=>{generation.current++;streamController.current?.abort();streamController.current=null;},[]);
  useEffect(()=>{
   streamController.current?.abort();streamController.current=null;
@@ -56,7 +73,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    setHistoryLoading(true);
    void request(('/assistant/conversations/'+id) as ApiRequestPath).then(value=>{
     if(current===generation.current){setConversation(value.id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);}
-   }).catch(()=>{if(current===generation.current)try{localStorage.removeItem(storageKey);}catch{}}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
+   }).catch(e=>{if(current!==generation.current)return;if(e instanceof ApiError&&[403,404,410].includes(e.status)){try{localStorage.removeItem(storageKey);}catch{}}else setError('暂时无法恢复上次会话，请从历史会话中重新打开。');}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
   }
  },[classId,itemId,assessmentId,userId]);
  useEffect(()=>{
@@ -89,7 +106,9 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  }
 
  function captureSelection(){
-  const value=window.getSelection()?.toString().trim()||'';
+  const selection=window.getSelection();
+  const current=selection?.anchorNode&&!windowRef.current?.contains(selection.anchorNode)?selection.toString().trim():'';
+  const value=current||capturedSelection.current;capturedSelection.current='';
   if(!value){setError('请先在课程正文、题目或其他可选文本中选中需要附带的内容。');return;}
   setSelectedText(value.slice(0,8000));
   setShowContext(true);
@@ -116,7 +135,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     setConversationTitle(content.slice(0,120));
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
-   const pendingId='pending-ai-'+crypto.randomUUID();
+   const pendingId=`pending-ai-${current}-${++messageSequence.current}`;
    setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,role:'assistant',content:'',sources:[]}]);
    await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
     if(current!==generation.current)return;
@@ -133,7 +152,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    if(!completed&&current===generation.current)throw new Error('回复连接已中断，请重新打开历史会话查看处理结果。');
    if(current===generation.current){
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
-    if(id){const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}
+    if(id){try{const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath,'GET',undefined,controller.signal);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}catch(e){if(current===generation.current&&!controller.signal.aborted)setError('回复已完成，但暂时无法刷新历史记录。可重新打开历史会话查看。');}}
    }
   }catch(e){
    if((e as Error).name==='AbortError')return;
@@ -149,10 +168,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  }
 
  return <div className={`ai-widget${open?' ai-open':''}`}>
-  {open&&<section className="ai-window" aria-label="问 AI">
+  {open&&<section ref={windowRef} className="ai-window" role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="问 AI">
    <div className="ai-heading">
     <div className="ai-heading-title"><strong>{assistantName}</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
-    <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div>
+    <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button ref={closeRef} type="button" className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div>
    </div>
    {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
    {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){newConversation();setShowHistory(true);}}}/>:<>
@@ -173,9 +192,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    <div className="ai-compose">
     <ErrorMessage message={error}/>
     {!classId&&<p className="muted">{classOptions?.length?'请选择需要辅导的教学班。':'加入教学班后即可使用课程辅导。'}</p>}
-    {classId&&!available&&<p className="muted">{!enabled?'教师已暂停本教学班的 AI 助教。':configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
+    {classId&&availabilityError&&<div className="ai-availability-error"><ErrorMessage message={availabilityError}/><button type="button" className="secondary" onClick={()=>setCheckRevision(n=>n+1)}>重新连接助教</button></div>}
+    {classId&&!available&&!availabilityError&&<p className="muted">{!enabled?'教师已暂停本教学班的 AI 助教。':configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
     <div className="section-actions">
-     <button type="button" className="text-button" disabled={!canAsk||busy} onClick={captureSelection}>附带选中文本</button>
+     <button type="button" className="text-button" disabled={!canAsk||busy} onPointerDown={()=>{const selection=window.getSelection();if(selection?.anchorNode&&!windowRef.current?.contains(selection.anchorNode)){const value=selection.toString().trim();if(value)capturedSelection.current=value;}}} onClick={captureSelection}>附带选中文本</button>
      <button type="button" className="text-button" disabled={!canAsk||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
     </div>
     {(showContext||selectedText)&&<div className="ai-context" aria-label="附加内容">
@@ -191,6 +211,6 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    </div>
    </>}
   </section>}
-  {!open&&<button className="ai-toggle" onClick={()=>setOpen(true)} aria-expanded={false}><MessageCircle size={20}/>问 AI</button>}
+  {!open&&<button ref={launchRef} type="button" className="ai-toggle" onPointerDown={()=>{capturedSelection.current=window.getSelection()?.toString().trim()||'';}} onClick={()=>{const value=window.getSelection()?.toString().trim();if(value)capturedSelection.current=value;setOpen(true);}} aria-expanded={false} aria-haspopup={mobile?'dialog':undefined}><MessageCircle size={20}/>问 AI</button>}
  </div>;
 }

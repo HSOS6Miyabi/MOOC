@@ -110,7 +110,7 @@ async function main() {
 
       const student = await rolePage('student');
       await student.getByRole('button', { name: '问 AI' }).click();
-      const ai = student.getByRole('region', { name: '问 AI' });
+      const ai = student.locator('.ai-window[aria-label="问 AI"]');
       await ai.getByLabel('辅导教学班').selectOption(ids.classId);
       await ai.getByLabel('向 AI 提问').waitFor({ state: 'visible' });
       assert.equal(await ai.getByLabel('辅导教学班').inputValue(), ids.classId);
