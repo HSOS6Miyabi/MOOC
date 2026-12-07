@@ -823,8 +823,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .academic-import-modal .table-scroll { max-height:min(220px,24vh); }
  .academic-member-records .member-table td { white-space:normal; }
  .academic-member-records .responsive-record-table td.academic-select-cell { grid-column:2; grid-row:1; flex-direction:row; justify-content:flex-end; align-items:center; padding:0; }
- .academic-member-records td[data-label="姓名"] { grid-column:1; grid-row:1; font-weight:650; }
- .academic-member-records td[data-label="账号 / 学号"] { grid-column:1/-1; }
+ .academic-member-records td[data-label="姓名 / 账号"] { grid-column:1; grid-row:1; min-width:0; font-weight:650; }
+ .academic-member-records td[data-label="学号"] { grid-column:1/-1; }
  .academic-member-records td[data-label="操作"]:has(.row-actions:empty) { display:none; }
  .academic-member-select-all { min-height:40px; }
 }
@@ -987,10 +987,10 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 }
 
 /* Keep filtering fields separate from list actions. */
-.admin-filter-form:has(>.admin-filter-fields){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.admin-filter-form:has(>.admin-filter-fields){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;container-type:inline-size}
 .admin-filter-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));align-items:end;gap:10px;min-width:0}
 .admin-filter-fields>label{min-width:0;margin:0;overflow-wrap:anywhere}
-@media(min-width:1240px){.admin-filter-fields:has(>label:nth-child(5):last-child){grid-template-columns:minmax(150px,1.5fr) repeat(4,minmax(100px,1fr))}}
+@container (min-width:660px){.admin-filter-fields:has(>label:nth-child(5):last-child){grid-template-columns:minmax(150px,1.5fr) repeat(4,minmax(100px,1fr))}}
 .admin-filter-fields>label :is(input,select){width:100%;min-width:0;height:44px;min-height:44px;margin-top:6px}
 .admin-filter-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;min-width:0}
 .admin-filter-actions>button,.admin-filter-actions .admin-column-picker summary{min-height:44px}
