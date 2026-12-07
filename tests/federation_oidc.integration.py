@@ -1,9 +1,10 @@
-"""Verify OIDC code exchange over TLS with signed ID tokens and broker parameters."""
+"""Verify federated login, identity isolation, email completion and SMTP verification."""
 import base64
 import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import ssl
 import subprocess
@@ -21,6 +22,8 @@ ORIGIN = "http://localhost:5173"
 CLIENT = "school+client"
 SECRET = "fixture:secret & value"
 CODES = {}
+OAUTH_TOKENS = {}
+OAUTH_PROFILE = {"login": "oauth-user-a", "name": "Shared OAuth name"}
 checks = 0
 
 
@@ -92,6 +95,11 @@ class Issuer(http.server.BaseHTTPRequestHandler):
                         "id_token_signing_alg_values_supported": ["RS256"], "code_challenge_methods_supported": ["S256"]})
         elif endpoint == "keys":
             self.reply(JWKS)
+        elif endpoint == "userinfo" and realm == "oauth":
+            token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            profile = OAUTH_TOKENS.get(token)
+            self.reply(profile if profile is not None else {"error": "invalid_token"},
+                       200 if profile is not None else 401)
         elif endpoint == "authorize":
             q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
             assert q["client_id"] == CLIENT and q["response_type"] == "code" and q["code_challenge_method"] == "S256"
@@ -99,6 +107,8 @@ class Issuer(http.server.BaseHTTPRequestHandler):
                 assert q["kc_idp_hint"] == "school-saml"
             else:
                 assert "kc_idp_hint" not in q
+            if realm == "oauth":
+                assert q["scope"] == "profile" and "nonce" not in q
             code = secrets.token_urlsafe(24)
             CODES[code] = (realm, q)
             self.send_response(303)
@@ -126,6 +136,12 @@ class Issuer(http.server.BaseHTTPRequestHandler):
                 assert prefix == "Basic" and urllib.parse.unquote_plus(left) == CLIENT and urllib.parse.unquote_plus(right) == SECRET
         except (AssertionError, KeyError, ValueError):
             self.reply({"error": "invalid_request"}, 400)
+            return
+        if realm == "oauth":
+            assert self.headers.get("Accept") == "application/json"
+            token = secrets.token_urlsafe(24)
+            OAUTH_TOKENS[token] = dict(OAUTH_PROFILE)
+            self.reply({"access_token": token, "token_type": "Bearer"})
             return
         now = int(time.time())
         claims = {"iss": ISSUER + "/" + realm, "sub": "stable-user-001", "aud": CLIENT,
@@ -163,25 +179,39 @@ def main():
         api(f"/admin/identity-providers/{pid}/test", "POST", {}, admin)
         api(f"/admin/identity-providers/{pid}", "PATCH", {"enabled": True}, admin)
 
-    def flow(realm, expected=303, wrong_cookie=False):
+    settings = {"authorization_endpoint": ISSUER + "/oauth/authorize",
+                "token_endpoint": ISSUER + "/oauth/token",
+                "userinfo_endpoint": ISSUER + "/oauth/userinfo",
+                "client_id": CLIENT, "client_secret": SECRET, "scope": "profile",
+                "subject_field": "login", "username_field": "login", "name_field": "name"}
+    _, source = api("/admin/identity-providers", "POST",
+                    {"label": "OAuth 2.0 fixture", "protocol": "oauth2", "settings": settings}, admin)
+    providers["oauth"] = source["id"]
+    check("client_secret" not in source["settings"], "OAuth client secret excluded from response")
+    api(f"/admin/identity-providers/{source['id']}/test", "POST", {}, admin)
+    api(f"/admin/identity-providers/{source['id']}", "PATCH", {"enabled": True}, admin)
+
+    def flow(realm, expected=303, wrong_cookie=False, details=False):
         pid = providers[realm]
-        headers, _ = api(f"/auth/oidc/{pid}?return_to=%2F", expected=303)
+        protocol = "oauth2" if realm == "oauth" else "oidc"
+        headers, _ = api(f"/auth/{protocol}/{pid}?return_to=%2F", expected=303)
         flow_cookie = headers["Set-Cookie"].split(";", 1)[0]
         check("HttpOnly" in headers["Set-Cookie"] and "SameSite=Lax" in headers["Set-Cookie"], "OIDC state cookie protected")
         redirected, _ = call(headers["Location"], expected=303)
         location = urllib.parse.urlsplit(redirected["Location"])
         callback = ROOT + location.path + "?" + location.query
         if wrong_cookie:
-            call(callback, cookie="smartcourse_oidc=wrong", expected=403)
+            call(callback, cookie=f"smartcourse_{protocol}=wrong", expected=403)
         returned, _ = call(callback, cookie=flow_cookie, expected=expected)
         call(callback, cookie=flow_cookie, expected=403)
         if expected == 303:
             cookie = returned["Set-Cookie"].split(";", 1)[0]
             _, result = api("/me", cookie=cookie)
-            return result["user"]["id"]
+            return (cookie, result) if details else result["user"]["id"]
         check(returned.get("Set-Cookie") is None, "invalid token cannot create a session")
 
-    first = flow("first", wrong_cookie=True)
+    oidc_cookie, oidc_user = flow("first", wrong_cookie=True, details=True)
+    first = oidc_user["user"]["id"]
     check(flow("first") == first, "repeat OIDC login preserves account")
     second = flow("second")
     check(first != second, "equal subjects from separate providers remain independent")
@@ -191,11 +221,112 @@ def main():
         flow(realm, expected=403)
     api("/admin/identity-merge", "POST", {"source_id": second, "target_id": first, "confirm": True}, admin)
     check(flow("second") == first, "merged external identity resolves to retained account")
+    verify_profile_completion(admin, flow, oidc_cookie)
     api(f"/admin/identity-providers/{providers['first']}", "PATCH", {"enabled": False}, admin)
     api(f"/auth/oidc/{providers['first']}", expected=403)
     for pid in providers.values():
         api(f"/admin/identity-providers/{pid}", "PATCH", {"enabled": False}, admin)
-    print(f"PASS {checks} federation OIDC and SAML broker protocol checks", flush=True)
+    print(f"PASS {checks} federation and profile completion checks", flush=True)
+
+
+def verify_profile_completion(admin, flow, oidc_cookie):
+    from integrations_http import sql
+    from platform_management_http import MailServer, MailHandler
+
+    endpoint = "/admin/runtime-settings"
+    keys = ("SSO_PROFILE_COMPLETION", "SSO_EMAIL_VERIFICATION_REQUIRED")
+    _, initial = api(endpoint, cookie=admin)
+    original = {f["key"]: f for f in initial["fields"] if f["key"] in keys}
+    check(len(original) == 2, "both completion settings exposed")
+    for key, expected in zip(keys, ("remind", False)):
+        if original[key]["source"] == "default":
+            check(original[key]["value"] == expected, key + " default")
+    restore = {"values": {k: f["value"] for k, f in original.items() if f["source"] == "saved"},
+               "reset": [k for k, f in original.items() if f["source"] != "saved"]}
+    prior_smtp = sql("SELECT value::text FROM system_settings WHERE key='smtp'")
+    mail = MailServer(("127.0.0.1", 0), MailHandler)
+    mail.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    mail.context.load_cert_chain(os.environ["SMARTCOURSE_SMTP_CERT"], os.environ["SMARTCOURSE_SMTP_KEY"])
+    thread = threading.Thread(target=mail.serve_forever, daemon=True)
+    thread.start()
+
+    def configure(mode, verify):
+        api(endpoint, "PATCH", {"values": dict(zip(keys, (mode, verify)))}, admin)
+
+    def me(cookie):
+        return api("/me", cookie=cookie)[1]
+
+    def submit(cookie, action, address, expected=200, **extra):
+        return api("/me/profile/email", "POST", {"action": action, "email": address, **extra}, cookie, expected)
+
+    try:
+        api(endpoint, "PATCH", {"values": {keys[0]: "invalid"}}, admin, 400)
+        configure("remind", False)
+        cookie, first = flow("oauth", wrong_cookie=True, details=True)
+        user = first["user"]
+        check(user["email"] == "" and first["profile_completion"]["needs_email"], "OAuth user without email needs completion")
+        check(first["profile_completion"]["mode"] == "remind", "reminder policy applies")
+        api("/classes", cookie=cookie)
+        OAUTH_PROFILE["login"] = "oauth-user-b"
+        other_cookie, second = flow("oauth", details=True)
+        check(second["user"]["id"] != user["id"] and second["user"]["username"] != user["username"]
+              and second["user"]["display_name"] == user["display_name"] == OAUTH_PROFILE["name"],
+              "same real name with different account identifiers")
+        OAUTH_PROFILE["login"] = "oauth-user-a"
+        configure("off", False)
+        check(me(cookie)["profile_completion"]["mode"] == "off", "completion can be disabled")
+        api("/classes", cookie=cookie)
+        configure("required", False)
+        api("/classes", cookie=cookie, expected=423)
+        api("/me/profile", "PATCH", {"email": "bypass@example.test"}, cookie, 423)
+        submit(cookie, "save", "invalid", 400)
+        submit(cookie, "save", "user@example.test")
+        api("/classes", cookie=cookie)
+        check(not me(cookie)["profile_completion"]["needs_email"], "unverified email sufficient when verification disabled")
+        repeated_cookie, repeated = flow("oauth", details=True)
+        check(repeated["user"]["id"] == user["id"] and repeated["user"]["email"] == "user@example.test",
+              "manually completed email survives repeated SSO login")
+        configure("required", True)
+        api("/classes", cookie=repeated_cookie, expected=423)
+        check(me(oidc_cookie)["profile_completion"]["email_verified"], "signed OIDC verified email retained")
+        api("/classes", cookie=oidc_cookie)
+        api("/classes", cookie=admin)
+        submit(admin, "save", "admin@example.test", 403)
+        api("/admin/smtp", "PATCH",
+            {"enabled": True, "url": f"smtps://localhost:{mail.server_address[1]}",
+             "username": "fixture", "password": "fixture", "from": "school@example.test"}, admin)
+        address = "user@example.test"
+        submit(repeated_cookie, "send", address)
+        submit(repeated_cookie, "send", address, 429)
+        recipient, message = MailHandler.deliveries[-1]
+        check(address in recipient, "verification email delivered to requested address")
+        content = " ".join(part.get_payload(decode=True).decode("utf-8", errors="replace")
+                           for part in message.walk() if part.get_content_maintype() == "text")
+        code = re.search(r"(?<!\d)\d{8}(?!\d)", content).group(0)
+        wrong = "00000000" if code != "00000000" else "11111111"
+        submit(repeated_cookie, "save", address, 400, code=wrong)
+        submit(repeated_cookie, "save", "other@example.test", 400, code=code)
+        submit(other_cookie, "save", address, 400, code=code)
+        submit(repeated_cookie, "save", address, code=code)
+        submit(repeated_cookie, "save", address, 400, code=code)
+        status = me(repeated_cookie)["profile_completion"]
+        check(status["email_verified"] and not status["needs_email"], "verified email completes required profile")
+        api("/classes", cookie=repeated_cookie)
+        api("/me/profile", "PATCH", {"email": "bypass@example.test"}, repeated_cookie, 400)
+        api(f"/admin/users/{user['id']}/profile", "PATCH", {"email": "changed@example.test"}, admin)
+        check(not me(repeated_cookie)["profile_completion"]["email_verified"], "changing address invalidates verification")
+        api("/classes", cookie=repeated_cookie, expected=423)
+    finally:
+        api(endpoint, "PATCH", restore, admin)
+        if prior_smtp:
+            escaped = prior_smtp.replace("'", "''")
+            sql("INSERT INTO system_settings(key,value) VALUES('smtp','" + escaped
+                + "'::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value")
+        else:
+            sql("DELETE FROM system_settings WHERE key='smtp'")
+        mail.shutdown()
+        mail.server_close()
+        thread.join(timeout=5)
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 18421), Issuer)

@@ -112,7 +112,7 @@ async function main(){
  await p.getByRole('button',{name:'确认合并',exact:true}).click();
  await p.getByText('账号已合并，所有已绑定身份使用保留账号登录。',{exact:true}).waitFor();
  await tab(p,'运行配置');
- await p.getByRole('button',{name:'OIDC / SAML / 独立 LDAP',exact:true}).click();
+ await p.getByRole('button',{name:'OAuth 2.0 / OIDC / SAML / 独立 LDAP',exact:true}).click();
  await p.getByRole('button',{name:'添加认证源',exact:true}).click();
  await p.getByLabel('认证源名称',{exact:true}).fill('OIDC UI '+suffix);
  await p.getByLabel('OIDC Issuer',{exact:true}).fill('https://id.example.test/'+suffix);

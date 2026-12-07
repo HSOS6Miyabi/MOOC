@@ -84,7 +84,13 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
             required(settings, "client_id")?;
             required(settings, "client_secret")?;
             required(settings, "subject_field")?;
-            for key in ["subject_field", "username_field", "name_field", "email_field", "scope"] {
+            for key in [
+                "subject_field",
+                "username_field",
+                "name_field",
+                "email_field",
+                "scope",
+            ] {
                 if let Some(value) = settings.get(key) {
                     if !value.as_str().is_some_and(|s| {
                         s.len() <= 1024 && !s.chars().any(char::is_control)
@@ -585,9 +591,7 @@ fn oauth2_identity(settings: &Value, profile: &Value) -> Result<IdentityFields> 
         .as_str()
         .map(str::to_owned)
         .or_else(|| value.as_u64().map(|n| n.to_string()))
-        .filter(|s| {
-            !s.trim().is_empty() && s.len() <= 255 && !s.chars().any(char::is_control)
-        })
+        .filter(|s| !s.trim().is_empty() && s.len() <= 255 && !s.chars().any(char::is_control))
         .ok_or_else(forbidden)?;
     let text = |key, default| {
         mapped_claim(settings, profile, key, default)
@@ -661,7 +665,9 @@ async fn callback(
         ("redirect_uri", callback.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
-    let mut request = http.post(required(&info, "token_endpoint")?);
+    let mut request = http
+        .post(required(&info, "token_endpoint")?)
+        .header("accept", "application/json");
     if source.settings["token_auth_method"] == "client_secret_post" {
         form.push(("client_id", client_id));
         form.push(("client_secret", secret));
