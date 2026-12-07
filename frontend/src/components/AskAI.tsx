@@ -1,4 +1,4 @@
-import UserAvatar,{CurrentAvatarContext} from './UserAvatar';
+import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X,History} from 'lucide-react';
 import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
@@ -181,7 +181,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     {welcome&&<p className="ai-welcome">{welcome}</p>}
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
-     <small className="ai-message-identity">{message.role==='user'?<><UserAvatar name={identity.name} assetId={identity.assetId} size={24}/>我</>:<>AI 助教</>}</small>
+     <small className="ai-message-identity">{message.role==='user'?<UserIdentity name={identity.name} username={identity.username} assetId={identity.assetId} size={24}/>:<>AI 助教</>}</small>
      <p>{message.content}</p>
      {message.context_count>0&&<><small className="muted">已附带 {message.context_count} 项上下文</small>{message.context&&[message.context.selected_text,message.context.error,message.context.code].some(Boolean)&&<details className="ai-history-context"><summary>查看附加内容</summary>{([["selected_text","选中文本"],["error","报错"],["code","代码"]] as const).map(([key,label])=>message.context[key]&&<div key={key}><small>{label}</small><pre>{message.context[key]}</pre></div>)}</details>}</>}
      {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,sourceIndex:number)=><span key={(source.source_id||source.faq_id||source.item_id||source.assessment_id||'source')+'-'+sourceIndex}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
