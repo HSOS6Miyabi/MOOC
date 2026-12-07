@@ -1534,6 +1534,18 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.waitForTimeout(350);
   check('statistics charts reuse their canvases when the viewport changes', (await Promise.all(statisticsCanvases.map(canvas => canvas.evaluate(element => element.isConnected)))).every(Boolean));
   result.viewports.teacherMobile = await teacher.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth, chartCount: document.querySelectorAll('canvas').length }));
+  for(const width of [320,390]){
+    await teacher.setViewportSize({width,height:844});
+    const summary=teacher.locator('.statistics-summary');
+    await summary.waitFor();
+    check('statistics metric cards align at '+width+'px',await summary.evaluate(el=>{
+      const bounds=el.getBoundingClientRect(),cards=[...el.children],rects=cards.map(card=>card.getBoundingClientRect());
+      return getComputedStyle(el).display==='grid'&&cards.length===5&&
+        rects.every(r=>r.left>=bounds.left&&r.right<=bounds.right+1)&&
+        cards.every(card=>card.scrollWidth<=card.clientWidth+1)&&
+        rects.every((r,i)=>rects.slice(i+1).every(s=>Math.abs(r.top-s.top)<=1?Math.abs(r.bottom-s.bottom)<=1&&r.right<=s.left+1:r.bottom<=s.top+1));
+    }));
+  }
   await capture(teacher, '49-mobile-statistics');
   check('assessment statistics fit a mobile viewport', result.viewports.teacherMobile.documentWidth <= result.viewports.teacherMobile.viewport, result.viewports.teacherMobile);
   await teacher.setViewportSize({ width: 1440, height: 900 });
