@@ -10,6 +10,11 @@
 - 图片转换前检查 WebP 的最大宽高限制及像素总数。
 - 测试入口：`tests/security_administration_http.py`、`tests/classroom_identity_http.ps1`、`tests/learning_content_http.ps1` 及 Rust 图片单元测试。状态：待完整流程测试。
 
+## 课程排序参数校验（2026-12-07）
+
+- 创建和修改课程条目、建立或修改教学班与集合的关联时，校验排序值的整数类型及 32 位整数范围。省略排序值时使用默认值 0；无效数值返回 HTTP 400，保留原有记录。
+- 测试入口：`backend/src/content.rs` 中的排序参数单元测试及 `tests/learning_content_http.ps1`。状态：待完整流程测试与合并。
+
 ## 教学班成员及业务目录一致性（2026-12-06）
 
 - 入班邀请按实际新增或恢复的成员记录计算使用次数；有效邀请的重复访问保留原有成员状态。教学班成员变更在事务内重新检查管理权限与所有者身份。

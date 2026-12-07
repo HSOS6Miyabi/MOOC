@@ -372,6 +372,16 @@ pub(crate) async fn item_location(app: &App, collection: Uuid, body: &Value) -> 
     Ok(path)
 }
 
+fn position(body: &Value) -> Result<i32> {
+    match body.get("position") {
+        None | Some(Value::Null) => Ok(0),
+        Some(value) => value
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| bad("排序值必须为 32 位整数")),
+    }
+}
+
 async fn create_item(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -386,7 +396,7 @@ async fn create_item(
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query::<sqlx::Postgres>("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
- .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
+ .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
     insert_item_images(&mut tx, id, &images).await?;
     tx.commit().await?;
@@ -421,7 +431,7 @@ async fn update_item(
     let location = item_location(&app, collection, &body).await?;
     let mut tx = app.db.begin().await?;
     let changed=sqlx::query::<sqlx::Postgres>("UPDATE items SET content_revision=content_revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR title IS DISTINCT FROM $6 OR description IS DISTINCT FROM $7 OR chapter IS DISTINCT FROM $8 OR position IS DISTINCT FROM $9 OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 OR kind IS DISTINCT FROM $12 OR deleted IS DISTINCT FROM COALESCE($13,deleted) THEN 1 ELSE 0 END,revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR kind IS DISTINCT FROM $12 OR (kind='content' AND body_markdown IS DISTINCT FROM $5) OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted) WHERE id=$1 AND collection_id=$2")
- .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(&location).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
+ .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
@@ -474,7 +484,7 @@ async fn link(
         .transpose()
         .map_err(|_| bad("开放时间无效"))?;
     sqlx::query("INSERT INTO class_collections(class_id,collection_id,position,open_at,allow_download) VALUES($1,$2,$3,$4,$5) ON CONFLICT(class_id,collection_id) DO UPDATE SET position=$3,open_at=$4,allow_download=$5")
- .bind(class).bind(collection).bind(body["position"].as_i64().unwrap_or(0) as i32).bind(open).bind(body["allow_download"].as_bool().unwrap_or(true)).execute(&app.db).await?;
+ .bind(class).bind(collection).bind(position(&body)?).bind(open).bind(body["allow_download"].as_bool().unwrap_or(true)).execute(&app.db).await?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -491,4 +501,31 @@ async fn unlink(
         .execute(&app.db)
         .await?;
     Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::position;
+    use serde_json::json;
+
+    #[test]
+    fn position_validates_integer_type_and_range() {
+        assert_eq!(position(&json!({})).unwrap(), 0);
+        assert_eq!(position(&json!({"position": null})).unwrap(), 0);
+        assert_eq!(position(&json!({"position": i32::MIN})).unwrap(), i32::MIN);
+        assert_eq!(position(&json!({"position": i32::MAX})).unwrap(), i32::MAX);
+        for value in [
+            json!(i64::from(i32::MIN) - 1),
+            json!(i64::from(i32::MAX) + 1),
+            json!(u64::MAX),
+            json!(1.5),
+            json!("1"),
+            json!(true),
+        ] {
+            assert_eq!(
+                position(&json!({"position": value})).unwrap_err().0,
+                axum::http::StatusCode::BAD_REQUEST
+            );
+        }
+    }
 }
