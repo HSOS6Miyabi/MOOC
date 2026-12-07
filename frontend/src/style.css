@@ -797,7 +797,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .academic-gradebook td:first-child, .academic-gradebook th:first-child { position: sticky; left: 0; background: #fff; z-index: 1; box-shadow: 1px 0 #e5eaf2; }
 .academic-gradebook th:first-child { top: 0; background: #f5f7fb; z-index: 2; }
 .academic-gradebook th { overflow-wrap: anywhere; max-width: 220px; }
-@media(min-width:1101px) { .class-directory-filters { grid-template-columns: minmax(220px,2fr) repeat(4,minmax(116px,1fr)); } .class-directory-filters>span { grid-column:1/-1; padding:0; } }
+@media(min-width:1101px) { .class-directory-filters { display:flex;flex-wrap:wrap;align-items:flex-end; } .class-directory-filters>label { flex:1 1 130px;min-width:0; } .class-directory-filters>label:first-child { flex:2 1 220px; } .class-directory-filters>span { flex:0 0 100%;padding:0; } }
 @media(max-width:760px) {
  .modal.academic-import-modal .dialog { padding: 16px; }
  .admin-records .responsive-record-table td.academic-select-cell { display: flex; align-items:center; gap:10px; width:100%; }
@@ -956,3 +956,24 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .admin-overview-metrics>div>small{min-height:2.6em;line-height:1.3}
 .admin-overview-metrics>div>button{margin-top:auto;white-space:normal;min-height:38px;overflow-wrap:anywhere}
 .admin-overview-metrics>div>strong{font-variant-numeric:tabular-nums}
+
+/* Classroom navigation and form alignment at constrained workspace widths. */
+.classroom-tab-navigation{min-width:0}
+.classroom-tab-toolbar{display:none}
+.class-directory-filters .task-search input,.class-directory-filters select{margin-top:6px;height:44px;min-height:44px}
+.class-directory-filters .task-search{display:flow-root}
+.class-directory-filters .task-search svg{top:calc(50% + 3px)}
+.form-grid{align-items:start}
+.form-grid>label:not(.checkbox){min-width:0;overflow-wrap:anywhere}
+.form-grid>label :is(input:not([type=checkbox]):not([type=radio]),select,textarea){min-width:0;max-width:100%}
+@media(max-width:760px){
+ .classroom-tab-navigation{margin-bottom:14px}
+ .classroom-tab-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 4px;font-size:12px;font-weight:600;color:#526479}
+ .classroom-tab-toolbar>div{display:flex;gap:4px}
+ .classroom-tab-toolbar button{margin:0;min-height:36px;min-width:36px;padding:6px;background:#eaf0f8;color:#42566c}
+ .tabs.tabs-wrap.classroom-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#b8c8dd transparent;scroll-padding-inline:4px;margin:0;padding:4px;gap:4px}
+ .tabs.tabs-wrap.classroom-tabs button{flex:0 0 auto;min-width:88px;max-width:none;white-space:nowrap;padding:8px 12px;font-size:13px;min-height:44px}
+ .tabs.tabs-wrap.classroom-tabs button:focus-visible{outline-offset:-2px}
+ .ai-heading-actions .icon,.ai-history-actions button{min-width:44px;min-height:44px}
+ .ai-history-select strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+}

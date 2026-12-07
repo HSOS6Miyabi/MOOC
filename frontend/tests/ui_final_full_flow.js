@@ -290,6 +290,14 @@ async (sourcePage, capture = async () => {}) => {
   const publishResponse = await publishResponsePromise;
   check('teacher creates and publishes a Markdown lesson through the UI', collectionResponse.status() === 200 && itemResponse.status() === 200 && publishResponse.status() === 200, { collectionId: result.ids.collectionId, itemStatus: itemResponse.status(), publishStatus: publishResponse.status() });
 
+  await teacher.getByRole('button',{name:'集合设置',exact:true}).click();
+  const descriptionInput=teacher.getByLabel('集合介绍',{exact:true});
+  const collectionDescription=await descriptionInput.inputValue();
+  await descriptionInput.fill(collectionDescription+' updated');
+  const saveCollectionResponse=teacher.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===`/api/v1/collections/${result.ids.collectionId}`);
+  await teacher.getByRole('button',{name:'保存集合设置',exact:true}).click();
+  check('editing a published collection preserves publication', (await saveCollectionResponse).status()===200 && await teacher.getByRole('button',{name:'取消发布',exact:true}).isVisible());
+  await teacher.getByRole('button',{name:'集合设置',exact:true}).click();
   await capture(teacher, '09-course-library');
   await teacher.getByRole('button', { name: '返回内容库' }).click();
   await teacher.getByRole('button', { name: '创建集合' }).click();
@@ -380,7 +388,15 @@ async (sourcePage, capture = async () => {}) => {
 
   await teacher.getByRole('button', { name: '我的教学班' }).click();
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
+  await teacher.setViewportSize({width:390,height:720});
+  const classTabs=teacher.getByRole('tablist',{name:'教学班功能',exact:true});
+  await classTabs.waitFor();
+  await teacher.getByRole('button',{name:'查看更多教学班功能'}).click();
+  check('mobile classroom navigation scrolls through functions without increasing page width',await classTabs.evaluate(el=>el.scrollLeft>0&&el.scrollHeight<=72&&document.documentElement.scrollWidth<=innerWidth+1));
   await teacher.getByRole('tab', {name:'教学班设置'}).click();
+  await capture(teacher,'12a-classroom-navigation-mobile');
+  check('active classroom tab stays within the mobile navigation rail',await classTabs.evaluate(el=>{const a=el.querySelector('[aria-selected=true]').getBoundingClientRect(),b=el.getBoundingClientRect();return a.left>=b.left-1&&a.right<=b.right+1;}));
+  await teacher.setViewportSize({width:1440,height:900});
   const classSettings = teacher.locator('.panel').filter({has:teacher.getByRole('button',{name:'保存设置',exact:true})}).filter({has:teacher.getByLabel('归档教学班',{exact:true})});
   const originalDescription = await classSettings.getByLabel('介绍',{exact:true}).inputValue();
   await classSettings.getByLabel('介绍',{exact:true}).fill(originalDescription+' draft');
