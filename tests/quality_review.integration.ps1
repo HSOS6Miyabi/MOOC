@@ -500,6 +500,25 @@ VALUES(
     Assert-True (-not (($report | ConvertTo-Json -Depth 20 -Compress).Contains('local-quality-test-key'))) 'quality report never stores the model API key'
     Assert-Near -Actual ([double]$report.score) -Expected 95 -Label 'one-round total score'
 
+    # The quality worker uses its assigned model even when the default provider is disabled.
+    $disabledProviderId = [Guid]::NewGuid().ToString()
+    $qualityProviderId = [Guid]::NewGuid().ToString()
+    $null = Invoke-TestSql -Sql @"
+INSERT INTO ai_model_providers(id,name,base_url,model,api_key,enabled)
+VALUES
+    ('$disabledProviderId'::uuid,'Disabled default','$($script:MockRoot)/v1','disabled-model','',false),
+    ('$qualityProviderId'::uuid,'Quality provider','$($script:MockRoot)/v1','quality-specialized-model','local-quality-test-key',true);
+INSERT INTO ai_model_assignments(feature,provider_id)
+VALUES ('default','$disabledProviderId'::uuid),('quality','$qualityProviderId'::uuid);
+"@
+    Reset-Mock -Responses @(@{ content = '{"comment":"Assigned model review","scores":[45,40,15]}' })
+    $assignedReview = New-QualityJob -Rounds 1 -MaxCalls 1
+    Assert-True ($assignedReview.Status -eq 200) 'quality review can be queued with only its assigned provider enabled'
+    $null = Wait-QualityJob -JobId ([string]$assignedReview.Json.job_id) -Statuses @('completed')
+    Assert-True ((Get-LatestReport).model -eq 'quality-specialized-model') 'worker completes review using the assigned quality model'
+    Assert-True (@((Get-MockState).Json.calls).Count -eq 1) 'quality provider receives the review request'
+    $null = Invoke-TestSql -Sql "DELETE FROM ai_model_assignments WHERE feature IN ('default','quality'); DELETE FROM ai_model_providers WHERE id IN ('$disabledProviderId'::uuid,'$qualityProviderId'::uuid);"
+
     # Omitting rounds uses the planned single-round default.
     Reset-Mock -Responses @(@{ content = '{"comment":"默认单轮审阅。","scores":[45,40,15]}' })
     $defaultBody = @{

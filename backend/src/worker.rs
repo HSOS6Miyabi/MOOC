@@ -124,7 +124,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         if let Err(error) = recovered {
             tracing::warn!(%error, "job recovery deferred");
         }
-        let llm_configured = java && crate::llm::configured(&app).await;
+        let quality_configured = java && crate::ai_management::configured(&app, "quality").await;
         while tasks.len() < count {
             let lease = Uuid::new_v4();
             let mut claim = app.db.begin().await?;
@@ -140,7 +140,7 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     .bind(media)
     .bind(java)
     .bind(capabilities["java"].as_bool().unwrap_or(false))
-    .bind(llm_configured)
+    .bind(quality_configured)
     .bind(video_limit)
     .bind(document_limit)
     .bind(metadata_limit)
