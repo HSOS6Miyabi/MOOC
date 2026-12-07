@@ -510,7 +510,7 @@ COMMIT;
             $flowNonces.Add($providerNonce)
             $invalidProviderResponse = Invoke-Api -Method GET -Path "/api/v1/auth/cas/callback?state=$providerNonce&ticket=ST-$ticketKind-$suffix" -Cookie "smartcourse_cas=$providerNonce"
             Assert-Status $invalidProviderResponse 502 "CAS rejects $ticketKind"
-            Assert-True (-not (Get-CookieValue $invalidProviderResponse 'smartcourse_session')) 'invalid CAS response does not create a session'
+            Assert-True (-not (@($invalidProviderResponse.Headers['Set-Cookie']) -match 'smartcourse_session=')) 'invalid CAS response does not create a session'
         }
 
         $inviteReturnPath = "/join/$capacityToken"

@@ -46,9 +46,8 @@ pub(crate) async fn identity_response(mut response: reqwest::Response) -> Result
             "认证服务响应异常".into(),
         ));
     }
-    let too_large = || {
-        crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应超过大小限制".into())
-    };
+    let too_large =
+        || crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应超过大小限制".into());
     if response
         .content_length()
         .is_some_and(|size| size > MAX_IDENTITY_RESPONSE_BYTES as u64)
@@ -66,9 +65,8 @@ pub(crate) async fn identity_response(mut response: reqwest::Response) -> Result
 }
 
 pub(crate) async fn identity_json(response: reqwest::Response) -> Result<Value> {
-    serde_json::from_slice(&identity_response(response).await?).map_err(|_| {
-        crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应格式无效".into())
-    })
+    serde_json::from_slice(&identity_response(response).await?)
+        .map_err(|_| crate::domain::Error(StatusCode::BAD_GATEWAY, "认证服务响应格式无效".into()))
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -774,7 +772,8 @@ async fn complete_cas(
             v.split(';')
                 .find_map(|s| s.trim().strip_prefix("smartcourse_cas="))
         });
-    if cookie != Some(query.state.as_str()) || query.ticket.is_empty() || query.ticket.len() > 4096 {
+    if cookie != Some(query.state.as_str()) || query.ticket.is_empty() || query.ticket.len() > 4096
+    {
         return Err(forbidden());
     }
     let config = runtime_settings::load(app).await?;
