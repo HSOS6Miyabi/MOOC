@@ -226,10 +226,12 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
 
   const revisionPath = '**/api/v1/collections/*/items/*/revisions';
-  await teacher.route(revisionPath, route => route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'修订历史读取失败'})}), {times:1});
+  const unavailableRevisions=route=>route.fulfill({status:503,json:{error:'修订历史读取失败'}});
+  await teacher.route(revisionPath,unavailableRevisions);
   await lessonRow().getByRole('button', { name: '修订历史' }).click();
   const revisionDialog=teacher.getByRole('dialog',{name:'修订历史',exact:true});
-  await revisionDialog.getByRole('alert').waitFor();
+  await revisionDialog.getByRole('alert').filter({hasText:'修订历史读取失败'}).waitFor();
+  await teacher.unroute(revisionPath,unavailableRevisions);
   await revisionDialog.getByRole('button',{name:'重新加载',exact:true}).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('修订 3 · 当前版本') && document.body.innerText.includes('修订 2') && document.body.innerText.includes('修订 1'));
   await capture(teacher, '07-revision-history');

@@ -92,9 +92,12 @@ async function main(){
   }
   browser=await chromium.launch({headless:true});
   const teacher=await classroom('teacher');
-  await teacher.route(url=>url.pathname==='/api/v1'+classPath+'/assistant-usage',route=>route.fulfill({status:503,json:{error:'Service unavailable'}}),{times:1});
+  const usageRoute=url=>url.pathname==='/api/v1'+classPath+'/assistant-usage';
+  const unavailableUsage=route=>route.fulfill({status:503,json:{error:'Service unavailable'}});
+  await teacher.route(usageRoute,unavailableUsage);
   await tab(teacher,'AI 助教管理');
-  await teacher.locator('.assistant-center').getByRole('alert').waitFor();
+  await teacher.locator('.assistant-center').getByRole('alert').filter({hasText:'Service unavailable'}).waitFor();
+  await teacher.unroute(usageRoute,unavailableUsage);
   await tab(teacher,'助教设置');
   await teacher.getByLabel('助教名称').waitFor();
   check(await teacher.getByLabel('助教名称').isEnabled(),'settings remain editable when usage request fails');
