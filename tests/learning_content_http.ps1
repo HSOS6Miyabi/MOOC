@@ -265,6 +265,12 @@ COMMIT;
     Assert-True ($updatedCollection.name -eq "Learning Test Course $suffix" -and $updatedCollection.description -eq 'Synthetic learning collection updated from the read object' -and $updatedCollection.published -eq $true -and $updatedCollection.deleted -eq $false) 'full course update persists editable fields and retains its active state'
     $collectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $collectionLink 200 'teacher links the collection to the class'
+    $invalidCollectionPosition = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = [long]2147483648; allow_download = $false }
+    Assert-Status $invalidCollectionPosition 400 'collection link rejects an overflowing position'
+    $linkedCollections = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie
+    Assert-Status $linkedCollections 200 'teacher rereads the class collection'
+    $linkedCollection = @($linkedCollections.Json.items | Where-Object { $_.id -eq $collectionId })[0]
+    Assert-True ($linkedCollection.position -eq 1 -and $linkedCollection.allow_download -eq $true) 'invalid link position leaves existing settings unchanged'
     $discussionCollectionLink = Invoke-Api -Method POST -Path "/api/v1/classes/$discussionClassId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ collection_id = $collectionId; position = 1; allow_download = $true }
     Assert-Status $discussionCollectionLink 200 'teacher links the same shared collection to the second class'
 
@@ -283,6 +289,15 @@ COMMIT;
     Assert-Status $disableDownload 200 'teacher disables original-file download for the class collection'
     $studentFileMetadata = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
     Assert-Status $studentFileMetadata 200 'student can still read file metadata when original download is disabled'
+    Invoke-DbSql -Sql "UPDATE classes SET archived=true,deleted_at=now() WHERE id='$classId';" | Out-Null
+    try {
+        $recycledClassAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
+        Assert-Status $recycledClassAsset 403 'deleted class cannot authorize attachments even if a membership is still active'
+    } finally {
+        Invoke-DbSql -Sql "UPDATE classes SET archived=false,deleted_at=NULL WHERE id='$classId';" | Out-Null
+    }
+    $restoredClassAsset = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId/metadata" -Cookie $studentACookie
+    Assert-Status $restoredClassAsset 200 'restored class authorizes its attachments again'
     $studentFileBlocked = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $studentACookie
     Assert-Status $studentFileBlocked 403 'student cannot bypass disabled download permission with the direct asset address'
     $teacherFileAllowed = Invoke-Api -Method GET -Path "/api/v1/assets/$downloadAssetId" -Cookie $teacherCookie
@@ -312,6 +327,16 @@ COMMIT;
     $storedResource = @($resourceItems.Json.items | Where-Object { $_.id -eq $resourceItem.Json.id })[0]
     Assert-True ($storedResource.chapter -eq '实验/第一周/附件') 'resource directory path is normalized before storage'
     $resourceItemId = [string]$resourceItem.Json.id
+    $invalidPositionBody = @{ title = 'Invalid position'; kind = 'content'; body_markdown = 'Valid content.'; position = [long]-2147483649 }
+    $invalidItemPosition = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $invalidPositionBody
+    Assert-Status $invalidItemPosition 400 'item creation rejects a position below the integer range'
+    $invalidPositionBody.position = '1'
+    $invalidItemUpdate = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $invalidPositionBody
+    Assert-Status $invalidItemUpdate 400 'item update rejects a noninteger position'
+    $positionItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
+    Assert-Status $positionItems 200 'teacher rereads items after invalid position requests'
+    $positionItem = @($positionItems.Json.items | Where-Object { $_.id -eq $resourceItemId })[0]
+    Assert-True ($positionItems.Json.items.Count -eq $resourceItems.Json.items.Count -and $positionItem.position -eq 1 -and $positionItem.title -eq $storedResource.title -and $positionItem.content_revision -eq $storedResource.content_revision) 'invalid positions leave collection items and revisions unchanged'
     $deleteResourceItem = Invoke-Api -Method PATCH -Path "/api/v1/collections/$resourceCollectionId/items/$resourceItemId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ deleted = $true }
     Assert-Status $deleteResourceItem 200 'teacher moves a resource item to the application recycle state'
     $activeResourceItems = Invoke-Api -Method GET -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie
@@ -480,6 +505,10 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     Assert-True ([double]$duplicateVideoRecord.Json.active_seconds -eq 30 -and [Math]::Abs([double]$duplicateVideoRecord.Json.watched_ratio - 0.1) -lt 0.0001 -and [double]$duplicateVideoRecord.Json.last_position -eq 20) 'duplicate event does not add time, watched ranges, or position'
     $duplicateEventCount = [int](Invoke-DbSql -Sql "SELECT count(*) FROM learning_events WHERE id='$videoEventId';")
     Assert-True ($duplicateEventCount -eq 1) 'duplicate event identifier creates one learning event row'
+    $crossUserEvent = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentBCookie -Origin $script:AllowedOrigin -Body @{ event_id = $videoEventId; revision = 1; active_seconds = 0 }
+    Assert-Status $crossUserEvent 409 'event identifier cannot be reused by another student'
+    $crossItemEvent = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$readingItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $videoEventId; revision = 1; active_seconds = 0 }
+    Assert-Status $crossItemEvent 409 'event identifier cannot be reused for another item'
 
     $invalidSecondsEventId = [guid]::NewGuid().ToString()
     $invalidSeconds = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = $invalidSecondsEventId; revision = 1; active_seconds = 61; ranges = @(); last_position = 0 }
@@ -729,6 +758,7 @@ COMMIT;
 
     $preservedVideoLearning = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/items/$videoItemId/learning" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ event_id = [guid]::NewGuid().ToString(); revision = 1; active_seconds = 5; confirm = $true }
     Assert-Status $preservedVideoLearning 200 'video learning record remains valid after note and metadata edits'
+    Assert-True ([double]$preservedVideoLearning.Json.last_position -eq 99) 'learning event without a position preserves the saved video position'
     $progressAfterVideoEdit = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentACookie
     Assert-Status $progressAfterVideoEdit 200 'student rereads progress after a non-learning video edit'
     Assert-True (@($progressAfterVideoEdit.Json.items | Where-Object { $_.item_id -eq $videoItemId -and [int]$_.revision -eq 1 }).Count -eq 1) 'video progress remains current when the main media and completion conditions are unchanged'

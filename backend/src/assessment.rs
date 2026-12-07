@@ -1987,9 +1987,14 @@ async fn run(
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }
-async fn attempt_job_state(app: &App, headers: &HeaderMap, id: Uuid, job: Uuid) -> Result<Value> {
-    let user = auth::current(app, headers).await?;
-    let row = attempt_access(app, &user, id, headers, false).await?;
+async fn attempt_job_state(
+    app: &App,
+    user: &auth::User,
+    headers: &HeaderMap,
+    id: Uuid,
+    job: Uuid,
+) -> Result<Value> {
+    let row = attempt_access(app, user, id, headers, false).await?;
     if row.get::<Uuid, _>("user_id") == user.id
         && ((row.get::<String, _>("status") == "working"
             && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now())
@@ -2015,7 +2020,10 @@ async fn attempt_job(
     headers: HeaderMap,
     Path((id, job)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>> {
-    Ok(Json(attempt_job_state(&app, &headers, id, job).await?))
+    let user = auth::current(&app, &headers).await?;
+    Ok(Json(
+        attempt_job_state(&app, &user, &headers, id, job).await?,
+    ))
 }
 
 async fn attempt_job_events(
@@ -2023,14 +2031,35 @@ async fn attempt_job_events(
     headers: HeaderMap,
     Path((id, job)): Path<(Uuid, Uuid)>,
 ) -> Result<impl axum::response::IntoResponse> {
-    attempt_job_state(&app, &headers, id, job).await?;
+    let user = auth::current(&app, &headers).await?;
+    attempt_job_state(&app, &user, &headers, id, job).await?;
     let stream = stream::unfold(
         (app, headers, id, job, false),
         |(app, headers, id, job, finished)| async move {
             if finished {
                 return None;
             }
-            match attempt_job_state(&app, &headers, id, job).await {
+            let path = format!("/attempts/{id}/jobs/{job}/events");
+            let result = async {
+                let identity = crate::api::stream_identity(&app, &headers, &path).await?;
+                let bearer = headers.contains_key("authorization");
+                let grant = crate::rbac::request_grant(
+                    &app,
+                    &identity.user,
+                    &axum::http::Method::GET,
+                    &path,
+                    bearer,
+                )
+                .await?;
+                crate::rbac::scoped(
+                    grant,
+                    !bearer,
+                    attempt_job_state(&app, &identity.user, &headers, id, job),
+                )
+                .await
+            }
+            .await;
+            match result {
                 Ok(value) => {
                     let finished = matches!(
                         value["status"].as_str(),

@@ -225,10 +225,16 @@ def main():
         request("PATCH", "/classes/" + classroom + "/settings", 200, token=teacher_token,
                 data={"name":"REST update","description":"REST and MCP use the same API","archived":False})
         check(call(teacher_token, "get_classes_id", {"path":{"id":classroom}})["name"] == "REST update", "REST and MCP share business state")
-        # Role transitions are evaluated for already-issued credentials.
+        # Platform role changes revoke existing credentials. New credentials use the current role.
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"admin","confirm_username":"int-teacher-"+suffix})
-        request("GET", "/admin/users", 200, token=teacher_token)
+        request("GET", "/admin/users", 401, token=teacher_token)
+        rpc(teacher_token, "tools/list", expected=401)
+        promoted_token = issue(teacher_cookie, "administrator credential")["token"]
+        request("GET", "/admin/users", 200, token=promoted_token)
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"teacher"})
+        request("GET", "/admin/users", 401, token=promoted_token)
+        request("GET", "/admin/users", 401, token=teacher_token)
+        teacher_token = issue(teacher_cookie, "teacher credential")["token"]
         request("GET", "/admin/users", 403, token=teacher_token)
         # Each personal credential has a distinct assessment session identity.
         second = issue(teacher_cookie, "second session")

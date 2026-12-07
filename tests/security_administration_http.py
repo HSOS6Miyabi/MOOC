@@ -64,9 +64,16 @@ def main():
         admin("PATCH", "policy", 409, {"previous": initial, "policy": initial})
         role("admin", 400)
         role("admin", 400, confirm_username="wrong")
+        role_token = issue(cookies["teacher"], "role-change-" + suffix)["token"]
+        request("GET", "/classes", 200, token=role_token)
         role("admin", confirm_username=names["teacher"], expected_role="teacher")
+        request("GET", "/classes", 401, token=role_token)
         role("teacher", 409, confirm_username=names["teacher"], expected_role="student")
+        admin_role_token = issue(cookies["teacher"], "admin-role-change-" + suffix)["token"]
+        request("GET", "/classes", 200, token=admin_role_token)
         role("teacher", confirm_username=names["teacher"], expected_role="admin")
+        request("GET", "/classes", 401, token=role_token)
+        request("GET", "/classes", 401, token=admin_role_token)
         account(False, 400, "wrong")
         admin("PATCH", "accounts/" + ids["admin"], 400,
               {"enabled": False, "confirm_username": names["admin"]})
@@ -141,7 +148,56 @@ def main():
         request("GET", "/classes", 200, cookie=cookies["student"])
         call(credential["token"], "get_classes", {}, 200)
         call(credential["token"], "post_classes", {"body": {"name": "must not exist"}}, 503)
-        change(maintenance_mode="blocked")
+        stream_job, exam_job, classroom, assessment, attempt = [str(uuid.uuid4()) for _ in range(5)]
+        sql(f"""
+            BEGIN;
+            INSERT INTO classes(id,owner_id,name)
+                VALUES('{classroom}','{ids['teacher']}','Security stream regression');
+            INSERT INTO members(class_id,user_id,role)
+                VALUES('{classroom}','{ids['teacher']}','teacher'),('{classroom}','{ids['student']}','student');
+            INSERT INTO assessments(id,class_id,title,mode,published)
+                VALUES('{assessment}','{classroom}','Stream homework','homework',true);
+            INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,session_token)
+                VALUES('{attempt}','{assessment}','{ids['student']}','graded','[]',now(),'security-test');
+            INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES
+                ('{stream_job}','security_test','{{}}','queued','{ids['teacher']}',now()+interval '1 day'),
+                ('{exam_job}','java_run',jsonb_build_object('attempt_id','{attempt}'),'queued','{ids['student']}',now()+interval '1 day');
+            COMMIT;
+        """)
+        try:
+            def open_stream(path):
+                req = urllib.request.Request(
+                    ROOT + path,
+                    headers={"Cookie": "smartcourse_session=" + cookies["teacher"],
+                             "Accept": "text/event-stream"})
+                return urllib.request.urlopen(req, timeout=10)
+
+            def next_event(response):
+                while True:
+                    line = response.readline()
+                    if not line:
+                        raise AssertionError("job stream closed without an event")
+                    if line.startswith(b"event:"):
+                        return line.split(b":", 1)[1].strip()
+
+            with open_stream("/jobs/" + stream_job + "/events") as events, \
+                 open_stream(f"/attempts/{attempt}/jobs/{exam_job}/events") as exam_events:
+                check(next_event(events) == b"job", "read-only maintenance permits task status stream")
+                check(next_event(exam_events) == b"job", "read-only maintenance permits attempt task stream")
+                change(maintenance_mode="blocked")
+                for response in (events, exam_events):
+                    for _ in range(10):
+                        if next_event(response) == b"error":
+                            break
+                    else:
+                        raise AssertionError("blocked maintenance did not terminate job stream")
+                check(True, "blocked maintenance terminates both existing task streams")
+        finally:
+            sql(f"DELETE FROM jobs WHERE id IN ('{stream_job}','{exam_job}');"
+                f"DELETE FROM attempts WHERE id='{attempt}';"
+                f"DELETE FROM assessments WHERE id='{assessment}';"
+                f"DELETE FROM members WHERE class_id='{classroom}';"
+                f"DELETE FROM classes WHERE id='{classroom}';")
         request("GET", "/classes", 503, cookie=cookies["teacher"])
         request("GET", "/me", 200, cookie=cookies["teacher"])
         admin("GET", "policy")
