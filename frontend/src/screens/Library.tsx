@@ -1,4 +1,4 @@
-import UserAvatar,{CurrentAvatarContext} from '../components/UserAvatar';
+import {UserIdentity,CurrentAvatarContext} from '../components/UserAvatar';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import Modal from '../components/Modal';
 import {useContext,useEffect,useRef,useState,lazy,Suspense} from 'react';
