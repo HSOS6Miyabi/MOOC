@@ -172,8 +172,8 @@ async fn create_invite(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let expiry = optional_field::<Option<chrono::DateTime<chrono::Utc>>>(&body, "expires_at")?
-        .flatten();
+    let expiry =
+        optional_field::<Option<chrono::DateTime<chrono::Utc>>>(&body, "expires_at")?.flatten();
     let max = optional_field::<Option<i32>>(&body, "max_uses")?.flatten();
     let approval = optional_field::<bool>(&body, "approval")?.unwrap_or(false);
     if max.is_some_and(|v| v <= 0) {
