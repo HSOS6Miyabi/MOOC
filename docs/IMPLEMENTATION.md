@@ -412,7 +412,8 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 课程集合所有者和协作教师可读取保留在历史修订中的主文件、字幕及正文图片。普通教学班成员仍只能读取当前开放的资源。
 - 普通文件和头像上传在写入实际存储对象前登记待清理记录，数据库事务成功提交时同步删除该记录；写入中断或数据库操作失败时，后台任务自动清理未提交的存储对象。
 - 讨论附件上传检查教学班成员关系、讨论功能启用状态及归档状态；已开始的上传同样检查当前设置。每个 API 进程最多同时执行 12 项可能长时间占用数据库连接的上传操作，其余请求异步等待，保留数据库连接供普通业务使用。
-- 测试入口：`tests/learning_content_http.ps1`、`tests/recycle_bin.integration.py`、`tests/s3_storage.integration.py` 和 Rust 单元测试。状态：待完整流程测试。
+- 知识库检索结束时重新检查登录状态、考试限制、接入令牌和功能开关；助教引用知识库资料时也检查当前知识库功能状态。相似度分析严格校验阈值及试题快照，异常数据由后台任务记录为执行错误。
+- 测试入口：`tests/learning_content_http.ps1`、`tests/recycle_bin.integration.py`、`tests/s3_storage.integration.py`、`tests/dify_insights_http.py` 和 Rust 单元测试。状态：待完整流程测试。
 
 ## 后端接口与数据校验（2026-12-08）
 

@@ -21,6 +21,8 @@ teacher, student, other, outsider, class_id, second_class, collection, item, ass
 admin = uid()
 tokens = {key: uid() for key in (teacher, student, other, outsider, admin)}
 state = {"retrieval": 0, "chat": 0, "model_context": False}
+retrieval_started = threading.Event()
+retrieval_resume = threading.Event()
 
 
 def sql(statement):
@@ -74,6 +76,9 @@ class Mock(BaseHTTPRequestHandler):
             assert self.headers["Authorization"] == "Bearer dataset-key"
             assert isinstance(data["query"], str) and len(data["query"]) <= 250
             state["retrieval"] += 1
+            if data["query"] == "permission-change-regression":
+                retrieval_started.set()
+                assert retrieval_resume.wait(timeout=15)
             payload = {"records": [{"segment": {"id": "segment-1", "position": 2, "content": "DIFY_MARKER 循环的基本概念", "document": {"name": "Dify讲义"}}}]}
         elif self.path == "/v1/chat-messages":
             assert self.headers["Authorization"] == "Bearer app-key"
@@ -257,6 +262,30 @@ def run():
     assert any(s["faq_id"] == created and "FAQ_REFERENCE_913" in s["excerpt"] for s in local["items"] if s.get("faq_id"))
     assert any(s["title"] == "Dify讲义" for s in local["items"])
     call(knowledge + "/search", outsider, "POST", {"query": "循环"}, 403)
+    for expected in (401, 403):
+        retrieval_started.clear()
+        retrieval_resume.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(
+                call, knowledge + "/search", student, "POST",
+                {"query": "permission-change-regression"}, expected,
+            )
+            try:
+                assert retrieval_started.wait(timeout=10)
+                if expected == 401:
+                    sql(f"UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token='{tokens[student]}'")
+                else:
+                    call(base + "/features", teacher, "PATCH", {"knowledge": False})
+            finally:
+                retrieval_resume.set()
+            try:
+                future.result(timeout=20)
+            finally:
+                if expected == 401:
+                    sql(f"UPDATE sessions SET expires_at=now()+interval '1 day' WHERE token='{tokens[student]}'")
+                else:
+                    call(base + "/features", teacher, "PATCH", {"knowledge": True})
+    print("Knowledge search rechecks session and feature permissions before returning retrieval results")
     assert any(s["id"] == item and s["included"] for s in call(knowledge, student)["items"])
     call(knowledge + "/items/" + item, student, "PATCH", {"included": False}, 403)
     call(knowledge + "/items/" + item, teacher, "PATCH", {"included": False})

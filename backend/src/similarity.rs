@@ -59,10 +59,7 @@ async fn enqueue(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let class = access(&app, &user, id).await?;
-    let threshold = body["threshold"].as_f64().unwrap_or(0.75);
-    if !threshold.is_finite() || !(0.3..=1.).contains(&threshold) {
-        return Err(bad("相似度阈值应在 0.3 至 1 之间"));
-    }
+    let threshold = similarity_threshold(&body)?;
     let job = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'similarity',$2,$3,$4)",
@@ -75,6 +72,39 @@ async fn enqueue(
     .await?;
     Ok(Json(json!({"job_id":job})))
 }
+fn similarity_threshold(body: &Value) -> Result<f64> {
+    if !body.is_object() {
+        return Err(bad("相似度请求必须为 JSON 对象"));
+    }
+    let threshold = match body.get("threshold") {
+        Some(value) => value
+            .as_f64()
+            .ok_or_else(|| bad("相似度阈值必须为数值"))?,
+        None => 0.75,
+    };
+    if !threshold.is_finite() || !(0.3..=1.).contains(&threshold) {
+        return Err(bad("相似度阈值应在 0.3 至 1 之间"));
+    }
+    Ok(threshold)
+}
+
+fn java_questions(snapshot: &Value) -> anyhow::Result<Vec<(&str, &Value)>> {
+    let questions = snapshot
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("作答试题快照格式无效"))?;
+    questions
+        .iter()
+        .filter(|q| q["type"] == "java")
+        .map(|q| {
+            let key = q["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("Java 试题编号无效"))?;
+            Ok((key, q))
+        })
+        .collect()
+}
+
 fn tokens(source: &str) -> Vec<String> {
     let chars: Vec<char> = source.chars().collect();
     let mut out = vec![];
@@ -284,16 +314,13 @@ fn rank_pairs(
 
 pub async fn execute(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let id = crate::domain::id(payload, "assessment_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let threshold = similarity_threshold(payload).map_err(|e| anyhow::anyhow!(e.1))?;
     let mut rows=sqlx::query("SELECT t.id,t.user_id,t.questions,t.answers,u.display_name,u.student_no FROM (SELECT DISTINCT ON(user_id) id,user_id,questions,answers FROM attempts WHERE assessment_id=$1 AND status<>'working' ORDER BY user_id,submitted_at DESC NULLS LAST,id DESC) t JOIN users u ON u.id=t.user_id ORDER BY t.user_id").bind(id).fetch(&app.db);
     let mut input = vec![];
     while let Some(row) = rows.try_next().await? {
         let questions: Value = row.get("questions");
         let answers: Value = row.get("answers");
-        for q in questions.as_array().unwrap() {
-            if q["type"] != "java" {
-                continue;
-            }
-            let key = q["id"].as_str().unwrap();
+        for (key, q) in java_questions(&questions)? {
             let Some(files) = answers[key]["files"].as_array() else {
                 continue;
             };
@@ -319,7 +346,6 @@ pub async fn execute(app: &App, payload: &Value) -> anyhow::Result<Value> {
         }
     }
     drop(rows);
-    let threshold = payload["threshold"].as_f64().unwrap_or(0.75);
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel = CancelOnDrop(cancelled.clone());
     tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
@@ -370,6 +396,23 @@ pub async fn execute(app: &App, payload: &Value) -> anyhow::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn similarity_input_validation() {
+        assert_eq!(similarity_threshold(&json!({})).unwrap(), 0.75);
+        assert_eq!(similarity_threshold(&json!({"threshold": 0.3})).unwrap(), 0.3);
+        for value in [json!("0.8"), json!(null), json!(true), json!(0.2), json!(1.1)] {
+            assert!(similarity_threshold(&json!({"threshold": value})).is_err());
+        }
+        assert!(similarity_threshold(&json!([])).is_err());
+        assert!(java_questions(&json!({})).is_err());
+        assert!(java_questions(&json!([{"type":"java"}])).is_err());
+        assert!(java_questions(&json!([{"type":"java","id":12}])).is_err());
+        let snapshot = json!([{"type":"fill","id":"f"},{"type":"java","id":"j"}]);
+        let questions = java_questions(&snapshot).unwrap();
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].0, "j");
+    }
 
     #[test]
     fn bounded_ranking_counts_all_pairs_and_preserves_exact_order() {
