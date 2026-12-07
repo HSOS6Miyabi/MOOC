@@ -48,6 +48,8 @@ def main():
         initial = admin("GET", "policy")
         for r in ("teacher", "student"):
             request("GET", "/admin/security/policy", 403, cookie=cookies[r])
+            request("GET", "/admin/security/records/alerts?count_only=true", 403,
+                    cookie=cookies[r])
             request("PATCH", "/admin/security/accounts/" + ids["teacher"], 403,
                     cookie=cookies[r], origin=ORIGIN,
                     data={"enabled": False, "confirm_username": names["teacher"]})
@@ -246,11 +248,21 @@ def main():
               "failed and blocked login attempts recorded")
         check(all(v["ip"] != "203.0.113.99" for v in logs) and password not in json.dumps(logs),
               "untrusted proxy headers and passwords excluded")
-        alerts = admin("GET", "records/alerts?filter=unread")["items"]
-        alert = next(a for a in alerts if a["kind"] == "login_blocked")
+        records = admin("GET", "records/alerts?filter=unread")
+        count = admin("GET", "records/alerts?count_only=true")
+        check(count == {"unread": records["unread"]},
+              "unread alert count matches the list without returning records")
+        request("GET", "/admin/security/records/alerts?count_only=true", 401,
+                cookie=cookies["teacher"])
+        request("GET", "/admin/security/records/alerts?count_only=true", 401)
+        admin("GET", "records/sessions?count_only=true", 400)
+        alert = next(a for a in records["items"] if a["kind"] == "login_blocked")
         admin("POST", "alerts/" + alert["id"], data={})
         check(sql(f"SELECT acknowledged_at IS NOT NULL FROM security_alerts WHERE id='{alert['id']}'") == "t",
               "administrator acknowledges alert")
+        count = admin("GET", "records/alerts?count_only=true")
+        check(count["unread"] == admin("GET", "records/alerts?filter=unread")["unread"],
+              "unread alert count reflects acknowledgement")
         request("POST", "/auth/ldap", 429, origin=ORIGIN,
                 data={"username": username, "password": password})
         check(sql(f"SELECT count(*) FROM security_alerts WHERE kind='login_blocked' AND acknowledged_at IS NULL") != "0",

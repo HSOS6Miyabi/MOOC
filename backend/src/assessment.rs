@@ -345,6 +345,8 @@ pub fn java_identifier(value: &str) -> bool {
                 && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
         })
 }
+const MAX_JAVA_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+
 pub fn validate_files(value: &Value) -> Result<()> {
     let files = value.as_array().ok_or(bad("代码文件列表无效"))?;
     if files.is_empty() || files.len() > 50 {
@@ -373,7 +375,7 @@ pub fn validate_files(value: &Value) -> Result<()> {
         }
         size += content.len();
     }
-    if size > 2 * 1024 * 1024 {
+    if size > MAX_JAVA_SOURCE_BYTES {
         return Err(bad("代码总长度不能超过 2 MiB"));
     }
     Ok(())
@@ -1402,11 +1404,17 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
     if object.len() > 200 {
         return Err(bad("答案数量过多"));
     }
+    let mut by_id = BTreeMap::new();
+    for question in questions.as_array().into_iter().flatten() {
+        if let Some(id) = question["id"].as_str() {
+            by_id.entry(id).or_insert(question);
+        }
+    }
     for (id, answer) in object {
-        let question = questions
-            .as_array()
-            .and_then(|v| v.iter().find(|q| q["id"] == *id))
-            .ok_or(bad("答案包含未知题目"))?;
+        let question = by_id
+            .get(id.as_str())
+            .copied()
+            .ok_or_else(|| bad("答案包含未知题目"))?;
         match crate::domain::text(question, "type") {
             "single" => {
                 if !answer.is_null()
@@ -2232,6 +2240,64 @@ struct CodeImport {
     question_id: String,
 }
 
+fn append_imported_files(
+    policy: &crate::security::Policy,
+    role: &str,
+    name: &str,
+    bytes: axum::body::Bytes,
+    files: &mut Vec<Value>,
+    total: &mut usize,
+) -> Result<()> {
+    use std::io::Read;
+    policy.upload(role, name, bytes.len() as u64)?;
+    if name.to_ascii_lowercase().ends_with(".zip") {
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad("ZIP 文件无效"))?;
+        if archive.len() > 1000 {
+            return Err(bad("ZIP 内的文件数量过多"));
+        }
+        for index in 0..archive.len() {
+            let file = archive
+                .by_index(index)
+                .map_err(|_| bad("ZIP 文件读取失败"))?;
+            if file.is_dir() || !file.name().ends_with(".java") {
+                continue;
+            }
+            if files.len() >= 50 {
+                return Err(bad("Java 文件数量过多"));
+            }
+            let name = file.name().to_string();
+            let remaining = MAX_JAVA_SOURCE_BYTES - *total;
+            let mut content = Vec::new();
+            file.take((remaining + 1) as u64)
+                .read_to_end(&mut content)
+                .map_err(|_| bad("ZIP 解压失败"))?;
+            if content.len() > remaining {
+                return Err(bad("代码总长度不能超过 2 MiB"));
+            }
+            policy.upload(role, &name, content.len() as u64)?;
+            *total += content.len();
+            let content =
+                String::from_utf8(content).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
+            files.push(json!({"name":name,"content":content}));
+        }
+    } else if name.ends_with(".java") {
+        if files.len() >= 50 {
+            return Err(bad("Java 文件数量过多"));
+        }
+        if bytes.len() > MAX_JAVA_SOURCE_BYTES - *total {
+            return Err(bad("代码总长度不能超过 2 MiB"));
+        }
+        *total += bytes.len();
+        let content =
+            String::from_utf8(bytes.to_vec()).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
+        files.push(json!({"name":name,"content":content}));
+    } else {
+        return Err(bad("请选择 Java 源文件或 ZIP"));
+    }
+    Ok(())
+}
+
 async fn import_code(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -2239,7 +2305,6 @@ async fn import_code(
     Query(context): Query<CodeImport>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>> {
-    use std::io::Read;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let row = attempt_access(&app, &user, id, &headers, false).await?;
@@ -2266,6 +2331,7 @@ async fn import_code(
         return Err(bad("编程题不存在"));
     }
     let mut files = Vec::new();
+    let mut total = 0;
     while let Some(field) = multipart
         .next_field()
         .await
@@ -2276,43 +2342,14 @@ async fn import_code(
         }
         let name = field.file_name().unwrap_or("").to_string();
         let bytes = field.bytes().await.map_err(|_| bad("代码文件读取失败"))?;
-        policy.upload(&user.platform_role, &name, bytes.len() as u64)?;
-        if name.to_ascii_lowercase().ends_with(".zip") {
-            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-                .map_err(|_| bad("ZIP 文件无效"))?;
-            if archive.len() > 1000 {
-                return Err(bad("ZIP 内的文件数量过多"));
-            }
-            for index in 0..archive.len() {
-                let file = archive
-                    .by_index(index)
-                    .map_err(|_| bad("ZIP 文件读取失败"))?;
-                if file.is_dir() || !file.name().ends_with(".java") {
-                    continue;
-                }
-                let name = file.name().to_string();
-                let mut content = Vec::new();
-                file.take(2 * 1024 * 1024 + 1)
-                    .read_to_end(&mut content)
-                    .map_err(|_| bad("ZIP 解压失败"))?;
-                if content.len() > 2 * 1024 * 1024 {
-                    return Err(bad("源文件过长"));
-                }
-                policy.upload(&user.platform_role, &name, content.len() as u64)?;
-                let content =
-                    String::from_utf8(content).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
-                files.push(json!({"name":name,"content":content}));
-                if files.len() > 50 {
-                    return Err(bad("Java 文件数量过多"));
-                }
-            }
-        } else if name.ends_with(".java") {
-            let content =
-                String::from_utf8(bytes.to_vec()).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
-            files.push(json!({"name":name,"content":content}));
-        } else {
-            return Err(bad("请选择 Java 源文件或 ZIP"));
-        }
+        let policy = policy.clone();
+        let role = user.platform_role.clone();
+        (files, total) = tokio::task::spawn_blocking(move || -> Result<_> {
+            append_imported_files(&policy, &role, &name, bytes, &mut files, &mut total)?;
+            Ok((files, total))
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
     }
     let files = json!(files);
     validate_files(&files)?;
@@ -2347,4 +2384,93 @@ pub async fn submit_expired(app: &App) -> Result<()> {
         tx.commit().await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod import_performance_tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    fn archive(files: &[(&str, &[u8])]) -> axum::body::Bytes {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in files {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(content).unwrap();
+        }
+        axum::body::Bytes::from(writer.finish().unwrap().into_inner())
+    }
+
+    #[test]
+    fn import_enforces_one_budget_across_archive_and_plain_files() {
+        let policy = crate::security::Policy::default();
+        let mut files = Vec::new();
+        let mut total = 0;
+        let source = vec![b'a'; MAX_JAVA_SOURCE_BYTES - 3];
+        append_imported_files(
+            &policy,
+            "student",
+            "A.java",
+            axum::body::Bytes::from(source),
+            &mut files,
+            &mut total,
+        )
+        .unwrap();
+        append_imported_files(
+            &policy,
+            "student",
+            "sources.zip",
+            archive(&[("B.java", b"abc"), ("ignored.txt", b"ignored")]),
+            &mut files,
+            &mut total,
+        )
+        .unwrap();
+        assert_eq!(total, MAX_JAVA_SOURCE_BYTES);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1]["content"], "abc");
+        let error = append_imported_files(
+            &policy,
+            "student",
+            "overflow.zip",
+            archive(&[("C.java", b"x")]),
+            &mut files,
+            &mut total,
+        )
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+        assert_eq!(total, MAX_JAVA_SOURCE_BYTES);
+        assert_eq!(files.len(), 2);
+    }
+
+    #[test]
+    fn import_rejects_excess_source_files_before_reading_them() {
+        let policy = crate::security::Policy::default();
+        let mut files = vec![json!({}); 50];
+        let mut total = 0;
+        assert!(
+            append_imported_files(
+                &policy,
+                "student",
+                "sources.zip",
+                archive(&[("Extra.java", b"class Extra {}")]),
+                &mut files,
+                &mut total,
+            )
+            .is_err()
+        );
+        assert_eq!(files.len(), 50);
+        assert_eq!(total, 0);
+    }
+
+    #[test]
+    fn answer_validation_checks_indexed_question_ids() {
+        let questions = json!([
+            {"id":"a","type":"fill"},
+            {"id":"b","type":"single","options":[{"id":"A"}]}
+        ]);
+        assert!(validate_answers(&questions, &json!({"b":"A","a":"中文"})).is_ok());
+        assert!(validate_answers(&questions, &json!({"missing":"A"})).is_err());
+        assert!(validate_answers(&questions, &json!({"b":"B"})).is_err());
+    }
 }
