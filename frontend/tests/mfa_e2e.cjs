@@ -98,6 +98,10 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   check('eight unique recovery codes',codes.length===8&&new Set(codes).size===8&&codes.every(c=>/^[A-Za-z0-9_-]{22}$/.test(c)));
   await capture(page,'account-security','.mfa-factor-list');
   await capture(page,'recovery-codes','.mfa-recovery');
+   check('visible recovery codes cannot be replaced before acknowledgement',await page.getByRole('button',{name:'重新生成恢复码',exact:true}).isDisabled());
+   await page.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+   await page.getByRole('button',{name:'外部接入',exact:true}).click();
+   check('canceling navigation retains recovery codes',JSON.stringify(await page.locator('.mfa-code-grid code').allTextContents())===JSON.stringify(codes));
   await page.getByRole('button',{name:'已保存',exact:true}).click();
   const me=await (await api(context,'/me')).json();
   check('recovery digests stored',Number(sql("SELECT count(*) FROM mfa_recovery_codes WHERE user_id="+quoted(me.user.id)))===8);

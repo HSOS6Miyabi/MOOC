@@ -536,6 +536,9 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '确认完成' }).click();
   const learningResponse = await learningPromise;
   await student.getByLabel('讨论内容').fill(studentComment);
+  await student.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+  await student.getByRole('tab',{name:'自由讨论',exact:true}).click();
+  check('canceling a classroom tab change retains the discussion draft',await student.getByLabel('讨论内容').inputValue()===studentComment);
   const commentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
   await student.getByRole('button', { name: '发布讨论' }).click();
   const commentResponse = await commentPromise;

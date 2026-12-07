@@ -259,6 +259,9 @@ async function main(){
  await capture(p,'admin-file-detail-320');
  await p.setViewportSize({width:1440,height:900});
  await p.getByLabel('文件名称',{exact:true}).fill('已重命名 '+suffix+'.pdf');
+ await p.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+ await p.getByRole('button',{name:'关闭',exact:true}).last().click();
+ check(await p.getByLabel('文件名称',{exact:true}).inputValue()==='已重命名 '+suffix+'.pdf','canceling file dialog dismissal preserves the edited name');
  await p.getByRole('button',{name:'保存文件名',exact:true}).click();
  await p.getByText('文件名已更新。',{exact:true}).waitFor();
  await p.getByRole('button',{name:'关闭',exact:true}).last().click();

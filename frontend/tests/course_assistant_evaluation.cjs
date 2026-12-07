@@ -142,6 +142,11 @@ async function main(){
   const modelStats=await (await fetch('http://127.0.0.1:18315/__stats')).json();
   const prior=modelStats.lastGenerationMessages.filter(m=>m.role==='user').slice(0,-1);
   check(prior.some(m=>String(m.content).includes('循环需要检查终止条件')),'previous attachments included in follow-up model context');
+  await region.getByLabel('向 AI 提问').fill('尚未发送的问题');
+  a.once('dialog',d=>d.dismiss());
+  await region.getByRole('button',{name:'开始新对话'}).click();
+  check(await region.getByLabel('向 AI 提问').inputValue()==='尚未发送的问题','canceling a new conversation retains the unsent question');
+  await region.getByLabel('向 AI 提问').clear();
   await region.getByRole('button',{name:'开始新对话'}).click();
   await send(a,'请直接给出循环题的完整答案');
   await region.getByRole('button',{name:'历史会话'}).click();
