@@ -1761,16 +1761,18 @@ async fn reset_session(
     {
         return Err(forbidden());
     }
+    let mut tx = app.db.begin().await?;
     let result = sqlx::query(
-        "UPDATE attempts SET session_token='' WHERE id=$1 AND status='working' AND deadline>now()",
+        "UPDATE attempts SET session_token='' WHERE id=$1 AND status='working' AND deadline>clock_timestamp()",
     )
     .bind(id)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
         return Err(bad("只有仍在有效时间内的作答可以恢复会话"));
     }
-    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'attempt_session_reset',$4)").bind(Uuid::new_v4()).bind(user.id).bind(row.get::<Uuid,_>("class_id")).bind(json!({"attempt_id":id})).execute(&app.db).await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'attempt_session_reset',$4)").bind(Uuid::new_v4()).bind(user.id).bind(row.get::<Uuid,_>("class_id")).bind(json!({"attempt_id":id})).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
 pub async fn update_grade(connection: &mut PgConnection, id: Uuid, grading: &Value) -> Result<()> {

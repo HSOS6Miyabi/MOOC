@@ -182,10 +182,44 @@ async fn cancel(
     Ok(Json(json!({"ok":true})))
 }
 
+// Match the lock order used by the judge, manual grading and regrading.
+async fn lock_judge_grade(
+    connection: &mut sqlx::PgConnection,
+    job: Uuid,
+) -> Result<Option<(Uuid, String, Value)>> {
+    let row = sqlx::query("SELECT t.id,t.status,t.grading,t.grading_revision,j.payload FROM jobs j JOIN attempts t ON t.id=retention_uuid(j.payload->>'attempt_id') WHERE j.id=$1 AND j.kind='judge' FOR UPDATE OF t")
+        .bind(job).fetch_optional(connection).await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let payload: Value = row.get("payload");
+    let grading: Value = row.get("grading");
+    let Some(key) = payload["question_id"].as_str() else {
+        return Ok(None);
+    };
+    if row.get::<String, _>("status") == "working"
+        || i64::from(row.get::<i32, _>("grading_revision"))
+            != payload["generation"].as_i64().unwrap_or(1)
+        || grading[key]["job_id"].as_str() != Some(job.to_string().as_str())
+        || grading[key]["manual_override"].as_bool().unwrap_or(false)
+        || !matches!(grading[key]["status"].as_str(), Some("queued" | "error"))
+    {
+        return Ok(None);
+    }
+    Ok(Some((row.get("id"), key.to_owned(), grading)))
+}
+
 async fn cancel_one(app: &App, user: &auth::User, id: Uuid) -> Result<bool> {
     let mut tx = app.db.begin().await?;
+    let judge_grade = lock_judge_grade(&mut tx, id).await?;
     let changed = sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE id=$1 AND status IN ('queued','running')").bind(id).execute(&mut *tx).await?.rows_affected();
     if changed > 0 {
+        if let Some((attempt, key, mut grading)) = judge_grade {
+            grading[&key]["status"] = json!("error");
+            grading[&key]["score"] = Value::Null;
+            grading[&key]["comment"] = json!("自动判题已取消，请等待教师处理。");
+            crate::assessment::update_grade(&mut tx, attempt, &grading).await?;
+        }
         sqlx::query("UPDATE assets a SET state='failed' FROM jobs j WHERE j.id=$1 AND j.kind IN ('document','video','probe') AND a.id=retention_uuid(j.payload->>'asset_id') AND a.state='processing' AND NOT EXISTS(SELECT 1 FROM jobs other WHERE other.id<>j.id AND other.status IN ('queued','running') AND other.kind IN ('document','video','probe') AND retention_uuid(other.payload->>'asset_id')=a.id)")
             .bind(id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) SELECT $1,$2,class_id,'job_cancelled',$3 FROM jobs WHERE id=$4")
@@ -207,10 +241,11 @@ async fn retry(
 
 async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     let mut tx = app.db.begin().await?;
+    let judge_grade = lock_judge_grade(&mut tx, id).await?;
     // The row lock also prevents the retention sweep from changing attachments
     // between the availability check and the transition back to the queue.
-    let (available, class_available): (bool, bool) = sqlx::query_as(
-        r#"SELECT NOT EXISTS(
+    let (kind, available, class_available): (String, bool, bool) = sqlx::query_as(
+        r#"SELECT j.kind, NOT EXISTS(
             SELECT 1 FROM (VALUES (j.payload->>'asset_id'),(j.payload->>'source_asset_id')) AS ref(id)
             WHERE ref.id IS NOT NULL AND NOT EXISTS(
                 SELECT 1 FROM assets a WHERE a.id=retention_uuid(ref.id) AND a.recycle_at IS NULL
@@ -228,6 +263,9 @@ async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     if !available {
         return Err(bad("任务所需文件已进入回收站或已清理，请先恢复可用文件"));
     }
+    if kind == "judge" && judge_grade.is_none() {
+        return Err(bad("该判题任务已失效，请使用当前评分记录或重新评分"));
+    }
     let updated=sqlx::query("UPDATE jobs SET status='queued',tries=0,error=NULL,result=NULL,progress=0,available_at=now(),lease_id=NULL,locked_at=NULL,heartbeat_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('failed','cancelled')").bind(id).execute(&mut *tx).await.map_err(|error| {
         if error.as_database_error().and_then(|db| db.constraint()) == Some("jobs_knowledge_index_active") {
             bad("该文件已有等待执行或正在执行的索引任务")
@@ -237,6 +275,17 @@ async fn retry_one(app: &App, user: &auth::User, id: Uuid) -> Result<()> {
     })?;
     if updated.rows_affected() == 0 {
         return Err(bad("只有失败或已取消的任务可以重试"));
+    }
+    if let Some((attempt, key, mut grading)) = judge_grade {
+        let entry = &mut grading[&key];
+        entry["status"] = json!("queued");
+        entry["score"] = Value::Null;
+        if let Some(fields) = entry.as_object_mut() {
+            fields.remove("comment");
+            fields.remove("verdict");
+            fields.remove("details");
+        }
+        crate::assessment::update_grade(&mut tx, attempt, &grading).await?;
     }
     sqlx::query("UPDATE assets a SET state='processing' FROM jobs j WHERE j.id=$1 AND j.kind IN ('document','video','probe') AND a.id=retention_uuid(j.payload->>'asset_id') AND a.state='failed'")
         .bind(id).execute(&mut *tx).await?;

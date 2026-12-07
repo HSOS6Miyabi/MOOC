@@ -203,17 +203,29 @@ pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     )
 }
 
+fn current_judge_entry(grading: &Value, key: &str, job: Uuid) -> bool {
+    grading[key]["job_id"].as_str() == Some(job.to_string().as_str())
+        && !grading[key]["manual_override"].as_bool().unwrap_or(false)
+        && matches!(grading[key]["status"].as_str(), Some("queued" | "error"))
+}
+
 pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let attempt = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let key = payload["question_id"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("missing question"))?;
-    let generation = payload["generation"].as_i64().unwrap_or(1) as i32;
-    let row = sqlx::query("SELECT questions,answers,grading_revision FROM attempts WHERE id=$1")
+    let generation = i32::try_from(payload["generation"].as_i64().unwrap_or(1))?;
+    let job = crate::domain::id(payload, "_job_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let lease = crate::domain::id(payload, "_lease_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let row = sqlx::query("SELECT questions,answers,grading,grading_revision FROM attempts WHERE id=$1")
         .bind(attempt)
         .fetch_one(&app.db)
         .await?;
     if row.get::<i32, _>("grading_revision") != generation {
+        return Ok(json!({"superseded":true}));
+    }
+    let grading: Value = row.get("grading");
+    if !current_judge_entry(&grading, key, job) {
         return Ok(json!({"superseded":true}));
     }
     let questions: Value = row.get("questions");
@@ -370,11 +382,9 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
         return Ok(json!({"superseded":true}));
     }
     let mut grading: Value = row.get("grading");
-    if grading[key]["manual_override"].as_bool().unwrap_or(false) {
-        return Ok(json!({"manual_override":true}));
+    if !current_judge_entry(&grading, key, job) {
+        return Ok(json!({"superseded":true}));
     }
-    let job = crate::domain::id(payload, "_job_id").map_err(|e| anyhow::anyhow!(e.1))?;
-    let lease = crate::domain::id(payload, "_lease_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let active = sqlx::query("SELECT status,lease_id FROM jobs WHERE id=$1 FOR UPDATE")
         .bind(job)
         .fetch_optional(&mut *tx)

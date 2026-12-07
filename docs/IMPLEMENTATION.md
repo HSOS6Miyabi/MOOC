@@ -350,3 +350,10 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - Java 运行包校验学生与教师测试生成的类名及测试类来源。Rust 判题服务校验 JUnit 评分结果的协议版本及唯一性。恢复固定基础镜像时应用当前仓库的运行包。
 - 教师工作台在应用草稿的事务内读取课程目录及图片引用，串行分配课程排序值并处理整数上限。
 - 测试入口：Rust 单元测试、`tests/assistant_http.ps1`、`tests/learning_content_http.ps1`、`tests/teaching_workspace.integration.mjs`、`tests/piston-java-runtime.integration.ps1`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
+
+
+## 评分事务与判题任务状态（2026-12-07）
+
+- 功能判题、质量审阅计分、人工评分和重新评分统一在作答行锁保护下修改评分记录；取消当前判题任务后题目进入待教师处理状态，重试时恢复排队状态。已经被替换或人工评分的任务不得重试或写入评分。
+- 恢复作答会话与审计记录在同一事务内保存。
+- 测试入口：`tests/platform_management_http.py`、`tests/java-judge/retry-check.ps1` 及质量审阅集成测试。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
