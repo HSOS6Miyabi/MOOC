@@ -1,9 +1,20 @@
 import {useEffect,useRef,useState} from 'react';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
+import {PdfTextCache} from '../lib/pdfTextCache';
 import workerURL from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {ErrorMessage} from './ui';
 
 type SearchMatch={page:number;excerpt:string};
+const pageTexts=new WeakMap<PDFDocumentProxy,PdfTextCache>();
+function readPageText(pdf:PDFDocumentProxy,page:number){
+ let cache=pageTexts.get(pdf);
+ if(!cache){cache=new PdfTextCache();pageTexts.set(pdf,cache);}
+ return cache.read(page,async()=>{
+  const document=await pdf.getPage(page);
+  const content=await document.getTextContent();
+  return content.items.map((item:any)=>item.str||'').join(' ');
+ });
+}
 
 export default function PdfViewer({url,title}:{url:string;title:string}){
  const canvas=useRef<HTMLCanvasElement>(null),container=useRef<HTMLDivElement>(null),searchVersion=useRef(0);
@@ -47,30 +58,29 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
    render=document.render({canvasContext:context,viewport,transform:ratio===1?undefined:[ratio,0,0,ratio,0,0]});
    await render.promise;
    if(disposed)return;
-   const content=await document.getTextContent();
-   if(!disposed){setText(content.items.map((item:any)=>item.str||'').join(' '));setLoading(false);}
+   const content=await readPageText(pdf,page);
+   if(!disposed){setText(content);setLoading(false);}
   }).catch(()=>{if(!disposed){setError('当前页面无法显示，请切换页面或重新打开文档。');setLoading(false);}});
   return()=>{disposed=true;render?.cancel();};
  },[pdf,page,width,zoom]);
 
  async function searchDocument(){
-  if(!pdf||!query.trim())return;
+  if(!pdf||searching||!query.trim())return;
   const token=++searchVersion.current,needle=query.trim().replace(/\s+/g,' ').toLocaleLowerCase();
   setSearching(true);setSearched(false);setMatches([]);setSearchProgress(0);setSearchError('');
   const found:SearchMatch[]=[];
   try{
    for(let index=1;index<=pdf.numPages;index++){
     if(token!==searchVersion.current)return;
-    const document=await pdf.getPage(index);
-    const content=await document.getTextContent();
+    const content=await readPageText(pdf,index);
     if(token!==searchVersion.current)return;
-    const pageText=content.items.map((item:any)=>item.str||'').join(' ').replace(/\s+/g,' ').trim();
+    const pageText=content.replace(/\s+/g,' ').trim();
     const lowered=pageText.toLocaleLowerCase(),position=lowered.indexOf(needle);
     if(position>=0){
      const from=Math.max(0,position-45),to=Math.min(pageText.length,position+needle.length+75);
      found.push({page:index,excerpt:(from>0?'…':'')+pageText.slice(from,to)+(to<pageText.length?'…':'')});
     }
-    setSearchProgress(index/pdf.numPages*100);
+    setSearchProgress(Math.ceil(index/pdf.numPages*100));
    }
    if(token===searchVersion.current){setMatches(found);setSearched(true);}
   }catch{

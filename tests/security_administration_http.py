@@ -48,6 +48,8 @@ def main():
         initial = admin("GET", "policy")
         for r in ("teacher", "student"):
             request("GET", "/admin/security/policy", 403, cookie=cookies[r])
+            request("GET", "/admin/security/records/alerts?count_only=true", 403,
+                    cookie=cookies[r])
             request("PATCH", "/admin/security/accounts/" + ids["teacher"], 403,
                     cookie=cookies[r], origin=ORIGIN,
                     data={"enabled": False, "confirm_username": names["teacher"]})
@@ -62,9 +64,16 @@ def main():
         admin("PATCH", "policy", 409, {"previous": initial, "policy": initial})
         role("admin", 400)
         role("admin", 400, confirm_username="wrong")
+        role_token = issue(cookies["teacher"], "role-change-" + suffix)["token"]
+        request("GET", "/classes", 200, token=role_token)
         role("admin", confirm_username=names["teacher"], expected_role="teacher")
+        request("GET", "/classes", 401, token=role_token)
         role("teacher", 409, confirm_username=names["teacher"], expected_role="student")
+        admin_role_token = issue(cookies["teacher"], "admin-role-change-" + suffix)["token"]
+        request("GET", "/classes", 200, token=admin_role_token)
         role("teacher", confirm_username=names["teacher"], expected_role="admin")
+        request("GET", "/classes", 401, token=role_token)
+        request("GET", "/classes", 401, token=admin_role_token)
         account(False, 400, "wrong")
         admin("PATCH", "accounts/" + ids["admin"], 400,
               {"enabled": False, "confirm_username": names["admin"]})
@@ -139,7 +148,56 @@ def main():
         request("GET", "/classes", 200, cookie=cookies["student"])
         call(credential["token"], "get_classes", {}, 200)
         call(credential["token"], "post_classes", {"body": {"name": "must not exist"}}, 503)
-        change(maintenance_mode="blocked")
+        stream_job, exam_job, classroom, assessment, attempt = [str(uuid.uuid4()) for _ in range(5)]
+        sql(f"""
+            BEGIN;
+            INSERT INTO classes(id,owner_id,name)
+                VALUES('{classroom}','{ids['teacher']}','Security stream regression');
+            INSERT INTO members(class_id,user_id,role)
+                VALUES('{classroom}','{ids['teacher']}','teacher'),('{classroom}','{ids['student']}','student');
+            INSERT INTO assessments(id,class_id,title,mode,published)
+                VALUES('{assessment}','{classroom}','Stream homework','homework',true);
+            INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,session_token)
+                VALUES('{attempt}','{assessment}','{ids['student']}','graded','[]',now(),'security-test');
+            INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES
+                ('{stream_job}','security_test','{{}}','queued','{ids['teacher']}',now()+interval '1 day'),
+                ('{exam_job}','java_run',jsonb_build_object('attempt_id','{attempt}'),'queued','{ids['student']}',now()+interval '1 day');
+            COMMIT;
+        """)
+        try:
+            def open_stream(path):
+                req = urllib.request.Request(
+                    ROOT + path,
+                    headers={"Cookie": "smartcourse_session=" + cookies["teacher"],
+                             "Accept": "text/event-stream"})
+                return urllib.request.urlopen(req, timeout=10)
+
+            def next_event(response):
+                while True:
+                    line = response.readline()
+                    if not line:
+                        raise AssertionError("job stream closed without an event")
+                    if line.startswith(b"event:"):
+                        return line.split(b":", 1)[1].strip()
+
+            with open_stream("/jobs/" + stream_job + "/events") as events, \
+                 open_stream(f"/attempts/{attempt}/jobs/{exam_job}/events") as exam_events:
+                check(next_event(events) == b"job", "read-only maintenance permits task status stream")
+                check(next_event(exam_events) == b"job", "read-only maintenance permits attempt task stream")
+                change(maintenance_mode="blocked")
+                for response in (events, exam_events):
+                    for _ in range(10):
+                        if next_event(response) == b"error":
+                            break
+                    else:
+                        raise AssertionError("blocked maintenance did not terminate job stream")
+                check(True, "blocked maintenance terminates both existing task streams")
+        finally:
+            sql(f"DELETE FROM jobs WHERE id IN ('{stream_job}','{exam_job}');"
+                f"DELETE FROM attempts WHERE id='{attempt}';"
+                f"DELETE FROM assessments WHERE id='{assessment}';"
+                f"DELETE FROM members WHERE class_id='{classroom}';"
+                f"DELETE FROM classes WHERE id='{classroom}';")
         request("GET", "/classes", 503, cookie=cookies["teacher"])
         request("GET", "/me", 200, cookie=cookies["teacher"])
         admin("GET", "policy")
@@ -190,11 +248,21 @@ def main():
               "failed and blocked login attempts recorded")
         check(all(v["ip"] != "203.0.113.99" for v in logs) and password not in json.dumps(logs),
               "untrusted proxy headers and passwords excluded")
-        alerts = admin("GET", "records/alerts?filter=unread")["items"]
-        alert = next(a for a in alerts if a["kind"] == "login_blocked")
+        records = admin("GET", "records/alerts?filter=unread")
+        count = admin("GET", "records/alerts?count_only=true")
+        check(count == {"unread": records["unread"]},
+              "unread alert count matches the list without returning records")
+        request("GET", "/admin/security/records/alerts?count_only=true", 401,
+                cookie=cookies["teacher"])
+        request("GET", "/admin/security/records/alerts?count_only=true", 401)
+        admin("GET", "records/sessions?count_only=true", 400)
+        alert = next(a for a in records["items"] if a["kind"] == "login_blocked")
         admin("POST", "alerts/" + alert["id"], data={})
         check(sql(f"SELECT acknowledged_at IS NOT NULL FROM security_alerts WHERE id='{alert['id']}'") == "t",
               "administrator acknowledges alert")
+        count = admin("GET", "records/alerts?count_only=true")
+        check(count["unread"] == admin("GET", "records/alerts?filter=unread")["unread"],
+              "unread alert count reflects acknowledgement")
         request("POST", "/auth/ldap", 429, origin=ORIGIN,
                 data={"username": username, "password": password})
         check(sql(f"SELECT count(*) FROM security_alerts WHERE kind='login_blocked' AND acknowledged_at IS NULL") != "0",

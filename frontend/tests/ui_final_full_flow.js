@@ -585,6 +585,13 @@ async (sourcePage, capture = async () => {}) => {
   check('PDF.js searches the full document asynchronously and exposes matching pages',
     searchResultText.includes('SmartCourse PDF.js Preview Check') && searchResultText.includes('第 1 页'),
     { searchResultText });
+  await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Missing Fixture Phrase');
+  check('Editing the PDF search input clears results for the previous term',
+    await student.locator('.pdf-search-results').count() === 0);
+  await student.getByRole('button', { name: '搜索', exact: true }).click();
+  await student.locator('.pdf-search-results').getByText('未找到匹配内容。', { exact: true }).waitFor();
+  check('PDF.js reports an empty search result without retaining previous matches',
+    await student.locator('.pdf-search-results .text-button').count() === 0);
   await student.getByLabel('全文搜索').fill('SmartCourse PDF.js Second Page Check');
   await student.getByRole('button', { name: '搜索', exact: true }).click();
   await student.waitForFunction(() => document.querySelector('.pdf-search-results')?.textContent?.includes('第 2 页'));

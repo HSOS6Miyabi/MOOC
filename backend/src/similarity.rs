@@ -240,18 +240,23 @@ fn rank_pairs(
     }
     let mut best = BinaryHeap::with_capacity(limit);
     let mut total = 0;
-    for group in groups.values() {
-        for (offset, &i) in group.iter().enumerate() {
-            let (a, left, _) = &prepared[i];
-            for &j in &group[offset + 1..] {
+    for group in groups.values_mut() {
+        group.sort_unstable_by_key(|&index| (prepared[index].1.len(), index));
+        for (offset, &left_index) in group.iter().enumerate() {
+            check_cancelled(cancelled)?;
+            let (a, left, _) = &prepared[left_index];
+            for &right_index in &group[offset + 1..] {
                 check_cancelled(cancelled)?;
-                let (b, right, _) = &prepared[j];
-                if a["user_id"] == b["user_id"]
-                    || (left.len().min(right.len()) as f64 / left.len().max(right.len()) as f64)
-                        < threshold
-                {
+                let (b, right, _) = &prepared[right_index];
+                // Jaccard similarity cannot exceed the ratio of the smaller
+                // set's size to the larger one's size. Subsequent sets are larger.
+                if (left.len() as f64 / right.len() as f64) < threshold {
+                    break;
+                }
+                if a["user_id"] == b["user_id"] {
                     continue;
                 }
+                let (i, j) = (left_index.min(right_index), left_index.max(right_index));
                 let intersection = left.intersection(right).count();
                 let union = left.len() + right.len() - intersection;
                 let score = intersection as f64 / union.max(1) as f64;
@@ -394,6 +399,48 @@ mod tests {
         assert!(pairs.iter().all(|p| p.score == 1.0 && p.intersection == 20));
         cancelled.store(true, AtomicOrdering::Relaxed);
         assert!(rank_pairs(&prepared, 1.0, 1000, &cancelled).is_err());
+    }
+
+    #[test]
+    fn size_ordered_candidates_match_exhaustive_ranking() {
+        let prepared: Vec<Submission> = [60, 12, 45, 20, 15, 100, 60, 12, 35, 23]
+            .into_iter()
+            .enumerate()
+            .map(|(i, size)| {
+                (
+                    json!({"user_id":i % 7,"question_id":format!("q{}", i % 2)}),
+                    (i..i + size).map(|n| n.to_string()).collect(),
+                    String::new(),
+                )
+            })
+            .collect();
+        for threshold in [0.3, 0.5, 0.75, 1.0] {
+            let mut expected = Vec::new();
+            for (i, (a, left, _)) in prepared.iter().enumerate() {
+                for (j, (b, right, _)) in prepared.iter().enumerate().skip(i + 1) {
+                    if a["question_id"] != b["question_id"] || a["user_id"] == b["user_id"] {
+                        continue;
+                    }
+                    let intersection = left.intersection(right).count();
+                    let score =
+                        intersection as f64 / (left.len() + right.len() - intersection) as f64;
+                    if score >= threshold {
+                        expected.push(RankedPair {
+                            left: i,
+                            right: j,
+                            intersection,
+                            score,
+                        });
+                    }
+                }
+            }
+            expected.sort();
+            let (total, ranked) =
+                rank_pairs(&prepared, threshold, 3, &AtomicBool::new(false)).unwrap();
+            assert_eq!(total, expected.len());
+            expected.truncate(3);
+            assert!(ranked == expected);
+        }
     }
 
     #[test]

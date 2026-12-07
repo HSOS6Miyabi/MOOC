@@ -1,6 +1,19 @@
 # 实施台账
 
-更新时间：2026-12-06（UTC）。
+更新时间：2026-12-07（UTC）。
+
+## 后端权限与学习记录一致性（2026-12-07）
+
+- 平台账号角色发生变更时撤销已有的外部接入令牌；教学班单个成员修改在事务内校验目标账号的平台角色与启用状态。
+- 课程、讨论、考核及题库附件的教学班授权检查排除已删除教学班。
+- 学习事件编号按教学班、用户、课程条目及版本校验归属；同一学习记录的事件重试保持幂等，省略播放位置时保留已有进度。
+- 图片转换前检查 WebP 的最大宽高限制及像素总数。
+- 测试入口：`tests/security_administration_http.py`、`tests/classroom_identity_http.ps1`、`tests/learning_content_http.ps1` 及 Rust 图片单元测试。状态：已合并 [PR #96](https://github.com/HSOS6Miyabi/MOOC/pull/96)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683904506)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683904464)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683904473)均通过。
+
+## 课程排序参数校验（2026-12-07）
+
+- 创建和修改课程条目、建立或修改教学班与集合的关联时，校验排序值的整数类型及 32 位整数范围。省略排序值时使用默认值 0；无效数值返回 HTTP 400，保留原有记录。
+- 测试入口：`backend/src/content.rs` 中的排序参数单元测试及 `tests/learning_content_http.ps1`。状态：已合并 [PR #100](https://github.com/HSOS6Miyabi/MOOC/pull/100)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47684484779)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47684484816)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47684484786)均通过。
 
 ## 教学班成员及业务目录一致性（2026-12-06）
 
@@ -26,6 +39,11 @@
 - 回收站支持名称和所属位置搜索、跨页选择、批量恢复及管理员手动清理。永久清理沿用内容保留和文件引用检查；任务调度支持全局及分类暂停、恢复和等待任务的 -10 至 10 优先级。调度设置与清理操作写入审计日志。
 - 状态：已合并并验证。[PR #79](https://github.com/HSOS6Miyabi/MOOC/pull/79)，[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515562)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515564)、[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47630515579)全部通过。
 - 管理列表的移动端筛选、列显示设置和操作按钮适配 320px 与 390px 视口。[PR #81](https://github.com/HSOS6Miyabi/MOOC/pull/81) 已合并并通过 [完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47633422027) 和 [S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47633421999)，实际界面截图已核查。
+
+## 任务状态推送的访问控制（2026-12-07）
+
+- 普通后台任务和考试作答任务的持续推送在每次读取状态前重新检查会话、多因素认证、维护模式及功能启用状态。
+- 测试入口：`tests/security_administration_http.py`。状态：已合并 [PR #98](https://github.com/HSOS6Miyabi/MOOC/pull/98)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683952542)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683952554)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683952546)均通过。
 
 ## 功能控制、邮件订阅与批量重新评分（2026-12-06）
 
@@ -119,7 +137,7 @@
 ## MCP 与 OpenAPI 外部接入（R43）
 
 - 教师和管理员可创建、撤销个人接入令牌，读取按账号及教学班权限生成的 OpenAPI 规范，并配置 MCP Streamable HTTP 客户端。学生不可见且不可调用。
-- 业务操作共用接口目录、参数说明及原有资源授权。每次外部请求重新读取账号角色和令牌状态；安全考试期间禁止外部接入。管理员撤销目标用户会话或将用户角色改为学生时，同时撤销该用户的接入令牌。
+- 业务操作共用接口目录、参数说明及原有资源授权。每次外部请求重新读取账号角色和令牌状态；安全考试期间禁止外部接入。管理员撤销目标用户会话或调整用户平台角色时，同时撤销该用户的接入令牌。
 - MCP 提供工具发现、调用、操作指南与 OpenAPI 资源；文件与流式接口遵循协议及大小限制。详见 [外部接入](INTEGRATIONS.md)。
 - 155 项业务操作共用接口目录。验证入口：Rust 单元测试、`tests/integrations_http.py`、`frontend/tests/integrations_e2e.cjs`。
 - [CI #474](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088)（提交 `e3135629b4b619c36d1df5c04c75d2bd99538bb0`）的 16 项任务全部通过，外部接入专项通过 200 项检查；[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530073)通过。实际桌面和移动端截图确认令牌创建、配置示例展开、令牌管理与学生入口隐藏，参见[界面截图及布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47490530088/artifacts/15920770716)。

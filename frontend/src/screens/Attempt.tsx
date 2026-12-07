@@ -90,7 +90,7 @@ function AttemptSession({id,onBack,secure=false,classId,userId,assistantEnabled=
    await load();
   }catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}
  }
- useEffect(()=>{if(!tabReady)return;const timer=setInterval(()=>{setNow(serverNow());if(!submitting.current&&current.current?.status==='working'&&!current.current.can_manage){if(serverNow()>=new Date(current.current.deadline).getTime())void submit();else void save().catch(e=>setError(e.message));}},5000);return()=>clearInterval(timer);},[id,tabReady]);
+ useEffect(()=>{if(!working||!tabReady)return;const timer=setInterval(()=>{setNow(serverNow());if(!submitting.current&&current.current?.status==='working'&&!current.current.can_manage){if(serverNow()>=new Date(current.current.deadline).getTime())void submit();else void save().catch(e=>setError(e.message));}},5000);return()=>clearInterval(timer);},[id,tabReady,working]);
  useEffect(()=>{
   if(!working||!tabReady)return;
   const monitoringActive=()=>!submitting.current&&current.current?.status==='working';

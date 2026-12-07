@@ -296,11 +296,21 @@ COMMIT;
     $ownerRow = Invoke-DbSql -Sql "SELECT role || ':' || status FROM members WHERE class_id='$classAId' AND user_id='$teacherId';"
     Assert-True ($ownerRow -eq 'teacher:active') 'owner role remains active after a rejected downgrade'
 
+    $invalidTeacher = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; role = 'teacher'; status = 'active' }
+    Assert-Status $invalidTeacher 400 'student platform account cannot be assigned a teacher membership'
+
     $memberAdd = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = 'pending' }
     Assert-Status $memberAdd 200 'teacher can create a pending membership'
     $pendingList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $applicantCookie
     Assert-Status $pendingList 200 'pending user class list'
     Assert-True (@($pendingList.Json.items | Where-Object id -eq $classAId).Count -eq 0) 'pending membership is excluded from the class list'
+    Invoke-DbSql -Sql "UPDATE users SET enabled=false WHERE id='$applicantId';" | Out-Null
+    try {
+        $disabledApproval = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = 'active' }
+        Assert-Status $disabledApproval 400 'disabled account cannot become an active member'
+    } finally {
+        Invoke-DbSql -Sql "UPDATE users SET enabled=true WHERE id='$applicantId';" | Out-Null
+    }
     $approval = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = 'active' }
     Assert-Status $approval 200 'teacher approves a pending member'
     $approvedList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $applicantCookie

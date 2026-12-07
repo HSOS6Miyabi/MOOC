@@ -145,7 +145,7 @@ function App(){
  },[user?.id,mfaPending]);
  const workspaceAvailable=!loading&&!brandingLoading&&!!user&&maintenance.mode!=='blocked'&&!mfaPending;
  useEffect(()=>{setNavOpen(false);},[exam,view,selected?.id,user?.id,workspaceAvailable,stepup,creating]);
- useEffect(()=>{if(user?.platform_role!=='admin'||exam||mfaPending){setAlertCount(0);return;}const controller=new AbortController();const read=()=>void request<{unread:number}>('/admin/security/records/alerts?filter=unread','GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setAlertCount(result.unread);}).catch(()=>{});read();const timer=setInterval(read,30000);window.addEventListener('security-alerts-updated',read);return()=>{controller.abort();clearInterval(timer);window.removeEventListener('security-alerts-updated',read);};},[user?.id,user?.platform_role,exam,mfaPending]);
+ useEffect(()=>{if(user?.platform_role!=='admin'||exam||mfaPending){setAlertCount(0);return;}const controller=new AbortController();const read=()=>void request<{unread:number}>('/admin/security/records/alerts?count_only=true','GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setAlertCount(result.unread);}).catch(()=>{});read();const timer=setInterval(read,30000);window.addEventListener('security-alerts-updated',read);return()=>{controller.abort();clearInterval(timer);window.removeEventListener('security-alerts-updated',read);};},[user?.id,user?.platform_role,exam,mfaPending]);
  useEffect(()=>{const mobile=window.matchMedia('(max-width:760px)');const reset=()=>{if(!mobile.matches)setNavOpen(false);};mobile.addEventListener('change',reset);return()=>mobile.removeEventListener('change',reset);},[]);
  useEffect(()=>{
   if(!navOpen)return;
