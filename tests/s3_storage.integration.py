@@ -380,6 +380,26 @@ def verify_attachment_limits():
         assert attachment["size"] == 2*mib and attachment["media_type"] == "text/plain"
         session = call("/storage/uploads", "POST", dict(scope, name="in-flight.txt", size=2*mib), "student")
         assert session["mode"] == "s3"
+        for disabled in ("feature", "archive"):
+            try:
+                if disabled == "feature":
+                    call(course + "/features", "PATCH", {"discussion": False})
+                    expected = 403
+                else:
+                    call(course + "/settings", "PATCH", {"name": "Attachment limit test", "archived": True})
+                    expected = 400
+                for path in ["/uploads", "/storage/uploads"]:
+                    call(path, "POST", dict(scope, name="blocked.txt", size=3), "student", expected)
+                call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=expected,
+                     files={"file": ("blocked.txt", b"abc")})
+                call(f"/storage/uploads/{session['id']}/parts/0", "POST", {}, "student", expected)
+                finish(session, "student", expected=expected)
+            finally:
+                if disabled == "feature":
+                    call(course + "/features", "PATCH", {"discussion": True})
+                else:
+                    call(course + "/settings", "PATCH", {"name": "Attachment limit test", "archived": False})
+        print("Discussion attachment upload respects feature controls and archived classes.")
         teacher_asset = call("/assets", "POST", files={"file": ("question.txt", b"a" * (mib+1))})
         spec = {"type": "open", "prompt": "Explain", "points": 10,
                 "attachment_max_mib": 1, "attachments": [{"id": teacher_asset["id"], "size": 1}]}

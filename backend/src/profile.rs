@@ -293,6 +293,11 @@ async fn replace_avatar(
     target: Uuid,
     image: Option<(Vec<u8>, Value)>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = if image.is_some() {
+        Some(crate::storage::upload_slot().await?)
+    } else {
+        None
+    };
     let prepared = if let Some((data, metadata)) = image {
         let id = Uuid::new_v4();
         let path = app.storage.allocate(&format!("{id}.avif")).await?;

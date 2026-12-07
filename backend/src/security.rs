@@ -55,8 +55,9 @@ pub async fn class_attachment_limit(app: &App, class: Uuid) -> Result<Option<u64
         "SELECT attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
     )
     .bind(class)
-    .fetch_one(&app.db)
-    .await?;
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)?;
     Ok(value.map(|n| n as u64))
 }
 
@@ -80,7 +81,18 @@ pub async fn scoped_upload_limit(
 ) -> Result<u64> {
     let course = if let Some(class) = class {
         auth::class_access(app, user, class, false).await?;
-        class_attachment_limit(app, class).await?
+        crate::features::require(app, "discussion", Some(class)).await?;
+        let (archived, maximum): (bool, Option<i32>) = sqlx::query_as(
+            "SELECT archived,attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
+        )
+        .bind(class)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(forbidden)?;
+        if archived {
+            return Err(bad("教学班已归档"));
+        }
+        maximum.map(|n| n as u64)
     } else {
         None
     };

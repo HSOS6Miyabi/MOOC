@@ -159,6 +159,7 @@ async fn upload(
     };
     let id = Uuid::new_v4();
     let relative = app.storage.allocate(&format!("{id}.{extension}")).await?;
+    let _upload_slot = crate::storage::upload_slot().await?;
     crate::storage::reserve_pending_write(&app, &relative).await?;
     let state = if matches!(
         extension.as_str(),

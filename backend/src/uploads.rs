@@ -239,6 +239,7 @@ async fn chunk(
             .await?
             .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    let _upload_slot = crate::storage::upload_slot().await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query(
         "SELECT name,size,chunks,state,discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
@@ -308,6 +309,7 @@ async fn complete(
             .await?
             .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    let _upload_slot = crate::storage::upload_slot().await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
         .bind(id)
