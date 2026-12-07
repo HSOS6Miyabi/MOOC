@@ -1171,7 +1171,10 @@ mod attachment_limit_tests {
         assert_eq!(effective_attachment_bytes(100, None, None), 100 * MIB);
         assert_eq!(effective_attachment_bytes(100, Some(20), None), 20 * MIB);
         assert_eq!(effective_attachment_bytes(100, Some(20), Some(5)), 5 * MIB);
-        assert_eq!(effective_attachment_bytes(10, Some(20), Some(100)), 10 * MIB);
+        assert_eq!(
+            effective_attachment_bytes(10, Some(20), Some(100)),
+            10 * MIB
+        );
         assert!(check_attachment_size(5 * MIB, 5 * MIB).is_ok());
         assert!(check_attachment_size(5 * MIB + 1, 5 * MIB).is_err());
         assert!(check_attachment_size(0, MIB).is_err());

@@ -32,7 +32,7 @@ export async function encodeCanvasAvif(source:HTMLCanvasElement,maximum:number,p
    worker.onerror=()=>{cleanup();reject(new Error('AVIF 编码器运行失败。'));};
    signal?.addEventListener('abort',cancel,{once:true});
    if(signal?.aborted){cancel();return;}
-   worker.postMessage({pixels,quality,lossless},[pixels.data.buffer]);
+   worker.postMessage({pixels,quality,lossless},[pixels.data.buffer as ArrayBuffer]);
   });
  }
  try{
