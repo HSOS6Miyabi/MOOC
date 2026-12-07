@@ -62,9 +62,16 @@ def main():
         admin("PATCH", "policy", 409, {"previous": initial, "policy": initial})
         role("admin", 400)
         role("admin", 400, confirm_username="wrong")
+        role_token = issue(cookies["teacher"], "role-change-" + suffix)["token"]
+        request("GET", "/classes", 200, token=role_token)
         role("admin", confirm_username=names["teacher"], expected_role="teacher")
+        request("GET", "/classes", 401, token=role_token)
         role("teacher", 409, confirm_username=names["teacher"], expected_role="student")
+        admin_role_token = issue(cookies["teacher"], "admin-role-change-" + suffix)["token"]
+        request("GET", "/classes", 200, token=admin_role_token)
         role("teacher", confirm_username=names["teacher"], expected_role="admin")
+        request("GET", "/classes", 401, token=role_token)
+        request("GET", "/classes", 401, token=admin_role_token)
         account(False, 400, "wrong")
         admin("PATCH", "accounts/" + ids["admin"], 400,
               {"enabled": False, "confirm_username": names["admin"]})

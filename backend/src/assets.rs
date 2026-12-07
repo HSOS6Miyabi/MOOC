@@ -297,8 +297,12 @@ pub fn encode_image(bytes: &[u8], lossless: bool) -> anyhow::Result<(Vec<u8>, Va
     }
     let (width, height) = reader.into_dimensions()?;
     anyhow::ensure!(
-        width > 0 && height > 0 && (width as u64) * (height as u64) <= 32_000_000,
-        "图片像素数量超出限制"
+        width > 0
+            && height > 0
+            && width <= 16_383
+            && height <= 16_383
+            && (width as u64) * (height as u64) <= 32_000_000,
+        "图片尺寸或像素数量超出限制"
     );
     let image = image::load_from_memory(bytes)?.to_rgba8();
     let encoder = webp::Encoder::from_rgba(image.as_raw(), width, height);
@@ -874,6 +878,7 @@ async fn linked_access(
                     AND EXISTS(
                         SELECT 1
                         FROM class_collections cc
+                        JOIN classes cl ON cl.id=cc.class_id AND cl.deleted_at IS NULL
                         WHERE cc.collection_id=c.id
                           AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=cc.class_id
                                 AND m.user_id=$2 AND m.status='active')
@@ -903,6 +908,7 @@ async fn linked_access(
             SELECT 1
             FROM comment_images x
             JOIN comments c ON c.id=x.comment_id
+            JOIN classes cl ON cl.id=c.class_id AND cl.deleted_at IS NULL
             WHERE x.asset_id=$1
               AND NOT c.deleted
               AND feature_enabled('discussion',c.class_id)
@@ -929,6 +935,7 @@ async fn linked_access(
         OR EXISTS(
             SELECT 1
             FROM assessments e
+            JOIN classes cl ON cl.id=e.class_id AND cl.deleted_at IS NULL
             CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
             WHERE attachment->>'id'=$1::text
@@ -940,6 +947,7 @@ async fn linked_access(
         OR EXISTS(
             SELECT 1
             FROM question_bank b
+            JOIN classes cl ON cl.id=b.class_id AND cl.deleted_at IS NULL
             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
             WHERE attachment->>'id'=$1::text
               AND feature_enabled('assessments',b.class_id)
@@ -1315,6 +1323,18 @@ mod image_tests {
     fn accepts_static_webp_container_shape() {
         assert!(!animated_webp(&riff_webp(b"VP8 ", &[0; 8])));
         assert!(!animated_webp(b"not a webp file"));
+    }
+
+    #[test]
+    fn rejects_dimensions_outside_webp_limits() {
+        for (width, height) in [(16_384, 1), (1, 16_384)] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            assert!(encode_image(bytes.get_ref(), true).is_err());
+            assert!(encode_image(bytes.get_ref(), false).is_err());
+        }
     }
 
     #[test]

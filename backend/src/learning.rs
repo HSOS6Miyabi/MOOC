@@ -125,12 +125,29 @@ async fn record(
     let position = body["last_position"]
         .as_f64()
         .filter(|v| v.is_finite() && *v >= 0.0)
-        .unwrap_or(0.0)
+        .unwrap_or_else(|| prior.get::<f64, _>("last_position"))
         .min(if duration > 0.0 { duration } else { 0.0 });
-    let inserted=sqlx::query("INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING").bind(event).bind(class).bind(user.id).bind(item).bind(revision).bind(json!({"active_seconds":accepted,"completed":completed,"position":position})).execute(&mut *tx).await?;
+    let inserted=sqlx::query("INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING").bind(event).bind(class).bind(user.id).bind(item).bind(revision).bind(json!({"active_seconds":accepted,"completed":completed,"position":position})).execute(&mut *tx).await?;
     if inserted.rows_affected() > 0 {
         sqlx::query("UPDATE progress SET watched=$5,active_seconds=$6,completed=$7,last_position=$8,updated_at=now() WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4")
  .bind(class).bind(user.id).bind(item).bind(revision).bind(json!(watched)).bind(active).bind(completed).bind(position).execute(&mut *tx).await?;
+    } else {
+        let same_record: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM learning_events WHERE id=$1 AND class_id=$2 AND user_id=$3 AND item_id=$4 AND revision=$5)",
+        )
+        .bind(event)
+        .bind(class)
+        .bind(user.id)
+        .bind(item)
+        .bind(revision)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same_record {
+            return Err(crate::domain::Error(
+                axum::http::StatusCode::CONFLICT,
+                "学习事件编号已用于其他学习记录".into(),
+            ));
+        }
     }
     tx.commit().await?;
     let saved = inserted.rows_affected() > 0;
