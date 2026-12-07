@@ -298,7 +298,11 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                     || classes
                         .iter()
                         .any(|v| !v.as_str().is_some_and(java_identifier))
-                    || classes.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>().len()
+                    || classes
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<BTreeSet<_>>()
+                        .len()
                         != classes.len()
                 {
                     return Err(bad("JUnit 测试类无效"));
@@ -516,7 +520,10 @@ fn validate_config(config: &Value, mode: &str) -> Result<()> {
             return Err(bad("作答时长、次数和随机抽题数量必须为整数"));
         }
     }
-    if config["random_count"].as_i64().is_some_and(|v| !(1..=200).contains(&v)) {
+    if config["random_count"]
+        .as_i64()
+        .is_some_and(|v| !(1..=200).contains(&v))
+    {
         return Err(bad("随机抽题数量无效"));
     }
     let opens = timestamp(config, "opens_at")?;
@@ -2509,7 +2516,9 @@ mod import_performance_tests {
         ] {
             assert!(validate_config(&config, "exam").is_err(), "{config}");
         }
-        assert!(validate_config(&json!({"random_count":2,"restrict_browser":false}), "exam").is_ok());
+        assert!(
+            validate_config(&json!({"random_count":2,"restrict_browser":false}), "exam").is_ok()
+        );
         assert!(validate_config(&json!({"random_count":null,"max_attempts":null}), "exam").is_ok());
     }
 
@@ -2521,7 +2530,9 @@ mod import_performance_tests {
         assert!(validate_question(&mut question).is_err());
         let mut question = json!({"id":"a","type":"single","prompt":"Choose","options":[{"id":" A ","text":"A"},{"id":"B","text":"B"}],"answer":"A"});
         assert!(validate_question(&mut question).is_err());
-        assert!(validate_files(&json!([{"name":" Main.java ","content":"class Main {}"}])).is_err());
+        assert!(
+            validate_files(&json!([{"name":" Main.java ","content":"class Main {}"}])).is_err()
+        );
         assert!(validate_files(&json!([{"name":"Main.java","content":"class Main {}"}])).is_ok());
         let mut question = json!({"id":"a","type":"java","prompt":"Implement","judge_mode":"junit","junit":[{"name":"A.java","content":"class A {}"}],"junit_classes":["A","A"]});
         assert!(validate_question(&mut question).is_err());
