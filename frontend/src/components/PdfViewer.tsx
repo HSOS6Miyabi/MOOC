@@ -18,14 +18,14 @@ function readPageText(pdf:PDFDocumentProxy,page:number){
 
 export default function PdfViewer({url,title}:{url:string;title:string}){
  const canvas=useRef<HTMLCanvasElement>(null),container=useRef<HTMLDivElement>(null),searchVersion=useRef(0);
- const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,setZoom]=useState(1),[error,setError]=useState(''),[loading,setLoading]=useState(true),[text,setText]=useState('');
+ const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,setZoom]=useState(1),[error,setError]=useState(''),[loading,setLoading]=useState(true),[text,setText]=useState(''),[textError,setTextError]=useState(false),[documentRetry,setDocumentRetry]=useState(0),[pageRetry,setPageRetry]=useState(0);
  const [pageField,setPageField]=useState('1'),[searchError,setSearchError]=useState('');
  const [query,setQuery]=useState(''),[matches,setMatches]=useState<SearchMatch[]>([]),[searching,setSearching]=useState(false),[searchProgress,setSearchProgress]=useState(0),[searched,setSearched]=useState(false);
 
  useEffect(()=>{
   let disposed=false,task:any;
   searchVersion.current++;
-  setPdf(null);setError('');setPage(1);setPageField('1');setText('');setLoading(true);setQuery('');setSearchError('');setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
+  setPdf(null);setError('');setPage(1);setPageField('1');setText('');setTextError(false);setLoading(true);setQuery('');setSearchError('');setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
   void import('pdfjs-dist').then(async api=>{
    if(disposed)return;
    api.GlobalWorkerOptions.workerSrc=workerURL;
@@ -35,7 +35,7 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
    if(!disposed)setPdf(document);
   }).catch(()=>{if(!disposed){setError('文档预览加载失败，请稍后重试。');setLoading(false);}});
   return()=>{disposed=true;searchVersion.current++;void task?.destroy();};
- },[url]);
+ },[url,documentRetry]);
 
  useEffect(()=>{
   if(!container.current)return;
@@ -48,7 +48,7 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
  useEffect(()=>{
   if(!pdf)return;
   let disposed=false,render:any;
-  setLoading(true);setError('');setText('');
+  setLoading(true);setError('');setText('');setTextError(false);
   void pdf.getPage(page).then(async document=>{
    if(disposed||!canvas.current)return;
    const original=document.getViewport({scale:1}),scale=width/original.width*zoom,viewport=document.getViewport({scale}),ratio=Math.min(2,devicePixelRatio||1),element=canvas.current;
@@ -58,11 +58,11 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
    render=document.render({canvasContext:context,viewport,transform:ratio===1?undefined:[ratio,0,0,ratio,0,0]});
    await render.promise;
    if(disposed)return;
-   const content=await readPageText(pdf,page);
-   if(!disposed){setText(content);setLoading(false);}
+   setLoading(false);
+   try{const content=await readPageText(pdf,page);if(!disposed)setText(content);}catch{if(!disposed)setTextError(true);}
   }).catch(()=>{if(!disposed){setError('当前页面无法显示，请切换页面或重新打开文档。');setLoading(false);}});
   return()=>{disposed=true;render?.cancel();};
- },[pdf,page,width,zoom]);
+ },[pdf,page,width,zoom,pageRetry]);
 
  async function searchDocument(){
   if(!pdf||searching||!query.trim())return;
@@ -105,8 +105,10 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
   <ErrorMessage message={searchError}/>
   {searched&&<div className="pdf-search-results" aria-live="polite">{matches.length===0?<p className="muted">未找到匹配内容。</p>:<><p className="muted">找到 {matches.length} 个包含该关键词的页面。</p>{matches.map(match=><button type="button" className="text-button" key={match.page} onClick={()=>navigatePage(match.page)}>第 {match.page} 页 · {match.excerpt}</button>)}</>}</div>}
   <ErrorMessage message={error}/>
+  {error&&<button type="button" className="secondary" onClick={()=>{if(pdf)setPageRetry(n=>n+1);else setDocumentRetry(n=>n+1);}}>重新加载{pdf?'页面':'文档'}</button>}
   {loading&&<p className="muted" role="status">正在加载文档页面…</p>}
   <div className="pdf-page"><canvas ref={canvas} aria-label={`第 ${page} 页`} style={{visibility:loading||error?'hidden':'visible'}}/></div>
+  {textError&&<p className="muted" role="status">当前页面无法提取文本，仍可查看文档图像。</p>}
   {text&&<details className="pdf-text"><summary>查看本页文本</summary><p>{text}</p></details>}
  </section>;
 }

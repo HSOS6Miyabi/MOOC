@@ -1,6 +1,6 @@
 import UserAvatar from '../components/UserAvatar';
 import CourseTemplates from './CourseTemplates';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {ArrowRight,BookOpen,Plus,Search} from 'lucide-react';
 import {PageHeading,Empty,Panel} from '../components/ui';
 import {roleLabels,type ClassSummary} from '../lib/taskWorkspace';
@@ -12,6 +12,7 @@ export default function ClassDirectory({branding,classes,teacher,admin=false,tem
  const periods=new Map(classes.filter(c=>c.period_id).map(c=>[c.period_id!,c.period_name||'未命名学期']));
  const organizations=new Map(classes.filter(c=>c.organization_id).map(c=>[c.organization_id!,c.organization_name||'未命名机构']));
  const activeRole=classes.some(c=>c.my_role===role)?role:'',activePeriod=periods.has(period)?period:'',activeOrganization=organizations.has(organization)?organization:'';
+ useEffect(()=>{if(role&&!activeRole)setRole('');if(period&&!activePeriod)setPeriod('');if(organization&&!activeOrganization)setOrganization('');},[role,period,organization,activeRole,activePeriod,activeOrganization]);
  const clearFilters=()=>{setSearch('');setStatus('');setRole('');setPeriod('');setOrganization('');};
  const hasFilters=!!(search||status||activeRole||activePeriod||activeOrganization);
  const needle=search.trim().toLocaleLowerCase();

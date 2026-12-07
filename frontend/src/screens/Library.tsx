@@ -71,7 +71,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
   const key=localDraftKey(value);
   if(key){
    try{if(localStorage.getItem(key)&&!window.confirm('此课程已有本地草稿，是否用选中的历史版本替换该草稿？'))return false;}
-   catch{setStorageError('无法读取本地草稿，请检查浏览器存储设置后重试。');return false;}
+   catch{throw new Error('无法读取本地草稿，请检查浏览器存储设置后重试。');}
   }
   setSettings(false);setAsset(null);setError('');setStorageError('');setDraftSavedAt('');setDraft(value);
   return true;
