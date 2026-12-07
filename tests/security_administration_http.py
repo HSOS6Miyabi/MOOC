@@ -48,6 +48,8 @@ def main():
         initial = admin("GET", "policy")
         for r in ("teacher", "student"):
             request("GET", "/admin/security/policy", 403, cookie=cookies[r])
+            request("GET", "/admin/security/records/alerts?count_only=true", 403,
+                    cookie=cookies[r])
             request("PATCH", "/admin/security/accounts/" + ids["teacher"], 403,
                     cookie=cookies[r], origin=ORIGIN,
                     data={"enabled": False, "confirm_username": names["teacher"]})
@@ -194,7 +196,7 @@ def main():
         count = admin("GET", "records/alerts?count_only=true")
         check(count == {"unread": records["unread"]},
               "unread alert count matches the list without returning records")
-        request("GET", "/admin/security/records/alerts?count_only=true", 403,
+        request("GET", "/admin/security/records/alerts?count_only=true", 401,
                 cookie=cookies["teacher"])
         request("GET", "/admin/security/records/alerts?count_only=true", 401)
         admin("GET", "records/sessions?count_only=true", 400)
