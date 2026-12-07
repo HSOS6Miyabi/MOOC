@@ -34,6 +34,7 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  const scopedTasks=(data?.items??[]).filter(t=>{const c=classes.get(t.class_id);return !!c&&classMatches(c)&&(!mode||t.mode===mode)&&matches(t.title+' '+c.name);});
  const filtered=scopedTasks.filter(t=>{const s=taskStatus(t,now);return !status||(status==='actionable'?actionable(s):status==='completed'?['submitted','graded','closed'].includes(s):s===status);}).sort((a,b)=>compareTasks(a,b,now));
  const visiblePage=Math.min(page,Math.max(1,Math.ceil(filtered.length/20)));
+ useEffect(()=>{if(data&&page!==visiblePage)setPreferences(current=>({...current,page:visiblePage}));},[data,page,visiblePage,setPreferences]);
  const calendar=useMemo(()=>calendarFile(filtered,data?.classes??[],now),[filtered,data,now]);
  function download(){
   const url=URL.createObjectURL(new Blob([calendar.content],{type:'text/calendar;charset=utf-8'}));

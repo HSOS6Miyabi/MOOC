@@ -43,7 +43,9 @@ export default memo(function JavaAnswer({attemptId,question,value,onChange,readO
  async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly||busy||importing||job)return;setError('');setStatusUnavailable(false);setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function importFiles(input:File[]){
   if(!allowImport||readOnly||busy||importRequest.current||!input.length)return;
-  const controller=new AbortController(),original=latest.current.value;
+  const original=latest.current.value;
+  if(original?.files?.some((file:JavaFile)=>file.content.trim())&&!window.confirm('导入将替换当前所有源码文件。是否继续？'))return;
+  const controller=new AbortController();
   importRequest.current=controller;setError('');setImporting(true);
   try{
    const form=new FormData();for(const file of input)form.append('file',file);

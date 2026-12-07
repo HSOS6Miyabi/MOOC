@@ -1,5 +1,6 @@
 import {UserIdentity} from '../components/UserAvatar';
-import {useEffect,useState,type ReactNode} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useNavigationProtection} from '../lib/navigationGuard';
 import {Download,ExternalLink,RefreshCw} from 'lucide-react';
 import {request} from '../lib/api';
 import {allows,useModuleFeatures} from '../lib/features';
@@ -57,20 +58,24 @@ export default function AdminFiles(){
  },[target,revision,refPage]);
  useEffect(()=>{if(detail)setName(detail.file.name);},[detail?.file.id,detail?.file.name]);
  function openDetail(id:string){setDetail(null);setName('');setRefPage(1);setNotice('');setTarget(id);}
- function closeDetail(){if(!saving)setTarget(null);}
+ const renamePending=!!target&&!!detail&&!detail.file.recycle_at&&name.trim()!==detail.file.name;
+ const mutation=useRef(false);
+ const closeMessage='文件名尚未保存，是否放弃修改？';
+ useNavigationProtection(renamePending,closeMessage,saving);
+ function closeDetail(){if(!mutation.current&&!saving&&(!renamePending||window.confirm(closeMessage)))setTarget(null);}
  function reset(){setSearch('');setQuery('');setState('');setMedia('');setProvider('');setSort('created');setPage(1);setRevision(v=>v+1);}
  async function manage(action:'rename'|'restore'|'purge'){
-  if(!detail||saving||refLoading||detail.reference_page!==refPage||(action!=='rename'&&!recycleEnabled))return;
+  if(!detail||mutation.current||saving||refLoading||detail.reference_page!==refPage||(action!=='rename'&&!recycleEnabled))return;
   if(action==='purge'&&!window.confirm('永久清理 '+detail.file.name+'？此操作不可撤销。'))return;
-  setSaving(true);setDetailError('');setNotice('');
+  mutation.current=true;setSaving(true);setDetailError('');setNotice('');
   try{
    const f=detail.file;
-   if(action==='rename')await request(`/admin/files/${f.id}`,'PATCH',{name,expected_name:f.name});
+   if(action==='rename'){const nextName=name.trim();await request(`/admin/files/${f.id}`,'PATCH',{name:nextName,expected_name:f.name});setDetail(previous=>previous?{...previous,file:{...previous.file,name:nextName}}:previous);setName(nextName);}
    else if(action==='restore')await request(`/assets/${f.id}/restore`,'POST',{});
    else {await request('/admin/recycle-bin/cleanup','POST',{items:[{kind:'asset',id:f.id}]});setTarget(null);}
    setNotice(action==='rename'?'文件名已更新。':action==='restore'?'文件已恢复。':'文件已清理。');
    setRevision(v=>v+1);
-  }catch(e){setDetailError((e as Error).message);}finally{setSaving(false);}
+  }catch(e){setDetailError((e as Error).message);}finally{mutation.current=false;setSaving(false);}
  }
  const pages=Math.max(1,Math.ceil((data?.total||0)/50));
  const file=detail?.file;

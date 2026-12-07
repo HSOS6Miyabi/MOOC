@@ -100,6 +100,7 @@ export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=ma
   finally{if(current===searchGeneration.current)setBusy('');}
  }
  async function openItem(collectionId:string,itemId:string){
+  if(!navigation.check())return;
   setBusy(itemId);setError('');
   try{await onOpenItem(collectionId,itemId);}catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
