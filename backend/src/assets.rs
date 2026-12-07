@@ -1001,12 +1001,13 @@ async fn access_with_download(
             .and_then(|value| value.parse::<Uuid>().ok())
         {
             let source_owner: Option<Uuid> =
-                sqlx::query_scalar("SELECT owner_id FROM assets WHERE id=$1")
+                sqlx::query_scalar("SELECT owner_id FROM assets WHERE id=$1 AND recycle_at IS NULL")
                     .bind(source)
                     .fetch_optional(&app.db)
                     .await?;
-            if source_owner == Some(user.id)
-                || linked_access(app, user, source, require_download).await?
+            if source_owner.is_some()
+                && (source_owner == Some(user.id)
+                    || linked_access(app, user, source, require_download).await?)
             {
                 return Ok(());
             }

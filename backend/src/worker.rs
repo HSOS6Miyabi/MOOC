@@ -284,19 +284,28 @@ async fn record_failure(
                 .await
                 .map_err(|e| anyhow::anyhow!(e.1))?;
         }
-        if matches!(kind, "document" | "video" | "probe") {
-            if let Some(asset) = payload["asset_id"]
-                .as_str()
-                .and_then(|s| s.parse::<Uuid>().ok())
-            {
-                sqlx::query("UPDATE assets SET state='failed' WHERE id=$1 AND state='processing'")
-                    .bind(asset)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
+        mark_media_failed(&mut tx, job).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn lock_media_asset(
+    connection: &mut sqlx::PgConnection,
+    job: Uuid,
+) -> std::result::Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT a.id FROM jobs j JOIN assets a ON a.id=retention_uuid(j.payload->>'asset_id') WHERE j.id=$1 AND j.kind IN ('document','video','probe') FOR NO KEY UPDATE OF a")
+        .bind(job).fetch_optional(connection).await
+}
+
+pub(crate) async fn mark_media_failed(
+    connection: &mut sqlx::PgConnection,
+    job: Uuid,
+) -> std::result::Result<(), sqlx::Error> {
+    if let Some(asset) = lock_media_asset(connection, job).await? {
+        sqlx::query("UPDATE assets a SET state='failed' WHERE a.id=$1 AND a.state='processing' AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.status IN ('queued','running') AND j.kind IN ('document','video','probe') AND retention_uuid(j.payload->>'asset_id')=a.id)")
+            .bind(asset).execute(connection).await?;
+    }
     Ok(())
 }
 
@@ -630,6 +639,14 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let sample_seconds = options["sample_seconds"]
         .as_u64()
         .filter(|value| (1..=60).contains(value));
+    if options["compatibility"] == true {
+        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND media_type='video/mp4' AND metadata->>'compatibility'='true' AND metadata->>'source_asset_id'=$2)")
+            .bind(asset).bind(source.to_string()).fetch_one(&app.db).await?;
+        anyhow::ensure!(
+            valid && encoder == "libx264" && sample_seconds.is_none(),
+            "兼容视频任务参数无效"
+        );
+    }
     let start_log = format!(
         "video start encoder={encoder} sample_seconds={} options={options}",
         sample_seconds

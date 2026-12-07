@@ -364,3 +364,11 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - CAS 与 OIDC 认证请求使用禁止自动重定向的 HTTP 客户端，支持自定义 CA；认证响应在接收过程中限制为 2 MiB，并校验响应状态和格式。
 - CAS 在认证完成前重新检查认证配置版本。应用程序 HTTP 日志记录请求方法及路由模板，认证请求错误日志不包含请求 URL。
 - 测试入口：`tests/classroom_identity_http.ps1`、`tests/federation_oidc.integration.py`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
+
+
+## 媒体任务与对象存储一致性（2026-12-07）
+
+- 媒体任务失败、取消和重试时锁定相应的文件记录。同一文件仍有其他任务等待或执行时保留处理中状态。
+- 兼容视频使用专用编码接口，检查编码参数、源文件及派生文件的有效性，回收文件不再作为可播放的兼容版本。
+- S3 配置更新及默认提供商切换在网络检查后验证配置是否发生并发修改，配置与操作日志在同一事务内保存。上传完成时按预期大小检查需下载处理的对象。
+- 测试入口：Rust 存储单元测试、`tests/admin_file_task_http.py`、`tests/s3_storage.integration.py`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
