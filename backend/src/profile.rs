@@ -415,7 +415,7 @@ async fn get_avatar(
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN assets a ON a.id=u.avatar_asset_id WHERE a.id=$1 AND a.owner_id=u.id AND a.recycle_at IS NULL AND a.state='ready' AND a.media_type='image/avif' AND a.metadata->>'purpose'='user_avatar')")
+    let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN assets a ON a.id=u.avatar_asset_id WHERE a.id=$1 AND a.owner_id=u.id AND a.recycle_at IS NULL AND a.state='ready' AND a.media_type IN ('image/avif','image/webp') AND a.metadata->>'purpose'='user_avatar')")
         .bind(id)
         .fetch_one(&app.db)
         .await?;

@@ -477,8 +477,10 @@ async fn normalize_attachments(
             let row = rows.get(&asset).ok_or(bad("题目附件不存在"))?;
             crate::security::check_attachment_size(row.get::<i64, _>("size") as u64, maximum)?;
             let media_type: String = row.get("media_type");
-            if media_type.starts_with("image/") && media_type != "image/avif" {
-                return Err(bad("题目图片必须为 AVIF"));
+            if media_type.starts_with("image/")
+                && !matches!(media_type.as_str(), "image/avif" | "image/webp")
+            {
+                return Err(bad("题目图片格式无效"));
             }
             if row.get::<String, _>("state") != "ready"
                 || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()

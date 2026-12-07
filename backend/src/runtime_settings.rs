@@ -59,6 +59,11 @@ impl RuntimeSettings {
             return default.clone();
         };
         if descriptor["group"] == "branding" {
+            if descriptor["kind"] == "brand_image" {
+                return crate::branding::normalize_config_image(&value, key == "SITE_FAVICON")
+                    .map(|value| json!(value))
+                    .unwrap_or_else(|_| default.clone());
+            }
             return validate(descriptor, &json!(value)).unwrap_or_else(|_| default.clone());
         }
         match descriptor["kind"].as_str().unwrap_or("") {
