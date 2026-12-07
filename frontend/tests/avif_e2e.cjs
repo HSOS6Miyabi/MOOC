@@ -10,8 +10,17 @@ async function main(){
  try{
   const page=await browser.newPage({viewport:{width:1280,height:800}});
   page.setDefaultTimeout(30000);
-  await page.goto(origin);
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const pause=async route=>{await gate;await route.continue();};
+  await page.route('**/browser-capability.js',pause);
+  try{
+   await page.goto(origin,{waitUntil:'commit'});
+   await page.getByRole('heading',{name:'正在加载智慧课程平台',exact:true}).waitFor();
+   assert.equal(await page.getByRole('heading',{name:'请升级浏览器',exact:true}).count(),0);
+  }finally{release();}
   await page.locator('.landing-hero').waitFor();
+  await page.unroute('**/browser-capability.js',pause);
   assert.equal(await page.getByRole('heading',{name:'请升级浏览器'}).count(),0);
   const results=await page.evaluate(async()=>{
    const {compressImage}=await import('/src/lib/mediaCompression.ts');

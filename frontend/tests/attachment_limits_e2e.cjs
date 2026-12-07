@@ -82,7 +82,7 @@ async function main(){
   await picker.setInputFiles(large);
   const rejected=composer.locator('.pending-image').filter({hasText:large.name});
   await rejected.getByText('附件不能超过 2 MiB。',{exact:true}).waitFor();
-  assert(await composer.getByRole('button',{name:'发布讨论',exact:true}).isDisabled());
+  assert(await composer.getByRole('button',{name:'等待附件上传',exact:true}).isDisabled());
   await rejected.getByRole('button',{name:'移除'+large.name,exact:true}).click();
   await picker.setInputFiles([png,{name:filename,mimeType:'text/plain',buffer:Buffer.alloc(512,65)},{name:'discussion-video.webm',mimeType:'video/webm',buffer:fs.readFileSync(video)}]);
   await composer.locator('img[alt="待发布图片"]').waitFor({timeout:120000});
