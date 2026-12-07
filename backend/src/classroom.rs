@@ -49,6 +49,7 @@ async fn update(
     }
     let description = optional_field::<String>(&body, "description")?;
     let archived = optional_field::<bool>(&body, "archived")?;
+    let attachment_limit = body.get("attachment_max_mib").map(crate::security::attachment_limit).transpose()?;
     let mut tx = app.db.begin().await?;
     let before: Value =
         sqlx::query_scalar("SELECT to_jsonb(classes) FROM classes WHERE id=$1 FOR UPDATE")
@@ -56,8 +57,8 @@ async fn update(
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(crate::domain::missing)?;
-    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=COALESCE($3,description),archived=COALESCE($4,archived) WHERE id=$1 AND deleted_at IS NULL RETURNING to_jsonb(classes)")
-      .bind(class).bind(name).bind(description).bind(archived).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
+    let value:Value=sqlx::query_scalar("UPDATE classes SET name=$2,description=COALESCE($3,description),archived=COALESCE($4,archived),attachment_max_mib=CASE WHEN $5 THEN $6 ELSE attachment_max_mib END WHERE id=$1 AND deleted_at IS NULL RETURNING to_jsonb(classes)")
+      .bind(class).bind(name).bind(description).bind(archived).bind(attachment_limit.is_some()).bind(attachment_limit.flatten().map(|n| n as i32)).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'class_settings_updated',$4)")
         .bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"before":before,"after":value})).execute(&mut *tx).await?;
     tx.commit().await?;

@@ -19,7 +19,7 @@ export function newQuestion(type='single'):any{
  };
 }
 
-export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode=false,disabled=false,onUploadStateChange}:{value:any;onChange:(q:any)=>void;onRemove:(id:string)=>void;draftMode?:boolean;disabled?:boolean;onUploadStateChange?:(id:string,active:boolean)=>void}){
+export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode=false,disabled=false,onUploadStateChange,classId}:{value:any;classId?:string;onChange:(q:any)=>void;onRemove:(id:string)=>void;draftMode?:boolean;disabled?:boolean;onUploadStateChange?:(id:string,active:boolean)=>void}){
  const [sourceGroup,setSourceGroup]=useState<'starter_files'|'dependencies'|'junit'|null>(null);
  const latest=useRef(q);latest.current=q;
  const [topicText,setTopicText]=useState(()=> (q.topics||[]).join(', '));
@@ -54,7 +54,10 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    for(let index=0;index<selected.length;index++){
     const file=selected[index];
     setAttachmentStatus(`正在上传 ${file.name} · ${index+1}/${selected.length}`);
-    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`正在上传 ${file.name} · ${Math.round(percent)}%`);},controller.signal);
+    const local=latest.current.attachment_max_mib;
+    const course=classId?await request<{attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,controller.signal):null;
+    const max=Math.min(local??8192,course?.attachment_max_mib??8192)*1024*1024;
+    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`正在上传 ${file.name} · ${Math.round(percent)}%`);},controller.signal,max);
     asset=await waitReady(asset,controller.signal);controller.signal.throwIfAborted();
     next=[...next,{id:asset.id,name:file.name,media_type:asset.media_type,preview_ready:!!asset.preview_ready}];
     onChange({...latest.current,attachments:next});
@@ -74,7 +77,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[])=>JavaFile,limit:number)=> <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p><JavaFileWorkspace readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)} allowRename allowEmpty limit={limit} active={sourceGroup===kind} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)} addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'Java 文件名'} createFile={createFile}/></fieldset>;
  return <section className="question-editor">
   <div className="section-actions">
-   <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachments:q.attachments||[]})}>
+   <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachment_max_mib:q.attachment_max_mib??null,attachments:q.attachments||[]})}>
     <option value="single">单项选择</option><option value="multiple">多项选择</option><option value="fill">填空</option><option value="open">开放性答题</option>{!draftMode&&<option value="java">Java 编程</option>}
    </select>
    <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>onRemove(q.id)}><Trash2 size={15}/>移除题目</button>
@@ -87,6 +90,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   </div>
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
+   <label>单个附件大小限制（MiB，留空继承上级设置）<input type="number" min={1} max={8192} step={1} disabled={disabled||uploading} value={q.attachment_max_mib??''} onChange={e=>change('attachment_max_mib',e.target.value===''?null:Number(e.target.value))}/></label>
    {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>
     {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:<Paperclip size={22}/>}
     <span title={attachment.name}>{attachment.name}</span>

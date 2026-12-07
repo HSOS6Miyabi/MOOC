@@ -64,10 +64,12 @@ async fn list(
     check(&app, &user, class, &context.target_kind, context.item_id).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'author_avatar_asset_id',u.avatar_asset_id,'parent_id',c.parent_id,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'purged',c.purged_at IS NOT NULL,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM comments c JOIN users u ON u.id=c.author_id WHERE c.class_id=$1 AND c.target_kind=$2 AND c.item_id IS NOT DISTINCT FROM $3 ORDER BY c.created_at,c.id LIMIT $4 OFFSET $5")
  .bind(class).bind(&context.target_kind).bind(context.item_id).bind(context.limit.unwrap_or(100).clamp(1,200)).bind(context.offset.unwrap_or(0).max(0)).fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let policy = crate::security::load(&app).await?;
+    let limit = crate::security::class_attachment_limit(&app, class).await?;
+    Ok(Json(json!({"items":rows,"attachment_max_bytes":crate::security::effective_attachment_bytes(policy.upload_max_mib,limit,None)})))
 }
 
-async fn images(app: &App, user: &auth::User, body: &Value) -> Result<Vec<Uuid>> {
+async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Result<Vec<Uuid>> {
     let values = match body.get("images") {
         None => return Ok(Vec::new()),
         Some(v) => v.as_array().ok_or(bad("图片列表无效"))?,
@@ -86,10 +88,13 @@ async fn images(app: &App, user: &auth::User, body: &Value) -> Result<Vec<Uuid>>
         }
     }
     if !out.is_empty() {
-        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND media_type='image/webp' AND state='ready' AND recycle_at IS NULL")
-            .bind(&out).bind(user.id).fetch_one(&app.db).await?;
+        let policy = crate::security::load(app).await?;
+        let limit = crate::security::class_attachment_limit(app, class).await?;
+        let maximum = crate::security::effective_attachment_bytes(policy.upload_max_mib, limit, None);
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND media_type='image/webp' AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
+            .bind(&out).bind(user.id).bind(maximum as i64).fetch_one(&app.db).await?;
         if available != out.len() as i64 {
-            return Err(bad("图片不可用或没有使用权限"));
+            return Err(bad("图片不可用、超出附件大小限制或没有使用权限"));
         }
     }
     Ok(out)
@@ -143,7 +148,7 @@ async fn create(
     let item = optional_uuid(&body, "item_id", "课程编号无效")?;
     let parent = optional_uuid(&body, "parent_id", "回复编号无效")?;
     check(&app, &user, class, kind, item).await?;
-    let images = images(&app, &user, &body).await?;
+    let images = images(&app, &user, class, &body).await?;
     let text = validate_body(&body, &images)?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
@@ -211,7 +216,7 @@ async fn update(
         if user.id != author {
             return Err(forbidden());
         }
-        let images = images(&app, &user, &body).await?;
+        let images = images(&app, &user, class, &body).await?;
         let text = validate_body(&body, &images)?;
         let mut tx = app.db.begin().await?;
         let updated = sqlx::query("UPDATE comments SET body=$2 WHERE id=$1 AND purged_at IS NULL")

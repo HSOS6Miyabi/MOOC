@@ -20,6 +20,29 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const MIB: u64 = 1024 * 1024;
+
+pub fn attachment_limit(value: &Value) -> Result<Option<u64>> {
+    if value.is_null() { return Ok(None); }
+    value.as_u64().filter(|n| (1..=8192).contains(n)).map(Some).ok_or_else(|| bad("附件大小限制必须为 1 至 8192 MiB"))
+}
+
+pub fn effective_attachment_bytes(global: u64, course: Option<u64>, question: Option<u64>) -> u64 {
+    global.min(course.unwrap_or(global)).min(question.unwrap_or(global)) * MIB
+}
+
+pub fn check_attachment_size(size: u64, maximum: u64) -> Result<()> {
+    if size == 0 || size > maximum {
+        return Err(Error(StatusCode::PAYLOAD_TOO_LARGE, format!("附件大小超出限制（{} MiB）", maximum / MIB)));
+    }
+    Ok(())
+}
+
+pub async fn class_attachment_limit(app: &App, class: Uuid) -> Result<Option<u64>> {
+    let value: Option<i32> = sqlx::query_scalar("SELECT attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL").bind(class).fetch_one(&app.db).await?;
+    Ok(value.map(|n| n as u64))
+}
+
 const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt",
     "java", "txt", "zip",

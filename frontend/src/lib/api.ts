@@ -194,7 +194,13 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
   throw error;
  }
 }
-export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal):Promise<Asset>{
+export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number):Promise<Asset>{
+ if(attachmentLimit!==undefined){
+  const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,signal);
+  const maximum=Math.min(attachmentLimit,policy.upload_max_mib*1024*1024);
+  if(!Number.isFinite(maximum)||maximum<1)throw new Error('无法读取附件大小限制。');
+  if(file.size>maximum&&!file.type.startsWith('image/'))throw new Error(`附件不能超过 ${maximum/1024/1024} MiB。`);
+ }
  const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);
  if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,onProgress,signal);if(direct)return direct;}
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
