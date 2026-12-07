@@ -77,7 +77,7 @@ function App(){
  const currentLoginMode=loginMode==='auto'?(ldapAvailable?'ldap':options.local?'local':'admin'):loginMode==='ldap'&&!ldapAvailable?(options.local?'local':'admin'):loginMode;
  const accountLogin=currentLoginMode==='local'||currentLoginMode==='ldap';
  const [loginBusy,setLoginBusy]=useState(false),loginLock=useRef(false);
- const authOptionsPending=!optionsQuery.data&&optionsQuery.isFetching&&loginMode==='auto';
+ const authOptionsPending=!optionsQuery.data&&(optionsQuery.isPending||optionsQuery.isFetching)&&loginMode==='auto';
  const authOptionsFailed=!optionsQuery.data&&optionsQuery.isError&&loginMode==='auto';
  function federationHref(id:string,protocol:string){return '/api/v1/auth/'+(protocol==='oauth2'?'oauth2':'oidc')+'/'+id+(casReturnTo?'?'+new URLSearchParams({return_to:casReturnTo}):'');}
  const siteFeatures=useModuleFeatures(undefined,!!user&&!exam&&!mfaPending&&!completionBlocked&&maintenance.mode!=='blocked');

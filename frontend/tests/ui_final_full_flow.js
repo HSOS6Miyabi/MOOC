@@ -1161,6 +1161,9 @@ async (sourcePage, capture = async () => {}) => {
   const secondVisibleComment = await feedbackFields.nth(1).inputValue();
   await capture(teacher, '37-manual-grading');
   check('both manual grade forms retain their edited values before saving', firstVisibleScore === '2' && secondVisibleScore === '5' && secondVisibleComment === 'Correct input handling and output transformation.', { firstVisibleScore, secondVisibleScore, secondVisibleComment });
+  await teacher.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+  await teacher.getByRole('button',{name:'返回列表',exact:true}).click();
+  check('canceling navigation preserves unsaved grading changes',await scoreFields.nth(1).inputValue()==='5'&&await feedbackFields.nth(1).inputValue()==='Correct input handling and output transformation.');
   const gradeOnePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/grade`);
   await teacher.getByRole('button', { name: '保存本题评分' }).nth(0).click();
   const gradeOne = await gradeOnePromise;
@@ -1657,6 +1660,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByRole('button',{name:'添加建设记录',exact:true}).click();
   await teacher.getByLabel('名称',{exact:true}).fill('Java UI knowledge');
   await teacher.getByLabel('学习路径位置').fill('Week 1');
+  check('construction draft prevents competing record mutations and refresh',await teacher.getByRole('button',{name:'添加建设记录',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'从题库标签导入知识点',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'刷新统计',exact:true}).isDisabled());
   await teacher.getByRole('button',{name:'保存建设记录',exact:true}).click();
   await teacher.getByText('建设记录已保存。',{exact:true}).waitFor({state:'visible'});
   check('teacher registers course credits and a knowledge point',await teacher.getByText('Java UI knowledge',{exact:true}).isVisible());
