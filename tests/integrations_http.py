@@ -249,6 +249,13 @@ def main():
         finally:
             request("PATCH", "/admin/features", 200, token=admin_token, data={"discussion":True})
             request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":True})
+        # Malformed JSON must return a client error before mutating a question.
+        bank_path = "/classes/" + classroom + "/questions"
+        for invalid in ([], "not an object", 123, True):
+            request("POST", bank_path, 400, cookie=teacher_cookie, data=invalid)
+            request("PATCH", bank_path + "/" + str(uuid.uuid4()), 400,
+                    cookie=teacher_cookie, data=invalid)
+        request("GET", bank_path, 200, cookie=teacher_cookie)
         collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}})
         collection_id = collection["id"]
         call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})
