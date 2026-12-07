@@ -679,12 +679,15 @@ async fn stream_message(
                 return None;
             }
             let now = tokio::time::Instant::now();
-            let checked_at = if checked_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
-                response_permission(&app, &headers, id, user_id, class).await.ok()?;
-                Some(now)
-            } else {
-                checked_at
-            };
+            let checked_at =
+                if checked_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+                    response_permission(&app, &headers, id, user_id, class)
+                        .await
+                        .ok()?;
+                    Some(now)
+                } else {
+                    checked_at
+                };
             Some((Ok(event), (events, app, headers, user_id, checked_at)))
         },
     );
