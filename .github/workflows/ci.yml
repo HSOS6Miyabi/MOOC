@@ -1183,7 +1183,7 @@ jobs:
             tests/.local/media-*/*.log
             tests/.local/media-*/fixtures/manifest.json
             tests/.local/media-*/downloads/*.pdf
-            tests/.local/media-*/downloads/*.webp
+            tests/.local/media-*/downloads/*.avif
 
 
   backup-restore-regression:

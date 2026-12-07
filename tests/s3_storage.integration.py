@@ -362,16 +362,16 @@ def main():
     verify_provider_update_conflict(a)
     activate(a["id"])
     avatar_source = io.BytesIO()
-    Image.new("RGBA", (512, 512), (35, 98, 185, 255)).save(avatar_source, "PNG")
+    Image.new("RGBA", (512, 512), (35, 98, 185, 255)).save(avatar_source, "AVIF", quality=95)
     profile = call("/me/profile/avatar", "POST", who="student",
-                   files={"file": ("avatar.png", avatar_source.getvalue(), "image/png")})
+                   files={"file": ("avatar.avif", avatar_source.getvalue(), "image/avif")})
     avatar = {"id": profile["avatar_asset_id"]}
     assert stored(avatar).startswith("s3/" + a["id"] + "/")
     data = object_bytes(avatar, a["id"], "smartcourse-a")
     with Image.open(io.BytesIO(data)) as decoded:
-        assert decoded.format == "WEBP" and decoded.size == (512, 512)
+        assert decoded.format == "AVIF" and decoded.size == (512, 512)
     response = call("/avatars/" + avatar["id"], who="teacher", raw=True)
-    assert response.headers["Content-Type"] == "image/webp" and response.content == data
+    assert response.headers["Content-Type"] == "image/avif" and response.content == data
     assert call("/me", who="student")["user"]["avatar_asset_id"] == avatar["id"]
     call("/avatars/" + avatar["id"], who=None, expected=401)
     assert call("/me/profile/avatar", "DELETE", who="student")["avatar_asset_id"] is None
@@ -455,15 +455,15 @@ def main():
     assert response.status_code == 206 and response.content == second_data[1:4]
     call("/storage/uploads", "POST", {"name": "forbidden.txt", "size": 3}, "student", expected=403)
     buffer = io.BytesIO()
-    Image.new("RGB", (12, 8), (20, 100, 180)).save(buffer, format="PNG")
+    Image.new("RGB", (12, 8), (20, 100, 180)).save(buffer, format="AVIF", quality=95)
     png = buffer.getvalue()
-    image_session = begin("student.png", png, "student")
+    image_session = begin("student.avif", png, "student")
     part(image_session, 0, png, "student", direct=False)
     image = finish(image_session, "student")
-    assert image["media_type"] == "image/webp" and image["metadata"]["width"] == 12
+    assert image["media_type"] == "image/avif" and image["metadata"]["width"] == 12
     # Parallel image completions must not require a second database connection.
     call("/admin/runtime-settings", "PATCH", {"values": {"IMAGE_CONCURRENCY": 2}}, "admin")
-    sessions = [begin(f"parallel-{i}.png", png, "student") for i in range(32)]
+    sessions = [begin(f"parallel-{i}.avif", png, "student") for i in range(32)]
     for upload in sessions:
         part(upload, 0, png, "student", direct=False)
     completion_barrier = threading.Barrier(len(sessions))
@@ -475,11 +475,11 @@ def main():
     with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
         completed = list(executor.map(complete_image, sessions))
     assert len({item["id"] for item in completed}) == len(sessions)
-    assert all(item["media_type"] == "image/webp" for item in completed)
+    assert all(item["media_type"] == "image/avif" for item in completed)
     call("/admin/runtime-settings", "PATCH", {"reset": ["IMAGE_CONCURRENCY"]}, "admin")
     result = call("/assets/" + image["id"], who="student", raw=True)
-    assert result.content[:4] == b"RIFF" and result.content[8:12] == b"WEBP"
-    invalid = begin("bad.png", b"not an image", "student")
+    assert result.content == png and result.content[4:12] == b"ftypavif"
+    invalid = begin("bad.avif", b"not an image", "student")
     part(invalid, 0, b"not an image", "student")
     finish(invalid, "student", expected=422)
     call("/storage/uploads/" + invalid["id"], "DELETE", who="student")
@@ -572,7 +572,7 @@ def main():
     assert s3.get_object(Bucket="smartcourse-a", Key=first_key)["Body"].read() == content
     assert s3.get_object(Bucket="smartcourse-b", Key=second_key)["Body"].read() == second_data
     # The worker must eventually delete rejected image uploads from the actual bucket.
-    invalid_key = "course/" + invalid["id"] + "-source.png"
+    invalid_key = "course/" + invalid["id"] + ".avif"
     wait_for("cancelled object deletion", lambda: missing_object("smartcourse-b", invalid_key), timeout=90)
     print("S3 integration: concurrent sessions, multipart, redirects, provider switching, authorization, HEAD, Range, image validation and object deletion passed.")
 

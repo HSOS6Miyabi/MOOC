@@ -210,9 +210,9 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 ## 用户头像
 
 - `GET /me/profile` 和 `GET /me` 返回 `avatar_asset_id`，无头像时为 `null`。
-- `POST /me/profile/avatar`：以 multipart/form-data 的 `file` 字段上传已经在客户端裁剪为 512×512 像素的 PNG 或 WebP 图片，大小不得超过 2 MiB，同时遵循系统上传策略。服务器校验并编码为无损 WebP，使用当前配置的附件存储提供商。
+- `POST /me/profile/avatar`：以 multipart/form-data 的 `file` 字段上传已经在客户端裁剪为 512×512 像素并编码为 AVIF 的图片，大小不得超过 2 MiB，同时遵循系统上传策略。服务器验证图像后原样保存，使用当前配置的附件存储提供商。
 - `DELETE /me/profile/avatar`：恢复默认头像。管理员可使用 `POST /admin/users/{user}/profile/avatar` 和 `DELETE /admin/users/{user}/profile/avatar` 修改指定用户的头像。
-- `GET /avatars/{id}`：使用登录会话读取仍在使用中的头像资源，返回 `image/webp`。使用不可复用的头像资源标识，替换后旧地址失效；匿名评价接口不包含被评价者的头像标识。安全考试期间不读取头像。
+- `GET /avatars/{id}`：使用登录会话读取仍在使用中的头像资源，返回 `image/avif`。使用不可复用的头像资源标识，替换后旧地址失效；匿名评价接口不包含被评价者的头像标识。安全考试期间不读取头像。
 - 当前头像由附件保留规则保护，已替换或移除且不再引用的头像按附件清理策略回收。头像修改记录写入个人资料操作日志。
 
 账号合并时优先保留目标账号头像；目标账号未设置头像时，将原账号的头像及附件所有权一并转移。教学报表查询时按用户标识补充当前头像，不修改历史报表的统计数据。
@@ -244,3 +244,7 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 - 业务接口的自定义权限由 `backend/src/authorization_routes.tsv` 和业务数据访问函数定义；数据库保存角色定义、角色权限、授权范围及创建时间。
 
 为已有部署升级时，数据库迁移会创建新的权限目录和角色模板。现有用户、教师成员关系、教学班归属和系统管理员身份保持不变。系统管理员可进入“系统管理 → 角色与权限”完成新授权。
+
+### 附件大小限制
+
+`GET /me` 返回全局 `upload_max_mib`；教学班详情及设置接口使用可空的 `attachment_max_mib`，教师编辑的每道题目也可设置该字段。单位为 MiB，取所有适用上限中的最小值。讨论列表返回 `attachment_max_bytes`。讨论区上传时，普通上传通过查询参数 `discussion_class_id`，分片及 S3 上传初始化通过同名 JSON 字段指定教学班；后端检查成员权限、大小及文件类型。讨论发布和题目保存时再次检查已上传附件的实际大小。图片上传接口仅接受 AVIF。

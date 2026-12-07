@@ -153,8 +153,8 @@ async (sourcePage, capture = async () => {}) => {
   await richEditor.press('Control+z');
   await teacher.waitForFunction(marker => !document.querySelector('[aria-label="editable markdown"]')?.textContent?.includes(marker), undoRedoMarker);
   const markdownEditor = teacher.locator('.markdown-editor').last();
-  check('Markdown editor exposes lossless WebP encoding for screenshot-style illustrations',
-    await markdownEditor.getByRole('checkbox', { name: '插图使用无损 WebP' }).count() === 1);
+  check('Markdown editor exposes lossless AVIF encoding for screenshot-style illustrations',
+    await markdownEditor.getByRole('checkbox', { name: '插图优先无损 AVIF' }).count() === 1);
 
   const markdownImageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=';
   const dispatchMarkdownImage = async (kind, name) => {
@@ -189,11 +189,11 @@ async (sourcePage, capture = async () => {}) => {
   const pastedMarkdownImage = await dispatchMarkdownImage('paste', 'markdown-paste.png');
   const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
-  check('Markdown pasted and dropped images both use the unified WebP upload service',
+  check('Markdown pasted and dropped images both use the unified AVIF upload service',
     pastedMarkdownImage.response.status() === 200 &&
     droppedMarkdownImage.response.status() === 200 &&
-    pastedMarkdownImage.payload.media_type === 'image/webp' &&
-    droppedMarkdownImage.payload.media_type === 'image/webp' &&
+    pastedMarkdownImage.payload.media_type === 'image/avif' &&
+    droppedMarkdownImage.payload.media_type === 'image/avif' &&
     await markdownEditor.locator('img').count() >= 2,
     { pasted: pastedMarkdownImage.payload, dropped: droppedMarkdownImage.payload });
 
@@ -673,7 +673,7 @@ async (sourcePage, capture = async () => {}) => {
   };
   await student.route('**/api/v1/assets', interruptImageUpload);
   expectingStudentUploadConnectionReset = true;
-  await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(retryImagePayload);
+  await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(retryImagePayload);
   const retryPendingImage = student.locator('.pending-image').filter({ hasText: retryImagePayload.name });
   await retryPendingImage.waitFor({ state: 'visible' });
   check('discussion image upload exposes progress while the request is pending',
@@ -697,10 +697,10 @@ async (sourcePage, capture = async () => {}) => {
   await retriedReadyImage.waitFor({ state: 'visible' });
   check('discussion image retry succeeds after the connection is restored',
     retryUploadResponse.status() === 200 &&
-    retryUploadPayload.media_type === 'image/webp' &&
+    retryUploadPayload.media_type === 'image/avif' &&
     retryUploadPayload.state === 'ready',
     { status: retryUploadResponse.status(), retryUploadPayload });
-  await student.getByRole('button', { name: '移除图片' }).last().click();
+  await student.getByRole('button', { name: '移除附件' }).last().click();
   await retriedReadyImage.waitFor({ state: 'detached' });
 
   const removedPayload = {...retryImagePayload, name: 'ui-comment-removed.png'};
@@ -719,7 +719,7 @@ async (sourcePage, capture = async () => {}) => {
   };
   await student.route('**/api/v1/assets', delayRemovedUpload);
   try {
-    await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(removedPayload);
+    await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(removedPayload);
     const removedPending = student.locator('.pending-image').filter({ hasText: removedPayload.name });
     await removedPending.waitFor({ state: 'visible' });
     await Promise.race([removedReady, removedDone]);
@@ -744,20 +744,20 @@ async (sourcePage, capture = async () => {}) => {
     try {
       if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets' && response.ok()) {
         const payload = await response.json();
-        if (payload?.media_type === 'image/webp') imageUploads.push(payload);
+        if (payload?.media_type === 'image/avif') imageUploads.push(payload);
       }
     } catch {}
   };
   student.on('response', imageResponseListener);
-  await student.getByText('添加图片', { exact: true }).locator('input[type="file"]').setInputFiles(pngPayloads);
+  await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(pngPayloads);
   await student.waitForFunction(() => document.querySelectorAll('img[alt="待发布图片"]').length === 2);
   for (let attempt = 0; attempt < 50 && imageUploads.length < 2; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   student.off('response', imageResponseListener);
-  check('two PNG comment attachments are converted to ready WebP assets',
+  check('two PNG comment attachments are converted to ready AVIF assets',
     imageUploads.length === 2 && imageUploads.every(asset =>
-      asset.media_type === 'image/webp' && asset.state === 'ready' &&
+      asset.media_type === 'image/avif' && asset.state === 'ready' &&
       asset.metadata?.width === 2 && asset.metadata?.height === 2
     ),
     imageUploads);
@@ -774,8 +774,8 @@ async (sourcePage, capture = async () => {}) => {
   check('joined student can post a resource discussion with two image attachments',
     resourceCommentResponse.status() === 200 && await resourceCommentImages.count() === 2,
     { status: resourceCommentResponse.status(), imageCount: await resourceCommentImages.count(), itemId: result.ids.resourceItemId });
-  check('discussion composer exposes lossless WebP encoding for screenshot-style attachments',
-    await student.getByRole('checkbox', { name: '无损 WebP' }).count() === 1);
+  check('discussion composer exposes lossless AVIF encoding for screenshot-style attachments',
+    await student.getByRole('checkbox', { name: '优先无损 AVIF' }).count() === 1);
   const editedResourceComment = resourceComment + ' Edited by the author.';
   await resourceCommentArticle.getByRole('button', { name: '编辑' }).click();
   await resourceCommentArticle.getByLabel('编辑评论内容').fill(editedResourceComment);
@@ -832,7 +832,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.waitForFunction(text => document.body.innerText.includes(text), editedResourceComment);
   const teacherResourceComment = teacher.locator('article.comment').filter({ hasText: editedResourceComment });
   await capture(teacher, '27-discussion-reply');
-  check('teacher can read the joined student resource discussion and both WebP attachments',
+  check('teacher can read the joined student resource discussion and both AVIF attachments',
     (await teacher.locator('body').innerText()).includes(editedResourceComment) &&
     await teacherResourceComment.locator('.image-preview').count() === 2,
     { imageCount: await teacherResourceComment.locator('.image-preview').count() });

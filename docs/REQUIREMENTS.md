@@ -28,7 +28,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R16 | PC 与移动端 Chromium、Edge、Firefox、WebKit 主要流程兼容；Android Chrome（412×915）、iOS Safari（393×852）移动设备配置 | 已验证（CI run #398，六种浏览器配置） | frontend/tests/browser_compatibility.cjs、动态 UI、[截图与布局报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47375151733/artifacts/15862068099) |
 | R17 | Rust 质量审阅结构化/文本解析、提示词/额度/优先级、实际模型信息留存、教师计分权重、相似度及相似行位置 | 已验证（CI run #398、真实模型专项 #1） | tests/quality_review.integration.ps1、tests/similarity_review.integration.ps1、tests/real_model_integration.py |
 | R18 | 全站 AI 助教入口及教学班选择、课程/作业/实验上下文、班级资料检索以及集合/章节/正文/文档/字幕引用位置、管理员持久模型地址/密钥/模型名/额度/超时配置、提示词/优先级、考试禁用、状态切换时终止既有助教请求和学术诚信限制 | 已验证（CI run #398、真实模型专项 #1） | tests/assistant_http.ps1、tests/classroom_identity_http.ps1、动态三角色 UI、tests/real_model_integration.py |
-| R19 | 评论图片与课程插图静态 WebP、有损/无损、动画/异常图片拒绝、上传进度及回收 | 已验证（CI run #398） | 资产接口、媒体/浏览器流程 |
+| R19 | 三级附件大小限制、静态 AVIF 图片、前端媒体自适应压缩、非 AVIF 图片拒绝、上传进度及回收 | 待完整流程验证 | 资产接口、媒体/浏览器流程 |
 | R20 | 安全考试访问状态 SSE、名单、学号导入、立即/定时生效、跨标签页、既有实时连接终止、重新连接与多会话冲突记录，以及启用/替换/解除操作历史 | 已验证（CI run #398） | tests/assessment_http.ps1、200 人及 500 人访问状态 SSE 容量测试、动态 UI |
 | R21 | Markdown 可视化/源码/预览、自动保存、修订与纯正文课程 | 已验证（CI run #398） | 动态 UI |
 | R22 | 部署、Nginx/Caddy、源码哈希构建缓存、备份恢复、容量、WSL2 Ubuntu2/cgroup v2、台账与交接 | 待测试（WSL2 Ubuntu2/cgroup v2；托管 Linux 部署、容量和备份恢复已通过 CI run #398） | Compose、备份恢复、200 人及 500 人容量、Full validation、tests/wsl2-integration.ps1 |
