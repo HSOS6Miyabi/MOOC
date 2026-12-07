@@ -15,8 +15,7 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
  async function select(file?:File){
   if(!file||busy)return;
   const token=++generation.current;
-  setError('');setLoading(true);setImage(null);setFilename(file.name);
-  if(imageUrl.current){URL.revokeObjectURL(imageUrl.current);imageUrl.current=null;}
+  setError('');setLoading(true);drag.current=null;
   try{
    if(!['image/jpeg','image/png','image/webp','image/avif'].includes(file.type)&&!(/\.(jpe?g|png|webp|avif)$/i.test(file.name)&&!file.type))throw new Error('请选择 JPEG、PNG、WebP 或 AVIF 图片。');
    if(!file.size)throw new Error('图片不能为空。');
@@ -24,19 +23,19 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
    try{
     const next=new Image();next.src=url;await next.decode();
     if(next.naturalWidth<1||next.naturalHeight<1||next.naturalWidth*next.naturalHeight>32_000_000)throw new Error('图片像素数量超出限制。');
-    if(alive.current&&generation.current===token){imageUrl.current=url;setImage(next);setCrop(initialCrop);}
+    if(alive.current&&generation.current===token){if(imageUrl.current)URL.revokeObjectURL(imageUrl.current);imageUrl.current=url;setFilename(file.name);setImage(next);setCrop(initialCrop);}
    }finally{if(imageUrl.current!==url)URL.revokeObjectURL(url);}
   }catch(e){if(alive.current&&generation.current===token)setError((e as Error).message||'无法读取图片。');}
   finally{if(alive.current&&generation.current===token)setLoading(false);}
  }
  function begin(e:PointerEvent<HTMLCanvasElement>){
-  if(!image||busy||e.button!==0)return;
+  if(!image||busy||loading||e.button!==0)return;
   e.currentTarget.setPointerCapture(e.pointerId);
   drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,crop};e.preventDefault();
  }
  function move(e:PointerEvent<HTMLCanvasElement>){
   const start=drag.current;
-  if(!image||!start||start.id!==e.pointerId||busy)return;
+  if(!image||!start||start.id!==e.pointerId||busy||loading)return;
   const rect=e.currentTarget.getBoundingClientRect(),{side}=cropRect(image.naturalWidth,image.naturalHeight,start.crop);
   const dx=(e.clientX-start.x)*side/rect.width,dy=(e.clientY-start.y)*side/rect.height;
   const clamp=(n:number)=>Math.max(0,Math.min(100,n));
@@ -58,10 +57,10 @@ export default function AvatarEditor({onClose,onSave}:{onClose:()=>void;onSave:(
    {loading&&<p role="status">正在读取图片…</p>}
    {image&&<><div className="avatar-crop-stage"><canvas ref={preview} width={512} height={512} aria-label="头像裁剪预览" onPointerDown={begin} onPointerMove={move} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}}/></div>
     <div className="avatar-crop-controls">
-     <label>缩放 ({crop.zoom.toFixed(2)} 倍)<input type="range" min={1} max={4} step={.01} value={crop.zoom} disabled={busy} onChange={e=>setCrop(v=>({...v,zoom:Number(e.target.value)}))}/></label>
-     <label>水平位置<input type="range" min={0} max={100} value={crop.x} disabled={busy} onChange={e=>setCrop(v=>({...v,x:Number(e.target.value)}))}/></label>
-     <label>垂直位置<input type="range" min={0} max={100} value={crop.y} disabled={busy} onChange={e=>setCrop(v=>({...v,y:Number(e.target.value)}))}/></label>
-    </div><button type="button" className="text-button" disabled={busy} onClick={()=>setCrop(initialCrop)}><RotateCcw size={15}/>重置裁剪</button>
+     <label>缩放 ({crop.zoom.toFixed(2)} 倍)<input type="range" min={1} max={4} step={.01} value={crop.zoom} disabled={busy||loading} onChange={e=>setCrop(v=>({...v,zoom:Number(e.target.value)}))}/></label>
+     <label>水平位置<input type="range" min={0} max={100} value={crop.x} disabled={busy||loading} onChange={e=>setCrop(v=>({...v,x:Number(e.target.value)}))}/></label>
+     <label>垂直位置<input type="range" min={0} max={100} value={crop.y} disabled={busy||loading} onChange={e=>setCrop(v=>({...v,y:Number(e.target.value)}))}/></label>
+    </div><button type="button" className="text-button" disabled={busy||loading} onClick={()=>setCrop(initialCrop)}><RotateCcw size={15}/>重置裁剪</button>
    </>}
    <ErrorMessage message={error}/>
    <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="button" disabled={!image||busy||loading} onClick={()=>void save()}>{busy?'正在保存…':'保存头像'}</button></div>

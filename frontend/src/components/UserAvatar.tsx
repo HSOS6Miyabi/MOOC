@@ -3,12 +3,15 @@ import './user-identity.css';
 
 export type AvatarIdentity={name?:string|null;assetId?:string|null;size?:number;eager?:boolean};
 export const CurrentAvatarContext=createContext<{name:string;username?:string;userId?:string;assetId?:string|null}>({name:'我'});
-export default function UserAvatar({name,assetId,size=32,eager=false}:AvatarIdentity){
- const [failed,setFailed]=useState<string|null>(null);
+export default function UserAvatar(props:AvatarIdentity){
+ return <AvatarImage key={props.assetId??''} {...props}/>;
+}
+function AvatarImage({name,assetId,size=32,eager=false}:AvatarIdentity){
+ const [failed,setFailed]=useState(false);
  const initial=Array.from(name?.trim()||'?')[0].toLocaleUpperCase();
- const show=!!assetId&&failed!==assetId;
+ const show=!!assetId&&!failed;
  return <span className="avatar user-avatar" style={{width:size,height:size,fontSize:Math.max(11,Math.round(size*.42))}} aria-hidden="true" data-avatar-id={assetId||undefined}>
-  {show&&assetId?<img src={'/api/v1/avatars/'+encodeURIComponent(assetId)} alt="" width={size} height={size} loading={eager?'eager':'lazy'} decoding="async" draggable={false} onError={()=>setFailed(assetId)}/>:initial}
+  {show&&assetId?<img src={'/api/v1/avatars/'+encodeURIComponent(assetId)} alt="" width={size} height={size} loading={eager?'eager':'lazy'} decoding="async" draggable={false} onError={()=>setFailed(true)}/>:initial}
  </span>;
 }
 
@@ -26,7 +29,7 @@ export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdent
 }
 export function UserIdentity({name,username,assetId,size=32,eager=false,detail,className='',prefix}:UserIdentityProps){
  return <span className={['user-identity','compact-user-identity',className].filter(Boolean).join(' ')} data-identity-username={username||undefined}>
-  <UserAvatar name={name||username} assetId={assetId} size={size} eager={eager}/>
+  <UserAvatar name={name?.trim()||username} assetId={assetId} size={size} eager={eager}/>
   <UserIdentityText name={name} username={username} size={size} detail={detail} prefix={prefix}/>
  </span>;
 }

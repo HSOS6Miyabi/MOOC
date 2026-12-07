@@ -128,6 +128,12 @@ async function main(){
  await dialog.getByRole('slider',{name:/缩放/}).press('End');
  await dialog.getByRole('slider',{name:'水平位置',exact:true}).press('End');
  await page.waitForFunction(()=>{const canvas=document.querySelector('.avatar-crop-stage canvas');if(!canvas)return false;const pixel=canvas.getContext('2d').getImageData(256,256,1,1).data;return pixel[2]>190&&pixel[0]<80;});
+ const previousZoom=await dialog.getByRole('slider',{name:/缩放/}).inputValue();
+ await dialog.getByLabel('选择头像图片').setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
+ await dialog.getByRole('alert').waitFor();
+ assert.equal(await dialog.getByRole('slider',{name:/缩放/}).inputValue(),previousZoom,'invalid replacement retains the previous crop');
+ assert.ok(await dialog.getByText('portrait.png',{exact:true}).isVisible(),'invalid replacement retains the previous image');
+ assert.ok(await dialog.getByRole('button',{name:'保存头像',exact:true}).isEnabled());
  await snap(page,'01-crop-desktop');
  await page.setViewportSize({width:390,height:844});
  assert(await page.evaluate(()=>{const d=document.querySelector('.avatar-editor-modal').getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+1;}),'crop dialog fits mobile viewport');

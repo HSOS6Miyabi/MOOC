@@ -206,6 +206,11 @@ async function main(){
  await snap(p,'admin-workbench');
  for(const width of [320,390,768,1024,1440]){
   await p.setViewportSize({width,height:900});
+  if(width<=760){
+   await p.getByRole('button',{name:'打开导航'}).click();
+   await p.getByRole('button',{name:'系统管理',exact:true}).click();
+   await p.locator('.mobile-topbar button[aria-expanded="false"]').waitFor();
+  }
   const layout=await p.locator('.admin-overview-metrics').evaluate(el=>{const parent=el.getBoundingClientRect(),rows={};for(const child of el.children){const r=child.getBoundingClientRect(),button=child.querySelector('button')?.getBoundingClientRect();(rows[r.y]??=[]).push({left:r.left,right:r.right,bottom:r.bottom,buttonBottom:button?.bottom});}return {left:parent.left,right:parent.right,rows:Object.values(rows)};});
   check(layout.rows.every(row=>Math.abs(row[0].left-layout.left)<2&&Math.abs(row.at(-1).right-layout.right)<2&&row.every(card=>Math.abs(card.bottom-row[0].bottom)<2&&Math.abs(card.buttonBottom-row[0].buttonBottom)<2)),'operations metric cards fill rows and align actions at '+width+'px');
  }
@@ -543,6 +548,7 @@ async function main(){
  check(await st.getByRole('button',{name:'系统管理',exact:true}).count()===0,'student has no administrator navigation');
  await st.getByRole('button',{name:'消息中心',exact:true}).click();
  await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
+ check(await st.getByRole('button',{name:'消息中心',exact:true}).getAttribute('aria-current')==='page','notification navigation exposes the current page');
  const noticeTime=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'测试公告 '+suffix,exact:true})}).locator('time');
  check(!!(await noticeTime.getAttribute('datetime'))&&/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/.test(await noticeTime.innerText()),'notification dates use a Chinese 24-hour format');
  await snap(st,'09-inbox');
