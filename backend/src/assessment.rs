@@ -15,7 +15,7 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use futures_util::stream;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{Acquire, PgConnection, Row};
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
@@ -1642,7 +1642,7 @@ async fn grade_submission(
             pending = true;
         }
     }
-    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,now()),version=version+1,grading_revision=$5 WHERE id=$1")
+    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,now()),version=version+1,grading_revision=$5,auto_submit_retry_at=NULL WHERE id=$1")
         .bind(id).bind(if pending{"submitted"}else{"graded"}).bind(json!(grading)).bind(if pending{None}else{Some(score)}).bind(generation).execute(&mut *connection).await?;
     Ok(())
 }
@@ -2444,16 +2444,29 @@ async fn import_code(
 }
 
 pub async fn submit_expired(app: &App) -> Result<()> {
+    let mut first_error = None;
     for _ in 0..100 {
         let mut tx = app.db.begin().await?;
-        let id:Option<Uuid>=sqlx::query_scalar("SELECT id FROM attempts WHERE status='working' AND deadline<=now() ORDER BY deadline FOR UPDATE SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await?;
+        let id:Option<Uuid>=sqlx::query_scalar("SELECT id FROM attempts WHERE status='working' AND GREATEST(deadline,auto_submit_retry_at)<=now() ORDER BY GREATEST(deadline,auto_submit_retry_at),id FOR UPDATE SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await?;
         let Some(id) = id else {
             break;
         };
-        finalize(&mut tx, id).await?;
+        let mut submission = tx.begin().await?;
+        match finalize(&mut submission, id).await {
+            Ok(()) => submission.commit().await?,
+            Err(error) => {
+                submission.rollback().await?;
+                sqlx::query("UPDATE attempts SET auto_submit_retry_at=clock_timestamp()+interval '60 seconds' WHERE id=$1 AND status='working'")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                tracing::warn!(attempt_id=%id, error=?error, "automatic submission deferred");
+                first_error.get_or_insert(error);
+            }
+        }
         tx.commit().await?;
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]

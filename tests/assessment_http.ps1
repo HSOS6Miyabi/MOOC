@@ -1245,8 +1245,9 @@ COMMIT;
         $timeoutAttemptId = [string]$timeoutStart.Json.attempt_id
         $timeoutSave = Invoke-Api -Method PATCH -Path "/api/v1/attempts/$timeoutAttemptId/answers" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{ 'timeout-open' = 'Saved before the deadline' } }
         Assert-Status $timeoutSave 200 'student saves an answer before timeout'
-        $forceExpiredId = Invoke-DbSql -Sql "UPDATE attempts SET deadline=now()-interval '1 second' WHERE id='$timeoutAttemptId' RETURNING id;"
-        Assert-True ($forceExpiredId -eq $timeoutAttemptId) 'test marks only its own attempt as expired'
+        $brokenStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$timeoutId/start" -Cookie $studentACookie -Origin $AllowedOrigin
+        Assert-Status $brokenStart 200 'another student starts the timeout assessment'
+        $brokenAttempt = [string]$brokenStart.Json.attempt_id
         $leaseStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$privateId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
         Assert-Status $leaseStart 200 'student starts a separate attempt for final judging lease recovery'
         $leaseAttempt = [string]$leaseStart.Json.attempt_id
@@ -1255,6 +1256,7 @@ COMMIT;
         $leaseJobId = [string]$leaseSubmission.Json.jobs[0].job_id
         Invoke-DbSql -Sql "UPDATE jobs SET status='running',tries=3,lease_id=gen_random_uuid(),locked_at=now()-interval '5 minutes',heartbeat_at=now()-interval '5 minutes' WHERE id='$leaseJobId';" | Out-Null
         Ensure-TestWorker -TestAttemptId $timeoutAttemptId
+        Invoke-DbSql -Sql "UPDATE attempts SET deadline=CASE WHEN id='$brokenAttempt' THEN now()-interval '10 seconds' ELSE now()-interval '1 second' END, questions=CASE WHEN id='$brokenAttempt' THEN '{}'::jsonb ELSE questions END WHERE id IN ('$brokenAttempt','$timeoutAttemptId');" | Out-Null
         $leaseDeadline = [DateTimeOffset]::UtcNow.AddSeconds(20)
         do {
             $leaseState = Invoke-DbSql -Sql "SELECT j.status||'|'||(t.grading->'private-java'->>'status') FROM jobs j JOIN attempts t ON t.id='$leaseAttempt' WHERE j.id='$leaseJobId';"
@@ -1273,6 +1275,15 @@ COMMIT;
         Assert-True ($timeoutStatus -eq 'submitted') 'worker automatically submits an expired open-response attempt'
         $timeoutState = Invoke-DbSql -Sql "SELECT status||'|'||(answers->>'timeout-open')||'|'||(submitted_at IS NOT NULL)::text FROM attempts WHERE id='$timeoutAttemptId';"
         Assert-True ($timeoutState -eq 'submitted|Saved before the deadline|true') 'automatic timeout submission preserves the saved response and submission time'
+        $brokenState = Invoke-DbSql -Sql "SELECT status||'|'||(auto_submit_retry_at>now())::text FROM attempts WHERE id='$brokenAttempt';"
+        Assert-True ($brokenState -eq 'working|true') 'a malformed historical attempt is deferred without blocking other submissions'
+        Invoke-DbSql -Sql "UPDATE attempts SET questions=(SELECT questions FROM attempts WHERE id='$timeoutAttemptId'),auto_submit_retry_at=now()-interval '1 second' WHERE id='$brokenAttempt';" | Out-Null
+        for ($poll = 0; $poll -lt 30; $poll++) {
+            $brokenState = Invoke-DbSql -Sql "SELECT status||'|'||(auto_submit_retry_at IS NULL)::text FROM attempts WHERE id='$brokenAttempt';"
+            if ($brokenState -eq 'graded|true') { break }
+            Start-Sleep -Seconds 1
+        }
+        Assert-True ($brokenState -eq 'graded|true') 'a repaired attempt can be automatically submitted on retry'
         $timeoutTeacherAttempt = Invoke-Api -Method GET -Path "/api/v1/attempts/$timeoutAttemptId" -Cookie $teacherCookie
         Assert-Status $timeoutTeacherAttempt 200 'teacher reads the automatically submitted attempt'
         Assert-True ($timeoutTeacherAttempt.Json.grading['timeout-open'].status -eq 'manual') 'timeout submission leaves open response available for manual grading'
