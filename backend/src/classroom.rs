@@ -24,8 +24,11 @@ pub fn routes() -> Router<Arc<App>> {
 }
 
 fn optional_field<T: DeserializeOwned>(body: &Value, key: &str) -> Result<Option<T>> {
+    if !body.is_object() {
+        return Err(bad("请求参数必须为 JSON 对象"));
+    }
     match body.get(key) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(value) => serde_json::from_value(value.clone())
             .map(Some)
             .map_err(|_| bad(&format!("{key} 参数格式无效"))),
@@ -169,8 +172,9 @@ async fn create_invite(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let expiry = optional_field::<chrono::DateTime<chrono::Utc>>(&body, "expires_at")?;
-    let max = optional_field::<i32>(&body, "max_uses")?;
+    let expiry = optional_field::<Option<chrono::DateTime<chrono::Utc>>>(&body, "expires_at")?
+        .flatten();
+    let max = optional_field::<Option<i32>>(&body, "max_uses")?.flatten();
     let approval = optional_field::<bool>(&body, "approval")?.unwrap_or(false);
     if max.is_some_and(|v| v <= 0) {
         return Err(bad("人数上限无效"));
@@ -366,7 +370,10 @@ mod tests {
 
     #[test]
     fn optional_fields_distinguish_omission_from_invalid_types() {
-        assert_eq!(optional_field::<bool>(&json!({}), "archived").unwrap(), None);
+        assert_eq!(
+            optional_field::<bool>(&json!({}), "archived").unwrap(),
+            None
+        );
         assert_eq!(
             optional_field::<bool>(&json!({"archived":false}), "archived").unwrap(),
             Some(false)
@@ -375,12 +382,19 @@ mod tests {
         assert!(optional_field::<i32>(&json!({"max_uses":1.5}), "max_uses").is_err());
         assert!(optional_field::<i32>(&json!({"max_uses":2147483648_i64}), "max_uses").is_err());
         assert_eq!(
-            optional_field::<i32>(&json!({"max_uses":null}), "max_uses").unwrap(),
-            None
+            optional_field::<Option<i32>>(&json!({"max_uses":null}), "max_uses").unwrap(),
+            Some(None)
         );
-        assert!(optional_field::<chrono::DateTime<chrono::Utc>>(
-            &json!({"expires_at":123}), "expires_at"
-        ).is_err());
+        assert!(
+            optional_field::<chrono::DateTime<chrono::Utc>>(
+                &json!({"expires_at":123}),
+                "expires_at"
+            )
+            .is_err()
+        );
+        assert!(optional_field::<bool>(&json!({"approval":null}), "approval").is_err());
+        assert!(optional_field::<String>(&json!({"status":null}), "status").is_err());
+        assert!(optional_field::<i32>(&json!([]), "max_uses").is_err());
         assert!(optional_field::<String>(&json!({"role":true}), "role").is_err());
     }
 }
