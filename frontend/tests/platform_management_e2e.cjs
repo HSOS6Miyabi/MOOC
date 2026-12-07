@@ -299,6 +299,12 @@ async function main(){
  check(await p.getByRole('columnheader',{name:'有效会话',exact:true}).count()===0,'column visibility preference hides session column');
  await p.getByRole('button',{name:'恢复默认列',exact:true}).click();
  await p.getByText('列设置',{exact:true}).click();
+ for(const width of [1024,1280,1440]){
+  await p.setViewportSize({width,height:900});
+  const aligned=await p.locator('.admin-filter-form').evaluate(form=>{const fields=form.querySelector('.admin-filter-fields'),actions=form.querySelector('.admin-filter-actions'),bounds=fields.getBoundingClientRect();const rects=[...fields.querySelectorAll('input,select')].map(el=>el.getBoundingClientRect());return actions.getBoundingClientRect().top>=bounds.bottom&&rects.every(r=>r.left>=bounds.left-1&&r.right<=bounds.right+1&&Math.abs(r.height-44)<=1)&&document.documentElement.scrollWidth<=innerWidth+1;});
+  check(aligned,'admin fields and actions align at '+width+'px');
+  if(width===1280)await capture(p,'admin-filter-alignment-1280');
+ }
  for(const width of [320,390]){
   await p.setViewportSize({width,height:844});
   const filterGeometry=await p.locator('.admin-filter-form').evaluate(form=>{

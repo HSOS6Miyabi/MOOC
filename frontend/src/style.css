@@ -977,3 +977,29 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .ai-heading-actions .icon,.ai-history-actions button{min-width:44px;min-height:44px}
  .ai-history-select strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
 }
+
+/* Keep filtering fields separate from list actions. */
+.admin-filter-form:has(>.admin-filter-fields){display:flex;flex-direction:column;align-items:stretch;gap:12px;min-width:0}
+.admin-filter-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;min-width:0}
+.admin-filter-fields>label{flex:1 1 128px;min-width:0;margin:0;overflow-wrap:anywhere}
+.admin-filter-fields>label:first-child{flex:2 1 200px}
+.admin-filter-fields>label :is(input,select){width:100%;min-width:0;height:44px;min-height:44px;margin-top:6px}
+.admin-filter-actions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;min-width:0}
+.admin-filter-actions>button,.admin-filter-actions .admin-column-picker summary{min-height:44px}
+.admin-filter-actions>.actions{margin:0;justify-content:flex-start}
+.admin-filter-actions .admin-column-picker{align-self:center}
+@media(max-width:760px){
+ .admin-filter-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .admin-filter-fields>label{font-size:13px}
+ .admin-filter-fields>label:first-child,.admin-filter-fields>label:nth-child(even):has(+.admin-sort-field){grid-column:1/-1}
+ .admin-filter-fields>.admin-sort-field{grid-column:1}
+ .admin-filter-fields>.admin-sort-direction{grid-column:2}
+ .admin-filter-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .admin-filter-actions>button,.admin-filter-actions .admin-column-picker summary{min-width:0;padding:9px 6px;font-size:13px;white-space:normal;overflow-wrap:anywhere;text-align:center}
+ .admin-filter-actions>.admin-column-picker{width:100%;min-width:0}
+ .admin-filter-actions>.admin-column-picker[open],.admin-filter-actions>.actions{grid-column:1/-1}
+ .admin-filter-actions>.admin-column-picker[open]>div{position:static;min-width:0;width:100%;margin-top:6px;box-shadow:none}
+ .admin-filter-actions>.actions>button{flex:1 1 auto;min-height:44px}
+ .profile-modal .profile-form .actions:has(>button:nth-child(3):last-child){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.75fr);gap:6px}
+ .profile-modal .profile-form .actions>button{min-width:0;min-height:44px;padding:9px 5px;font-size:13px;white-space:normal;overflow-wrap:anywhere}
+}

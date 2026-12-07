@@ -296,7 +296,9 @@ async (sourcePage, capture = async () => {}) => {
   await descriptionInput.fill(collectionDescription+' updated');
   const saveCollectionResponse=teacher.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===`/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button',{name:'保存集合设置',exact:true}).click();
-  check('editing a published collection preserves publication', (await saveCollectionResponse).status()===200 && await teacher.getByRole('button',{name:'取消发布',exact:true}).isVisible());
+  const savedCollectionStatus=(await saveCollectionResponse).status();
+  await teacher.getByText('设置已保存。',{exact:true}).waitFor();
+  check('editing a published collection preserves publication', savedCollectionStatus===200 && await teacher.getByRole('button',{name:'取消发布',exact:true}).isVisible());
   await teacher.getByRole('button',{name:'集合设置',exact:true}).click();
   await capture(teacher, '09-course-library');
   await teacher.getByRole('button', { name: '返回内容库' }).click();
@@ -387,6 +389,12 @@ async (sourcePage, capture = async () => {}) => {
   }
 
   await teacher.getByRole('button', { name: '我的教学班' }).click();
+  for(const width of [761,1024,1150,1440]){
+    await teacher.setViewportSize({width,height:800});
+    const filters=teacher.locator('.class-directory-filters');await filters.waitFor();
+    check('class directory controls fit and align at '+width+'px',await filters.evaluate(el=>{const r=el.getBoundingClientRect(),fields=[...el.querySelectorAll('input,select')].map(x=>x.getBoundingClientRect());return document.documentElement.scrollWidth<=innerWidth+1&&fields.every(f=>f.left>=r.left-1&&f.right<=r.right+1&&Math.abs(f.height-44)<=1)&&fields.every((f,i)=>fields.slice(i+1).every(g=>Math.abs(f.top-g.top)<2||f.bottom<=g.top+1||g.bottom<=f.top+1));}));
+    if(width===1150)await capture(teacher,'11a-class-directory-intermediate');
+  }
   await teacher.getByRole('button', { name: new RegExp(className) }).click();
   await teacher.setViewportSize({width:390,height:720});
   const classTabs=teacher.getByRole('tablist',{name:'教学班功能',exact:true});
