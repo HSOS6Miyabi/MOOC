@@ -293,9 +293,15 @@ async fn replace_avatar(
     target: Uuid,
     image: Option<(Vec<u8>, Value)>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = if image.is_some() {
+        Some(crate::storage::upload_slot().await?)
+    } else {
+        None
+    };
     let prepared = if let Some((data, metadata)) = image {
         let id = Uuid::new_v4();
         let path = app.storage.allocate(&format!("{id}.avif")).await?;
+        crate::storage::reserve_pending_write(app, &path).await?;
         Some((id, path, data, metadata))
     } else {
         None
@@ -310,22 +316,22 @@ async fn replace_avatar(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(missing)?;
-    let mut stored_path = None;
     let result: Result<Value> = async {
         let avatar = if let Some((id, path, data, metadata)) = prepared {
+            crate::storage::lock_pending_write(&mut tx, &path).await?;
             let remote = app.storage.provider_using(&path, &mut *tx).await?;
-            stored_path = Some(path.clone());
             app.storage
                 .write_typed_resolved(&path, &data, "image/avif", remote)
                 .await?;
             sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,'avatar.avif',$3,'image/avif',$4,'ready',$5)")
                 .bind(id)
                 .bind(target)
-                .bind(path)
+                .bind(&path)
                 .bind(data.len() as i64)
                 .bind(metadata)
                 .execute(&mut *tx)
                 .await?;
+            crate::storage::finish_pending_write(&mut tx, &path).await?;
             Some(id)
         } else {
             None
@@ -361,11 +367,6 @@ async fn replace_avatar(
         }
         Err(error) => {
             let _ = tx.rollback().await;
-            if let Some(path) = stored_path {
-                if let Err(cleanup) = app.storage.remove_file(&path).await {
-                    tracing::warn!(error=?cleanup, "failed to remove uncommitted avatar");
-                }
-            }
             Err(error)
         }
     }
@@ -415,7 +416,7 @@ async fn get_avatar(
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN assets a ON a.id=u.avatar_asset_id WHERE a.id=$1 AND a.owner_id=u.id AND a.recycle_at IS NULL AND a.state='ready' AND a.media_type='image/avif' AND a.metadata->>'purpose'='user_avatar')")
+    let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN assets a ON a.id=u.avatar_asset_id WHERE a.id=$1 AND a.owner_id=u.id AND a.recycle_at IS NULL AND a.state='ready' AND a.media_type IN ('image/avif','image/webp') AND a.metadata->>'purpose'='user_avatar')")
         .bind(id)
         .fetch_one(&app.db)
         .await?;

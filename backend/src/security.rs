@@ -55,8 +55,9 @@ pub async fn class_attachment_limit(app: &App, class: Uuid) -> Result<Option<u64
         "SELECT attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
     )
     .bind(class)
-    .fetch_one(&app.db)
-    .await?;
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)?;
     Ok(value.map(|n| n as u64))
 }
 
@@ -80,7 +81,18 @@ pub async fn scoped_upload_limit(
 ) -> Result<u64> {
     let course = if let Some(class) = class {
         auth::class_access(app, user, class, false).await?;
-        class_attachment_limit(app, class).await?
+        crate::features::require(app, "discussion", Some(class)).await?;
+        let (archived, maximum): (bool, Option<i32>) = sqlx::query_as(
+            "SELECT archived,attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
+        )
+        .bind(class)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(forbidden)?;
+        if archived {
+            return Err(bad("教学班已归档"));
+        }
+        maximum.map(|n| n as u64)
     } else {
         None
     };
@@ -310,7 +322,19 @@ pub async fn load_locked(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Resu
 }
 
 fn decode(value: Value) -> Result<Policy> {
-    serde_json::from_value(value).map_err(|_| bad("安全策略格式无效"))
+    let mut policy: Policy = serde_json::from_value(value).map_err(|_| bad("安全策略格式无效"))?;
+    let mut extensions = Vec::new();
+    for extension in std::mem::take(&mut policy.upload_extensions) {
+        let extension = match extension.as_str() {
+            "jpg" | "jpeg" | "png" | "webp" => "avif".to_owned(),
+            _ => extension,
+        };
+        if !extensions.contains(&extension) {
+            extensions.push(extension);
+        }
+    }
+    policy.upload_extensions = extensions;
+    Ok(policy)
 }
 
 async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
@@ -1142,6 +1166,30 @@ mod tests {
         assert!(p.upload("teacher", "a.pdf", 100).is_err());
         p.login_ip_limit = 0;
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn saved_image_permissions_follow_the_current_upload_format() {
+        let policy =
+            decode(json!({"upload_extensions":["pdf","jpg","jpeg","png","webp"]})).unwrap();
+        assert_eq!(policy.upload_extensions, vec!["pdf", "avif"]);
+        assert!(policy.validate().is_ok());
+        assert!(policy.asset_upload("student", "photo.avif", 100).is_ok());
+        assert!(policy.upload("teacher", "photo.png", 100).is_err());
+
+        let restricted = decode(json!({"upload_extensions":["pdf"]})).unwrap();
+        assert_eq!(restricted.upload_extensions, vec!["pdf"]);
+        assert!(
+            restricted
+                .asset_upload("student", "photo.avif", 100)
+                .is_err()
+        );
+        assert!(
+            decode(json!({"upload_extensions":[]}))
+                .unwrap()
+                .upload_extensions
+                .is_empty()
+        );
     }
 
     #[test]

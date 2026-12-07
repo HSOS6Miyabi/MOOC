@@ -53,7 +53,7 @@ DELETE /classes/{class}/teaching-drafts/{draft}|Move an unapplied draft to the r
 POST /classes/{class}/teaching-drafts/{draft}/apply|Apply a reviewed draft to its target; confirm the changes first|confirmed:boolean!,version:integer!,collection_id:uuid,chapter:string,title:string|
 GET /collections|List accessible shared content collections. Specify page_size (1-500) and follow next_offset until null for large directories; omit page_size for the complete list.||include_deleted:boolean,class_id:uuid,page_size:integer,offset:integer
 POST /collections|Create a shared content collection|name:string!,kind:string!,description:string|
-PATCH /collections/{id}|Update or delete/restore a shared collection. For updates supply the current name and publication state.|name:string,description:string,published:boolean,deleted:boolean|
+PATCH /collections/{id}|Update supplied collection settings or delete/restore a shared collection. Omitted settings are preserved.|name:string,description:string,published:boolean,deleted:boolean|
 GET /collections/{id}/collaborators|List collection collaborators||
 POST /collections/{id}/collaborators|Add or remove a collection collaborator by username|username:string!,remove:boolean|
 GET /collections/{id}/items|List content items and revisions available in the selected context||class_id:uuid,include_deleted:boolean
@@ -61,7 +61,7 @@ POST /collections/{id}/items|Create a content item. Upload referenced assets fir
 PATCH /collections/{id}/items/{item}|Update a content item or delete/restore it; preserve fields for a full edit|title:string,kind:string,description:string,body_markdown:string,asset_id:uuid,subtitle_asset_id:uuid,chapter:string,position:integer,reading_seconds:integer,completion_ratio:number,deleted:boolean|
 GET /collections/{id}/items/{item}/revisions|Read a content item's revision history||
 GET /classes/{id}/collections|List collections linked to a teaching class||
-POST /classes/{id}/collections|Link or update a shared collection in a class|collection_id:uuid!,position:integer,open_at:datetime,allow_download:boolean|
+POST /classes/{id}/collections|Link or update a shared collection in a class; omitted settings are preserved and null open_at clears its opening time|collection_id:uuid!,position:integer,open_at:nullabledatetime,allow_download:boolean|
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
 GET /assets/recycle|List files in the accessible recycle bin. Set page_size to paginate and use next_offset for the next request.||page_size:integer,offset:integer

@@ -1,6 +1,14 @@
 # 测试记录
 
-更新时间：2026-12-06（UTC）。
+更新时间：2026-12-07（UTC）。
+
+## 后端审查 PR #106 验证（2026-12-07 UTC）
+
+[PR #106](https://github.com/HSOS6Miyabi/MOOC/pull/106)：审查源提交 `78ecf64eb058e73228d8b7b931943ddb6d3a7dca`，目标 `master` 提交 `b530ab4ff05dddca0c09c0a2ae273ffb1ca370e4`，三项工作流实际 checkout 的 PR 测试合并提交均为 `adb37aa6fc17a5d5ff2590f82ac1fd552ffc8d93`。
+
+- [完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590272)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590290)、[实际 S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590526/attempts/2)均为 `completed / success`。完整 CI 的 Full validation 通过；构建与单元测试日志记录 90 项 Rust 测试通过、0 项失败，Docker Hub 发布步骤按 PR 流程跳过。
+- 附件保留专项在 PostgreSQL 中执行迁移与回归 SQL，共享引用、历史记录、到期、恢复、权限、依赖、删除队列及管理专项检查通过。
+- 实际 S3 首次运行在浏览器依赖安装阶段取消，仅重试一次；[重试任务日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590526/job/146968471418) 显示 90 项 Rust 单元测试全部通过，并确认 `Unavailable provider cleanup is deferred without blocking healthy upload expiry.` 与 `Discussion attachment upload respects feature controls and archived classes.` 两项关键回归通过。真实 S3 并发会话、分片上传、重定向、提供商切换、授权、HEAD/Range、对象删除及回收保留均通过；浏览器桌面与移动端、真实 multipart PUT / direct GET、附件设置、超限拒绝、实际 AVIF 和视频上传、讨论发布、题目持久化及响应式布局检查通过。
 
 ## 考核统计与资源清理专项（2026-12-05）
 

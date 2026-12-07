@@ -499,8 +499,10 @@ fn restrict_classes(spec: &mut Value, memberships: &[Value]) {
         });
 }
 
-pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
+pub async fn for_account(app: &App, user: &auth::User, headers: &HeaderMap) -> Result<Value> {
     crate::integration::require_staff(user)?;
+    let read_only = headers.contains_key("authorization")
+        && crate::integration::token_read_only(app, headers).await?;
     let mut spec = for_role(&user.platform_role);
     let branding = crate::branding::load(app).await?;
     let title = branding["api_title"].as_str().unwrap_or("智慧课程平台 API");
@@ -532,7 +534,8 @@ pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
         "SELECT jsonb_build_object('class_id',m.class_id,'role',m.role,'enabled_modules',
             (SELECT COALESCE(jsonb_agg(key),'[]'::jsonb) FROM unnest($2::text[]) AS modules(key)
              WHERE feature_enabled(key,m.class_id)))
-         FROM members m WHERE m.user_id=$1 AND m.status='active' ORDER BY m.class_id",
+         FROM members m JOIN classes c ON c.id=m.class_id
+         WHERE m.user_id=$1 AND m.status='active' AND c.deleted_at IS NULL ORDER BY m.class_id",
     )
     .bind(user.id)
     .bind(&keys)
@@ -541,11 +544,18 @@ pub async fn for_account(app: &App, user: &auth::User) -> Result<Value> {
     if user.platform_role != "admin" {
         restrict_classes(&mut spec, &classes);
     }
-    spec["x-smartcourse-access"] = json!({"platform_role":user.platform_role,"all_classes":user.platform_role=="admin","active_memberships":classes});
+    if read_only {
+        spec["paths"].as_object_mut().unwrap().retain(|_, methods| {
+            let operations = methods.as_object_mut().unwrap();
+            operations.retain(|method, _| method == "get" || method == "head");
+            !operations.is_empty()
+        });
+    }
+    spec["x-smartcourse-access"] = json!({"platform_role":user.platform_role,"all_classes":user.platform_role=="admin","active_memberships":classes,"read_only":read_only});
     Ok(spec)
 }
 
 pub async fn document(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    Ok(Json(for_account(&app, &user).await?))
+    Ok(Json(for_account(&app, &user, &headers).await?))
 }

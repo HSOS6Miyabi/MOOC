@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import urllib.error
@@ -95,6 +96,157 @@ def operations(spec):
     return {op["operationId"] for methods in spec["paths"].values() for op in methods.values()}
 
 
+def verify_image_upgrade(teacher, teacher_cookie, student_cookie, admin_cookie,
+                         teacher_token, classroom, collection_id, storage):
+    # Use the same bytes a previously deployed WebP encoder stored.
+    brand_data = base64.b64decode("UklGRh4AAABXRUJQVlA4TBEAAAAvH8AHAAdQpl40r/+BiOh/AAA=")
+    avatar_data = base64.b64decode(
+        "UklGRi4AAABXRUJQVlA4TCIAAAAv/8F/AAdQpl40r/8BgUCyv/cMRfQ/4z//+c9//vOf//wf"
+    )
+    brand_value = "data:image/webp;base64," + base64.b64encode(brand_data).decode()
+    photo_id, avatar_id = [str(uuid.uuid4()) for _ in range(2)]
+    photo_path, avatar_path = storage / (photo_id + ".webp"), storage / (avatar_id + ".webp")
+    old_runtime = sql("SELECT value::text FROM system_settings WHERE key='runtime'")
+    old_security = sql("SELECT value::text FROM system_settings WHERE key='security'")
+    item_id = question_id = comment_id = None
+
+    def replace_settings(key, value):
+        if not value:
+            sql(f"DELETE FROM system_settings WHERE key='{key}'")
+            return
+        encoded = value.replace("'", "''")
+        sql(f"INSERT INTO system_settings(key,value) VALUES('{key}','{encoded}'::jsonb) "
+            "ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value")
+
+    def image_response(path, expected, cookie=None):
+        headers = {"Cookie":"smartcourse_session="+cookie} if cookie else {}
+        with urllib.request.urlopen(urllib.request.Request(ROOT+path, headers=headers), timeout=20) as response:
+            check(response.headers.get_content_type() == "image/webp", "stored WebP response MIME")
+            check(response.read() == expected, "stored WebP bytes preserved")
+
+    try:
+        runtime = json.loads(old_runtime or "{}")
+        runtime.update(SITE_LOGO=brand_value, SITE_FAVICON=brand_value)
+        replace_settings("runtime", json.dumps(runtime))
+        branding = request("GET", "/auth/branding", 200)
+        for name in ("logo", "favicon"):
+            check(branding[name+"_mime_type"] == "image/webp", name + " preserves stored media type")
+            url = branding[name+"_url"]
+            check(url.startswith("/api/v1/auth/branding/"), name + " remains available")
+            image_response(url.removeprefix("/api/v1"), brand_data)
+        server = rpc(teacher_token, "initialize", {
+            "protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"upgrade-test","version":"1"}
+        })["result"]["serverInfo"]
+        check(server["icons"][0]["mimeType"] == "image/webp", "MCP advertises the actual logo media type")
+
+        security = json.loads(old_security or "{}")
+        security["upload_extensions"] = ["pdf", "jpg", "jpeg", "png", "webp"]
+        replace_settings("security", json.dumps(security))
+        policy = request("GET", "/admin/security/policy", 200, cookie=admin_cookie)
+        check(policy["upload_extensions"] == ["pdf", "avif"], "stored upload policy preserves image permission")
+        request("POST", "/storage/uploads", 200, cookie=teacher_cookie, data={"name":"new.avif","size":100})
+        request("POST", "/storage/uploads", 400, cookie=teacher_cookie, data={"name":"new.webp","size":100})
+        updated = dict(policy, upload_max_mib=policy["upload_max_mib"]-1 if policy["upload_max_mib"]>1 else 2)
+        check(request("PATCH", "/admin/security/policy", 200, cookie=admin_cookie,
+                      data={"previous":policy,"policy":updated}) == updated,
+              "administrator can edit an upgraded upload policy")
+        security["upload_extensions"] = ["pdf"]
+        replace_settings("security", json.dumps(security))
+        request("POST", "/storage/uploads", 400, cookie=teacher_cookie, data={"name":"new.avif","size":100})
+        replace_settings("security", old_security)
+
+        photo_path.write_bytes(brand_data)
+        avatar_path.write_bytes(avatar_data)
+        sql(f"""
+            INSERT INTO assets(id,owner_id,name,path,media_type,size,metadata) VALUES
+                ('{photo_id}','{teacher}','existing.webp','{photo_id}.webp','image/webp',{len(brand_data)},'{{"width":32,"height":32}}'),
+                ('{avatar_id}','{teacher}','avatar.webp','{avatar_id}.webp','image/webp',{len(avatar_data)},'{{"width":512,"height":512,"purpose":"user_avatar"}}');
+            UPDATE users SET avatar_asset_id='{avatar_id}' WHERE id='{teacher}';
+        """)
+        image_response("/avatars/"+avatar_id, avatar_data, student_cookie)
+        request("GET", "/avatars/"+avatar_id, 401)
+        item_path = "/collections/"+collection_id+"/items"
+        item = {"title":"Existing course image","kind":"content",
+                "body_markdown":f"![Existing image](/api/v1/assets/{photo_id})"}
+        item_id = request("POST", item_path, 200, cookie=teacher_cookie, data=item)["id"]
+        item["title"] = "Updated course image"
+        request("PATCH", item_path+"/"+item_id, 200, cookie=teacher_cookie, data=item)
+        check(sql(f"SELECT count(*) FROM item_images WHERE item_id='{item_id}' AND asset_id='{photo_id}'") == "1",
+              "course edit preserves existing WebP reference")
+
+        question_path = "/classes/"+classroom+"/questions"
+        question = {"type":"open","prompt":"Existing image","attachments":[{"id":photo_id}]}
+        question_id = request("POST", question_path, 200, cookie=teacher_cookie, data=question)["id"]
+        question["prompt"] = "Updated existing image"
+        request("PATCH", question_path+"/"+question_id, 200, cookie=teacher_cookie, data=question)
+        check(sql(f"SELECT spec->'attachments'->0->>'media_type' FROM question_bank WHERE id='{question_id}'") == "image/webp",
+              "question edit preserves existing WebP reference")
+
+        comment_path = "/classes/"+classroom+"/comments"
+        comment = {"body":"Existing discussion image","images":[photo_id]}
+        comment_id = request("POST", comment_path, 200, cookie=teacher_cookie, data=comment)["id"]
+        comment["body"] = "Updated discussion image"
+        request("PATCH", comment_path+"/"+comment_id, 200, cookie=teacher_cookie, data=comment)
+        check(sql(f"SELECT count(*) FROM comment_images WHERE comment_id='{comment_id}' AND asset_id='{photo_id}'") == "1",
+              "discussion edit preserves existing WebP reference")
+    finally:
+        replace_settings("runtime", old_runtime)
+        replace_settings("security", old_security)
+        if comment_id:
+            sql(f"DELETE FROM comment_images WHERE comment_id='{comment_id}'; DELETE FROM comments WHERE id='{comment_id}';")
+        if question_id:
+            sql(f"DELETE FROM question_bank WHERE id='{question_id}';")
+        if item_id:
+            sql(f"DELETE FROM item_revision_images WHERE item_id='{item_id}'; DELETE FROM item_images WHERE item_id='{item_id}'; "
+                f"DELETE FROM item_revisions WHERE item_id='{item_id}'; DELETE FROM items WHERE id='{item_id}';")
+        sql(f"UPDATE users SET avatar_asset_id=NULL WHERE id='{teacher}' AND avatar_asset_id='{avatar_id}';"
+            f"DELETE FROM assets WHERE id IN ('{photo_id}','{avatar_id}');")
+        photo_path.unlink(missing_ok=True)
+        avatar_path.unlink(missing_ok=True)
+
+
+def verify_legacy_question_attachments(owner, classroom, teacher_cookie, student_cookie):
+    assessment_asset, bank_asset, private_asset = [str(uuid.uuid4()) for _ in range(3)]
+    bad_exam, good_exam, bad_bank, good_bank = [str(uuid.uuid4()) for _ in range(4)]
+    created = []
+    asset_ids = ",".join(f"'{asset}'" for asset in (assessment_asset, bank_asset, private_asset))
+    bank_path = "/classes/" + classroom + "/questions"
+    sql(f"""
+        INSERT INTO assets(id,owner_id,name,path,media_type,size,state)
+        SELECT id,'{owner}','historic.txt',id::text||'.txt','text/plain',10,'ready'
+        FROM unnest(ARRAY[{asset_ids}]::uuid[]) AS x(id);
+        INSERT INTO assessments(id,class_id,title,mode,questions) VALUES
+            ('{bad_exam}','{classroom}','Legacy malformed assessment','homework','{{}}'),
+            ('{good_exam}','{classroom}','Legacy assessment attachment','homework',
+             jsonb_build_array(jsonb_build_object('id','old','type','open','prompt','Legacy question',
+              'attachments',jsonb_build_array(jsonb_build_object('id','{assessment_asset}')))));
+        INSERT INTO question_bank(id,class_id,spec) VALUES
+            ('{bad_bank}','{classroom}','{{"attachments":null}}'),
+            ('{good_bank}','{classroom}',jsonb_build_object('id','{good_bank}','type','open','prompt','Legacy bank question',
+             'attachments',jsonb_build_array(jsonb_build_object('id','{bank_asset}'))));
+    """)
+    try:
+        for asset in (assessment_asset, bank_asset):
+            path = "/assets/" + asset + "/metadata"
+            request("GET", path, 200, cookie=teacher_cookie)
+            request("GET", path, 403, cookie=student_cookie)
+            result = request("POST", bank_path, 200, cookie=teacher_cookie,
+                             data={"type":"open","prompt":"Reuse historical attachment",
+                                   "attachments":[{"id":asset}]})
+            created.append(result["id"])
+            check(result["spec"]["attachments"][0]["id"] == asset,
+                  "historical malformed JSON does not prevent authorized attachment reuse")
+        request("GET", "/assets/" + private_asset + "/metadata", 403, cookie=teacher_cookie)
+        request("POST", bank_path, 403, cookie=teacher_cookie,
+                data={"type":"open","prompt":"Unrelated attachment","attachments":[{"id":private_asset}]})
+    finally:
+        all_bank = ",".join(f"'{value}'" for value in (bad_bank, good_bank, *created))
+        sql(f"DELETE FROM question_bank WHERE id IN ({all_bank});"
+            f"DELETE FROM assessments WHERE id IN ('{bad_exam}','{good_exam}');"
+            f"DELETE FROM assets WHERE id IN ({asset_ids});")
+
+
 def main():
     suffix = uuid.uuid4().hex
     teacher, student, outsider = [str(uuid.uuid4()) for _ in range(3)]
@@ -144,6 +296,9 @@ def main():
         request("DELETE", "/integrations/tokens/" + teacher_key_id, 404, cookie=outsider_cookie)
         request("POST", "/integrations/tokens", 403, token=teacher_token, data={"name":"nested"})
         request("GET", "/admin/users", 403, token=teacher_token)
+        request("HEAD", "/classes", 200, token=teacher_token)
+        request("HEAD", "/admin/users", 403, token=teacher_token)
+        request("HEAD", "/admin/users", 200, token=admin_token)
         request("GET", "/admin/users", 200, token=admin_token)
         request("GET", "/admin/runtime-settings", 200, token=admin_token)
         request("GET", "/admin/runtime-settings", 403, token=teacher_token)
@@ -185,6 +340,23 @@ def main():
         check("Workflows" in guide["text"], "AI-readable workflow guide")
         schema = rpc(teacher_token, "resources/read", {"uri":"smartcourse://openapi"})["result"]["contents"][0]
         check(operations(json.loads(schema["text"])) == operations(teacher_spec), "MCP and OpenAPI share operation catalog")
+        sql(f"UPDATE integration_tokens SET read_only=true WHERE id='{teacher_key_id}'")
+        try:
+            readonly = request("GET", "/openapi.json", 200, token=teacher_token)
+            check(readonly["x-smartcourse-access"]["read_only"], "read-only credential is identified")
+            check(all(set(methods) <= {"get", "head"} for methods in readonly["paths"].values()),
+                  "read-only OpenAPI excludes write operations")
+            readonly_tools = rpc(teacher_token, "tools/list")["result"]["tools"]
+            check(readonly_tools and all(tool["annotations"]["readOnlyHint"] for tool in readonly_tools),
+                  "read-only MCP excludes write tools")
+            schema = rpc(teacher_token, "resources/read", {"uri":"smartcourse://openapi"})["result"]["contents"][0]
+            check(operations(json.loads(schema["text"])) == operations(readonly), "read-only MCP resource matches OpenAPI")
+            check("post" in request("GET", "/openapi.json", 200, cookie=teacher_cookie)["paths"]["/classes"],
+                  "a read-only token does not restrict its owner's browser session")
+            call(teacher_token, "post_classes", {"body":{"name":"must not exist"}}, 403)
+            request("POST", "/classes", 403, token=teacher_token, data={"name":"must not exist"})
+        finally:
+            sql(f"UPDATE integration_tokens SET read_only=false WHERE id='{teacher_key_id}'")
         check(rpc(teacher_token, "missing")["error"]["code"] == -32601, "unknown RPC method")
         check(request("POST", "/mcp", 200, token=teacher_token, raw=b"{")["error"]["code"] == -32700, "malformed JSON")
         call(teacher_token, "get_admin_users", {}, 403)
@@ -206,6 +378,15 @@ def main():
         check("patch_classes_id_features" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "class student cannot discover feature management tools")
         sql(f"UPDATE members SET role='teacher' WHERE class_id='{classroom}' AND user_id='{teacher}'")
         check("get_classes_id_members" in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "restored class role restores management tools")
+        sql(f"UPDATE classes SET archived=true,deleted_at=now() WHERE id='{classroom}'")
+        try:
+            deleted_spec = request("GET", "/openapi.json", 200, token=teacher_token)
+            check(not deleted_spec["x-smartcourse-access"]["active_memberships"], "deleted classroom excluded from membership discovery")
+            check("/classes/{id}/members" not in deleted_spec["paths"], "deleted classroom excluded from API operations")
+            check("get_classes_id_members" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "deleted classroom excluded from MCP tools")
+            request("GET", "/classes/"+classroom, 403, token=teacher_token)
+        finally:
+            sql(f"UPDATE classes SET deleted_at=NULL,archived=false WHERE id='{classroom}'")
         try:
             request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":False})
             local_spec = request("GET", "/openapi.json", 200, token=teacher_token)
@@ -220,15 +401,50 @@ def main():
         finally:
             request("PATCH", "/admin/features", 200, token=admin_token, data={"discussion":True})
             request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":True})
+        # Malformed JSON must return a client error before mutating a question.
+        bank_path = "/classes/" + classroom + "/questions"
+        for invalid in ([], "not an object", 123, True):
+            request("POST", bank_path, 400, cookie=teacher_cookie, data=invalid)
+            request("PATCH", bank_path + "/" + str(uuid.uuid4()), 400,
+                    cookie=teacher_cookie, data=invalid)
+        request("GET", bank_path, 200, cookie=teacher_cookie)
+        verify_legacy_question_attachments(outsider, classroom, teacher_cookie, student_cookie)
         collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}})
         collection_id = collection["id"]
         call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})
         call(teacher_token, "post_classes_id_collections", {"path":{"id":classroom},"body":{"collection_id":collection_id}})
+        if len(sys.argv) > 2:
+            verify_image_upgrade(teacher, teacher_cookie, student_cookie, admin_cookie,
+                                 teacher_token, classroom, collection_id, Path(sys.argv[2]))
         call(teacher_token, "post_classes_class_faq", {"path":{"class":classroom},"body":{"question":"What is MCP?","answer":"A protocol.","keywords":"MCP","published":False}})
         call(teacher_token, "get_classes_class_faq", {"path":{"class":classroom}})
         request("PATCH", "/classes/" + classroom + "/settings", 200, token=teacher_token,
                 data={"name":"REST update","description":"REST and MCP use the same API","archived":False})
         check(call(teacher_token, "get_classes_id", {"path":{"id":classroom}})["name"] == "REST update", "REST and MCP share business state")
+        # Completed upload retries must not return a URL to a recycled asset.
+        proxy_id, direct_id = [str(uuid.uuid4()) for _ in range(2)]
+        sql(f"""
+            INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
+                ('{proxy_id}','{teacher}','audit.pdf','{proxy_id}.pdf','application/pdf',10),
+                ('{direct_id}','{teacher}','audit.pdf','{direct_id}.pdf','application/pdf',10);
+            INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,state,asset_id)
+                VALUES ('{proxy_id}','{teacher}','audit.pdf',10,8388608,1,'completed','{proxy_id}');
+            INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,asset_id,completed)
+                VALUES ('{direct_id}','{teacher}','{direct_id}.pdf','audit','audit.pdf',10,'{direct_id}',true);
+        """)
+        try:
+            for prefix, upload_id in (("/uploads/", proxy_id), ("/storage/uploads/", direct_id)):
+                check(request("GET", prefix+upload_id, 200, cookie=teacher_cookie)["asset_id"] == upload_id,
+                      "completed upload status identifies live asset")
+                check(request("POST", prefix+upload_id+"/complete", 200, cookie=teacher_cookie, data={})["id"] == upload_id,
+                      "completion retry returns live asset")
+            sql(f"UPDATE assets SET recycle_at=now(),purge_after=now()+interval '1 day' WHERE id IN ('{proxy_id}','{direct_id}')")
+            for prefix, upload_id in (("/uploads/", proxy_id), ("/storage/uploads/", direct_id)):
+                request("GET", prefix+upload_id, 404, cookie=teacher_cookie)
+                request("POST", prefix+upload_id+"/complete", 404, cookie=teacher_cookie, data={})
+        finally:
+            sql(f"DELETE FROM uploads WHERE id='{proxy_id}'; DELETE FROM storage_uploads WHERE id='{direct_id}';"
+                f"DELETE FROM assets WHERE id IN ('{proxy_id}','{direct_id}');")
         # Platform role changes revoke existing credentials. New credentials use the current role.
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"admin","confirm_username":"int-teacher-"+suffix})
         request("GET", "/admin/users", 401, token=teacher_token)

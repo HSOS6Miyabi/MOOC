@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = sys.argv[1].rstrip("/") + "/api/v1"
 DATABASE = os.environ["DATABASE_URL"]
@@ -66,6 +67,48 @@ def create_account(admin, label, role):
 def login(name, password=PASSWORD, expected=200):
     return call("POST", "/auth/local", body={"username": name, "password": password},
                 expected=expected, return_cookie=expected == 200)
+
+
+def verify_login_capacity(admin, account, user_id, other_account):
+    locker = subprocess.Popen(
+        ["psql", DATABASE, "-X", "-Atq", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+    )
+    try:
+        locker.stdin.write(f"BEGIN; SELECT id FROM users WHERE id='{user_id}' FOR UPDATE;\n")
+        locker.stdin.flush()
+        check(locker.stdout.readline().strip() == user_id, "account row locked for concurrent login test")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            pending = [pool.submit(login, account, "incorrect", 403) for _ in range(4)]
+            try:
+                for _ in range(80):
+                    waiters = int(sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query='SELECT enabled FROM users WHERE id=$1 FOR UPDATE'"))
+                    if waiters >= 4:
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError("four login requests did not reach the locked account")
+                login(other_account, PASSWORD, 429)
+                check(call("GET", "/me", admin)["user"]["platform_role"] == "admin",
+                      "ordinary authenticated requests remain available while password operations wait")
+            finally:
+                locker.stdin.write("ROLLBACK;\n")
+                locker.stdin.flush()
+            for future in pending:
+                future.result(timeout=30)
+        check(sql(f"SELECT failed_attempts FROM local_credentials WHERE login_name='{account}'") == "4",
+              "concurrent login failures are recorded without exceeding the password concurrency limit")
+        login(account)
+        check(sql(f"SELECT failed_attempts FROM local_credentials WHERE login_name='{account}'") == "0",
+              "successful login clears failed attempts after contention")
+    finally:
+        locker.stdin.close()
+        try:
+            locker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            locker.kill()
+            locker.wait()
+        locker.stdout.close()
 
 
 def scoped_authorization(admin):
@@ -165,6 +208,7 @@ def main():
     _, dc = login(name_dup)
     check(call("GET", "/me", tc)["user"]["id"] == teacher, "local teacher authentication")
     check(call("GET", "/auth/options")["local"], "local login option")
+    verify_login_capacity(admin, name_s, student, name_dup)
     call("GET", "/admin/reports", sc, expected=403)
     call("GET", "/course-templates", sc, expected=403)
     call("POST", "/admin/local-accounts", sc,

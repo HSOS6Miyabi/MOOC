@@ -16,6 +16,7 @@ fn field_type(kind: &str) -> Value {
         "nullableuuid" => json!({"type":"string","format":"uuid","nullable":true}),
         "nullableinteger" => json!({"type":"integer","nullable":true}),
         "datetime" => json!({"type":"string","format":"date-time"}),
+        "nullabledatetime" => json!({"type":"string","format":"date-time","nullable":true}),
         "object" => json!({"type":"object","additionalProperties":true}),
         "array" => json!({"type":"array","items":{}}),
         "uuidarray" => json!({"type":"array","items":{"type":"string","format":"uuid"}}),

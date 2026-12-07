@@ -380,6 +380,26 @@ def verify_attachment_limits():
         assert attachment["size"] == 2*mib and attachment["media_type"] == "text/plain"
         session = call("/storage/uploads", "POST", dict(scope, name="in-flight.txt", size=2*mib), "student")
         assert session["mode"] == "s3"
+        for disabled in ("feature", "archive"):
+            try:
+                if disabled == "feature":
+                    call(course + "/features", "PATCH", {"discussion": False})
+                    expected = 403
+                else:
+                    call(course + "/settings", "PATCH", {"name": "Attachment limit test", "archived": True})
+                    expected = 400
+                for path in ["/uploads", "/storage/uploads"]:
+                    call(path, "POST", dict(scope, name="blocked.txt", size=3), "student", expected)
+                call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=expected,
+                     files={"file": ("blocked.txt", b"abc")})
+                call(f"/storage/uploads/{session['id']}/parts/0", "POST", {}, "student", expected)
+                finish(session, "student", expected=expected)
+            finally:
+                if disabled == "feature":
+                    call(course + "/features", "PATCH", {"discussion": True})
+                else:
+                    call(course + "/settings", "PATCH", {"name": "Attachment limit test", "archived": False})
+        print("Discussion attachment upload respects feature controls and archived classes.")
         teacher_asset = call("/assets", "POST", files={"file": ("question.txt", b"a" * (mib+1))})
         spec = {"type": "open", "prompt": "Explain", "points": 10,
                 "attachment_max_mib": 1, "attachments": [{"id": teacher_asset["id"], "size": 1}]}
@@ -568,9 +588,26 @@ def main():
     # Saved retention settings apply to both direct and server-side upload sessions.
     call("/admin/runtime-settings", "PATCH", {"values": {"UPLOAD_SESSION_RETENTION_HOURS": 1}}, "admin")
     stale = begin("stale-runtime.txt", b"old upload")
-    sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale['id']}'")
-    wait_for("configured S3 upload session retention",
-             lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+    unavailable_provider, unavailable_session = str(uuid.uuid4()), str(uuid.uuid4())
+    sql(f"""
+        BEGIN;
+        INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download)
+        SELECT '{unavailable_provider}','Unavailable cleanup fixture','http://127.0.0.1:1',bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download
+        FROM storage_providers WHERE id='{b["id"]}';
+        INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,updated_at)
+        VALUES('{unavailable_session}','{users["teacher"]}','s3/{unavailable_provider}/{unavailable_session}.txt',
+               'unavailable','unavailable.txt',3,now()-interval '3 hours');
+        UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale["id"]}';
+        COMMIT;
+    """)
+    try:
+        wait_for("configured S3 upload session retention",
+                 lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+        assert sql(f"SELECT (cleanup_retry_at>now())::text FROM storage_uploads WHERE id='{unavailable_session}'") == "true"
+        print("Unavailable provider cleanup is deferred without blocking healthy upload expiry.")
+    finally:
+        sql(f"DELETE FROM storage_uploads WHERE id='{unavailable_session}';"
+            f"DELETE FROM storage_providers WHERE id='{unavailable_provider}';")
     # The API and media worker intentionally have different local storage roots.
     activate(None)
     abandoned = call("/uploads", "POST", {"name": "abandoned.txt", "size": 3})
