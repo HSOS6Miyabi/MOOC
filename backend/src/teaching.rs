@@ -429,10 +429,10 @@ async fn apply(
         json!({"kind":"questions","ids":ids})
     } else {
         let collection = id(&body, "collection_id")?;
-        // Check collection write access on the same transaction before adding a shared resource.
-        let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE c.id=$1 AND cc.class_id=$2 AND NOT c.deleted AND ($4 OR c.owner_id=$3 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$3)))")
-            .bind(collection).bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_one(&mut *tx).await?;
-        if !allowed {
+        // Lock the collection while checking permissions and assigning the next position.
+        let allowed: Option<Uuid> = sqlx::query_scalar("SELECT c.id FROM collections c JOIN class_collections cc ON cc.collection_id=c.id WHERE c.id=$1 AND cc.class_id=$2 AND NOT c.deleted AND ($4 OR c.owner_id=$3 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$3)) FOR NO KEY UPDATE OF c FOR SHARE OF cc")
+            .bind(collection).bind(class).bind(user.id).bind(user.platform_role=="admin").fetch_optional(&mut *tx).await?;
+        if allowed.is_none() {
             return Err(forbidden());
         }
         // A learning report may contain internal aggregate results. Keep it in the workbench.
@@ -440,11 +440,23 @@ async fn apply(
             return Err(bad("学情报告仅供教师编辑与导出"));
         }
         let item_body = json!({"kind":"content","body_markdown":text,"chapter":body["chapter"]});
-        let chapter = crate::content::item_location(&app, collection, &item_body).await?;
-        let images = crate::content::validate_images(&app, &user, collection, &item_body).await?;
+        let chapter = crate::content::item_location_on(&mut *tx, collection, &item_body).await?;
+        let images =
+            crate::content::validate_images_on(&mut *tx, &user, collection, &item_body).await?;
+        let position: Option<i32> =
+            sqlx::query_scalar("SELECT max(position) FROM items WHERE collection_id=$1 AND NOT deleted")
+                .bind(collection)
+                .fetch_one(&mut *tx)
+                .await?;
+        let position = match position {
+            Some(value) => value
+                .checked_add(1)
+                .ok_or_else(|| bad("排序值已达到上限，请先调整现有课程条目的排序"))?,
+            None => 0,
+        };
         let item = Uuid::new_v4();
-        sqlx::query("INSERT INTO items(id,collection_id,title,kind,body_markdown,chapter,position) VALUES($1,$2,$3,'content',$4,$5,COALESCE((SELECT max(position)+1 FROM items WHERE collection_id=$2 AND NOT deleted),0))")
-            .bind(item).bind(collection).bind(data["title"].as_str().unwrap_or("")).bind(text).bind(chapter).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO items(id,collection_id,title,kind,body_markdown,chapter,position) VALUES($1,$2,$3,'content',$4,$5,$6)")
+            .bind(item).bind(collection).bind(data["title"].as_str().unwrap_or("")).bind(text).bind(chapter).bind(position).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(item).execute(&mut *tx).await?;
         crate::content::insert_item_images(&mut tx, item, &images).await?;
         json!({"kind":"content","collection_id":collection,"id":item})

@@ -593,7 +593,7 @@ async fn stream_message(
     Json(body): Json<Value>,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     let user = auth::current(&app, &headers).await?;
-    let Json(value) = message(State(app.clone()), headers, Path(id), Json(body)).await?;
+    let Json(value) = message(State(app.clone()), headers.clone(), Path(id), Json(body)).await?;
     let message_id = value["id"].clone();
     let sources = value["sources"].clone();
     let content = value["content"].as_str().unwrap_or("").to_string();
@@ -616,12 +616,15 @@ async fn stream_message(
             .data(json!({"id":message_id}).to_string()),
     );
     let stream = stream::unfold(
-        (events.into_iter(), app, user),
-        |(mut events, app, user)| async move {
-            if permitted(&app, &user).await.is_err() {
+        (events.into_iter(), app, headers, user.id),
+        |(mut events, app, headers, user_id)| async move {
+            let user = auth::current(&app, &headers).await.ok()?;
+            if user.id != user_id || permitted(&app, &user).await.is_err() {
                 return None;
             }
-            events.next().map(|event| (Ok(event), (events, app, user)))
+            events
+                .next()
+                .map(|event| (Ok(event), (events, app, headers, user_id)))
         },
     );
     Ok(Sse::new(stream))
