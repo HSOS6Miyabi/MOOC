@@ -131,7 +131,16 @@ async fn main() -> anyhow::Result<()> {
             ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")),
         )
         .layer(axum::middleware::from_fn(browser_isolation))
-        .layer(TraceLayer::new_for_http());
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &axum::extract::Request| {
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(axum::extract::MatchedPath::as_str)
+                    .unwrap_or("unmatched");
+                tracing::debug_span!("http_request", method = %request.method(), route, version = ?request.version())
+            }),
+        );
     let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:3000".into());
     tracing::info!(%address, "SmartCourse is ready");
     let listener = tokio::net::TcpListener::bind(address).await?;
