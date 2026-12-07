@@ -164,7 +164,8 @@ impl FileStorage {
         key: &str,
         size: u64,
     ) -> io::Result<LocalFile> {
-        self.materialize_remote_checked(provider, key, Some(size)).await
+        self.materialize_remote_checked(provider, key, Some(size))
+            .await
     }
 
     async fn materialize_remote_checked(
@@ -187,7 +188,10 @@ impl FileStorage {
         let mut response = provider.get(key, None).await?;
         if let (Some(expected), Some(actual)) = (expected, response.content_length()) {
             if actual != expected {
-                return Err(io::Error::new(ErrorKind::InvalidData, "S3 object size changed"));
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "S3 object size changed",
+                ));
             }
         }
         let mut received = 0_u64;
@@ -200,12 +204,18 @@ impl FileStorage {
                 .checked_add(chunk.len() as u64)
                 .ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "S3 object size overflow"))?;
             if expected.is_some_and(|size| received > size) {
-                return Err(io::Error::new(ErrorKind::InvalidData, "S3 object size changed"));
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "S3 object size changed",
+                ));
             }
             file.write_all(&chunk).await?;
         }
         if expected.is_some_and(|size| received != size) {
-            return Err(io::Error::new(ErrorKind::InvalidData, "S3 object size changed"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "S3 object size changed",
+            ));
         }
         file.flush().await?;
         drop(file);
@@ -344,7 +354,9 @@ mod tests {
             direct_download: false,
             student_direct_download: false,
         };
-        let file = storage.materialize_remote_exact(&provider, "file.txt", 3).await?;
+        let file = storage
+            .materialize_remote_exact(&provider, "file.txt", 3)
+            .await?;
         assert_eq!(fs::read(file.path()).await?, b"abc");
         drop(file);
         for _ in 0..2 {

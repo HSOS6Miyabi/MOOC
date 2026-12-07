@@ -370,7 +370,9 @@ async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
         let ready: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND state='ready' AND recycle_at IS NULL AND media_type='video/mp4' AND metadata->>'compatibility'='true' AND metadata->>'source_asset_id'=$2)")
             .bind(asset).bind(id.to_string()).fetch_one(&app.db).await?;
         if ready {
-            return Ok(json!({"status":"ready","asset_id":asset,"url":format!("/api/v1/assets/{asset}")}));
+            return Ok(
+                json!({"status":"ready","asset_id":asset,"url":format!("/api/v1/assets/{asset}")}),
+            );
         }
     }
     let job:Option<Value>=sqlx::query_scalar("SELECT jsonb_build_object('status',status,'error',error) FROM jobs WHERE kind='video' AND payload->>'source_asset_id'=$1 AND payload#>>'{options,compatibility}'='true' ORDER BY (status IN ('queued','running')) DESC,created_at DESC,id DESC LIMIT 1")

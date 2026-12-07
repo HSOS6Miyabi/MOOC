@@ -222,11 +222,12 @@ async fn update(
         check(&p).await?;
     }
     let mut tx = app.db.begin().await?;
-    let current: Provider = sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(missing)?;
+    let current: Provider =
+        sqlx::query_as("SELECT * FROM storage_providers WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(missing)?;
     if current != original {
         return Err(crate::domain::Error(
             StatusCode::CONFLICT,
