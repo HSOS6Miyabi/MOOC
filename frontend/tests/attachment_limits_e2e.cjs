@@ -40,6 +40,14 @@ async function capture(page,element,name){
    const r=node.getBoundingClientRect();
    return r.width>0&&r.height>0&&(r.left<root.left-1||r.right>root.right+1);
   }).map(node=>node.getAttribute('aria-label')||node.textContent||node.tagName);
+  for(const card of el.querySelectorAll('.question-attachment-editor .image-list>div')){
+   const name=card.querySelector('span').getBoundingClientRect(),remove=card.querySelector('button').getBoundingClientRect();
+   if(name.right>remove.left-4||remove.width<32||remove.height<32)invalid.push('question attachment name and remove button');
+  }
+  for(const name of el.querySelectorAll('.discussion-file span')){
+   const height=parseFloat(getComputedStyle(name).lineHeight);
+   if(name.getBoundingClientRect().height>height*3+1)invalid.push('discussion attachment name exceeds three lines');
+  }
   return {viewport:innerWidth,documentWidth:document.documentElement.scrollWidth,left:root.left,right:root.right,invalid};
  });
  assert(geometry.documentWidth<=geometry.viewport+1&&geometry.left>=-1&&geometry.right<=geometry.viewport+1&&geometry.invalid.length===0,'Attachment controls fit viewport: '+JSON.stringify(geometry));

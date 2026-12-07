@@ -86,7 +86,10 @@ async function main(){
   await page.getByAltText('站点 Logo预览',{exact:true}).waitFor();
   await page.locator('#runtime-SITE_FAVICON').setInputFiles({name:'favicon.webp',mimeType:'image/webp',buffer:Buffer.from(images.icon.split(',')[1],'base64')});
   await page.getByAltText('浏览器标签页图标预览',{exact:true}).waitFor();
+  const saveResponse=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname==='/api/v1/admin/runtime-settings');
   await page.getByRole('button',{name:'保存运行配置',exact:true}).click();
+  const saved=await saveResponse;
+  assert.equal(saved.status(),200,'Save AVIF branding: '+(await saved.text()).slice(0,300));
   await page.getByText('运行配置已保存。',{exact:true}).waitFor();
   await page.waitForFunction(title=>document.title===title,config.SITE_BROWSER_TITLE);
   check(await page.locator('.desktop-brand').innerText()===config.SITE_NAME,'saved site name updates current desktop');
