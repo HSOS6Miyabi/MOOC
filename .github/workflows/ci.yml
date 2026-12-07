@@ -223,7 +223,7 @@ jobs:
           path: frontend/dist
           key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
       - name: Verify public knowledge-space geometry and PDF text cache
-        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs frontend/tests/pdf_text_cache.test.mjs
+        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs frontend/tests/pdf_text_cache.test.mjs frontend/tests/media_compression.test.mjs
       - name: Validate deployment configuration
         env:
           POSTGRES_PASSWORD: compose-config-validation-password

@@ -255,7 +255,7 @@ def main():
     check(sql(f"SELECT user_id FROM mfa_factors WHERE id='{factor}'") == duplicate, "account merge preserves enrolled MFA factor")
     sql(f"DELETE FROM mfa_factors WHERE id='{factor}'")
     avatar = str(uuid.uuid4())
-    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES('{avatar}','{duplicate}','avatar.webp','avatar-fixture/{avatar}','image/webp','ready','{{\"purpose\":\"user_avatar\"}}'); UPDATE users SET avatar_asset_id='{avatar}' WHERE id='{duplicate}'")
+    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES('{avatar}','{duplicate}','avatar.avif','avatar-fixture/{avatar}','image/avif','ready','{{\"purpose\":\"user_avatar\"}}'); UPDATE users SET avatar_asset_id='{avatar}' WHERE id='{duplicate}'")
     call("POST", "/admin/identity-merge", admin, {"source_id": duplicate, "target_id": student, "confirm": True})
     call("GET", "/me", dc, expected=401)
     call("GET", "/me", sc, expected=401)

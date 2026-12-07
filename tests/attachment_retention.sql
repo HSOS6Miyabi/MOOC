@@ -257,7 +257,7 @@ BEGIN
     END IF;
     -- A current user avatar remains a live attachment, and replacing it releases its reference.
     INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata,created_at)
-    VALUES(v_avatar,v_student,'avatar.webp','retention/'||v_avatar::text,'image/webp','ready','{"purpose":"user_avatar"}',v_now-interval '100 days');
+    VALUES(v_avatar,v_student,'avatar.avif','retention/'||v_avatar::text,'image/avif','ready','{"purpose":"user_avatar"}',v_now-interval '100 days');
     UPDATE users SET avatar_asset_id=v_avatar WHERE id=v_student;
     PERFORM maintain_asset_retention(24,90);
     IF NOT EXISTS(SELECT 1 FROM assets WHERE id=v_avatar AND recycle_at IS NULL) THEN
