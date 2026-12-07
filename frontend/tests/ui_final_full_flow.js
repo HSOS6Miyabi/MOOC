@@ -225,16 +225,26 @@ async (sourcePage, capture = async () => {}) => {
   const revisionThreeResponse = await revisionThreePromise;
   await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
 
+  const revisionPath = '**/api/v1/collections/*/items/*/revisions';
+  await teacher.route(revisionPath, route => route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'修订历史读取失败'})}), {times:1});
   await lessonRow().getByRole('button', { name: '修订历史' }).click();
+  const revisionDialog=teacher.getByRole('dialog',{name:'修订历史',exact:true});
+  await revisionDialog.getByRole('alert').waitFor();
+  await revisionDialog.getByRole('button',{name:'重新加载',exact:true}).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('修订 3 · 当前版本') && document.body.innerText.includes('修订 2') && document.body.innerText.includes('修订 1'));
   await capture(teacher, '07-revision-history');
-  const revisionHistoryText = await lessonRow().innerText();
+  const revisionHistoryText = await revisionDialog.innerText();
   check('revision history records all three lesson revisions',
     revisionTwoResponse.status() === 200 && revisionThreeResponse.status() === 200 &&
     revisionHistoryText.includes('修订 3 · 当前版本') && revisionHistoryText.includes('修订 2') && revisionHistoryText.includes('修订 1'),
     { revisionHistoryText });
-  await lessonRow().getByText('修订 1', { exact: true }).click();
-  await lessonRow().locator('details[open]').getByRole('button', { name: '在编辑器中恢复此版本' }).click();
+  const revisionViewport=teacher.viewportSize();
+  await teacher.setViewportSize({width:393,height:852});
+  await revisionDialog.getByText('修订 1', { exact: true }).click();
+  check('revision history is contained in the mobile viewport',await revisionDialog.evaluate(dialog=>{const rect=dialog.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth+1&&rect.bottom<=innerHeight+1&&dialog.scrollWidth<=dialog.clientWidth+1;}));
+  await capture(teacher,'07-revision-history-mobile');
+  if(revisionViewport)await teacher.setViewportSize(revisionViewport);
+  await revisionDialog.locator('details[open]').getByRole('button', { name: '在编辑器中恢复此版本' }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   const restoredRevisionText = await teacher.locator('[aria-label="editable markdown"]').evaluate(element =>
     'value' in element ? element.value : element.innerText
