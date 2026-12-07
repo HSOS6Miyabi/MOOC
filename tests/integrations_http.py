@@ -144,6 +144,9 @@ def main():
         request("DELETE", "/integrations/tokens/" + teacher_key_id, 404, cookie=outsider_cookie)
         request("POST", "/integrations/tokens", 403, token=teacher_token, data={"name":"nested"})
         request("GET", "/admin/users", 403, token=teacher_token)
+        request("HEAD", "/classes", 200, token=teacher_token)
+        request("HEAD", "/admin/users", 403, token=teacher_token)
+        request("HEAD", "/admin/users", 200, token=admin_token)
         request("GET", "/admin/users", 200, token=admin_token)
         request("GET", "/admin/runtime-settings", 200, token=admin_token)
         request("GET", "/admin/runtime-settings", 403, token=teacher_token)
@@ -185,6 +188,23 @@ def main():
         check("Workflows" in guide["text"], "AI-readable workflow guide")
         schema = rpc(teacher_token, "resources/read", {"uri":"smartcourse://openapi"})["result"]["contents"][0]
         check(operations(json.loads(schema["text"])) == operations(teacher_spec), "MCP and OpenAPI share operation catalog")
+        sql(f"UPDATE integration_tokens SET read_only=true WHERE id='{teacher_key_id}'")
+        try:
+            readonly = request("GET", "/openapi.json", 200, token=teacher_token)
+            check(readonly["x-smartcourse-access"]["read_only"], "read-only credential is identified")
+            check(all(set(methods) <= {"get", "head"} for methods in readonly["paths"].values()),
+                  "read-only OpenAPI excludes write operations")
+            readonly_tools = rpc(teacher_token, "tools/list")["result"]["tools"]
+            check(readonly_tools and all(tool["annotations"]["readOnlyHint"] for tool in readonly_tools),
+                  "read-only MCP excludes write tools")
+            schema = rpc(teacher_token, "resources/read", {"uri":"smartcourse://openapi"})["result"]["contents"][0]
+            check(operations(json.loads(schema["text"])) == operations(readonly), "read-only MCP resource matches OpenAPI")
+            check("post" in request("GET", "/openapi.json", 200, cookie=teacher_cookie)["paths"]["/classes"],
+                  "a read-only token does not restrict its owner's browser session")
+            call(teacher_token, "post_classes", {"body":{"name":"must not exist"}}, 403)
+            request("POST", "/classes", 403, token=teacher_token, data={"name":"must not exist"})
+        finally:
+            sql(f"UPDATE integration_tokens SET read_only=false WHERE id='{teacher_key_id}'")
         check(rpc(teacher_token, "missing")["error"]["code"] == -32601, "unknown RPC method")
         check(request("POST", "/mcp", 200, token=teacher_token, raw=b"{")["error"]["code"] == -32700, "malformed JSON")
         call(teacher_token, "get_admin_users", {}, 403)
@@ -206,6 +226,15 @@ def main():
         check("patch_classes_id_features" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "class student cannot discover feature management tools")
         sql(f"UPDATE members SET role='teacher' WHERE class_id='{classroom}' AND user_id='{teacher}'")
         check("get_classes_id_members" in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "restored class role restores management tools")
+        sql(f"UPDATE classes SET archived=true,deleted_at=now() WHERE id='{classroom}'")
+        try:
+            deleted_spec = request("GET", "/openapi.json", 200, token=teacher_token)
+            check(not deleted_spec["x-smartcourse-access"]["active_memberships"], "deleted classroom excluded from membership discovery")
+            check("/classes/{id}/members" not in deleted_spec["paths"], "deleted classroom excluded from API operations")
+            check("get_classes_id_members" not in {t["name"] for t in rpc(teacher_token, "tools/list")["result"]["tools"]}, "deleted classroom excluded from MCP tools")
+            request("GET", "/classes/"+classroom, 403, token=teacher_token)
+        finally:
+            sql(f"UPDATE classes SET deleted_at=NULL,archived=false WHERE id='{classroom}'")
         try:
             request("PATCH", "/classes/"+classroom+"/features", 200, token=teacher_token, data={"discussion":False})
             local_spec = request("GET", "/openapi.json", 200, token=teacher_token)
@@ -229,6 +258,30 @@ def main():
         request("PATCH", "/classes/" + classroom + "/settings", 200, token=teacher_token,
                 data={"name":"REST update","description":"REST and MCP use the same API","archived":False})
         check(call(teacher_token, "get_classes_id", {"path":{"id":classroom}})["name"] == "REST update", "REST and MCP share business state")
+        # Completed upload retries must not return a URL to a recycled asset.
+        proxy_id, direct_id = [str(uuid.uuid4()) for _ in range(2)]
+        sql(f"""
+            INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
+                ('{proxy_id}','{teacher}','audit.pdf','{proxy_id}.pdf','application/pdf',10),
+                ('{direct_id}','{teacher}','audit.pdf','{direct_id}.pdf','application/pdf',10);
+            INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,state,asset_id)
+                VALUES ('{proxy_id}','{teacher}','audit.pdf',10,8388608,1,'completed','{proxy_id}');
+            INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,asset_id,completed)
+                VALUES ('{direct_id}','{teacher}','{direct_id}.pdf','audit','audit.pdf',10,'{direct_id}',true);
+        """)
+        try:
+            for prefix, upload_id in (("/uploads/", proxy_id), ("/storage/uploads/", direct_id)):
+                check(request("GET", prefix+upload_id, 200, cookie=teacher_cookie)["asset_id"] == upload_id,
+                      "completed upload status identifies live asset")
+                check(request("POST", prefix+upload_id+"/complete", 200, cookie=teacher_cookie, data={})["id"] == upload_id,
+                      "completion retry returns live asset")
+            sql(f"UPDATE assets SET recycle_at=now(),purge_after=now()+interval '1 day' WHERE id IN ('{proxy_id}','{direct_id}')")
+            for prefix, upload_id in (("/uploads/", proxy_id), ("/storage/uploads/", direct_id)):
+                request("GET", prefix+upload_id, 404, cookie=teacher_cookie)
+                request("POST", prefix+upload_id+"/complete", 404, cookie=teacher_cookie, data={})
+        finally:
+            sql(f"DELETE FROM uploads WHERE id='{proxy_id}'; DELETE FROM storage_uploads WHERE id='{direct_id}';"
+                f"DELETE FROM assets WHERE id IN ('{proxy_id}','{direct_id}');")
         # Platform role changes revoke existing credentials. New credentials use the current role.
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"admin","confirm_username":"int-teacher-"+suffix})
         request("GET", "/admin/users", 401, token=teacher_token)
