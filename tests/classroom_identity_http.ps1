@@ -281,6 +281,14 @@ COMMIT;
     $archiveClass = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "Integration Updated $suffix"; description = 'Updated by test'; archived = $true }
     Assert-Status $archiveClass 200 'teacher archives a teaching class'
     Assert-True ($archiveClass.Json.archived -eq $true) 'class archive flag is persisted'
+    $partialSettings = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "Renamed $suffix" }
+    Assert-Status $partialSettings 200 'renaming an archived class succeeds'
+    Assert-True ($partialSettings.Json.archived -eq $true -and $partialSettings.Json.description -eq 'Updated by test') 'omitted settings preserve archive status and description'
+    $invalidSettings = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/settings" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = 'Invalid change'; archived = 'false' }
+    Assert-Status $invalidSettings 400 'invalid archive state is rejected'
+    $unchangedSettings = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $teacherCookie
+    Assert-Status $unchangedSettings 200 'class remains readable after an invalid update'
+    Assert-True ((Invoke-DbSql -Sql "SELECT name || ':' || archived::text FROM classes WHERE id='$classAId';") -eq "Renamed ${suffix}:true") 'invalid update leaves class settings unchanged'
     $archivedDetail = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $teacherCookie
     Assert-Status $archivedDetail 200 'archived class history remains readable'
     $archivedMembers = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie
@@ -301,6 +309,9 @@ COMMIT;
 
     $memberAdd = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = 'pending' }
     Assert-Status $memberAdd 200 'teacher can create a pending membership'
+    $invalidMemberStatus = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $applicantName; role = 'student'; status = $true }
+    Assert-Status $invalidMemberStatus 400 'non-string membership status is rejected'
+    Assert-True ((Invoke-DbSql -Sql "SELECT status FROM members WHERE class_id='$classAId' AND user_id='$applicantId';") -eq 'pending') 'invalid status cannot approve a pending member'
     $pendingList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $applicantCookie
     Assert-Status $pendingList 200 'pending user class list'
     Assert-True (@($pendingList.Json.items | Where-Object id -eq $classAId).Count -eq 0) 'pending membership is excluded from the class list'
@@ -316,6 +327,12 @@ COMMIT;
     $approvedList = Invoke-Api -Method GET -Path '/api/v1/classes' -Cookie $applicantCookie
     Assert-True (@($approvedList.Json.items | Where-Object id -eq $classAId).Count -eq 1) 'approved member can see the class'
 
+    $inviteCountBefore = Invoke-DbSql -Sql "SELECT count(*) FROM invites WHERE class_id='$classAId';"
+    foreach ($invalidInviteBody in @(@{ max_uses = '2' }, @{ max_uses = 1.5 }, @{ max_uses = 2147483648 }, @{ expires_at = 123 }, @{ approval = 'true' })) {
+        $invalidInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $invalidInviteBody
+        Assert-Status $invalidInvite 400 'malformed invitation fields are rejected'
+    }
+    Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM invites WHERE class_id='$classAId';") -eq $inviteCountBefore) 'invalid invitations do not create records'
     $capacityInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ max_uses = 2; approval = $false }
     Assert-Status $capacityInvite 200 'teacher can create an invite link'
     $capacityToken = [string]$capacityInvite.Json.token
@@ -388,6 +405,9 @@ COMMIT;
     $disabledInvite = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/invites" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ approval = $false }
     Assert-Status $disabledInvite 200 'teacher can create an invite for deactivation'
     $disabledToken = [string]$disabledInvite.Json.token
+    $invalidToggle = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/invites/$disabledToken" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ enabled = 'false' }
+    Assert-Status $invalidToggle 400 'invalid invitation state is rejected'
+    Assert-True ((Invoke-DbSql -Sql "SELECT enabled FROM invites WHERE token='$disabledToken';") -eq 't') 'invalid state leaves the invitation enabled'
     $disabled = Invoke-Api -Method PATCH -Path "/api/v1/classes/$classAId/invites/$disabledToken" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ enabled = $false }
     Assert-Status $disabled 200 'teacher can deactivate an invite'
     $disabledJoin = Invoke-Api -Method POST -Path "/api/v1/join/$disabledToken" -Cookie $studentCookie -Origin $script:AllowedOrigin
