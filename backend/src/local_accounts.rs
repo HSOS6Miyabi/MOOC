@@ -58,13 +58,26 @@ fn new_password(body: &Value) -> Result<String> {
     Ok(password.to_owned())
 }
 
-async fn password_work(password: String, existing: Option<String>) -> Result<(bool, String)> {
-    let permit = PASSWORD_WORK.try_acquire().map_err(|_| {
+type PasswordPermit = Arc<tokio::sync::SemaphorePermit<'static>>;
+
+fn password_permit() -> Result<PasswordPermit> {
+    PASSWORD_WORK.try_acquire().map(Arc::new).map_err(|_| {
         Error(
             StatusCode::TOO_MANY_REQUESTS,
             "登录请求较多，请稍后重试".into(),
         )
-    })?;
+    })
+}
+
+async fn password_work(password: String, existing: Option<String>) -> Result<(bool, String)> {
+    password_work_reserved(password, existing, password_permit()?).await
+}
+
+async fn password_work_reserved(
+    password: String,
+    existing: Option<String>,
+    permit: PasswordPermit,
+) -> Result<(bool, String)> {
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<(bool, String)> {
         let _permit = permit;
         let count = NonZeroU32::new(ITERATIONS).unwrap();
@@ -183,6 +196,7 @@ async fn login(
     if password.is_empty() || password.len() > 1024 {
         return Err(forbidden());
     }
+    let permit = password_permit()?;
     let policy = crate::security::load(&app).await?;
     let mut tx = app.db.begin().await?;
     let candidate: Option<Uuid> =
@@ -204,13 +218,14 @@ async fn login(
         .bind(&name).fetch_optional(&mut *tx).await?;
     let Some((user_id, hash, locked)) = row else {
         tx.rollback().await?;
-        let _ = password_work(password.to_owned(), None).await?;
+        let _ = password_work_reserved(password.to_owned(), None, permit).await?;
         return Err(forbidden());
     };
     if locked || candidate != Some(user_id) {
         return Err(forbidden());
     }
-    let (valid, _) = password_work(password.to_owned(), Some(hash)).await?;
+    let (valid, _) =
+        password_work_reserved(password.to_owned(), Some(hash), permit.clone()).await?;
     if !valid {
         sqlx::query("UPDATE local_credentials SET failed_attempts=CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END, locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=8 THEN now()+interval '10 minutes' ELSE NULL END WHERE login_name=$1")
             .bind(&name).execute(&mut *tx).await?;
@@ -292,6 +307,7 @@ async fn change(
         return Err(forbidden());
     }
     let replacement = new_password(&body)?;
+    let permit = password_permit()?;
     let mut tx = app.db.begin().await?;
     let enabled: Option<bool> =
         sqlx::query_scalar("SELECT enabled FROM users WHERE id=$1 FOR UPDATE")
@@ -309,13 +325,16 @@ async fn change(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(forbidden)?;
-    if !password_work(previous.to_owned(), Some(hash)).await?.0 {
+    if !password_work_reserved(previous.to_owned(), Some(hash), permit.clone())
+        .await?
+        .0
+    {
         sqlx::query("UPDATE local_credentials SET failed_attempts=CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END, locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=8 THEN now()+interval '10 minutes' ELSE NULL END WHERE login_name=$1")
             .bind(&name).execute(&mut *tx).await?;
         tx.commit().await?;
         return Err(forbidden());
     }
-    let (_, hash) = password_work(replacement, None).await?;
+    let (_, hash) = password_work_reserved(replacement, None, permit.clone()).await?;
     sqlx::query("UPDATE local_credentials SET password_hash=$2,failed_attempts=0,locked_until=NULL,updated_at=now() WHERE login_name=$1")
         .bind(&name).bind(hash).execute(&mut *tx).await?;
     revoke_access(&mut tx, actor.id).await?;
