@@ -348,7 +348,8 @@ async fn update(
         let descriptor = field(key).ok_or(bad("未知配置项"))?;
         let value = if descriptor["kind"] == "brand_image" {
             let runtime = load(&app).await?;
-            let permit = crate::assets::image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
+            let permit =
+                crate::assets::image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
             let value = value.clone();
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;

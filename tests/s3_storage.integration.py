@@ -338,6 +338,72 @@ def missing_object(bucket, key):
     return False
 
 
+def verify_attachment_limits():
+    class_id = str(uuid.uuid4())
+    outsider = str(uuid.uuid4())
+    sql(f"INSERT INTO classes(id,owner_id,name) VALUES('{class_id}','{users['teacher']}','Attachment limit test'),('{outsider}','{users['teacher']}','Other class');"
+        f"INSERT INTO members(class_id,user_id,role,status) VALUES('{class_id}','{users['teacher']}','teacher','active'),('{class_id}','{users['student']}','student','active');")
+    original = call("/admin/security/policy", who="admin")
+    policy = dict(original, upload_max_mib=10)
+    call("/admin/security/policy", "PATCH", {"previous": original, "policy": policy}, "admin")
+    course = f"/classes/{class_id}"
+    comments = course + "/comments"
+    scope = {"discussion_class_id": class_id}
+    session = None
+    mib = 1024 * 1024
+    try:
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 2}, "student", 403)
+        for invalid in [0, -1, 8193, 1.5, "2"]:
+            call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": invalid}, expected=400)
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 2})
+        assert call(course, who="student")["upload_max_mib"] == 10
+        assert call(comments, who="student")["attachment_max_bytes"] == 2 * mib
+        for path in ["/uploads", "/storage/uploads"]:
+            call(path, "POST", dict(scope, name="large.txt", size=2*mib+1), "student", 413)
+            call(path, "POST", dict(scope, name="small.txt", size=3, discussion_class_id=outsider), "student", 403)
+        call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=413,
+             files={"file": ("large.txt", b"x" * (2*mib+1))})
+        call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=400,
+             files={"file": ("bad.avif", b"invalid avif", "image/avif")})
+        original_png = io.BytesIO()
+        Image.new("RGB", (12, 8), (20, 100, 180)).save(original_png, "PNG")
+        for path in ["/assets", "/assets?discussion_class_id=" + class_id]:
+            call(path, "POST", who="teacher", expected=400,
+                 files={"file": ("image.png", original_png.getvalue(), "image/png")})
+        call("/storage/uploads", "POST", {"name": "image.webp", "size": 1}, expected=400)
+        student_asset = call("/assets?discussion_class_id=" + class_id, "POST", who="student",
+                             files={"file": ("boundary.txt", b"a" * (2*mib))})
+        assert student_asset["size"] == 2*mib
+        comment = call(comments, "POST", {"body": "Attachment", "images": [student_asset["id"]]}, "student")
+        listed = call(comments, who="teacher")["items"]
+        attachment = next(c for c in listed if c["id"] == comment["id"])["images"][0]
+        assert attachment["size"] == 2*mib and attachment["media_type"] == "text/plain"
+        session = call("/storage/uploads", "POST", dict(scope, name="in-flight.txt", size=2*mib), "student")
+        assert session["mode"] == "s3"
+        teacher_asset = call("/assets", "POST", files={"file": ("question.txt", b"a" * (mib+1))})
+        spec = {"type": "open", "prompt": "Explain", "points": 10,
+                "attachment_max_mib": 1, "attachments": [{"id": teacher_asset["id"], "size": 1}]}
+        call(course + "/questions", "POST", spec, expected=413)
+        spec["attachment_max_mib"] = 2
+        question = call(course + "/questions", "POST", spec)
+        assert question["spec"]["attachments"][0]["size"] == mib+1
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 1})
+        call(f"/storage/uploads/{session['id']}/parts/0", "POST", {}, "student", 413)
+        finish(session, "student", expected=413)
+        call(comments, "POST", {"body": "Too large", "images": [student_asset["id"]]}, "student", 400)
+        call(course + "/questions", "POST", spec, expected=413)
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 20})
+        assert call(comments, who="student")["attachment_max_bytes"] == 10*mib
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": None})
+        assert call(course, who="student")["attachment_max_mib"] is None
+        assert call(comments, who="student")["attachment_max_bytes"] == 10*mib
+        print("Attachment policies: inherited bounds, permissions, AVIF-only input, in-flight sessions, discussion and question references passed.")
+    finally:
+        if session:
+            call("/storage/uploads/" + session["id"], "DELETE", who="student")
+        call("/admin/security/policy", "PATCH", {"previous": policy, "policy": original}, "admin")
+
+
 def main():
     for bucket in ["smartcourse-a", "smartcourse-b", "smartcourse-ui"]:
         s3.create_bucket(Bucket=bucket)
@@ -446,6 +512,7 @@ def main():
     download(paginated_asset, paginated_content)
     print("S3 multipart pagination: three pages read; signing needs one bounded listing")
     activate(b["id"])
+    verify_attachment_limits()
     second_data = b"proxy upload to second provider"
     second = call("/assets", "POST", files={"file": ("proxy.txt", second_data)})
     assert stored(second).startswith("s3/" + b["id"] + "/")

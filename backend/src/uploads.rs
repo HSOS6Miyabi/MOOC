@@ -228,14 +228,13 @@ async fn chunk(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
-    let class: Option<Uuid> = sqlx::query_scalar(
-        "SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2",
-    )
-    .bind(id)
-    .bind(user.id)
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(forbidden)?;
+    let class: Option<Uuid> =
+        sqlx::query_scalar("SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query(
@@ -298,14 +297,13 @@ async fn complete(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
-    let class: Option<Uuid> = sqlx::query_scalar(
-        "SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2",
-    )
-    .bind(id)
-    .bind(user.id)
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(forbidden)?;
+    let class: Option<Uuid> =
+        sqlx::query_scalar("SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")

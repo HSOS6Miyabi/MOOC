@@ -854,6 +854,12 @@ jobs:
           cat .local/browser-vite.log || true
           cat .local/ai-mock.log || true
           exit 1
+      - name: Verify AVIF encoding and browser capability detection
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+        run: node frontend/tests/avif_e2e.cjs
       - name: Verify promotional homepage and authentication entry
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
