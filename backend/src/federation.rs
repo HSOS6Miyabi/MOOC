@@ -234,18 +234,7 @@ async fn update(
 }
 
 fn client() -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20));
-    if let Ok(path) = std::env::var("IDENTITY_CA_FILE") {
-        let pem = std::fs::read(path).map_err(anyhow::Error::from)?;
-        let certificate = reqwest::Certificate::from_pem(&pem).map_err(anyhow::Error::from)?;
-        builder = builder.add_root_certificate(certificate);
-    }
-    builder
-        .build()
-        .map_err(anyhow::Error::from)
-        .map_err(Into::into)
+    crate::identity::http_client(Duration::from_secs(20))
 }
 
 async fn discovery(http: &reqwest::Client, settings: &Value) -> Result<Value> {
@@ -258,10 +247,8 @@ async fn discovery(http: &reqwest::Client, settings: &Value) -> Result<Value> {
         ))
         .send()
         .await
-        .map_err(anyhow::Error::from)?
-        .error_for_status()
-        .map_err(anyhow::Error::from)?;
-    let data: Value = response.json().await.map_err(anyhow::Error::from)?;
+        .map_err(crate::identity::upstream_error)?;
+    let data = crate::identity::identity_json(response).await?;
     if data["issuer"].as_str() != Some(issuer) {
         return Err(bad("OIDC Issuer 与发现文档不一致"));
     }
@@ -296,16 +283,12 @@ async fn test(
     } else {
         let http = client()?;
         let info = discovery(&http, &source.settings).await?;
-        let keys: Value = http
+        let response = http
             .get(required(&info, "jwks_uri")?)
             .send()
             .await
-            .map_err(anyhow::Error::from)?
-            .error_for_status()
-            .map_err(anyhow::Error::from)?
-            .json()
-            .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(crate::identity::upstream_error)?;
+        let keys = crate::identity::identity_json(response).await?;
         if !keys["keys"]
             .as_array()
             .is_some_and(|k| k.iter().any(|v| v["kty"] == "RSA"))
@@ -540,26 +523,18 @@ async fn callback(
             |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
         request = request.basic_auth(encode(client_id), Some(encode(secret)));
     }
-    let token: Value = request
+    let response = request
         .form(&form)
         .send()
         .await
-        .map_err(anyhow::Error::from)?
-        .error_for_status()
-        .map_err(anyhow::Error::from)?
-        .json()
-        .await
-        .map_err(anyhow::Error::from)?;
-    let keys: Value = http
+        .map_err(crate::identity::upstream_error)?;
+    let token = crate::identity::identity_json(response).await?;
+    let response = http
         .get(required(&info, "jwks_uri")?)
         .send()
         .await
-        .map_err(anyhow::Error::from)?
-        .error_for_status()
-        .map_err(anyhow::Error::from)?
-        .json()
-        .await
-        .map_err(anyhow::Error::from)?;
+        .map_err(crate::identity::upstream_error)?;
+    let keys = crate::identity::identity_json(response).await?;
     let claims = validate_token(
         required(&token, "id_token")?,
         &keys,

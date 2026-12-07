@@ -100,10 +100,7 @@ async fn apply(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let row = access(&app, &user, id).await?;
-    if row.get::<String, _>("status") == "working" {
-        return Err(bad("学生仍在作答"));
-    }
+    let access = access(&app, &user, id).await?;
     let weight = body["weight"]
         .as_f64()
         .ok_or(bad("请输入质量审阅计分权重"))?;
@@ -122,6 +119,15 @@ async fn apply(
     let quality_score = report["score"].as_f64().ok_or(bad("质量审阅分数无效"))?;
     if !quality_score.is_finite() || !(0.0..=100.0).contains(&quality_score) {
         return Err(bad("质量审阅分数无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query("SELECT status,questions,grading FROM attempts WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(missing)?;
+    if row.get::<String, _>("status") == "working" {
+        return Err(bad("学生仍在作答"));
     }
     let questions: Value = row.get("questions");
     let question = questions
@@ -160,9 +166,8 @@ async fn apply(
     entry["score"] = json!(combined);
     entry["manual_override"] = json!(true);
 
-    let mut tx = app.db.begin().await?;
     assessment::update_grade(&mut tx, id, &grading).await?;
-    let class_id: Uuid = row.get("class_id");
+    let class_id: Uuid = access.get("class_id");
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'quality_grade_applied',$4)")
         .bind(Uuid::new_v4())
         .bind(user.id)

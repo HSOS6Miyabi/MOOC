@@ -101,11 +101,11 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
     if !question.is_object() {
         return Err(bad("题目必须是对象"));
     }
-    if question["id"].as_str().is_none() {
+    if question["id"].is_null() {
         question["id"] = json!(Uuid::new_v4());
     }
     let id = crate::domain::required(question, "id")?;
-    if id.len() > 100 {
+    if question["id"].as_str() != Some(id) || id.len() > 100 {
         return Err(bad("题目编号过长"));
     }
     crate::domain::required(question, "prompt")?;
@@ -175,6 +175,9 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
             for option in options {
                 let id = crate::domain::required(option, "id")?;
                 crate::domain::required(option, "text")?;
+                if option["id"].as_str() != Some(id) {
+                    return Err(bad("选项编号不能包含首尾空白字符"));
+                }
                 if !ids.insert(id.to_string()) {
                     return Err(bad("选项编号重复"));
                 }
@@ -295,6 +298,12 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                     || classes
                         .iter()
                         .any(|v| !v.as_str().is_some_and(java_identifier))
+                    || classes
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        != classes.len()
                 {
                     return Err(bad("JUnit 测试类无效"));
                 }
@@ -356,7 +365,8 @@ pub fn validate_files(value: &Value) -> Result<()> {
     let mut names = BTreeSet::new();
     for file in files {
         let name = crate::domain::required(file, "name")?;
-        if !name.ends_with(".java")
+        if file["name"].as_str() != Some(name)
+            || !name.ends_with(".java")
             || name.len() > 240
             || name.contains('\\')
             || name.split('/').any(|s| {
@@ -491,6 +501,31 @@ fn validate_config(config: &Value, mode: &str) -> Result<()> {
     if !config.is_object() {
         return Err(bad("考试配置无效"));
     }
+    for key in [
+        "shuffle_questions",
+        "shuffle_options",
+        "single_session",
+        "disable_copy_paste",
+        "require_fullscreen",
+        "restrict_browser",
+        "release_scores",
+        "allow_late",
+    ] {
+        if !config[key].is_null() && !config[key].is_boolean() {
+            return Err(bad("考试开关必须为布尔值"));
+        }
+    }
+    for key in ["duration_minutes", "max_attempts", "random_count"] {
+        if !config[key].is_null() && config[key].as_i64().is_none() {
+            return Err(bad("作答时长、次数和随机抽题数量必须为整数"));
+        }
+    }
+    if config["random_count"]
+        .as_i64()
+        .is_some_and(|v| !(1..=200).contains(&v))
+    {
+        return Err(bad("随机抽题数量无效"));
+    }
     let opens = timestamp(config, "opens_at")?;
     let closes = timestamp(config, "closes_at")?;
     if opens.zip(closes).is_some_and(|(a, b)| a >= b) {
@@ -517,10 +552,10 @@ fn validate_config(config: &Value, mode: &str) -> Result<()> {
     if !(1..=1000).contains(&tries) {
         return Err(bad("作答次数无效"));
     }
-    if let Some(policy) = config["score_policy"].as_str() {
-        if !["highest", "latest"].contains(&policy) {
-            return Err(bad("成绩选取策略无效"));
-        }
+    if !config["score_policy"].is_null()
+        && !matches!(config["score_policy"].as_str(), Some("highest" | "latest"))
+    {
+        return Err(bad("成绩选取策略无效"));
     }
     Ok(())
 }
@@ -721,6 +756,9 @@ fn exam_body(body: &mut Value) -> Result<()> {
         ] {
             config.entry(key).or_insert(json!(true));
         }
+    }
+    if !body["published"].is_null() && !body["published"].is_boolean() {
+        return Err(bad("发布状态必须为布尔值"));
     }
     let published = body["published"].as_bool().unwrap_or(false);
     let random_count = body["config"]["random_count"].as_u64();
@@ -1723,16 +1761,18 @@ async fn reset_session(
     {
         return Err(forbidden());
     }
+    let mut tx = app.db.begin().await?;
     let result = sqlx::query(
-        "UPDATE attempts SET session_token='' WHERE id=$1 AND status='working' AND deadline>now()",
+        "UPDATE attempts SET session_token='' WHERE id=$1 AND status='working' AND deadline>clock_timestamp()",
     )
     .bind(id)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
         return Err(bad("只有仍在有效时间内的作答可以恢复会话"));
     }
-    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'attempt_session_reset',$4)").bind(Uuid::new_v4()).bind(user.id).bind(row.get::<Uuid,_>("class_id")).bind(json!({"attempt_id":id})).execute(&app.db).await?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'attempt_session_reset',$4)").bind(Uuid::new_v4()).bind(user.id).bind(row.get::<Uuid,_>("class_id")).bind(json!({"attempt_id":id})).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
 pub async fn update_grade(connection: &mut PgConnection, id: Uuid, grading: &Value) -> Result<()> {
@@ -2461,6 +2501,43 @@ mod import_performance_tests {
         );
         assert_eq!(files.len(), 50);
         assert_eq!(total, 0);
+    }
+
+    #[test]
+    fn assessment_configuration_rejects_invalid_types_and_ranges() {
+        for config in [
+            json!({"random_count": -1}),
+            json!({"random_count": 1.5}),
+            json!({"random_count": "2"}),
+            json!({"random_count": 201}),
+            json!({"duration_minutes": "60"}),
+            json!({"max_attempts": false}),
+            json!({"restrict_browser": "false"}),
+            json!({"release_scores": 1}),
+            json!({"score_policy": false}),
+        ] {
+            assert!(validate_config(&config, "exam").is_err(), "{config}");
+        }
+        assert!(
+            validate_config(&json!({"random_count":2,"restrict_browser":false}), "exam").is_ok()
+        );
+        assert!(validate_config(&json!({"random_count":null,"max_attempts":null}), "exam").is_ok());
+    }
+
+    #[test]
+    fn question_and_source_identifiers_must_be_canonical() {
+        let mut question = json!({"id":" a ","type":"open","prompt":"Explain"});
+        assert!(validate_question(&mut question).is_err());
+        let mut question = json!({"id":1,"type":"open","prompt":"Explain"});
+        assert!(validate_question(&mut question).is_err());
+        let mut question = json!({"id":"a","type":"single","prompt":"Choose","options":[{"id":" A ","text":"A"},{"id":"B","text":"B"}],"answer":"A"});
+        assert!(validate_question(&mut question).is_err());
+        assert!(
+            validate_files(&json!([{"name":" Main.java ","content":"class Main {}"}])).is_err()
+        );
+        assert!(validate_files(&json!([{"name":"Main.java","content":"class Main {}"}])).is_ok());
+        let mut question = json!({"id":"a","type":"java","prompt":"Implement","judge_mode":"junit","junit":[{"name":"A.java","content":"class A {}"}],"junit_classes":["A","A"]});
+        assert!(validate_question(&mut question).is_err());
     }
 
     #[test]

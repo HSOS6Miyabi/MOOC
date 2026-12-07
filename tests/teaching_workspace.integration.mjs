@@ -62,6 +62,10 @@ try{
  assert.equal(updated.version,lesson.version+2);
  await req('teacher',w+'/'+lesson.id,'PATCH',{version:lesson.version,title:'Stale',body:'x'},409);
  await req('teacher',w+'/'+lesson.id+'/apply','POST',{version:updated.version,collection_id:collection,confirmed:false},400);
+ sql("UPDATE items SET position=2147483647 WHERE id='"+video+"'");
+ await req('teacher',w+'/'+lesson.id+'/apply','POST',{version:updated.version,collection_id:collection,confirmed:true,chapter:'Week 1'},400);
+ assert.equal(sql("SELECT applied IS NULL FROM teaching_drafts WHERE id='"+lesson.id+"'"),'t');
+ sql("UPDATE items SET position=1 WHERE id='"+video+"'");
  const applied=await req('teacher',w+'/'+lesson.id+'/apply','POST',{version:updated.version,collection_id:collection,confirmed:true,chapter:'Week 1'});
  assert.equal(applied.applied.kind,'content');
  assert.equal(sql("SELECT body_markdown FROM items WHERE id='"+applied.applied.id+"'"),'## Teacher reviewed');
