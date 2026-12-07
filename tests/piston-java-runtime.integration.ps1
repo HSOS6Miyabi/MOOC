@@ -221,7 +221,7 @@ Add-Case $cases 'junit-normal' (New-Request $junitPassFiles @('junit', '256', 'C
     param($r)
     $j = $r.response.response_json
     $q = Get-Receipt $j
-    return $null -ne $j -and $j.run.code -eq 0 -and $null -ne $q -and $q.found -eq 2 -and $q.started -eq 2 -and $q.passed -eq 2 -and $q.failed -eq 0
+    return $null -ne $j -and $j.run.code -eq 0 -and $null -ne $q -and $q.found -eq 2 -and $q.started -eq 2 -and $q.passed -eq 2 -and $q.failed -eq 0 -and $q.protocol -eq 2
 }
 
 $classCollisionFiles = @(

@@ -154,11 +154,18 @@ fn output_matches(actual: &str, expected: &str, exact: bool) -> bool {
 
 fn junit_summary(result: &Value) -> anyhow::Result<Value> {
     let stdout = result["run"]["stdout"].as_str().unwrap_or("");
-    let receipt = stdout
+    let mut receipts = stdout
         .lines()
-        .find_map(|line| line.strip_prefix("SMARTCOURSE_JUNIT_RESULT "))
+        .filter_map(|line| line.strip_prefix("SMARTCOURSE_JUNIT_RESULT "));
+    let receipt = receipts
+        .next()
         .ok_or_else(|| anyhow::anyhow!("JUnit 未返回有效结果"))?;
+    anyhow::ensure!(receipts.next().is_none(), "JUnit 返回了多个评分结果");
     let summary: Value = serde_json::from_str(receipt)?;
+    anyhow::ensure!(
+        summary["protocol"].as_u64() == Some(2),
+        "JUnit 运行环境版本过旧，请更新判题节点"
+    );
     let started = summary["started"].as_u64().unwrap_or(0);
     let passed = summary["passed"].as_u64().unwrap_or(0);
     anyhow::ensure!(
@@ -391,7 +398,10 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_JUDGE_RESPONSE_BYTES, decode_response, output_matches, read_response};
+    use super::{
+        MAX_JUDGE_RESPONSE_BYTES, decode_response, junit_summary, output_matches, read_response,
+    };
+    use serde_json::json;
 
     #[test]
     fn output_comparison_supports_whitespace_and_exact_modes() {
@@ -447,6 +457,16 @@ mod tests {
         assert!(decode_response(br#"{"compile":{"code":1}}"#).is_ok());
         assert!(decode_response(br#"{"run":{"code":null,"signal":"SIGKILL"}}"#).is_ok());
         assert!(decode_response(br#"{"compile":null,"run":{"code":0,"stdout":"42"}}"#).is_ok());
+    }
+
+    #[test]
+    fn junit_requires_one_receipt_from_the_current_runtime_protocol() {
+        let receipt = r#"SMARTCOURSE_JUNIT_RESULT {"found":2,"started":2,"passed":1,"failed":1,"protocol":2}"#;
+        let response = json!({"run":{"stdout":receipt}});
+        assert_eq!(junit_summary(&response).unwrap()["passed"], 1);
+        let legacy = receipt.replace(",\"protocol\":2", "");
+        assert!(junit_summary(&json!({"run":{"stdout":legacy}})).is_err());
+        assert!(junit_summary(&json!({"run":{"stdout":format!("{receipt}\n{receipt}")}})).is_err());
     }
 
     #[test]

@@ -61,7 +61,7 @@ public final class SmartCourseJUnit {
         launcher.registerTestExecutionListeners(listener);
         launcher.execute(builder.build());
         TestExecutionSummary summary = listener.getSummary();
-        receipt.println("SMARTCOURSE_JUNIT_RESULT {\"found\":"+summary.getTestsFoundCount()+",\"started\":"+summary.getTestsStartedCount()+",\"passed\":"+summary.getTestsSucceededCount()+",\"failed\":"+summary.getTestsFailedCount()+",\"aborted\":"+summary.getTestsAbortedCount()+",\"skipped\":"+summary.getTestsSkippedCount()+"}");
+        receipt.println("SMARTCOURSE_JUNIT_RESULT {\"found\":"+summary.getTestsFoundCount()+",\"started\":"+summary.getTestsStartedCount()+",\"passed\":"+summary.getTestsSucceededCount()+",\"failed\":"+summary.getTestsFailedCount()+",\"aborted\":"+summary.getTestsAbortedCount()+",\"skipped\":"+summary.getTestsSkippedCount()+",\"protocol\":2}");
         receipt.flush();
         System.exit(0);
     }

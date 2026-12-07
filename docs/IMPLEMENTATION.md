@@ -347,6 +347,6 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 学习事件在事务内锁定当前课程版本及进度，按数据库时间累计有效时长，重复事件保持幂等；观看区间依据有效时长校验。
 - 评论创建时锁定教学班及父评论，校验讨论对象参数；AI 助教在同一连接中读取事务所需数据，校验请求状态和会话有效性。
 - 考核配置校验整数、布尔值及随机抽题数量，题目编号、选项编号、Java 文件路径及 JUnit 测试类遵循统一校验规则。判题服务响应在下载期间限制为 2 MiB，并检查响应结构。
-- Java 运行包校验学生与教师测试生成的类名及测试类来源。恢复固定基础镜像时应用当前仓库的运行包。
+- Java 运行包校验学生与教师测试生成的类名及测试类来源。Rust 判题服务校验 JUnit 评分结果的协议版本及唯一性。恢复固定基础镜像时应用当前仓库的运行包。
 - 教师工作台在应用草稿的事务内读取课程目录及图片引用，串行分配课程排序值并处理整数上限。
 - 测试入口：Rust 单元测试、`tests/assistant_http.ps1`、`tests/learning_content_http.ps1`、`tests/teaching_workspace.integration.mjs`、`tests/piston-java-runtime.integration.ps1`。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
