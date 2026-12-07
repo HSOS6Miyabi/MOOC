@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::sse::{Event, Sse},
     routing::{get, post},
 };
@@ -14,7 +14,7 @@ use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use uuid::Uuid;
 static REQUESTS: crate::runtime_settings::ActiveLimit = crate::runtime_settings::ActiveLimit::new();
 const REFUSAL: &str = "我可以解释相关概念、帮助你理解报错或设计检查步骤。请先描述你的思路和具体困难，我会提供逐步提示，帮助你独立完成。";
@@ -359,6 +359,55 @@ async fn remove(
     Ok(Json(json!({"id":id})))
 }
 
+async fn response_permission(
+    app: &App,
+    headers: &HeaderMap,
+    conversation: Uuid,
+    owner: Uuid,
+    class: Uuid,
+) -> Result<()> {
+    let identity = auth::current_with_exam(app, headers).await?;
+    if identity.user.id != owner {
+        return Err(forbidden());
+    }
+    let path = format!("/assistant/conversations/{conversation}/messages");
+    let bearer = headers.contains_key("authorization");
+    crate::api::session_policy(app, &identity, &path, &Method::POST, bearer).await?;
+    if bearer
+        && (!crate::integration::allowed_request(&path, "POST", &identity.user.platform_role)
+            || crate::integration::token_read_only(app, headers).await?)
+    {
+        return Err(forbidden());
+    }
+    crate::features::guard(app, &path, bearer, identity.exam).await?;
+    access(app, &identity.user, conversation).await?;
+    crate::assistant_management::require_enabled(app, class).await
+}
+
+async fn maintain_response<T>(
+    app: &App,
+    request: Uuid,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::pin!(work);
+    let mut interval = tokio::time::interval(Duration::from_secs(5));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            result = &mut work => return result,
+            _ = interval.tick() => {
+                let updated = sqlx::query("UPDATE ai_messages SET response_heartbeat_at=clock_timestamp() WHERE id=$1 AND response_status='pending'")
+                    .bind(request)
+                    .execute(&app.db)
+                    .await?;
+                if updated.rows_affected() != 1 {
+                    return Err(crate::domain::Error(StatusCode::CONFLICT, "该问题已结束处理，请重新提问".into()));
+                }
+            }
+        }
+    }
+}
+
 async fn message(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -455,7 +504,7 @@ async fn message(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(missing())?;
-    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=$1 AND role='user' AND response_status='pending' AND created_at>clock_timestamp()-interval '5 minutes')").bind(id).fetch_one(&mut *tx).await?;
+    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ai_messages WHERE conversation_id=$1 AND role='user' AND response_status='pending' AND COALESCE(response_heartbeat_at,created_at)>clock_timestamp()-interval '5 minutes')").bind(id).fetch_one(&mut *tx).await?;
     if pending {
         return Err(bad("上一条问题仍在处理，请稍候"));
     }
@@ -469,7 +518,7 @@ async fn message(
         .iter()
         .filter(|text| !text.trim().is_empty())
         .count() as i32;
-    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,context_count,context,response_status) VALUES($1,$2,'user',$3,$4,$5,'pending')")
+    sqlx::query("INSERT INTO ai_messages(id,conversation_id,role,content,context_count,context,response_status,response_heartbeat_at) VALUES($1,$2,'user',$3,$4,$5,'pending',clock_timestamp())")
         .bind(request_id)
         .bind(id)
         .bind(text)
@@ -480,18 +529,17 @@ async fn message(
     sqlx::query("UPDATE ai_conversations SET title=CASE WHEN title='' THEN left($2,120) ELSE title END,updated_at=now() WHERE id=$1")
         .bind(id).bind(text).execute(&mut *tx).await?;
     tx.commit().await?;
-    let result = crate::ai_management::scoped(
-        crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
-        tutor(&app, &previous, text, &context, &sources, class, id),
+    let result = maintain_response(
+        &app,
+        request_id,
+        crate::ai_management::scoped(
+            crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
+            tutor(&app, &previous, text, &context, &sources, class, id),
+        ),
     )
     .await;
     let permission = async {
-        let current_user = auth::current(&app, &headers).await?;
-        if current_user.id != user.id {
-            return Err(forbidden());
-        }
-        access(&app, &current_user, id).await?;
-        crate::assistant_management::require_enabled(&app, class).await?;
+        response_permission(&app, &headers, id, user.id, class).await?;
         let retrieved: Vec<Value> = sources
             .iter()
             .filter(|source| source["source_id"].is_string())
@@ -593,6 +641,7 @@ async fn stream_message(
     Json(body): Json<Value>,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     let user = auth::current(&app, &headers).await?;
+    let class: Uuid = access(&app, &user, id).await?.get("class_id");
     let Json(value) = message(State(app.clone()), headers.clone(), Path(id), Json(body)).await?;
     let message_id = value["id"].clone();
     let sources = value["sources"].clone();
@@ -616,15 +665,17 @@ async fn stream_message(
             .data(json!({"id":message_id}).to_string()),
     );
     let stream = stream::unfold(
-        (events.into_iter(), app, headers, user.id),
-        |(mut events, app, headers, user_id)| async move {
-            let user = auth::current(&app, &headers).await.ok()?;
-            if user.id != user_id || permitted(&app, &user).await.is_err() {
-                return None;
-            }
-            events
-                .next()
-                .map(|event| (Ok(event), (events, app, headers, user_id)))
+        (events.into_iter(), app, headers, user.id, None::<tokio::time::Instant>),
+        move |(mut events, app, headers, user_id, checked_at)| async move {
+            let event = events.next()?;
+            let now = tokio::time::Instant::now();
+            let checked_at = if checked_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+                response_permission(&app, &headers, id, user_id, class).await.ok()?;
+                Some(now)
+            } else {
+                checked_at
+            };
+            Some((Ok(event), (events, app, headers, user_id, checked_at)))
         },
     );
     Ok(Sse::new(stream))
