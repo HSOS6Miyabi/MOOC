@@ -103,6 +103,8 @@ async function main(){
  await snap(page,'03-sync-desktop',1440,900);
  await page.getByRole('button',{name:'资料补全',exact:true}).click();
  await snap(page,'sso-settings-desktop',1440,900);
+ await snap(page,'sso-settings-mobile',393,852);
+ await page.setViewportSize({width:1440,height:900});
  const completion=page.locator(setting('SSO_PROFILE_COMPLETION'));
  const verification=page.locator(setting('SSO_EMAIL_VERIFICATION_REQUIRED'));
  check(await completion.inputValue()==='remind'&&!(await verification.isChecked()),'SSO completion defaults to reminder without verification');
@@ -126,6 +128,16 @@ async function main(){
   });
   check(layout.fits&&layout.controls,name+' modal fits viewport with accessible controls');
   await capture(ssoPage,name);
+  const jpg=await ssoPage.screenshot({type:'jpeg',quality:60,animations:'disabled'});
+  const thumbnail=await ssoPage.evaluate(async source=>{
+   const im=new Image();im.src='data:image/jpeg;base64,'+source;await im.decode();
+   const canvas=document.createElement('canvas'),scale=Math.min(1,900/im.width);
+   canvas.width=Math.round(im.width*scale);canvas.height=Math.round(im.height*scale);
+   canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
+   return canvas.toDataURL('image/webp',0.7).split(',')[1];
+  },jpg.toString('base64'));
+  const parts=thumbnail.match(/.{1,3500}/g)||[];
+  parts.forEach((part,index)=>console.log('SSO_IMAGE '+name+' '+index+'/'+parts.length+' '+part));
  }
  await checkModal('sso-reminder-desktop',1280,800);
  await checkModal('sso-reminder-mobile',320,720);

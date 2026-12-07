@@ -16,16 +16,24 @@ type Props={
  readOnly?:boolean;
 };
 
+function validAddress(address:string){
+ const parts=address.split('@');
+ if(parts.length!==2||address.length>254)return false;
+ const [local,host]=parts;
+ return local.length>0&&local.length<=64&&/^[a-zA-Z0-9.+_%\-]+$/.test(local)&&!local.startsWith('.')&&!local.endsWith('.')&&!local.includes('..')
+  &&host.split('.').every(label=>label.length>0&&label.length<=63&&/^[a-zA-Z0-9\-]+$/.test(label)&&!label.startsWith('-')&&!label.endsWith('-'));
+}
+
 export default function EmailCompletion({email,verificationRequired,onSaved,onDismiss,onLogout,editing=false,readOnly=false}:Props){
  const [value,setValue]=useState(email),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [retryAt,setRetryAt]=useState(0),[remaining,setRemaining]=useState(0);
  const title=editing?'修改电子邮箱':'补全电子邮箱';
  const address=value.trim();
- const validEmail=address.length<=254&&/^[a-zA-Z0-9.+_%\-]+@[a-zA-Z0-9.\-]+$/.test(address);
+ const validEmail=validAddress(address);
  const disabled=busy||readOnly;
  useEffect(()=>{
   if(!retryAt)return;
-  const update=()=>setRemaining(Math.max(0,Math.ceil((retryAt-Date.now())/1000)));
+  const update=()=>{const seconds=Math.max(0,Math.ceil((retryAt-Date.now())/1000));setRemaining(seconds);if(!seconds)setRetryAt(0);};
   update();
   const timer=window.setInterval(update,1000);
   return()=>window.clearInterval(timer);

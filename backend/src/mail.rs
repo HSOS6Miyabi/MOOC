@@ -52,7 +52,9 @@ pub(crate) fn address(value: &str) -> bool {
                         && label.len() <= 63
                         && !label.starts_with('-')
                         && !label.ends_with('-')
-                        && label.bytes().all(|v| v.is_ascii_alphanumeric() || v == b'-')
+                        && label
+                            .bytes()
+                            .all(|v| v.is_ascii_alphanumeric() || v == b'-')
                 })
         })
 }

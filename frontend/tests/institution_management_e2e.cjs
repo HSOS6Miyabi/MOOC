@@ -125,6 +125,32 @@ async function main(){
  check(await p.getByLabel('客户端密钥',{exact:true}).inputValue()==='','saved client secret remains hidden');
  await p.getByRole('button',{name:'取消',exact:true}).click();
  await snap(p,'06-identity-list');
+ await p.getByRole('button',{name:'添加认证源',exact:true}).click();
+ await p.getByLabel('认证协议',{exact:true}).selectOption('oauth2');
+ await p.getByLabel('认证源名称',{exact:true}).fill('OAuth UI '+suffix);
+ await p.getByLabel('授权端点',{exact:true}).fill('https://oauth.example.test/authorize');
+ await p.getByLabel('令牌端点',{exact:true}).fill('https://oauth.example.test/token');
+ await p.getByLabel('用户信息端点',{exact:true}).fill('https://oauth.example.test/userinfo');
+ await p.getByLabel('客户端 ID',{exact:true}).fill('school');
+ await p.getByLabel('客户端密钥',{exact:true}).fill('fixture-only');
+ await p.getByLabel('授权范围',{exact:true}).fill('profile');
+ await p.getByLabel('稳定用户标识属性',{exact:true}).fill('login');
+ await p.getByLabel('用户名属性',{exact:true}).fill('login');
+ await p.getByLabel('真实姓名属性',{exact:true}).fill('name');
+ await p.getByLabel('邮箱属性',{exact:true}).fill('');
+ const oauthDialog=p.getByRole('dialog',{name:'添加认证源'});
+ for(const width of [320,1440]){
+  await p.setViewportSize({width,height:844});
+  check(await oauthDialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&Array.from(d.querySelectorAll('input,select,button')).every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;})),'OAuth source dialog fits '+width+'px viewport');
+ }
+ await snap(p,'oauth-source');
+ await p.getByRole('button',{name:'保存认证源',exact:true}).click();
+ const oauthRow=p.getByRole('row').filter({hasText:'OAuth UI '+suffix});
+ await oauthRow.getByRole('button',{name:'编辑',exact:true}).click();
+ check(await p.getByLabel('客户端密钥',{exact:true}).inputValue()==='','OAuth client secret remains hidden');
+ check(await p.getByLabel('稳定用户标识属性',{exact:true}).inputValue()==='login','OAuth stable identifier saved');
+ check((await p.getByLabel('回调地址',{exact:true}).inputValue()).includes('/api/v1/auth/oauth2/'),'OAuth provider callback has protocol-specific route');
+ await p.getByRole('button',{name:'取消',exact:true}).click();
  const teacher=await open('teacher'),t=teacher.page;
  await t.getByRole('button',{name:'课程模板',exact:true}).click();
  await t.getByRole('button',{name:'创建模板',exact:true}).click();
