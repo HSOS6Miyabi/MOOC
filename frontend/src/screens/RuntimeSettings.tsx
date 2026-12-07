@@ -123,7 +123,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   </div>;
  }
  return <div className="runtime-settings">
-  <SettingsNavigation label="运行配置分类" disabled={busy} value={group} onChange={next=>{if(next===group||busy)return;if(dirty&&!window.confirm('当前分类有未保存的修改，是否放弃？'))return;discard();setGroup(next);}} items={groups}/>
+  <SettingsNavigation label="运行配置分类" disabled={busy} value={group} onChange={next=>{if(next===group)return true;if(busy)return false;if(dirty&&!window.confirm('当前分类有未保存的修改，是否放弃？'))return false;discard();setGroup(next);}} items={groups}/>
   <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
   {loading?<Panel><p role="status">正在读取运行配置…</p></Panel>:!data?<Panel><button type="button" className="secondary" onClick={()=>void load()}>重新读取配置</button></Panel>:group==='deployment'?<Panel title="基础部署配置">
    <p className="muted">以下参数决定程序启动、网络边界、数据存储及执行环境，应由部署人员管理。页面不会读取数据库密码、管理员密钥或节点文件路径。</p>

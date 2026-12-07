@@ -4,7 +4,7 @@ import {Card,CardTitle} from './ui/card';
 export function PageHeading({eyebrow,title,description,children}:{eyebrow?:string;title:string;description?:string;children?:ReactNode}){return <section className="page-heading"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description&&<p className="muted">{description}</p>}</div>{children&&<div className="heading-actions">{children}</div>}</section>;}
 export function Panel({title,actions,children}:{title?:string;actions?:ReactNode;children:ReactNode}){return <Card className="panel">{title&&(actions?<div className="panel-heading"><CardTitle>{title}</CardTitle><div className="panel-heading-actions">{actions}</div></div>:<CardTitle>{title}</CardTitle>)}{children}</Card>;}
 export function ErrorMessage({message}:{message:string}){return message?<p className="error" role="alert">{message}</p>:null;}
-export function Tabs({value,onChange,tabs,wrap=false,disabled=false,compact=false}:{value:string;onChange:(v:string)=>unknown;tabs:{id:string;label:string}[];wrap?:boolean;disabled?:boolean;compact?:boolean}){
+export function Tabs({value,onChange,tabs,wrap=false,disabled=false,compact=false,label}:{value:string;onChange:(v:string)=>unknown;tabs:{id:string;label:string}[];wrap?:boolean;disabled?:boolean;compact?:boolean;label?:string}){
  const group=useRef<HTMLDivElement>(null);
  const [edges,setEdges]=useState({previous:false,next:false});
  const selectedIndex=Math.max(0,tabs.findIndex(tab=>tab.id===value));
@@ -16,7 +16,7 @@ export function Tabs({value,onChange,tabs,wrap=false,disabled=false,compact=fals
   reveal();const observer=new ResizeObserver(reveal);observer.observe(rail);rail.addEventListener('scroll',updateEdges,{passive:true});return()=>{observer.disconnect();rail.removeEventListener('scroll',updateEdges);};
  },[compactLayout,value,tabIds]);
  if(!tabs.length)return null;
- const rail=<div ref={group} className={(wrap?'tabs tabs-wrap':'tabs')+(compactLayout?' classroom-tabs':'')} role="tablist" aria-label={compact?'教学班功能':undefined} onKeyDown={event=>{
+ const rail=<div ref={group} className={(wrap?'tabs tabs-wrap':'tabs')+(compactLayout?' classroom-tabs':'')} role="tablist" aria-label={label??(compact?'教学班功能':undefined)} onKeyDown={event=>{
   if(disabled)return;
   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
   if(!(event.target instanceof HTMLElement)||event.target.getAttribute('role')!=='tab')return;
@@ -25,7 +25,7 @@ export function Tabs({value,onChange,tabs,wrap=false,disabled=false,compact=fals
   const index=focusedIndex>=0?focusedIndex:selectedIndex;
   const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+tabs.length+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1))%tabs.length;
   event.preventDefault();if(onChange(tabs[next].id)!==false)buttons[next]?.focus();
- }}>{tabs.map((tab,index)=><button key={tab.id} type="button" role="tab" disabled={disabled} tabIndex={index===selectedIndex?0:-1} aria-selected={value===tab.id} className={value===tab.id?'selected':''} onClick={()=>onChange(tab.id)}>{tab.label}</button>)}</div>;
+ }}>{tabs.map((tab,index)=><button key={tab.id} type="button" role="tab" disabled={disabled} tabIndex={index===selectedIndex?0:-1} aria-selected={value===tab.id} className={value===tab.id?'selected':''} onClick={()=>{if(onChange(tab.id)===false)group.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();}}>{tab.label}</button>)}</div>;
  if(!compactLayout)return rail;
  const move=(direction:number)=>{const element=group.current;if(element)element.scrollBy({left:direction*Math.max(80,element.clientWidth*.75),behavior:'auto'});};
  return <div className="classroom-tab-navigation"><div className="classroom-tab-toolbar"><span>教学班功能</span><div><button type="button" className="secondary icon" aria-label="查看前面的教学班功能" disabled={!edges.previous} onClick={()=>move(-1)}><ChevronLeft size={18}/></button><button type="button" className="secondary icon" aria-label="查看更多教学班功能" disabled={!edges.next} onClick={()=>move(1)}><ChevronRight size={18}/></button></div></div>{rail}</div>;
