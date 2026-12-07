@@ -33,6 +33,7 @@ fn mode(settings: &RuntimeSettings) -> String {
         "required" => "required",
         _ => "remind",
     }
+    .to_owned()
 }
 
 fn needs_email(email: &str, verified: bool, verification_required: bool) -> bool {
