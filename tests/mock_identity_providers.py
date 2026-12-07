@@ -149,6 +149,17 @@ class CasHandler(http.server.BaseHTTPRequestHandler):
             status = 200
         elif path == "/p3/serviceValidate":
             ticket = parse_qs(parsed.query).get("ticket", [""])[0]
+            if ticket.startswith("ST-large-response"):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/xml")
+                self.send_header("Content-Length", str(2 * 1024 * 1024 + 1))
+                self.end_headers()
+                return
+            if ticket.startswith("ST-redirect-response"):
+                self.send_response(302)
+                self.send_header("Location", "/p3/serviceValidate?ticket=ST-redirect-target")
+                self.end_headers()
+                return
             if ticket.startswith("ST-admin"):
                 username = "admin"
                 attributes = "<cas:displayName>Must Not Sign In</cas:displayName>"

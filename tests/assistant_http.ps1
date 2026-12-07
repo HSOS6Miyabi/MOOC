@@ -627,6 +627,45 @@ COMMIT;
     $afterExamMessage = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$conversationId/messages" -Cookie $studentACookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain how to check a function input with a simple example.' }
     Assert-Status $afterExamMessage 200 'student can resume assistant use after examination submission'
 
+    $recoveryConversation = New-Conversation -Cookie $studentCCookie -ClassId $classId
+    $expiredRequest = [guid]::NewGuid().ToString()
+    $null = Invoke-DbSql -Sql "INSERT INTO ai_messages(id,conversation_id,role,content,response_status,created_at) VALUES('$expiredRequest','$recoveryConversation','user','Earlier question','pending',now()-interval '6 minutes');"
+    $recoveredReply = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$recoveryConversation/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'Explain a basic programming concept.' }
+    Assert-Status $recoveredReply 200 'assistant accepts a new question after an expired request'
+    Assert-True ((Invoke-DbSql -Sql "SELECT response_status FROM ai_messages WHERE id='$expiredRequest';") -eq 'failed') 'expired assistant request has a terminal status'
+    Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM ai_messages WHERE conversation_id='$recoveryConversation' AND role='assistant';") -eq '1') 'recovered conversation stores exactly one response'
+
+    $revokedConversation = New-Conversation -Cookie $studentCCookie -ClassId $classId
+    $pendingRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$($script:ApiRoot)/api/v1/assistant/conversations/$revokedConversation/messages")
+    $null = $pendingRequest.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
+    $null = $pendingRequest.Headers.TryAddWithoutValidation('Cookie', $studentCCookie)
+    $pendingRequest.Content = [System.Net.Http.StringContent]::new((ConvertTo-Json -Compress -InputObject @{ content = 'DELAY_ASSISTANT_STREAM_2026 Explain a programming concept.' }), [System.Text.Encoding]::UTF8, 'application/json')
+    try {
+        $pendingTask = $script:HttpClient.SendAsync($pendingRequest)
+        $pendingFound = $false
+        for ($index = 0; $index -lt 40; $index++) {
+            if ((Invoke-DbSql -Sql "SELECT count(*) FROM ai_messages WHERE conversation_id='$revokedConversation' AND response_status='pending';") -eq '1') {
+                $pendingFound = $true
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        Assert-True $pendingFound 'assistant request is pending before session expiration'
+        $null = Invoke-DbSql -Sql "UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token='$studentCSession';"
+        $pendingResponse = $pendingTask.GetAwaiter().GetResult()
+        try {
+            Assert-True ([int]$pendingResponse.StatusCode -eq 401) 'assistant refuses to deliver a response after session expiration'
+        }
+        finally {
+            $pendingResponse.Dispose()
+        }
+        Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM ai_messages WHERE conversation_id='$revokedConversation' AND role='assistant';") -eq '0') 'expired session does not store an assistant response'
+        Assert-True ((Invoke-DbSql -Sql "SELECT response_status FROM ai_messages WHERE conversation_id='$revokedConversation' AND role='user';") -eq 'failed') 'expired session leaves no pending question'
+    }
+    finally {
+        $pendingRequest.Dispose()
+    }
+
     Write-Output 'Assistant HTTP integration checks completed.'
 }
 finally {

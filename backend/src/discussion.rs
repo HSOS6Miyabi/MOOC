@@ -118,6 +118,17 @@ fn validate_body(body: &Value, images: &[Uuid]) -> Result<String> {
     Ok(text.into())
 }
 
+fn optional_uuid(body: &Value, key: &str, message: &str) -> Result<Option<Uuid>> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .and_then(|s| s.parse::<Uuid>().ok())
+            .map(Some)
+            .ok_or_else(|| bad(message)),
+    }
+}
+
 async fn create(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -125,35 +136,33 @@ async fn create(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    let kind = body["target_kind"].as_str().unwrap_or("class");
-    let item = body["item_id"]
-        .as_str()
-        .map(|s| s.parse::<Uuid>())
-        .transpose()
-        .map_err(|_| bad("课程编号无效"))?;
+    let kind = match body.get("target_kind") {
+        None | Some(Value::Null) => "class",
+        Some(value) => value.as_str().ok_or_else(|| bad("讨论对象类型无效"))?,
+    };
+    let item = optional_uuid(&body, "item_id", "课程编号无效")?;
+    let parent = optional_uuid(&body, "parent_id", "回复编号无效")?;
     check(&app, &user, class, kind, item).await?;
-    let archived: bool = sqlx::query_scalar("SELECT archived FROM classes WHERE id=$1")
-        .bind(class)
-        .fetch_one(&app.db)
-        .await?;
+    let images = images(&app, &user, &body).await?;
+    let text = validate_body(&body, &images)?;
+    let id = Uuid::new_v4();
+    let mut tx = app.db.begin().await?;
+    let archived: bool = sqlx::query_scalar(
+        "SELECT archived FROM classes WHERE id=$1 AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(class)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(forbidden)?;
     if archived {
         return Err(bad("教学班已归档"));
     }
-    let images = images(&app, &user, &body).await?;
-    let text = validate_body(&body, &images)?;
-    let parent = body["parent_id"]
-        .as_str()
-        .map(|s| s.parse::<Uuid>())
-        .transpose()
-        .map_err(|_| bad("回复编号无效"))?;
     if let Some(parent) = parent {
-        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM comments WHERE id=$1 AND class_id=$2 AND target_kind=$3 AND item_id IS NOT DISTINCT FROM $4 AND NOT deleted)").bind(parent).bind(class).bind(kind).bind(item).fetch_one(&app.db).await?;
-        if !valid {
+        let valid: Option<Uuid> = sqlx::query_scalar("SELECT id FROM comments WHERE id=$1 AND class_id=$2 AND target_kind=$3 AND item_id IS NOT DISTINCT FROM $4 AND NOT deleted FOR SHARE").bind(parent).bind(class).bind(kind).bind(item).fetch_optional(&mut *tx).await?;
+        if valid.is_none() {
             return Err(bad("不能回复其他讨论区或已删除的评论"));
         }
     }
-    let id = Uuid::new_v4();
-    let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO comments(id,class_id,item_id,author_id,parent_id,body,target_kind) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(id).bind(class).bind(item).bind(user.id).bind(parent).bind(text).bind(kind).execute(&mut *tx).await?;
     insert_images(&mut tx, id, &images).await?;
     tx.commit().await?;
@@ -189,11 +198,15 @@ async fn update(
         if user.id != author {
             auth::class_access(&app, &user, class, true).await?;
         }
-        sqlx::query("UPDATE comments SET deleted=$2 WHERE id=$1")
-            .bind(id)
-            .bind(deleted)
-            .execute(&app.db)
-            .await?;
+        let updated =
+            sqlx::query("UPDATE comments SET deleted=$2 WHERE id=$1 AND purged_at IS NULL")
+                .bind(id)
+                .bind(deleted)
+                .execute(&app.db)
+                .await?;
+        if updated.rows_affected() != 1 {
+            return Err(crate::domain::missing());
+        }
     } else {
         if user.id != author {
             return Err(forbidden());
@@ -201,11 +214,14 @@ async fn update(
         let images = images(&app, &user, &body).await?;
         let text = validate_body(&body, &images)?;
         let mut tx = app.db.begin().await?;
-        sqlx::query("UPDATE comments SET body=$2 WHERE id=$1")
+        let updated = sqlx::query("UPDATE comments SET body=$2 WHERE id=$1 AND purged_at IS NULL")
             .bind(id)
             .bind(text)
             .execute(&mut *tx)
             .await?;
+        if updated.rows_affected() != 1 {
+            return Err(crate::domain::missing());
+        }
         sqlx::query("DELETE FROM comment_images WHERE comment_id=$1")
             .bind(id)
             .execute(&mut *tx)

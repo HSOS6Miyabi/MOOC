@@ -20,6 +20,7 @@ foreach ($Digest in @($ImageSha256,$SourceSha256)) {
 $ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $CacheRoot = [IO.Path]::GetFullPath((Join-Path $ProjectRoot ".local/build-cache/piston/$ReleaseTag"))
 $ReleaseMarker = Join-Path $CacheRoot 'verified-release-image.json'
+$ReleaseImageName = "smartcourse-piston:release-base-$($ImageSha256.Substring(0,16))"
 
 function Resolve-GitHubToken {
     foreach ($Name in @('SMARTCOURSE_GITHUB_TOKEN','GH_TOKEN','GITHUB_TOKEN')) {
@@ -120,12 +121,12 @@ function Invoke-Docker([string[]]$Arguments) {
     }
 }
 
-function Get-ImageId {
+function Get-ImageId([string]$Name = $ImageName) {
     if ($IsWindows) {
-        $Value = & wsl.exe --distribution $Distribution --exec docker image inspect --format '{{.Id}}' $ImageName 2>$null
+        $Value = & wsl.exe --distribution $Distribution --exec docker image inspect --format '{{.Id}}' $Name 2>$null
     }
     else {
-        $Value = & docker image inspect --format '{{.Id}}' $ImageName 2>$null
+        $Value = & docker image inspect --format '{{.Id}}' $Name 2>$null
     }
     if ($LASTEXITCODE -ne 0) { return '' }
     return (($Value -join [Environment]::NewLine).Trim())
@@ -136,7 +137,7 @@ function Test-Image {
 }
 
 function Test-VerifiedReleaseImage {
-    $ImageId = Get-ImageId
+    $ImageId = Get-ImageId $ReleaseImageName
     if ([string]::IsNullOrWhiteSpace($ImageId) -or -not (Test-Path -LiteralPath $ReleaseMarker -PathType Leaf)) {
         return $false
     }
@@ -145,7 +146,7 @@ function Test-VerifiedReleaseImage {
         return [string]$Marker.release_tag -eq $ReleaseTag -and
             [string]$Marker.asset -eq $ImageAsset -and
             [string]$Marker.sha256 -eq $ImageSha256 -and
-            [string]$Marker.image_name -eq $ImageName -and
+            [string]$Marker.image_name -eq $ReleaseImageName -and
             [string]$Marker.image_id -eq $ImageId
     }
     catch {
@@ -154,7 +155,7 @@ function Test-VerifiedReleaseImage {
 }
 
 function Write-ReleaseImageMarker {
-    $ImageId = Get-ImageId
+    $ImageId = Get-ImageId $ReleaseImageName
     if ([string]::IsNullOrWhiteSpace($ImageId)) {
         throw 'Unable to read the restored Piston image ID.'
     }
@@ -163,14 +164,13 @@ function Write-ReleaseImageMarker {
         release_tag = $ReleaseTag
         asset = $ImageAsset
         sha256 = $ImageSha256
-        image_name = $ImageName
+        image_name = $ReleaseImageName
         image_id = $ImageId
     } | ConvertTo-Json | Set-Content -LiteralPath $ReleaseMarker -Encoding utf8
 }
 
 function Restore-Image {
     if (Test-VerifiedReleaseImage) {
-        Write-Output $ImageName
         return
     }
 
@@ -189,17 +189,17 @@ function Restore-Image {
     }
 
     $LoadExitCode = $LASTEXITCODE
-    $ImagePresent = Test-Image
+    $ImagePresent = -not [string]::IsNullOrWhiteSpace((Get-ImageId 'smartcourse-piston:local'))
     if ($LoadExitCode -ne 0 -or -not $ImagePresent) {
         throw "Unable to restore the Piston Java 21 image from the Release cache. docker load exit code: $LoadExitCode; image present: $ImagePresent."
     }
 
+    Invoke-Docker @('tag','smartcourse-piston:local',$ReleaseImageName)
     Write-ReleaseImageMarker
     if (-not (Test-VerifiedReleaseImage)) {
         throw 'The restored Piston image identity does not match the pinned Release asset.'
     }
 
-    Write-Output $ImageName
 }
 
 function Build-ImageFromCachedSource {
@@ -258,9 +258,25 @@ function Build-ImageFromCachedSource {
     Write-Output $ImageName
 }
 
+function Build-RuntimeOverlay([string]$BaseImage) {
+    $RootForDocker = $ProjectRoot
+    if ($IsWindows) {
+        $RootForDocker = (& wsl.exe --distribution $Distribution --exec wslpath -a $ProjectRoot) -join ''
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the project path in WSL.' }
+    }
+    Invoke-Docker @('build','--pull=false','--file',"$RootForDocker/deploy/piston/Dockerfile.cached",
+        '--build-arg',"BASE_IMAGE=$BaseImage",'--tag',$ImageName,$RootForDocker)
+    if (-not (Test-Image)) {
+        throw 'The Java runtime image with the current package is unavailable.'
+    }
+}
+
 if ($Rebuild) {
-    Build-ImageFromCachedSource
+    Build-ImageFromCachedSource | Out-Null
+    Build-RuntimeOverlay $ImageName
 }
 else {
     Restore-Image
+    Build-RuntimeOverlay $ReleaseImageName
 }
+Write-Output $ImageName

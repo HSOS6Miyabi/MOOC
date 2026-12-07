@@ -73,10 +73,22 @@ async fn record(
         return Err(bad("学习时长无效"));
     }
     let mut tx = app.db.begin().await?;
+    let current_revision: Option<i32> = sqlx::query_scalar("SELECT i.revision FROM items i JOIN class_collections cc ON cc.collection_id=i.collection_id WHERE i.id=$1 AND cc.class_id=$2 AND NOT i.deleted FOR SHARE OF i,cc")
+        .bind(item).bind(class).fetch_optional(&mut *tx).await?;
+    if current_revision != Some(revision) {
+        return Err(crate::domain::Error(
+            axum::http::StatusCode::CONFLICT,
+            "课程已更新，请刷新后继续学习".into(),
+        ));
+    }
     sqlx::query("INSERT INTO progress(class_id,user_id,item_id,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING").bind(class).bind(user.id).bind(item).bind(revision).execute(&mut *tx).await?;
     let prior=sqlx::query("SELECT * FROM progress WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4 FOR UPDATE").bind(class).bind(user.id).bind(item).bind(revision).fetch_one(&mut *tx).await?;
     let previous_time: chrono::DateTime<chrono::Utc> = prior.get("updated_at");
-    let elapsed = (chrono::Utc::now() - previous_time).num_milliseconds() as f64 / 1000.0;
+    let recorded_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *tx)
+        .await?;
+    let recorded_at = recorded_at.max(previous_time);
+    let elapsed = (recorded_at - previous_time).num_milliseconds() as f64 / 1000.0;
     let accepted = seconds.min(elapsed.clamp(0.0, 30.0));
     let kind: String = course.get("kind");
     let duration = course.get::<Option<f64>, _>("duration").unwrap_or(0.0);
@@ -96,6 +108,7 @@ async fn record(
     }
     if kind == "video"
         && duration > 0.0
+        && accepted > 0.0
         && ranges.iter().all(|p| {
             p[0].is_finite()
                 && p[1].is_finite()
@@ -103,7 +116,8 @@ async fn record(
                 && p[1] > p[0]
                 && p[1] <= duration + 0.5
         })
-        && ranges.iter().map(|p| p[1] - p[0]).sum::<f64>() <= accepted * 3.0 + 0.5
+        && ranges.iter().map(|p| p[1] - p[0]).sum::<f64>()
+            <= accepted * 3.0 + (accepted * 0.5).min(0.5)
     {
         for range in ranges {
             watched = crate::domain::merge_intervals(watched, [range[0], range[1].min(duration)]);
@@ -127,10 +141,10 @@ async fn record(
         .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or_else(|| prior.get::<f64, _>("last_position"))
         .min(if duration > 0.0 { duration } else { 0.0 });
-    let inserted=sqlx::query("INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING").bind(event).bind(class).bind(user.id).bind(item).bind(revision).bind(json!({"active_seconds":accepted,"completed":completed,"position":position})).execute(&mut *tx).await?;
+    let inserted=sqlx::query("INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload,created_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING").bind(event).bind(class).bind(user.id).bind(item).bind(revision).bind(json!({"active_seconds":accepted,"completed":completed,"position":position})).bind(recorded_at).execute(&mut *tx).await?;
     if inserted.rows_affected() > 0 {
-        sqlx::query("UPDATE progress SET watched=$5,active_seconds=$6,completed=$7,last_position=$8,updated_at=now() WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4")
- .bind(class).bind(user.id).bind(item).bind(revision).bind(json!(watched)).bind(active).bind(completed).bind(position).execute(&mut *tx).await?;
+        sqlx::query("UPDATE progress SET watched=$5,active_seconds=$6,completed=$7,last_position=$8,updated_at=$9 WHERE class_id=$1 AND user_id=$2 AND item_id=$3 AND revision=$4")
+ .bind(class).bind(user.id).bind(item).bind(revision).bind(json!(watched)).bind(active).bind(completed).bind(position).bind(recorded_at).execute(&mut *tx).await?;
     } else {
         let same_record: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM learning_events WHERE id=$1 AND class_id=$2 AND user_id=$3 AND item_id=$4 AND revision=$5)",

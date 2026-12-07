@@ -984,15 +984,21 @@ jobs:
         run: |
           $markerPath = ".local/build-cache/piston/$env:PISTON_RUNTIME_RELEASE_TAG/verified-release-image.json"
           if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) { throw 'Piston Release image marker was not created.' }
-          $expectedImageId = (& docker image inspect --format '{{.Id}}' smartcourse-piston:local).Trim()
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($expectedImageId)) { throw 'Unable to inspect the restored Piston image.' }
           $marker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
+          $baseImage = "smartcourse-piston:release-base-$($env:PISTON_RUNTIME_RELEASE_SHA256.Substring(0,16))"
+          $expectedImageId = (& docker image inspect --format '{{.Id}}' $baseImage).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($expectedImageId)) { throw 'Unable to inspect the restored Piston base image.' }
+          if ([string]$marker.image_name -ne $baseImage) { throw 'Unexpected Piston base image marker.' }
+          $runtimeImageId = (& docker image inspect --format '{{.Id}}' smartcourse-piston:local).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($runtimeImageId) -or $runtimeImageId -eq $expectedImageId) { throw 'The current Piston runtime package must be built from the verified base image.' }
           if ([string]$marker.image_id -ne $expectedImageId -or [string]$marker.sha256 -ne $env:PISTON_RUNTIME_RELEASE_SHA256) { throw 'Piston Release image marker does not match the restored image.' }
           $marker.image_id = 'sha256:invalid-local-image'
           $marker | ConvertTo-Json | Set-Content -LiteralPath $markerPath -Encoding utf8
           ./deploy/piston/Get-Image.ps1 | Out-Null
           $repaired = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
           if ([string]$repaired.image_id -ne $expectedImageId -or [string]$repaired.sha256 -ne $env:PISTON_RUNTIME_RELEASE_SHA256) { throw 'Get-Image.ps1 did not repair an invalid Piston image marker.' }
+          $runtimeAfterRepair = (& docker image inspect --format '{{.Id}}' smartcourse-piston:local).Trim()
+          if ($LASTEXITCODE -ne 0 -or $runtimeAfterRepair -eq $expectedImageId) { throw 'Current Piston runtime package was not restored.' }
       - name: Validate pinned Piston source Release asset
         env:
           GH_TOKEN: ${{ github.token }}

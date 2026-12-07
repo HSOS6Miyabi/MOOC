@@ -90,6 +90,46 @@ def config(name, bucket, endpoint):
                 direct_upload=True, direct_download=True)
 
 
+def verify_provider_update_conflict(provider):
+    pid = provider["id"]
+    locker = subprocess.Popen(
+        ["psql", DB, "-X", "-v", "ON_ERROR_STOP=1", "-Atq"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+    )
+    try:
+        locker.stdin.write(f"BEGIN; SELECT pg_backend_pid(); SELECT id FROM storage_providers WHERE id='{pid}' FOR UPDATE;\n")
+        locker.stdin.flush()
+        backend = int(locker.stdout.readline().strip())
+        assert locker.stdout.readline().strip() == pid
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(call, "/admin/storage/" + pid, "PATCH", {"name": "Concurrent rename"}, "admin", 409)
+            try:
+                blocked = False
+                for _ in range(120):
+                    if sql(f"SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE {backend}=ANY(pg_blocking_pids(pid)))") == "t":
+                        blocked = True
+                        break
+                    if pending.done():
+                        break
+                    time.sleep(0.05)
+                assert blocked, "storage configuration update did not wait for provider row lock"
+                locker.stdin.write(f"UPDATE storage_providers SET direct_download=false WHERE id='{pid}'; COMMIT;\n")
+                locker.stdin.flush()
+            finally:
+                locker.stdin.close()
+                assert locker.wait(timeout=10) == 0
+            pending.result(timeout=20)
+        actual = next(p for p in call("/admin/storage", who="admin")["providers"] if p["id"] == pid)
+        assert actual["name"] == provider["name"] and actual["direct_download"] is False
+        call("/admin/storage/" + pid, "PATCH", {"direct_download": True}, "admin")
+        call("/admin/storage/" + pid, "PATCH", {"secret_key": 123}, "admin", expected=400)
+        print("S3 provider update: concurrent changes preserved, invalid credential type rejected.")
+    finally:
+        if locker.poll() is None:
+            locker.terminate()
+            locker.wait(timeout=10)
+
+
 def activate(provider):
     call("/admin/storage/default", "POST", {"provider_id": provider}, "admin")
 
@@ -319,6 +359,7 @@ def main():
     for result in (a, b, call("/admin/storage", who="admin")):
         assert "secret_key" not in str(result) and "access_key" not in str(result)
     call("/admin/storage/" + a["id"], "PATCH", {"bucket": "other"}, "admin", expected=400)
+    verify_provider_update_conflict(a)
     activate(a["id"])
     avatar_source = io.BytesIO()
     Image.new("RGBA", (512, 512), (35, 98, 185, 255)).save(avatar_source, "PNG")

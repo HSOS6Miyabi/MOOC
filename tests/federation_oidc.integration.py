@@ -127,6 +127,17 @@ class Issuer(http.server.BaseHTTPRequestHandler):
         except (AssertionError, KeyError, ValueError):
             self.reply({"error": "invalid_request"}, 400)
             return
+        if realm == "oversized":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            # Deliberately omit Content-Length; the response must still be bounded.
+            try:
+                for _ in range(33):
+                    self.wfile.write(b" " * 65536)
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                pass
+            return
         now = int(time.time())
         claims = {"iss": ISSUER + "/" + realm, "sub": "stable-user-001", "aud": CLIENT,
                   "nonce": original["nonce"], "iat": now, "exp": now + 300,
@@ -151,7 +162,7 @@ def main():
     headers, _ = api("/auth/admin", "POST", {"token": os.environ["ADMIN_TOKEN"]})
     admin = headers["Set-Cookie"].split(";", 1)[0]
     providers = {}
-    for realm in ("first", "second", "broker", "nonce", "audience", "expired", "signature"):
+    for realm in ("first", "second", "broker", "nonce", "audience", "expired", "signature", "oversized"):
         settings = {"issuer": ISSUER + "/" + realm, "client_id": CLIENT, "client_secret": SECRET,
                     "token_auth_method": "client_secret_post" if realm == "second" else "client_secret_basic"}
         if realm == "broker":
@@ -181,6 +192,7 @@ def main():
             return result["user"]["id"]
         check(returned.get("Set-Cookie") is None, "invalid token cannot create a session")
 
+    flow("oversized", expected=502)
     first = flow("first", wrong_cookie=True)
     check(flow("first") == first, "repeat OIDC login preserves account")
     second = flow("second")
