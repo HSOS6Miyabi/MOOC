@@ -1020,9 +1020,8 @@ async fn linked_access(
             SELECT 1
             FROM assessments e
             JOIN classes cl ON cl.id=e.class_id AND cl.deleted_at IS NULL
-            CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
-            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-            WHERE attachment->>'id'=$1::text
+            WHERE e.questions @> jsonb_build_array(jsonb_build_object(
+                'attachments',jsonb_build_array(jsonb_build_object('id',$1::text))))
               AND feature_enabled('assessments',e.class_id)
               AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=e.class_id
                     AND m.user_id=$2 AND m.status='active' AND m.role='teacher')
@@ -1032,8 +1031,8 @@ async fn linked_access(
             SELECT 1
             FROM question_bank b
             JOIN classes cl ON cl.id=b.class_id AND cl.deleted_at IS NULL
-            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
-            WHERE attachment->>'id'=$1::text
+            WHERE b.spec @> jsonb_build_object(
+                'attachments',jsonb_build_array(jsonb_build_object('id',$1::text)))
               AND feature_enabled('assessments',b.class_id)
               AND (EXISTS(SELECT 1 FROM members m WHERE m.class_id=b.class_id
                     AND m.user_id=$2 AND m.status='active' AND m.role='teacher')

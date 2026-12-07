@@ -401,7 +401,13 @@ mod tests {
     fn similarity_input_validation() {
         assert_eq!(similarity_threshold(&json!({})).unwrap(), 0.75);
         assert_eq!(similarity_threshold(&json!({"threshold": 0.3})).unwrap(), 0.3);
-        for value in [json!("0.8"), json!(null), json!(true), json!(0.2), json!(1.1)] {
+        for value in [
+            json!("0.8"),
+            json!(null),
+            json!(true),
+            json!(0.2),
+            json!(1.1),
+        ] {
             assert!(similarity_threshold(&json!({"threshold": value})).is_err());
         }
         assert!(similarity_threshold(&json!([])).is_err());

@@ -440,16 +440,15 @@ async fn normalize_attachments(
         BTreeSet::new()
     } else {
         sqlx::query_scalar::<_, String>(
-            "SELECT attachment->>'id'
-             FROM assessments e
-             CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
-             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-             WHERE e.class_id=$1 AND NOT e.deleted AND attachment->>'id'=ANY($2)
-             UNION
-             SELECT attachment->>'id'
-             FROM question_bank b
-             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
-             WHERE b.class_id=$1 AND b.deleted_at IS NULL AND attachment->>'id'=ANY($2)",
+            "SELECT ref.id FROM unnest($2::text[]) AS ref(id)
+             WHERE EXISTS(SELECT 1 FROM assessments e
+                 WHERE e.class_id=$1 AND NOT e.deleted
+                 AND e.questions @> jsonb_build_array(jsonb_build_object(
+                     'attachments',jsonb_build_array(jsonb_build_object('id',ref.id)))))
+                OR EXISTS(SELECT 1 FROM question_bank b
+                 WHERE b.class_id=$1 AND b.deleted_at IS NULL
+                 AND b.spec @> jsonb_build_object(
+                     'attachments',jsonb_build_array(jsonb_build_object('id',ref.id))))",
         )
         .bind(class)
         .bind(&foreign)

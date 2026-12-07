@@ -206,6 +206,47 @@ def verify_image_upgrade(teacher, teacher_cookie, student_cookie, admin_cookie,
         avatar_path.unlink(missing_ok=True)
 
 
+def verify_legacy_question_attachments(owner, classroom, teacher_cookie, student_cookie):
+    assessment_asset, bank_asset, private_asset = [str(uuid.uuid4()) for _ in range(3)]
+    bad_exam, good_exam, bad_bank, good_bank = [str(uuid.uuid4()) for _ in range(4)]
+    created = []
+    asset_ids = ",".join(f"'{asset}'" for asset in (assessment_asset, bank_asset, private_asset))
+    bank_path = "/classes/" + classroom + "/questions"
+    sql(f"""
+        INSERT INTO assets(id,owner_id,name,path,media_type,size,state)
+        SELECT id,'{owner}','historic.txt',id::text||'.txt','text/plain',10,'ready'
+        FROM unnest(ARRAY[{asset_ids}]::uuid[]) AS x(id);
+        INSERT INTO assessments(id,class_id,title,mode,questions) VALUES
+            ('{bad_exam}','{classroom}','Legacy malformed assessment','homework','{{}}'),
+            ('{good_exam}','{classroom}','Legacy assessment attachment','homework',
+             jsonb_build_array(jsonb_build_object('id','old','type','open','prompt','Legacy question',
+              'attachments',jsonb_build_array(jsonb_build_object('id','{assessment_asset}')))));
+        INSERT INTO question_bank(id,class_id,spec) VALUES
+            ('{bad_bank}','{classroom}','{{"attachments":null}}'),
+            ('{good_bank}','{classroom}',jsonb_build_object('id','{good_bank}','type','open','prompt','Legacy bank question',
+             'attachments',jsonb_build_array(jsonb_build_object('id','{bank_asset}'))));
+    """)
+    try:
+        for asset in (assessment_asset, bank_asset):
+            path = "/assets/" + asset + "/metadata"
+            request("GET", path, 200, cookie=teacher_cookie)
+            request("GET", path, 403, cookie=student_cookie)
+            result = request("POST", bank_path, 200, cookie=teacher_cookie,
+                             data={"type":"open","prompt":"Reuse historical attachment",
+                                   "attachments":[{"id":asset}]})
+            created.append(result["id"])
+            check(result["spec"]["attachments"][0]["id"] == asset,
+                  "historical malformed JSON does not prevent authorized attachment reuse")
+        request("GET", "/assets/" + private_asset + "/metadata", 403, cookie=teacher_cookie)
+        request("POST", bank_path, 400, cookie=teacher_cookie,
+                data={"type":"open","prompt":"Unrelated attachment","attachments":[{"id":private_asset}]})
+    finally:
+        all_bank = ",".join(f"'{value}'" for value in (bad_bank, good_bank, *created))
+        sql(f"DELETE FROM question_bank WHERE id IN ({all_bank});"
+            f"DELETE FROM assessments WHERE id IN ('{bad_exam}','{good_exam}');"
+            f"DELETE FROM assets WHERE id IN ({asset_ids});")
+
+
 def main():
     suffix = uuid.uuid4().hex
     teacher, student, outsider = [str(uuid.uuid4()) for _ in range(3)]
@@ -367,6 +408,7 @@ def main():
             request("PATCH", bank_path + "/" + str(uuid.uuid4()), 400,
                     cookie=teacher_cookie, data=invalid)
         request("GET", bank_path, 200, cookie=teacher_cookie)
+        verify_legacy_question_attachments(outsider, classroom, teacher_cookie, student_cookie)
         collection = call(teacher_token, "post_collections", {"body":{"name":"MCP content","kind":"course"}})
         collection_id = collection["id"]
         call(teacher_token, "post_collections_id_items", {"path":{"id":collection_id},"body":{"title":"MCP chapter","kind":"content","body_markdown":"# Integration"}})

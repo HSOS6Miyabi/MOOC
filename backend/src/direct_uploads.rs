@@ -59,6 +59,7 @@ async fn start(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let name = crate::domain::required(&body, "name")?;
     let ext = extension(&name);
@@ -91,7 +92,6 @@ async fn start(
     let id = Uuid::new_v4();
     let key = format!("{id}.{ext}");
     let path = format!("s3/{}/{key}", provider.id);
-    let _upload_slot = crate::storage::upload_slot().await?;
     let upload = provider.initiate(&key, media).await?;
     let result=sqlx::query("INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,lossless,discussion_class_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
         .bind(id).bind(user.id).bind(&path).bind(&upload).bind(name).bind(size as i64).bind(lossless).bind(class)
@@ -156,8 +156,8 @@ async fn status(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
-    let user = auth::current(&app, &headers).await?;
     let _upload_slot = crate::storage::upload_slot().await?;
+    let user = auth::current(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     let size = row.get::<i64, _>("size") as u64;
@@ -218,6 +218,7 @@ async fn part_url(
     headers: HeaderMap,
     Path((id, position)): Path<(Uuid, u32)>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let class: Option<Uuid> = sqlx::query_scalar(
@@ -229,7 +230,6 @@ async fn part_url(
     .await?
     .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
-    let _upload_slot = crate::storage::upload_slot().await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     crate::security::check_scoped_upload(
@@ -269,6 +269,7 @@ async fn proxy_part(
     Path((id, position)): Path<(Uuid, u32)>,
     data: Bytes,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let class: Option<Uuid> = sqlx::query_scalar(
@@ -280,7 +281,6 @@ async fn proxy_part(
     .await?
     .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
-    let _upload_slot = crate::storage::upload_slot().await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     crate::security::check_scoped_upload(
@@ -318,6 +318,7 @@ async fn complete(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let runtime = crate::runtime_settings::load(&app).await?;
@@ -331,7 +332,6 @@ async fn complete(
     .await?
     .ok_or_else(forbidden)?;
     let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
-    let _upload_slot = crate::storage::upload_slot().await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     if row.get::<bool, _>("completed") {
@@ -475,8 +475,8 @@ async fn cancel(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
-    let user = auth::current(&app, &headers).await?;
     let _upload_slot = crate::storage::upload_slot().await?;
+    let user = auth::current(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     if row.get::<bool, _>("completed") {
