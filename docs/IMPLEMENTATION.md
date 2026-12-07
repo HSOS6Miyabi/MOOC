@@ -8,12 +8,12 @@
 - 课程、讨论、考核及题库附件的教学班授权检查排除已删除教学班。
 - 学习事件编号按教学班、用户、课程条目及版本校验归属；同一学习记录的事件重试保持幂等，省略播放位置时保留已有进度。
 - 图片转换前检查 WebP 的最大宽高限制及像素总数。
-- 测试入口：`tests/security_administration_http.py`、`tests/classroom_identity_http.ps1`、`tests/learning_content_http.ps1` 及 Rust 图片单元测试。状态：待完整流程测试。
+- 测试入口：`tests/security_administration_http.py`、`tests/classroom_identity_http.ps1`、`tests/learning_content_http.ps1` 及 Rust 图片单元测试。状态：已合并 [PR #96](https://github.com/HSOS6Miyabi/MOOC/pull/96)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683904506)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683904464)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683904473)均通过。
 
 ## 课程排序参数校验（2026-12-07）
 
 - 创建和修改课程条目、建立或修改教学班与集合的关联时，校验排序值的整数类型及 32 位整数范围。省略排序值时使用默认值 0；无效数值返回 HTTP 400，保留原有记录。
-- 测试入口：`backend/src/content.rs` 中的排序参数单元测试及 `tests/learning_content_http.ps1`。状态：待完整流程测试与合并。
+- 测试入口：`backend/src/content.rs` 中的排序参数单元测试及 `tests/learning_content_http.ps1`。状态：已合并 [PR #100](https://github.com/HSOS6Miyabi/MOOC/pull/100)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47684484779)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47684484816)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47684484786)均通过。
 
 ## 教学班成员及业务目录一致性（2026-12-06）
 
@@ -43,7 +43,7 @@
 ## 任务状态推送的访问控制（2026-12-07）
 
 - 普通后台任务和考试作答任务的持续推送在每次读取状态前重新检查会话、多因素认证、维护模式及功能启用状态。
-- 测试入口：`tests/security_administration_http.py`。状态：待完整流程测试。
+- 测试入口：`tests/security_administration_http.py`。状态：已合并 [PR #98](https://github.com/HSOS6Miyabi/MOOC/pull/98)；[完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683952542)、[S3 集成测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683952554)及[附件保留测试](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47683952546)均通过。
 
 ## 功能控制、邮件订阅与批量重新评分（2026-12-06）
 
