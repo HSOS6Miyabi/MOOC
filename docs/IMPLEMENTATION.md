@@ -414,4 +414,4 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 自动交卷按作答独立处理。处理失败时回滚当前作答的评分事务，记录下一次重试时间，其余到期作答继续提交；成功交卷后清除重试时间。
 - AI 助教在模型请求期间定期更新数据库中的处理心跳，以区分仍在执行和已中断的请求。生成回答后重新检查会话、教学班访问权限、功能开关、维护策略及接入令牌权限。
 - 教学班 Dify 配置在同一事务内读取当前配置、保存设置和记录操作日志，省略密钥时使用当前已保存的密钥。
-- 测试入口：`cargo test --workspace`、`tests/integrations_http.py`、`tests/assessment_http.ps1`、`tests/assistant_http.ps1`。升级测试使用实际 WebP 文件及历史配置；自动交卷测试覆盖异常与正常作答同时到期和重试；助教测试覆盖处理心跳、重复请求及会话失效。状态：待完整流程测试。
+- 测试入口：`cargo test --workspace`、`tests/integrations_http.py`、`tests/assessment_http.ps1`、`tests/assistant_http.ps1`。升级测试使用实际 WebP 文件及历史配置；自动交卷测试覆盖异常与正常作答同时到期和重试；助教测试覆盖处理心跳、重复请求及会话失效；`tests/dify_insights_http.py` 验证并发更新配置时保留最新密钥。状态：待完整流程测试。

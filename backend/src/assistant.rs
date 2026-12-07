@@ -665,9 +665,19 @@ async fn stream_message(
             .data(json!({"id":message_id}).to_string()),
     );
     let stream = stream::unfold(
-        (events.into_iter(), app, headers, user.id, None::<tokio::time::Instant>),
+        (
+            events.into_iter(),
+            app,
+            headers,
+            user.id,
+            None::<tokio::time::Instant>,
+        ),
         move |(mut events, app, headers, user_id, checked_at)| async move {
             let event = events.next()?;
+            let user = auth::current(&app, &headers).await.ok()?;
+            if user.id != user_id || permitted(&app, &user).await.is_err() {
+                return None;
+            }
             let now = tokio::time::Instant::now();
             let checked_at = if checked_at.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
                 response_permission(&app, &headers, id, user_id, class).await.ok()?;
