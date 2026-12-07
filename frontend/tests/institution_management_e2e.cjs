@@ -158,11 +158,19 @@ async function main(){
  check((await p.getByLabel('回调地址',{exact:true}).inputValue()).includes('/api/v1/auth/oauth2/'),'OAuth provider callback has protocol-specific route');
  await p.getByRole('button',{name:'取消',exact:true}).click();
  const teacher=await open('teacher'),t=teacher.page;
- await t.route('**/api/v1/course-templates',route=>route.abort(),{times:1});
- await t.getByRole('button',{name:'课程模板',exact:true}).click();
- await t.getByRole('button',{name:'重新读取模板',exact:true}).waitFor();
- check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
+ const templateRoute='**/api/v1/course-templates';
+ const failTemplateRead=route=>route.request().method()==='GET'?route.abort():route.continue();
+ await t.route(templateRoute,failTemplateRead);
+ try{
+  await t.getByRole('button',{name:'课程模板',exact:true}).click();
+  await t.getByRole('button',{name:'重新读取模板',exact:true}).waitFor();
+  check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
+ }finally{
+  await t.unroute(templateRoute,failTemplateRead);
+ }
+ const templatesRead=t.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname==='/api/v1/course-templates');
  await t.getByRole('button',{name:'重新读取模板',exact:true}).click();
+ check((await templatesRead).ok(),'课程模板重新读取成功');
  await t.getByRole('button',{name:'创建模板',exact:true}).waitFor();
 
  await t.getByRole('button',{name:'创建模板',exact:true}).click();
