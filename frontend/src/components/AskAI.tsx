@@ -1,7 +1,7 @@
 import UserAvatar,{CurrentAvatarContext} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X,History} from 'lucide-react';
-import {request,streamAssistant,type ApiRequestPath} from '../lib/api';
+import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 import CodeEditor from './CodeEditor';
 import ConversationHistory from './ConversationHistory';
@@ -27,20 +27,23 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
  const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading;
- const generation=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
+ const generation=useRef(0),messageSequence=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
-  let active=true;
+  let active=true;let checkController:AbortController|null=null;
   setAvailable(false);setHistoryAvailable(false);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');
-  const check=()=>void request(classId?`/classes/${classId}/assistant`:'/assistant/options').then(value=>{
-   if(!active)return;
+  const check=()=>{
+   checkController?.abort();const controller=new AbortController();checkController=controller;
+   void request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,controller.signal).then(value=>{
+   if(!active||controller.signal.aborted)return;
    setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
    if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
-  }).catch(()=>{if(active){setAvailable(false);setHistoryAvailable(false);}});
+  }).catch(()=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);}});
+  };
   check();
   const timer=setInterval(check,15000);
   window.addEventListener('course-assistant-settings-changed',check);
-  return()=>{active=false;clearInterval(timer);window.removeEventListener('course-assistant-settings-changed',check);};
+  return()=>{active=false;checkController?.abort();clearInterval(timer);window.removeEventListener('course-assistant-settings-changed',check);};
  },[classId]);
  useEffect(()=>()=>{generation.current++;streamController.current?.abort();streamController.current=null;},[]);
  useEffect(()=>{
@@ -56,7 +59,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    setHistoryLoading(true);
    void request(('/assistant/conversations/'+id) as ApiRequestPath).then(value=>{
     if(current===generation.current){setConversation(value.id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);}
-   }).catch(()=>{if(current===generation.current)try{localStorage.removeItem(storageKey);}catch{}}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
+   }).catch(e=>{if(current!==generation.current)return;if(e instanceof ApiError&&[403,404,410].includes(e.status)){try{localStorage.removeItem(storageKey);}catch{}}else setError('暂时无法恢复上次会话，请从历史会话中重新打开。');}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
   }
  },[classId,itemId,assessmentId,userId]);
  useEffect(()=>{
@@ -116,7 +119,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     setConversationTitle(content.slice(0,120));
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
-   const pendingId='pending-ai-'+crypto.randomUUID();
+   const pendingId=`pending-ai-${current}-${++messageSequence.current}`;
    setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,role:'assistant',content:'',sources:[]}]);
    await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
     if(current!==generation.current)return;
@@ -133,7 +136,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    if(!completed&&current===generation.current)throw new Error('回复连接已中断，请重新打开历史会话查看处理结果。');
    if(current===generation.current){
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
-    if(id){const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}
+    if(id){try{const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath,'GET',undefined,controller.signal);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}catch(e){if(current===generation.current&&!controller.signal.aborted)setError('回复已完成，但暂时无法刷新历史记录。可重新打开历史会话查看。');}}
    }
   }catch(e){
    if((e as Error).name==='AbortError')return;
