@@ -159,9 +159,7 @@ async fn upload(
     };
     let id = Uuid::new_v4();
     let relative = app.storage.allocate(&format!("{id}.{extension}")).await?;
-    app.storage
-        .write_typed(&relative, &data, &media_type)
-        .await?;
+    crate::storage::reserve_pending_write(&app, &relative).await?;
     let state = if matches!(
         extension.as_str(),
         "docx" | "pptx" | "xlsx" | "mp4" | "webm" | "mov"
@@ -171,8 +169,13 @@ async fn upload(
         "ready"
     };
     let mut tx = app.db.begin().await?;
+    crate::storage::lock_pending_write(&mut tx, &relative).await?;
+    let remote = app.storage.provider_using(&relative, &mut *tx).await?;
+    app.storage
+        .write_typed_resolved(&relative, &data, &media_type, remote)
+        .await?;
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
- .bind(id).bind(user.id).bind(&filename).bind(relative).bind(&media_type).bind(data.len() as i64).bind(state).bind(&meta).execute(&mut *tx).await?;
+ .bind(id).bind(user.id).bind(&filename).bind(&relative).bind(&media_type).bind(data.len() as i64).bind(state).bind(&meta).execute(&mut *tx).await?;
     if media_type == "text/vtt" {
         let text = std::str::from_utf8(&data).map_err(|_| bad("字幕编码无效"))?;
         sqlx::query("INSERT INTO asset_subtitle_text(asset_id,content) VALUES($1,$2)")
@@ -194,6 +197,7 @@ async fn upload(
             .execute(&mut *tx)
             .await?;
     }
+    crate::storage::finish_pending_write(&mut tx, &relative).await?;
     tx.commit().await?;
     Ok(Json(
         json!({"id":id,"name":filename,"url":format!("/api/v1/assets/{id}"),"media_type":media_type,"size":data.len(),"state":state,"metadata":meta}),

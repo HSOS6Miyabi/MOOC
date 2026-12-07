@@ -470,8 +470,7 @@ async fn update_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    if let Some(deleted) = optional_bool(&body, "deleted")?
-        .filter(|_| body.get("title").is_none())
+    if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| body.get("title").is_none())
     {
         let count = sqlx::query("UPDATE items SET deleted=$3 WHERE id=$1 AND collection_id=$2")
             .bind(item)
@@ -575,7 +574,13 @@ mod tests {
             completion_conditions(&json!({"reading_seconds":0,"completion_ratio":1})).unwrap(),
             (0, 1.0)
         );
-        for value in [json!("60"), json!(true), json!(1.5), json!(-1), json!(86401)] {
+        for value in [
+            json!("60"),
+            json!(true),
+            json!(1.5),
+            json!(-1),
+            json!(86401),
+        ] {
             assert!(completion_conditions(&json!({"reading_seconds":value})).is_err());
         }
         for value in [json!("0.9"), json!(false), json!(-0.1), json!(1.1)] {
@@ -583,7 +588,10 @@ mod tests {
         }
         assert!(optional_uuid(&json!({"asset_id":12}), "asset_id").is_err());
         assert!(optional_uuid(&json!({"asset_id":"invalid"}), "asset_id").is_err());
-        assert_eq!(optional_uuid(&json!({"asset_id":null}), "asset_id").unwrap(), None);
+        assert_eq!(
+            optional_uuid(&json!({"asset_id":null}), "asset_id").unwrap(),
+            None
+        );
         assert!(optional_bool(&json!({"allow_download":"false"}), "allow_download").is_err());
     }
 

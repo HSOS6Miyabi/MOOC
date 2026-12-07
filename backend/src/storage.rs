@@ -295,6 +295,44 @@ impl FileStorage {
     }
 }
 
+// Reserve deletion before publishing an object. The publication transaction
+// locks the queue entry and removes it only when the database reference commits.
+pub(crate) async fn reserve_pending_write(
+    app: &crate::App,
+    path: &str,
+) -> crate::domain::Result<()> {
+    sqlx::query(
+        "INSERT INTO storage_deletions(path,created_at) VALUES($1,now()+interval '15 minutes')",
+    )
+    .bind(path)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn lock_pending_write(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    path: &str,
+) -> crate::domain::Result<()> {
+    sqlx::query_scalar::<_, String>("SELECT path FROM storage_deletions WHERE path=$1 FOR UPDATE")
+        .bind(path)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| crate::domain::bad("文件上传已过期，请重试"))?;
+    Ok(())
+}
+
+pub(crate) async fn finish_pending_write(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    path: &str,
+) -> crate::domain::Result<()> {
+    sqlx::query("DELETE FROM storage_deletions WHERE path=$1")
+        .bind(path)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub struct LocalFile {
     path: PathBuf,
     temporary: Option<PathBuf>,

@@ -410,7 +410,8 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 更新集合信息和教学班关联设置时，保留未指定的字段。开放时间仅在显式传入 `null` 时清除，下载限制不会因修改课程顺序而改变。
 - 校验课程主文件、字幕、学习完成条件、正文、简介、章节及布尔设置的 JSON 类型。无效请求不修改当前课程或其修订历史。
 - 课程集合所有者和协作教师可读取保留在历史修订中的主文件、字幕及正文图片。普通教学班成员仍只能读取当前开放的资源。
-- 测试入口：`tests/learning_content_http.ps1` 和 Rust 单元测试。状态：待完整流程测试。
+- 普通文件和头像上传在写入实际存储对象前登记待清理记录，数据库事务成功提交时同步删除该记录；写入中断或数据库操作失败时，后台任务自动清理未提交的存储对象。
+- 测试入口：`tests/learning_content_http.ps1`、`tests/recycle_bin.integration.py` 和 Rust 单元测试。状态：待完整流程测试。
 
 ## 后端接口与数据校验（2026-12-08）
 
@@ -422,4 +423,4 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - AI 助教在模型请求期间定期更新数据库中的处理心跳，以区分仍在执行和已中断的请求。生成回答后重新检查会话、教学班访问权限、功能开关、维护策略及接入令牌权限。
 - 教学班 Dify 配置在同一事务内读取当前配置、保存设置和记录操作日志，省略密钥时使用当前已保存的密钥。
 - 本地账号登录和修改密码在申请数据库事务前检查密码处理并发数量；达到并发限制时返回 HTTP 429，避免等待账号行锁的登录请求耗尽数据库连接。机构账号专项测试覆盖并发登录、普通接口访问、失败计数和成功登录后的恢复。
-- 测试入口：`cargo test --workspace`、`tests/integrations_http.py`、`tests/assessment_http.ps1`、`tests/assistant_http.ps1`。升级测试使用实际 WebP 文件及历史配置；自动交卷测试覆盖异常与正常作答同时到期和重试；助教测试覆盖处理心跳、重复请求及会话失效；`tests/dify_insights_http.py` 验证并发更新配置时保留最新密钥。状态：待完整流程测试。
+- 测试入口：`cargo test --workspace`、`tests/integrations_http.py`、`tests/assessment_http.ps1`、`tests/assistant_http.ps1`。升级测试使用实际 WebP 文件及历史配置；自动交卷测试覆盖异常与正常作答同时到期和重试；助教测试覆盖处理心跳、重复请求及会话失效；`tests/dify_insights_http.py` 验证并发更新配置时保留最新密钥。状态：提交 `db9df435` 已通过完整流程测试。[CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47891013408)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47891013344)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47891013383)。
