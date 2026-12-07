@@ -217,10 +217,11 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let generation = i32::try_from(payload["generation"].as_i64().unwrap_or(1))?;
     let job = crate::domain::id(payload, "_job_id").map_err(|e| anyhow::anyhow!(e.1))?;
     let lease = crate::domain::id(payload, "_lease_id").map_err(|e| anyhow::anyhow!(e.1))?;
-    let row = sqlx::query("SELECT questions,answers,grading,grading_revision FROM attempts WHERE id=$1")
-        .bind(attempt)
-        .fetch_one(&app.db)
-        .await?;
+    let row =
+        sqlx::query("SELECT questions,answers,grading,grading_revision FROM attempts WHERE id=$1")
+            .bind(attempt)
+            .fetch_one(&app.db)
+            .await?;
     if row.get::<i32, _>("grading_revision") != generation {
         return Ok(json!({"superseded":true}));
     }

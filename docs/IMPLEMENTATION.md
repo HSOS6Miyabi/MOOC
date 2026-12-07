@@ -356,4 +356,4 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 
 - 功能判题、质量审阅计分、人工评分和重新评分统一在作答行锁保护下修改评分记录；取消当前判题任务后题目进入待教师处理状态，重试时恢复排队状态。已经被替换或人工评分的任务不得重试或写入评分。
 - 恢复作答会话与审计记录在同一事务内保存。
-- 测试入口：`tests/platform_management_http.py`、`tests/java-judge/retry-check.ps1` 及质量审阅集成测试。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
+- 测试入口：`tests/platform_management_http.py`（并发质量计分、判题取消、重试与人工评分保护）、`tests/java-judge/retry-check.ps1` 及质量审阅集成测试。状态：待完整流程测试与合并。相关变更见 [PR #101](https://github.com/HSOS6Miyabi/MOOC/pull/101)。
