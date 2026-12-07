@@ -189,6 +189,10 @@ jobs:
         run: |
           mkdir -p target/debug
           install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+      - name: Install AVIF validation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Rust checks, unit tests, and application build
         if: steps.backend-binary-cache.outputs.cache-hit != 'true'
         run: |

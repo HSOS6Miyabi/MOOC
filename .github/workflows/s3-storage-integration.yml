@@ -51,6 +51,10 @@ jobs:
           cache-on-failure: true
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
+      - name: Install AVIF validation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Build and test Rust
         run: |
           cargo check --locked --workspace
