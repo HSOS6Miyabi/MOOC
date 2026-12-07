@@ -228,6 +228,15 @@ async fn chunk(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
+    let class: Option<Uuid> = sqlx::query_scalar(
+        "SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query(
         "SELECT name,size,chunks,state,discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
@@ -237,8 +246,6 @@ async fn chunk(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(forbidden())?;
-    let class: Option<Uuid> = row.get("discussion_class_id");
-    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     crate::security::check_scoped_upload(
         &policy,
         &user.platform_role,
@@ -291,6 +298,15 @@ async fn complete(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
+    let class: Option<Uuid> = sqlx::query_scalar(
+        "SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
         .bind(id)
@@ -303,8 +319,6 @@ async fn complete(
         return Ok(Json(value));
     }
     let name: String = row.get("name");
-    let class: Option<Uuid> = row.get("discussion_class_id");
-    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     crate::security::check_scoped_upload(
         &policy,
         &user.platform_role,

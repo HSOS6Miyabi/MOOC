@@ -472,6 +472,10 @@ async fn normalize_attachments(
                 .ok_or(bad("题目附件编号无效"))?;
             let row = rows.get(&asset).ok_or(bad("题目附件不存在"))?;
             crate::security::check_attachment_size(row.get::<i64, _>("size") as u64, maximum)?;
+            let media_type: String = row.get("media_type");
+            if media_type.starts_with("image/") && media_type != "image/avif" {
+                return Err(bad("题目图片必须为 AVIF"));
+            }
             if row.get::<String, _>("state") != "ready"
                 || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()
             {
@@ -486,7 +490,8 @@ async fn normalize_attachments(
             *attachment = json!({
                 "id": asset,
                 "name": row.get::<String, _>("name"),
-                "media_type": row.get::<String, _>("media_type"),
+                "media_type": media_type,
+                "size": row.get::<i64, _>("size"),
                 "preview_ready": row.get::<bool, _>("preview_ready")
             });
         }

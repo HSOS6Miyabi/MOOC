@@ -1022,3 +1022,12 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 .class-directory-filter-summary{grid-column:1/-1;flex:0 0 100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}.class-directory-filter-summary button{min-height:44px}
 .admin-filter-fields:empty{display:none}
+
+.attachment-limit-hint{margin:8px 0;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.discussion-attachments{align-items:flex-start;min-width:0;max-width:100%}
+.discussion-attachments .discussion-file{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:8px 12px;border:1px solid #e3e9f2;border-radius:8px;background:#fff;overflow-wrap:anywhere}
+.discussion-attachments .discussion-file a{display:flex;align-items:center;gap:8px;min-width:0;color:inherit}
+.discussion-attachments .discussion-file svg{flex-shrink:0}
+.discussion-attachments .discussion-file span{min-width:0;overflow-wrap:anywhere}
+.discussion-attachments .discussion-file .icon{position:static;flex-shrink:0}
+.discussion-attachments .discussion-video{display:block;max-width:100%;width:min(100%,420px);max-height:300px;background:#111827;border-radius:8px;object-fit:contain}

@@ -217,11 +217,5 @@ function App(){
 }
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }
-const avifTest=new Image();
-avifTest.onload=()=>{
- if(avifTest.naturalWidth!==1||avifTest.naturalHeight!==1)return;
- globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
- globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider></React.StrictMode>);
-};
-avifTest.src='data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAJwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAAQAAAAEAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAL21kYXQSAAoIGAAGiAhoNCAyGREBqkAAeQAA/1rLPaqbmbC7JQD+xWu+DTY=';
-
+globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
+globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider></React.StrictMode>);

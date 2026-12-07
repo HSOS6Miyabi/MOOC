@@ -49,7 +49,8 @@ export async function encodeCanvasAvif(source:HTMLCanvasElement,maximum:number,p
   abort(signal);
   const pixels=context(output).getImageData(0,0,output.width,output.height);
   return new Promise((resolve,reject)=>{
-   function cleanup(){signal?.removeEventListener('abort',cancel);worker.onmessage=null;worker.onerror=null;}
+   const timer=setTimeout(()=>{cleanup();reject(new Error('图片编码超时，请尝试缩小原始图片。'));},300000);
+   function cleanup(){clearTimeout(timer);signal?.removeEventListener('abort',cancel);worker.onmessage=null;worker.onerror=null;worker.onmessageerror=null;}
    function cancel(){cleanup();reject(new DOMException('操作已取消','AbortError'));}
    worker.onmessage=event=>{
     cleanup();
@@ -57,9 +58,10 @@ export async function encodeCanvasAvif(source:HTMLCanvasElement,maximum:number,p
     else reject(new Error(event.data.error||'AVIF 编码失败。'));
    };
    worker.onerror=()=>{cleanup();reject(new Error('AVIF 编码器运行失败。'));};
+   worker.onmessageerror=()=>{cleanup();reject(new Error('无法读取 AVIF 编码结果。'));};
    signal?.addEventListener('abort',cancel,{once:true});
    if(signal?.aborted){cancel();return;}
-   worker.postMessage({pixels,quality,lossless},[pixels.data.buffer as ArrayBuffer]);
+   try{worker.postMessage({pixels,quality,lossless},[pixels.data.buffer as ArrayBuffer]);}catch(error){cleanup();reject(error);}
   });
  }
  try{

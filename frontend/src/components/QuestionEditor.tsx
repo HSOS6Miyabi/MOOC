@@ -1,10 +1,11 @@
 import {retryAssetMedia} from '../lib/assetMedia';
 import {memo,useEffect,useRef,useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import JavaFileWorkspace,{uniqueJavaFile,type JavaFile} from './JavaFileWorkspace';
 import {Paperclip,Plus,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
 
-type QuestionAttachment={id:string;name:string;media_type:string;preview_ready?:boolean};
+type QuestionAttachment={id:string;name:string;media_type:string;size?:number;preview_ready?:boolean};
 
 export function newQuestion(type='single'):any{
  return {
@@ -27,6 +28,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  useEffect(()=>{setTopicText((q.topics||[]).join(', '));},[q.id]);
  useEffect(()=>{setJunitText((q.junit_classes||[]).join('\n'));},[q.id,q.type]);
  const [uploading,setUploading]=useState(false),[attachmentStatus,setAttachmentStatus]=useState(''),[attachmentError,setAttachmentError]=useState('');
+ const policy=useQuery({queryKey:['question-attachment-policy',classId],queryFn:({signal})=>classId?request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,signal):request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,signal),enabled:!draftMode,staleTime:0});
+ const effectiveLimit=policy.data?Math.min(policy.data.upload_max_mib,policy.data.attachment_max_mib??Infinity,q.attachment_max_mib??Infinity):null;
  const uploadController=useRef<AbortController|null>(null);
  useEffect(()=>()=>{const active=uploadController.current;if(active){uploadController.current=null;active.abort();onUploadStateChange?.(q.id,false);}},[q.id,onUploadStateChange]);
  const change=(key:string,value:any)=>{if(!disabled)onChange({...latest.current,[key]:value});};
@@ -44,7 +47,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
 
  async function addAttachments(files:FileList|null){
   const selected=Array.from(files||[]);
-  if(!selected.length||disabled||uploadController.current)return;
+  if(!selected.length||disabled||uploadController.current||effectiveLimit===null)return;
   const existing=[...((latest.current.attachments||[]) as QuestionAttachment[])];
   if(existing.length+selected.length>8){setAttachmentError('每道题最多添加 8 个附件。');return;}
   const controller=new AbortController();uploadController.current=controller;
@@ -55,11 +58,11 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     const file=selected[index];
     setAttachmentStatus(`正在上传 ${file.name} · ${index+1}/${selected.length}`);
     const local=latest.current.attachment_max_mib;
-    const course=classId?await request<{attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,controller.signal):null;
-    const max=Math.min(local??8192,course?.attachment_max_mib??8192)*1024*1024;
-    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`正在上传 ${file.name} · ${Math.round(percent)}%`);},controller.signal,max);
+    const course=classId?await request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,controller.signal):await request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,controller.signal);
+    const max=Math.min(local??Infinity,course.attachment_max_mib??Infinity,course.upload_max_mib)*1024*1024;
+    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`正在上传 ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,phase=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
     asset=await waitReady(asset,controller.signal);controller.signal.throwIfAborted();
-    next=[...next,{id:asset.id,name:file.name,media_type:asset.media_type,preview_ready:!!asset.preview_ready}];
+    next=[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready}];
     onChange({...latest.current,attachments:next});
    }
    setAttachmentStatus('附件已上传。');
@@ -91,12 +94,16 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    <label>单个附件大小限制（MiB，留空继承上级设置）<input type="number" min={1} max={8192} step={1} disabled={disabled||uploading} value={q.attachment_max_mib??''} onChange={e=>change('attachment_max_mib',e.target.value===''?null:Number(e.target.value))}/></label>
+   <p className="attachment-limit-hint muted">{effectiveLimit===null?'正在读取上级限制…':`当前每个附件最多 ${effectiveLimit} MiB。图片和超限视频将自动压缩。`}</p>
+   {policy.error&&<div className="actions"><small className="error" role="alert">无法读取附件限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
+   {attachments.some(a=>effectiveLimit!==null&&a.size!==undefined&&a.size>effectiveLimit*1024*1024)&&<small className="error" role="alert">现有附件超过当前限制，请移除并重新上传。</small>}
    {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>
     {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:<Paperclip size={22}/>}
     <span title={attachment.name}>{attachment.name}</span>
     <button type="button" className="icon" aria-label={`移除附件 ${attachment.name}`} disabled={disabled||uploading} onClick={()=>change('attachments',attachments.filter(value=>value.id!==attachment.id))}><X size={14}/></button>
    </div>)}</div>}
-   <label className="file-button"><Paperclip size={16}/>添加附件<input type="file" multiple disabled={disabled||uploading||attachments.length>=8} onChange={e=>{void addAttachments(e.target.files);e.currentTarget.value='';}}/></label>
+   <label className="file-button"><Paperclip size={16}/>添加附件<input type="file" multiple disabled={disabled||uploading||attachments.length>=8||effectiveLimit===null} onChange={e=>{void addAttachments(e.target.files);e.currentTarget.value='';}}/></label>
+   {uploading&&<button type="button" className="text-button" onClick={()=>{uploadController.current?.abort();setAttachmentStatus('上传已取消。');}}>取消上传</button>}
    {attachmentStatus&&<small className="muted" role="status">{attachmentStatus}</small>}
    {attachmentError&&<small className="error" role="alert">{attachmentError}</small>}
   </div>}

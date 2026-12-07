@@ -346,7 +346,20 @@ async fn update(
     let mut validated = Map::new();
     for (key, value) in changes {
         let descriptor = field(key).ok_or(bad("未知配置项"))?;
-        validated.insert(key.clone(), validate(descriptor, value)?);
+        let value = if descriptor["kind"] == "brand_image" {
+            let runtime = load(&app).await?;
+            let permit = crate::assets::image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
+            let value = value.clone();
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                validate(descriptor, &value)
+            })
+            .await
+            .map_err(anyhow::Error::from)??
+        } else {
+            validate(descriptor, value)?
+        };
+        validated.insert(key.clone(), value);
     }
     let mut reset_keys = Vec::new();
     for key in reset {

@@ -121,7 +121,7 @@ fn validate_body(body: &Value, images: &[Uuid]) -> Result<String> {
         return Err(bad("评论内容过长"));
     }
     if text.is_empty() && images.is_empty() {
-        return Err(bad("请填写内容或添加图片"));
+        return Err(bad("请填写内容或添加附件"));
     }
     Ok(text.into())
 }

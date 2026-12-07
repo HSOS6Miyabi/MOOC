@@ -194,19 +194,21 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
   throw error;
  }
 }
-export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string):Promise<Asset>{
+export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:'compressing'|'uploading')=>void):Promise<Asset>{
  const image=/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name);
  const video=/^video\//i.test(file.type)||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
  if(attachmentLimit!==undefined||image||video){
   const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,signal);
   const maximum=Math.min(attachmentLimit??Infinity,policy.upload_max_mib*1024*1024);
   if(!Number.isFinite(maximum)||maximum<1)throw new Error('无法读取附件大小限制。');
-  if(image||video){
+  if(image||(video&&file.size>maximum)){
+   onPhase?.('compressing');
    const {prepareMedia}=await import('./mediaCompression');
    file=await prepareMedia(file,maximum,lossless,signal,onProgress);
   }
   if(file.size>maximum)throw new Error(`附件不能超过 ${maximum/1024/1024} MiB。`);
  }
+ onPhase?.('uploading');
  const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified,...(discussionClassId?[discussionClassId]:[])]);
  if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,onProgress,signal,discussionClassId);if(direct)return direct;}
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
