@@ -1035,3 +1035,5 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .discussion-attachments .discussion-file span{min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:13px;line-height:1.5}
 .discussion-attachments .discussion-file .icon{position:static;display:grid;place-items:center;flex-shrink:0;width:36px;height:36px;margin:0;padding:0;background:#f1f5f9;border-radius:7px;color:#475569}
 .discussion-attachments .discussion-video{display:block;max-width:100%;width:min(100%,420px);max-height:300px;background:#111827;border-radius:8px;object-fit:contain}
+
+.comment-compose .file-button:has(input:disabled){opacity:.55;cursor:not-allowed}

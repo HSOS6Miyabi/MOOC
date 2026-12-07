@@ -660,30 +660,46 @@ async (sourcePage, capture = async () => {}) => {
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=', 'base64')
   };
+  const discussionPicker = student.locator('.comment-compose input[type="file"]');
+  const chooseDiscussionAttachments = async payload => {
+    await student.waitForFunction(() => {
+      const input = document.querySelector('.comment-compose input[type="file"]');
+      return input instanceof HTMLInputElement && !input.disabled;
+    });
+    await discussionPicker.setInputFiles(payload);
+  };
+  let releaseInterruptedUpload;
+  const interruptedUploadGate = new Promise(resolve => { releaseInterruptedUpload = resolve; });
   let interruptNextImageUpload = true;
   const interruptImageUpload = async route => {
     const request = route.request();
     if (interruptNextImageUpload && request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/assets') {
       interruptNextImageUpload = false;
-      await new Promise(resolve => setTimeout(resolve, 350));
+      await interruptedUploadGate;
       await route.abort('connectionreset');
       return;
     }
     await route.continue();
   };
   await student.route(/\/api\/v1\/assets(?:\?.*)?$/, interruptImageUpload);
-  expectingStudentUploadConnectionReset = true;
-  await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(retryImagePayload);
   const retryPendingImage = student.locator('.pending-image').filter({ hasText: retryImagePayload.name });
-  await retryPendingImage.waitFor({ state: 'visible' });
-  check('discussion image upload exposes progress while the request is pending',
-    await retryPendingImage.locator('progress').isVisible());
-  await retryPendingImage.getByRole('button', { name: '重试' }).waitFor({ state: 'visible', timeout: 10000 });
-  await student.waitForTimeout(100);
-  expectingStudentUploadConnectionReset = false;
-  check('discussion image upload exposes retry after a connection failure',
-    (await retryPendingImage.innerText()).includes('上传连接中断，请重试'));
-  await student.unroute(/\/api\/v1\/assets(?:\?.*)?$/, interruptImageUpload);
+  expectingStudentUploadConnectionReset = true;
+  try {
+    await chooseDiscussionAttachments(retryImagePayload);
+    await retryPendingImage.waitFor({ state: 'visible' });
+    await retryPendingImage.locator('progress').waitFor({ state: 'visible' });
+    check('discussion image upload exposes progress while the request is pending',
+      await retryPendingImage.locator('progress').isVisible());
+    releaseInterruptedUpload();
+    await retryPendingImage.getByRole('button', { name: '重试' }).waitFor({ state: 'visible', timeout: 30000 });
+    await student.waitForTimeout(100);
+    check('discussion image upload exposes retry after a connection failure',
+      (await retryPendingImage.innerText()).includes('上传连接中断，请重试'));
+  } finally {
+    releaseInterruptedUpload();
+    expectingStudentUploadConnectionReset = false;
+    await student.unroute(/\/api\/v1\/assets(?:\?.*)?$/, interruptImageUpload);
+  }
   const retryUploadResponsePromise = student.waitForResponse(response =>
     response.request().method() === 'POST' &&
     new URL(response.url()).pathname === '/api/v1/assets' &&
@@ -719,10 +735,10 @@ async (sourcePage, capture = async () => {}) => {
   };
   await student.route(/\/api\/v1\/assets(?:\?.*)?$/, delayRemovedUpload);
   try {
-    await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(removedPayload);
+    await chooseDiscussionAttachments(removedPayload);
     const removedPending = student.locator('.pending-image').filter({ hasText: removedPayload.name });
     await removedPending.waitFor({ state: 'visible' });
-    await Promise.race([removedReady, removedDone]);
+    await Promise.race([removedReady, removedDone, student.waitForTimeout(30000).then(() => { throw new Error('Attachment upload did not reach the server'); })]);
     await removedPending.getByRole('button', { name: '移除'+removedPayload.name }).click();
     allowRemovedResponse();
     await removedDone;
@@ -749,7 +765,7 @@ async (sourcePage, capture = async () => {}) => {
     } catch {}
   };
   student.on('response', imageResponseListener);
-  await student.getByText('添加附件', { exact: true }).locator('input[type="file"]').setInputFiles(pngPayloads);
+  await chooseDiscussionAttachments(pngPayloads);
   await student.waitForFunction(() => document.querySelectorAll('img[alt="待发布图片"]').length === 2);
   for (let attempt = 0; attempt < 50 && imageUploads.length < 2; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 100));
