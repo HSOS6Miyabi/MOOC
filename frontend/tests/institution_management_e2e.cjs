@@ -165,6 +165,7 @@ async function main(){
  await t.route(templateListUrl,failTemplateRead);
  await t.getByRole('button',{name:'课程模板',exact:true}).click();
  await retryTemplates.waitFor();
+ check(await t.getByRole('alert').filter({hasText:'无法读取课程模板，请检查网络连接后重试。'}).isVisible(),'网络异常时显示课程模板读取提示');
  check(await createTemplate.isDisabled(),'模板读取失败时不能创建模板');
  check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
  await snap(t,'07-template-read-error');
@@ -175,6 +176,7 @@ async function main(){
  ]);
  check(templateListResponse.status()===200,'重试后成功读取模板列表');
  await createTemplate.click();
+ check(!await t.getByRole('alert').filter({hasText:'无法读取课程模板，请检查网络连接后重试。'}).isVisible(),'重试成功后清除读取错误提示');
  check(await t.getByRole('button',{name:'保存模板',exact:true}).isDisabled(),'空模板名称及来源禁用保存');
  await t.getByLabel('模板名称',{exact:true}).fill('标准课程 '+suffix);
  await t.getByLabel('来源教学班',{exact:true}).selectOption(classId);
@@ -206,6 +208,7 @@ async function main(){
   await archiveLabel.click();
   check(!await archiveFilter.isChecked(),'点击归档筛选标签可取消选中 '+width+'px');
  }
+ await t.getByPlaceholder('名称、说明或负责人').fill('标准课程 '+suffix);
  const templateRow=t.getByRole('row').filter({hasText:'标准课程 '+suffix});
  await templateRow.getByRole('button',{name:'归档',exact:true}).click();
  await t.getByText('没有符合条件的模板。',{exact:true}).waitFor();
