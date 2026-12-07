@@ -217,6 +217,11 @@ function App(){
 }
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }
-globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
-globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider></React.StrictMode>);
+const avifTest=new Image();
+avifTest.onload=()=>{
+ if(avifTest.naturalWidth!==1||avifTest.naturalHeight!==1)return;
+ globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
+ globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider></React.StrictMode>);
+};
+avifTest.src='data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAG/AAAAKgACAAAAAQAAAa4AAAARAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAAAQAAAAEAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABDbWRhdBIACgQYAAYVMgcSQAQRABBgEgAKCBgABogIaDQgMhwTB7e2aQEEEF4QAAAASFeaq/vElp1zjNwztIEg';
 

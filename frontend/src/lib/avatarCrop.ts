@@ -1,3 +1,4 @@
+import {encodeCanvasAvif} from './mediaCompression';
 export const AVATAR_SIZE=512;
 export type Crop={zoom:number;x:number;y:number};
 export const initialCrop:Crop={zoom:1,x:50,y:50};
@@ -39,10 +40,7 @@ export async function avatarFile(image:HTMLImageElement,crop:Crop){
  const output=canvas(AVATAR_SIZE);
  renderCrop(image,crop,output);
  try{
-  const blob=await new Promise<Blob|null>(resolve=>output.toBlob(resolve,'image/webp',.96));
-  if(blob?.type==='image/webp')return new File([blob],'avatar.webp',{type:'image/webp'});
-  const png=await new Promise<Blob|null>(resolve=>output.toBlob(resolve,'image/png'));
-  if(!png)throw new Error('头像编码失败，请重新选择图片。');
-  return new File([png],'avatar.png',{type:'image/png'});
+  const blob=await encodeCanvasAvif(output,1024*1024,false);
+  return new File([blob],'avatar.avif',{type:'image/avif'});
  }finally{output.width=output.height=0;}
 }

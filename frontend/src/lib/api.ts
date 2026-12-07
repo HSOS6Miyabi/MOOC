@@ -195,11 +195,17 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
  }
 }
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number):Promise<Asset>{
- if(attachmentLimit!==undefined){
+ const image=/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name);
+ const video=/^video\//i.test(file.type)||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
+ if(attachmentLimit!==undefined||image||video){
   const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,signal);
-  const maximum=Math.min(attachmentLimit,policy.upload_max_mib*1024*1024);
+  const maximum=Math.min(attachmentLimit??Infinity,policy.upload_max_mib*1024*1024);
   if(!Number.isFinite(maximum)||maximum<1)throw new Error('无法读取附件大小限制。');
-  if(file.size>maximum&&!file.type.startsWith('image/'))throw new Error(`附件不能超过 ${maximum/1024/1024} MiB。`);
+  if(image||video){
+   const {prepareMedia}=await import('./mediaCompression');
+   file=await prepareMedia(file,maximum,lossless,signal,onProgress);
+  }
+  if(file.size>maximum)throw new Error(`附件不能超过 ${maximum/1024/1024} MiB。`);
  }
  const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified]);
  if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,onProgress,signal);if(direct)return direct;}

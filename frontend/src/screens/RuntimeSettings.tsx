@@ -91,10 +91,12 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
  async function selectBrandImage(field:Setting,file:File|undefined){
   if(!file)return;
   setError('');
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>512*1024){setError('请选择不超过 512 KiB 的 PNG、JPEG 或 WebP 图片。');return;}
+  if(!file.type.startsWith('image/')){setError('请选择图片文件。');return;}
   const generation=++imageRead.current;setReadingImage(true);
   try{
-   const value=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('无法读取图片。'));reader.readAsDataURL(file);});
+   const {compressImage}=await import('../lib/mediaCompression');
+   const converted=await compressImage(file,512*1024,false,undefined,field.key==='SITE_FAVICON'?128:512);
+   const value=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('无法读取图片。'));reader.readAsDataURL(converted);});
    if(generation===imageRead.current)edit(field,value);
   }catch(e){if(generation===imageRead.current)setError((e as Error).message);}
   finally{if(generation===imageRead.current)setReadingImage(false);}
@@ -110,7 +112,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
   const label=field.label;
   return <div key={field.key} className={'runtime-setting '+(['prompt','urls'].includes(field.kind)?'runtime-setting-wide':'')}>
    <div className="runtime-setting-heading"><label htmlFor={id}>{label}</label><span className="runtime-setting-source">{resetting?'待恢复':hasDraft?(field.kind==='secret'&&value===''?'待清除':'待保存'):sourceLabels[field.source]}</span></div>
-   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><input id={id} aria-describedby={described} type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={e=>{void selectBrandImage(field,e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button></div></div>:
+   {field.kind==='brand_image'?<div className="branding-image-control"><div className={'branding-image-preview '+(field.key==='SITE_FAVICON'?'branding-icon-preview':'')}>{value?<img src={String(value)} alt={label+'预览'}/>:<span>默认图标</span>}</div><div className="branding-image-actions"><input id={id} aria-describedby={described} type="file" accept="image/*" disabled={disabled} onChange={e=>{void selectBrandImage(field,e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary" disabled={disabled||!value} onClick={()=>edit(field,'')}>使用默认图标</button></div></div>:
     field.kind==='boolean'?<label className="checkbox runtime-toggle"><input id={id} aria-label={label} aria-describedby={described} type="checkbox" checked={value===true} disabled={disabled} onChange={e=>edit(field,e.target.checked)}/>启用</label>:
     field.kind==='choice'?<select id={id} aria-describedby={described} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}>{!field.options?.some(option=>option.value===String(value??''))&&<option value={String(value??'')} disabled>无效配置：{String(value??'')||'未设置'}</option>}{field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:
     ['prompt','urls','brand_multiline'].includes(field.kind)?<textarea id={id} aria-describedby={described} rows={field.kind==='brand_multiline'?3:field.kind==='urls'?4:5} maxLength={field.max_length??(field.kind==='prompt'?4000:16384)} value={String(value??'')} disabled={disabled} onChange={e=>edit(field,e.target.value)}/>:

@@ -1,0 +1,95 @@
+const MIB=1024*1024;
+const imageLimit=20*MIB;
+
+function abort(signal?:AbortSignal){signal?.throwIfAborted();}
+function dimensions(width:number,height:number,maxDimension:number){
+ const ratio=Math.min(1,maxDimension/Math.max(width,height),Math.sqrt(32_000_000/(width*height)));
+ return [Math.max(1,Math.floor(width*ratio)),Math.max(1,Math.floor(height*ratio))] as const;
+}
+function canvas(width:number,height:number){
+ const output=document.createElement('canvas');output.width=width;output.height=height;return output;
+}
+function context(output:HTMLCanvasElement){
+ const value=output.getContext('2d',{willReadFrequently:true});if(!value)throw new Error('无法处理图片。');
+ value.imageSmoothingEnabled=true;value.imageSmoothingQuality='high';return value;
+}
+export async function encodeCanvasAvif(source:HTMLCanvasElement,maximum:number,preferLossless=false,signal?:AbortSignal):Promise<Blob>{
+ abort(signal);
+ if(!Number.isSafeInteger(maximum)||maximum<1)throw new Error('附件大小限制无效。');
+ const worker=new Worker(new URL('./avifWorker.ts',import.meta.url),{type:'module'});
+ const output=canvas(source.width,source.height);
+ function encode(quality:number,lossless=false):Promise<Blob>{
+  abort(signal);
+  const pixels=context(output).getImageData(0,0,output.width,output.height);
+  return new Promise((resolve,reject)=>{
+   function cleanup(){signal?.removeEventListener('abort',cancel);worker.onmessage=null;worker.onerror=null;}
+   function cancel(){cleanup();reject(new DOMException('操作已取消','AbortError'));}
+   worker.onmessage=event=>{
+    cleanup();
+    if(event.data.result instanceof ArrayBuffer)resolve(new Blob([event.data.result],{type:'image/avif'}));
+    else reject(new Error(event.data.error||'AVIF 编码失败。'));
+   };
+   worker.onerror=()=>{cleanup();reject(new Error('AVIF 编码器运行失败。'));};
+   signal?.addEventListener('abort',cancel,{once:true});
+   if(signal?.aborted){cancel();return;}
+   worker.postMessage({pixels,quality,lossless},[pixels.data.buffer]);
+  });
+ }
+ try{
+  for(let scale=0;scale<10;scale++){
+   abort(signal);
+   context(output).drawImage(source,0,0,output.width,output.height);
+   if(preferLossless&&scale===0){
+    const lossless=await encode(100,true);
+    if(lossless.size<=maximum)return lossless;
+   }
+   const high=await encode(95);
+   if(high.size<=maximum)return high;
+   const low=await encode(25);
+   if(low.size<=maximum){
+    let best=low,lo=25,hi=95;
+    while(hi-lo>5){
+     const middle=Math.floor((lo+hi)/2),candidate=await encode(middle);
+     if(candidate.size<=maximum){lo=middle;best=candidate;}else hi=middle;
+    }
+    return best;
+   }
+   if(output.width===1&&output.height===1)break;
+   const ratio=Math.min(.8,Math.max(.35,Math.sqrt(maximum/low.size)*.9));
+   output.width=Math.max(1,Math.floor(output.width*ratio));
+   output.height=Math.max(1,Math.floor(output.height*ratio));
+  }
+  throw new Error(`AVIF 图片压缩后仍超过 ${maximum/MIB} MiB。`);
+ }finally{worker.terminate();output.width=output.height=0;}
+}
+export async function compressImage(file:File,maximum:number,preferLossless=false,signal?:AbortSignal,maxDimension=16383):Promise<File>{
+ abort(signal);
+ const limit=Math.min(maximum,imageLimit);
+ const bitmap=await createImageBitmap(file);
+ const [width,height]=dimensions(bitmap.width,bitmap.height,maxDimension);
+ const output=canvas(width,height);
+ try{
+  abort(signal);
+  if(file.type==='image/avif'&&/\.avif$/i.test(file.name)&&file.size<=limit&&width===bitmap.width&&height===bitmap.height)return file;
+  context(output).drawImage(bitmap,0,0,width,height);
+  const blob=await encodeCanvasAvif(output,limit,preferLossless,signal);
+  abort(signal);
+  return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.avif',{type:'image/avif',lastModified:file.lastModified});
+ }finally{bitmap.close();output.width=output.height=0;}
+}
+export async function prepareMedia(file:File,maximum:number,preferLossless=false,signal?:AbortSignal,onProgress?:(value:number)=>void):Promise<File>{
+ abort(signal);
+ if(/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name))return compressImage(file,maximum,preferLossless,signal);
+ if(file.size<=maximum)return file;
+ const {encodeVideoInWorkspace}=await import('./browserEncodingClient');
+ const active=signal??new AbortController().signal;
+ let crf=Math.min(55,Math.max(18,Math.round(18+6*Math.log2(file.size/maximum))));
+ for(let attempt=0;attempt<5;attempt++){
+  const output=await encodeVideoInWorkspace(file,crf,5,onProgress??(()=>{}),active);
+  abort(signal);
+  if(output.size<=maximum)return output;
+  if(crf===63)break;
+  crf=Math.min(63,crf+Math.max(5,Math.ceil(6*Math.log2(output.size/maximum))));
+ }
+ throw new Error(`视频压缩后仍超过 ${maximum/MIB} MiB。`);
+}
