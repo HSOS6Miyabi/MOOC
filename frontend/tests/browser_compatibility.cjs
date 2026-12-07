@@ -60,6 +60,20 @@ async function main() {
       }
       const state = await page.evaluate(() => ({ viewport: innerWidth, documentWidth: document.documentElement.scrollWidth }));
       checks.push({ name, ...state });
+      if (target.engine === 'webkit') {
+        const selectLayouts = await page.locator('select:not([multiple]):not([size]):visible').evaluateAll(elements => elements.map(el => {
+          const style = getComputedStyle(el);
+          const lineHeight = parseFloat(style.lineHeight);
+          const contentHeight = el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+          return { label: el.getAttribute('aria-label') || el.selectedOptions[0]?.textContent || '', appearance: style.appearance, backgroundImage: style.backgroundImage, contentHeight, lineHeight };
+        }));
+        for (const select of selectLayouts) {
+          assert.equal(select.appearance, 'none', name + ': single-select uses consistent rendering');
+          assert.notEqual(select.backgroundImage, 'none', name + ': single-select shows a dropdown indicator');
+          assert.ok(select.contentHeight >= select.lineHeight - 1, name + ': selected text fits vertically: ' + JSON.stringify(select));
+        }
+        checks.push({ name: name + ' single-select rendering', checked: selectLayouts.length });
+      }
       if (target.name === 'desktop-chromium' || target.mobile) await capture(page, name);
     }
     async function rolePage(role) {
