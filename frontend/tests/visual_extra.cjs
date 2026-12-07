@@ -204,6 +204,23 @@ async function main(){
   const topic=question.getByLabel('知识点（逗号分隔）');
   await topic.fill('Java');await topic.press('End');await topic.pressSequentially(', 类型');
   check('knowledge topics can be typed with separators',await topic.inputValue()==='Java, 类型');
+  teacher.once('dialog',dialog=>dialog.dismiss());
+  await tab(teacher,'课程知识库');
+  check('declining navigation retains the assessment draft',await question.getByLabel('题目',{exact:true}).inputValue()==='以下哪些属于 Java 基本类型？');
+  const uploadPath='**/api/v1/storage/uploads';
+  let releaseUpload;
+  const uploadGate=new Promise(resolve=>{releaseUpload=resolve;});
+  await teacher.route(uploadPath,async route=>{await uploadGate;await route.abort();},{times:1});
+  try{
+   const uploadStarted=teacher.waitForRequest(req=>req.method()==='POST'&&new URL(req.url()).pathname==='/api/v1/storage/uploads');
+   await question.locator('.question-attachment-editor input[type="file"]').setInputFiles({name:'attachment.txt',mimeType:'text/plain',buffer:Buffer.from('Attachment upload test')});
+   await uploadStarted;
+   check('assessment and question bank saves wait for attachment uploads',await teacher.locator('.editor-actions').getByRole('button',{name:'保存',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'保存到教学班题库'}).isDisabled());
+   check('question removal is disabled during attachment upload',await question.getByRole('button',{name:'移除题目'}).isDisabled());
+  }finally{releaseUpload();}
+  await question.locator('.question-attachment-editor [role="alert"]').waitFor();
+  await teacher.waitForFunction(()=>!document.querySelector('.editor-actions button[type="submit"]')?.disabled);
+  check('attachment failure restores saving and leaves the question intact',await question.getByLabel('题目',{exact:true}).inputValue()==='以下哪些属于 Java 基本类型？');
   await snap(teacher,'06-multiple-choice',question.getByLabel('选项 A',{exact:true}));
   await teacher.getByRole('button',{name:'保存到教学班题库'}).click();
   await teacher.getByLabel('从题库添加').locator('option').filter({hasText:'Java 基本类型'}).waitFor({state:'attached'});
@@ -267,6 +284,7 @@ async function main(){
   const saved=await saveQuestion(teacher);
   check('all twelve source files including mobile edits are saved through the real question API',saved.junit.length===12&&saved.junit[0].content===mobileSource&&saved.junit[11].name==='MainTest12.java');
   await snap(teacher,'09-junit-editor',source);
+  teacher.once('dialog',dialog=>dialog.accept());
   await teacher.locator('.editor-actions').getByRole('button',{name:'取消'}).click();
   await teacher.context().close();
   });

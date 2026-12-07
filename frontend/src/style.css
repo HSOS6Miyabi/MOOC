@@ -660,7 +660,9 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 /* Personal profile and authentication source controls */
 .cas-source-list{display:grid;gap:8px;margin-bottom:16px}.cas-source-list .sso-link{margin:0;overflow-wrap:anywhere}.cas-source-list .sso-link svg{flex:none}
-.profile-form{display:grid;gap:16px;max-width:900px}.profile-form h3{margin:4px 0 0;font-size:1rem}.profile-form .form-grid{margin:0}.profile-summary{display:flex;align-items:center;gap:12px;padding:0 0 14px;border-bottom:1px solid var(--border,#e2e8f0)}.profile-summary .avatar{width:46px;height:46px;flex:none;font-size:20px}.profile-summary p{margin:4px 0 0}.profile-form input[readonly]{background:var(--muted-bg,#f8fafc);color:var(--muted-foreground,#64748b)}.profile-form textarea{resize:vertical}.profile-form .actions{flex-wrap:wrap}.profile-form label small{font-weight:400}.profile .icon[aria-label="个人资料"]{flex:none}
+.profile-form{display:grid;gap:16px;max-width:900px}.profile-form h3{margin:4px 0 0;font-size:1rem}.profile-form .form-grid{margin:0}.profile-summary{display:flex;align-items:center;gap:12px;padding:0 0 14px;border-bottom:1px solid var(--border,#e2e8f0)}.profile-summary .avatar{width:46px;height:46px;flex:none;font-size:20px}.profile-summary p{margin:4px 0 0}
+.profile-summary>span{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+.profile-summary>span>small{display:block}.profile-form input[readonly]{background:var(--muted-bg,#f8fafc);color:var(--muted-foreground,#64748b)}.profile-form textarea{resize:vertical}.profile-form .actions{flex-wrap:wrap}.profile-form label small{font-weight:400}.profile .icon[aria-label="个人资料"]{flex:none}
 @media(max-width:640px){.profile-form{gap:12px}.profile-form .actions button{min-width:0}.profile-summary .avatar{width:40px;height:40px}}
 
 .profile>div{min-width:0;overflow-wrap:anywhere}.profile .avatar{flex-shrink:0}.profile-form label{margin:0}.profile-form .form-grid{gap:14px 22px}.cas-source-list .sso-link svg{margin:0}.profile-form .muted{margin:0}.profile-form .actions{margin-top:6px}
@@ -695,6 +697,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .insight-advice-origin{font-size:12px;color:#1d4ed8;background:#dbeafe;border-radius:20px;padding:5px 9px}
 .insight-advice-action{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:8px}
 .insight-advice-action .muted{font-size:13px}
+.insight-advice-action button[aria-busy="true"]:disabled{background:#eaf0f8;color:#334155;opacity:1;box-shadow:none;transition:none;white-space:normal}
 .insight-advice-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin:10px 0}
 .insight-advice-meta time{white-space:nowrap}
 .insight-advice>p{margin:10px 0}
