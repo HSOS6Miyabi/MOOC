@@ -1,7 +1,7 @@
 import type {ApiRequestPath} from './openapi.generated';
 export type {ApiPath,ApiMethodMap,ApiMethod,ApiRuntimePath,ApiRequestPath,OpenApiSchemaName,ErrorResponse} from './openapi.generated';
 export type User={id:string;username:string;display_name:string;email?:string;avatar_asset_id?:string|null;platform_role:string;permission_codes?:string[]};
-export type Collection={id:string;name:string;kind:'course'|'resource';description:string;published:boolean;owner_id:string;owner_name?:string;owner_avatar_asset_id?:string|null;deleted?:boolean;open_at?:string|null;position?:number;allow_download?:boolean};
+export type Collection={id:string;name:string;kind:'course'|'resource';description:string;published:boolean;owner_id:string;owner_name?:string;owner_username?:string|null;owner_avatar_asset_id?:string|null;deleted?:boolean;open_at?:string|null;position?:number;allow_download?:boolean};
 export type Course={id:string;deleted?:boolean;title:string;description:string;kind:'content'|'video'|'document'|'file';body_markdown:string;body_html:string;asset_id:string|null;subtitle_asset_id:string|null;revision:number;content_revision:number;position:number;chapter:string;reading_seconds:number;completion_ratio:number};
 export type Asset={id:string;url:string;name?:string;media_type:string;state:string;size:number;metadata:Record<string,unknown>;preview_ready?:boolean};
 export class ApiError extends Error{constructor(message:string,public status:number){super(message);this.name='ApiError';}}
