@@ -1064,7 +1064,7 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '保存答案' }).click();
   await firstStarted;
   await student.getByRole('tab',{name:'课程与资料',exact:true}).click();
-  await student.getByText('正在保存答案，保存完成后可切换页面。',{exact:true}).waitFor();
+  await student.locator('.attempt-status').getByRole('status').filter({hasText:'正在保存答案，保存完成后可切换页面。'}).waitFor();
   check('classroom navigation retains the current attempt while answer saving is in progress',
     await openAnswer.isVisible()&&await student.getByRole('tab',{name:'作业与考试',exact:true}).getAttribute('aria-selected')==='true');
   await openAnswer.fill(finalOpenAnswer);
