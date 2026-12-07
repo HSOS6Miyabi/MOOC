@@ -966,8 +966,18 @@ async (sourcePage, capture = async () => {}) => {
   await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).click();
   await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
   check('student second Java file retains its independent content',(await studentWorkspace.locator('.cm-content').innerText()).includes('class Helper'));
+  await student.evaluate(()=>{const original=window.confirm;window.confirm=()=>{window.confirm=original;return false;};});
+  await studentWorkspace.getByRole('button',{name:'移除Helper.java',exact:true}).click();
+  check('canceling source file removal retains both files and code',await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).count()===1&&(await studentWorkspace.locator('.cm-content').innerText()).includes('class Helper'));
   await studentWorkspace.getByRole('button',{name:'Main.java',exact:true}).click();
   await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
+  const importPicker=studentWorkspace.locator('input[type="file"]');
+  if(await importPicker.count()){
+    await student.evaluate(()=>{const original=window.confirm;window.__rejectedJavaImport=false;window.confirm=()=>{window.confirm=original;window.__rejectedJavaImport=true;return false;};});
+    await importPicker.setInputFiles({name:'Replacement.java',mimeType:'text/plain',buffer:Buffer.from('class Replacement {}')});
+    await student.waitForFunction(()=>window.__rejectedJavaImport===true);
+    check('canceling source import retains the existing Java files',await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).count()===1&&(await studentWorkspace.locator('.cm-content').innerText()).includes('TeacherMultiplier.twice'));
+  }
   const publicSampleText = await student.locator('.public-samples').innerText();
   const attemptProjection = await student.evaluate(async attemptId => {
     const response = await fetch(`/api/v1/attempts/${attemptId}`);
