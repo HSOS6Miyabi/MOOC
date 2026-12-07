@@ -301,7 +301,7 @@ async function main(){
  await p.getByText('列设置',{exact:true}).click();
  for(const width of [1024,1280,1440]){
   await p.setViewportSize({width,height:900});
-  const aligned=await p.locator('.admin-filter-form').evaluate(form=>{const fields=form.querySelector('.admin-filter-fields'),actions=form.querySelector('.admin-filter-actions'),bounds=fields.getBoundingClientRect();const rects=[...fields.querySelectorAll('input,select')].map(el=>el.getBoundingClientRect());return actions.getBoundingClientRect().top>=bounds.bottom&&rects.every(r=>r.left>=bounds.left-1&&r.right<=bounds.right+1&&Math.abs(r.height-44)<=1)&&document.documentElement.scrollWidth<=innerWidth+1;});
+  const aligned=await p.locator('.admin-filter-form').evaluate(form=>{const fields=form.querySelector('.admin-filter-fields'),actions=form.querySelector('.admin-filter-actions'),bounds=fields.getBoundingClientRect();const rects=[...fields.querySelectorAll('input,select')].map(el=>el.getBoundingClientRect());const firstLabel=fields.querySelector('label').getBoundingClientRect();return Math.abs(firstLabel.top-bounds.top)<=1&&actions.getBoundingClientRect().top>=bounds.bottom&&rects.every(r=>r.left>=bounds.left-1&&r.right<=bounds.right+1&&Math.abs(r.height-44)<=1)&&document.documentElement.scrollWidth<=innerWidth+1;});
   check(aligned,'admin fields and actions align at '+width+'px');
   if(width===1280)await capture(p,'admin-filter-alignment-1280');
  }

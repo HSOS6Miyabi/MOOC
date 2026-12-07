@@ -291,7 +291,7 @@ async (sourcePage, capture = async () => {}) => {
   check('teacher creates and publishes a Markdown lesson through the UI', collectionResponse.status() === 200 && itemResponse.status() === 200 && publishResponse.status() === 200, { collectionId: result.ids.collectionId, itemStatus: itemResponse.status(), publishStatus: publishResponse.status() });
 
   await teacher.getByRole('button',{name:'集合设置',exact:true}).click();
-  const descriptionInput=teacher.getByLabel('集合介绍',{exact:true});
+  const descriptionInput=teacher.getByRole('textbox',{name:'集合介绍',exact:true});
   const collectionDescription=await descriptionInput.inputValue();
   await descriptionInput.fill(collectionDescription+' updated');
   const saveCollectionResponse=teacher.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===`/api/v1/collections/${result.ids.collectionId}`);
@@ -447,6 +447,7 @@ async (sourcePage, capture = async () => {}) => {
   const settingsSavePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/collections`);
   await teacher.getByRole('button', { name: '保存关联设置' }).click();
   const settingsSaveResponse = await settingsSavePromise;
+  await teacher.getByRole('button',{name:'保存关联设置',exact:true}).waitFor({state:'hidden'});
   await teacher.getByRole('button', { name: '← 全部集合' }).click();
   await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
   await teacher.getByRole('button', { name: '教学班关联设置' }).click();
