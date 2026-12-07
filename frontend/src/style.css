@@ -1016,3 +1016,6 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .delegated-records .responsive-record-table td[data-label="操作"] button{min-height:44px;margin-right:6px;padding:8px 10px;background:#eaf0f8;border-radius:7px}
  .delegated-records .responsive-record-table td[data-label="操作"]:empty{display:none}
 }
+
+.class-directory-filter-summary{grid-column:1/-1;flex:0 0 100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}.class-directory-filter-summary button{min-height:44px}
+.admin-filter-fields:empty{display:none}
