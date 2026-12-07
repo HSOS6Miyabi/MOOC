@@ -58,7 +58,7 @@ async function checkCsv(page,expected) {
   check(fs.readFileSync(path,'utf8').includes(expected),'CSV download contains '+expected);
 }
 async function send(page,question) {
-  const region=page.getByRole('region',{name:'问 AI'});
+  const region=page.locator('.ai-window[aria-label="问 AI"]');
   const input=region.getByLabel('向 AI 提问');
   await input.fill(question);
   const response=page.waitForResponse(r=>r.url().includes('/messages/stream')&&r.request().method()==='POST');
@@ -119,7 +119,7 @@ async function main(){
   await a.locator('.class-card').filter({hasText:'Java 学习资源'}).click();
   await a.getByRole('button',{name:/循环终止条件/}).click();
   await a.getByRole('button',{name:'问 AI',exact:true}).click();
-  const region=a.getByRole('region',{name:'问 AI'});
+  const region=a.locator('.ai-window[aria-label="问 AI"]');
   await region.getByText('Java 学习助教',{exact:true}).waitFor();
   await region.getByRole('button',{name:'附加报错或代码'}).click();
   await region.getByLabel('选中文本',{exact:true}).fill('循环需要检查终止条件');

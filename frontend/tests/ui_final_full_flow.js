@@ -496,7 +496,7 @@ async (sourcePage, capture = async () => {}) => {
   await student.waitForFunction(() => document.body.innerText.includes('已成功加入教学班'), null, { timeout: 10000 });
   await student.getByRole('button', { name: new RegExp(className) }).waitFor({state:'visible'});
   await student.getByRole('button', { name: '问 AI' }).click();
-  const homeAi = student.getByRole('region', { name: '问 AI' });
+  const homeAi = student.locator('.ai-window[aria-label="问 AI"]');
   await homeAi.getByLabel('辅导教学班').selectOption(result.ids.classId);
   await homeAi.getByLabel('向 AI 提问').fill('Explain one concept from this teaching class without providing an assignment solution.');
   const homeConversation = student.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/assistant/conversations');
@@ -962,7 +962,14 @@ async (sourcePage, capture = async () => {}) => {
   check('Java source persists when switching editor layouts', (await student.locator('.cm-content').innerText()).includes('TeacherMultiplier.twice(scanner.nextInt())'));
 
   await student.getByRole('button', { name: '问 AI' }).click();
-  const aiWindowBox = await student.getByRole('region', { name: '问 AI' }).boundingBox();
+  const aiWindow=student.getByRole('dialog',{name:'问 AI'});
+  await aiWindow.waitFor();
+  check('mobile AI conversation provides modal semantics and prevents background scrolling',await aiWindow.getAttribute('aria-modal')==='true'&&await student.evaluate(()=>document.body.style.overflow==='hidden'));
+  await student.getByRole('button',{name:'关闭 AI',exact:true}).press('Escape');
+  await aiWindow.waitFor({state:'detached'});
+  check('closing the AI conversation restores keyboard focus',await student.getByRole('button',{name:'问 AI',exact:true}).evaluate(el=>el===document.activeElement));
+  await student.getByRole('button',{name:'问 AI',exact:true}).click();
+  const aiWindowBox = await aiWindow.boundingBox();
   await capture(student, '33-mobile-ai');
   check('AI tutoring uses the mobile full-screen conversation layout',
     Boolean(aiWindowBox) && Math.abs((aiWindowBox?.width||0)-390) <= 2 && (aiWindowBox?.height||0) >= 800,
@@ -1000,12 +1007,12 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '关闭 AI' }).click();
   for (let cycle = 0; cycle < 2; cycle++) {
     await student.getByRole('button', { name: '问 AI' }).click();
-    await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'visible' });
+    await student.locator('.ai-window[aria-label="问 AI"]').waitFor({ state: 'visible' });
     await student.getByRole('button', { name: '关闭 AI' }).click();
-    await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'detached' });
+    await student.locator('.ai-window[aria-label="问 AI"]').waitFor({ state: 'detached' });
   }
   check('AI panel can be reopened and closed repeatedly without leaving a stale panel',
-    await student.getByRole('region', { name: '问 AI' }).count() === 0,
+    await student.locator('.ai-window[aria-label="问 AI"]').count() === 0,
     { cycles: 3 });
   await student.getByRole('button', { name: '保存答案' }).click();
   await student.waitForFunction(() => document.body.innerText.includes('已自动保存'));
@@ -1184,7 +1191,7 @@ async (sourcePage, capture = async () => {}) => {
   const labStartResponse = await labStartPromise;
   result.ids.labAttemptId = (await labStartResponse.json()).attempt_id;
   await student.getByRole('button', { name: '问 AI' }).click();
-  const labAiRegion = student.getByRole('region', { name: '问 AI' });
+  const labAiRegion = student.locator('.ai-window[aria-label="问 AI"]');
   await labAiRegion.waitFor({ state: 'visible' });
   await capture(student, '40-lab-attempt');
   check('laboratory attempt exposes the AI tutoring entry',
@@ -1311,7 +1318,7 @@ async (sourcePage, capture = async () => {}) => {
     await studentSecondTab.getByRole('tab', { name: '课程与资料' }).isVisible());
 
   await student.getByRole('button', { name: '问 AI' }).click();
-  await student.getByRole('region', { name: '问 AI' }).waitFor({ state: 'visible' });
+  await student.locator('.ai-window[aria-label="问 AI"]').waitFor({ state: 'visible' });
   const delayedAssistantMarker = 'DELAY_ASSISTANT_STREAM_2026';
   await student.getByLabel('向 AI 提问').fill(`${delayedAssistantMarker} Explain how to inspect a type mismatch without giving an assignment solution.`);
   await student.evaluate(() => {
@@ -1346,7 +1353,7 @@ async (sourcePage, capture = async () => {}) => {
   const delayedAssistantAbortCalls = await student.evaluate(() => window.__smartcourseAbortCalls);
   check('secure-exam activation aborts an in-progress AI browser request and removes the assistant UI',
     delayedAssistantAbortCalls > 0 &&
-    await student.getByRole('region', { name: '问 AI' }).count() === 0,
+    await student.locator('.ai-window[aria-label="问 AI"]').count() === 0,
     { abortCalls: delayedAssistantAbortCalls });
 
   const secureStartPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/assessments/${result.ids.examId}/start`);

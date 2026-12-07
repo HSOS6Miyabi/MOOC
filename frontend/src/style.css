@@ -1003,3 +1003,15 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .profile-modal .profile-form .actions:has(>button:nth-child(3):last-child){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.75fr);gap:6px}
  .profile-modal .profile-form .actions>button{min-width:0;min-height:44px;padding:9px 5px;font-size:13px;white-space:normal;overflow-wrap:anywhere}
 }
+
+.ai-availability-error{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.ai-availability-error p{flex:1 1 100%;margin:0}
+@media(max-width:760px){
+ .ai-window[role=dialog]{overscroll-behavior:contain}
+ .ai-heading{padding-top:max(12px,env(safe-area-inset-top))}
+ .delegated-records .responsive-record-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;background:#f8fafc}
+ .delegated-records .responsive-record-table tbody td{position:static;min-height:0;padding:0;border:0;text-align:left;min-width:0}
+ .delegated-records .responsive-record-table tbody td::before{display:block;position:static;width:auto;margin-bottom:4px;font-size:12px;line-height:1.4}
+ .delegated-records .responsive-record-table td:first-child,.delegated-records .responsive-record-table td[data-label="操作"],.delegated-records .responsive-record-table td[data-label="最近事件"]{grid-column:1/-1}
+ .delegated-records .responsive-record-table td[data-label="操作"] button{min-height:44px;margin-right:6px;padding:8px 10px;background:#eaf0f8;border-radius:7px}
+ .delegated-records .responsive-record-table td[data-label="操作"]:empty{display:none}
+}
