@@ -1063,6 +1063,10 @@ async (sourcePage, capture = async () => {}) => {
   await openAnswer.fill('An intermediate answer while the first save is in progress.');
   await student.getByRole('button', { name: '保存答案' }).click();
   await firstStarted;
+  await student.getByRole('tab',{name:'课程与资料',exact:true}).click();
+  await student.getByText('正在保存答案，保存完成后可切换页面。',{exact:true}).waitFor();
+  check('classroom navigation retains the current attempt while answer saving is in progress',
+    await openAnswer.isVisible()&&await student.getByRole('tab',{name:'作业与考试',exact:true}).getAttribute('aria-selected')==='true');
   await openAnswer.fill(finalOpenAnswer);
   await student.getByRole('button', { name: '保存答案' }).click();
   const submissionPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`);

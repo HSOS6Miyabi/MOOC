@@ -1,5 +1,6 @@
 import UserAvatar from '../components/UserAvatar';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useContext,useEffect,useRef,useState} from 'react';
+import {NavigationGuardContext} from '../lib/navigationGuard';
 import {notifyAccessModeChanged,request} from '../lib/api';
 import {installExamControls} from '../lib/examSecurity';
 import {SerialFlush} from '../lib/latestRequest';
@@ -31,6 +32,7 @@ export default function Attempt(props:AttemptProps){
 }
 function AttemptSession({id,onBack,secure=false,classId,userId,assistantEnabled=true,permissions}:AttemptProps){
  const permitted=(code:string)=>!permissions||permissions.includes(code);
+ const navigation=useContext(NavigationGuardContext);
  const [data,setData]=useState<any>(null),[answers,setAnswers]=useState<any>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[now,setNow]=useState(Date.now()),[fullscreen,setFullscreen]=useState(!!document.fullscreenElement);
  const current=useRef<any>(null),draft=useRef<any>({}),dirty=useRef(false),saving=useRef(new SerialFlush()).current,submitting=useRef(false),loadSequence=useRef(0);
  const [tabLock,setTabLock]=useState<{id:string;state:'checking'|'owned'|'occupied'|'unsupported'}>({id:'',state:'checking'}),[lockRetry,setLockRetry]=useState(0);
@@ -90,6 +92,16 @@ function AttemptSession({id,onBack,secure=false,classId,userId,assistantEnabled=
    await load();
   }catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}
  }
+ useEffect(()=>navigation.register(()=>{
+  if(!working||!tabReady||current.current?.status!=='working')return true;
+  if(submitting.current){setNotice('正在提交作答，请等待完成。');return false;}
+  if(saving.active){setNotice('正在保存答案，保存完成后可切换页面。');return false;}
+  if(!dirty.current)return true;
+  if(serverNow()>=new Date(current.current.deadline).getTime()){void submit();return false;}
+  setNotice('正在保存答案，保存完成后可切换页面。');
+  void save().catch(e=>setError((e as Error).message));
+  return false;
+ }),[navigation,id,working,tabReady]);
  useEffect(()=>{if(!working||!tabReady)return;const timer=setInterval(()=>{setNow(serverNow());if(!submitting.current&&current.current?.status==='working'&&!current.current.can_manage){if(serverNow()>=new Date(current.current.deadline).getTime())void submit();else void save().catch(e=>setError(e.message));}},5000);return()=>clearInterval(timer);},[id,tabReady,working]);
  useEffect(()=>{
   if(!working||!tabReady)return;
