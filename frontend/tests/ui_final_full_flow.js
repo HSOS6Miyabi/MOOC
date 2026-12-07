@@ -17,6 +17,7 @@ async (sourcePage, capture = async () => {}) => {
   const expectedRuntimeErrors = [];
   let expectingStudentPermissionDenial = false;
   let expectingStudentUploadConnectionReset = false;
+  let unavailableRevisionUrl = '';
 
   for (const role of ['teacher', 'student', 'admin']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -40,6 +41,8 @@ async (sourcePage, capture = async () => {}) => {
       if (message.type() !== 'error') return;
       const text = `${role}: ${message.text()}`;
       if (role === 'student' && expectingStudentPermissionDenial && message.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') {
+        expectedRuntimeErrors.push(text);
+      } else if (role === 'teacher' && unavailableRevisionUrl && message.location().url === unavailableRevisionUrl && message.text() === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)') {
         expectedRuntimeErrors.push(text);
       } else if (role === 'student' && expectingStudentUploadConnectionReset && message.text() === 'Failed to load resource: net::ERR_CONNECTION_RESET') {
         expectedRuntimeErrors.push(text);
@@ -225,8 +228,8 @@ async (sourcePage, capture = async () => {}) => {
   const revisionThreeResponse = await revisionThreePromise;
   await teacher.waitForFunction(title => document.body.innerText.includes(title), lessonName);
 
-  const revisionPath = '**/api/v1/collections/*/items/*/revisions';
-  const unavailableRevisions=route=>route.fulfill({status:503,json:{error:'修订历史读取失败'}});
+  const revisionPath = '**/api/v1/collections/'+result.ids.collectionId+'/items/'+result.ids.itemId+'/revisions';
+  const unavailableRevisions=route=>{unavailableRevisionUrl=route.request().url();return route.fulfill({status:503,json:{error:'修订历史读取失败'}});};
   await teacher.route(revisionPath,unavailableRevisions);
   await lessonRow().getByRole('button', { name: '修订历史' }).click();
   const revisionDialog=teacher.getByRole('dialog',{name:'修订历史',exact:true});
@@ -234,6 +237,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.unroute(revisionPath,unavailableRevisions);
   await revisionDialog.getByRole('button',{name:'重新加载',exact:true}).click();
   await teacher.waitForFunction(() => document.body.innerText.includes('修订 3 · 当前版本') && document.body.innerText.includes('修订 2') && document.body.innerText.includes('修订 1'));
+  unavailableRevisionUrl='';
   await capture(teacher, '07-revision-history');
   const revisionHistoryText = await revisionDialog.innerText();
   check('revision history records all three lesson revisions',
