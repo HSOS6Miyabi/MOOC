@@ -23,8 +23,8 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
  const [draftHistoryOpen,setDraftHistoryOpen]=useState(false),[historyEntries,setHistoryEntries]=useState<{key:string;updated_at:string}[]>([]);
  const pendingDraft=useRef<{key:string;value:Partial<Course>}|null>(null);
  const draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- const selectedId=useRef<string|null>(initialCollection?.id??null),initialRouteRestored=useRef(false);
- async function load(){const controller=directoryRequest.begin();setLoadingCollections(true);setDirectoryError('');try{const content=await request(`/collections?include_deleted=${trash}`,'GET',undefined,controller.signal);if(directoryRequest.isCurrent(controller)){setCollections(content.items);if(routeCollectionId&&!initialRouteRestored.current){initialRouteRestored.current=true;const collection=content.items.find((c:Collection)=>c.id===routeCollectionId);if(collection)void loadItems(collection);else setError('指定共享集合已不可访问。');}}}catch(e){if(directoryRequest.isCurrent(controller)){setCollections([]);setDirectoryError((e as Error).message);}}finally{if(directoryRequest.isCurrent(controller))setLoadingCollections(false);}}
+ const selectedId=useRef<string|null>(initialCollection?.id??null),initialRouteRestored=useRef(!routeCollectionId),initialRouteId=useRef(routeCollectionId).current;
+ async function load(){const controller=directoryRequest.begin();setLoadingCollections(true);setDirectoryError('');try{const content=await request(`/collections?include_deleted=${trash}`,'GET',undefined,controller.signal);if(directoryRequest.isCurrent(controller)){setCollections(content.items);if(initialRouteId&&!initialRouteRestored.current){initialRouteRestored.current=true;const collection=content.items.find((c:Collection)=>c.id===initialRouteId);if(collection)void loadItems(collection);else setError('指定共享集合已不可访问。');}}}catch(e){if(directoryRequest.isCurrent(controller)){setCollections([]);setDirectoryError((e as Error).message);}}finally{if(directoryRequest.isCurrent(controller))setLoadingCollections(false);}}
  function closeCollection(checkNavigation=true){if((checkNavigation&&!navigation.check())||!flushDraft())return false;itemRequest.cancel();selectedId.current=null;onRouteCollection?.();setSelected(null);setItems([]);setDraft(null);setAsset(null);setSettings(false);setLoadingItems(false);setDraftSavedAt('');return true;}
  function localDraftKey(value:Partial<Course>){return selected&&userId?`smartcourse-course-draft:${userId}:${selected.id}:${value.id||'new'}`:'';}
  function clearPendingDraft(){
@@ -104,6 +104,7 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
   return true;
  }
  async function loadItems(c:Collection){
+  initialRouteRestored.current=true;
   const controller=itemRequest.begin();
   if(selectedId.current!==c.id){setSettings(false);setAsset(null);onRouteCollection?.(c.id);}
   selectedId.current=c.id;setError('');setItemsError('');setSelected(c);setItems([]);setDraft(null);setDraftSavedAt('');setLoadingItems(true);
