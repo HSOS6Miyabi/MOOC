@@ -18,7 +18,7 @@ export default function CourseTemplates({classes,admin,userId,onBack,onChanged}:
  const canLeave=()=>!mutationLock.current&&(!editorChanged||window.confirm('模板有未保存的修改，是否放弃？'));
  useEffect(()=>navigation.register(canLeave),[navigation,editorChanged]);
  useEffect(()=>{if(!editorChanged&&!busy)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[editorChanged,busy]);
- async function load(){readRequest.current?.abort();const controller=new AbortController();readRequest.current=controller;setLoading(true);setLoadError('');try{const data=await request<{items:Template[]}>('/course-templates','GET',undefined,controller.signal);if(!controller.signal.aborted)setItems(data.items);}catch(e){if(!controller.signal.aborted)setLoadError(e instanceof ApiError?e.message:'无法读取课程模板，请检查网络连接后重试。');}finally{if(!controller.signal.aborted)setLoading(false);}}
+ async function load(){readRequest.current?.abort();const controller=new AbortController();readRequest.current=controller;setLoading(true);setLoadError('');try{const data=await request<{items:Template[]}>('/course-templates','GET',undefined,controller.signal);if(!controller.signal.aborted)setItems(data.items);}catch(e){if(!controller.signal.aborted)setLoadError(e instanceof ApiError&&e.status!==0?e.message:'无法读取课程模板，请检查网络连接后重试。');}finally{if(!controller.signal.aborted)setLoading(false);}}
  useEffect(()=>{void load();return()=>readRequest.current?.abort();},[]);
  const valid=!!editor&&!!editor.name.trim()&&(editor.mode!=='create'||!!editor.class_id);
  function dismiss(){if(canLeave())setEditor(null);}
