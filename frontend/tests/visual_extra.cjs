@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(24a|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(24a|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -533,11 +533,14 @@ async function main(){
    await teacher.getByLabel('清除已有密钥（须停用）').check();
    await teacher.getByRole('button',{name:'保存 Dify 配置'}).click();
    await teacher.getByText('Dify 配置已保存。',{exact:true}).waitFor();
-   await teacher.route('**/insights',route=>route.fulfill({status:503,json:{error:'学情数据暂时不可用'}}),{times:1});
-   await teacher.route('**/insights/rules',route=>route.fulfill({status:503,json:{error:'预警规则暂时不可用'}}),{times:1});
+   const failOverview=route=>route.fulfill({status:503,json:{error:'学情数据暂时不可用'}});
+   const failRules=route=>route.fulfill({status:503,json:{error:'预警规则暂时不可用'}});
+   await teacher.route('**/insights',failOverview);
+   await teacher.route('**/insights/rules',failRules);
    await tab(teacher,'智慧学情');
    await teacher.getByText('学情数据暂时不可用',{exact:true}).waitFor();
    check('failed initial insight request has a retry action and no false loading state',await teacher.getByRole('button',{name:'重新加载'}).isEnabled()&&await teacher.getByText('暂时无法读取学情数据。',{exact:true}).isVisible()&&await teacher.getByText('正在读取学情数据…',{exact:true}).count()===0);
+   await teacher.unroute('**/insights',failOverview);
    await snap(teacher,'24a-insight-load-failed');
    await teacher.getByRole('button',{name:'重新加载'}).click();
    await teacher.getByRole('heading',{name:'班级学情报告'}).waitFor();
@@ -564,6 +567,7 @@ async function main(){
    await tab(teacher,'预警规则');
    await teacher.getByText('预警规则暂时不可用',{exact:true}).waitFor();
    check('failed rule request provides an independent retry action',await teacher.getByRole('button',{name:'重新读取预警规则'}).isEnabled()&&await teacher.getByText('正在读取规则…',{exact:true}).count()===0);
+   await teacher.unroute('**/insights/rules',failRules);
    await snap(teacher,'26a-insight-rules-load-failed');
    await teacher.getByRole('button',{name:'重新读取预警规则'}).click();
    await teacher.getByLabel('启用自动学情预警').check();
