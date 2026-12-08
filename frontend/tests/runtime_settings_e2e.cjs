@@ -84,7 +84,13 @@ async function main(){
  await tab(page,'运行配置');
  await page.locator(setting('CAS_URL')).waitFor();
  await snap(page,'01-cas-desktop',1440,900);
+ await page.route('**/api/v1/admin/identity-providers',async route=>{await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'认证源读取暂时失败'})});});
  await page.getByRole('button',{name:'OAuth 2.0 / OIDC / SAML / 独立 LDAP',exact:true}).click();
+ await page.getByText('认证源读取暂时失败',{exact:true}).waitFor();
+ check(await page.getByRole('button',{name:'添加认证源',exact:true}).isDisabled(),'provider creation is disabled while list is unavailable');
+ await page.unroute('**/api/v1/admin/identity-providers');
+ await page.getByRole('button',{name:'重新读取认证源',exact:true}).click();
+ await page.getByText('认证源读取暂时失败',{exact:true}).waitFor({state:'hidden'});
  const providerLabel='OAuth UI '+randomUUID();
  await page.getByRole('button',{name:'添加认证源',exact:true}).click();
  const providerDialog=page.getByRole('dialog',{name:'添加认证源',exact:true});

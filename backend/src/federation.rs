@@ -85,7 +85,10 @@ fn token_auth_method(settings: &Value) -> Result<&str> {
     match settings.get("token_auth_method") {
         None => Ok("client_secret_basic"),
         Some(Value::String(method))
-            if matches!(method.as_str(), "client_secret_basic" | "client_secret_post") =>
+            if matches!(
+                method.as_str(),
+                "client_secret_basic" | "client_secret_post"
+            ) =>
         {
             Ok(method)
         }
@@ -823,7 +826,10 @@ mod tests {
 
     #[test]
     fn token_auth_method_accepts_only_supported_values() {
-        assert_eq!(token_auth_method(&json!({})).unwrap(), "client_secret_basic");
+        assert_eq!(
+            token_auth_method(&json!({})).unwrap(),
+            "client_secret_basic"
+        );
         assert_eq!(
             token_auth_method(&json!({"token_auth_method":"client_secret_post"})).unwrap(),
             "client_secret_post"
