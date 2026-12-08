@@ -380,13 +380,13 @@ async fn complete(
         let document_extension = extension.clone();
         match tokio::task::spawn_blocking(move || -> Result<Value> {
             let invalid_content = |error: anyhow::Error| {
-                crate::domain::Error(axum::http::StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
+                crate::domain::Error(
+                    axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                    error.to_string(),
+                )
             };
-            crate::assets::validate_document(
-                std::fs::File::open(&full_path)?,
-                &document_extension,
-            )
-            .map_err(invalid_content)?;
+            crate::assets::validate_document(std::fs::File::open(&full_path)?, &document_extension)
+                .map_err(invalid_content)?;
             crate::assets::office_metadata(std::fs::File::open(&full_path)?, &document_extension)
                 .map_err(invalid_content)
         })
