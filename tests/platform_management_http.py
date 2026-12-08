@@ -264,6 +264,13 @@ def main():
         sql(f"UPDATE assessments SET config=config||'{{\"score_policy\":\"latest\"}}'::jsonb WHERE id='{homework}'")
         check(api("teacher", "GET", grade_path)["items"][0]["score"] == 90.0, "latest strategy retains chronological ordering")
         sql(f"UPDATE assessments SET config=config-'score_policy' WHERE id='{homework}'; DELETE FROM attempts WHERE id='{random_attempt}'")
+        pending_attempt = str(uuid.uuid4())
+        sql(f"""INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,submitted_at,session_token)
+          VALUES ('{pending_attempt}','{homework}','{student}','submitted','[{{"id":"q","points":50}}]',
+          now()-interval '1 day',now()-interval '1 day','fixture')""")
+        pending_grade = api("teacher", "GET", grade_path)["items"][0]
+        check(pending_grade["score"] == 90.0 and pending_grade["provisional"], "ungraded attempt leaves selected grade provisional")
+        sql(f"DELETE FROM attempts WHERE id='{pending_attempt}'")
         check(api("teacher", "GET", grade_path+"?limit=1&offset=0")["total"] == 1, "grade calculation reports total")
         check(api("teacher", "GET", grade_path+"?limit=1&offset=1")["items"] == [], "grade pagination beyond end")
         gradebook_path = f"/classes/{classroom}/gradebook"
@@ -275,6 +282,20 @@ def main():
         check(api("teacher", "GET", grade_path+"?search=nonexistent-student")["total"] == 0, "grade search excludes nonmatching students")
         api("teacher", "GET", grade_path+"?limit=201", 400)
         api("student", "GET", grade_path+"?view=export", 403)
+        paging_class = str(uuid.uuid4())
+        sql(f"""INSERT INTO classes(id,owner_id,name) VALUES ('{paging_class}','{teacher}','Grade pagination fixture');
+          INSERT INTO members(class_id,user_id,role,status) VALUES
+          ('{paging_class}','{teacher}','teacher','active'),('{paging_class}','{student}','student','active'),('{paging_class}','{outsider}','student','active')""")
+        for endpoint, key in (("gradebook", "students"), ("grade-calculation", "items")):
+            paging_path = f"/classes/{paging_class}/{endpoint}"
+            first_page = api("teacher", "GET", paging_path+"?limit=1&offset=0")
+            second_page = api("teacher", "GET", paging_path+"?limit=1&offset=1")
+            check(first_page["total"] == second_page["total"] == 2, "student count independent of page size")
+            check({first_page[key][0]["id"], second_page[key][0]["id"]} == {student, outsider}, "student pages are disjoint")
+            exported = api("teacher", "GET", paging_path+"?view=export")
+            check([x["id"] for x in exported[key]] == [first_page[key][0]["id"], second_page[key][0]["id"]], "export preserves pagination ordering")
+            check(api("teacher", "GET", paging_path+"?search=pm-outsider-")["total"] == 1, "student username search")
+        sql(f"DELETE FROM members WHERE class_id='{paging_class}'; DELETE FROM classes WHERE id='{paging_class}'")
         # Existing attachments remain editable after a smaller course upload limit is configured.
         comment_path = f"/classes/{classroom}/comments"
         previous_asset, new_asset = (str(uuid.uuid4()) for _ in range(2))

@@ -323,7 +323,7 @@ def main():
     check({name_dup, name_s}.issubset({i["account_name"] for i in bound}), "both local identities remain bound")
 
     template_asset = str(uuid.uuid4())
-    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES('{template_asset}','{teacher}','template.webp','template-fixture/{template_asset}','image/webp',1,'ready'); INSERT INTO item_images(item_id,asset_id,position) VALUES('{item}','{template_asset}',0)")
+    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES('{template_asset}','{teacher}','template.webp','template-fixture/{template_asset}','image/webp',1,'ready'); INSERT INTO item_images(item_id,asset_id) VALUES('{item}','{template_asset}')")
     template = call("POST", "/course-templates", admin,
                     {"class_id": classroom, "name": "Institution template " + SUFFIX,
                      "description": "Reusable snapshot", "shared": True})["id"]

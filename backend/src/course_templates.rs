@@ -108,19 +108,19 @@ async fn create(
     // Keep every attachment referenced by the immutable template until the template is removed.
     let references: Vec<Uuid> = sqlx::query_scalar("WITH snapshot AS (SELECT $1::jsonb AS v), items AS (SELECT i FROM snapshot s CROSS JOIN LATERAL jsonb_array_elements(s.v->'collections') c CROSS JOIN LATERAL jsonb_array_elements(c->'items') i), refs AS (SELECT retention_uuid(i->>'asset_id') AS id FROM items UNION SELECT retention_uuid(i->>'subtitle_asset_id') FROM items UNION SELECT retention_uuid(x) FROM items CROSS JOIN LATERAL jsonb_array_elements_text(i->'images') x UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL retention_question_assets(s.v->'questions') r(id) UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL jsonb_array_elements(s.v->'assessments') a CROSS JOIN LATERAL retention_question_assets(a->'questions') r(id) UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL retention_link_assets(s.v::text) r(id)) SELECT DISTINCT id FROM refs WHERE id IS NOT NULL")
         .bind(&snapshot).fetch_all(&mut *tx).await?;
-    for asset in references {
-        let available: bool =
-            sqlx::query_scalar("SELECT recycle_at IS NULL FROM assets WHERE id=$1 FOR SHARE")
-                .bind(asset)
-                .fetch_optional(&mut *tx)
-                .await?
-                .unwrap_or(false);
-        if !available {
+    if !references.is_empty() {
+        let available: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM assets WHERE id=ANY($1) AND recycle_at IS NULL ORDER BY id FOR SHARE",
+        )
+        .bind(&references)
+        .fetch_all(&mut *tx)
+        .await?;
+        if available.len() != references.len() {
             return Err(bad("模板包含已删除或不可用的附件"));
         }
-        sqlx::query("INSERT INTO course_template_assets(template_id,asset_id) VALUES($1,$2)")
+        sqlx::query("INSERT INTO course_template_assets(template_id,asset_id) SELECT $1,id FROM unnest($2::uuid[]) AS a(id)")
             .bind(template)
-            .bind(asset)
+            .bind(&available)
             .execute(&mut *tx)
             .await?;
     }
