@@ -378,12 +378,17 @@ async fn complete(
     let metadata = if matches!(extension.as_str(), "docx" | "pptx" | "xlsx") {
         let full_path = app.storage.local_path(&path)?;
         let document_extension = extension.clone();
-        match tokio::task::spawn_blocking(move || {
+        match tokio::task::spawn_blocking(move || -> Result<Value> {
+            let invalid_content = |error: anyhow::Error| {
+                crate::domain::Error(axum::http::StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
+            };
             crate::assets::validate_document(
                 std::fs::File::open(&full_path)?,
                 &document_extension,
-            )?;
+            )
+            .map_err(invalid_content)?;
             crate::assets::office_metadata(std::fs::File::open(&full_path)?, &document_extension)
+                .map_err(invalid_content)
         })
         .await
         .map_err(anyhow::Error::from)?
@@ -391,7 +396,7 @@ async fn complete(
             Ok(metadata) => metadata,
             Err(error) => {
                 let _ = app.storage.remove_file(&path).await;
-                return Err(bad(&error.to_string()));
+                return Err(error);
             }
         }
     } else {
