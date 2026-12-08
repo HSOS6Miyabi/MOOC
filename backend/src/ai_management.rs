@@ -387,18 +387,21 @@ async fn test_provider(
     let mut context = Context::new("default", Some(user.id), None, vec![]);
     context.provider = Some(id);
     let start = std::time::Instant::now();
-    scoped(
+    let (output, _) = scoped(
         context,
-        crate::llm::complete(
+        crate::llm::complete_output(
             &app,
             vec![json!({"role":"user","content":"Respond with OK."})],
             false,
             16,
+            0,
+            None,
+            None,
         ),
     )
     .await?;
     Ok(Json(
-        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()}),
+        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis(),"reasoning":output.reasoning}),
     ))
 }
 

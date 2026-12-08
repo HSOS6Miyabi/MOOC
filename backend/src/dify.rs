@@ -332,13 +332,33 @@ pub async fn chat(
     query: &str,
     conversation: Uuid,
 ) -> Result<(String, Vec<Value>)> {
-    let value = call(app, config, "/chat-messages", json!({"query":query,"inputs":config.inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
+    let (output, sources) = chat_with_reasoning(app, config, query, conversation, None).await?;
+    Ok((output.content, sources))
+}
+
+pub async fn chat_with_reasoning(
+    app: &App,
+    config: &Config,
+    query: &str,
+    conversation: Uuid,
+    effort: Option<crate::llm::Effort>,
+) -> Result<(crate::llm::ModelOutput, Vec<Value>)> {
+    let mut inputs = config.inputs.clone();
+    if let Some(effort) = effort.filter(|_| inputs.get("reasoning_effort").is_some()) {
+        inputs["reasoning_effort"] = json!(effort.as_str());
+    }
+    let value = call(app, config, "/chat-messages", json!({"query":query,"inputs":inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
     let answer = value["answer"]
         .as_str()
         .filter(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
         .ok_or_else(|| upstream_error("Dify 未返回有效答案"))?;
     let sources = value["metadata"]["retriever_resources"].as_array().map(|items| items.iter().take(8).enumerate().map(|(index,item)| json!({"item_id":format!("dify:{}",index),"title":clipped(&item["document_name"],200),"location":"Dify 知识库","excerpt":clipped(&item["content"],180)})).collect::<Vec<Value>>()).unwrap_or_default();
-    Ok((answer.to_owned(), sources))
+    let mut output = crate::llm::split_reasoning(answer);
+    if output.reasoning.is_empty() {
+        output.reasoning = value["reasoning_content"].as_str().unwrap_or("").to_owned();
+    }
+    if output.content.is_empty() { return Err(upstream_error("Dify 未返回有效答案")); }
+    Ok((output, sources))
 }
 
 async fn test(

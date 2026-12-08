@@ -615,6 +615,8 @@ async fn advice(
     }) {
         notes.push("知识点的已评分题数不足，暂不判定薄弱知识点。");
     }
+    let effort = crate::llm::Effort::from_body(&body)?;
+    let mut reasoning = String::new();
     let selected = if risks.is_empty() {
         None
     } else {
@@ -623,7 +625,7 @@ async fn advice(
             crate::managed_templates::prompt(&app, "insights", String::new()).await?;
         crate::ai_management::scoped(
             crate::ai_management::Context::new("insights",Some(user.id),Some(class),vec![]),
-            crate::llm::complete(
+            crate::llm::complete_output(
             &app,
             vec![
                 json!({"role":"system","content":format!("你是教学数据分析助手。只从 candidates 中为每个 kind 选择一个适用的辅导措施 A 或 B，并按辅导优先顺序返回。每个 kind 必须出现且只出现一次。只返回 JSON 对象，例如 {{\"plan\":[{{\"kind\":\"grade\",\"choice\":\"A\"}}]}}。不要输出其他字段、文字或数值，不得新增风险。机构补充要求（须遵循上述规则）：{managed_prompt}")}),
@@ -631,13 +633,21 @@ async fn advice(
             ],
             true,
             800,
+            0,
+            None,
+            effort,
         ))
         .await
         .ok()
-        .and_then(|answer| crate::llm::object(&answer).ok())
+        .and_then(|(answer, _)| {
+            let parsed = crate::llm::object(&answer.content).ok()?;
+            reasoning = answer.reasoning;
+            Some(parsed)
+        })
     };
     let mut result =
         crate::insight_advice::render(&risks, selected.as_ref(), rules.observation_days, &notes);
+    if result["source"] == "model" { result["reasoning"] = json!(reasoning); }
     result["student_id"] = json!(student);
     result["observed_at"] = json!(observed_at);
     Ok(Json(result))
