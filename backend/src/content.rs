@@ -75,6 +75,34 @@ async fn list(
     Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
 
+fn optional_text<'a>(body: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|s| !s.contains('\0'))
+            .map(Some)
+            .ok_or_else(|| bad(&format!("{key} 必须为字符串"))),
+    }
+}
+
+fn optional_bool(body: &Value, key: &str) -> Result<Option<bool>> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_bool()
+            .map(Some)
+            .ok_or_else(|| bad(&format!("{key} 必须为布尔值"))),
+    }
+}
+
+fn optional_uuid(body: &Value, key: &str) -> Result<Option<Uuid>> {
+    optional_text(body, key)?
+        .map(str::parse::<Uuid>)
+        .transpose()
+        .map_err(|_| bad(&format!("{key} 文件编号无效")))
+}
+
 async fn create(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -98,7 +126,7 @@ async fn create(
     .bind(user.id)
     .bind(kind)
     .bind(required(&body, "name")?)
-    .bind(body["description"].as_str().unwrap_or(""))
+    .bind(optional_text(&body, "description")?.unwrap_or(""))
     .execute(&app.db)
     .await?;
     Ok(Json(json!({"id":id})))
@@ -112,25 +140,28 @@ async fn update(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, id).await?;
-    if let Some(deleted) = body["deleted"]
-        .as_bool()
-        .filter(|_| body.get("name").is_none())
-    {
-        sqlx::query("UPDATE collections SET deleted=$2 WHERE id=$1")
-            .bind(id)
-            .bind(deleted)
-            .execute(&app.db)
-            .await?;
-        return Ok(Json(json!({"ok":true})));
+    let name = if body.get("name").is_some() {
+        Some(required(&body, "name")?)
+    } else {
+        None
+    };
+    let description = optional_text(&body, "description")?;
+    let published = optional_bool(&body, "published")?;
+    let deleted = optional_bool(&body, "deleted")?;
+    if name.is_none() && description.is_none() && published.is_none() && deleted.is_none() {
+        return Err(bad("请选择需要修改的集合设置"));
     }
-    sqlx::query("UPDATE collections SET name=$2,description=$3,published=$4,deleted=COALESCE($5,deleted) WHERE id=$1")
+    let changed = sqlx::query("UPDATE collections SET name=COALESCE($2,name),description=COALESCE($3,description),published=COALESCE($4,published),deleted=COALESCE($5,deleted) WHERE id=$1 AND purged_at IS NULL")
         .bind(id)
-        .bind(required(&body, "name")?)
-        .bind(body["description"].as_str().unwrap_or(""))
-        .bind(body["published"].as_bool().unwrap_or(false))
-        .bind(body["deleted"].as_bool())
+        .bind(name)
+        .bind(description)
+        .bind(published)
+        .bind(deleted)
         .execute(&app.db)
         .await?;
+    if changed.rows_affected() != 1 {
+        return Err(crate::domain::missing());
+    }
     Ok(Json(json!({"ok":true})))
 }
 
@@ -156,7 +187,7 @@ async fn collaborator(
     .fetch_optional(&app.db)
     .await?;
     let target = target.ok_or(bad("教师账号不存在"))?;
-    if body["remove"].as_bool().unwrap_or(false) {
+    if optional_bool(&body, "remove")?.unwrap_or(false) {
         sqlx::query("DELETE FROM collaborators WHERE collection_id=$1 AND user_id=$2")
             .bind(id)
             .bind(target)
@@ -268,7 +299,7 @@ pub(crate) async fn validate_images_on<'e>(
         }
     }
     if !images.is_empty() {
-        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets a WHERE a.id=ANY($1) AND a.media_type='image/webp' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4))")
+        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets a WHERE a.id=ANY($1) AND a.media_type IN ('image/avif','image/webp') AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM item_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4) OR EXISTS(SELECT 1 FROM item_revision_images x JOIN items i ON i.id=x.item_id WHERE x.asset_id=a.id AND i.collection_id=$4))")
             .bind(&images).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(executor).await?;
         if available != images.len() as i64 {
             return Err(bad("正文图片不可用或没有使用权限"));
@@ -302,16 +333,10 @@ async fn validate_item(
     if !["content", "video", "document", "file"].contains(&kind) {
         return Err(bad("课程类型无效"));
     }
-    let asset = body["asset_id"]
-        .as_str()
-        .map(|s| s.parse::<Uuid>())
-        .transpose()
-        .map_err(|_| bad("文件编号无效"))?;
-    let subtitle = body["subtitle_asset_id"]
-        .as_str()
-        .map(|s| s.parse::<Uuid>())
-        .transpose()
-        .map_err(|_| bad("字幕文件编号无效"))?;
+    let asset = optional_uuid(body, "asset_id")?;
+    let subtitle = optional_uuid(body, "subtitle_asset_id")?;
+    optional_bool(body, "deleted")?;
+    optional_text(body, "description")?;
     if subtitle.is_some() && kind != "video" {
         return Err(bad("只有视频课程可以配置字幕"));
     }
@@ -321,7 +346,7 @@ async fn validate_item(
             return Err(bad("字幕文件不可用或没有使用权限"));
         }
     }
-    let markdown = body["body_markdown"].as_str().unwrap_or("");
+    let markdown = optional_text(body, "body_markdown")?.unwrap_or("");
     if markdown.len() > 1_000_000 {
         return Err(bad("正文过长"));
     }
@@ -337,12 +362,23 @@ async fn validate_item(
             return Err(bad("文件尚未就绪或没有访问权限"));
         }
     }
-    let seconds = body["reading_seconds"].as_i64().unwrap_or(60);
-    let ratio = body["completion_ratio"].as_f64().unwrap_or(0.9);
+    completion_conditions(body)?;
+    Ok((asset, subtitle))
+}
+
+fn completion_conditions(body: &Value) -> Result<(i32, f32)> {
+    let seconds = match body.get("reading_seconds") {
+        None | Some(Value::Null) => 60,
+        Some(value) => value.as_i64().ok_or_else(|| bad("阅读时长必须为整数"))?,
+    };
+    let ratio = match body.get("completion_ratio") {
+        None | Some(Value::Null) => 0.9,
+        Some(value) => value.as_f64().ok_or_else(|| bad("完成比例必须为数值"))?,
+    };
     if !(0..=86400).contains(&seconds) || !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
         return Err(bad("完成条件无效"));
     }
-    Ok((asset, subtitle))
+    Ok((seconds as i32, ratio as f32))
 }
 
 async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
@@ -360,7 +396,7 @@ pub(crate) async fn item_location_on<'e>(
             .fetch_optional(executor)
             .await?
             .ok_or(crate::domain::missing())?;
-    let raw = body["chapter"].as_str().unwrap_or("").trim();
+    let raw = optional_text(body, "chapter")?.unwrap_or("").trim();
     if kind != "resource" {
         if raw.chars().count() > 200 {
             return Err(bad("章节名称过长"));
@@ -389,14 +425,19 @@ pub(crate) async fn item_location_on<'e>(
     Ok(path)
 }
 
-fn position(body: &Value) -> Result<i32> {
+fn optional_position(body: &Value) -> Result<Option<i32>> {
     match body.get("position") {
-        None | Some(Value::Null) => Ok(0),
+        None | Some(Value::Null) => Ok(None),
         Some(value) => value
             .as_i64()
             .and_then(|n| i32::try_from(n).ok())
+            .map(Some)
             .ok_or_else(|| bad("排序值必须为 32 位整数")),
     }
+}
+
+fn position(body: &Value) -> Result<i32> {
+    Ok(optional_position(body)?.unwrap_or(0))
 }
 
 async fn create_item(
@@ -410,10 +451,11 @@ async fn create_item(
     let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let location = item_location(&app, collection, &body).await?;
+    let (seconds, ratio) = completion_conditions(&body)?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
     sqlx::query::<sqlx::Postgres>("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
- .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).execute(&mut *tx).await?;
+ .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(seconds).bind(ratio).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
     insert_item_images(&mut tx, id, &images).await?;
     tx.commit().await?;
@@ -428,9 +470,7 @@ async fn update_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    if let Some(deleted) = body["deleted"]
-        .as_bool()
-        .filter(|_| body.get("title").is_none())
+    if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| body.get("title").is_none())
     {
         let count = sqlx::query("UPDATE items SET deleted=$3 WHERE id=$1 AND collection_id=$2")
             .bind(item)
@@ -446,9 +486,10 @@ async fn update_item(
     let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
     let images = validate_images(&app, &user, collection, &body).await?;
     let location = item_location(&app, collection, &body).await?;
+    let (seconds, ratio) = completion_conditions(&body)?;
     let mut tx = app.db.begin().await?;
     let changed=sqlx::query::<sqlx::Postgres>("UPDATE items SET content_revision=content_revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR title IS DISTINCT FROM $6 OR description IS DISTINCT FROM $7 OR chapter IS DISTINCT FROM $8 OR position IS DISTINCT FROM $9 OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 OR kind IS DISTINCT FROM $12 OR deleted IS DISTINCT FROM COALESCE($13,deleted) THEN 1 ELSE 0 END,revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR kind IS DISTINCT FROM $12 OR (kind='content' AND body_markdown IS DISTINCT FROM $5) OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted) WHERE id=$1 AND collection_id=$2")
- .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(body["reading_seconds"].as_i64().unwrap_or(60) as i32).bind(body["completion_ratio"].as_f64().unwrap_or(0.9) as f32).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
+ .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(seconds).bind(ratio).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
     if changed.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
@@ -495,13 +536,14 @@ async fn link(
     if deleted {
         return Err(bad("请先恢复集合再关联教学班"));
     }
-    let open = body["open_at"]
-        .as_str()
-        .map(|v| v.parse::<chrono::DateTime<chrono::Utc>>())
+    let open = optional_text(&body, "open_at")?
+        .map(str::parse::<chrono::DateTime<chrono::Utc>>)
         .transpose()
         .map_err(|_| bad("开放时间无效"))?;
-    sqlx::query("INSERT INTO class_collections(class_id,collection_id,position,open_at,allow_download) VALUES($1,$2,$3,$4,$5) ON CONFLICT(class_id,collection_id) DO UPDATE SET position=$3,open_at=$4,allow_download=$5")
- .bind(class).bind(collection).bind(position(&body)?).bind(open).bind(body["allow_download"].as_bool().unwrap_or(true)).execute(&app.db).await?;
+    let position = optional_position(&body)?;
+    let download = optional_bool(&body, "allow_download")?;
+    sqlx::query("INSERT INTO class_collections(class_id,collection_id,position,open_at,allow_download) VALUES($1,$2,COALESCE($3,0),$4,COALESCE($5,true)) ON CONFLICT(class_id,collection_id) DO UPDATE SET position=COALESCE($3,class_collections.position),open_at=CASE WHEN $6 THEN $4 ELSE class_collections.open_at END,allow_download=COALESCE($5,class_collections.allow_download)")
+        .bind(class).bind(collection).bind(position).bind(open).bind(download).bind(body.get("open_at").is_some()).execute(&app.db).await?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -522,8 +564,36 @@ async fn unlink(
 
 #[cfg(test)]
 mod tests {
-    use super::position;
+    use super::{completion_conditions, optional_bool, optional_uuid, position};
     use serde_json::json;
+
+    #[test]
+    fn completion_and_optional_fields_validate_types() {
+        assert_eq!(completion_conditions(&json!({})).unwrap(), (60, 0.9));
+        assert_eq!(
+            completion_conditions(&json!({"reading_seconds":0,"completion_ratio":1})).unwrap(),
+            (0, 1.0)
+        );
+        for value in [
+            json!("60"),
+            json!(true),
+            json!(1.5),
+            json!(-1),
+            json!(86401),
+        ] {
+            assert!(completion_conditions(&json!({"reading_seconds":value})).is_err());
+        }
+        for value in [json!("0.9"), json!(false), json!(-0.1), json!(1.1)] {
+            assert!(completion_conditions(&json!({"completion_ratio":value})).is_err());
+        }
+        assert!(optional_uuid(&json!({"asset_id":12}), "asset_id").is_err());
+        assert!(optional_uuid(&json!({"asset_id":"invalid"}), "asset_id").is_err());
+        assert_eq!(
+            optional_uuid(&json!({"asset_id":null}), "asset_id").unwrap(),
+            None
+        );
+        assert!(optional_bool(&json!({"allow_download":"false"}), "allow_download").is_err());
+    }
 
     #[test]
     fn position_validates_integer_type_and_range() {

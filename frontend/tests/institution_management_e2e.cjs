@@ -158,24 +158,25 @@ async function main(){
  check((await p.getByLabel('回调地址',{exact:true}).inputValue()).includes('/api/v1/auth/oauth2/'),'OAuth provider callback has protocol-specific route');
  await p.getByRole('button',{name:'取消',exact:true}).click();
  const teacher=await open('teacher'),t=teacher.page;
- const templateListUrl=new URL('/api/v1/course-templates',t.url()).href;
- const failTemplateRead=route=>route.request().method()==='GET'?route.abort():route.fallback();
- const retryTemplates=t.getByRole('button',{name:'重新读取模板',exact:true});
- const createTemplate=t.getByRole('button',{name:'创建模板',exact:true});
- await t.route(templateListUrl,failTemplateRead);
- await t.getByRole('button',{name:'课程模板',exact:true}).click();
- await retryTemplates.waitFor();
- check(await t.getByRole('alert').filter({hasText:'无法读取课程模板，请检查网络连接后重试。'}).isVisible(),'网络异常时显示课程模板读取提示');
- check(await createTemplate.isDisabled(),'模板读取失败时不能创建模板');
- check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
- await snap(t,'07-template-read-error');
- await t.unroute(templateListUrl,failTemplateRead);
- const [templateListResponse]=await Promise.all([
-  t.waitForResponse(r=>r.url()===templateListUrl&&r.request().method()==='GET'),
-  retryTemplates.click(),
- ]);
- check(templateListResponse.status()===200,'重试后成功读取模板列表');
- await createTemplate.click();
+ const templateRoute='**/api/v1/course-templates';
+ const failTemplateRead=route=>route.request().method()==='GET'?route.abort():route.continue();
+ await t.route(templateRoute,failTemplateRead);
+ try{
+  await t.getByRole('button',{name:'课程模板',exact:true}).click();
+  await t.getByRole('button',{name:'重新读取模板',exact:true}).waitFor();
+  check(await t.getByRole('alert').filter({hasText:'无法读取课程模板，请检查网络连接后重试。'}).isVisible(),'network failure has a readable template error');
+  check(await t.getByRole('button',{name:'创建模板',exact:true}).isDisabled(),'template creation disabled until list is loaded');
+  check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
+  await snap(t,'07-template-read-error');
+ }finally{
+  await t.unroute(templateRoute,failTemplateRead);
+ }
+ const templatesRead=t.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname==='/api/v1/course-templates');
+ await t.getByRole('button',{name:'重新读取模板',exact:true}).click();
+ check((await templatesRead).ok(),'课程模板重新读取成功');
+ await t.getByRole('button',{name:'创建模板',exact:true}).waitFor();
+
+ await t.getByRole('button',{name:'创建模板',exact:true}).click();
  check(!await t.getByRole('alert').filter({hasText:'无法读取课程模板，请检查网络连接后重试。'}).isVisible(),'重试成功后清除读取错误提示');
  check(await t.getByRole('button',{name:'保存模板',exact:true}).isDisabled(),'空模板名称及来源禁用保存');
  await t.getByLabel('模板名称',{exact:true}).fill('标准课程 '+suffix);
@@ -202,24 +203,31 @@ async function main(){
    const text=Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0);
    return {boxWidth:box.width,boxHeight:box.height,labelHeight:bounds.height,textLines:text.length,textFits:text.every(r=>r.left>=box.right-1&&r.right<=bounds.right+1&&r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1),pageFits:document.documentElement.scrollWidth<=innerWidth+1};
   });
-  check(geometry.boxWidth>=14&&geometry.boxWidth<=24&&geometry.boxHeight>=14&&geometry.boxHeight<=24&&Math.abs(geometry.boxWidth-geometry.boxHeight)<=2&&geometry.labelHeight>=44&&geometry.textLines===1&&geometry.textFits&&geometry.pageFits,'课程模板归档筛选布局 '+width+'px: '+JSON.stringify(geometry));
+  check(geometry.boxWidth>=14&&geometry.boxWidth<=24&&geometry.boxHeight>=14&&geometry.boxHeight<=24&&Math.abs(geometry.boxWidth-geometry.boxHeight)<=2&&geometry.labelHeight>=44&&geometry.textLines===1&&geometry.textFits&&geometry.pageFits,'template archive filter layout '+width+'px: '+JSON.stringify(geometry));
   await archiveLabel.click();
-  check(await archiveFilter.isChecked(),'点击归档筛选标签可选中 '+width+'px');
+  check(await archiveFilter.isChecked(),'archive filter label checks at '+width+'px');
   await archiveLabel.click();
-  check(!await archiveFilter.isChecked(),'点击归档筛选标签可取消选中 '+width+'px');
+  check(!await archiveFilter.isChecked(),'archive filter label unchecks at '+width+'px');
  }
- await t.getByPlaceholder('名称、说明或负责人').fill('标准课程 '+suffix);
  const templateRow=t.getByRole('row').filter({hasText:'标准课程 '+suffix});
  await templateRow.getByRole('button',{name:'归档',exact:true}).click();
- await t.getByText('没有符合条件的模板。',{exact:true}).waitFor();
- check(await templateRow.count()===0,'默认筛选隐藏已归档模板');
- await archiveLabel.click();
+ await templateRow.waitFor({state:'detached'});
+ await archiveFilter.check();
  await templateRow.getByRole('button',{name:'恢复',exact:true}).waitFor();
  check(await templateRow.getByRole('button',{name:'使用模板',exact:true}).isDisabled(),'归档模板不能创建教学班');
  await templateRow.getByRole('button',{name:'恢复',exact:true}).click();
  await templateRow.getByRole('button',{name:'归档',exact:true}).waitFor();
- await archiveLabel.click();
+ await archiveFilter.uncheck();
  check(await templateRow.isVisible()&&await templateRow.getByRole('button',{name:'使用模板',exact:true}).isEnabled(),'恢复后的模板在默认筛选中可用');
+ await templateRow.getByRole('button',{name:'归档',exact:true}).click();
+ await templateRow.waitFor({state:'detached'});
+ await archiveFilter.check();
+ await templateRow.getByRole('button',{name:'永久删除',exact:true}).waitFor();
+ await snap(t,'09b-template-archived');
+ await templateRow.getByRole('button',{name:'永久删除',exact:true}).click();
+ await t.getByText('课程模板已删除。',{exact:true}).waitFor();
+ await templateRow.waitFor({state:'detached'});
+ check(sql("SELECT count(*) FROM classes WHERE owner_id='"+users.teacher+"' AND name='复制教学班 "+suffix+"'")==='1','deleting archived template retains the instantiated class');
  await tab(p,'教学报表');
  await p.getByRole('button',{name:'生成自定义报表',exact:true}).click();
  await p.getByLabel('名称',{exact:true}).fill('教学报告 '+suffix);

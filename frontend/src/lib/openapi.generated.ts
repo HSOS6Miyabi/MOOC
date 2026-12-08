@@ -436,7 +436,7 @@ export interface ApiMethodMap {
   "/collections/{id}/items/{item}/revisions": "GET";
   "/collections/{id}/transfer": "POST";
   "/course-templates": "GET" | "POST";
-  "/course-templates/{id}": "PATCH";
+  "/course-templates/{id}": "PATCH" | "DELETE";
   "/course-templates/{id}/instantiate": "POST";
   "/features": "GET";
   "/health": "GET";

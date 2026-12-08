@@ -61,7 +61,7 @@ def main():
         INSERT INTO collections(id,owner_id,kind,name) VALUES ('{collection}','{teacher}','course','File test course');
         INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
             ('{asset}','{teacher}','{name}','{asset}.pdf','application/pdf',42),
-            ('{history_asset}','{teacher}','Historical image','{history_asset}.webp','image/webp',12);
+            ('{history_asset}','{teacher}','Historical image','{history_asset}.avif','image/avif',12);
         INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES
             ('{processing_asset}','{teacher}','Processing document','{processing_asset}.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',42,'processing');
         INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES

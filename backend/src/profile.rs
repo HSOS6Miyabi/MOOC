@@ -228,20 +228,14 @@ async fn update_admin(
 const AVATAR_SIZE: u32 = 512;
 const AVATAR_UPLOAD_LIMIT: usize = 2 * 1024 * 1024;
 
-fn encode_avatar(bytes: &[u8], format: image::ImageFormat) -> anyhow::Result<(Vec<u8>, Value)> {
+fn validate_avatar(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, Value)> {
+    let mut metadata = crate::assets::validate_avif(bytes)?;
     anyhow::ensure!(
-        matches!(format, image::ImageFormat::Png | image::ImageFormat::WebP),
-        "头像必须是 PNG 或 WebP 图片"
-    );
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-    anyhow::ensure!(reader.format() == Some(format), "头像实际格式与扩展名不符");
-    anyhow::ensure!(
-        reader.into_dimensions()? == (AVATAR_SIZE, AVATAR_SIZE),
+        metadata["width"] == AVATAR_SIZE && metadata["height"] == AVATAR_SIZE,
         "请先将头像裁剪为 512×512 像素"
     );
-    let (data, mut metadata) = crate::assets::encode_image(bytes, true)?;
     metadata["purpose"] = json!("user_avatar");
-    Ok((data, metadata))
+    Ok((bytes.to_vec(), metadata))
 }
 
 async fn read_avatar(
@@ -260,13 +254,9 @@ async fn read_avatar(
             return Err(bad("每次只上传一张头像"));
         }
         let filename = field.file_name().unwrap_or("").to_ascii_lowercase();
-        let format = if filename.ends_with(".png") {
-            image::ImageFormat::Png
-        } else if filename.ends_with(".webp") {
-            image::ImageFormat::WebP
-        } else {
-            return Err(bad("头像必须是 PNG 或 WebP 图片"));
-        };
+        if !filename.ends_with(".avif") {
+            return Err(bad("头像必须是 AVIF 图片"));
+        }
         if filename.len() > 255 {
             return Err(bad("文件名过长"));
         }
@@ -283,14 +273,14 @@ async fn read_avatar(
         if bytes.is_empty() {
             return Err(bad("头像不能为空"));
         }
-        file = Some((bytes, format));
+        file = Some(bytes);
     }
-    let (bytes, format) = file.ok_or_else(|| bad("请选择头像"))?;
+    let bytes = file.ok_or_else(|| bad("请选择头像"))?;
     let runtime = crate::runtime_settings::load(app).await?;
     let permit = crate::assets::image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        encode_avatar(&bytes, format)
+        validate_avatar(&bytes)
     })
     .await
     .map_err(anyhow::Error::from)?
@@ -303,9 +293,15 @@ async fn replace_avatar(
     target: Uuid,
     image: Option<(Vec<u8>, Value)>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = if image.is_some() {
+        Some(crate::storage::upload_slot().await?)
+    } else {
+        None
+    };
     let prepared = if let Some((data, metadata)) = image {
         let id = Uuid::new_v4();
-        let path = app.storage.allocate(&format!("{id}.webp")).await?;
+        let path = app.storage.allocate(&format!("{id}.avif")).await?;
+        crate::storage::reserve_pending_write(app, &path).await?;
         Some((id, path, data, metadata))
     } else {
         None
@@ -320,22 +316,22 @@ async fn replace_avatar(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(missing)?;
-    let mut stored_path = None;
     let result: Result<Value> = async {
         let avatar = if let Some((id, path, data, metadata)) = prepared {
+            crate::storage::lock_pending_write(&mut tx, &path).await?;
             let remote = app.storage.provider_using(&path, &mut *tx).await?;
-            stored_path = Some(path.clone());
             app.storage
-                .write_typed_resolved(&path, &data, "image/webp", remote)
+                .write_typed_resolved(&path, &data, "image/avif", remote)
                 .await?;
-            sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,'avatar.webp',$3,'image/webp',$4,'ready',$5)")
+            sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,'avatar.avif',$3,'image/avif',$4,'ready',$5)")
                 .bind(id)
                 .bind(target)
-                .bind(path)
+                .bind(&path)
                 .bind(data.len() as i64)
                 .bind(metadata)
                 .execute(&mut *tx)
                 .await?;
+            crate::storage::finish_pending_write(&mut tx, &path).await?;
             Some(id)
         } else {
             None
@@ -371,11 +367,6 @@ async fn replace_avatar(
         }
         Err(error) => {
             let _ = tx.rollback().await;
-            if let Some(path) = stored_path {
-                if let Err(cleanup) = app.storage.remove_file(&path).await {
-                    tracing::warn!(error=?cleanup, "failed to remove uncommitted avatar");
-                }
-            }
             Err(error)
         }
     }
@@ -425,7 +416,7 @@ async fn get_avatar(
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(forbidden());
     }
-    let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN assets a ON a.id=u.avatar_asset_id WHERE a.id=$1 AND a.owner_id=u.id AND a.recycle_at IS NULL AND a.state='ready' AND a.media_type='image/webp' AND a.metadata->>'purpose'='user_avatar')")
+    let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u JOIN assets a ON a.id=u.avatar_asset_id WHERE a.id=$1 AND a.owner_id=u.id AND a.recycle_at IS NULL AND a.state='ready' AND a.media_type IN ('image/avif','image/webp') AND a.metadata->>'purpose'='user_avatar')")
         .bind(id)
         .fetch_one(&app.db)
         .await?;
@@ -440,25 +431,12 @@ mod avatar_tests {
     use super::*;
 
     #[test]
-    fn validates_crop_and_encodes_lossless_webp() {
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(AVATAR_SIZE, AVATAR_SIZE)
-            .write_to(&mut bytes, image::ImageFormat::Png)
-            .unwrap();
-        let (encoded, metadata) = encode_avatar(bytes.get_ref(), image::ImageFormat::Png).unwrap();
-        assert_eq!(
-            image::guess_format(&encoded).unwrap(),
-            image::ImageFormat::WebP
-        );
+    fn validates_avif_avatar() {
+        let bytes = crate::assets::avif_fixture();
+        let (stored, metadata) = validate_avatar(&bytes).unwrap();
+        assert_eq!(stored, bytes);
         assert_eq!(metadata["width"], AVATAR_SIZE);
         assert_eq!(metadata["height"], AVATAR_SIZE);
-        assert_eq!(metadata["lossless"], true);
-        assert!(encode_avatar(bytes.get_ref(), image::ImageFormat::WebP).is_err());
-        let mut small = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(64, 64)
-            .write_to(&mut small, image::ImageFormat::Png)
-            .unwrap();
-        assert!(encode_avatar(small.get_ref(), image::ImageFormat::Png).is_err());
-        assert!(encode_avatar(b"invalid", image::ImageFormat::Png).is_err());
+        assert!(validate_avatar(b"invalid").is_err());
     }
 }

@@ -637,20 +637,19 @@ WEBVTT
         Lossless = $true
     }
     $imageUpload = Upload-Asset @imageUploadArgs
-    Assert-Status $imageUpload 200 'upload transparent PNG fixture'
+    Assert-Status $imageUpload 200 'upload transparent AVIF fixture'
     $imageId = [string]$imageUpload.Json.id
     $imageMetadata = Get-AssetMetadata -AssetId $imageId
-    Assert-True ($imageMetadata.media_type -eq 'image/webp') 'uploaded PNG is stored as WebP'
-    Assert-True ($imageMetadata.metadata.lossless -eq $true) 'WebP conversion used lossless mode'
-    Assert-True ($imageMetadata.metadata.width -eq 48 -and $imageMetadata.metadata.height -eq 48) 'WebP metadata keeps image dimensions'
+    Assert-True ($imageMetadata.media_type -eq 'image/avif') 'uploaded AVIF is stored unchanged'
+    Assert-True ($imageMetadata.metadata.width -eq 48 -and $imageMetadata.metadata.height -eq 48) 'AVIF metadata keeps image dimensions'
     $imageDownload = Invoke-Api -Method GET -Path "/assets/$imageId" -Session $script:Session
-    Assert-Status $imageDownload 200 'download converted WebP image'
-    Assert-True ($imageDownload.ContentType -eq 'image/webp') 'converted image has WebP content type'
-    $webpPath = Join-Path $downloadDirectory 'transparent.webp'
-    [System.IO.File]::WriteAllBytes($webpPath, $imageDownload.Bytes)
-    & $pythonPath $fixtureToolPath 'check-webp' $webpPath
+    Assert-Status $imageDownload 200 'download stored AVIF image'
+    Assert-True ($imageDownload.ContentType -eq 'image/avif') 'converted image has AVIF content type'
+    $avifPath = Join-Path $downloadDirectory 'transparent.avif'
+    [System.IO.File]::WriteAllBytes($avifPath, $imageDownload.Bytes)
+    & $pythonPath $fixtureToolPath 'check-avif' $avifPath
     if ($LASTEXITCODE -ne 0) {
-        throw 'Converted WebP did not preserve transparent pixels.'
+        throw 'Converted AVIF did not preserve transparent pixels.'
     }
 
     $videoCommand = @(

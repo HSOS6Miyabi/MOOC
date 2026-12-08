@@ -338,6 +338,92 @@ def missing_object(bucket, key):
     return False
 
 
+def verify_attachment_limits():
+    class_id = str(uuid.uuid4())
+    outsider = str(uuid.uuid4())
+    sql(f"INSERT INTO classes(id,owner_id,name) VALUES('{class_id}','{users['teacher']}','Attachment limit test'),('{outsider}','{users['teacher']}','Other class');"
+        f"INSERT INTO members(class_id,user_id,role,status) VALUES('{class_id}','{users['teacher']}','teacher','active'),('{class_id}','{users['student']}','student','active');")
+    original = call("/admin/security/policy", who="admin")
+    policy = dict(original, upload_max_mib=10)
+    call("/admin/security/policy", "PATCH", {"previous": original, "policy": policy}, "admin")
+    course = f"/classes/{class_id}"
+    comments = course + "/comments"
+    scope = {"discussion_class_id": class_id}
+    session = None
+    mib = 1024 * 1024
+    try:
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 2}, "student", 403)
+        for invalid in [0, -1, 8193, 1.5, "2"]:
+            call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": invalid}, expected=400)
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 2})
+        assert call(course, who="student")["upload_max_mib"] == 10
+        assert call(comments, who="student")["attachment_max_bytes"] == 2 * mib
+        for path in ["/uploads", "/storage/uploads"]:
+            call(path, "POST", dict(scope, name="large.txt", size=2*mib+1), "student", 413)
+            call(path, "POST", dict(scope, name="small.txt", size=3, discussion_class_id=outsider), "student", 403)
+        call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=413,
+             files={"file": ("large.txt", b"x" * (2*mib+1))})
+        call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=400,
+             files={"file": ("bad.avif", b"invalid avif", "image/avif")})
+        original_png = io.BytesIO()
+        Image.new("RGB", (12, 8), (20, 100, 180)).save(original_png, "PNG")
+        for path in ["/assets", "/assets?discussion_class_id=" + class_id]:
+            call(path, "POST", who="teacher", expected=400,
+                 files={"file": ("image.png", original_png.getvalue(), "image/png")})
+        call("/storage/uploads", "POST", {"name": "image.webp", "size": 1}, expected=400)
+        student_asset = call("/assets?discussion_class_id=" + class_id, "POST", who="student",
+                             files={"file": ("boundary.txt", b"a" * (2*mib))})
+        assert student_asset["size"] == 2*mib
+        comment = call(comments, "POST", {"body": "Attachment", "images": [student_asset["id"]]}, "student")
+        listed = call(comments, who="teacher")["items"]
+        attachment = next(c for c in listed if c["id"] == comment["id"])["images"][0]
+        assert attachment["size"] == 2*mib and attachment["media_type"] == "text/plain"
+        session = call("/storage/uploads", "POST", dict(scope, name="in-flight.txt", size=2*mib), "student")
+        assert session["mode"] == "s3"
+        for disabled in ("feature", "archive"):
+            try:
+                if disabled == "feature":
+                    call(course + "/features", "PATCH", {"discussion": False})
+                    expected = 403
+                else:
+                    call(course + "/settings", "PATCH", {"name": "Attachment limit test", "archived": True})
+                    expected = 400
+                for path in ["/uploads", "/storage/uploads"]:
+                    call(path, "POST", dict(scope, name="blocked.txt", size=3), "student", expected)
+                call("/assets?discussion_class_id=" + class_id, "POST", who="student", expected=expected,
+                     files={"file": ("blocked.txt", b"abc")})
+                call(f"/storage/uploads/{session['id']}/parts/0", "POST", {}, "student", expected)
+                finish(session, "student", expected=expected)
+            finally:
+                if disabled == "feature":
+                    call(course + "/features", "PATCH", {"discussion": True})
+                else:
+                    call(course + "/settings", "PATCH", {"name": "Attachment limit test", "archived": False})
+        print("Discussion attachment upload respects feature controls and archived classes.")
+        teacher_asset = call("/assets", "POST", files={"file": ("question.txt", b"a" * (mib+1))})
+        spec = {"type": "open", "prompt": "Explain", "points": 10,
+                "attachment_max_mib": 1, "attachments": [{"id": teacher_asset["id"], "size": 1}]}
+        call(course + "/questions", "POST", spec, expected=413)
+        spec["attachment_max_mib"] = 2
+        question = call(course + "/questions", "POST", spec)
+        assert question["spec"]["attachments"][0]["size"] == mib+1
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 1})
+        call(f"/storage/uploads/{session['id']}/parts/0", "POST", {}, "student", 413)
+        finish(session, "student", expected=413)
+        call(comments, "POST", {"body": "Too large", "images": [student_asset["id"]]}, "student", 400)
+        call(course + "/questions", "POST", spec, expected=413)
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": 20})
+        assert call(comments, who="student")["attachment_max_bytes"] == 10*mib
+        call(course + "/settings", "PATCH", {"name": "Attachment limit test", "attachment_max_mib": None})
+        assert call(course, who="student")["attachment_max_mib"] is None
+        assert call(comments, who="student")["attachment_max_bytes"] == 10*mib
+        print("Attachment policies: inherited bounds, permissions, AVIF-only input, in-flight sessions, discussion and question references passed.")
+    finally:
+        if session:
+            call("/storage/uploads/" + session["id"], "DELETE", who="student")
+        call("/admin/security/policy", "PATCH", {"previous": policy, "policy": original}, "admin")
+
+
 def main():
     for bucket in ["smartcourse-a", "smartcourse-b", "smartcourse-ui"]:
         s3.create_bucket(Bucket=bucket)
@@ -362,16 +448,16 @@ def main():
     verify_provider_update_conflict(a)
     activate(a["id"])
     avatar_source = io.BytesIO()
-    Image.new("RGBA", (512, 512), (35, 98, 185, 255)).save(avatar_source, "PNG")
+    Image.new("RGBA", (512, 512), (35, 98, 185, 255)).save(avatar_source, "AVIF", quality=95)
     profile = call("/me/profile/avatar", "POST", who="student",
-                   files={"file": ("avatar.png", avatar_source.getvalue(), "image/png")})
+                   files={"file": ("avatar.avif", avatar_source.getvalue(), "image/avif")})
     avatar = {"id": profile["avatar_asset_id"]}
     assert stored(avatar).startswith("s3/" + a["id"] + "/")
     data = object_bytes(avatar, a["id"], "smartcourse-a")
     with Image.open(io.BytesIO(data)) as decoded:
-        assert decoded.format == "WEBP" and decoded.size == (512, 512)
+        assert decoded.format == "AVIF" and decoded.size == (512, 512)
     response = call("/avatars/" + avatar["id"], who="teacher", raw=True)
-    assert response.headers["Content-Type"] == "image/webp" and response.content == data
+    assert response.headers["Content-Type"] == "image/avif" and response.content == data
     assert call("/me", who="student")["user"]["avatar_asset_id"] == avatar["id"]
     call("/avatars/" + avatar["id"], who=None, expected=401)
     assert call("/me/profile/avatar", "DELETE", who="student")["avatar_asset_id"] is None
@@ -446,6 +532,7 @@ def main():
     download(paginated_asset, paginated_content)
     print("S3 multipart pagination: three pages read; signing needs one bounded listing")
     activate(b["id"])
+    verify_attachment_limits()
     second_data = b"proxy upload to second provider"
     second = call("/assets", "POST", files={"file": ("proxy.txt", second_data)})
     assert stored(second).startswith("s3/" + b["id"] + "/")
@@ -455,15 +542,15 @@ def main():
     assert response.status_code == 206 and response.content == second_data[1:4]
     call("/storage/uploads", "POST", {"name": "forbidden.txt", "size": 3}, "student", expected=403)
     buffer = io.BytesIO()
-    Image.new("RGB", (12, 8), (20, 100, 180)).save(buffer, format="PNG")
+    Image.new("RGB", (12, 8), (20, 100, 180)).save(buffer, format="AVIF", quality=95)
     png = buffer.getvalue()
-    image_session = begin("student.png", png, "student")
+    image_session = begin("student.avif", png, "student")
     part(image_session, 0, png, "student", direct=False)
     image = finish(image_session, "student")
-    assert image["media_type"] == "image/webp" and image["metadata"]["width"] == 12
+    assert image["media_type"] == "image/avif" and image["metadata"]["width"] == 12
     # Parallel image completions must not require a second database connection.
     call("/admin/runtime-settings", "PATCH", {"values": {"IMAGE_CONCURRENCY": 2}}, "admin")
-    sessions = [begin(f"parallel-{i}.png", png, "student") for i in range(32)]
+    sessions = [begin(f"parallel-{i}.avif", png, "student") for i in range(32)]
     for upload in sessions:
         part(upload, 0, png, "student", direct=False)
     completion_barrier = threading.Barrier(len(sessions))
@@ -475,11 +562,11 @@ def main():
     with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
         completed = list(executor.map(complete_image, sessions))
     assert len({item["id"] for item in completed}) == len(sessions)
-    assert all(item["media_type"] == "image/webp" for item in completed)
+    assert all(item["media_type"] == "image/avif" for item in completed)
     call("/admin/runtime-settings", "PATCH", {"reset": ["IMAGE_CONCURRENCY"]}, "admin")
     result = call("/assets/" + image["id"], who="student", raw=True)
-    assert result.content[:4] == b"RIFF" and result.content[8:12] == b"WEBP"
-    invalid = begin("bad.png", b"not an image", "student")
+    assert result.content == png and result.content[4:12] == b"ftypavif"
+    invalid = begin("bad.avif", b"not an image", "student")
     part(invalid, 0, b"not an image", "student")
     finish(invalid, "student", expected=422)
     call("/storage/uploads/" + invalid["id"], "DELETE", who="student")
@@ -501,9 +588,26 @@ def main():
     # Saved retention settings apply to both direct and server-side upload sessions.
     call("/admin/runtime-settings", "PATCH", {"values": {"UPLOAD_SESSION_RETENTION_HOURS": 1}}, "admin")
     stale = begin("stale-runtime.txt", b"old upload")
-    sql(f"UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale['id']}'")
-    wait_for("configured S3 upload session retention",
-             lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+    unavailable_provider, unavailable_session = str(uuid.uuid4()), str(uuid.uuid4())
+    sql(f"""
+        BEGIN;
+        INSERT INTO storage_providers(id,name,endpoint,bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download)
+        SELECT '{unavailable_provider}','Unavailable cleanup fixture','http://127.0.0.1:1',bucket,region,key_prefix,path_style,access_key,secret_key,session_token,direct_upload,direct_download,student_direct_download
+        FROM storage_providers WHERE id='{b["id"]}';
+        INSERT INTO storage_uploads(id,owner_id,storage_path,multipart_id,name,size,updated_at)
+        VALUES('{unavailable_session}','{users["teacher"]}','s3/{unavailable_provider}/{unavailable_session}.txt',
+               'unavailable','unavailable.txt',3,now()-interval '3 hours');
+        UPDATE storage_uploads SET updated_at=now()-interval '2 hours' WHERE id='{stale["id"]}';
+        COMMIT;
+    """)
+    try:
+        wait_for("configured S3 upload session retention",
+                 lambda: sql(f"SELECT count(*) FROM storage_uploads WHERE id='{stale['id']}'") == "0", timeout=100)
+        assert sql(f"SELECT (cleanup_retry_at>now())::text FROM storage_uploads WHERE id='{unavailable_session}'") == "true"
+        print("Unavailable provider cleanup is deferred without blocking healthy upload expiry.")
+    finally:
+        sql(f"DELETE FROM storage_uploads WHERE id='{unavailable_session}';"
+            f"DELETE FROM storage_providers WHERE id='{unavailable_provider}';")
     # The API and media worker intentionally have different local storage roots.
     activate(None)
     abandoned = call("/uploads", "POST", {"name": "abandoned.txt", "size": 3})
@@ -572,7 +676,7 @@ def main():
     assert s3.get_object(Bucket="smartcourse-a", Key=first_key)["Body"].read() == content
     assert s3.get_object(Bucket="smartcourse-b", Key=second_key)["Body"].read() == second_data
     # The worker must eventually delete rejected image uploads from the actual bucket.
-    invalid_key = "course/" + invalid["id"] + "-source.png"
+    invalid_key = "course/" + invalid["id"] + ".avif"
     wait_for("cancelled object deletion", lambda: missing_object("smartcourse-b", invalid_key), timeout=90)
     print("S3 integration: concurrent sessions, multipart, redirects, provider switching, authorization, HEAD, Range, image validation and object deletion passed.")
 

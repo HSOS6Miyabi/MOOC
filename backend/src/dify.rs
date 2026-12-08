@@ -58,9 +58,16 @@ async fn allowed_urls(app: &App) -> Result<Vec<String>> {
 }
 
 async fn stored(app: &App, class: Uuid) -> Result<Option<Config>> {
+    stored_on(&app.db, class).await
+}
+
+async fn stored_on<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    class: Uuid,
+) -> Result<Option<Config>> {
     let row = sqlx::query("SELECT enabled,base_url,mode,dataset_id,api_key,inputs FROM class_dify_settings WHERE class_id=$1")
         .bind(class)
-        .fetch_optional(&app.db)
+        .fetch_optional(executor)
         .await?;
     Ok(row.map(|row| Config {
         enabled: row.get("enabled"),
@@ -107,8 +114,14 @@ async fn update(
     if !matches!(mode, "dataset" | "chat") {
         return Err(bad("Dify 接入方式无效"));
     }
-    let previous = stored(&app, class).await?;
     let allowed = allowed_urls(&app).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT id FROM classes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")
+        .bind(class)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(crate::domain::missing)?;
+    let previous = stored_on(&mut *tx, class).await?;
     let raw_url = body["base_url"].as_str().unwrap_or("");
     let base_url = if !enabled && raw_url.is_empty() {
         String::new()
@@ -147,9 +160,10 @@ async fn update(
     }
     sqlx::query("INSERT INTO class_dify_settings(class_id,enabled,base_url,mode,dataset_id,api_key,inputs) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(class_id) DO UPDATE SET enabled=$2,base_url=$3,mode=$4,dataset_id=$5,api_key=$6,inputs=$7,updated_at=now()")
         .bind(class).bind(enabled).bind(base_url).bind(mode).bind(dataset_id).bind(api_key).bind(inputs)
-        .execute(&app.db).await?;
+        .execute(&mut *tx).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action) VALUES($1,$2,$3,'dify_settings_updated')")
-        .bind(Uuid::new_v4()).bind(user.id).bind(class).execute(&app.db).await?;
+        .bind(Uuid::new_v4()).bind(user.id).bind(class).execute(&mut *tx).await?;
+    tx.commit().await?;
     read(State(app), headers, Path(class)).await
 }
 

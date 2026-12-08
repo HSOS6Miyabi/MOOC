@@ -33,8 +33,8 @@ WITH students AS (
  GROUP BY t.user_id
 ), ranked AS (
  SELECT t.user_id,t.score,t.questions,t.grading,row_number() OVER(PARTITION BY t.assessment_id,t.user_id ORDER BY
- CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN t.score END DESC NULLS LAST,
- t.submitted_at DESC,t.id DESC) AS rank
+ CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN assessment_score_fraction(t.score,t.questions) END DESC NULLS LAST,
+ t.submitted_at DESC NULLS LAST,t.started_at DESC,t.id DESC) AS rank
  FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN students s ON s.id=t.user_id
  WHERE a.class_id=$1 AND a.published AND NOT a.deleted AND t.status<>'working' AND t.submitted_at>=now()-make_interval(days=>$2::int)
  AND ($4::boolean OR a.config->>'release_scores'='true')
@@ -42,7 +42,7 @@ WITH students AS (
  SELECT * FROM ranked WHERE rank=1 AND score IS NOT NULL
 ), scores AS (
  SELECT user_id,count(*) AS graded,sum(score) AS earned,
- sum((SELECT COALESCE(sum((q->>'points')::double precision),0) FROM jsonb_array_elements(questions) q)) AS possible
+ sum(assessment_max_points(questions)) AS possible
  FROM chosen GROUP BY user_id
 ), topic_grades AS (
  SELECT t.user_id,topic.value AS topic,count(*) AS samples,

@@ -639,7 +639,7 @@ COMMIT;
     $pendingRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$($script:ApiRoot)/api/v1/assistant/conversations/$revokedConversation/messages")
     $null = $pendingRequest.Headers.TryAddWithoutValidation('Origin', $script:AllowedOrigin)
     $null = $pendingRequest.Headers.TryAddWithoutValidation('Cookie', $studentCCookie)
-    $pendingRequest.Content = [System.Net.Http.StringContent]::new((ConvertTo-Json -Compress -InputObject @{ content = 'DELAY_ASSISTANT_STREAM_2026 Explain a programming concept.' }), [System.Text.Encoding]::UTF8, 'application/json')
+    $pendingRequest.Content = [System.Net.Http.StringContent]::new((ConvertTo-Json -Compress -InputObject @{ content = 'DELAY_ASSISTANT_LEASE_2026 Explain a programming concept.' }), [System.Text.Encoding]::UTF8, 'application/json')
     try {
         $pendingTask = $script:HttpClient.SendAsync($pendingRequest)
         $pendingFound = $false
@@ -651,6 +651,19 @@ COMMIT;
             Start-Sleep -Milliseconds 100
         }
         Assert-True $pendingFound 'assistant request is pending before session expiration'
+        $null = Invoke-DbSql -Sql "UPDATE ai_messages SET created_at=now()-interval '6 minutes',response_heartbeat_at=now()-interval '1 minute' WHERE conversation_id='$revokedConversation' AND response_status='pending';"
+        $renewed = $false
+        for ($index = 0; $index -lt 35; $index++) {
+            if ((Invoke-DbSql -Sql "SELECT count(*) FROM ai_messages WHERE conversation_id='$revokedConversation' AND response_status='pending' AND response_heartbeat_at>now()-interval '10 seconds';") -eq '1') {
+                $renewed = $true
+                break
+            }
+            Start-Sleep -Milliseconds 200
+        }
+        Assert-True $renewed 'a live assistant request refreshes its processing heartbeat'
+        $duplicate = Invoke-Api -Root $script:ApiRoot -Method POST -Path "/api/v1/assistant/conversations/$revokedConversation/messages" -Cookie $studentCCookie -Origin $script:AllowedOrigin -Body @{ content = 'A second question while the previous answer is being generated.' }
+        Assert-Status $duplicate 400 'a live request remains pending beyond its original creation time'
+        Assert-True ((Invoke-DbSql -Sql "SELECT count(*) FROM ai_messages WHERE conversation_id='$revokedConversation' AND role='user';") -eq '1') 'a duplicate request does not replace the live question'
         $null = Invoke-DbSql -Sql "UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token='$studentCSession';"
         $pendingResponse = $pendingTask.GetAwaiter().GetResult()
         try {

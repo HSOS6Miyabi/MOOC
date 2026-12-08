@@ -439,8 +439,8 @@ pub async fn handle(
         .as_str()
         .filter(|value| !value.is_empty())
         .unwrap_or("/favicon.svg");
-    let server_info = json!({"name":mcp_name,"title":mcp_name,"description":branding["mcp_description"],"websiteUrl":app.public_url,"icons":[{"src":format!("{}{}",app.public_url.trim_end_matches('/'),logo_url),"mimeType":if logo_url=="/favicon.svg"{"image/svg+xml"}else{"image/webp"}}],"version":env!("CARGO_PKG_VERSION")});
-    let spec = openapi::for_account(&app, &user).await?;
+    let server_info = json!({"name":mcp_name,"title":mcp_name,"description":branding["mcp_description"],"websiteUrl":app.public_url,"icons":[{"src":format!("{}{}",app.public_url.trim_end_matches('/'),logo_url),"mimeType":if logo_url=="/favicon.svg"{"image/svg+xml"}else{branding["logo_mime_type"].as_str().unwrap_or("image/avif")}}],"version":env!("CARGO_PKG_VERSION")});
+    let spec = openapi::for_account(&app, &user, &headers).await?;
     let mut result = match method {
         "server/discover" if modern => json!({
             "supportedVersions":VERSIONS,

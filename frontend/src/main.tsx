@@ -219,4 +219,3 @@ const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }
 globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
 globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider></React.StrictMode>);
-

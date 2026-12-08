@@ -144,7 +144,9 @@ const server = http.createServer(async (request, response) => {
     stats.lastGenerationMessages = messages;
     const lastUser = [...messages].reverse().find((message) => message.role === "user");
     const question = String(lastUser?.content ?? "");
-    if (question.includes("DELAY_ASSISTANT_STREAM_2026")) {
+    if (question.includes("DELAY_ASSISTANT_LEASE_2026")) {
+      await delay(10000);
+    } else if (question.includes("DELAY_ASSISTANT_STREAM_2026")) {
       await delay(6000);
     }
     content = question.includes("FORCE_UNSAFE_OUTPUT")

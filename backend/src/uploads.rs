@@ -1,6 +1,6 @@
 use crate::{
     App, auth,
-    domain::{Result, bad, forbidden},
+    domain::{Result, bad, forbidden, missing},
 };
 use axum::{
     Json, Router,
@@ -160,9 +160,7 @@ async fn start(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
-    if !["teacher", "admin"].contains(&user.platform_role.as_str()) {
-        return Err(forbidden());
-    }
+    let class = crate::security::AttachmentScope::from_body(&body)?.discussion_class_id;
     let name = crate::domain::required(&body, "name")?;
     if name.len() > 255 || media_type(name).is_none() {
         return Err(bad("文件名或格式无效"));
@@ -171,15 +169,22 @@ async fn start(
     if !(1..=8 * 1024 * 1024 * 1024).contains(&size) {
         return Err(bad("文件不能超过 8 GiB"));
     }
-    crate::security::load(&app)
-        .await?
-        .upload(&user.platform_role, name, size as u64)?;
+    let policy = crate::security::load(&app).await?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
+    crate::security::check_scoped_upload(
+        &policy,
+        &user.platform_role,
+        name,
+        size as u64,
+        class,
+        maximum,
+    )?;
     let chunks = (size + CHUNK - 1) / CHUNK;
     let id = Uuid::new_v4();
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let destination = app.storage.allocate(&format!("{id}.{extension}")).await?;
     sqlx::query(
-        "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO uploads(id,owner_id,name,size,chunk_size,chunks,destination,discussion_class_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(id)
     .bind(user.id)
@@ -188,6 +193,7 @@ async fn start(
     .bind(CHUNK as i32)
     .bind(chunks as i32)
     .bind(destination)
+    .bind(class)
     .execute(&app.db)
     .await?;
     Ok(Json(
@@ -195,7 +201,7 @@ async fn start(
     ))
 }
 async fn owned(app: &App, user: Uuid, id: Uuid) -> Result<sqlx::postgres::PgRow> {
-    sqlx::query("SELECT u.*,CASE WHEN u.state='completed' THEN ARRAY(SELECT generate_series(0,u.chunks-1)) ELSE ARRAY(SELECT position FROM upload_chunks WHERE upload_id=u.id ORDER BY position) END AS received FROM uploads u WHERE id=$1 AND owner_id=$2")
+    sqlx::query("SELECT u.*,EXISTS(SELECT 1 FROM assets a WHERE a.id=u.asset_id AND a.recycle_at IS NULL) AS asset_available,CASE WHEN u.state='completed' THEN ARRAY(SELECT generate_series(0,u.chunks-1)) ELSE ARRAY(SELECT position FROM upload_chunks WHERE upload_id=u.id ORDER BY position) END AS received FROM uploads u WHERE id=$1 AND owner_id=$2")
         .bind(id)
         .bind(user)
         .fetch_optional(&app.db)
@@ -209,6 +215,9 @@ async fn status(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     let row = owned(&app, user.id, id).await?;
+    if row.get::<String, _>("state") == "completed" && !row.get::<bool, _>("asset_available") {
+        return Err(missing());
+    }
     let received: Vec<i32> = row.get("received");
     Ok(Json(
         json!({"id":id,"size":row.get::<i64,_>("size"),"chunk_size":row.get::<i32,_>("chunk_size"),"chunks":row.get::<i32,_>("chunks"),"state":row.get::<String,_>("state"),"asset_id":row.get::<Option<Uuid>,_>("asset_id"),"received":received}),
@@ -220,24 +229,33 @@ async fn chunk(
     Path((id, position)): Path<(Uuid, i32)>,
     data: Bytes,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
-    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
-        return Err(forbidden());
-    }
     let policy = crate::security::load(&app).await?;
+    let class: Option<Uuid> =
+        sqlx::query_scalar("SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query(
-        "SELECT name,size,chunks,state FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
+        "SELECT name,size,chunks,state,discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(user.id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(forbidden())?;
-    policy.upload(
+    crate::security::check_scoped_upload(
+        &policy,
         &user.platform_role,
         row.get::<String, _>("name").as_str(),
         row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
     )?;
     let count: i32 = row.get("chunks");
     if row.get::<String, _>("state") != "uploading" || position < 0 || position >= count {
@@ -281,11 +299,17 @@ async fn complete(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
-    if !matches!(user.platform_role.as_str(), "teacher" | "admin") {
-        return Err(forbidden());
-    }
     let policy = crate::security::load(&app).await?;
+    let class: Option<Uuid> =
+        sqlx::query_scalar("SELECT discussion_class_id FROM uploads WHERE id=$1 AND owner_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&app.db)
+            .await?
+            .ok_or_else(forbidden)?;
+    let maximum = crate::security::scoped_upload_limit(&app, &user, &policy, class).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT * FROM uploads WHERE id=$1 AND owner_id=$2 FOR UPDATE")
         .bind(id)
@@ -293,12 +317,20 @@ async fn complete(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(forbidden())?;
-    if let Some(asset) = row.get::<Option<Uuid>, _>("asset_id") {
-        let value:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1").bind(asset).fetch_one(&mut *tx).await?;
+    if row.get::<String, _>("state") == "completed" {
+        let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
+        let value:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1 AND recycle_at IS NULL").bind(asset).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
         return Ok(Json(value));
     }
     let name: String = row.get("name");
-    policy.upload(&user.platform_role, &name, row.get::<i64, _>("size") as u64)?;
+    crate::security::check_scoped_upload(
+        &policy,
+        &user.platform_role,
+        &name,
+        row.get::<i64, _>("size") as u64,
+        class,
+        maximum,
+    )?;
     let parts = sqlx::query(
         "SELECT path,size,position FROM upload_chunks WHERE upload_id=$1 ORDER BY position",
     )

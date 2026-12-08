@@ -102,7 +102,7 @@ for i in range(60):
 else:
     raise RuntimeError('S3 service did not start')
 s.create_bucket(Bucket='course-files')
-s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object content')
+s.put_object(Bucket='course-files', Key='prefix/remote.avif', Body=b'object content')
 """)
             sql(f"""
                 INSERT INTO users(id,username,display_name,platform_role) VALUES ('{user}','maintenance-test','Test user','teacher');
@@ -118,7 +118,7 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
                 UPDATE scheduled_tasks SET run_requested=true WHERE task_key='learning_insights';
                 INSERT INTO assets(id,owner_id,name,path,media_type,size,preview_path) VALUES
                     ('{asset}','{user}','课程 文件.pdf','课程 文件.pdf','application/pdf',11,'preview.pdf'),
-                    ('{remote}','{user}','remote.webp','s3/{provider}/remote.webp','image/webp',14,NULL);
+                    ('{remote}','{user}','remote.avif','s3/{provider}/remote.avif','image/avif',14,NULL);
                 INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES
                     ('{pending}','{user}','pending.docx','pending.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',16,'processing'),
                     ('{derived}','{user}','output.mp4','output.mp4','video/mp4',0,'processing');
@@ -139,8 +139,8 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert read_backup_file(partial["storage"] + "/pending.docx") == "pending original"
             full = start("restore", COMPONENTS, backup_id=bid, confirm="RESTORE")
             assert full["status"] == "completed", full
-            assert sql(f"SELECT path FROM assets WHERE id='{remote}'", full["database"]) == "restored-s3/" + provider + "/remote.webp"
-            assert read_backup_file(full["storage"] + "/restored-s3/" + provider + "/remote.webp") == "object content"
+            assert sql(f"SELECT path FROM assets WHERE id='{remote}'", full["database"]) == "restored-s3/" + provider + "/remote.avif"
+            assert read_backup_file(full["storage"] + "/restored-s3/" + provider + "/remote.avif") == "object content"
             assert sql("SELECT count(*) FROM sessions", full["database"]) == "0"
             assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'", full["database"]) == "false"
             assert sql("SELECT count(*) FROM user_notifications WHERE email_status='skipped' AND email_lease IS NULL", full["database"]) == "2"
@@ -150,7 +150,7 @@ s.put_object(Bucket='course-files', Key='prefix/remote.webp', Body=b'object cont
             assert sql("SELECT bool_and(NOT enabled AND NOT run_requested) FROM scheduled_tasks WHERE manageable", full["database"]) == "t"
             assert sql("SELECT bool_and(enabled) FROM scheduled_tasks WHERE NOT manageable", full["database"]) == "t"
             assert sql(f"SELECT count(*) FROM assets WHERE id IN ('{pending}','{derived}') AND state='failed'", full["database"]) == "2"
-            assert sql(f"SELECT path FROM assets WHERE id='{remote}'") == "s3/" + provider + "/remote.webp"
+            assert sql(f"SELECT path FROM assets WHERE id='{remote}'") == "s3/" + provider + "/remote.avif"
             assert sql("SELECT count(*) FROM sessions") == "1"
             assert sql("SELECT enabled AND run_requested FROM scheduled_tasks WHERE task_key='learning_insights'") == "t"
             assert sql("SELECT value->>'enabled' FROM system_settings WHERE key='smtp'") == "true"

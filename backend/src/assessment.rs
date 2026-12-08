@@ -15,7 +15,7 @@ use axum::{
 use chrono::{DateTime, Duration, Utc};
 use futures_util::stream;
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{Acquire, PgConnection, Row};
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
@@ -109,15 +109,19 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
         return Err(bad("题目编号过长"));
     }
     crate::domain::required(question, "prompt")?;
-    let points = question["points"].as_f64().unwrap_or(1.0);
+    let points = match &question["points"] {
+        Value::Null => 1.0,
+        value => value.as_f64().ok_or_else(|| bad("题目分值必须为数字"))?,
+    };
     if !points.is_finite() || points <= 0.0 || points > 1000.0 {
         return Err(bad("题目分值无效"));
     }
     question["points"] = json!(points);
-    let difficulty = question["difficulty"]
-        .as_str()
-        .unwrap_or("medium")
-        .to_string();
+    let difficulty = match &question["difficulty"] {
+        Value::Null => "medium",
+        value => value.as_str().ok_or_else(|| bad("题目难度无效"))?,
+    }
+    .to_string();
     if !["easy", "medium", "hard"].contains(&difficulty.as_str()) {
         return Err(bad("题目难度无效"));
     }
@@ -135,6 +139,7 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
     {
         return Err(bad("知识点数量或长度无效"));
     }
+    crate::security::attachment_limit(&question["attachment_max_mib"])?;
     if question.get("attachments").is_none() || question["attachments"].is_null() {
         question["attachments"] = json!([]);
     }
@@ -420,7 +425,7 @@ async fn normalize_attachments(
         return Ok(());
     }
     let ids: Vec<Uuid> = ids.into_iter().collect();
-    let rows = sqlx::query("SELECT id,owner_id,name,media_type,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
+    let rows = sqlx::query("SELECT id,owner_id,name,media_type,size,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
         .bind(&ids).fetch_all(&app.db).await?;
     let rows: BTreeMap<Uuid, _> = rows.into_iter().map(|row| (row.get("id"), row)).collect();
     let foreign: Vec<String> = if user.platform_role == "admin" {
@@ -435,16 +440,15 @@ async fn normalize_attachments(
         BTreeSet::new()
     } else {
         sqlx::query_scalar::<_, String>(
-            "SELECT attachment->>'id'
-             FROM assessments e
-             CROSS JOIN LATERAL jsonb_array_elements(e.questions) q
-             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q->'attachments','[]'::jsonb)) attachment
-             WHERE e.class_id=$1 AND NOT e.deleted AND attachment->>'id'=ANY($2)
-             UNION
-             SELECT attachment->>'id'
-             FROM question_bank b
-             CROSS JOIN LATERAL jsonb_array_elements(COALESCE(b.spec->'attachments','[]'::jsonb)) attachment
-             WHERE b.class_id=$1 AND b.deleted_at IS NULL AND attachment->>'id'=ANY($2)",
+            "SELECT ref.id FROM unnest($2::text[]) AS ref(id)
+             WHERE EXISTS(SELECT 1 FROM assessments e
+                 WHERE e.class_id=$1 AND NOT e.deleted
+                 AND e.questions @> jsonb_build_array(jsonb_build_object(
+                     'attachments',jsonb_build_array(jsonb_build_object('id',ref.id)))))
+                OR EXISTS(SELECT 1 FROM question_bank b
+                 WHERE b.class_id=$1 AND b.deleted_at IS NULL
+                 AND b.spec @> jsonb_build_object(
+                     'attachments',jsonb_build_array(jsonb_build_object('id',ref.id))))",
         )
         .bind(class)
         .bind(&foreign)
@@ -453,7 +457,12 @@ async fn normalize_attachments(
         .into_iter()
         .collect()
     };
+    let policy = crate::security::load(app).await?;
+    let course_limit = crate::security::class_attachment_limit(app, class).await?;
     for question in questions.iter_mut() {
+        let limit = crate::security::attachment_limit(&question["attachment_max_mib"])?;
+        let maximum =
+            crate::security::effective_attachment_bytes(policy.upload_max_mib, course_limit, limit);
         for attachment in question
             .get_mut("attachments")
             .and_then(Value::as_array_mut)
@@ -465,6 +474,13 @@ async fn normalize_attachments(
                 .and_then(|value| value.parse::<Uuid>().ok())
                 .ok_or(bad("题目附件编号无效"))?;
             let row = rows.get(&asset).ok_or(bad("题目附件不存在"))?;
+            crate::security::check_attachment_size(row.get::<i64, _>("size") as u64, maximum)?;
+            let media_type: String = row.get("media_type");
+            if media_type.starts_with("image/")
+                && !matches!(media_type.as_str(), "image/avif" | "image/webp")
+            {
+                return Err(bad("题目图片格式无效"));
+            }
             if row.get::<String, _>("state") != "ready"
                 || row.get::<Option<DateTime<Utc>>, _>("recycle_at").is_some()
             {
@@ -479,7 +495,8 @@ async fn normalize_attachments(
             *attachment = json!({
                 "id": asset,
                 "name": row.get::<String, _>("name"),
-                "media_type": row.get::<String, _>("media_type"),
+                "media_type": media_type,
+                "size": row.get::<i64, _>("size"),
                 "preview_ready": row.get::<bool, _>("preview_ready")
             });
         }
@@ -657,6 +674,9 @@ async fn bank_create(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
     let id = Uuid::new_v4();
+    if !spec.is_object() {
+        return Err(bad("题目必须是对象"));
+    }
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
@@ -676,6 +696,9 @@ async fn bank_update(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
+    if !spec.is_object() {
+        return Err(bad("题目必须是对象"));
+    }
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
@@ -1459,9 +1482,7 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
                     && !answer.as_str().is_some_and(|v| {
                         question["options"]
                             .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|o| o["id"] == v)
+                            .is_some_and(|options| options.iter().any(|o| o["id"] == v))
                     })
                 {
                     return Err(bad("选择题答案无效"));
@@ -1474,9 +1495,7 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
                         !v.as_str().is_some_and(|v| {
                             question["options"]
                                 .as_array()
-                                .unwrap()
-                                .iter()
-                                .any(|o| o["id"] == v)
+                                .is_some_and(|options| options.iter().any(|o| o["id"] == v))
                         })
                     })
                 {
@@ -1622,7 +1641,7 @@ async fn grade_submission(
             pending = true;
         }
     }
-    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,now()),version=version+1,grading_revision=$5 WHERE id=$1")
+    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,now()),version=version+1,grading_revision=$5,auto_submit_retry_at=NULL WHERE id=$1")
         .bind(id).bind(if pending{"submitted"}else{"graded"}).bind(json!(grading)).bind(if pending{None}else{Some(score)}).bind(generation).execute(&mut *connection).await?;
     Ok(())
 }
@@ -2362,14 +2381,24 @@ async fn import_code(
         return Err(forbidden());
     }
     let questions: Value = row.get("questions");
-    if !questions
+    let question = questions
         .as_array()
         .unwrap()
         .iter()
-        .any(|q| q["id"] == context.question_id && q["type"] == "java")
-    {
-        return Err(bad("编程题不存在"));
-    }
+        .find(|q| q["id"] == context.question_id && q["type"] == "java")
+        .ok_or_else(|| bad("编程题不存在"))?;
+    let class: Uuid = sqlx::query_scalar("SELECT class_id FROM assessments WHERE id=$1")
+        .bind(row.get::<Uuid, _>("assessment_id"))
+        .fetch_one(&app.db)
+        .await?;
+    let course_limit = crate::security::class_attachment_limit(&app, class).await?;
+    let mut policy = policy;
+    let maximum = crate::security::effective_attachment_bytes(
+        policy.upload_max_mib,
+        course_limit,
+        crate::security::attachment_limit(&question["attachment_max_mib"])?,
+    );
+    policy.upload_max_mib = maximum / crate::security::MIB;
     let mut files = Vec::new();
     let mut total = 0;
     while let Some(field) = multipart
@@ -2414,16 +2443,29 @@ async fn import_code(
 }
 
 pub async fn submit_expired(app: &App) -> Result<()> {
+    let mut first_error = None;
     for _ in 0..100 {
         let mut tx = app.db.begin().await?;
-        let id:Option<Uuid>=sqlx::query_scalar("SELECT id FROM attempts WHERE status='working' AND deadline<=now() ORDER BY deadline FOR UPDATE SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await?;
+        let id:Option<Uuid>=sqlx::query_scalar("SELECT id FROM attempts WHERE status='working' AND GREATEST(deadline,auto_submit_retry_at)<=now() ORDER BY GREATEST(deadline,auto_submit_retry_at),id FOR UPDATE SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await?;
         let Some(id) = id else {
             break;
         };
-        finalize(&mut tx, id).await?;
+        let mut submission = tx.begin().await?;
+        match finalize(&mut submission, id).await {
+            Ok(()) => submission.commit().await?,
+            Err(error) => {
+                submission.rollback().await?;
+                sqlx::query("UPDATE attempts SET auto_submit_retry_at=clock_timestamp()+interval '60 seconds' WHERE id=$1 AND status='working'")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                tracing::warn!(attempt_id=%id, error=?error, "automatic submission deferred");
+                first_error.get_or_insert(error);
+            }
+        }
         tx.commit().await?;
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -2538,6 +2580,28 @@ mod import_performance_tests {
         assert!(validate_files(&json!([{"name":"Main.java","content":"class Main {}"}])).is_ok());
         let mut question = json!({"id":"a","type":"java","prompt":"Implement","judge_mode":"junit","junit":[{"name":"A.java","content":"class A {}"}],"junit_classes":["A","A"]});
         assert!(validate_question(&mut question).is_err());
+    }
+
+    #[test]
+    fn question_validation_rejects_invalid_scalar_types() {
+        let mut question = json!({"id":"a","type":"open","prompt":"Explain","points":"5"});
+        assert!(validate_question(&mut question).is_err());
+        let mut question = json!({"id":"a","type":"open","prompt":"Explain","difficulty":true});
+        assert!(validate_question(&mut question).is_err());
+        let mut question = json!({"id":"a","type":"open","prompt":"Explain"});
+        assert!(validate_question(&mut question).is_ok());
+        assert_eq!(question["points"], json!(1.0));
+        assert_eq!(question["difficulty"], "medium");
+    }
+
+    #[test]
+    fn answer_validation_handles_invalid_saved_options() {
+        let questions = json!([
+            {"id":"a","type":"single"},
+            {"id":"b","type":"multiple","options":null}
+        ]);
+        assert!(validate_answers(&questions, &json!({"a":"A"})).is_err());
+        assert!(validate_answers(&questions, &json!({"b":["A"]})).is_err());
     }
 
     #[test]

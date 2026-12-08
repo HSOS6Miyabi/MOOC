@@ -1,6 +1,14 @@
 # 测试记录
 
-更新时间：2026-12-06（UTC）。
+更新时间：2026-12-07（UTC）。
+
+## 后端审查 PR #106 验证（2026-12-07 UTC）
+
+[PR #106](https://github.com/HSOS6Miyabi/MOOC/pull/106)：审查源提交 `78ecf64eb058e73228d8b7b931943ddb6d3a7dca`，目标 `master` 提交 `b530ab4ff05dddca0c09c0a2ae273ffb1ca370e4`，三项工作流实际 checkout 的 PR 测试合并提交均为 `adb37aa6fc17a5d5ff2590f82ac1fd552ffc8d93`。
+
+- [完整 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590272)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590290)、[实际 S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590526/attempts/2)均为 `completed / success`。完整 CI 的 Full validation 通过；构建与单元测试日志记录 90 项 Rust 测试通过、0 项失败，Docker Hub 发布步骤按 PR 流程跳过。
+- 附件保留专项在 PostgreSQL 中执行迁移与回归 SQL，共享引用、历史记录、到期、恢复、权限、依赖、删除队列及管理专项检查通过。
+- 实际 S3 首次运行在浏览器依赖安装阶段取消，仅重试一次；[重试任务日志](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47906590526/job/146968471418) 显示 90 项 Rust 单元测试全部通过，并确认 `Unavailable provider cleanup is deferred without blocking healthy upload expiry.` 与 `Discussion attachment upload respects feature controls and archived classes.` 两项关键回归通过。真实 S3 并发会话、分片上传、重定向、提供商切换、授权、HEAD/Range、对象删除及回收保留均通过；浏览器桌面与移动端、真实 multipart PUT / direct GET、附件设置、超限拒绝、实际 AVIF 和视频上传、讨论发布、题目持久化及响应式布局检查通过。
 
 ## 考核统计与资源清理专项（2026-12-05）
 
@@ -114,8 +122,8 @@ CI run #361 的浏览器媒体专项通过 20 项断言，动态三角色流程�
 | 前端基础 | pnpm 冻结锁文件安装、TypeScript/Vite/Tailwind 构建；React Router、TanStack Query、shadcn/ui Button/Card 与公共组件；后端导出 OpenAPI 后由 Node 脚本重新生成前端路径/方法类型，检查仓库文件一致性，并由 `request`/`streamAssistant` 在 TypeScript 构建时约束实际调用路径 |
 | 身份与入班 | Apereo CAS 和 OpenLDAP 实际服务、CAS/LDAP 模拟协议、统一身份、同步策略、邀请链接；新增同一账号在不同教学班分别作为教师和学生、CAS 邀请返回地址，以及 CAS/LDAP 两个会话映射到同一内部用户后接受同一安全考试限制的回归 |
 | 浏览器兼容 | 桌面 Chromium、Microsoft Edge、Firefox、WebKit；Android Chrome、iOS Safari 对应 Playwright 设备。成员、统计、助教、讨论、PDF、Java 编辑器、保存恢复及提交、管理员配置流程均已由 CI run #361 验证 |
-| 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图无损 WebP；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
-| 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、有损或无损 WebP、透明通道、图片放大、动画 WebP 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
+| 内容与学习 | 分层资料目录规范化、Markdown 可视化/源码/独立预览、粘贴/拖放图片、恶意 HTML/URI 清洗、站外图片拒绝、课程插图 AVIF 编码；学习统计验证参与人数、完成率、未完成名单以及集合/课程/学生/时间筛选；两页 PDF.js 直接验证翻页、页码、缩放和跨页搜索，媒体专项验证 Office 转换及 XLSX 多工作表 |
+| 讨论与图片 | 两层讨论、引用回复、共享课程跨班讨论隔离、图片上传进度/真实连接失败重试、自适应 AVIF 编码、透明通道、图片放大、非 AVIF 与无效图片拒绝、评论编辑、删除和恢复、权限检查 |
 | 媒体 | 独立浏览器编码工作页的延迟创建、消息传递、真实 VP9 编码和完成/取消后的资源释放，服务器可用编码器检测，浏览器 VP9、服务器 VP9、字幕、倍速、试编码同位置对照与播放同步、实际编码参数、持久任务日志、失败后显式重试、参数模板、正式编码前后大小、编码结果不减小时的教师版本选择策略、H.264 兼容文件、分片恢复、浏览器输出音画时长差检查 |
 | 作业与考试 | 多次提交/迟交/成绩策略、五题型、学号名单导入、安全考试立即/定时生效、两个真实浏览器标签页同步、已建立 SSE 在限制生效后主动结束；复制粘贴/全屏行为事件白名单与浏览器阻止操作；浏览器离线后恢复联网自动记录 `reconnected`，服务端单会话冲突记录 `device_conflict`；启用/替换/解除操作历史及教师端展示 |
 | Java 与任务 | Java 21/JUnit、公开样例、教师隐藏依赖源码、标准输入输出用例权重与 JUnit 测试类权重、可配置输出比较规则、提交/重新判分任务编号、学生运行与正式判题共用依赖编译、学生接口隐藏依赖和隐藏测试、SSE、失败重试、UTF-8、持久租约、Worker 过期租约恢复、分类并发限制、质量审阅积压队列顺序执行；Java 判题与媒体任务分别记录 queue_ms/execution_ms |

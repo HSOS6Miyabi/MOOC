@@ -20,9 +20,107 @@ use std::{
 };
 use uuid::Uuid;
 
+pub const MIB: u64 = 1024 * 1024;
+
+pub fn attachment_limit(value: &Value) -> Result<Option<u64>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_u64()
+        .filter(|n| (1..=8192).contains(n))
+        .map(Some)
+        .ok_or_else(|| bad("附件大小限制必须为 1 至 8192 MiB"))
+}
+
+pub fn effective_attachment_bytes(global: u64, course: Option<u64>, question: Option<u64>) -> u64 {
+    global
+        .min(course.unwrap_or(global))
+        .min(question.unwrap_or(global))
+        * MIB
+}
+
+pub fn check_attachment_size(size: u64, maximum: u64) -> Result<()> {
+    if size == 0 || size > maximum {
+        return Err(Error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("附件大小超出限制（{} MiB）", maximum / MIB),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn class_attachment_limit(app: &App, class: Uuid) -> Result<Option<u64>> {
+    let value: Option<i32> = sqlx::query_scalar(
+        "SELECT attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
+    )
+    .bind(class)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(missing)?;
+    Ok(value.map(|n| n as u64))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct AttachmentScope {
+    pub discussion_class_id: Option<Uuid>,
+}
+
+impl AttachmentScope {
+    pub fn from_body(body: &Value) -> Result<Self> {
+        serde_json::from_value(json!({"discussion_class_id": body["discussion_class_id"]}))
+            .map_err(|_| bad("讨论区编号无效"))
+    }
+}
+
+pub async fn scoped_upload_limit(
+    app: &App,
+    user: &auth::User,
+    policy: &Policy,
+    class: Option<Uuid>,
+) -> Result<u64> {
+    let course = if let Some(class) = class {
+        auth::class_access(app, user, class, false).await?;
+        crate::features::require(app, "discussion", Some(class)).await?;
+        let (archived, maximum): (bool, Option<i32>) = sqlx::query_as(
+            "SELECT archived,attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
+        )
+        .bind(class)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(forbidden)?;
+        if archived {
+            return Err(bad("教学班已归档"));
+        }
+        maximum.map(|n| n as u64)
+    } else {
+        None
+    };
+    Ok(effective_attachment_bytes(
+        policy.upload_max_mib,
+        course,
+        None,
+    ))
+}
+
+pub fn check_scoped_upload(
+    policy: &Policy,
+    role: &str,
+    name: &str,
+    size: u64,
+    class: Option<Uuid>,
+    maximum: u64,
+) -> Result<()> {
+    if class.is_some() {
+        policy.upload(role, name, size)?;
+    } else {
+        policy.asset_upload(role, name, size)?;
+    }
+    check_attachment_size(size, maximum)
+}
+
 const EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt",
-    "java", "txt", "zip",
+    "avif", "pdf", "docx", "pptx", "xlsx", "mp4", "webm", "mov", "vtt", "java", "txt", "zip",
 ];
 const ROLES: &[&str] = &["admin", "teacher", "student"];
 const IP_HEADER: &str = "x-smartcourse-internal-peer";
@@ -163,9 +261,7 @@ impl Policy {
             .rsplit_once('.')
             .map(|(_, ext)| ext.to_ascii_lowercase())
             .unwrap_or_default();
-        if !matches!(role, "admin" | "teacher")
-            && !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
-        {
+        if !matches!(role, "admin" | "teacher") && ext != "avif" {
             return Err(forbidden());
         }
         Ok(())
@@ -226,7 +322,19 @@ pub async fn load_locked(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Resu
 }
 
 fn decode(value: Value) -> Result<Policy> {
-    serde_json::from_value(value).map_err(|_| bad("安全策略格式无效"))
+    let mut policy: Policy = serde_json::from_value(value).map_err(|_| bad("安全策略格式无效"))?;
+    let mut extensions = Vec::new();
+    for extension in std::mem::take(&mut policy.upload_extensions) {
+        let extension = match extension.as_str() {
+            "jpg" | "jpeg" | "png" | "webp" => "avif".to_owned(),
+            _ => extension,
+        };
+        if !extensions.contains(&extension) {
+            extensions.push(extension);
+        }
+    }
+    policy.upload_extensions = extensions;
+    Ok(policy)
 }
 
 async fn admin(app: &App, headers: &HeaderMap) -> Result<auth::User> {
@@ -1046,8 +1154,8 @@ mod tests {
     fn policy_defaults_and_validation() {
         let mut p = Policy::default();
         assert!(p.validate().is_ok());
-        assert!(p.upload("student", "a.PNG", 100).is_ok());
-        assert!(p.asset_upload("student", "a.PNG", 100).is_ok());
+        assert!(p.upload("student", "a.AVIF", 100).is_ok());
+        assert!(p.asset_upload("student", "a.AVIF", 100).is_ok());
         assert!(p.asset_upload("student", "a.pdf", 100).is_err());
         assert!(p.asset_upload("teacher", "a.pdf", 100).is_ok());
         assert!(p.upload("teacher", "a.exe", 100).is_err());
@@ -1058,6 +1166,30 @@ mod tests {
         assert!(p.upload("teacher", "a.pdf", 100).is_err());
         p.login_ip_limit = 0;
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn saved_image_permissions_follow_the_current_upload_format() {
+        let policy =
+            decode(json!({"upload_extensions":["pdf","jpg","jpeg","png","webp"]})).unwrap();
+        assert_eq!(policy.upload_extensions, vec!["pdf", "avif"]);
+        assert!(policy.validate().is_ok());
+        assert!(policy.asset_upload("student", "photo.avif", 100).is_ok());
+        assert!(policy.upload("teacher", "photo.png", 100).is_err());
+
+        let restricted = decode(json!({"upload_extensions":["pdf"]})).unwrap();
+        assert_eq!(restricted.upload_extensions, vec!["pdf"]);
+        assert!(
+            restricted
+                .asset_upload("student", "photo.avif", 100)
+                .is_err()
+        );
+        assert!(
+            decode(json!({"upload_extensions":[]}))
+                .unwrap()
+                .upload_extensions
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1075,5 +1207,39 @@ mod tests {
         assert!(p.maintenance("student", "/classes", &Method::GET).is_err());
         assert!(p.maintenance("teacher", "/mcp", &Method::POST).is_err());
         assert!(p.maintenance("student", "/me", &Method::GET).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod attachment_limit_tests {
+    use super::*;
+
+    #[test]
+    fn inherited_limits_use_the_smallest_applicable_value() {
+        assert_eq!(effective_attachment_bytes(100, None, None), 100 * MIB);
+        assert_eq!(effective_attachment_bytes(100, Some(20), None), 20 * MIB);
+        assert_eq!(effective_attachment_bytes(100, Some(20), Some(5)), 5 * MIB);
+        assert_eq!(
+            effective_attachment_bytes(10, Some(20), Some(100)),
+            10 * MIB
+        );
+        assert!(check_attachment_size(5 * MIB, 5 * MIB).is_ok());
+        assert!(check_attachment_size(5 * MIB + 1, 5 * MIB).is_err());
+        assert!(check_attachment_size(0, MIB).is_err());
+        assert_eq!(attachment_limit(&Value::Null).unwrap(), None);
+        assert_eq!(attachment_limit(&json!(10)).unwrap(), Some(10));
+        for invalid in [json!(0), json!(8193), json!(1.5), json!("10")] {
+            assert!(attachment_limit(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn student_files_require_an_authorized_discussion_scope() {
+        let policy = Policy::default();
+        assert!(check_scoped_upload(&policy, "student", "file.pdf", 1, None, MIB).is_err());
+        let class = Some(Uuid::new_v4());
+        assert!(check_scoped_upload(&policy, "student", "file.pdf", MIB, class, MIB).is_ok());
+        assert!(check_scoped_upload(&policy, "student", "file.pdf", MIB + 1, class, MIB).is_err());
+        assert!(check_scoped_upload(&policy, "teacher", "image.png", 1, class, MIB).is_err());
     }
 }
