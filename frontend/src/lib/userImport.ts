@@ -42,7 +42,7 @@ export function normalizeImportRows(table:string[][]):ImportRow[]{
   keys.forEach((key,index)=>{if(key&&cells[index]?.trim())row[key]=cells[index].trim();});
   row.role=({'学生':'student','教师':'teacher'} as Record<string,string>)[row.role]||row.role.toLowerCase();
   if(row.identity_source==='default')row.identity_source='legacy';
-  if(!row.username||new TextEncoder().encode(row.username).length>200||/[\x00-\x1f\x7f]/.test(row.username)||/^admin$|^(cas|local|ldap|oidc):/i.test(row.username)||!row.display_name||row.display_name.length>200||!['student','teacher'].includes(row.role)||!/^[A-Za-z0-9_-]{1,40}$/.test(row.identity_source))throw new Error('第 '+(i+2)+' 行的账号、姓名、角色或身份来源无效。');
+  if(!row.username||new TextEncoder().encode(row.username).length>200||/\p{Cc}/u.test(row.username)||/^admin$|^(cas|local|ldap|oidc):/i.test(row.username)||!row.display_name||Array.from(row.display_name).length>200||!['student','teacher'].includes(row.role)||!/^[A-Za-z0-9_-]{1,40}$/.test(row.identity_source))throw new Error('第 '+(i+2)+' 行的账号、姓名、角色或身份来源无效。');
   const account=row.identity_source==='legacy'?row.username:'cas:'+row.identity_source+':'+row.username;
   if(seen.has(account))throw new Error('第 '+(i+2)+' 行包含重复账号：'+account);
   seen.add(account);return row;

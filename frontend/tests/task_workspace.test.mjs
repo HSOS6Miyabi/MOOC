@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {csvText} from '../src/lib/export.ts';
-import {taskStatus,actionable,compareTasks,effectiveEnd,calendarFile,time} from '../src/lib/taskWorkspace.ts';
+import {taskStatus,actionable,compareTasks,effectiveEnd,calendarCount,calendarFile,time} from '../src/lib/taskWorkspace.ts';
 
 const now=Date.parse('2026-12-05T04:00:00Z'),at=n=>new Date(now+n*60000).toISOString();
 const task={id:'a',class_id:'c',title:'实验',mode:'lab',published:true,my_role:'student',opens_at:null,closes_at:at(30),allow_late:false,late_until:null,max_attempts:2,evaluation_started:false,attempt_count:0,pending_grading:0,graded_count:0,submitted_count:0,working_count:0,submitted_students:0,working_deadline:null};
@@ -62,4 +62,17 @@ test('CSV exports quote fields, keep numeric values and treat formula-like text 
   '"\'=1+1"','"\'  +1+1"','"\'\t普通文本"','"\'\n@value"','"\'\ufeff-1"',
   '"\'＝1+1"','"\'＋1"','"\'＠value"','"\'－1"','"安全文本"'
  ].join(','));
+});
+
+test('calendar event count matches export for deadlines, drafts and invalid dates',()=>{
+ const tasks=[task,
+  {...task,id:'late',allow_late:true,late_until:at(60),working_count:1,working_deadline:at(15)},
+  {...task,id:'same',allow_late:true,late_until:task.closes_at,working_count:1,working_deadline:task.closes_at},
+  {...task,id:'draft',published:false},
+  {...task,id:'past',closes_at:at(-1)},
+  {...task,id:'invalid',closes_at:'invalid'},
+ ];
+ assert.equal(calendarCount(tasks,now),5);
+ assert.equal(calendarCount(tasks,now),calendarFile(tasks,[],now).count);
+ assert.equal(calendarCount(tasks,now+60*60000),0);
 });

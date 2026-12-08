@@ -122,7 +122,9 @@ async fn record(
         if !ranges.is_empty() {
             watched = crate::domain::merge_intervals(
                 watched,
-                ranges.into_iter().map(|range| [range[0], range[1].min(duration)]),
+                ranges
+                    .into_iter()
+                    .map(|range| [range[0], range[1].min(duration)]),
             );
         }
     }

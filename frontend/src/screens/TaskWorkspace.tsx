@@ -3,7 +3,7 @@ import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'luci
 import {request} from '../lib/api';
 import {useBranding} from '../lib/branding';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
-import {actionable,calendarFile,compareTasks,displayDate,effectiveEnd,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
+import {actionable,calendarCount,calendarFile,compareTasks,displayDate,effectiveEnd,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
 import type {WorkspaceDestination} from '../lib/workspaceRoute';
 export type {WorkspaceDestination} from '../lib/workspaceRoute';
@@ -36,8 +36,9 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  const filtered=scopedTasks.filter(t=>{const s=taskStatus(t,now);return !status||(status==='actionable'?actionable(s):status==='completed'?['submitted','graded','closed'].includes(s):s===status);}).sort((a,b)=>compareTasks(a,b,now));
  const visiblePage=Math.min(page,Math.max(1,Math.ceil(filtered.length/20)));
  useEffect(()=>{if(data&&page!==visiblePage)setPreferences(current=>({...current,page:visiblePage}));},[data,page,visiblePage,setPreferences]);
- const calendar=useMemo(()=>calendarFile(filtered,data?.classes??[],now),[filtered,data,now]);
+ const eventCount=section==='tasks'?calendarCount(filtered,now):0;
  function download(){
+  const calendar=calendarFile(filtered,data?.classes??[],now);
   const url=URL.createObjectURL(new Blob([calendar.content],{type:'text/calendar;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download=(branding.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').trim()||'课程平台')+'-教学日程.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
@@ -55,7 +56,7 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
      <div className="task-search"><Search size={17}/><input aria-label="搜索事务" placeholder={section==='tasks'?'任务名称或教学班':'教学班名称'} value={search} onChange={e=>update({search:e.target.value})}/></div>
      <div className="task-toolbar-actions">
       <button type="button" className="secondary" aria-expanded={advanced} aria-controls={advanced?'workspace-filters':undefined} onClick={()=>update({advanced:!advanced},false)}><ListFilter size={16}/>{advanced?'收起筛选':'更多筛选'}{filterCount>0?'（'+filterCount+'）':''}</button>
-      {section==='tasks'&&<button type="button" className="secondary" disabled={!calendar.count} onClick={download} title="导出当前筛选结果中尚未到达的开放、截止及个人作答时间"><Download size={16}/>导出日历（{calendar.count}）</button>}
+      {section==='tasks'&&<button type="button" className="secondary" disabled={!eventCount} onClick={download} title="导出当前筛选结果中尚未到达的开放、截止及个人作答时间"><Download size={16}/>导出日历（{eventCount}）</button>}
       {(search||filterCount>0)&&<button type="button" className="secondary" onClick={()=>update({search:'',classId:'',role:'',mode:'',status:''})}>清除筛选</button>}
      </div>
     </div>

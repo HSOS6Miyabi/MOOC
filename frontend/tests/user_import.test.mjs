@@ -33,3 +33,11 @@ test('rejects unsupported and damaged files',async()=>{
  await assert.rejects(readUserImport(new File(['bad'],'old.xls')));
  await assert.rejects(readUserImport(new File(['bad'],'broken.xlsx')));
 });
+
+test('import validates Unicode characters consistently with account and name limits',()=>{
+ const name='𠮷'.repeat(200);
+ assert.equal(normalizeImportRows([['账号','姓名'],['user',name]])[0].display_name,name);
+ assert.throws(()=>normalizeImportRows([['账号','姓名'],['user',name+'甲']]));
+ assert.throws(()=>normalizeImportRows([['账号','姓名'],['user\u0085name','学生']]));
+ assert.throws(()=>normalizeImportRows([['账号','姓名'],['甲'.repeat(67),'学生']]));
+});
