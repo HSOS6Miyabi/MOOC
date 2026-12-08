@@ -4,10 +4,10 @@ export type WorkspaceDestination={tab:string;assessmentId?:string;insightsTab?:'
 export const securityTabs=['policy','sessions','tokens','logins','alerts'] as const;
 export type SecurityTab=typeof securityTabs[number];
 export type WorkspaceRoute={view:WorkspaceView;classId?:string;destination?:WorkspaceDestination;section?:string;securityTab?:SecurityTab;libraryCollectionId?:string};
-export type WorkspaceHistoryInstance={location:string;instance:string};
+export type WorkspaceHistoryInstance={location:string;instance:number};
 export function workspaceHistoryInstance(previous:WorkspaceHistoryInstance,location:string,navigationType:'POP'|'PUSH'|'REPLACE'):WorkspaceHistoryInstance{
  if(previous.location===location)return previous;
- return {location,instance:navigationType==='POP'?location:previous.instance};
+ return {location,instance:navigationType==='POP'?previous.instance+1:previous.instance};
 }
 const identifier=(value:string|null)=>value&&/^[a-zA-Z0-9-]{1,100}$/.test(value)?value:undefined;
 export function parseWorkspaceRoute(search:string):WorkspaceRoute{

@@ -37,7 +37,7 @@ function App(){
  const location=useLocation(),navigate=useNavigate(),navigationType=useNavigationType();
  const route=useMemo(()=>parseWorkspaceRoute(location.search),[location.search]);
  const routeRef=useRef(route);routeRef.current=route;
- const [previousHistory,setPreviousHistory]=useState(()=>({location:location.key,instance:location.key}));
+ const [previousHistory,setPreviousHistory]=useState(()=>({location:location.key,instance:0}));
  const historyInstance=workspaceHistoryInstance(previousHistory,location.key,navigationType);
  if(historyInstance!==previousHistory)setPreviousHistory(historyInstance);
  const view=route.view,destination=route.destination;

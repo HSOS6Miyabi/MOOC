@@ -553,8 +553,12 @@ async (sourcePage, capture = async () => {}) => {
   check('course URL identifies the selected classroom, collection and lesson',new URL(lessonRoute).searchParams.get('class')===result.ids.classId&&new URL(lessonRoute).searchParams.get('item')===result.ids.itemId);
   await student.getByLabel('讨论内容').fill('Unsent discussion draft '+suffix);
   await student.getByRole('tab',{name:'作业与考试',exact:true}).click();
+  await student.waitForURL(url=>url.searchParams.get('tab')==='assessments');
+  await student.getByRole('tab',{name:'作业与考试',exact:true,selected:true}).waitFor();
   await student.goBack();
   await student.waitForURL(lessonRoute);
+  await student.getByRole('tab',{name:'课程与资料',exact:true,selected:true}).waitFor();
+  await student.locator('.course-list button.selected').filter({hasText:lessonName}).waitFor();
   await student.getByLabel('讨论内容').waitFor();
   check('browser history restores the course and its unsent discussion draft',student.url()===lessonRoute&&await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
   await student.goForward();
@@ -567,6 +571,14 @@ async (sourcePage, capture = async () => {}) => {
   await student.reload();
   await student.getByLabel('讨论内容').waitFor();
   check('reloading a course URL restores the discussion draft',await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
+  await student.getByRole('tab',{name:'作业与考试',exact:true}).click();
+  await student.waitForURL(url=>url.searchParams.get('tab')==='assessments');
+  await student.getByRole('tab',{name:'作业与考试',exact:true,selected:true}).waitFor();
+  await student.goBack();
+  await student.waitForURL(lessonRoute);
+  await student.getByRole('tab',{name:'课程与资料',exact:true,selected:true}).waitFor();
+  await student.getByLabel('讨论内容').waitFor();
+  check('back to the reloaded course entry restores the selected lesson and draft',await student.locator('.course-list button.selected').filter({hasText:lessonName}).count()===1&&await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
   await capture(student, '17-lesson-reading');
   const learningPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(`/items/${result.ids.itemId}/learning`));
   await student.getByRole('button', { name: '确认完成' }).click();

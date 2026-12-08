@@ -589,8 +589,10 @@ async function main(){
  await p.getByText('功能设置已保存。',{exact:true}).waitFor();
  check(!(await api('admin','/features')).modules.find(v=>v.id==='discussion').enabled,'site module disabled');
  await snap(p,'10-site-modules');
+ const teacherClassRoute=t.url();
  await t.reload();
- await t.locator('.class-card').filter({hasText:className}).click();
+ await t.getByRole('tab',{name:'学习与成绩统计',exact:true,selected:true}).waitFor();
+ check(t.url()===teacherClassRoute&&new URL(t.url()).searchParams.get('class')===classId,'teacher reload preserves the classroom route');
  await tab(t,'教学班设置');
  await t.getByRole('checkbox',{name:/^讨论.*学校已停用/}).waitFor();
  check(await t.getByRole('tab',{name:'自由讨论',exact:true}).count()===0,'school-disabled module hidden in classroom');
@@ -599,7 +601,11 @@ async function main(){
  await snap(t,'11-course-modules');
  await p.getByRole('checkbox',{name:/^讨论/}).check();
  await p.getByText('功能设置已保存。',{exact:true}).waitFor();
+ const inboxRoute=st.url();
  await st.reload();
+ await st.getByRole('heading',{name:'消息中心',exact:true}).waitFor();
+ check(st.url()===inboxRoute&&new URL(st.url()).searchParams.get('view')==='notifications','student reload preserves the notification route');
+ await st.locator('#workspace-navigation .nav:has(.site-nav-title)').click();
  await st.locator('.class-card').filter({hasText:className}).click();
  await tab(st,'课程与资料');
  check(await st.getByRole('tab',{name:'自由讨论',exact:true}).count()===0,'course-disabled module hidden after school reenables it');

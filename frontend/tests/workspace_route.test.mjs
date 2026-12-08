@@ -24,14 +24,26 @@ test('security record links retain their destination and ignore unrelated values
  assert.deepEqual(parseWorkspaceRoute('?view=admin&section=directory&security=alerts'),{view:'admin',section:'directory'});
  assert.deepEqual(parseWorkspaceRoute('?view=admin&section=security&security=invalid'),{view:'admin',section:'security'});
 });
-test('history traversal restores a previous destination while pushes retain the workspace instance',()=>{
- const initial={location:'class',instance:'class'};
+test('pushes and replaces preserve the workspace instance; each traversal creates a new one',()=>{
+ const initial={location:'class',instance:0};
  const collection=workspaceHistoryInstance(initial,'collection','PUSH');
  const lesson=workspaceHistoryInstance(collection,'lesson','PUSH');
  const assessments=workspaceHistoryInstance(lesson,'assessments','PUSH');
- assert.equal(assessments.instance,'class');
+ assert.equal(assessments.instance,0);
  const back=workspaceHistoryInstance(assessments,'lesson','POP');
- assert.deepEqual(back,{location:'lesson',instance:'lesson'});
+ assert.deepEqual(back,{location:'lesson',instance:1});
  assert.strictEqual(workspaceHistoryInstance(back,'lesson','POP'),back);
- assert.deepEqual(workspaceHistoryInstance(back,'assessments','POP'),{location:'assessments',instance:'assessments'});
+ const forward=workspaceHistoryInstance(back,'assessments','POP');
+ assert.deepEqual(forward,{location:'assessments',instance:2});
+ assert.deepEqual(workspaceHistoryInstance(forward,'lesson','POP'),{location:'lesson',instance:3});
+ assert.deepEqual(workspaceHistoryInstance(forward,'replacement','REPLACE'),{location:'replacement',instance:2});
+});
+test('returning to the initial or previously restored entry remounts the workspace',()=>{
+ const initial={location:'lesson',instance:0};
+ const assessment=workspaceHistoryInstance(initial,'assessments','PUSH');
+ const back=workspaceHistoryInstance(assessment,'lesson','POP');
+ assert.notEqual(back.instance,initial.instance);
+ const next=workspaceHistoryInstance(back,'settings','PUSH');
+ const restored=workspaceHistoryInstance(next,'lesson','POP');
+ assert.notEqual(restored.instance,back.instance);
 });
