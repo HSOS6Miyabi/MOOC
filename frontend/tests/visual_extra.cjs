@@ -509,8 +509,14 @@ async function main(){
      await route.fulfill({response});
     };
     if(ext==='xlsx')await student.route(metadataRoute,delaySpreadsheet);
+    const processingResponse=ext==='xlsx'?student.waitForResponse(async response=>{
+     if(!/\/api\/v1\/assets\/[^/]+\/metadata$/.test(new URL(response.url()).pathname)||!response.ok())return false;
+     const value=await response.json();
+     return value.media_type==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'&&!value.preview_ready;
+    }):null;
     await student.getByRole('button',{name:title,exact:true}).click();
-    if(ext==='xlsx'){
+    if(processingResponse){
+     await processingResponse;
      const refresh=student.getByRole('button',{name:'刷新状态',exact:true});
      await refresh.waitFor();
      await student.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='刷新状态'&&!button.disabled));

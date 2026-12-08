@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {csvText} from '../src/lib/export.ts';
-import {taskStatus,actionable,compareTasks,effectiveEnd,taskSchedule,nextDeadline,calendarCount,calendarFile,time} from '../src/lib/taskWorkspace.ts';
+import {taskStatus,actionable,compareTasks,sortTasks,effectiveEnd,taskSchedule,nextDeadline,calendarCount,calendarFile,time} from '../src/lib/taskWorkspace.ts';
 
 const now=Date.parse('2026-12-05T04:00:00Z'),at=n=>new Date(now+n*60000).toISOString();
 const task={id:'a',class_id:'c',title:'实验',mode:'lab',published:true,my_role:'student',opens_at:null,closes_at:at(30),allow_late:false,late_until:null,max_attempts:2,evaluation_started:false,attempt_count:0,pending_grading:0,graded_count:0,submitted_count:0,working_count:0,submitted_students:0,working_deadline:null};
@@ -110,4 +110,16 @@ test('late submission deadlines respect the secure exam window',()=>{
  assert.equal(calendar.count,2);
  assert(!calendar.content.includes('DTSTART:20261205T043000Z'));
  assert(calendar.content.includes('安全考试截止'));
+});
+
+test('large task lists compute date-based sort keys once per task without changing ordering',t=>{
+ const tasks=Array.from({length:512},(_,i)=>({...task,id:String(i),title:['实验','作业','考试'][i%3],opens_at:at(i%7-3),closes_at:at(i%31+1),secure_starts_at:at(i%5),secure_ends_at:at(i%23+7),allow_late:i%2===0,late_until:at(50),working_count:i%11===0?1:0,working_deadline:at(5)}));
+ const original=tasks.map(item=>item.id);
+ const expected=[...tasks].sort((a,b)=>compareTasks(a,b,now)).map(item=>item.id);
+ let parses=0;
+ const parse=Date.parse;
+ t.mock.method(Date,'parse',value=>{parses++;return parse(value);});
+ assert.deepEqual(sortTasks(tasks,now).map(item=>item.id),expected);
+ assert(parses<=12*tasks.length,`expected linear date parsing, got ${parses}`);
+ assert.deepEqual(tasks.map(item=>item.id),original);
 });

@@ -39,16 +39,26 @@ export function taskStatus(task:Task,now:number):TaskStatus{
  return close!==null&&close<=now?'late':'todo';
 }
 export function actionable(status:TaskStatus):boolean{return ['draft','grading','working','todo','late'].includes(status);}
-export function nextDeadline(task:Task,now:number):number|null{
- const status=taskStatus(task,now);
- if(status==='working'||status==='finalizing')return time(task.working_deadline)??effectiveEnd(task);
- if(status==='upcoming')return taskSchedule(task).start;
- if(status==='late')return effectiveEnd(task);
- return taskSchedule(task).close??effectiveEnd(task);
+function deadlineForStatus(task:Task,status:TaskStatus):number|null{
+ const {start,close,end}=taskSchedule(task);
+ if(status==='working'||status==='finalizing')return time(task.working_deadline)??end;
+ if(status==='upcoming')return start;
+ if(status==='late')return end;
+ return close??end;
 }
-export function compareTasks(a:Task,b:Task,now:number):number{
- const rank=(task:Task)=>{const s=taskStatus(task,now);return s==='working'?0:s==='todo'||s==='late'||s==='grading'?1:s==='upcoming'?2:s==='draft'||s==='missed'||s==='finalizing'?3:4;};
- return rank(a)-rank(b)||(nextDeadline(a,now)??Infinity)-(nextDeadline(b,now)??Infinity)||a.title.localeCompare(b.title,'zh-CN')||a.id.localeCompare(b.id);
+export function nextDeadline(task:Task,now:number):number|null{return deadlineForStatus(task,taskStatus(task,now));}
+const statusRank:Record<TaskStatus,number>={working:0,todo:1,late:1,grading:1,upcoming:2,draft:3,missed:3,finalizing:3,submitted:4,graded:4,closed:4,open:4};
+const titleCollator=new Intl.Collator('zh-CN');
+function taskOrder(task:Task,now:number){
+ const status=taskStatus(task,now);
+ return {task,rank:statusRank[status],deadline:deadlineForStatus(task,status)??Infinity};
+}
+function compareOrder(a:ReturnType<typeof taskOrder>,b:ReturnType<typeof taskOrder>):number{
+ return a.rank-b.rank||a.deadline-b.deadline||titleCollator.compare(a.task.title,b.task.title)||a.task.id.localeCompare(b.task.id);
+}
+export function compareTasks(a:Task,b:Task,now:number):number{return compareOrder(taskOrder(a,now),taskOrder(b,now));}
+export function sortTasks(tasks:Task[],now:number):Task[]{
+ return tasks.map(task=>taskOrder(task,now)).sort(compareOrder).map(entry=>entry.task);
 }
 export function displayDate(value:string|number|null|undefined):string{
  const ms=typeof value==='number'?value:time(value);

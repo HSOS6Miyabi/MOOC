@@ -3,7 +3,7 @@ import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'luci
 import {request} from '../lib/api';
 import {useBranding} from '../lib/branding';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
-import {actionable,calendarCount,calendarFile,compareTasks,displayDate,taskSchedule,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
+import {actionable,calendarCount,calendarFile,sortTasks,displayDate,taskSchedule,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
 import type {WorkspaceDestination} from '../lib/workspaceRoute';
 export type {WorkspaceDestination} from '../lib/workspaceRoute';
@@ -32,11 +32,11 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  const classNotices=scopedClasses.filter(c=>matches(c.name)&&(c.pending_members>0||c.pending_alerts>0));
  const noticeCount=scopedClasses.reduce((n,c)=>n+c.pending_members+c.pending_alerts,0);
  const filterCount=[classId,role,...(section==='tasks'?[mode,status]:[])].filter(Boolean).length;
- const scopedTasks=(data?.items??[]).filter(t=>{const c=classes.get(t.class_id);return !!c&&classMatches(c)&&(!mode||t.mode===mode)&&matches(t.title+' '+c.name);});
- const filtered=scopedTasks.filter(t=>{const s=taskStatus(t,now);return !status||(status==='actionable'?actionable(s):status==='completed'?['submitted','graded','closed'].includes(s):s===status);}).sort((a,b)=>compareTasks(a,b,now));
+ const scopedTasks=useMemo(()=>(data?.items??[]).filter(t=>{const c=classes.get(t.class_id);return !!c&&classMatches(c)&&(!mode||t.mode===mode)&&matches(t.title+' '+c.name);}),[data,classes,classId,role,mode,needle]);
+ const filtered=useMemo(()=>sortTasks(scopedTasks.filter(t=>{if(!status)return true;const s=taskStatus(t,now);return status==='actionable'?actionable(s):status==='completed'?['submitted','graded','closed'].includes(s):s===status;}),now),[scopedTasks,status,now]);
  const visiblePage=Math.min(page,Math.max(1,Math.ceil(filtered.length/20)));
  useEffect(()=>{if(data&&page!==visiblePage)setPreferences(current=>({...current,page:visiblePage}));},[data,page,visiblePage,setPreferences]);
- const eventCount=section==='tasks'?calendarCount(filtered,now):0;
+ const eventCount=useMemo(()=>section==='tasks'?calendarCount(filtered,now):0,[section,filtered,now]);
  function download(){
   const calendar=calendarFile(filtered,data?.classes??[],now);
   const url=URL.createObjectURL(new Blob([calendar.content],{type:'text/calendar;charset=utf-8'}));
