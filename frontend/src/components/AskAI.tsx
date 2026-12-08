@@ -1,5 +1,6 @@
 import UserAvatar,{CurrentAvatarContext} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {MessageCircle,Send,X,History} from 'lucide-react';
 import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -11,6 +12,8 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const identity=useContext(CurrentAvatarContext);
  const [chosenClass,setChosenClass]=useState('');
  const classId=fixedClassId??(classOptions?.some(option=>option.id===chosenClass)?chosenClass:classOptions?.length===1?classOptions[0].id:'');
+ const [mobileEntry,setMobileEntry]=useState<HTMLElement|null>(null);
+ useEffect(()=>setMobileEntry(document.getElementById('mobile-ai-entry')),[]);
  const [open,setOpen]=useState(false),[mobile,setMobile]=useState(()=>window.matchMedia('(max-width:760px)').matches);
  const windowRef=useRef<HTMLElement>(null),launchRef=useRef<HTMLButtonElement>(null),closeRef=useRef<HTMLButtonElement>(null),wasOpen=useRef(false),capturedSelection=useRef('');
  const [availabilityError,setAvailabilityError]=useState(''),[checkRevision,setCheckRevision]=useState(0);
@@ -167,7 +170,9 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   }
  }
 
- return <div className={`ai-widget${open?' ai-open':''}`}>
+ const docked=mobile&&!!mobileEntry;
+ const launch=<button ref={launchRef} type="button" className="ai-toggle" onPointerDown={()=>{capturedSelection.current=window.getSelection()?.toString().trim()||'';}} onClick={()=>{const value=window.getSelection()?.toString().trim();if(value)capturedSelection.current=value;setOpen(true);}} aria-expanded={false} aria-label="问 AI" title="问 AI" aria-haspopup={mobile?'dialog':undefined}><MessageCircle size={20}/><span>问 AI</span></button>;
+ return <div className={`ai-widget${open?' ai-open':''}${docked?' ai-docked':''}`}>
   {open&&<section ref={windowRef} className="ai-window" role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="问 AI">
    <div className="ai-heading">
     <div className="ai-heading-title"><strong>{assistantName}</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
@@ -211,6 +216,6 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    </div>
    </>}
   </section>}
-  {!open&&<button ref={launchRef} type="button" className="ai-toggle" onPointerDown={()=>{capturedSelection.current=window.getSelection()?.toString().trim()||'';}} onClick={()=>{const value=window.getSelection()?.toString().trim();if(value)capturedSelection.current=value;setOpen(true);}} aria-expanded={false} aria-haspopup={mobile?'dialog':undefined}><MessageCircle size={20}/>问 AI</button>}
+  {!open&&(docked?createPortal(launch,mobileEntry!):launch)}
  </div>;
 }
