@@ -36,6 +36,18 @@ async fn command(
     if auth::restricted_exam(app, user.id).await?.is_some() {
         return Err(crate::domain::forbidden());
     }
+    if operation == "user_import" {
+        if user.platform_role != "admin"
+            && (headers.contains_key("authorization")
+                || !crate::rbac::codes(app, user.id)
+                    .await?
+                    .iter()
+                    .any(|code| code == "directory.import"))
+        {
+            return Err(crate::domain::forbidden());
+        }
+        validate_import(&body)?;
+    }
     let result = sqlx::query_scalar("SELECT management_command_scoped($1,$2,$3,$4,$5)")
         .bind(user.id)
         .bind(operation)
@@ -83,6 +95,33 @@ async fn gradebook(
         .fetch_one(&app.db)
         .await?;
     Ok(Json(result))
+}
+
+fn validate_import(body: &Value) -> Result<()> {
+    let rows = body["rows"]
+        .as_array()
+        .filter(|rows| (1..=1000).contains(&rows.len()))
+        .ok_or_else(|| crate::domain::bad("每次导入 1 至 1000 个账号"))?;
+    for (index, row) in rows.iter().enumerate() {
+        let account = row["username"].as_str().unwrap_or("").trim();
+        let name = row["display_name"].as_str().unwrap_or("").trim();
+        if account.is_empty()
+            || account.len() > 200
+            || account.chars().any(char::is_control)
+            || name.is_empty()
+            || name.chars().count() > 200
+            || (!row["organization_id"].is_null()
+                && !row["organization_id"]
+                    .as_str()
+                    .is_some_and(|value| value.is_empty() || Uuid::parse_str(value).is_ok()))
+        {
+            return Err(crate::domain::bad(&format!(
+                "第 {} 条账号记录无效",
+                index + 1
+            )));
+        }
+    }
+    Ok(())
 }
 
 async fn user_import(

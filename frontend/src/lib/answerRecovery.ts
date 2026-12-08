@@ -1,5 +1,9 @@
 export type Answers=Record<string,unknown>;
 
+export function ownValue<T>(record:Record<string,T>|null|undefined,key:string):T|undefined{
+ return record&&Object.hasOwn(record,key)?record[key]:undefined;
+}
+
 function equal(a:unknown,b:unknown):boolean{
  if(Object.is(a,b))return true;
  if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
@@ -10,20 +14,22 @@ function equal(a:unknown,b:unknown):boolean{
 }
 
 export function mergeAnswers(base:Answers,local:Answers,remote:Answers,unconfirmed?:Answers){
- const merged:Answers={},conflicts:string[]=[];
+ const entries:[string,unknown][]=[],conflicts:string[]=[];
  for(const key of new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)])){
-  const original=unconfirmed&&equal(remote[key],unconfirmed[key])?unconfirmed[key]:base[key];
-  const changed=!equal(local[key],original);
-  if(changed&&!equal(remote[key],original)&&!equal(local[key],remote[key]))conflicts.push(key);
+  const remoteValue=ownValue(remote,key),localValue=ownValue(local,key),unconfirmedValue=ownValue(unconfirmed,key);
+  const original=unconfirmed&&equal(remoteValue,unconfirmedValue)?unconfirmedValue:ownValue(base,key);
+  const changed=!equal(localValue,original);
+  if(changed&&!equal(remoteValue,original)&&!equal(localValue,remoteValue))conflicts.push(key);
   const source=changed?local:remote;
-  if(Object.hasOwn(source,key))merged[key]=source[key];
+  if(Object.hasOwn(source,key))entries.push([key,source[key]]);
  }
+ const merged=Object.fromEntries(entries);
  return {answers:merged,conflicts,dirty:!equal(merged,remote)};
 }
 
 export function resolveAnswers(local:Answers,remote:Answers,conflicts:string[],useLocal:boolean):Answers{
  if(useLocal)return local;
- const answers={...local};
- for(const key of conflicts){if(Object.hasOwn(remote,key))answers[key]=remote[key];else delete answers[key];}
- return answers;
+ const answers=new Map(Object.entries(local));
+ for(const key of conflicts){if(Object.hasOwn(remote,key))answers.set(key,remote[key]);else answers.delete(key);}
+ return Object.fromEntries(answers);
 }

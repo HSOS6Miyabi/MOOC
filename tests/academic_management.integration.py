@@ -67,6 +67,8 @@ def main():
     import_row = {"username":prefix+"-import","display_name":"Imported learner","role":"student","student_no":"0001","organization_id":org}
     call("/admin/users/import","teacher",{"rows":[import_row]},expected=403)
     call("/admin/users/import",body={"rows":[import_row,import_row]},expected=400)
+    for invalid in ({"username":"汉"*67}, {"username":123}, {"organization_id":"invalid"}):
+        call("/admin/users/import",body={"rows":[import_row,{**import_row,**invalid}]},expected=400)
     check(sql(f"SELECT count(*) FROM users WHERE username='{prefix}-import'")=="0","duplicate import rolls back")
     sql(f"INSERT INTO identity_aliases(account_name,identity_source,user_id) VALUES('{prefix}-alias','legacy','{users['student']}')")
     call("/admin/users/import",body={"rows":[{**import_row,"username":prefix+"-alias"}]},expected=400)

@@ -7,7 +7,7 @@ use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, Method, StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use futures_util::TryStreamExt;
@@ -1222,6 +1222,15 @@ pub async fn authorized_response(
     Ok(response)
 }
 
+fn unsatisfied_range(size: u64) -> Response {
+    (
+        StatusCode::RANGE_NOT_SATISFIABLE,
+        [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+        Json(json!({"error": "Range 超出范围"})),
+    )
+        .into_response()
+}
+
 async fn file_response(
     app: Arc<App>,
     headers: HeaderMap,
@@ -1292,15 +1301,12 @@ async fn file_response(
             return Err(bad("Range 格式无效"));
         };
         if value.contains(',') || size == 0 {
-            return Err(crate::domain::Error(
-                StatusCode::RANGE_NOT_SATISFIABLE,
-                "Range 超出范围".into(),
-            ));
+            return Ok(unsatisfied_range(size));
         }
         let pair = if a.is_empty() {
             let suffix = b.parse::<u64>().map_err(|_| bad("Range 格式无效"))?;
             if suffix == 0 {
-                return Err(bad("Range 格式无效"));
+                return Ok(unsatisfied_range(size));
             }
             (size.saturating_sub(suffix), size - 1)
         } else {
@@ -1315,10 +1321,7 @@ async fn file_response(
             (start, end)
         };
         if pair.0 >= size || pair.1 < pair.0 {
-            return Err(crate::domain::Error(
-                StatusCode::RANGE_NOT_SATISFIABLE,
-                "Range 超出范围".into(),
-            ));
+            return Ok(unsatisfied_range(size));
         }
         (pair.0, pair.1, true)
     } else {
