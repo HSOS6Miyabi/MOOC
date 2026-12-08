@@ -494,7 +494,32 @@ async function main(){
    }
    await openClass(student);await student.locator('.class-card').filter({hasText:names.collectionName}).click();
    for(const [ext,title] of docs){
+    const metadataRoute='**/api/v1/assets/*/metadata';
+    let processingShown=false;
+    const delaySpreadsheet=async route=>{
+     const response=await route.fetch();
+     if(response.ok()&&!processingShown){
+      const value=await response.json();
+      if(value.media_type==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){
+       processingShown=true;
+       await route.fulfill({response,json:{...value,state:'processing',preview_ready:false,metadata:{...value.metadata,worksheet_previews:[]}}});
+       return;
+      }
+     }
+     await route.fulfill({response});
+    };
+    if(ext==='xlsx')await student.route(metadataRoute,delaySpreadsheet);
     await student.getByRole('button',{name:title,exact:true}).click();
+    if(ext==='xlsx'){
+     const refresh=student.getByRole('button',{name:'刷新状态',exact:true});
+     await refresh.waitFor();
+     await student.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='刷新状态'&&!button.disabled));
+     check('initial spreadsheet metadata is processing',processingShown);
+     await refresh.click();
+     await student.locator('.worksheet-preview .table-scroll').waitFor();
+     check('first worksheet is selected automatically after refresh',await student.locator('.worksheet-preview .table-scroll').count()===1);
+     await student.unroute(metadataRoute,delaySpreadsheet);
+    }
     const canvas=student.locator('.pdf-viewer canvas').first();await canvas.waitFor({timeout:30000});
     await snap(student,'21-'+ext+'-preview',canvas);
     if(ext==='xlsx'){

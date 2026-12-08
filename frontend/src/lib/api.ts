@@ -15,6 +15,21 @@ export function notifyAccessModeChanged(){
 let mfaChallengeHandler:(()=>Promise<void>)|null=null;
 export function setMfaChallengeHandler(handler:(()=>Promise<void>)|null){mfaChallengeHandler=handler;}
 
+function waitForMfa(handler:()=>Promise<void>,signal?:AbortSignal|null):Promise<void>{
+ const cancelled=()=>new DOMException('操作已取消','AbortError');
+ if(signal?.aborted)return Promise.reject(cancelled());
+ if(!signal)return handler();
+ return new Promise((resolve,reject)=>{
+  const cleanup=()=>signal.removeEventListener('abort',abort);
+  const abort=()=>{cleanup();reject(cancelled());};
+  signal.addEventListener('abort',abort,{once:true});
+  Promise.resolve().then(()=>{
+   if(signal.aborted)throw cancelled();
+   return handler();
+  }).then(()=>{cleanup();resolve();},error=>{cleanup();reject(error);});
+ });
+}
+
 function errorMessage(raw:string,contentType:string|null,status:number,fallback:string):string{
  try{
   const value:unknown=JSON.parse(raw);
@@ -36,8 +51,7 @@ export async function authorizedFetch(path:string,init:RequestInit):Promise<Resp
  const safe=['GET','HEAD','OPTIONS'].includes((init.method||'GET').toUpperCase());
  let response=await send();
  if(response.status===428&&!safe&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
-  if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
-  await mfaChallengeHandler();
+  await waitForMfa(mfaChallengeHandler,init.signal);
   if(init.signal?.aborted)throw new DOMException('操作已取消','AbortError');
   response=await send();
  }
@@ -280,7 +294,7 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
   catch(error){
    if(!(error instanceof ApiError)||error.status!==428||signal?.aborted)throw error;
    if(!mfaChallengeHandler){notifyAccessModeChanged();throw error;}
-   await mfaChallengeHandler();
+   await waitForMfa(mfaChallengeHandler,signal);
    checkUploadCancelled(signal);
    try{return await multipartUpload(file,lossless,onProgress,signal,discussionClassId);}
    catch(retryError){
