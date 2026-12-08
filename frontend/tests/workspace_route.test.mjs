@@ -10,3 +10,8 @@ test('irrelevant or malformed route values are ignored',()=>{
  assert.deepEqual(notificationDestination('grade','assessment-1'),{tab:'assessments',assessmentId:'assessment-1'});
  assert.deepEqual(notificationDestination('learning'),{tab:'insights',insightsTab:'alerts'});
 });
+
+test('review and delegated workspace destinations survive page reload',()=>{
+ const route={view:'classes',classId:'class-1',destination:{tab:'assessments',assessmentId:'assessment-1',attemptId:'attempt-1',review:true,delegated:true}};
+ assert.deepEqual(parseWorkspaceRoute(workspaceSearch(route)),route);
+});

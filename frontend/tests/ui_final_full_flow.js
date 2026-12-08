@@ -280,6 +280,19 @@ async (sourcePage, capture = async () => {}) => {
     recoveredLocalDraft.includes(localDraftText),
     { recoveredLocalDraft });
   await teacher.getByRole('button', { name: '放弃草稿' }).click();
+  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+
+  const archivedDraft = `Archived draft ${suffix}`;
+  await lessonRow().getByRole('button',{name:'编辑'}).click();
+  await teacher.locator('[aria-label="editable markdown"]').fill(archivedDraft);
+  await teacher.getByRole('button',{name:'取消',exact:true}).click();
+  teacher.once('dialog',dialog=>dialog.dismiss());
+  await lessonRow().getByRole('button',{name:'编辑'}).click();
+  await teacher.getByRole('button',{name:'草稿历史',exact:true}).click();
+  await teacher.getByRole('dialog',{name:'本地草稿历史'}).getByRole('button',{name:'恢复',exact:true}).first().click();
+  check('declining draft restoration retains the draft in history',(await teacher.locator('[aria-label="editable markdown"]').innerText()).includes(archivedDraft));
+  await teacher.getByRole('button',{name:'放弃草稿'}).click();
+  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
 
   const quickDraft = `Immediate local draft ${suffix}`;
   await lessonRow().getByRole('button', { name: '编辑' }).click();
@@ -291,6 +304,7 @@ async (sourcePage, capture = async () => {}) => {
   check('leaving the editor immediately preserves the latest local draft',
     (await teacher.locator('[aria-label="editable markdown"]').innerText()).includes(quickDraft));
   await teacher.getByRole('button', { name: '放弃草稿' }).click();
+  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
 
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').fill('Draft when browser storage is unavailable');
@@ -300,6 +314,7 @@ async (sourcePage, capture = async () => {}) => {
   check('workspace navigation preserves the editor when local storage fails',await teacher.locator('[aria-label="editable markdown"]').isVisible());
   await teacher.evaluate(()=>window.__restoreDraftStorage());
   await teacher.getByRole('button',{name:'放弃草稿'}).click();
+  await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
 
   const publishResponsePromise = teacher.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.collectionId}`);
   await teacher.getByRole('button', { name: '发布集合' }).click();
@@ -1089,9 +1104,9 @@ async (sourcePage, capture = async () => {}) => {
   const judgeStreamPromise = student.waitForResponse(response => response.request().method() === 'GET' &&
     new URL(response.url()).pathname.startsWith(`/api/v1/attempts/${result.ids.homeworkAttemptId}/jobs/`) &&
     new URL(response.url()).pathname.endsWith('/events'));
-  student.once('dialog', dialog => { void dialog.accept(); });
   try {
     await student.getByRole('button', { name: '提交作答' }).click();
+    await student.getByRole('dialog',{name:'提交本次作答'}).getByRole('button',{name:'确认提交'}).click();
     releaseFirstSave();
     await secondStarted;
     await student.waitForTimeout(250);
@@ -1474,8 +1489,8 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '保存答案' }).click();
   const secureAnswerResponse = await secureAnswerPromise;
   const submitSecurePromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.secureAttemptId}/submit`);
-  student.once('dialog', dialog => { void dialog.accept(); });
   await student.getByRole('button', { name: '提交作答' }).click();
+    await student.getByRole('dialog',{name:'提交本次作答'}).getByRole('button',{name:'确认提交'}).click();
   const secureSubmit = await submitSecurePromise;
   await student.waitForFunction(() => document.body.innerText.includes('请等待统一结束时间或教师解除安全考试模式'));
   await capture(student, '45-exam-submitted');

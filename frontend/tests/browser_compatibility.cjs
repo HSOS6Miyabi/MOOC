@@ -170,9 +170,9 @@ async function main() {
       const restored = student.getByLabel('第 1 题答案');
       await restored.waitFor({ state: 'visible' });
       assert.equal(await restored.inputValue(), answer);
-      student.once('dialog', dialog => dialog.accept());
       const submitted = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/attempts/' + attemptId + '/submit');
       await student.getByRole('button', { name: '提交作答' }).click();
+      await student.getByRole('dialog',{name:'提交本次作答'}).getByRole('button',{name:'确认提交'}).click();
       assert.ok((await submitted).ok());
       await student.getByText('作答已提交', { exact: true }).waitFor({ state: 'visible' });
       await layout(student, 'student save, resume and submit');
