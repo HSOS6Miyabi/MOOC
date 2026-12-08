@@ -259,13 +259,12 @@ async function teacherFlow(page){
  assert.equal(sql("SELECT owner_id FROM classes WHERE id='"+source+"'"),id.other);
  await button(page,'返回教学班').click();await page.locator('.class-card').filter({hasText:copyName}).click();
  await tab(page,'教学班设置').click();
- let releaseDelete,startedDelete;
+ let releaseDelete;
  const deleteGate=new Promise(resolve=>{releaseDelete=resolve;});
- const deleteStarted=new Promise(resolve=>{startedDelete=resolve;});
  const deletePath='**/api/v1/classes/'+copy+'/delete';
- await page.route(deletePath,async route=>{startedDelete();await deleteGate;await route.continue();});
+ await page.route(deletePath,async route=>{await deleteGate;await route.continue();});
  try{
-  await button(page,'移入回收站').click();await deleteStarted;
+  await Promise.all([page.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith('/api/v1/classes/'+copy+'/delete')),button(page,'移入回收站').click()]);
   await button(page,'正在删除…').waitFor();
   assert.equal(await button(page,'复制教学班').isDisabled(),true);
   assert.equal(await page.getByLabel('所属组织机构',{exact:true}).isDisabled(),true);
