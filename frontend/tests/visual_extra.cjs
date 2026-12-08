@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(18[ab]|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(18[ab]|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -378,6 +378,46 @@ async function main(){
   await student.getByLabel('播放速度').selectOption('1.5');
   check('playback rate is applied',await player.evaluate(v=>v.playbackRate===1.5));
   await snap(student,'18-video-learning',player);
+  const originalVideoUrl=await player.getAttribute('src');
+  let releaseCompatibility,notifyCompatibility,compatibilityPosts=0,compatibilityReads=0;
+  const holdCompatibility=new Promise(resolve=>{releaseCompatibility=resolve;});
+  const compatibilityStarted=new Promise(resolve=>{notifyCompatibility=resolve;});
+  const compatibilityPath='**/assets/*/compatibility';
+  const compatibilityRoute=async route=>{
+   if(route.request().method()==='POST'){
+    compatibilityPosts++;
+    if(compatibilityPosts===1){
+     notifyCompatibility();
+     await holdCompatibility;
+     await route.fulfill({status:200,json:{status:'processing'}});
+    }else await route.fulfill({status:200,json:{status:'ready',url:originalVideoUrl}});
+   }else{
+    compatibilityReads++;
+    await route.fulfill({status:200,json:{status:'missing'}});
+   }
+  };
+  await student.route(compatibilityPath,compatibilityRoute);
+  try{
+   await player.evaluate(v=>{v.pause();v.dispatchEvent(new Event('error'));});
+   await student.waitForFunction(()=>document.querySelector('video.course-video')?.getAttribute('src')?.includes('proxy=1'));
+   await player.evaluate(v=>v.dispatchEvent(new Event('error')));
+   await student.getByRole('button',{name:'生成兼容版本',exact:true}).click();
+   await compatibilityStarted;
+   const creating=student.getByRole('button',{name:'正在创建兼容任务…',exact:true});
+   await creating.waitFor();
+   check('compatibility request creation prevents duplicate requests',await creating.isDisabled()&&await creating.getAttribute('aria-busy')==='true');
+   await snap(student,'18a-compatibility-creating',creating);
+   check('compatibility polling starts only after the creation response',compatibilityReads===0&&compatibilityPosts===1);
+   releaseCompatibility();
+   const retry=student.getByRole('button',{name:'重新生成兼容版本',exact:true});
+   await retry.waitFor();
+   check('missing compatibility task exits the processing state',await retry.isEnabled()&&await student.getByText('兼容视频任务已停止，请重新生成。',{exact:true}).isVisible());
+   await snap(student,'18b-compatibility-retry',retry);
+   await retry.click();
+   await retry.waitFor({state:'hidden'});
+   check('retry switches to the ready compatible video',compatibilityPosts===2&&await player.getAttribute('src')===originalVideoUrl);
+   check('compatibility error is cleared on recovery',await student.getByText('兼容视频任务已停止，请重新生成。',{exact:true}).count()===0);
+  }finally{releaseCompatibility();await student.unroute(compatibilityPath,compatibilityRoute);}
   await teacher.context().close();await student.context().close();
   });
   await section('office-previews',async()=>{
