@@ -102,9 +102,14 @@ pub fn directory_result<T: serde::Serialize>(
     json!({"items":rows,"next_offset":next_offset})
 }
 
-pub fn merge_intervals(mut values: Vec<[f64; 2]>, next: [f64; 2]) -> Vec<[f64; 2]> {
-    if next[0].is_finite() && next[1].is_finite() && next[0] >= 0.0 && next[1] > next[0] {
-        values.push(next);
+pub fn merge_intervals(
+    mut values: Vec<[f64; 2]>,
+    ranges: impl IntoIterator<Item = [f64; 2]>,
+) -> Vec<[f64; 2]> {
+    for next in ranges {
+        if next[0].is_finite() && next[1].is_finite() && next[0] >= 0.0 && next[1] > next[0] {
+            values.push(next);
+        }
     }
     values.sort_by(|a, b| a[0].total_cmp(&b[0]));
     let mut result: Vec<[f64; 2]> = Vec::new();
@@ -259,7 +264,7 @@ mod tests {
     fn merge_intervals_combines_overlapping_and_duplicate_ranges() {
         let merged = merge_intervals(
             vec![[0.0, 2.0], [1.0, 3.0], [4.0, 5.0], [0.0, 2.0]],
-            [3.0, 4.0],
+            [[3.0, 4.0]],
         );
 
         assert_eq!(merged, vec![[0.0, 5.0]]);
@@ -277,8 +282,17 @@ mod tests {
         ];
 
         for range in invalid {
-            assert_eq!(merge_intervals(initial.clone(), range), initial);
+            assert_eq!(merge_intervals(initial.clone(), [range]), initial);
         }
+        assert_eq!(merge_intervals(initial.clone(), invalid), initial);
+    }
+
+    #[test]
+    fn merge_intervals_combines_a_batch_of_unsorted_ranges() {
+        let initial = vec![[1.0, 3.0], [5.0, 6.0], [10.0, 12.0]];
+        let additions = [[11.0, 14.0], [3.0, 5.0], [0.0, 2.0], [7.0, 8.0]];
+        let expected = vec![[0.0, 6.0], [7.0, 8.0], [10.0, 14.0]];
+        assert_eq!(merge_intervals(initial, additions), expected);
     }
 
     #[test]

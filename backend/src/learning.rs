@@ -119,8 +119,11 @@ async fn record(
         && ranges.iter().map(|p| p[1] - p[0]).sum::<f64>()
             <= accepted * 3.0 + (accepted * 0.5).min(0.5)
     {
-        for range in ranges {
-            watched = crate::domain::merge_intervals(watched, [range[0], range[1].min(duration)]);
+        if !ranges.is_empty() {
+            watched = crate::domain::merge_intervals(
+                watched,
+                ranges.into_iter().map(|range| [range[0], range[1].min(duration)]),
+            );
         }
     }
     let active = prior.get::<f64, _>("active_seconds") + accepted;

@@ -96,6 +96,9 @@ export async function streamAssistant(
    }
    if(done)break;
   }
+ }catch(error){
+  try{await reader.cancel(error);}catch{}
+  throw error;
  }finally{reader.releaseLock();}
 }
 function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=>void,signal?:AbortSignal,discussionClassId?:string):Promise<Asset>{
@@ -275,10 +278,15 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
  if(onProgress){
   try{return await multipartUpload(file,lossless,onProgress,signal,discussionClassId);}
   catch(error){
-   if(!(error instanceof ApiError)||error.status!==428||!mfaChallengeHandler||signal?.aborted)throw error;
+   if(!(error instanceof ApiError)||error.status!==428||signal?.aborted)throw error;
+   if(!mfaChallengeHandler){notifyAccessModeChanged();throw error;}
    await mfaChallengeHandler();
-   if(signal?.aborted)throw new DOMException('操作已取消','AbortError');
-   return multipartUpload(file,lossless,onProgress,signal,discussionClassId);
+   checkUploadCancelled(signal);
+   try{return await multipartUpload(file,lossless,onProgress,signal,discussionClassId);}
+   catch(retryError){
+    if(retryError instanceof ApiError&&retryError.status===428&&!signal?.aborted)notifyAccessModeChanged();
+    throw retryError;
+   }
   }
  }
  const data=new FormData();data.append('lossless',String(lossless));data.append('file',file);return request<Asset>(discussionClassId?`/assets?discussion_class_id=${encodeURIComponent(discussionClassId)}`:'/assets','POST',data,signal);

@@ -102,3 +102,38 @@ test('network failures have a localized recoverable message and aborts retain th
  mock.mock.mockImplementation(async()=>{throw new DOMException('Aborted','AbortError');});
  await assert.rejects(request('/classes'),e=>e.name==='AbortError');
 });
+
+test('SSE cancels an open response when an event handler fails',async t=>{
+ const failure=new Error('event handler failed');
+ let cancelled;
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new TextEncoder().encode('event: delta\ndata: {"content":"回答"}\n\n'));},
+  cancel(reason){cancelled=reason;}
+ });
+ t.mock.method(globalThis,'fetch',async()=>new Response(stream));
+ await assert.rejects(streamAssistant(path,{},()=>{throw failure;}),error=>error===failure);
+ assert.equal(cancelled,failure);
+ assert.equal(stream.locked,false);
+});
+
+test('multipart MFA retries once and refreshes access state when verification is still required',async t=>{
+ const changes=accessEvents(t);
+ let challenges=0,calls=0;
+ setMfaChallengeHandler(async()=>{challenges++;});
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,'XMLHttpRequest');
+ Object.defineProperty(globalThis,'XMLHttpRequest',{configurable:true,value:class {
+  upload={};open(){}getResponseHeader(){return 'application/json';}
+  send(){calls++;this.status=428;this.responseText='{"error":"需要身份验证"}';this.onload();}
+ }});
+ t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'XMLHttpRequest',descriptor);else delete globalThis.XMLHttpRequest;});
+ t.mock.method(globalThis,'fetch',async()=>json({mode:'proxy'}));
+ const file=new File(['contents'],'sample.txt');
+ await assert.rejects(upload(file,false,()=>{}),error=>error instanceof ApiError&&error.status===428);
+ assert.equal(challenges,1);
+ assert.equal(calls,2);
+ assert.equal(changes(),1);
+ setMfaChallengeHandler(null);
+ await assert.rejects(upload(file,false,()=>{}),error=>error instanceof ApiError&&error.status===428);
+ assert.equal(calls,3);
+ assert.equal(changes(),2);
+});
