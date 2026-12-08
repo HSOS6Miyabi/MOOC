@@ -74,3 +74,25 @@ test('expired upload session is replaced without losing a valid new session',asy
  await assert.rejects(upload(file),error=>error instanceof ApiError&&error.status===503);
  assert.equal(values.get(key),'replacement');
 });
+
+test('invalid Office content clears the resumable session before a corrected upload',async t=>{
+ const correctedFile=new File([new Uint8Array(21*1024*1024)],'lesson.docx',{lastModified:42});
+ const correctedKey='smartcourse-upload:'+JSON.stringify([correctedFile.name,correctedFile.size,correctedFile.lastModified]);
+ const values=storage(t,[[correctedKey,session.id]]);
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  calls.push([url,options.method]);
+  if(url==='/api/v1/uploads/existing')return json({...session,received:[0,1,2]});
+  if(url==='/api/v1/uploads/existing/complete')return json({error:'文件不是有效的 Office Open XML 文档'},422);
+  if(url==='/api/v1/storage/uploads')return json({mode:'proxy'});
+  if(url==='/api/v1/uploads')return json({...session,id:'replacement'});
+  if(url.startsWith('/api/v1/uploads/replacement/chunks/'))return json({received:true});
+  if(url==='/api/v1/uploads/replacement/complete')return json(asset);
+  assert.fail('Unexpected request '+url);
+ });
+ await assert.rejects(upload(correctedFile),error=>error instanceof ApiError&&error.status===422);
+ assert.equal(values.has(correctedKey),false);
+ assert.deepEqual(await upload(correctedFile),asset);
+ assert.deepEqual(calls.slice(0,4),[['/api/v1/uploads/existing','GET'],['/api/v1/uploads/existing/complete','POST'],['/api/v1/storage/uploads','POST'],['/api/v1/uploads','POST']]);
+ assert.equal(values.has(correctedKey),false);
+});
