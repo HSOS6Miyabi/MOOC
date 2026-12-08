@@ -584,9 +584,26 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '确认完成' }).click();
   const learningResponse = await learningPromise;
   await student.getByLabel('讨论内容').fill(studentComment);
-  await student.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
-  await student.getByRole('tab',{name:'自由讨论',exact:true}).click();
-  check('canceling a classroom tab change retains the discussion draft',await student.getByLabel('讨论内容').inputValue()===studentComment);
+  await student.evaluate(()=>{
+    const setItem=Storage.prototype.setItem,confirm=window.confirm;
+    window.__discussionDraftConfirmation='';
+    Storage.prototype.setItem=function(key,value){
+      if(this===localStorage&&key.startsWith('smartcourse-discussion-draft:'))throw new DOMException('Draft storage unavailable','QuotaExceededError');
+      return setItem.call(this,key,value);
+    };
+    window.confirm=message=>{window.__discussionDraftConfirmation=message;return false;};
+    window.__restoreDiscussionDraftStorage=()=>{Storage.prototype.setItem=setItem;window.confirm=confirm;delete window.__restoreDiscussionDraftStorage;};
+  });
+  try{
+    await student.getByRole('tab',{name:'自由讨论',exact:true}).click();
+    check('canceling a classroom tab change when draft storage is unavailable retains the discussion draft',
+      await student.evaluate(()=>window.__discussionDraftConfirmation.includes('浏览器无法保存讨论草稿'))&&
+      student.url()===lessonRoute&&
+      await student.getByRole('tab',{name:'课程与资料',exact:true,selected:true}).isVisible()&&
+      await student.getByLabel('讨论内容').inputValue()===studentComment);
+  }finally{
+    await student.evaluate(()=>{window.__restoreDiscussionDraftStorage?.();delete window.__discussionDraftConfirmation;});
+  }
   const commentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
   await student.getByRole('button', { name: '发布讨论' }).click();
   const commentResponse = await commentPromise;
