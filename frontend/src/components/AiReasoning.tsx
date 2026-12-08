@@ -2,7 +2,7 @@ import './ai-reasoning.css';
 
 export type ReasoningEffort = 'off' | 'low' | 'high' | 'xhigh';
 export type ModelProtocol = 'chat_completions' | 'responses';
-export type ReasoningStyle = 'auto' | 'compatible' | 'openai' | 'deepseek' | 'dashscope';
+export type ReasoningStyle = 'auto' | 'compatible' | 'openai' | 'deepseek' | 'dashscope' | 'legacy';
 
 export function ReasoningEffortControl({value,onChange,disabled=false}:{value:ReasoningEffort;onChange:(value:ReasoningEffort)=>void;disabled?:boolean}) {
  return <label className="ai-effort-control">思考强度<select aria-label="思考强度" value={value} disabled={disabled} onChange={e=>onChange(e.target.value as ReasoningEffort)}>
@@ -21,5 +21,5 @@ export function ReasoningDisclosure({reasoning}:{reasoning?:string|null}) {
 
 export function ModelProtocolFields({protocol,style,onProtocolChange,onStyleChange}:{protocol:ModelProtocol;style:ReasoningStyle;onProtocolChange:(value:ModelProtocol)=>void;onStyleChange:(value:ReasoningStyle)=>void}) {
  return <><label>接口协议<select value={protocol} onChange={e=>onProtocolChange(e.target.value as ModelProtocol)}><option value="chat_completions">Chat Completions API</option><option value="responses">Responses API</option></select></label>
- <label>推理参数格式<select value={style} onChange={e=>onStyleChange(e.target.value as ReasoningStyle)}><option value="auto">自动识别</option><option value="compatible">通用兼容格式</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="dashscope">阿里云百炼</option></select></label></>;
+ <label>推理参数格式<select value={style} onChange={e=>onStyleChange(e.target.value as ReasoningStyle)}><option value="auto">自动识别</option><option value="compatible">通用兼容格式</option><option value="legacy">不支持推理参数的模型</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="dashscope">阿里云百炼</option></select></label></>;
 }

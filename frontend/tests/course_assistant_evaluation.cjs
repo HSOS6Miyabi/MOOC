@@ -134,7 +134,16 @@ async function main(){
   await region.getByText('Java 学习助教',{exact:true}).waitFor();
   await region.getByRole('button',{name:'附加报错或代码'}).click();
   await region.getByLabel('选中文本',{exact:true}).fill('循环需要检查终止条件');
+  await region.getByLabel('思考强度',{exact:true}).selectOption('high');
   await send(a,'Java 循环条件怎样理解？');
+  const reasoning=region.locator('details.ai-reasoning').last();
+  await reasoning.waitFor();
+  check(await reasoning.evaluate(el=>!el.open),'reasoning collapsed by default');
+  check(!(await region.locator('.ai-message.assistant p').last().innerText()).includes('模型推理测试'),'reasoning excluded from answer');
+  await reasoning.locator('summary').click();
+  check(await reasoning.locator('pre').isVisible(),'reasoning can be expanded');
+  check((await reasoning.locator('pre').innerText()).includes('模型推理测试'),'reasoning displayed separately');
+  await reasoning.locator('summary').click();
   await region.getByText('已附带 1 项上下文',{exact:true}).waitFor();
   check((await region.locator('.ai-sources').innerText()).includes('循环终止条件'),'course reference displayed');
   await snap(a,'02-context-answer',1440,900,true);
