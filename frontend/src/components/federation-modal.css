@@ -6,6 +6,9 @@
 .federation-modal .identity-editor>form>.error{flex-shrink:0;margin:0;padding:8px 24px}
 .federation-modal .identity-editor>form>.actions{flex-shrink:0;padding:12px 24px;border-top:1px solid #e5eaf2;margin:0;background:#fff}
 .federation-modal .actions button{min-height:44px}
+.federation-modal .form-grid{align-items:end}
+.federation-modal .form-grid input,.federation-modal .form-grid select{min-height:44px;line-height:1.5}
+.federation-modal .form-grid label{min-width:0;overflow-wrap:anywhere}
 @media(max-width:760px){
  .federation-modal .identity-editor>h2{padding:16px 16px 12px}
  .federation-modal .identity-editor .federation-editor-fields{padding:16px}

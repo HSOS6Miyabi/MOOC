@@ -765,13 +765,7 @@ async fn complete_cas(
     query: Callback,
     source_id: &str,
 ) -> Result<(HeaderMap, Redirect)> {
-    let cookie = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.split(';')
-                .find_map(|s| s.trim().strip_prefix("smartcourse_cas="))
-        });
+    let cookie = crate::auth::cookie_value(headers, "smartcourse_cas");
     if cookie != Some(query.state.as_str()) || query.ticket.is_empty() || query.ticket.len() > 4096
     {
         return Err(forbidden());

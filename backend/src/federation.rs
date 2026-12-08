@@ -59,6 +59,40 @@ fn endpoint(value: &str) -> Result<Url> {
     Ok(url)
 }
 
+fn authorization_endpoint(value: &str) -> Result<Url> {
+    let url = endpoint(value)?;
+    if url.query_pairs().any(|(key, _)| {
+        matches!(
+            key.as_ref(),
+            "client_id"
+                | "response_type"
+                | "response_mode"
+                | "redirect_uri"
+                | "state"
+                | "code_challenge"
+                | "code_challenge_method"
+                | "scope"
+                | "nonce"
+                | "kc_idp_hint"
+        )
+    }) {
+        return Err(bad("授权端点不得预设登录流程参数"));
+    }
+    Ok(url)
+}
+
+fn token_auth_method(settings: &Value) -> Result<&str> {
+    match settings.get("token_auth_method") {
+        None => Ok("client_secret_basic"),
+        Some(Value::String(method))
+            if matches!(method.as_str(), "client_secret_basic" | "client_secret_post") =>
+        {
+            Ok(method)
+        }
+        _ => Err(bad("不支持此令牌端点认证方式")),
+    }
+}
+
 fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
     if !settings.is_object() {
         return Err(bad("认证源配置无效"));
@@ -78,11 +112,8 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
             }
         }
         "oauth2" => {
-            for key in [
-                "authorization_endpoint",
-                "token_endpoint",
-                "userinfo_endpoint",
-            ] {
+            authorization_endpoint(required(settings, "authorization_endpoint")?)?;
+            for key in ["token_endpoint", "userinfo_endpoint"] {
                 endpoint(required(settings, key)?)?;
             }
             required(settings, "client_id")?;
@@ -104,12 +135,7 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
                     }
                 }
             }
-            let method = settings["token_auth_method"]
-                .as_str()
-                .unwrap_or("client_secret_basic");
-            if !matches!(method, "client_secret_basic" | "client_secret_post") {
-                return Err(bad("不支持此令牌端点认证方式"));
-            }
+            token_auth_method(settings)?;
         }
         "oidc" | "saml" => {
             let issuer = endpoint(required(settings, "issuer")?)?;
@@ -121,12 +147,7 @@ fn validate_settings(protocol: &str, settings: &Value) -> Result<()> {
             if protocol == "saml" {
                 required(settings, "idp_hint")?;
             }
-            let method = settings["token_auth_method"]
-                .as_str()
-                .unwrap_or("client_secret_basic");
-            if !matches!(method, "client_secret_basic" | "client_secret_post") {
-                return Err(bad("不支持此令牌端点认证方式"));
-            }
+            token_auth_method(settings)?;
         }
         _ => return Err(bad("认证协议无效")),
     }
@@ -309,7 +330,8 @@ async fn discovery(http: &reqwest::Client, settings: &Value) -> Result<Value> {
     if data["issuer"].as_str() != Some(issuer) {
         return Err(bad("OIDC Issuer 与发现文档不一致"));
     }
-    for key in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
+    authorization_endpoint(required(&data, "authorization_endpoint")?)?;
+    for key in ["token_endpoint", "jwks_uri"] {
         endpoint(required(&data, key)?)?;
     }
     if let Some(algorithms) = data["id_token_signing_alg_values_supported"].as_array() {
@@ -437,6 +459,7 @@ async fn start(
     } else {
         discovery(&http, &source.settings).await?
     };
+    let mut url = authorization_endpoint(required(&info, "authorization_endpoint")?)?;
     let state = random();
     let nonce = random();
     let verifier = random();
@@ -448,7 +471,6 @@ async fn start(
         .await?;
     sqlx::query("INSERT INTO oidc_login_flows(state,provider_id,revision,verifier,nonce,return_to,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes')")
         .bind(&state).bind(id).bind(source.revision).bind(&verifier).bind(&nonce).bind(return_to).execute(&app.db).await?;
-    let mut url = endpoint(required(&info, "authorization_endpoint")?)?;
     url.query_pairs_mut()
         .append_pair("client_id", required(&source.settings, "client_id")?)
         .append_pair("response_type", "code")
@@ -624,15 +646,9 @@ async fn callback(
     {
         return Err(forbidden());
     }
-    let cookie_name = format!("smartcourse_{}=", flow_protocol(&source.protocol));
-    let cookie = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.split(';')
-                .find_map(|s| s.trim().strip_prefix(cookie_name.as_str()))
-        });
-    if cookie != Some(query.state.as_str()) || query.code.len() > 4096 {
+    let cookie_name = format!("smartcourse_{}", flow_protocol(&source.protocol));
+    let cookie = crate::auth::cookie_value(&headers, &cookie_name);
+    if cookie != Some(query.state.as_str()) || query.code.is_empty() || query.code.len() > 4096 {
         return Err(forbidden());
     }
     let (verifier, nonce, return_to): (String, String, String) = sqlx::query_as("DELETE FROM oidc_login_flows WHERE state=$1 AND provider_id=$2 AND revision=$3 AND expires_at>now() RETURNING verifier,nonce,return_to")
@@ -656,7 +672,7 @@ async fn callback(
     let mut request = http
         .post(required(&info, "token_endpoint")?)
         .header("accept", "application/json");
-    if source.settings["token_auth_method"] == "client_secret_post" {
+    if token_auth_method(&source.settings)? == "client_secret_post" {
         form.push(("client_id", client_id));
         form.push(("client_secret", secret));
     } else {
@@ -677,13 +693,14 @@ async fn callback(
         {
             return Err(forbidden());
         }
-        let access_token = required(&token, "access_token")?;
-        if access_token
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err(forbidden());
-        }
+        let access_token = token["access_token"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 20000
+                    && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+            })
+            .ok_or_else(forbidden)?;
         let response = http
             .get(required(&info, "userinfo_endpoint")?)
             .bearer_auth(access_token)
@@ -779,6 +796,41 @@ mod tests {
         assert!(!attrs.contains_key("mail"));
         assert!(oauth2_identity(&settings, &json!({"login":"student"})).is_err());
         assert!(oauth2_identity(&settings, &json!({"account":{"id":true}})).is_err());
+    }
+
+    #[test]
+    fn authorization_endpoint_preserves_routing_but_rejects_flow_parameters() {
+        assert!(authorization_endpoint("https://identity.example/authorize?tenant=school").is_ok());
+        for name in [
+            "state",
+            "client_id",
+            "response_type",
+            "response_mode",
+            "redirect_uri",
+            "code_challenge",
+            "code_challenge_method",
+            "scope",
+            "nonce",
+            "kc_idp_hint",
+            "%73tate",
+        ] {
+            assert!(
+                authorization_endpoint(&format!("https://identity.example/authorize?{name}=x"))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn token_auth_method_accepts_only_supported_values() {
+        assert_eq!(token_auth_method(&json!({})).unwrap(), "client_secret_basic");
+        assert_eq!(
+            token_auth_method(&json!({"token_auth_method":"client_secret_post"})).unwrap(),
+            "client_secret_post"
+        );
+        for value in [json!(null), json!(true), json!("unsupported")] {
+            assert!(token_auth_method(&json!({"token_auth_method":value})).is_err());
+        }
     }
 
     #[test]

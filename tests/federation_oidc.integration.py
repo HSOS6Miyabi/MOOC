@@ -109,6 +109,7 @@ class Issuer(http.server.BaseHTTPRequestHandler):
                 assert "kc_idp_hint" not in q
             if realm == "oauth":
                 assert q["scope"] == "profile" and "nonce" not in q
+                assert q["tenant"] == "school"
             code = secrets.token_urlsafe(24)
             CODES[code] = (realm, q)
             self.send_response(303)
@@ -195,6 +196,15 @@ def main():
                 "userinfo_endpoint": ISSUER + "/oauth/userinfo",
                 "client_id": CLIENT, "client_secret": SECRET, "scope": "profile",
                 "subject_field": "login", "username_field": "login", "name_field": "name"}
+    for invalid in (
+        {"authorization_endpoint": ISSUER + "/oauth/authorize?%73tate=invalid"},
+        {"token_auth_method": False},
+        {"token_auth_method": None},
+    ):
+        api("/admin/identity-providers", "POST",
+            {"label": "Invalid OAuth 2.0", "protocol": "oauth2", "settings": {**settings, **invalid}},
+            admin, 400)
+    settings["authorization_endpoint"] += "?tenant=school"
     _, source = api("/admin/identity-providers", "POST",
                     {"label": "OAuth 2.0 fixture", "protocol": "oauth2", "settings": settings}, admin)
     providers["oauth"] = source["id"]

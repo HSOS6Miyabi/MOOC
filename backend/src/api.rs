@@ -259,14 +259,7 @@ async fn logout(
     headers: HeaderMap,
 ) -> Result<(HeaderMap, StatusCode)> {
     check_origin(&app, &headers)?;
-    if let Some(token) = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.split(';')
-                .find_map(|v| v.trim().strip_prefix("smartcourse_session="))
-        })
-    {
+    if let Some(token) = auth::cookie_value(&headers, "smartcourse_session") {
         sqlx::query("DELETE FROM sessions WHERE token=$1")
             .bind(token)
             .execute(&app.db)
