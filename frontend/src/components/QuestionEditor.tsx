@@ -1,3 +1,4 @@
+import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
 import {memo,useEffect,useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
@@ -9,7 +10,7 @@ type QuestionAttachment={id:string;name:string;media_type:string;size?:number;pr
 
 export function newQuestion(type='single'):any{
  return {
-  id:crypto.randomUUID(),type,prompt:'',points:10,topics:[],difficulty:'medium',attachments:[],
+  id:randomUuid(),type,prompt:'',points:10,topics:[],difficulty:'medium',attachments:[],
   ...(type==='single'||type==='multiple'
    ?{options:[{id:'A',text:''},{id:'B',text:''}],answer:type==='single'?'A':['A']}
    :type==='fill'
