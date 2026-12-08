@@ -5,7 +5,8 @@ import {useBranding} from '../lib/branding';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
 import {actionable,calendarFile,compareTasks,displayDate,effectiveEnd,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
-export type WorkspaceDestination={tab:string;assessmentId?:string;insightsTab?:'alerts'};
+import type {WorkspaceDestination} from '../lib/workspaceRoute';
+export type {WorkspaceDestination} from '../lib/workspaceRoute';
 export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpen:(classroom:WorkspaceClass,destination:WorkspaceDestination)=>void;preferences:WorkspacePreferences;setPreferences:Dispatch<SetStateAction<WorkspacePreferences>>}){
  const {branding}=useBranding();
  const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);

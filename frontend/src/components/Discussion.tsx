@@ -1,8 +1,8 @@
 import UserAvatar,{UserIdentity,UserIdentityText} from './UserAvatar';
 import {retryAssetMedia} from '../lib/assetMedia';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useContext,useEffect,useMemo,useRef,useState} from 'react';
 import {LatestRequest} from '../lib/latestRequest';
-import {useNavigationProtection} from '../lib/navigationGuard';
+import {NavigationGuardContext} from '../lib/navigationGuard';
 import Modal from './Modal';
 import {Paperclip,MessageCircle,Pencil,Reply,RotateCcw,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
@@ -11,12 +11,24 @@ import {ErrorMessage,Empty} from './ui';
 type Comment={id:string;author_id:string;author_name:string;author_username?:string|null;author_avatar_asset_id?:string|null;parent_id:string|null;body:string;deleted:boolean;purged?:boolean;created_at:string;images:Asset[]};
 type PendingImage={id:string;file:File;progress:number;uploading:boolean;error:string;lossless:boolean;phase:'compressing'|'uploading'|'processing'};
 
+type DiscussionDraft={body:string;images:Asset[];reply:Comment|null;editing:Comment|null;editBody:string};
+function readDraft(key:string):DiscussionDraft{
+ const empty={body:'',images:[],reply:null,editing:null,editBody:''};
+ try{
+  const raw=localStorage.getItem(key);if(!raw)return empty;
+  const value=JSON.parse(raw);
+  return {...empty,...value,images:(value.images||[]).map((image:Asset)=>({...image,url:'/api/v1/assets/'+image.id}))};
+ }catch{return empty;}
+}
 type DiscussionProps={classId:string;itemId?:string;kind?:'class'|'course'|'resource';userId:string;manage?:boolean;compose?:boolean};
 export default function Discussion(props:DiscussionProps){
  return <DiscussionThread key={JSON.stringify([props.classId,props.itemId,props.kind,props.userId])} {...props}/>;
 }
 function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compose=true}:DiscussionProps){
- const [comments,setComments]=useState<Comment[]>([]),[body,setBody]=useState(''),[images,setImages]=useState<Asset[]>([]),[pending,setPending]=useState<PendingImage[]>([]),[reply,setReply]=useState<Comment|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[zoom,setZoom]=useState<string|null>(null),[lossless,setLossless]=useState(false),[editing,setEditing]=useState<Comment|null>(null),[editBody,setEditBody]=useState('');
+ const navigation=useContext(NavigationGuardContext);
+ const draftKey='smartcourse-discussion-draft:'+JSON.stringify([userId,classId,itemId??null,kind]);
+ const [initialDraft]=useState(()=>readDraft(draftKey));
+ const [comments,setComments]=useState<Comment[]>([]),[body,setBody]=useState(initialDraft.body),[images,setImages]=useState<Asset[]>(initialDraft.images),[pending,setPending]=useState<PendingImage[]>([]),[reply,setReply]=useState<Comment|null>(initialDraft.reply),[busy,setBusy]=useState(false),[error,setError]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[zoom,setZoom]=useState<string|null>(null),[lossless,setLossless]=useState(false),[editing,setEditing]=useState<Comment|null>(initialDraft.editing),[editBody,setEditBody]=useState(initialDraft.editBody);
  const [loading,setLoading]=useState(true);
  const [attachmentLimit,setAttachmentLimit]=useState<number|null>(null);
  const active=useRef(false),requests=useRef(new LatestRequest()).current;
@@ -30,8 +42,24 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
  const path=`/classes/${classId}/comments` as const;
  const uploading=pending.some(item=>item.uploading);
  const editingChanged=!!editing&&editBody!==editing.body;
- const hasDraft=!!body.trim()||images.length>0||pending.length>0||editingChanged;
- useNavigationProtection(hasDraft,'讨论中有未保存的内容或附件，是否放弃并离开？',busy);
+ const draftSnapshot=useRef({body,images,reply,editing,editBody,pending,busy});draftSnapshot.current={body,images,reply,editing,editBody,pending,busy};
+ function persistDraft(){
+  const value=draftSnapshot.current;
+  try{
+   if(value.body||value.images.length||value.reply||value.editing)localStorage.setItem(draftKey,JSON.stringify({body:value.body,images:value.images,reply:value.reply,editing:value.editing,editBody:value.editBody}));
+   else localStorage.removeItem(draftKey);
+   return true;
+  }catch{return !(value.body||value.images.length||value.reply||value.editing);}
+ }
+ useEffect(()=>{
+  const timer=setTimeout(persistDraft,300);return()=>clearTimeout(timer);
+ },[body,images,reply,editing,editBody]);
+ useEffect(()=>{
+  const leave=(event:BeforeUnloadEvent)=>{const value=draftSnapshot.current;if(value.busy||value.pending.length||!persistDraft()){event.preventDefault();event.returnValue='';}};
+  window.addEventListener('beforeunload',leave);
+  const unregister=navigation.register(()=>{const value=draftSnapshot.current;if(value.busy)return false;if(value.pending.length&&!window.confirm('尚有附件未上传完成，确定离开讨论？'))return false;return persistDraft()||window.confirm('浏览器无法保存讨论草稿，确定放弃未保存的内容？');});
+  return()=>{unregister();window.removeEventListener('beforeunload',leave);persistDraft();};
+ },[navigation,draftKey]);
 
  async function load(start=0){
   if(!active.current)return;
@@ -59,7 +87,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   setBusy(true);setError('');
   try{
    await request(path,'POST',{target_kind:kind,item_id:itemId,body,images:images.map(i=>i.id),parent_id:reply?.id});
-   setBody('');setImages([]);setReply(null);await load();
+   draftSnapshot.current={...draftSnapshot.current,body:'',images:[],reply:null};setBody('');setImages([]);setReply(null);persistDraft();await load();
   }catch(e){setError((e as Error).message);}
   finally{setBusy(false);}
  }
@@ -117,7 +145,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
    <div className="section-actions"><div className="actions"><label className="file-button" aria-disabled={busy||uploading||attachmentLimit===null}><Paperclip size={17}/>添加附件<input type="file" accept="image/*,video/*,.pdf,.docx,.pptx,.xlsx,.txt,.java,.zip,.vtt" multiple disabled={busy||uploading||attachmentLimit===null} onChange={e=>{attach(e.target.files);e.currentTarget.value='';}}/></label><label className="checkbox"><input type="checkbox" checked={lossless} disabled={busy||uploading} onChange={e=>setLossless(e.target.checked)}/>优先无损 AVIF</label></div><button disabled={busy||pending.length>0||(!body.trim()&&!images.length)} onClick={()=>void send()}>{busy?'正在发布…':pending.length?'等待附件上传':'发布讨论'}</button></div>
   </div>}
   <div className="comment-list">
-   {comments.map(comment=>{const parent=comment.parent_id?commentsById.get(comment.parent_id):undefined,canManage=manage||comment.author_id===userId;return <article className={'comment '+(comment.parent_id?'comment-reply':'')} key={comment.id}><UserAvatar name={comment.author_name} assetId={comment.author_avatar_asset_id} size={36}/><div className="comment-content"><div className="section-actions comment-heading"><UserIdentityText name={comment.author_name} username={comment.author_username} size={36}/><small className="muted">{new Date(comment.created_at).toLocaleString()}</small></div>{parent&&<p className="comment-quote">回复 {parent.author_name}：{parent.deleted?'评论已删除':parent.body.slice(0,100)}</p>}{editing?.id===comment.id?<div className="comment-edit"><textarea aria-label="编辑评论内容" rows={4} disabled={busy} value={editBody} onChange={e=>setEditBody(e.target.value)}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{if(editingChanged&&!window.confirm('评论尚未保存，是否放弃修改？'))return;setEditing(null);setEditBody('');}}>取消</button><button type="button" disabled={busy||(!editBody.trim()&&!comment.images.length)} onClick={async()=>{setBusy(true);setError('');try{await request(`${path}/${comment.id}`,'PATCH',{body:editBody});setEditing(null);setEditBody('');await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>保存修改</button></div></div>:<p className={comment.deleted?'muted':'comment-text'}>{comment.deleted?'此评论已删除':comment.body}</p>}<div className="image-list discussion-attachments">{comment.images.map(image=>(image.media_type==='image/avif'||image.media_type==='image/webp')?<button key={image.id} className="image-preview" onClick={()=>setZoom(image.url)}><img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt={`${comment.author_name} 上传的图片`} loading="lazy"/></button>:image.media_type?.startsWith('video/')?<video className="discussion-video" key={image.id} controls playsInline crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} preload="metadata" src={image.url}/>:<a className="discussion-file" key={image.id} href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>)}</div>{comment.deleted?canManage&&!comment.purged&&<div className="row-actions"><button className="text-button" disabled={busy||loading} onClick={async()=>{setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:false});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><RotateCcw size={14}/>恢复</button></div>:<div className="row-actions">{compose&&<button className="text-button" disabled={busy} onClick={()=>{setReply(comment);composerRef.current?.focus({preventScroll:true});composerRef.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});}}><Reply size={14}/>回复</button>}{compose&&comment.author_id===userId&&<button className="text-button" disabled={busy} onClick={()=>{if(editing&&editing.id===comment.id)return;if(editing&&editBody!==editing.body&&!window.confirm('当前评论尚未保存，是否放弃修改？'))return;setEditing(comment);setEditBody(comment.body);}}><Pencil size={14}/>编辑</button>}{canManage&&<button className="text-button" title="移入回收站" disabled={busy||loading} onClick={async()=>{if(editing?.id===comment.id&&editingChanged&&!window.confirm('删除此评论并放弃未保存的修改？'))return;setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:true});if(editing?.id===comment.id){setEditing(null);setEditBody('');}await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><Trash2 size={14}/>删除</button>}</div>}</div></article>;})}
+   {comments.map(comment=>{const parent=comment.parent_id?commentsById.get(comment.parent_id):undefined,canManage=manage||comment.author_id===userId;return <article className={'comment '+(comment.parent_id?'comment-reply':'')} key={comment.id}><UserAvatar name={comment.author_name} assetId={comment.author_avatar_asset_id} size={36}/><div className="comment-content"><div className="section-actions comment-heading"><UserIdentityText name={comment.author_name} username={comment.author_username} size={36}/><small className="muted">{new Date(comment.created_at).toLocaleString()}</small></div>{parent&&<p className="comment-quote">回复 {parent.author_name}：{parent.deleted?'评论已删除':parent.body.slice(0,100)}</p>}{editing?.id===comment.id?<div className="comment-edit"><textarea aria-label="编辑评论内容" rows={4} disabled={busy} value={editBody} onChange={e=>setEditBody(e.target.value)}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{if(editingChanged&&!window.confirm('评论尚未保存，是否放弃修改？'))return;setEditing(null);setEditBody('');}}>取消</button><button type="button" disabled={busy||(!editBody.trim()&&!comment.images.length)} onClick={async()=>{setBusy(true);setError('');try{await request(`${path}/${comment.id}`,'PATCH',{body:editBody});draftSnapshot.current={...draftSnapshot.current,editing:null,editBody:''};setEditing(null);setEditBody('');persistDraft();await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>保存修改</button></div></div>:<p className={comment.deleted?'muted':'comment-text'}>{comment.deleted?'此评论已删除':comment.body}</p>}<div className="image-list discussion-attachments">{comment.images.map(image=>(image.media_type==='image/avif'||image.media_type==='image/webp')?<button key={image.id} className="image-preview" onClick={()=>setZoom(image.url)}><img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt={`${comment.author_name} 上传的图片`} loading="lazy"/></button>:image.media_type?.startsWith('video/')?<video className="discussion-video" key={image.id} controls playsInline crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} preload="metadata" src={image.url}/>:<a className="discussion-file" key={image.id} href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>)}</div>{comment.deleted?canManage&&!comment.purged&&<div className="row-actions"><button className="text-button" disabled={busy||loading} onClick={async()=>{setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:false});await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><RotateCcw size={14}/>恢复</button></div>:<div className="row-actions">{compose&&<button className="text-button" disabled={busy} onClick={()=>{setReply(comment);composerRef.current?.focus({preventScroll:true});composerRef.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'center'});}}><Reply size={14}/>回复</button>}{compose&&comment.author_id===userId&&<button className="text-button" disabled={busy} onClick={()=>{if(editing&&editing.id===comment.id)return;if(editing&&editBody!==editing.body&&!window.confirm('当前评论尚未保存，是否放弃修改？'))return;setEditing(comment);setEditBody(comment.body);}}><Pencil size={14}/>编辑</button>}{canManage&&<button className="text-button" title="移入回收站" disabled={busy||loading} onClick={async()=>{if(editing?.id===comment.id&&editingChanged&&!window.confirm('删除此评论并放弃未保存的修改？'))return;setBusy(true);try{await request(`${path}/${comment.id}`,'PATCH',{deleted:true});if(editing?.id===comment.id){setEditing(null);setEditBody('');}await load();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><Trash2 size={14}/>删除</button>}</div>}</div></article>;})}
    {comments.length===0&&<Empty>{loading?'正在加载讨论…':error?'暂时无法读取讨论。':'还没有讨论，分享你的第一个问题或发现。'}</Empty>}{error&&!loading&&<button className="secondary" disabled={busy} onClick={()=>void load()}>重新加载讨论</button>}
    {more&&<button className="secondary" disabled={loading||busy} onClick={()=>void load(offset+100)}>{loading?'正在加载…':'加载更多'}</button>}
   </div>

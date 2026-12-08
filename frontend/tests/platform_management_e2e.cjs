@@ -209,7 +209,7 @@ async function main(){
   if(width<=760){
    await p.getByRole('button',{name:'打开导航'}).click();
    await p.getByRole('button',{name:'系统管理',exact:true}).click();
-   await p.locator('.mobile-topbar button[aria-expanded="false"]').waitFor();
+   await p.locator('.mobile-topbar button[aria-controls="workspace-navigation"][aria-expanded="false"]').waitFor();
   }
   const layout=await p.locator('.admin-overview-metrics').evaluate(el=>{const parent=el.getBoundingClientRect(),rows={};for(const child of el.children){const r=child.getBoundingClientRect(),button=child.querySelector('button')?.getBoundingClientRect();(rows[r.y]??=[]).push({left:r.left,right:r.right,bottom:r.bottom,buttonBottom:button?.bottom});}return {left:parent.left,right:parent.right,rows:Object.values(rows)};});
   check(layout.rows.every(row=>Math.abs(row[0].left-layout.left)<2&&Math.abs(row.at(-1).right-layout.right)<2&&row.every(card=>Math.abs(card.bottom-row[0].bottom)<2&&Math.abs(card.buttonBottom-row[0].buttonBottom)<2)),'operations metric cards fill rows and align actions at '+width+'px');
@@ -252,11 +252,12 @@ async function main(){
  try{
   await classRow.getByRole('button',{name:'进入教学班',exact:true}).click();
   await classRequested;
-  await p.getByText('正在读取教学班…',{exact:true}).waitFor();
+  await p.getByText('正在加载教学班…',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'系统管理',exact:true}).click();
   await tab(p,'运行概览');
   await p.getByRole('heading',{name:'管理工作台',exact:true}).waitFor();
   releaseClass();
-  await p.getByText('正在读取教学班…',{exact:true}).waitFor({state:'detached'});
+  await p.getByText('正在加载教学班…',{exact:true}).waitFor({state:'detached'});
   check(await p.getByRole('heading',{name:'管理工作台',exact:true}).isVisible(),'navigation cancels an outstanding classroom request');
  }finally{releaseClass();await p.unroute(classDetailRoute,slowClass);}
  await tab(p,'全站文件管理');
@@ -630,8 +631,10 @@ async function main(){
  await p.getByText('功能设置已保存。',{exact:true}).waitFor();
  check(!(await api('admin','/features')).modules.find(v=>v.id==='discussion').enabled,'site module disabled');
  await snap(p,'10-site-modules');
+ const teacherClassRoute=t.url();
  await t.reload();
- await t.locator('.class-card').filter({hasText:className}).click();
+ await t.getByRole('tab',{name:'学习与成绩统计',exact:true,selected:true}).waitFor();
+ check(t.url()===teacherClassRoute&&new URL(t.url()).searchParams.get('class')===classId,'teacher reload preserves the classroom route');
  await tab(t,'教学班设置');
  await t.getByRole('checkbox',{name:/^讨论.*学校已停用/}).waitFor();
  check(await t.getByRole('tab',{name:'自由讨论',exact:true}).count()===0,'school-disabled module hidden in classroom');
@@ -640,7 +643,11 @@ async function main(){
  await snap(t,'11-course-modules');
  await p.getByRole('checkbox',{name:/^讨论/}).check();
  await p.getByText('功能设置已保存。',{exact:true}).waitFor();
+ const inboxRoute=st.url();
  await st.reload();
+ await st.getByRole('heading',{name:'消息中心',exact:true}).waitFor();
+ check(st.url()===inboxRoute&&new URL(st.url()).searchParams.get('view')==='notifications','student reload preserves the notification route');
+ await st.locator('#workspace-navigation .nav:has(.site-nav-title)').click();
  await st.locator('.class-card').filter({hasText:className}).click();
  await tab(st,'课程与资料');
  check(await st.getByRole('tab',{name:'自由讨论',exact:true}).count()===0,'course-disabled module hidden after school reenables it');

@@ -1059,3 +1059,31 @@ select:not([multiple]):not([size]){
 @media(forced-colors:active){
  select:not([multiple]):not([size]){-webkit-appearance:auto;appearance:auto;background-image:none;padding-inline-end:12px}
 }
+
+/* Compact navigation and accessible spreadsheet previews. */
+.mobile-ai-entry{display:none}
+.classroom-tab-picker{display:block;flex:1;min-width:0;margin:0}
+.classroom-tab-picker select{width:100%;height:40px;min-height:40px;margin:0;padding:6px 10px;font-size:13px}
+.classroom-tab-toolbar>div{flex-shrink:0}
+.file-button{min-height:44px;max-width:100%;overflow-wrap:anywhere}
+.file-button:has(input:disabled){opacity:.55;cursor:not-allowed}
+.worksheet-options{margin:0 0 10px;gap:8px}
+.worksheet-options .checkbox{margin:0;flex:none}
+.worksheet-preview .table-scroll:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.worksheet-preview:not(.worksheet-wrap) .table-scroll td{min-width:104px;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.worksheet-preview .worksheet-cell-value{display:block;max-width:320px;width:100%;padding:2px 0;margin:0;background:transparent;color:#1d4ed8;text-align:left;font-size:inherit;font-weight:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;border-radius:3px}
+.worksheet-preview.worksheet-wrap .worksheet-cell-value{white-space:pre-wrap;overflow-wrap:anywhere}
+.worksheet-preview .worksheet-cell-value:hover{text-decoration:underline}
+.worksheet-cell-detail{overflow-wrap:anywhere;max-height:50dvh;overflow:auto}
+@media(max-width:760px){
+ .mobile-ai-entry:not(:empty){display:flex;flex:none}
+ .mobile-topbar .ai-toggle{width:44px;height:44px;min-height:44px;min-width:44px;padding:0;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;box-shadow:none}
+ .mobile-topbar .ai-toggle span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .mobile-topbar .mobile-user{max-width:25vw;min-width:0}
+ .workspace:has(.ai-docked){padding-bottom:26px}
+ .ai-widget.ai-docked:not(.ai-open){display:contents}
+ .workspace:has(.ai-docked) :is(.exam-actions,.editor-actions){bottom:max(6px,env(safe-area-inset-bottom))}
+ .worksheet-preview .table-scroll td{min-width:104px;max-width:260px}
+ .worksheet-preview .worksheet-cell-value{max-width:260px}
+ .java-file-workspace .code-tabs button[aria-label^="移除"]{min-width:36px;min-height:36px;justify-content:center}
+}

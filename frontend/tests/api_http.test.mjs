@@ -95,3 +95,10 @@ test('multipart upload propagates HTTP errors and rejects invalid success respon
  assert.deepEqual(await upload(file,false,p=>progress.push(p)),{id:'asset'});
  assert.deepEqual(progress,[100]);
 });
+
+test('network failures have a localized recoverable message and aborts retain their identity',async t=>{
+ const mock=t.mock.method(globalThis,'fetch',async()=>{throw new TypeError('Failed to fetch');});
+ await assert.rejects(request('/classes'),e=>e instanceof ApiError&&e.status===0&&e.message.includes('网络连接'));
+ mock.mock.mockImplementation(async()=>{throw new DOMException('Aborted','AbortError');});
+ await assert.rejects(request('/classes'),e=>e.name==='AbortError');
+});

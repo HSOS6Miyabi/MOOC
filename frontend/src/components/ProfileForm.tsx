@@ -42,6 +42,7 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange,onDirt
   window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);
  },[changed,busy]);
  useEffect(()=>navigation.register(()=>!lock.current&&(!changed||window.confirm('个人资料尚未保存，是否放弃修改？'))),[navigation,changed]);
+ useEffect(()=>{if(!changed&&!busy)return;const leave=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',leave);return()=>window.removeEventListener('beforeunload',leave);},[changed,busy]);
  async function save(event:FormEvent){
   event.preventDefault();if(!original||!draft||!changed||busy||lock.current)return;
   lock.current=true;setBusy(true);onBusyChange?.(true);setError('');setNotice('');

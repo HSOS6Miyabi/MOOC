@@ -14,6 +14,7 @@ import {AcademicCatalog} from '../components/AcademicManagement';
 import AiManagement from './AiManagement';
 import AdminNotifications from './AdminNotifications';
 import SecurityCenter from './SecurityCenter';
+import type {SecurityTab} from '../lib/workspaceRoute';
 import RuntimeSettings from './RuntimeSettings';
 import StorageSettings from '../components/StorageSettings';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
@@ -30,16 +31,17 @@ type AiSettings={
  quality_max_calls_per_job:number;
 };
 
-export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onDirtyChange,onBusyChange,initialAlerts=false}:{initialAlerts?:boolean;currentUserId:string;onOpenClass:(id:string,tab?:string)=>void;onProfileSaved:(value:Profile)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
+export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onDirtyChange,onBusyChange,initialSection,onSectionChange,securityTab,onSecurityTabChange}:{initialSection?:string;onSectionChange?:(section:string)=>void;securityTab?:SecurityTab;onSecurityTabChange?:(tab:SecurityTab)=>void;currentUserId:string;onOpenClass:(id:string,tab?:string)=>void;onProfileSaved:(value:Profile)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const navigation=useContext(NavigationGuardContext);
  const featureQuery=useModuleFeatures();
- const [tab,setTab]=useState(initialAlerts?'security':'overview'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testing,setTesting]=useState(false);
+ const [localTab,setLocalTab]=useState(initialSection??'overview'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testing,setTesting]=useState(false);
  const [runtimeDirty,setRuntimeDirty]=useState(false),[runtimeBusy,setRuntimeBusy]=useState(false);
  const [securityDirty,setSecurityDirty]=useState(false),[securityBusy,setSecurityBusy]=useState(false);
  const [savedAi,setSavedAi]=useState<AiSettings|null>(null);
  const [ai,setAi]=useState<AiSettings|null>(null),[apiKey,setApiKey]=useState(''),[clearApiKey,setClearApiKey]=useState(false),[savingAi,setSavingAi]=useState(false);
  const visibleGroups=adminGroups.map(group=>({...group,items:group.items.filter(item=>item.id==='reports'?allows(featureQuery.data,'reports'):item.id==='courses'?allows(featureQuery.data,'content'):item.id==='recycle'?allows(featureQuery.data,'recycle'):true)})).filter(group=>group.items.length>0);
- useEffect(()=>{if(featureQuery.data&&!visibleGroups.some(group=>group.items.some(item=>item.id===tab)))setTab('overview');},[featureQuery.data,tab]);
+ const requestedTab=onSectionChange?initialSection??'overview':localTab;
+ const tab=featureQuery.data&&!visibleGroups.some(group=>group.items.some(item=>item.id===requestedTab))?'overview':requestedTab;
  const aiDirty=JSON.stringify(ai)!==JSON.stringify(savedAi)||!!apiKey||clearApiKey;
  const [advancedDirty,setAdvancedDirty]=useState(false),[advancedBusy,setAdvancedBusy]=useState(false);
  const dirty=runtimeDirty||securityDirty||advancedDirty||(tab==='ai'&&aiDirty),busy=runtimeBusy||securityBusy||advancedBusy||savingAi||testing;
@@ -68,12 +70,12 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
   setSavingAi(true);setError('');setNotice('');
   try{const value=await request<AiSettings>('/admin/ai-settings','PATCH',{reset_to_environment:true});setAi(value);setSavedAi(value);setApiKey('');setClearApiKey(false);setNotice('已恢复 AI 服务的部署配置。');}catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- function navigate(v:string){if(v===tab)return true;if(busy||!navigation.check())return false;if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return false;setTab(v);setError('');setNotice('');}
+ function navigate(v:string){if(v===tab)return true;if(busy||!navigation.check())return false;if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return false;if(onSectionChange)onSectionChange(v);else setLocalTab(v);setError('');setNotice('');}
  return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><div className="admin-workspace"><AdminNavigation value={tab} onChange={navigate} disabled={busy} groups={visibleGroups}/><div className="admin-workspace-content"><p className="muted" aria-label="当前管理页面">{visibleGroups.find(g=>g.items.some(i=>i.id===tab))?.label} / {visibleGroups.flatMap(g=>g.items).find(i=>i.id===tab)?.label}</p><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  {tab==='features'&&<ModuleSettings onBusyChange={setAdvancedBusy}/>}
  {tab==='roles'&&<RoleManagement onBusyChange={setAdvancedBusy} onDirtyChange={setAdvancedDirty}/>}
  {tab==='ai-management'&&<AiManagement onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>} {tab==='announcements'&&<AdminNotifications onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>}
- {tab==='overview'&&<><AdminOverview onNavigate={navigate}/><Panel title="管理工作台"><div className="admin-workbench">{visibleGroups.filter(g=>g.items.some(i=>i.id!=='overview')).map(g=><section key={g.label}><h3>{g.label}</h3>{g.items.filter(i=>i.id!=='overview').map(i=><button key={i.id} type="button" className="secondary" disabled={busy} onClick={()=>navigate(i.id)}>{i.label}</button>)}</section>)}</div></Panel></>}{tab==='recycle'&&allows(featureQuery.data,'recycle')&&<RecycleBin isAdmin embedded/>}{tab==='academic'&&<AcademicCatalog/>}{tab==='security'&&<SecurityCenter initialTab={initialAlerts?'alerts':'policy'} onDirtyChange={setSecurityDirty} onBusyChange={setSecurityBusy}/>}{tab==='storage'&&<StorageSettings/>}{tab==='files'&&<AdminFiles/>}{tab==='maintenance'&&<AdminMaintenance onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty} onBusyChange={setRuntimeBusy}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass} onProfileSaved={onProfileSaved}/>}{tab==='courses'&&allows(featureQuery.data,'content')&&<AdminCourses/>}{tab==='reports'&&allows(featureQuery.data,'reports')&&<AdminReports/>}{tab==='scheduler'&&<AdminScheduler showReports={allows(featureQuery.data,'reports')} onBusyChange={setAdvancedBusy} onOpenBackups={()=>navigate('maintenance')}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
+ {tab==='overview'&&<><AdminOverview onNavigate={navigate}/><Panel title="管理工作台"><div className="admin-workbench">{visibleGroups.filter(g=>g.items.some(i=>i.id!=='overview')).map(g=><section key={g.label}><h3>{g.label}</h3>{g.items.filter(i=>i.id!=='overview').map(i=><button key={i.id} type="button" className="secondary" disabled={busy} onClick={()=>navigate(i.id)}>{i.label}</button>)}</section>)}</div></Panel></>}{tab==='recycle'&&allows(featureQuery.data,'recycle')&&<RecycleBin isAdmin embedded/>}{tab==='academic'&&<AcademicCatalog/>}{tab==='security'&&<SecurityCenter key={securityTab??'policy'} initialTab={securityTab??'policy'} onTabChange={onSecurityTabChange} onDirtyChange={setSecurityDirty} onBusyChange={setSecurityBusy}/>}{tab==='storage'&&<StorageSettings/>}{tab==='files'&&<AdminFiles/>}{tab==='maintenance'&&<AdminMaintenance onDirtyChange={setAdvancedDirty} onBusyChange={setAdvancedBusy}/>}{tab==='runtime'&&<RuntimeSettings onDirtyChange={setRuntimeDirty} onBusyChange={setRuntimeBusy}/>}{['directory','classrooms','jobs','audit'].includes(tab)&&<AdminOperations key={tab} mode={tab as 'directory'|'classrooms'|'jobs'|'audit'} currentUserId={currentUserId} onOpenClass={onOpenClass} onProfileSaved={onProfileSaved}/>}{tab==='courses'&&allows(featureQuery.data,'content')&&<AdminCourses/>}{tab==='reports'&&allows(featureQuery.data,'reports')&&<AdminReports/>}{tab==='scheduler'&&<AdminScheduler showReports={allows(featureQuery.data,'reports')} onBusyChange={setAdvancedBusy} onOpenBackups={()=>navigate('maintenance')}/>}{tab==='ai'&&ai&&<Panel title="AI 服务"><form onSubmit={saveAi}>
   <fieldset disabled={busy} className="settings-fields"><div className="form-grid">
    <label>兼容接口地址<input type="url" placeholder="https://provider.example/v1" value={ai.base_url} onChange={e=>setAi({...ai,base_url:e.target.value})}/></label>
    <label>模型名称<input maxLength={200} placeholder="model-name" value={ai.model} onChange={e=>setAi({...ai,model:e.target.value})}/></label>

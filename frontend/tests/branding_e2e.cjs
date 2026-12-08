@@ -174,7 +174,15 @@ async function main(){
   check(await login.getByText('查看站点介绍',{exact:true}).isVisible(),'long mobile description can be expanded');
   await login.getByText('查看站点介绍',{exact:true}).click();
   check(await login.locator('.site-description-mobile[open] .site-description').innerText()==='介绍'.repeat(300),'complete mobile description remains accessible');
-  await page.reload();await page.getByRole('heading',{name:config.SITE_HOME_TITLE,exact:true}).waitFor();await snap(page,'workspace-long-narrow',320,720);
+  const runtimeUrl=page.url();
+  await page.reload();
+  await page.getByLabel('系统管理页面',{exact:true}).waitFor();
+  check(page.url()===runtimeUrl&&new URL(runtimeUrl).searchParams.get('section')==='runtime'&&await page.getByLabel('系统管理页面',{exact:true}).locator('option:checked').innerText()==='运行配置','runtime settings route survives reload');
+  await page.getByRole('button',{name:'打开导航',exact:true}).click();
+  await page.getByRole('button',{name:config.SITE_HOME_TITLE,exact:true}).click();
+  await page.getByRole('heading',{name:config.SITE_HOME_TITLE,exact:true}).waitFor();
+  check(new URL(page.url()).search===''&&await page.locator('.mobile-topbar .site-brand-name').innerText()==='教学服务'.repeat(10),'workspace navigation displays the updated branding');
+  await snap(page,'workspace-long-narrow',320,720);
   await api('admin','/admin/runtime-settings','PATCH',{reset:[...Object.keys(config),'SITE_LOGO','SITE_FAVICON']});
   const restored=await api(null,'/auth/branding');check(restored.name===initial.name&&restored.logo_url===initial.logo_url&&restored.favicon_url===initial.favicon_url,'restoration returns deployment defaults');
   check(errors.length===0,'no browser runtime errors');console.log('BRANDING_CHECKS:'+checks);

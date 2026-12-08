@@ -182,7 +182,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.locator('aside a.brand:visible').click();
   assert.equal(await page.evaluate(()=>window.__homeNavigationMarker),true,'Brand navigation preserves the application instance');
   if(viewport.width<=760){
-   await page.locator('.mobile-topbar button[aria-expanded="false"]').waitFor();
+   await page.locator('.mobile-topbar button[aria-controls="workspace-navigation"][aria-expanded="false"]').waitFor();
    await page.getByRole('button',{name:'打开导航'}).click();
   }
   await page.getByRole('button',{name:'退出登录'}).click();
