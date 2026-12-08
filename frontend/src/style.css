@@ -755,7 +755,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .identity-binding-list{display:grid;gap:8px;margin:12px 0}.identity-binding-list>div{display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:10px;padding:10px 12px;background:#f4f7fb;border-radius:8px}.identity-binding-list dt{font-weight:600;color:#40556d}.identity-binding-list dd{margin:0;overflow-wrap:anywhere}.report-metrics{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.report-metrics strong{font-variant-numeric:tabular-nums}.report-table th button{padding:0;white-space:nowrap}.report-table td{overflow-wrap:anywhere}.report-table-tools label{max-width:320px;min-width:160px}.report-table-tools input{width:100%}@media(max-width:760px){.report-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.identity-binding-list>div{grid-template-columns:minmax(0,1fr)}.report-table-tools label{max-width:none;width:100%}}
 /* Platform administration and personal notifications */
 .notification-list{display:grid;gap:0}
-.notification-entry{padding:1rem 0;border-bottom:1px solid var(--border,#e2e8f0)}
+.notification-entry{padding:1rem 0 1rem 12px;border-left:3px solid transparent;border-bottom:1px solid var(--border,#e2e8f0)}
 .notification-entry:last-child{border-bottom:0}
 .notification-entry h3{margin:.35rem 0}
 .notification-body{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0}
@@ -766,7 +766,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .management-description dd{margin:.3rem 0;overflow-wrap:anywhere}
 
 .nav-unread{margin-left:auto;min-width:1.5rem;padding:.1rem .35rem;border-radius:1rem;background:#e7edf9;color:#2458b6;font-size:.72rem;font-weight:650;text-align:center;flex:none}
-.notification-entry.unread{border-left:3px solid #2563eb;padding-left:12px}
+.notification-entry.unread{border-left-color:#2563eb}
 .notification-entry .section-actions{align-items:flex-start;margin-top:0;flex-wrap:wrap}
 .notification-entry .section-actions>div{flex:1 1 180px;min-width:0}
 .notification-entry .section-actions>button{flex:none;min-height:44px}

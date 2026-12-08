@@ -170,6 +170,9 @@ def download(asset, data, direct=True):
     assert result.content == data
     result = call(path + "?proxy=1", raw=True, expected=206, headers={"Range": "bytes=1-3"})
     assert result.content == data[1:4]
+    for range_value in (f"bytes={len(data)}-", "bytes=-0"):
+        result = call(path + "?proxy=1", raw=True, expected=416, headers={"Range": range_value})
+        assert result.headers["Content-Range"] == f"bytes */{len(data)}"
 
 
 def wait_for(description, predicate, timeout=120):

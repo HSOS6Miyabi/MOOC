@@ -42,12 +42,11 @@ pub async fn bootstrap(app: &App) -> anyhow::Result<()> {
 
 pub(crate) fn session_token(headers: &HeaderMap) -> &str {
     headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.split(';')
-                .find_map(|v| v.trim().strip_prefix("smartcourse_session="))
-        })
+        .get_all("cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|value| value.trim().strip_prefix("smartcourse_session="))
         .unwrap_or("")
 }
 
@@ -131,5 +130,33 @@ pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> 
         Ok(())
     } else {
         Err(forbidden())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_token;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn session_token_accepts_multiple_cookie_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append("cookie", HeaderValue::from_static("theme=light"));
+        headers.append(
+            "cookie",
+            HeaderValue::from_static("locale=zh; smartcourse_session=token"),
+        );
+        assert_eq!(session_token(&headers), "token");
+    }
+
+    #[test]
+    fn session_token_handles_missing_and_single_cookie_headers() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(session_token(&headers), "");
+        headers.insert(
+            "cookie",
+            HeaderValue::from_static("theme=light; smartcourse_session=token; locale=zh"),
+        );
+        assert_eq!(session_token(&headers), "token");
     }
 }

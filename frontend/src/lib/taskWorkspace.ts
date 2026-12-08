@@ -52,17 +52,27 @@ function fold(line:string):string{
  for(const ch of line){const n=encoder.encode(ch).length;if(size+n>75){lines.push(part);part=' ';size=1;}part+=ch;size+=n;}
  lines.push(part);return lines.join('\r\n');
 }
+function futureCalendarEvents(task:Task,now:number):[string,string,number][]{
+ if(!task.published)return [];
+ const candidates:[string,string,string|null][]=[['open','开放',task.opens_at],['close','正常截止',task.closes_at]];
+ if(task.allow_late&&time(task.late_until)!==time(task.closes_at))candidates.push(['late','迟交截止',task.late_until]);
+ if(task.my_role==='student'&&task.working_count>0&&time(task.working_deadline)!==effectiveEnd(task))candidates.push(['attempt','本次作答截止',task.working_deadline]);
+ const events:[string,string,number][]=[];
+ for(const [kind,label,value] of candidates){
+  const ms=time(value);
+  if(ms!==null&&ms>now)events.push([kind,label,ms]);
+ }
+ return events;
+}
+export function calendarCount(tasks:Task[],now:number):number{
+ return tasks.reduce((count,task)=>count+futureCalendarEvents(task,now).length,0);
+}
 export function calendarFile(tasks:Task[],classes:WorkspaceClass[],now:number):{content:string;count:number}{
  const names=new Map(classes.map(c=>[c.id,c.name]));
  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//SmartCourse//Teaching Workspace//ZH-CN','CALSCALE:GREGORIAN','METHOD:PUBLISH'];
  let count=0;
  for(const task of tasks){
-  if(!task.published)continue;
-  const events:[string,string,string|null][]=[['open','开放',task.opens_at],['close','正常截止',task.closes_at]];
-  if(task.allow_late&&time(task.late_until)!==time(task.closes_at))events.push(['late','迟交截止',task.late_until]);
-  if(task.my_role==='student'&&task.working_count>0&&time(task.working_deadline)!==effectiveEnd(task))events.push(['attempt','本次作答截止',task.working_deadline]);
-  for(const [kind,label,value] of events){
-   const ms=time(value);if(ms===null||ms<=now)continue;
+  for(const [kind,label,ms] of futureCalendarEvents(task,now)){
    lines.push('BEGIN:VEVENT','UID:'+task.id+'-'+kind+'@smartcourse','DTSTAMP:'+utc(now),'DTSTART:'+utc(ms),'SUMMARY:'+escapeIcs(task.title+' · '+label),'DESCRIPTION:'+escapeIcs(names.get(task.class_id)??''),'END:VEVENT');count++;
   }
  }

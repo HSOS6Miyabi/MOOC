@@ -602,8 +602,11 @@ async function main(){
  const older=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'分页消息 '+suffix+' 01',exact:true})});
  await older.waitFor();
  const loaded=await st.locator('.notification-entry').count();
+ const unreadHeading=await older.locator('h3').boundingBox();
  await older.getByRole('button',{name:'标为已读',exact:true}).click();
  await older.locator('small.muted').filter({hasText:/ · 已读$/}).waitFor();
+ const readHeading=await older.locator('h3').boundingBox();
+ check(unreadHeading&&readHeading&&Math.abs(unreadHeading.x-readHeading.x)<1,'marking a notification read preserves its horizontal alignment');
  check(await st.locator('.notification-entry').count()===loaded,'marking an older message preserves loaded pages');
  check(!(await older.getByRole('button',{name:'标为已读',exact:true}).count()),'older message remains visible and marked read');
  await st.getByLabel('仅查看未读消息').check();

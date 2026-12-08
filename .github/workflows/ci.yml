@@ -48,7 +48,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($root in @('deploy','tests')) {
+          foreach ($root in @('deploy','tests','frontend/tests')) {
             foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter '*.ps1' -File) {
               $tokens = $null
               $errors = $null
@@ -59,13 +59,13 @@ jobs:
               }
             }
           }
-      - name: Validate Python and Node test syntax
+      - name: Validate Python and Node script syntax
         run: |
           set -euo pipefail
-          find tests -type f -name '*.py' -print0 | xargs -0 -r python3 -m py_compile
+          find tests deploy -type f -name '*.py' -print0 | xargs -0 -r python3 -m py_compile
           while IFS= read -r -d '' file; do
             node --check "$file"
-          done < <(find tests frontend/tests -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0)
+          done < <(find tests deploy frontend/tests frontend/scripts frontend/public -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -print0)
       - name: Validate vendored browser runtime
         shell: pwsh
         run: ./deploy/wasm/Get-Runtime.ps1 -OutputPath 'frontend/vendor/ffmpeg-core-mt' -ValidateOnly
@@ -232,8 +232,8 @@ jobs:
         with:
           path: frontend/dist
           key: ${{ steps.frontend-dist-cache.outputs.cache-primary-key }}
-      - name: Verify public knowledge-space geometry and PDF text cache
-        run: node --experimental-strip-types --test frontend/tests/knowledge_scene.test.mjs frontend/tests/pdf_text_cache.test.mjs frontend/tests/media_compression.test.mjs
+      - name: Run frontend unit tests
+        run: node --experimental-strip-types --experimental-transform-types --test frontend/tests/*.test.mjs
       - name: Validate deployment configuration
         env:
           POSTGRES_PASSWORD: compose-config-validation-password
