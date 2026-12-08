@@ -80,7 +80,7 @@ async fn create(
     let name = required(&body, "name")?;
     let description = optional_text(&body, "description")?.unwrap_or("");
     let shared = optional_bool(&body, "shared")?.unwrap_or(false);
-    if name.chars().count() > 200 || description.chars().count() > 4000 {
+    if name.contains('\0') || name.chars().count() > 200 || description.chars().count() > 4000 {
         return Err(bad("模板名称或说明过长"));
     }
     if shared && user.platform_role != "admin" {
@@ -231,7 +231,7 @@ async fn instantiate(
 ) -> Result<Json<Value>> {
     let user = staff(&app, &headers).await?;
     let name = required(&body, "name")?;
-    if name.chars().count() > 200 {
+    if name.contains('\0') || name.chars().count() > 200 {
         return Err(bad("教学班名称过长"));
     }
     let include_collections = optional_bool(&body, "include_collections")?.unwrap_or(true);

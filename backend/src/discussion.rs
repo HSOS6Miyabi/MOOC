@@ -139,7 +139,7 @@ fn validate_body(body: &Value, images: &[Uuid]) -> Result<String> {
         Some(value) => value.as_str().ok_or_else(|| bad("评论正文必须为字符串"))?,
     }
     .trim();
-    if text.len() > 20000 {
+    if text.len() > 20000 || text.contains('\0') {
         return Err(bad("评论内容过长"));
     }
     if text.is_empty() && images.is_empty() {
@@ -301,11 +301,13 @@ async fn update(
             .execute(&mut *tx)
             .await?;
         if previous != images {
-            sqlx::query("DELETE FROM comment_images WHERE comment_id=$1 AND NOT (asset_id=ANY($2))")
-                .bind(id)
-                .bind(&images)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "DELETE FROM comment_images WHERE comment_id=$1 AND NOT (asset_id=ANY($2))",
+            )
+            .bind(id)
+            .bind(&images)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("INSERT INTO comment_images(comment_id,asset_id,position) SELECT $1,x.asset_id,(x.ordinality-1)::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS x(asset_id,ordinality) WHERE NOT (x.asset_id=ANY($3))")
                 .bind(id).bind(&images).bind(&previous).execute(&mut *tx).await?;
             sqlx::query("UPDATE comment_images c SET position=(x.ordinality-1)::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS x(asset_id,ordinality) WHERE c.comment_id=$1 AND c.asset_id=x.asset_id")

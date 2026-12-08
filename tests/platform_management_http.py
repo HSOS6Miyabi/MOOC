@@ -270,6 +270,27 @@ def main():
         check(api("teacher", "GET", grade_path+"?search=nonexistent-student")["total"] == 0, "grade search excludes nonmatching students")
         api("teacher", "GET", grade_path+"?limit=201", 400)
         api("student", "GET", grade_path+"?view=export", 403)
+        # Existing attachments remain editable after a smaller course upload limit is configured.
+        comment_path = f"/classes/{classroom}/comments"
+        previous_asset, new_asset = (str(uuid.uuid4()) for _ in range(2))
+        sql(f"""INSERT INTO assets(id,owner_id,name,path,media_type,state,size) VALUES
+          ('{previous_asset}','{student}','historic.webp','fixture/{previous_asset}','image/webp','ready',2097152),
+          ('{new_asset}','{student}','new.webp','fixture/{new_asset}','image/webp','ready',2097152);
+          UPDATE classes SET attachment_max_mib=4 WHERE id='{classroom}';""")
+        comment = api("student", "POST", comment_path, data={"body": "Initial comment", "images": [previous_asset]})["id"]
+        edit_path = comment_path+"/"+comment
+        sql(f"UPDATE classes SET attachment_max_mib=1 WHERE id='{classroom}'")
+        api("student", "PATCH", edit_path, data={"body": "Edit without attachment field"})
+        read_comment = lambda: next(x for x in api("student", "GET", comment_path)["items"] if x["id"] == comment)
+        check([x["id"] for x in read_comment()["images"]] == [previous_asset], "omitting images retains historical attachment")
+        api("student", "PATCH", edit_path, data={"body": "Edit retained attachment", "images": [previous_asset]})
+        api("student", "PATCH", edit_path, 400, data={"body": "Invalid addition", "images": [previous_asset, new_asset]})
+        check(read_comment()["body"] == "Edit retained attachment", "failed attachment update preserves comment")
+        api("student", "PATCH", edit_path, 400, data={"deleted": "false"})
+        api("student", "PATCH", edit_path, 400, data={"body": 42, "images": [previous_asset]})
+        api("student", "PATCH", edit_path, data={"images": []})
+        check(read_comment()["body"] == "Edit retained attachment" and read_comment()["images"] == [], "empty images clears attachments and preserves body")
+        sql(f"DELETE FROM comments WHERE id='{comment}'; DELETE FROM assets WHERE id IN ('{previous_asset}','{new_asset}'); UPDATE classes SET attachment_max_mib=NULL WHERE id='{classroom}'")
         audience = {"roles": ["student"], "departments": [department], "classes": [classroom]}
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "No audience", "audience": {}})
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "Ambiguous audience", "audience": audience, "all_users": True})

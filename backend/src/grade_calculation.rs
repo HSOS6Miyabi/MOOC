@@ -198,7 +198,9 @@ async fn read(
             row
         })
         .collect();
-    Ok(Json(json!({"rules":rules,"items":items,"total":data["total"]})))
+    Ok(Json(
+        json!({"rules":rules,"items":items,"total":data["total"]}),
+    ))
 }
 
 async fn save(
