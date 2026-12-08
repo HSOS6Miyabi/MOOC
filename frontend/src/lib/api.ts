@@ -32,7 +32,7 @@ export async function readApiError(response:Response,fallback=`请求失败 (${r
 }
 
 export async function authorizedFetch(path:string,init:RequestInit):Promise<Response>{
- const send=()=>fetch('/api/v1'+path,init);
+ const send=async()=>{try{return await fetch('/api/v1'+path,init);}catch(error){if(init.signal?.aborted||(error instanceof Error&&error.name==='AbortError'))throw error;throw new ApiError('无法连接服务器，请检查网络连接后重试。',0);}};
  const safe=['GET','HEAD','OPTIONS'].includes((init.method||'GET').toUpperCase());
  let response=await send();
  if(response.status===428&&!safe&&mfaChallengeHandler&&!path.startsWith('/me/mfa')){
