@@ -128,8 +128,30 @@ function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=
  });
 }
 type DirectUpload={mode:'s3'|'proxy';id:string;chunks:number;chunk_size:number;received:number[]};
-function readUploadKey(key:string){try{return localStorage.getItem(key);}catch{return null;}}
-function saveUploadKey(key:string,value:string|null){try{if(value)localStorage.setItem(key,value);else localStorage.removeItem(key);}catch{}}
+export type UploadPhase='compressing'|'checking'|'uploading';
+function readUploadKey(key:string|null){if(!key)return null;try{return localStorage.getItem(key);}catch{return null;}}
+function saveUploadKey(key:string|null,value:string|null,expected?:string){if(!key)return;try{if(value)localStorage.setItem(key,value);else if(expected===undefined||localStorage.getItem(key)===expected)localStorage.removeItem(key);}catch{}}
+function resumableStorageAvailable(){try{localStorage.getItem('smartcourse-upload-v2');return true;}catch{return false;}}
+function checkUploadCancelled(signal?:AbortSignal){if(signal?.aborted)throw new DOMException('操作已取消','AbortError');}
+async function uploadContentDigest(file:File,signal?:AbortSignal,onProgress?:(percent:number)=>void,onPhase?:(phase:UploadPhase)=>void):Promise<string|null>{
+ checkUploadCancelled(signal);
+ if(!resumableStorageAvailable())return null;
+ onPhase?.('checking');
+ if(onPhase)onProgress?.(0);
+ checkUploadCancelled(signal);
+ const {createSHA256}=await import('hash-wasm');
+ const digest=await createSHA256();
+ const chunkSize=4*1024*1024;
+ for(let offset=0;offset<file.size;offset+=chunkSize){
+  checkUploadCancelled(signal);
+  const bytes=await file.slice(offset,offset+chunkSize).arrayBuffer();
+  checkUploadCancelled(signal);
+  digest.update(new Uint8Array(bytes));
+  if(onPhase)onProgress?.(Math.min(100,(offset+bytes.byteLength)/file.size*100));
+ }
+ checkUploadCancelled(signal);
+ return digest.digest('hex');
+}
 function directPart(url:string,part:Blob,onProgress:(n:number)=>void,signal?:AbortSignal):Promise<void>{
  return new Promise((resolve,reject)=>{
   if(signal?.aborted){reject(new DOMException('操作已取消','AbortError'));return;}
@@ -144,13 +166,12 @@ function directPart(url:string,part:Blob,onProgress:(n:number)=>void,signal?:Abo
   signal?.addEventListener('abort',abort,{once:true});xhr.send(part);
  });
 }
-async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:number)=>void,signal?:AbortSignal,discussionClassId?:string):Promise<Asset|null>{
- const key='smartcourse-s3-upload:'+JSON.stringify([file.name,file.size,file.lastModified,lossless,...(discussionClassId?[discussionClassId]:[])]);
+async function uploadDirect(file:File,lossless:boolean,key:string|null,onProgress?:(percent:number)=>void,signal?:AbortSignal,discussionClassId?:string):Promise<Asset|null>{
  let state:DirectUpload|null=null;
  const existing=readUploadKey(key);
  if(existing){
   try{state=await request<DirectUpload>(`/storage/uploads/${existing}`,'GET',undefined,signal);}
-  catch(error){if(signal?.aborted||!(error instanceof ApiError)||![403,404,410].includes(error.status))throw error;saveUploadKey(key,null);}
+  catch(error){if(signal?.aborted||!(error instanceof ApiError)||![403,404,410].includes(error.status))throw error;saveUploadKey(key,null,existing);}
  }
  if(!state){
   state=await request<DirectUpload>('/storage/uploads','POST',{name:file.name,size:file.size,lossless,discussion_class_id:discussionClassId},signal);
@@ -170,7 +191,7 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
     }catch(error){
      if(signal?.aborted)throw error;
      if(error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status)){
-      if([404,410].includes(error.status))saveUploadKey(key,null);
+      if([404,410].includes(error.status))saveUploadKey(key,null,state.id);
       throw error;
      }
      proxyOnly=true;
@@ -178,23 +199,23 @@ async function uploadDirect(file:File,lossless:boolean,onProgress?:(percent:numb
    }
    if(proxyOnly){
     const response=await authorizedFetch(path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
-    if(!response.ok){if([404,410].includes(response.status))saveUploadKey(key,null);throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');}
+    if(!response.ok){if([404,410].includes(response.status))saveUploadKey(key,null,state.id);throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');}
    }
   }
   onProgress?.(Math.min(file.size,(position+1)*state.chunk_size)/file.size*100);
  }
  try{
   const result=await request<Asset>(`/storage/uploads/${state.id}/complete`,'POST',{},signal);
-  saveUploadKey(key,null);return result;
+  saveUploadKey(key,null,state.id);return result;
  }catch(error){
   if(error instanceof ApiError&&[404,410,422].includes(error.status)){
-   saveUploadKey(key,null);
+   saveUploadKey(key,null,state.id);
    if(error.status===422)await request(`/storage/uploads/${state.id}`,'DELETE').catch(()=>{});
   }
   throw error;
  }
 }
-export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:'compressing'|'uploading')=>void):Promise<Asset>{
+export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
  const image=/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name);
  const video=/^video\//i.test(file.type)||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
  if(attachmentLimit!==undefined||image||video){
@@ -208,9 +229,12 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
   }
   if(file.size>maximum)throw new Error(`附件不能超过 ${maximum/1024/1024} MiB。`);
  }
+ const digest=await uploadContentDigest(file,signal,onProgress,onPhase);
  onPhase?.('uploading');
- const legacyKey='smartcourse-upload:'+JSON.stringify([file.name,file.size,file.lastModified,...(discussionClassId?[discussionClassId]:[])]);
- if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,onProgress,signal,discussionClassId);if(direct)return direct;}
+ if(onPhase)onProgress?.(0);
+ const legacyKey=digest===null?null:'smartcourse-upload-v2:'+JSON.stringify([file.name,file.size,digest,discussionClassId??null]);
+ const directKey=digest===null?null:'smartcourse-s3-upload-v2:'+JSON.stringify([file.name,file.size,digest,lossless,discussionClassId??null]);
+ if(!readUploadKey(legacyKey)){const direct=await uploadDirect(file,lossless,directKey,onProgress,signal,discussionClassId);if(direct)return direct;}
  if(file.size>20*1024*1024&&!file.type.startsWith('image/')){
   const key=legacyKey;
   type UploadSession={id:string;received:number[];chunks:number;chunk_size:number;state?:string};
@@ -220,7 +244,7 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
    try{state=await request<UploadSession>(`/uploads/${existing}`,'GET',undefined,signal);}
    catch(error){
     if(signal?.aborted||!(error instanceof ApiError)||![403,404,410].includes(error.status))throw error;
-    saveUploadKey(key,null);
+    saveUploadKey(key,null,existing);
    }
   }
   if(!state){
@@ -240,11 +264,11 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
     }
    }
    const asset=await request<Asset>(`/uploads/${session.id}/complete`,'POST',{},signal);
-   saveUploadKey(key,null);
+   saveUploadKey(key,null,session.id);
    onProgress?.(100);
    return asset;
   }catch(error){
-   if(error instanceof ApiError&&[403,404,410,422].includes(error.status))saveUploadKey(key,null);
+   if(error instanceof ApiError&&[403,404,410,422].includes(error.status))saveUploadKey(key,null,session.id);
    throw error;
   }
  }
