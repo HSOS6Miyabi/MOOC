@@ -244,7 +244,7 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
    onProgress?.(100);
    return asset;
   }catch(error){
-   if(error instanceof ApiError&&[403,404,410].includes(error.status))saveUploadKey(key,null);
+   if(error instanceof ApiError&&[403,404,410,422].includes(error.status))saveUploadKey(key,null);
    throw error;
   }
  }
