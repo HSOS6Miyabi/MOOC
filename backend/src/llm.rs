@@ -165,6 +165,221 @@ pub async fn complete_tracked(
     priority: i32,
     retry_of: Option<uuid::Uuid>,
 ) -> Result<(String, uuid::Uuid)> {
+    complete_output(app, messages, json_mode, tokens, priority, retry_of, None)
+        .await.map(|(output, id)| (output.content, id))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effort { Off, Low, High, ExtraHigh }
+
+impl Effort {
+    pub fn from_body(body: &Value) -> Result<Option<Self>> {
+        match body.get("reasoning_effort") {
+            None => Ok(None),
+            Some(value) => match value.as_str() {
+                Some("off") => Ok(Some(Self::Off)),
+                Some("low") => Ok(Some(Self::Low)),
+                Some("high") => Ok(Some(Self::High)),
+                Some("xhigh") => Ok(Some(Self::ExtraHigh)),
+                _ => Err(bad("思考强度无效")),
+            },
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Off => "off", Self::Low => "low", Self::High => "high", Self::ExtraHigh => "xhigh" }
+    }
+
+    fn provider_value(self, deepseek: bool) -> &'static str {
+        match self {
+            Self::Off => "none",
+            Self::ExtraHigh if deepseek => "max",
+            other => other.as_str(),
+        }
+    }
+
+    fn extra_tokens(self) -> u32 {
+        match self { Self::Off => 0, Self::Low => 4096, Self::High => 16384, Self::ExtraHigh => 32768 }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ModelOutput {
+    pub content: String,
+    pub reasoning: String,
+}
+
+pub fn valid_protocol(value: &str) -> bool {
+    matches!(value, "chat_completions" | "responses")
+}
+
+pub fn valid_reasoning_style(value: &str) -> bool {
+    matches!(value, "auto" | "openai" | "deepseek" | "compatible" | "dashscope")
+}
+
+fn request_body(
+    config: &crate::settings::AiRuntimeConfig,
+    messages: Vec<Value>,
+    json_mode: bool,
+    tokens: u32,
+    requested: Option<Effort>,
+) -> Result<(&'static str, Value, u32)> {
+    let model = config.model.to_ascii_lowercase();
+    let host = url::Url::parse(&config.base_url).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
+    let style = match config.reasoning_style.as_str() {
+        "auto" if host == "api.deepseek.com" || model.starts_with("deepseek") => "deepseek",
+        "auto" if host.ends_with("aliyuncs.com") => "dashscope",
+        "auto" if model.starts_with("gpt-5") || model.starts_with("gpt-6") || model.starts_with("o1") || model.starts_with("o3") || model.starts_with("o4") => "openai",
+        "auto" => "compatible",
+        other => other,
+    };
+    let deepseek = style == "deepseek";
+    let openai = style == "openai";
+    let dashscope = style == "dashscope";
+    let effort = requested.or_else(|| (deepseek || openai || dashscope).then_some(Effort::Low));
+    let enabled = effort.is_some_and(|e| e != Effort::Off);
+    let budget = tokens.saturating_add(effort.map_or(0, Effort::extra_tokens));
+    if config.protocol == "responses" {
+        let mut body = json!({"model":config.model,"input":messages,"max_output_tokens":budget,"store":false});
+        if let Some(effort) = effort {
+            if effort != Effort::Off || openai || deepseek || dashscope {
+                body["reasoning"] = json!({"effort":effort.provider_value(deepseek)});
+                if openai && enabled {
+                    body["reasoning"]["summary"] = json!("auto");
+                }
+            }
+        }
+        if !enabled && !openai { body["temperature"] = json!(0.2); }
+        if json_mode { body["text"] = json!({"format":{"type":"json_object"}}); }
+        Ok(("responses", body, budget))
+    } else if config.protocol == "chat_completions" {
+        let mut body = json!({"model":config.model,"messages":messages});
+        body[if openai { "max_completion_tokens" } else { "max_tokens" }] = json!(budget);
+        if !enabled && !openai { body["temperature"] = json!(0.2); }
+        if let Some(effort) = effort {
+            if deepseek {
+                body["thinking"] = json!({"type":if enabled {"enabled"} else {"disabled"}});
+                body["reasoning_effort"] = json!(effort.provider_value(true));
+            } else if dashscope {
+                body["enable_thinking"] = json!(enabled);
+                if enabled { body["reasoning_effort"] = json!(effort.provider_value(false)); }
+            } else if openai || enabled {
+                body["reasoning_effort"] = json!(effort.provider_value(false));
+            }
+        }
+        if json_mode { body["response_format"] = json!({"type":"json_object"}); }
+        Ok(("chat/completions", body, budget))
+    } else {
+        Err(bad("模型接口协议无效"))
+    }
+}
+
+fn append_text(target: &mut String, value: &Value) {
+    if let Some(text) = value.as_str().filter(|s| !s.trim().is_empty()) {
+        if !target.is_empty() { target.push('\n'); }
+        target.push_str(text);
+    }
+}
+
+// Some compatible servers put reasoning in explicit tags in the content field.
+pub fn split_reasoning(text: &str) -> ModelOutput {
+    let mut output = ModelOutput::default();
+    let mut rest = text;
+    while let Some(start) = rest.find("<think>") {
+        output.content.push_str(&rest[..start]);
+        rest = &rest[start + "<think>".len()..];
+        if let Some(end) = rest.find("</think>") {
+            if !output.reasoning.is_empty() { output.reasoning.push('\n'); }
+            output.reasoning.push_str(&rest[..end]);
+            rest = &rest[end + "</think>".len()..];
+        } else {
+            if !output.reasoning.is_empty() { output.reasoning.push('\n'); }
+            output.reasoning.push_str(rest);
+            rest = "";
+            break;
+        }
+    }
+    if let Some(end) = rest.find("</think>") {
+        if !output.reasoning.is_empty() { output.reasoning.push('\n'); }
+        output.reasoning.push_str(&rest[..end]);
+        rest = &rest[end + "</think>".len()..];
+    }
+    output.content.push_str(rest);
+    output.content = output.content.trim().to_owned();
+    output.reasoning = output.reasoning.trim().to_owned();
+    output
+}
+
+fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutput, &'static str> {
+    let mut output = ModelOutput::default();
+    if protocol == "responses" {
+        if value["status"].as_str().is_some_and(|status| status != "completed") {
+            return Err("incomplete_response");
+        }
+        if let Some(items) = value["output"].as_array() {
+            for item in items {
+                match item["type"].as_str() {
+                    Some("reasoning") => {
+                        for field in ["summary", "content"] {
+                            if let Some(parts) = item[field].as_array() {
+                                for part in parts {
+                                    if matches!(part["type"].as_str(), Some("summary_text" | "reasoning_text" | "text")) {
+                                        append_text(&mut output.reasoning, &part["text"]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some("message") if item["role"].as_str().is_none_or(|role| role == "assistant") => {
+                        if let Some(parts) = item["content"].as_array() {
+                            for part in parts {
+                                match part["type"].as_str() {
+                                    Some("output_text") => append_text(&mut output.content, &part["text"]),
+                                    Some("refusal") => return Err("model_refusal"),
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    } else {
+        let choice = &value["choices"][0];
+        if choice["finish_reason"].as_str().is_some_and(|reason| !matches!(reason, "stop" | "end_turn")) {
+            return Err("incomplete_response");
+        }
+        let message = &choice["message"];
+        if message["refusal"].as_str().is_some_and(|s| !s.is_empty()) { return Err("model_refusal"); }
+        append_text(&mut output.content, &message["content"]);
+        for field in ["reasoning_content", "reasoning", "thinking"] {
+            if let Some(text) = message[field].as_str().filter(|s| !s.trim().is_empty()) {
+                output.reasoning = text.to_owned();
+                break;
+            }
+        }
+    }
+    let separated = split_reasoning(&output.content);
+    output.content = separated.content;
+    if output.reasoning.is_empty() { output.reasoning = separated.reasoning; }
+    else if !separated.reasoning.is_empty() && output.reasoning.trim() != separated.reasoning {
+        output.reasoning.push('\n');
+        output.reasoning.push_str(&separated.reasoning);
+    }
+    if output.content.is_empty() { return Err("empty_answer"); }
+    Ok(output)
+}
+
+pub async fn complete_output(
+    app: &App,
+    messages: Vec<Value>,
+    json_mode: bool,
+    tokens: u32,
+    priority: i32,
+    retry_of: Option<uuid::Uuid>,
+    effort: Option<Effort>,
+) -> Result<(ModelOutput, uuid::Uuid)> {
     let runtime = crate::runtime_settings::load(app).await?;
     let _permit = model_permit(priority, runtime.number("AI_MODEL_CONCURRENCY") as usize).await?;
     let selected = crate::ai_management::selected(app).await?;
@@ -175,13 +390,9 @@ pub async fn complete_tracked(
     if config.model.trim().is_empty() {
         return Err(bad("尚未配置 AI 模型"));
     }
-    let mut body =
-        json!({"model":config.model,"messages":messages,"max_tokens":tokens,"temperature":0.2});
-    if json_mode {
-        body["response_format"] = json!({"type":"json_object"});
-    }
+    let (endpoint, body, budget) = request_body(&config, messages, json_mode, tokens, effort)?;
     let reservation = (body.to_string().len() as i64)
-        .saturating_add(i64::from(tokens))
+        .saturating_add(i64::from(budget))
         .saturating_add(128);
     let usage_id = crate::ai_management::reserve_linked(
         app,
@@ -198,8 +409,9 @@ pub async fn complete_tracked(
         let mut request = app
             .http
             .post(format!(
-                "{}/chat/completions",
-                config.base_url.trim_end_matches('/')
+                "{}/{}",
+                config.base_url.trim_end_matches('/'),
+                endpoint
             ))
             .timeout(std::time::Duration::from_secs(config.timeout_seconds))
             .json(&body);
@@ -259,21 +471,17 @@ pub async fn complete_tracked(
             return Err(error);
         }
     };
-    let answer = value["choices"][0]["message"]["content"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(unavailable);
+    let answer = parse_output(&config.protocol, &value);
     crate::ai_management::finish(
         app,
         usage_id,
         answer.is_ok(),
         &value["usage"],
-        answer.is_err().then_some("empty_answer"),
+        answer.as_ref().err().copied(),
         upstream_status,
     )
     .await?;
-    answer.map(|text| (text, usage_id))
+    answer.map(|output| (output, usage_id)).map_err(|_| unavailable())
 }
 
 pub fn object(text: &str) -> Result<Value> {
@@ -338,5 +546,59 @@ mod tests {
             armed: false,
         };
         assert!(!permit.armed);
+    }
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::*;
+    fn config(protocol: &str, style: &str) -> crate::settings::AiRuntimeConfig {
+        crate::settings::AiRuntimeConfig {
+            base_url:"https://example.com/v1".into(), model:"test".into(), api_key:None,
+            timeout_seconds:90, assistant_rate_limit_per_minute:5, quality_max_calls_per_job:20,
+            protocol:protocol.into(), reasoning_style:style.into(),
+        }
+    }
+    #[test]
+    fn request_protocols_and_efforts() {
+        for (effort, standard, deepseek) in [(Effort::Off,"none","none"),(Effort::Low,"low","low"),(Effort::High,"high","high"),(Effort::ExtraHigh,"xhigh","max")] {
+            let (path, body, budget) = request_body(&config("chat_completions","openai"), vec![], true, 100, Some(effort)).unwrap();
+            assert_eq!(path,"chat/completions");
+            assert_eq!(body["reasoning_effort"],standard);
+            assert_eq!(body["max_completion_tokens"],budget);
+            assert_eq!(body["response_format"]["type"],"json_object");
+            assert!(body.get("temperature").is_none());
+            let (path, body, _) = request_body(&config("responses","deepseek"),vec![],true,100,Some(effort)).unwrap();
+            assert_eq!(path,"responses");
+            assert_eq!(body["reasoning"]["effort"],deepseek);
+            assert_eq!(body["text"]["format"]["type"],"json_object");
+            assert_eq!(body["store"],false);
+            let (_, body, _) = request_body(&config("chat_completions","deepseek"),vec![],false,100,Some(effort)).unwrap();
+            assert_eq!(body["reasoning_effort"],deepseek);
+            assert_eq!(body["thinking"]["type"],if effort == Effort::Off {"disabled"} else {"enabled"});
+        }
+    }
+    #[test]
+    fn reasoning_never_enters_answer() {
+        let chat = json!({"choices":[{"finish_reason":"stop","message":{"content":"<think>hidden</think>answer","reasoning_content":"separate"}}]});
+        let answer = parse_output("chat_completions",&chat).unwrap();
+        assert_eq!(answer.content,"answer");
+        assert_eq!(answer.reasoning,"separate\nhidden");
+        let response = json!({"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"summary"}],"encrypted_content":"opaque"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]});
+        let answer = parse_output("responses",&response).unwrap();
+        assert_eq!(answer.content,"answer");
+        assert_eq!(answer.reasoning,"summary");
+        assert!(parse_output("responses",&json!({"status":"incomplete"})).is_err());
+        assert!(parse_output("chat_completions",&json!({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})).is_err());
+        assert_eq!(split_reasoning("<think>unfinished").content,"");
+        assert_eq!(split_reasoning("hidden</think>answer").content,"answer");
+    }
+    #[test]
+    fn legacy_requests_preserve_parameters() {
+        let (_, body, budget) = request_body(&config("chat_completions","auto"),vec![],false,100,None).unwrap();
+        assert_eq!(budget,100);
+        assert_eq!(body["max_tokens"],100);
+        assert_eq!(body["temperature"],0.2);
+        assert!(body.get("reasoning_effort").is_none());
     }
 }
