@@ -30,7 +30,7 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  return {name,content:makeContent(name)};
 }
 export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=false,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='添加文件',createFile,extraActions}:Props){
- const [selected,setSelected]=useState(0),[newName,setNewName]=useState(''),[error,setError]=useState('');
+ const [selected,setSelected]=useState(0),[newName,setNewName]=useState(''),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const current=useRef({files,index,onChange});
  current.current={files,index,onChange};
@@ -47,12 +47,12 @@ export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,al
  }
  function remove(i:number){
   if(readOnly||(!allowEmpty&&files.length<=1))return;
-  onChange(files.filter((_,n)=>n!==i));
+  setRemoved(previous=>[...previous,{file:files[i],index:i}]);onChange(files.filter((_,n)=>n!==i));
   setSelected(index>i?index-1:Math.min(index,Math.max(0,files.length-2)));
   setError('');
  }
  return <div className="java-file-workspace" data-file-count={files.length}>
-  <ErrorMessage message={error}/>
+  <ErrorMessage message={error}/>{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
   {active&&file&&<>
    <div className="code-tabs" role="group" aria-label="Java 文件">
     {files.map((item,i)=><div key={i} className={index===i?'selected':''}>
