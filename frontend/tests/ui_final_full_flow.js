@@ -1489,6 +1489,9 @@ async (sourcePage, capture = async () => {}) => {
     student.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 }),
     studentSecondTab.waitForFunction(title => document.body.innerText.includes(title) && document.body.innerText.includes('请参加指定考试'), examName, { timeout: 10000 })
   ]);
+  await Promise.all([student,studentSecondTab].map(page=>page.waitForURL(url=>url.pathname==='/'&&!url.search&&!url.hash)));
+  check('secure exam activation clears the ordinary workspace route in every authenticated tab',
+    [student,studentSecondTab].every(page=>new URL(page.url()).search===''));
   await capture(student, '43-secure-exam-entry');
   check('secure-exam access-mode notification synchronizes all authenticated student tabs without manual refresh',
     (await student.locator('body').innerText()).includes(examName) &&
@@ -1602,7 +1605,7 @@ async (sourcePage, capture = async () => {}) => {
   const restoredClass = student.getByRole('button', { name: new RegExp(className) });
   await restoredClass.waitFor({ state: 'visible', timeout: 10000 });
   check('student automatically returns to ordinary classroom access after secure-exam release',
-    await student.getByRole('heading', { name: '我的教学班', exact: true }).isVisible() && await restoredClass.isVisible());
+    await student.getByRole('heading', { name: '我的教学班', exact: true }).isVisible() && await restoredClass.isVisible() && new URL(student.url()).search==='');
   const secureHistoryTable = teacher.getByRole('table', { name: '安全考试操作历史' });
   await secureHistoryTable.waitFor({ state: 'visible' });
   const secureHistoryText = await secureHistoryTable.innerText();

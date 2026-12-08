@@ -38,6 +38,7 @@ function App(){
  const location=useLocation(),navigate=useNavigate(),navigationType=useNavigationType();
  const route=useMemo(()=>parseWorkspaceRoute(location.search),[location.search]);
  const routeRef=useRef(route);routeRef.current=route;
+ const locationRef=useRef(location);locationRef.current=location;
  const locationStamp=JSON.stringify([location.key,location.pathname,location.search,location.hash]);
  const previousHistory=useRef({location:locationStamp,instance:0});
  const historyInstance=workspaceHistoryInstance(previousHistory.current,locationStamp,navigationType);
@@ -45,7 +46,8 @@ function App(){
  const view=route.view,destination=route.destination;
  function go(next:WorkspaceRoute,replace=false,flushSync=false){
   const search=workspaceSearch(next);
-  if(location.pathname==='/'&&location.search===search&&!location.hash)return;
+  const current=locationRef.current;
+  if(current.pathname==='/'&&current.search===search&&!current.hash)return;
   void navigate({pathname:'/',search},{replace,flushSync});
  }
  const {branding,loading:brandingLoading}=useBranding();useDocumentBranding(branding);
@@ -119,7 +121,7 @@ function App(){
   queryClient.removeQueries({predicate:query=>!['auth-options','site-branding'].includes(String(query.queryKey[0]))});
   selectedRef.current=null;setExam(null);setClasses([]);setSelected(null);setCreating(false);setNotice('');setError('');setCreateError('');setName('');setDescription('');setClassroomDirty(false);setAdminDirty(false);setAdminBusy(false);setAlertCount(0);setWorkspacePreferences(defaultWorkspacePreferences());
  }
- function enterRestrictedMode(id:string){setWorkspacePreferences(defaultWorkspacePreferences());setExam(id);setSelected(null);if(window.location.pathname==='/'&&window.location.search)go({view:'classes'},true);setCreating(false);setClasses([]);setNotice('');setClassroomDirty(false);setAdminDirty(false);setAdminBusy(false);}
+ function enterRestrictedMode(id:string){setWorkspacePreferences(defaultWorkspacePreferences());setExam(id);setSelected(null);go({view:'classes'},true);setCreating(false);setClasses([]);setNotice('');setClassroomDirty(false);setAdminDirty(false);setAdminBusy(false);}
  async function refresh(initial=false){
   const generation=++refreshGeneration.current;if(initial)setLoading(true);
   let authenticated:User|null=null;
