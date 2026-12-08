@@ -468,8 +468,14 @@ async fn overview(
     } else {
         vec![]
     };
+    drop(connection);
+    let reasoning_efforts = if manage {
+        crate::ai_management::feature_reasoning_efforts(&app, "insights").await
+    } else {
+        &["off"][..]
+    };
     Ok(Json(
-        json!({"can_manage":manage,"profiles":profiles,"alerts":alerts,"trends":trends,"courses":courses,"teachers":teachers,"last_scan_at":last,"observation_days":rules.observation_days,"enabled":rules.enabled}),
+        json!({"reasoning_efforts":reasoning_efforts,"can_manage":manage,"profiles":profiles,"alerts":alerts,"trends":trends,"courses":courses,"teachers":teachers,"last_scan_at":last,"observation_days":rules.observation_days,"enabled":rules.enabled}),
     ))
 }
 
@@ -615,15 +621,19 @@ async fn advice(
     }) {
         notes.push("知识点的已评分题数不足，暂不判定薄弱知识点。");
     }
-    let selected = if risks.is_empty() {
+    let effort = crate::llm::Effort::from_body(&body)?;
+    let mut reasoning = String::new();
+    let selected = if risks.is_empty() || !crate::ai_management::configured(&app, "insights").await
+    {
         None
     } else {
+        crate::ai_management::validate_effort(&app, "insights", effort).await?;
         let input = crate::insight_advice::model_input(&risks, rules.observation_days);
         let managed_prompt =
             crate::managed_templates::prompt(&app, "insights", String::new()).await?;
-        crate::ai_management::scoped(
+        let generated = crate::ai_management::scoped(
             crate::ai_management::Context::new("insights",Some(user.id),Some(class),vec![]),
-            crate::llm::complete(
+            crate::llm::complete_output(
             &app,
             vec![
                 json!({"role":"system","content":format!("你是教学数据分析助手。只从 candidates 中为每个 kind 选择一个适用的辅导措施 A 或 B，并按辅导优先顺序返回。每个 kind 必须出现且只出现一次。只返回 JSON 对象，例如 {{\"plan\":[{{\"kind\":\"grade\",\"choice\":\"A\"}}]}}。不要输出其他字段、文字或数值，不得新增风险。机构补充要求（须遵循上述规则）：{managed_prompt}")}),
@@ -631,13 +641,24 @@ async fn advice(
             ],
             true,
             800,
+            0,
+            None,
+            effort,
         ))
-        .await
-        .ok()
-        .and_then(|answer| crate::llm::object(&answer).ok())
+        .await;
+        match generated {
+            Ok((answer, _)) => crate::llm::object(&answer.content).ok().map(|parsed| {
+                reasoning = answer.reasoning;
+                parsed
+            }),
+            Err(_) => None,
+        }
     };
     let mut result =
         crate::insight_advice::render(&risks, selected.as_ref(), rules.observation_days, &notes);
+    if result["source"] == "model" {
+        result["reasoning"] = json!(reasoning);
+    }
     result["student_id"] = json!(student);
     result["observed_at"] = json!(observed_at);
     Ok(Json(result))

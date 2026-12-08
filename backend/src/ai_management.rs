@@ -72,13 +72,26 @@ pub struct SelectedModel {
 }
 
 pub async fn model(app: &App, feature: &str, provider: Option<Uuid>) -> Result<SelectedModel> {
-    let selected: Option<(Uuid,String,String,String,String,i32,bool)> = sqlx::query_as("SELECT p.id,p.name,p.base_url,p.model,p.api_key,p.timeout_seconds,p.enabled FROM ai_model_providers p WHERE p.id=COALESCE($2,(SELECT provider_id FROM ai_model_assignments WHERE feature=$1),(SELECT provider_id FROM ai_model_assignments WHERE feature='default'))")
+    let selected: Option<(Uuid,String,String,String,String,i32,bool,String,String)> = sqlx::query_as("SELECT p.id,p.name,p.base_url,p.model,p.api_key,p.timeout_seconds,p.enabled,p.protocol,p.reasoning_style FROM ai_model_providers p WHERE p.id=COALESCE($2,(SELECT provider_id FROM ai_model_assignments WHERE feature=$1),(SELECT provider_id FROM ai_model_assignments WHERE feature='default'))")
         .bind(feature).bind(provider).fetch_optional(&app.db).await?;
     let mut config = crate::settings::ai_runtime(app).await?;
-    if let Some((id, name, base_url, model, api_key, timeout_seconds, enabled)) = selected {
+    if let Some((
+        id,
+        name,
+        base_url,
+        model,
+        api_key,
+        timeout_seconds,
+        enabled,
+        protocol,
+        reasoning_style,
+    )) = selected
+    {
         if !enabled {
             return Err(bad("指定的 AI 模型服务已停用"));
         }
+        config.protocol = protocol;
+        config.reasoning_style = reasoning_style;
         config.base_url = base_url;
         config.model = model;
         config.api_key = (!api_key.is_empty()).then_some(api_key);
@@ -102,6 +115,28 @@ pub async fn model(app: &App, feature: &str, provider: Option<Uuid>) -> Result<S
 pub async fn selected(app: &App) -> Result<SelectedModel> {
     let ctx = context();
     model(app, ctx.feature, ctx.provider).await
+}
+
+pub async fn feature_reasoning_efforts(app: &App, feature: &str) -> &'static [&'static str] {
+    match model(app, feature, None).await {
+        Ok(selected) if selected.config.configured() => {
+            let cfg = &selected.config;
+            crate::llm::reasoning_efforts(&cfg.model, &cfg.base_url, &cfg.reasoning_style)
+        }
+        _ => &["off"],
+    }
+}
+
+pub async fn validate_effort(
+    app: &App,
+    feature: &str,
+    effort: Option<crate::llm::Effort>,
+) -> Result<()> {
+    if effort.is_some() {
+        let selected = model(app, feature, None).await?;
+        crate::llm::check_effort(&selected.config, effort)?;
+    }
+    Ok(())
 }
 
 pub async fn configured(app: &App, feature: &str) -> bool {
@@ -240,7 +275,14 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn management(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     crate::notifications::admin(&app, &headers).await?;
-    let providers: Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'api_key')||jsonb_build_object('api_key_configured',api_key<>'') FROM ai_model_providers p ORDER BY name,id").fetch_all(&app.db).await?;
+    let mut providers: Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'api_key')||jsonb_build_object('api_key_configured',api_key<>'') FROM ai_model_providers p ORDER BY name,id").fetch_all(&app.db).await?;
+    for provider in &mut providers {
+        provider["reasoning_efforts"] = json!(crate::llm::reasoning_efforts(
+            provider["model"].as_str().unwrap_or(""),
+            provider["base_url"].as_str().unwrap_or(""),
+            provider["reasoning_style"].as_str().unwrap_or("auto"),
+        ));
+    }
     let assignments: Vec<Value> =
         sqlx::query_scalar("SELECT to_jsonb(a) FROM ai_model_assignments a ORDER BY feature")
             .fetch_all(&app.db)
@@ -260,12 +302,22 @@ struct Provider {
     enabled: bool,
     api_key: Option<String>,
     clear_api_key: Option<bool>,
+    protocol: Option<String>,
+    reasoning_style: Option<String>,
 }
 
 impl Provider {
     fn validate(&self) -> Result<()> {
         let url = url::Url::parse(&self.base_url).map_err(|_| bad("模型服务地址无效"))?;
-        if !["http", "https"].contains(&url.scheme())
+        if self
+            .protocol
+            .as_deref()
+            .is_some_and(|v| !crate::llm::valid_protocol(v))
+            || self
+                .reasoning_style
+                .as_deref()
+                .is_some_and(|v| !crate::llm::valid_reasoning_style(v))
+            || !["http", "https"].contains(&url.scheme())
             || url.host().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
@@ -296,8 +348,8 @@ async fn create_provider(
     crate::notifications::admin(&app, &headers).await?;
     body.validate()?;
     let id = Uuid::new_v4();
-    let result=sqlx::query("INSERT INTO ai_model_providers(id,name,base_url,model,api_key,timeout_seconds,enabled) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(name) DO NOTHING")
-        .bind(id).bind(body.name.trim()).bind(body.base_url.trim_end_matches('/')).bind(body.model.trim()).bind(body.api_key.unwrap_or_default()).bind(body.timeout_seconds).bind(body.enabled).execute(&app.db).await?;
+    let result=sqlx::query("INSERT INTO ai_model_providers(id,name,base_url,model,api_key,timeout_seconds,enabled,protocol,reasoning_style) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(name) DO NOTHING")
+        .bind(id).bind(body.name.trim()).bind(body.base_url.trim_end_matches('/')).bind(body.model.trim()).bind(body.api_key.unwrap_or_default()).bind(body.timeout_seconds).bind(body.enabled).bind(body.protocol.as_deref().unwrap_or("chat_completions")).bind(body.reasoning_style.as_deref().unwrap_or("auto")).execute(&app.db).await?;
     if result.rows_affected() == 0 {
         return Err(bad("模型服务名称已存在"));
     }
@@ -334,8 +386,8 @@ async fn update_provider(
     if duplicate {
         return Err(bad("模型服务名称已存在"));
     }
-    sqlx::query("UPDATE ai_model_providers SET name=$2,base_url=$3,model=$4,api_key=$5,timeout_seconds=$6,enabled=$7,updated_at=now() WHERE id=$1")
-        .bind(id).bind(body.name.trim()).bind(body.base_url.trim_end_matches('/')).bind(body.model.trim()).bind(key).bind(body.timeout_seconds).bind(body.enabled).execute(&mut *tx).await?;
+    sqlx::query("UPDATE ai_model_providers SET name=$2,base_url=$3,model=$4,api_key=$5,timeout_seconds=$6,enabled=$7,protocol=COALESCE($8,protocol),reasoning_style=COALESCE($9,reasoning_style),updated_at=now() WHERE id=$1")
+        .bind(id).bind(body.name.trim()).bind(body.base_url.trim_end_matches('/')).bind(body.model.trim()).bind(key).bind(body.timeout_seconds).bind(body.enabled).bind(body.protocol).bind(body.reasoning_style).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -376,23 +428,30 @@ async fn test_provider(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    body: Option<Json<Value>>,
 ) -> Result<Json<Value>> {
     let user = crate::notifications::admin(&app, &headers).await?;
     let mut context = Context::new("default", Some(user.id), None, vec![]);
     context.provider = Some(id);
+    let effort = body
+        .as_ref()
+        .map_or(Ok(None), |Json(body)| crate::llm::Effort::from_body(body))?;
     let start = std::time::Instant::now();
-    scoped(
+    let (output, _) = scoped(
         context,
-        crate::llm::complete(
+        crate::llm::complete_output(
             &app,
             vec![json!({"role":"user","content":"Respond with OK."})],
             false,
             16,
+            0,
+            None,
+            effort,
         ),
     )
     .await?;
     Ok(Json(
-        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis()}),
+        json!({"ok":true,"elapsed_ms":start.elapsed().as_millis(),"reasoning":output.reasoning}),
     ))
 }
 

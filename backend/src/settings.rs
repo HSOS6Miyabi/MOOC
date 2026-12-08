@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub struct AiRuntimeConfig {
+    pub protocol: String,
+    pub reasoning_style: String,
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
@@ -70,7 +72,19 @@ pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
         .map(str::to_owned)
         .or_else(|| std::env::var("AI_API_KEY").ok())
         .filter(|value| !value.is_empty());
+    let protocol = string("protocol", "AI_API_PROTOCOL");
+    let reasoning_style = string("reasoning_style", "AI_REASONING_STYLE");
     Ok(AiRuntimeConfig {
+        protocol: if protocol.is_empty() {
+            "chat_completions".into()
+        } else {
+            protocol
+        },
+        reasoning_style: if reasoning_style.is_empty() {
+            "auto".into()
+        } else {
+            reasoning_style
+        },
         base_url: string("base_url", "AI_BASE_URL"),
         model: string("model", "AI_MODEL"),
         api_key,
@@ -101,6 +115,9 @@ async fn read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
     require_admin(&app, &headers).await?;
     let runtime = ai_runtime(&app).await?;
     Ok(Json(json!({
+        "reasoning_efforts": crate::ai_management::feature_reasoning_efforts(&app, "default").await,
+        "protocol": runtime.protocol,
+        "reasoning_style": runtime.reasoning_style,
         "base_url": runtime.base_url,
         "model": runtime.model,
         "api_key_configured": runtime.api_key.is_some(),
@@ -126,13 +143,25 @@ async fn update(
         sqlx::query_scalar("SELECT value FROM system_settings WHERE key='ai' FOR UPDATE")
             .fetch_one(&mut *tx)
             .await?;
-    let snapshot = |v: &Value| json!({"base_url_configured":v["base_url"].as_str().is_some_and(|s| !s.is_empty()),"model":v["model"],"api_key_configured":v["api_key"].as_str().is_some_and(|s| !s.is_empty()),"timeout_seconds":v["timeout_seconds"],"assistant_rate_limit_per_minute":v["assistant_rate_limit_per_minute"],"quality_max_calls_per_job":v["quality_max_calls_per_job"]});
+    let snapshot = |v: &Value| json!({"base_url_configured":v["base_url"].as_str().is_some_and(|s| !s.is_empty()),"model":v["model"],"protocol":v["protocol"],"reasoning_style":v["reasoning_style"],"api_key_configured":v["api_key"].as_str().is_some_and(|s| !s.is_empty()),"timeout_seconds":v["timeout_seconds"],"assistant_rate_limit_per_minute":v["assistant_rate_limit_per_minute"],"quality_max_calls_per_job":v["quality_max_calls_per_job"]});
     let before = snapshot(&value);
     let object = value.as_object_mut().ok_or(bad("系统配置格式无效"))?;
     if body["reset_to_environment"] == true {
         object.clear();
     }
 
+    for (key, valid) in [
+        ("protocol", crate::llm::valid_protocol as fn(&str) -> bool),
+        ("reasoning_style", crate::llm::valid_reasoning_style),
+    ] {
+        if let Some(raw) = body.get(key) {
+            let value = raw
+                .as_str()
+                .filter(|v| valid(v))
+                .ok_or(bad("模型接口配置无效"))?;
+            object.insert(key.into(), json!(value));
+        }
+    }
     if let Some(base_url) = body.get("base_url") {
         let base_url = base_url.as_str().ok_or(bad("模型服务地址无效"))?.trim();
         if base_url.len() > 2048

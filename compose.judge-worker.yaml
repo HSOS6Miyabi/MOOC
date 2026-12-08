@@ -17,6 +17,8 @@ services:
       JAVA_RUNTIME_VERSION: ${JAVA_RUNTIME_VERSION:-21.0.0}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MODEL: ${AI_MODEL:-}
+      AI_API_PROTOCOL: ${AI_API_PROTOCOL:-chat_completions}
+      AI_REASONING_STYLE: ${AI_REASONING_STYLE:-auto}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-90}
       RUST_LOG: ${RUST_LOG:-smartcourse=info,tower_http=info}
