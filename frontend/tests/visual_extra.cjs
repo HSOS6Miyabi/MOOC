@@ -471,6 +471,12 @@ async function main(){
     }));
     const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>{const label=cell.querySelector('.statistics-cell-label');return label?.textContent===cell.dataset.label&&label.getAttribute('aria-hidden')==='true'&&getComputedStyle(label).display!=='none';}),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
     check('statistics records display all fields without horizontal scrolling at '+width,cards.length===3&&cards.every(card=>card.fits&&card.rows.length>0&&card.rows.every(row=>row.grid&&row.labels&&row.fits)));
+    check('mobile attempt cards keep the full student identity readable at '+width,await attemptRow.locator('td[data-label="学生"]').evaluate(cell=>{
+     const row=cell.closest('tr'),style=getComputedStyle(row),bounds=row.getBoundingClientRect(),rect=cell.getBoundingClientRect();
+     const available=bounds.width-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-parseFloat(style.borderLeftWidth)-parseFloat(style.borderRightWidth);
+     const identity=cell.querySelectorAll('.identity-name,.identity-account');
+     return identity.length===2&&rect.width>=available-2&&[...identity].every(el=>getComputedStyle(el).whiteSpace==='normal'&&el.scrollWidth<=el.clientWidth+1);
+    }));
    }
    await teacher.setViewportSize({width:390,height:720});
    check('mobile statistics preserves accessible activity cell names',await attemptTable.getByRole('cell',{name:names.examName,exact:true}).count()>0);
@@ -633,7 +639,19 @@ async function main(){
    await teacher.getByLabel('处理方式').selectOption('start');
    await teacher.getByLabel('教师处理记录').fill('核对学习进度，安排复习。');
    await teacher.getByLabel('发送给学生的通知（可选）').fill('请复习未完成的课程并反馈学习进度。');
-   await teacher.getByRole('button',{name:'保存干预记录'}).click();
+   let releaseIntervention;
+   const interventionGate=new Promise(resolve=>{releaseIntervention=resolve;});
+   await teacher.route('**/insights/alerts/*',async route=>{
+    await interventionGate;
+    await route.continue();
+   },{times:1});
+   try{
+    await teacher.getByRole('button',{name:'保存干预记录'}).click();
+    await teacher.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='关闭详情'&&button.disabled));
+    check('intervention form cannot be edited or dismissed while saving',
+     await teacher.getByLabel('处理方式').isDisabled()&&await teacher.getByLabel('教师处理记录').isDisabled()&&
+     await teacher.getByLabel('发送给学生的通知（可选）').isDisabled()&&await teacher.getByRole('button',{name:'关闭详情'}).isDisabled());
+   }finally{releaseIntervention();}
    await teacher.getByText('干预记录已保存。',{exact:true}).waitFor();
    await snap(teacher,'27-alert-intervention',teacher.getByRole('heading',{name:'预警详情：课程完成率偏低'}));
    await tab(student,'智慧学情');
