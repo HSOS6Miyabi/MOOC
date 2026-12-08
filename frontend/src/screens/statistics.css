@@ -17,11 +17,14 @@
  .statistics-records.table-scroll tbody td { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; white-space: normal; line-height: 1.5; }
  .statistics-records tbody .statistics-cell-label { display: block; font-size: 11px; font-weight: 600; color: #526479; }
  .statistics-records tbody td:first-child,
+ .statistics-records tbody td[data-label="学生"],
  .statistics-records tbody td[data-label="最近活动"],
  .statistics-records tbody td[data-label="提交时间"],
  .statistics-records tbody td[data-label="知识点"] { grid-column: 1 / -1; }
  .statistics-records.table-scroll tbody td:first-child { font-weight: 650; padding-bottom: 8px; border-bottom: 1px solid #e0e7ef; }
  .statistics-records tbody td small { margin: 0; }
+ .statistics-records tbody td .identity-name,
+ .statistics-records tbody td .identity-account { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 }
 
 .statistics-summary {

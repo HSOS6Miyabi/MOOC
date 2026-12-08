@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {LearningEvents} from '../src/lib/learningEvents.ts';
+import {randomUuid} from '../src/lib/uuid.ts';
 
 function fixture(send) {
   const events = [];
@@ -77,4 +78,26 @@ test('activity and ranges remain bounded and cleanup saves the latest position',
   assert.equal(events[0].ranges.length, 32);
   assert.equal(events[1].last_position, 102);
   assert.deepEqual(events[1].ranges, [[100, 102]]);
+});
+
+test('learning and editor identifiers work without secure-context randomUUID', async t => {
+  const webCrypto = globalThis.crypto;
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: { getRandomValues: webCrypto.getRandomValues.bind(webCrypto) },
+  });
+  t.after(() => Object.defineProperty(globalThis, 'crypto', descriptor));
+  assert.equal(typeof crypto.randomUUID, 'undefined');
+  const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const identifiers = Array.from({ length: 1000 }, () => randomUuid());
+  assert.ok(identifiers.every(id => pattern.test(id)));
+  assert.equal(new Set(identifiers).size, identifiers.length);
+  const events = [];
+  const queue = new LearningEvents(3, async event => { events.push(event); });
+  queue.addSeconds(5);
+  await queue.flush(0);
+  assert.equal(events.length, 1);
+  assert.match(events[0].event_id, pattern);
+  assert.equal(events[0].active_seconds, 5);
 });

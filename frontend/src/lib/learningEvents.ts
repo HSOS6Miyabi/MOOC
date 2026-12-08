@@ -1,3 +1,4 @@
+import {randomUuid} from './uuid.ts';
 export type LearningEvent = {
   event_id: string;
   revision: number;
@@ -18,7 +19,7 @@ export class LearningEvents {
   private readonly send: (event: LearningEvent) => Promise<void>;
   private readonly newId: () => string;
 
-  constructor(revision: number, send: (event: LearningEvent) => Promise<void>, newId: () => string = () => crypto.randomUUID()) {
+  constructor(revision: number, send: (event: LearningEvent) => Promise<void>, newId: () => string = () => randomUuid()) {
     this.revision = revision;
     this.send = send;
     this.newId = newId;

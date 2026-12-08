@@ -78,6 +78,11 @@ async function main() {
     }
     async function rolePage(role) {
       const context = await browser.newContext(target.options);
+      if (target.name === 'desktop-chromium') {
+        await context.addInitScript(() => {
+          Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+        });
+      }
       await context.addCookies([{
         name: 'smartcourse_session',
         value: config.users[role].session,
@@ -132,7 +137,18 @@ async function main() {
       await ai.getByRole('button', { name: '关闭 AI' }).click();
       await openClass(student);
       await student.locator('.class-card').filter({ hasText: names.collectionName }).click();
+      const learningSaved = student.waitForResponse(response =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname.startsWith('/api/v1/classes/' + ids.classId + '/items/') &&
+        new URL(response.url()).pathname.endsWith('/learning') && response.ok());
       await student.getByRole('button', { name: names.lessonName, exact: true }).click();
+      const learningResponse = await learningSaved;
+      assert.match(learningResponse.request().postDataJSON().event_id,
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      if (target.name === 'desktop-chromium') {
+        assert.equal(await student.evaluate(() => typeof crypto.randomUUID), 'undefined');
+      }
+      checks.push({ name: 'learning event UUID', passed: true });
       await student.getByRole('heading', { name: names.lessonName, exact: true }).waitFor({ state: 'visible' });
       await student.getByText('已完成', { exact: true }).waitFor({ state: 'visible' });
       const comment = 'Browser compatibility discussion: ' + target.name + ' ' + Date.now();

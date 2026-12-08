@@ -1,3 +1,4 @@
+import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
 import {memo,useEffect,useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
@@ -9,7 +10,7 @@ type QuestionAttachment={id:string;name:string;media_type:string;size?:number;pr
 
 export function newQuestion(type='single'):any{
  return {
-  id:crypto.randomUUID(),type,prompt:'',points:10,topics:[],difficulty:'medium',attachments:[],
+  id:randomUuid(),type,prompt:'',points:10,topics:[],difficulty:'medium',attachments:[],
   ...(type==='single'||type==='multiple'
    ?{options:[{id:'A',text:''},{id:'B',text:''}],answer:type==='single'?'A':['A']}
    :type==='fill'
@@ -60,8 +61,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     const local=latest.current.attachment_max_mib;
     const course=classId?await request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,controller.signal):await request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,controller.signal);
     const max=Math.min(local??Infinity,course.attachment_max_mib??Infinity,course.upload_max_mib)*1024*1024;
-    let phase:'compressing'|'uploading'='uploading';
-    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':'正在上传'} ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,value=>{phase=value;if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
+    let phase:'compressing'|'checking'|'uploading'='uploading';
+    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,value=>{phase=value;if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
     if(asset.state==='processing')setAttachmentStatus(`正在处理 ${file.name}`);
     asset=await waitReady(asset,controller.signal);controller.signal.throwIfAborted();
     next=[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready}];

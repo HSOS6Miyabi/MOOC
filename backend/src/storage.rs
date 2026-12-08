@@ -295,6 +295,45 @@ impl FileStorage {
     }
 }
 
+// Bound buffered request bodies before Axum extracts their contents.
+// Multipart uploads and smaller resumable parts use independent capacity.
+static MULTIPART_BODY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+static CHUNK_BODY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
+
+fn upload_body_slots(
+    method: &axum::http::Method,
+    path: &str,
+) -> Option<&'static tokio::sync::Semaphore> {
+    if method == axum::http::Method::POST && path == "/assets" {
+        return Some(&MULTIPART_BODY_SLOTS);
+    }
+    if method == axum::http::Method::PUT {
+        let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+        if matches!(
+            parts.as_slice(),
+            ["uploads", _, "chunks", _] | ["storage", "uploads", _, "parts", _]
+        ) {
+            return Some(&CHUNK_BODY_SLOTS);
+        }
+    }
+    None
+}
+
+pub(crate) async fn upload_body_slot(
+    method: &axum::http::Method,
+    path: &str,
+) -> crate::domain::Result<Option<tokio::sync::SemaphorePermit<'static>>> {
+    let Some(slots) = upload_body_slots(method, path) else {
+        return Ok(None);
+    };
+    slots.acquire().await.map(Some).map_err(|_| {
+        crate::domain::Error(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "上传服务暂不可用".into(),
+        )
+    })
+}
+
 // Limit upload operations that can hold database connections across storage I/O.
 static UPLOAD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
 
@@ -366,6 +405,58 @@ impl Drop for LocalFile {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn buffered_upload_capacity_is_bounded_and_independent() {
+        use axum::http::Method;
+
+        let mut multipart = Vec::new();
+        for _ in 0..4 {
+            multipart.push(upload_body_slot(&Method::POST, "/assets").await.unwrap());
+        }
+        assert!(MULTIPART_BODY_SLOTS.try_acquire().is_err());
+        let mut chunks = Vec::new();
+        for _ in 0..12 {
+            chunks.push(
+                upload_body_slot(&Method::PUT, "/storage/uploads/example/parts/0")
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert!(CHUNK_BODY_SLOTS.try_acquire().is_err());
+        assert!(
+            upload_body_slot(&Method::POST, "/uploads/example/complete")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            upload_body_slot(&Method::GET, "/assets/example")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            upload_body_slot(&Method::POST, "/storage/uploads/example/parts/0")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let queued = upload_body_slot(&Method::PUT, "/uploads/example/chunks/0");
+        tokio::pin!(queued);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        chunks.pop();
+        assert!(queued.await.unwrap().is_some());
+        assert!(MULTIPART_BODY_SLOTS.try_acquire().is_err());
+        multipart.pop();
+        assert!(
+            upload_body_slot(&Method::POST, "/assets")
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 
     #[tokio::test]
     async fn upload_slots_release_capacity() {
