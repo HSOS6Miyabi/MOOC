@@ -26,7 +26,7 @@ export function parseEncodingTemplates(raw:string|null):EncodingTemplate[]{
  if(!Array.isArray(parsed))return [];
  const templates=new Map<string,EncodingTemplate>();
  for(const item of parsed){
-  if(!item||typeof item!=='object'||typeof item.name!=='string'||!item.name.trim())continue;
+  if(!item||typeof item!=='object'||typeof item.name!=='string'||!item.name.trim()||typeof item.encoder!=='string'||!['browser','server'].includes(item.method))continue;
   const template:EncodingTemplate={
    name:item.name.trim(),method:item.method,encoder:item.encoder,
    crf:integer(item.crf,0,63)?item.crf:24,effort:integer(item.effort,0,5)?item.effort:2,
