@@ -3,7 +3,7 @@ import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'luci
 import {request} from '../lib/api';
 import {useBranding} from '../lib/branding';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
-import {actionable,calendarCount,calendarFile,compareTasks,displayDate,effectiveEnd,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
+import {actionable,calendarCount,calendarFile,compareTasks,displayDate,taskSchedule,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
 import type {WorkspaceDestination} from '../lib/workspaceRoute';
 export type {WorkspaceDestination} from '../lib/workspaceRoute';
@@ -42,7 +42,7 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
   const url=URL.createObjectURL(new Blob([calendar.content],{type:'text/calendar;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download=(branding.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').trim()||'课程平台')+'-教学日程.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- const dueSoon=scopedTasks.filter(t=>{const deadlines=[time(t.closes_at),effectiveEnd(t),t.my_role==='student'?time(t.working_deadline):null];return t.published&&!['submitted','graded','closed','missed','finalizing'].includes(taskStatus(t,now))&&deadlines.some(end=>end!==null&&end>now&&end-now<=7*86400000);}).length;
+ const dueSoon=scopedTasks.filter(t=>{const {start,close,end}=taskSchedule(t);const deadlines=[close!==null&&(start===null||close>start)?close:null,end,t.my_role==='student'?time(t.working_deadline):null];return t.published&&t.roster_eligible!==false&&!['submitted','graded','closed','missed','finalizing'].includes(taskStatus(t,now))&&deadlines.some(deadline=>deadline!==null&&deadline>now&&deadline-now<=7*86400000);}).length;
  return <div className="task-workspace">
   <PageHeading eyebrow="WORKSPACE" title="事务中心" description="查看学习进度、教学待办及截止时间。"><button type="button" className="secondary" disabled={loading} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={16}/>刷新</button></PageHeading>
   <ErrorMessage message={error}/>
@@ -72,14 +72,14 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
     </>:<>
     <div className="task-list-heading"><span className="muted" role="status">共 {filtered.length} 项事务</span><span className="muted"><CalendarDays size={15}/> 本地时间</span></div>
     {filtered.length===0?<Empty>当前筛选条件下没有事务。</Empty>:<div className="task-list">{filtered.slice((visiblePage-1)*20,visiblePage*20).map(t=>{
-     const c=classes.get(t.class_id)!;const s=taskStatus(t,now);
+     const c=classes.get(t.class_id)!;const s=taskStatus(t,now),schedule=taskSchedule(t),secureStart=time(t.secure_starts_at),secureEnd=time(t.secure_ends_at);
      return <article className="task-row" key={t.id}><div className="task-info"><div className="task-tags"><span>{modeLabels[t.mode]}</span><span>{roleLabels[t.my_role]}</span><span className={'task-status task-status-'+s}>{statusLabels[s]}</span></div><h3>{t.title}</h3><p>{c.name}</p></div>
-      <dl className="task-dates"><div><dt>开放时间</dt><dd>{displayDate(t.opens_at)}</dd></div><div><dt>正常截止</dt><dd>{displayDate(t.closes_at)}</dd></div>{t.allow_late&&t.late_until&&<div><dt>迟交截止</dt><dd>{displayDate(t.late_until)}</dd></div>}{t.my_role==='student'&&t.working_deadline&&<div><dt>本次作答截止</dt><dd>{displayDate(t.working_deadline)}</dd></div>}</dl>
+      <dl className="task-dates"><div><dt>{schedule.start!==null&&schedule.start===secureStart?'安全考试开始':'开放时间'}</dt><dd>{displayDate(schedule.start)}</dd></div>{(schedule.close===null||schedule.start===null||schedule.close>schedule.start)&&<div><dt>{schedule.close!==null&&schedule.close===secureEnd?'安全考试截止':'正常截止'}</dt><dd>{displayDate(schedule.close)}</dd></div>}{t.allow_late&&schedule.end!==null&&schedule.end!==schedule.close&&<div><dt>{schedule.end===secureEnd?'安全考试截止':'迟交截止'}</dt><dd>{displayDate(schedule.end)}</dd></div>}{t.my_role==='student'&&t.working_deadline&&<div><dt>本次作答截止</dt><dd>{displayDate(t.working_deadline)}</dd></div>}</dl>
       <div className="task-result">{t.my_role==='student'?<><span>已作答 {t.attempt_count}/{t.max_attempts} 次</span><span>已提交 {t.submitted_count} 次</span></>:<><span>提交学生 {t.submitted_students} 人</span><span>待完成评分 {t.pending_grading} 份</span></>}<button type="button" className="secondary" onClick={()=>onOpen(c,{tab:'assessments',assessmentId:t.id})}>查看任务 <ArrowRight size={15}/></button></div>
      </article>;
     })}</div>}
     {filtered.length>20&&<div className="task-pagination"><button className="secondary" disabled={visiblePage<=1} onClick={()=>update({page:visiblePage-1},false)}>上一页</button><span>第 {visiblePage} / {Math.ceil(filtered.length/20)} 页</span><button className="secondary" disabled={visiblePage*20>=filtered.length} onClick={()=>update({page:visiblePage+1},false)}>下一页</button></div>}
-     <p className="muted task-help">日历包含当前筛选结果中尚未到达的开放、正常截止、迟交截止及个人作答截止时间，可导入常用日历应用。</p>
+     <p className="muted task-help">日历包含当前筛选结果中尚未到达的开放、正常截止、迟交截止、安全考试及个人作答截止时间，可导入常用日历应用。</p>
     </>}
     <p className="muted task-help">更新于 {displayDate(data.server_time)} · 已归档的教学班不计入事务。</p>
    </Panel>

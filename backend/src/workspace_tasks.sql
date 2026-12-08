@@ -5,9 +5,18 @@ WITH visible_classes AS (
     LEFT JOIN members m ON m.class_id=c.id AND m.user_id=$1 AND m.status='active'
     WHERE c.deleted_at IS NULL AND NOT c.archived AND ($2 OR m.user_id IS NOT NULL)
 ), visible_assessments AS (
-    SELECT a.id, a.class_id, a.title, a.mode, a.published, a.config, v.my_role
+    SELECT a.id, a.class_id, a.title, a.mode, a.published, a.config, v.my_role,
+           s.starts_at AS secure_starts_at, s.ends_at AS secure_ends_at,
+           (s.id IS NULL OR v.my_role <> 'student' OR EXISTS(
+               SELECT 1 FROM secure_exam_participants p WHERE p.policy_id=s.id AND p.user_id=$1
+           )) AS roster_eligible
     FROM assessments a
     JOIN visible_classes v ON v.id=a.class_id
+    LEFT JOIN LATERAL (
+        SELECT id, starts_at, ends_at FROM secure_exams
+        WHERE assessment_id=a.id AND enabled
+        ORDER BY starts_at,id LIMIT 1
+    ) s ON a.mode='exam'
     WHERE NOT a.deleted AND feature_enabled('assessments',a.class_id) AND (v.my_role <> 'student' OR a.published)
 ), attempt_summary AS (
     SELECT t.assessment_id,
@@ -47,6 +56,9 @@ SELECT jsonb_build_object(
             'opens_at', a.config->'opens_at', 'closes_at', a.config->'closes_at',
             'allow_late', COALESCE(NULLIF(a.config->'allow_late','null'::jsonb),'false'::jsonb),
             'late_until', a.config->'late_until',
+            'roster_eligible', a.roster_eligible,
+            'secure_starts_at', CASE WHEN a.roster_eligible THEN a.secure_starts_at END,
+            'secure_ends_at', CASE WHEN a.roster_eligible THEN a.secure_ends_at END,
             'max_attempts', COALESCE(NULLIF(a.config->'max_attempts','null'::jsonb),to_jsonb(CASE WHEN a.mode='exam' THEN 1 ELSE 100 END)),
             'evaluation_started', EXISTS(SELECT 1 FROM evaluation_policies e WHERE e.assessment_id=a.id AND e.state<>'draft'),
             'attempt_count', COALESCE(t.attempt_count,0),
@@ -58,5 +70,6 @@ SELECT jsonb_build_object(
             'working_deadline', CASE WHEN a.my_role='student' THEN t.working_deadline ELSE NULL END
         ) ORDER BY a.title,a.id)
         FROM visible_assessments a LEFT JOIN attempt_summary t ON t.assessment_id=a.id
+        WHERE a.roster_eligible OR COALESCE(t.attempt_count,0)>0
     ), '[]'::jsonb)
 )
