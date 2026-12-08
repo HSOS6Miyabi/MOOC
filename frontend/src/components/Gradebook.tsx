@@ -20,7 +20,7 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
   const abort=new AbortController();
   setLoading(true);setError('');setWeightedError('');setData(null);setCalculated({});
   const loadGrades=request<Data>(`/classes/${classId}/gradebook`,'GET',undefined,abort.signal);
-  const loadWeighted=canCalculate?request<{items:CalculatedStudent[]}>(`/classes/${classId}/grade-calculation`,'GET',undefined,abort.signal):Promise.resolve({items:[] as CalculatedStudent[]});
+  const loadWeighted=canCalculate?request<{items:CalculatedStudent[]}>(`/classes/${classId}/grade-calculation?view=export`,'GET',undefined,abort.signal):Promise.resolve({items:[] as CalculatedStudent[]});
   void Promise.allSettled([loadGrades,loadWeighted]).then(([grades,weighted])=>{
    if(abort.signal.aborted)return;
    if(grades.status==='fulfilled')setData(grades.value);else setError((grades.reason as Error).message);

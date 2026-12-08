@@ -250,6 +250,26 @@ def main():
         details = api("admin", "GET", f"/admin/users/{student}/details")
         check(details["profile"]["id"] == student and details["classes"][0]["id"] == classroom, "user details include teaching relationship")
         check(details["counts"]["attempts"] == 2, "user detail assessment count")
+        random_attempt = str(uuid.uuid4())
+        homework = assessments["homework"]
+        sql(f"""INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token)
+          VALUES ('{random_attempt}','{homework}','{student}','graded','[{{"id":"q","points":50}}]',45,
+          now()-interval '1 day',now()-interval '3 days','fixture');""")
+        check(api("teacher", "GET", grade_path)["items"][0]["score"] == 95.0, "highest selects normalized random paper score")
+        gradebook = api("teacher", "GET", f"/classes/{classroom}/gradebook")
+        check(gradebook["students"][0]["grades"][homework]["attempt_id"] == random_attempt, "gradebook selects normalized score")
+        stats_path = f"/classes/{classroom}/assessment-statistics?assessment_id={homework}"
+        check(next(x for x in api("teacher", "GET", stats_path)["attempts"] if x["selected"])["id"] == random_attempt, "legacy statistics selects normalized score")
+        check(api("teacher", "GET", stats_path+"&summary=true&view=attempts")["attempts"][0]["id"] == random_attempt, "paginated statistics selects normalized score")
+        sql(f"UPDATE assessments SET config=config||'{{\"score_policy\":\"latest\"}}'::jsonb WHERE id='{homework}'")
+        check(api("teacher", "GET", grade_path)["items"][0]["score"] == 90.0, "latest strategy retains chronological ordering")
+        sql(f"UPDATE assessments SET config=config-'score_policy' WHERE id='{homework}'; DELETE FROM attempts WHERE id='{random_attempt}'")
+        check(api("teacher", "GET", grade_path+"?limit=1&offset=0")["total"] == 1, "grade calculation reports total")
+        check(api("teacher", "GET", grade_path+"?limit=1&offset=1")["items"] == [], "grade pagination beyond end")
+        check(api("teacher", "GET", grade_path+"?view=export&search=Management")["items"][0]["id"] == student, "grade export filters students")
+        check(api("teacher", "GET", grade_path+"?search=nonexistent-student")["total"] == 0, "grade search excludes nonmatching students")
+        api("teacher", "GET", grade_path+"?limit=201", 400)
+        api("student", "GET", grade_path+"?view=export", 403)
         audience = {"roles": ["student"], "departments": [department], "classes": [classroom]}
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "No audience", "audience": {}})
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "Ambiguous audience", "audience": audience, "all_users": True})

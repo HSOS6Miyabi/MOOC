@@ -525,7 +525,7 @@ async function main(){
  await t.getByLabel('作业权重（%）',{exact:true}).fill('50');
  check(await t.getByRole('button',{name:'保存成绩规则',exact:true}).isDisabled(),'invalid total weight cannot be saved');
  await t.getByLabel('考试权重（%）',{exact:true}).fill('30');
- const gradeRoute='**/api/v1/classes/'+classId+'/grade-calculation';
+ const gradeRoute='**/api/v1/classes/'+classId+'/grade-calculation*';
  let rejectGradeRefresh=true;
  const gradeHandler=route=>{if(route.request().method()==='GET'&&rejectGradeRefresh){rejectGradeRefresh=false;return route.fulfill({status:503,json:{error:'Service unavailable'}});}return route.continue();};
  await t.route(gradeRoute,gradeHandler);
