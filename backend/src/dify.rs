@@ -326,16 +326,6 @@ pub async fn retrieve(app: &App, config: &Config, query: &str) -> Result<Vec<Val
     retrieval_sources(&value)
 }
 
-pub async fn chat(
-    app: &App,
-    config: &Config,
-    query: &str,
-    conversation: Uuid,
-) -> Result<(String, Vec<Value>)> {
-    let (output, sources) = chat_with_reasoning(app, config, query, conversation, None).await?;
-    Ok((output.content, sources))
-}
-
 pub async fn chat_with_reasoning(
     app: &App,
     config: &Config,
@@ -372,6 +362,7 @@ async fn test(
     let config = stored(&app, class)
         .await?
         .ok_or(bad("请先保存 Dify 配置"))?;
+    let effort = crate::llm::Effort::from_body(&body)?;
     let query = crate::domain::required(&body, "query")?;
     if config.mode == "dataset" {
         let sources = crate::ai_management::scoped(
@@ -385,10 +376,10 @@ async fn test(
     } else {
         let (answer, sources) = crate::ai_management::scoped(
             crate::ai_management::Context::new("assistant", Some(user.id), Some(class), vec![]),
-            chat(&app, &config, query, Uuid::new_v4()),
+            chat_with_reasoning(&app, &config, query, Uuid::new_v4(), effort),
         )
         .await?;
-        Ok(Json(json!({"ok":true,"answer":answer,"sources":sources})))
+        Ok(Json(json!({"ok":true,"answer":answer.content,"reasoning":answer.reasoning,"sources":sources})))
     }
 }
 

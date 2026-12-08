@@ -382,10 +382,12 @@ async fn test_provider(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    body: Option<Json<Value>>,
 ) -> Result<Json<Value>> {
     let user = crate::notifications::admin(&app, &headers).await?;
     let mut context = Context::new("default", Some(user.id), None, vec![]);
     context.provider = Some(id);
+    let effort = body.as_ref().map_or(Ok(None), |Json(body)| crate::llm::Effort::from_body(body))?;
     let start = std::time::Instant::now();
     let (output, _) = scoped(
         context,
@@ -396,7 +398,7 @@ async fn test_provider(
             16,
             0,
             None,
-            None,
+            effort,
         ),
     )
     .await?;

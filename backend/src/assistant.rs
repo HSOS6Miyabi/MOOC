@@ -247,7 +247,7 @@ async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres
     Ok(row)
 }
 async fn messages(connection: &mut sqlx::PgConnection, id: Uuid) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'reasoning',reasoning,'sources',sources,'context_count',context_count,'context',context,'created_at',created_at) FROM (SELECT * FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 24) m ORDER BY created_at,id").bind(id).fetch_all(connection).await?)
+    Ok(sqlx::query_scalar("SELECT jsonb_build_object('id',id,'role',role,'content',content,'sources',sources,'context_count',context_count,'context',context,'created_at',created_at) FROM (SELECT * FROM ai_messages WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 24) m ORDER BY created_at,id").bind(id).fetch_all(connection).await?)
 }
 #[derive(Deserialize)]
 struct ConversationList {

@@ -108,7 +108,7 @@ POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒�
 
 ## AI 与代码审阅
 
-GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除当前密钥（包括覆盖部署密钥）；reset_to_environment=true 恢复部署环境及程序默认值。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
+GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、protocol、reasoning_style、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除当前密钥（包括覆盖部署密钥）；reset_to_environment=true 恢复部署环境及程序默认值。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和带位置的 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
@@ -256,3 +256,7 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 `DELETE /api/v1/course-templates/{id}` 仅供模板所有者和系统管理员永久删除已归档模板，返回 `{"ok":true}`。已创建的教学班保持不变。
 
 `PATCH /api/v1/classes/{id}/comments/{comment}` 省略 `body` 或 `images` 时保留对应字段，显式传入空附件数组时移除附件。修改正文与附件时仅对新增附件应用当前上传限制；删除或恢复评论使用单独的 `deleted` 布尔字段。
+
+### AI 思考强度与推理内容
+
+模型生成接口接受可选的 `reasoning_effort`（`off`、`low`、`high`、`xhigh`）。助教消息和学情建议响应中的 `reasoning`、教学草稿 `context.reasoning`、代码质量报告各轮的 `reasoning` 均为独立文本字段。助教 SSE 在 `delta` 正文事件之前发送已审查的 `reasoning_delta` 事件，两类事件的 data 均为含有 `content` 字段的 JSON 对象；模型未返回推理文本或推理审查未通过时不发送推理事件。

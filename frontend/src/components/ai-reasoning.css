@@ -1,0 +1,8 @@
+.ai-reasoning{margin:.5rem 0 1rem;padding:.6rem .8rem;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 20%,transparent);border-radius:.5rem;min-width:0}
+.ai-reasoning summary{cursor:pointer;font-size:.9em;font-weight:500}
+.ai-reasoning pre{margin:.6rem 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto;font:inherit;font-size:.9em}
+.ai-effort-control{max-width:20rem}
+.ai-thinking-status{display:flex;align-items:center;gap:.5rem;font-size:.9em}
+.ai-thinking-indicator{display:inline-block;width:.65rem;height:.65rem;border-radius:50%;background:currentColor;animation:ai-thinking-pulse 1.25s ease-in-out infinite}
+@keyframes ai-thinking-pulse{0%,100%{opacity:.35}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.ai-thinking-indicator{animation:none}}

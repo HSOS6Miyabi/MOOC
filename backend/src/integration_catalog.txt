@@ -35,8 +35,8 @@ POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or ru
 GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
 GET /admin/ai-settings|Read effective model configuration without exposing secrets||
-PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer|
-POST /admin/ai-test|Test the configured AI model service||
+PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope|
+POST /admin/ai-test|Test the configured AI model service|reasoning_effort:off/low/high/xhigh|
 GET /admin/storage|List storage providers, registered logical and unique object bytes, recycled bytes and daily usage history without exposing credentials||
 POST /admin/storage|Register an S3-compatible provider|name:string!,endpoint:string!,bucket:string!,region:string!,key_prefix:string,path_style:boolean,access_key:string!,secret_key:string!,session_token:string,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
 PATCH /admin/storage/{id}|Update storage provider name, credentials and direct transfer options|name:string,access_key:string,secret_key:string,session_token:string,clear_session_token:boolean,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
@@ -45,7 +45,7 @@ POST /admin/storage/default|Change the default storage provider for new files; n
 GET /classes/{class}/construction|Read the course construction metrics and current revision||
 PATCH /classes/{class}/construction|Save course construction metrics using the current revision|credits:number!,strict:boolean!,version:integer!,records:array!|
 GET /classes/{class}/teaching-drafts|List AI-generated teaching drafts. Set page_size to paginate and use next_offset for the next request.||page_size:integer,offset:integer
-POST /classes/{class}/teaching-drafts|Generate a teaching draft for teacher review|kind:string!,instructions:string,source_ids:uuidarray|
+POST /classes/{class}/teaching-drafts|Generate a teaching draft for teacher review|kind:string!,instructions:string,source_ids:uuidarray,reasoning_effort:off/low/high/xhigh|
 POST /classes/{class}/teaching-render|Render teaching draft sections for preview|sections:array!|
 GET /classes/{class}/teaching-drafts/{draft}|Read a teaching draft and its revision||
 PATCH /classes/{class}/teaching-drafts/{draft}|Edit a draft using the current revision|title:string!,body:string!,version:integer!|
@@ -124,7 +124,7 @@ POST /attempts/{id}/import-code|Import a Java archive or source file into the sp
 GET /attempts/{id}/jobs/{job}|Read an attempt-specific judging job and permitted results||
 GET /attempts/{id}/jobs/{job}/events|Subscribe to attempt-specific judging progress over SSE||
 GET /attempts/{id}/quality|Read AI code quality reports for an authorized attempt||
-POST /attempts/{id}/quality|Queue a code quality assessment using configured scoring dimensions|question_id:string!,rounds:integer,max_calls:integer,dimensions:array!,guidelines:string|
+POST /attempts/{id}/quality|Queue a code quality assessment using configured scoring dimensions|question_id:string!,rounds:integer,max_calls:integer,dimensions:array!,guidelines:string,reasoning_effort:off/low/high/xhigh|
 POST /attempts/{id}/quality/{report}/apply|Apply the reviewed quality score to an attempt using a weight from 0 to 1|weight:number!|
 GET /assessments/{id}/similarity|Read authorized code similarity reports; summary omits report bodies||summary:boolean
 POST /assessments/{id}/similarity|Queue a similarity analysis for an assessment|threshold:number|
@@ -140,7 +140,7 @@ GET /assessments/{id}/evaluation/{target}|Read authorized evaluation details for
 POST /assessments/{id}/evaluation/reviews|Submit a rubric-based evaluation review for an authorized target|target_id:uuid!,scores:object!,comment:string|
 GET /classes/{class}/dify|Read Dify configuration and status without API key||
 PATCH /classes/{class}/dify|Configure Dify dataset or chat mode|enabled:boolean,mode:string,base_url:string,dataset_id:string,inputs:object,api_key:string,clear_api_key:boolean|
-POST /classes/{class}/dify/test|Test the saved Dify configuration|query:string|
+POST /classes/{class}/dify/test|Test the saved Dify configuration|query:string,reasoning_effort:off/low/high/xhigh|
 GET /classes/{class}/faq|List course frequently asked questions and permitted drafts||q:string,offset:integer
 POST /classes/{class}/faq|Create a FAQ answer; keep in draft until reviewed|question:string!,answer:string!,keywords:string,published:boolean!|
 POST /classes/{class}/faq/import|Bulk import FAQ entries as drafts|items:array!|
@@ -156,15 +156,15 @@ POST /classes/{class}/insights/scan|Run learning alert detection now||
 GET /classes/{class}/insights/alerts/{alert}|Read an authorized learning alert and intervention history||
 PATCH /classes/{class}/insights/alerts/{alert}|Record a learning intervention or status transition|action:string!,note:string!,student_message:string|
 POST /classes/{class}/insights/alerts/{alert}/ack|Acknowledge an alert addressed to the authenticated user||
-POST /classes/{class}/insights/advice|Generate learning advice for an authorized student|student_id:uuid!|
+POST /classes/{class}/insights/advice|Generate learning advice for an authorized student|student_id:uuid!,reasoning_effort:off/low/high/xhigh|
 GET /assistant/options|List the authenticated user's available course assistant options||
 GET /assistant/conversations|Search the authenticated user's own conversations||class_id:uuid!,q:string,offset:integer
 POST /assistant/conversations|Create a personal assistant conversation within an authorized class|class_id:uuid!,item_id:uuid,assessment_id:uuid|
 GET /assistant/conversations/{id}|Read the authenticated user's own conversation history||offset:integer
 PATCH /assistant/conversations/{id}|Rename the authenticated user's own conversation|title:string!|
 DELETE /assistant/conversations/{id}|Move the authenticated user's own conversation and messages to the recycle bin; retained until its configured expiry||
-POST /assistant/conversations/{id}/messages|Send a message to the assistant and return the audited response and source references|content:string!,context:object|
-POST /assistant/conversations/{id}/messages/stream|Send a message and stream the audited response and source references over SSE|content:string!,context:object|
+POST /assistant/conversations/{id}/messages|Send a message to the assistant and return the audited response and source references|content:string!,context:object,reasoning_effort:off/low/high/xhigh|
+POST /assistant/conversations/{id}/messages/stream|Send a message and stream the audited response and source references over SSE|content:string!,context:object,reasoning_effort:off/low/high/xhigh|
 GET /admin/runtime-settings|Read runtime configuration descriptors, current values, sources and validation constraints without exposing saved secrets||
 PATCH /admin/runtime-settings|Change selected runtime settings; first read current descriptors and validate values, confirm changes to identity or service configuration|values:object,reset:array|
 POST /admin/runtime-settings/test|Test the configured LDAP, CAS or Piston service|service:ldap/cas/piston!|
@@ -198,10 +198,10 @@ PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it
 POST /admin/smtp/test|Send a test email to the specified recipient after confirmation|to:string!,category:string|
 GET /admin/users/{user}/details|Read user profile teaching relationships and usage statistics||
 GET /admin/ai-management|Read configured model providers feature assignments and quotas without API keys||
-POST /admin/ai-providers|Create a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string|
-PATCH /admin/ai-providers/{id}|Update a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,clear_api_key:boolean|
+POST /admin/ai-providers|Create a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope|
+PATCH /admin/ai-providers/{id}|Update a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,clear_api_key:boolean,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope|
 DELETE /admin/ai-providers/{id}|Remove an unassigned AI model provider||
-POST /admin/ai-providers/{id}/test|Test the selected AI model provider||
+POST /admin/ai-providers/{id}/test|Test the selected AI model provider|reasoning_effort:off/low/high/xhigh|
 PATCH /admin/ai-assignments|Assign a provider to a feature or restore the default selection with null|feature:default/assistant/teaching/quality/insights!,provider_id:nullableuuid!|
 POST /admin/ai-quotas|Save a UTC daily quota for a role user class or course; omit both limits to remove the quota|scope:role/user/class/course!,subject:string!,requests:nullableinteger,tokens:nullableinteger|
 GET /admin/ai-usage|Read model requests and token usage for a specified period of 1 to 90 days||days:integer
