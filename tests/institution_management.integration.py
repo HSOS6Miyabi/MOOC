@@ -322,10 +322,13 @@ def main():
     bound = call("GET", f"/admin/users/{student}/identities", admin)["items"]
     check({name_dup, name_s}.issubset({i["account_name"] for i in bound}), "both local identities remain bound")
 
+    template_asset = str(uuid.uuid4())
+    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES('{template_asset}','{teacher}','template.webp','template-fixture/{template_asset}','image/webp',1,'ready'); INSERT INTO item_images(item_id,asset_id,position) VALUES('{item}','{template_asset}',0)")
     template = call("POST", "/course-templates", admin,
                     {"class_id": classroom, "name": "Institution template " + SUFFIX,
                      "description": "Reusable snapshot", "shared": True})["id"]
     check(any(x["id"] == template for x in call("GET", "/course-templates", tc)["items"]), "shared template visible to teacher")
+    check(sql(f"SELECT count(*) FROM course_template_assets WHERE template_id='{template}' AND asset_id='{template_asset}'") == "1", "template protects referenced attachment")
     sql(f"UPDATE items SET title='Source changed' WHERE id='{item}'")
     new_class = call("POST", f"/course-templates/{template}/instantiate", tc,
                      {"name": "Next class " + SUFFIX})["id"]
@@ -346,6 +349,7 @@ def main():
     check(sql(f"SELECT count(*) FROM course_templates WHERE id='{template}'") == "0", "archived template removed")
     check(sql(f"SELECT count(*) FROM course_template_assets WHERE template_id='{template}'") == "0", "deleted template releases attachment references")
     check(sql(f"SELECT count(*) FROM classes WHERE id='{new_class}'") == "1", "instantiated class retained")
+    check(sql(f"SELECT count(*) FROM item_images im JOIN items i ON i.id=im.item_id JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}' AND im.asset_id='{template_asset}'") == "1", "instantiated class retains its attachment")
 
     period = {"name": "Institution report " + SUFFIX, "starts_on": start.isoformat(),
               "ends_on": end.isoformat(), "time_zone": "UTC", "class_id": classroom}

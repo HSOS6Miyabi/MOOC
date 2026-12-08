@@ -12,7 +12,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
 $$;
 
 CREATE FUNCTION class_gradebook(class_uuid uuid, search_text text, row_offset bigint, row_limit bigint)
-RETURNS jsonb LANGUAGE sql STABLE AS $
+RETURNS jsonb LANGUAGE sql STABLE AS $$
 WITH activities AS (
     SELECT id,title,mode,config,created_at,
         assessment_max_points(questions) AS max_score

@@ -1,6 +1,6 @@
 import UserAvatar from './UserAvatar';
 import {useEffect,useRef,useState} from 'react';
-import {request} from '../lib/api';
+import {request,type ApiRequestPath} from '../lib/api';
 import {csv} from '../lib/export';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
 type Activity={id:string;title:string;mode:'homework'|'lab'|'exam';max_score:number};
@@ -24,8 +24,8 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
   setLoading(true);setError('');setWeightedError('');setData(null);setCalculated({});
   const timer=window.setTimeout(()=>{
    const suffix=query('page');
-   const loadGrades=request<Data>(`/classes/${classId}/gradebook${suffix}`,'GET',undefined,abort.signal);
-   const loadWeighted=canCalculate?request<{items:CalculatedStudent[]}>(`/classes/${classId}/grade-calculation${suffix}`,'GET',undefined,abort.signal):Promise.resolve({items:[] as CalculatedStudent[]});
+   const loadGrades=request<Data>(`/classes/${classId}/gradebook${suffix}` as ApiRequestPath,'GET',undefined,abort.signal);
+   const loadWeighted=canCalculate?request<{items:CalculatedStudent[]}>(`/classes/${classId}/grade-calculation${suffix}` as ApiRequestPath,'GET',undefined,abort.signal):Promise.resolve({items:[] as CalculatedStudent[]});
    void Promise.allSettled([loadGrades,loadWeighted]).then(([grades,weighted])=>{
     if(abort.signal.aborted)return;
     if(grades.status==='fulfilled'){
@@ -50,8 +50,8 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
   try{
    const suffix=query('export');
    const [grades,weighted]=await Promise.allSettled([
-    request<Data>(`/classes/${classId}/gradebook${suffix}`,'GET',undefined,controller.signal),
-    canCalculate?request<{items:CalculatedStudent[]}>(`/classes/${classId}/grade-calculation${suffix}`,'GET',undefined,controller.signal):Promise.resolve({items:[] as CalculatedStudent[]})
+    request<Data>(`/classes/${classId}/gradebook${suffix}` as ApiRequestPath,'GET',undefined,controller.signal),
+    canCalculate?request<{items:CalculatedStudent[]}>(`/classes/${classId}/grade-calculation${suffix}` as ApiRequestPath,'GET',undefined,controller.signal):Promise.resolve({items:[] as CalculatedStudent[]})
    ]);
    if(controller.signal.aborted)return;
    if(grades.status==='rejected')throw grades.reason;
