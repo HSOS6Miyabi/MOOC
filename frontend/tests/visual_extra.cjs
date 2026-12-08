@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(18[ab]|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(18[ab]|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -396,6 +396,14 @@ async function main(){
     await route.fulfill({status:200,json:{status:'missing'}});
    }
   };
+  async function captureCompatibility(name,target){
+   await snap(student,name,target);
+   await inspectImage(student,name+'-desktop');
+   await student.setViewportSize({width:390,height:720});
+   await target.scrollIntoViewIfNeeded();
+   await inspectImage(student,name+'-mobile');
+   await student.setViewportSize({width:1440,height:900});
+  }
   await student.route(compatibilityPath,compatibilityRoute);
   try{
    await player.evaluate(v=>{v.pause();v.dispatchEvent(new Event('error'));});
@@ -406,13 +414,13 @@ async function main(){
    const creating=student.getByRole('button',{name:'正在创建兼容任务…',exact:true});
    await creating.waitFor();
    check('compatibility request creation prevents duplicate requests',await creating.isDisabled()&&await creating.getAttribute('aria-busy')==='true');
-   await snap(student,'18a-compatibility-creating',creating);
+   await captureCompatibility('18a-compatibility-creating',creating);
    check('compatibility polling starts only after the creation response',compatibilityReads===0&&compatibilityPosts===1);
    releaseCompatibility();
    const retry=student.getByRole('button',{name:'重新生成兼容版本',exact:true});
    await retry.waitFor();
    check('missing compatibility task exits the processing state',await retry.isEnabled()&&await student.getByText('兼容视频任务已停止，请重新生成。',{exact:true}).isVisible());
-   await snap(student,'18b-compatibility-retry',retry);
+   await captureCompatibility('18b-compatibility-retry',retry);
    await retry.click();
    await retry.waitFor({state:'hidden'});
    check('retry switches to the ready compatible video',compatibilityPosts===2&&await player.getAttribute('src')===originalVideoUrl);
