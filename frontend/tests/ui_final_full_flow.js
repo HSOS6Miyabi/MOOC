@@ -554,8 +554,16 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByLabel('讨论内容').fill('Unsent discussion draft '+suffix);
   await student.getByRole('tab',{name:'作业与考试',exact:true}).click();
   await student.goBack();
+  await student.waitForURL(lessonRoute);
   await student.getByLabel('讨论内容').waitFor();
   check('browser history restores the course and its unsent discussion draft',student.url()===lessonRoute&&await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
+  await student.goForward();
+  await student.waitForURL(url=>url.searchParams.get('tab')==='assessments');
+  await student.getByRole('tab',{name:'作业与考试',exact:true,selected:true}).waitFor();
+  await student.goBack();
+  await student.waitForURL(lessonRoute);
+  await student.getByLabel('讨论内容').waitFor();
+  check('forward and back restore the same unsent discussion draft',await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
   await student.reload();
   await student.getByLabel('讨论内容').waitFor();
   check('reloading a course URL restores the discussion draft',await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);

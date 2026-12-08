@@ -76,8 +76,21 @@ async function main(){
   await page.reload();
   await page.getByRole('button',{name:'查看异常告警',exact:true}).click();
   await page.getByRole('region',{name:'异常告警表'}).waitFor();
+  const alertsUrl=page.url();
+  assert.equal(new URL(alertsUrl).searchParams.get('section'),'security');
+  assert.equal(new URL(alertsUrl).searchParams.get('security'),'alerts');
+  await page.reload();
+  await page.getByRole('region',{name:'异常告警表'}).waitFor();
+  await page.goBack();
+  await page.waitForURL(url=>url.searchParams.get('section')==='directory');
+  await page.getByRole('tab',{name:'用户与角色',selected:true}).waitFor();
+  await page.goForward();
+  await page.waitForURL(alertsUrl);
+  await page.getByRole('region',{name:'异常告警表'}).waitFor();
+  assert.equal(page.url(),alertsUrl);
   for(const [kind,label] of [['sessions','设备会话'],['tokens','API 令牌'],['logins','登录日志'],['alerts','异常告警']]){
    await page.getByRole('tab',{name:label,exact:true}).click();
+   await page.waitForURL(url=>url.searchParams.get('security')===kind);
    const query=page.getByRole('button',{name:'查询',exact:true});
    await page.getByLabel('搜索',{exact:true}).fill(username);
    await query.click();
