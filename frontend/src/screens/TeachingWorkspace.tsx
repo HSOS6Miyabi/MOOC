@@ -1,3 +1,4 @@
+import {effectiveEffort,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from '../components/AiReasoning';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import {BookOpen,ClipboardList,Download,FileText,Lightbulb,Presentation,Sparkles} from 'lucide-react';
@@ -12,8 +13,8 @@ const tools=[
  {id:'activity',name:'教学活动设计',description:'分组、项目任务、活动流程与评价',Icon:Lightbulb},
  {id:'report',name:'学情分析报告',description:'根据指定期间的班级汇总数据生成报告',Icon:FileText}
 ];
-type Draft={id:string;kind:string;title:string;body:string;version:number;applied:Record<string,unknown>|null;updated_at:string;context?:{sources?:{id:string;title:string}[];report?:{from:string;until:string;statistics:Record<string,number|null>}}};
-type Workspace={items:Draft[];sources:{id:string;title:string;collection:string}[];collections:{id:string;name:string;published:boolean;can_manage:boolean}[];configured:boolean};
+type Draft={id:string;kind:string;title:string;body:string;version:number;applied:Record<string,unknown>|null;updated_at:string;context?:{reasoning?:string;sources?:{id:string;title:string}[];report?:{from:string;until:string;statistics:Record<string,number|null>}}};
+type Workspace={reasoning_efforts?:ReasoningEffort[];items:Draft[];sources:{id:string;title:string;collection:string}[];collections:{id:string;name:string;published:boolean;can_manage:boolean}[];configured:boolean};
 const dateString=(d:Date)=>d.toISOString().slice(0,10);
 function download(name:string,content:string,type='text/plain;charset=utf-8'){
  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([content],{type}));
@@ -30,6 +31,7 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
  const endpoint='/classes/'+classId+'/teaching-drafts';
  const api=<T,>(suffix='',method='GET',body?:unknown)=>request<T>((endpoint+suffix) as ApiRequestPath,method,body);
  const [data,setData]=useState<Workspace|null>(null),[kind,setKind]=useState('lesson'),[title,setTitle]=useState(''),[instructions,setInstructions]=useState(''),[sourceIds,setSourceIds]=useState<string[]>([]),[sourceSearch,setSourceSearch]=useState(''),[from,setFrom]=useState(dateString(new Date(Date.now()-30*86400000))),[until,setUntil]=useState(dateString(new Date())),[draft,setDraft]=useState<Draft|null>(null),[saved,setSaved]=useState<Draft|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[search,setSearch]=useState(''),[filter,setFilter]=useState(''),[destination,setDestination]=useState(''),[chapter,setChapter]=useState(''),[confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState(false),[rendered,setRendered]=useState<string[]>([]);
+ const [effort,setEffort]=useState<ReasoningEffort>('off'),[generating,setGenerating]=useState(false);
  const dirty=!!draft&&!!saved&&(draft.title!==saved.title||draft.body!==saved.body);
  const editorRef=useRef<HTMLDivElement>(null),operationLock=useRef(false),navigation=useContext(NavigationGuardContext);
  const [loadError,setLoadError]=useState(''),[loading,setLoading]=useState(true);
@@ -44,7 +46,7 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
  const canLeave=()=>!operationLock.current&&(!dirty||window.confirm('当前草稿有未保存的修改，是否放弃？'));
  async function perform(action:()=>Promise<void>){if(operationLock.current)return;operationLock.current=true;setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError((e as Error).message);}finally{operationLock.current=false;setBusy(false);}}
  async function open(id:string){if(!canLeave())return;await perform(async()=>selectDraft(await api<Draft>('/'+id)));}
- async function generate(){if(readOnly||!canLeave())return;await perform(async()=>{selectDraft(await api<Draft>('','POST',{kind,title,instructions,source_ids:kind==='report'?[]:sourceIds,from,until}));await reload();setNotice('已生成草稿，请检查内容、修改并保存。');});}
+ async function generate(){if(readOnly||!canLeave())return;setGenerating(true);try{await perform(async()=>{selectDraft(await api<Draft>('','POST',{kind,title,instructions,source_ids:kind==='report'?[]:sourceIds,from,until,reasoning_effort:effectiveEffort(effort,data?.reasoning_efforts)}));await reload();setNotice('已生成草稿，请检查内容、修改并保存。');});}finally{setGenerating(false);}}
  async function save(){if(readOnly||!draft)return;await perform(async()=>{selectDraft(await api<Draft>('/'+draft.id,'PATCH',{title:draft.title,body:draft.body,version:draft.version}));await reload();setNotice('草稿已保存。');});}
  async function apply(){if(!canApply||!draft||dirty||!confirmed)return;await perform(async()=>{selectDraft(await api<Draft>('/'+draft.id+'/apply','POST',{version:draft.version,confirmed,collection_id:destination,chapter}));await reload();setNotice(draft.kind==='questions'?'题目已导入本教学班题库。':'已创建课程资源。共享集合的开放范围保持原有设置。');});}
  async function remove(){if(readOnly||!draft||!window.confirm('确定将此草稿移入回收站？'))return;await perform(async()=>{await api('/'+draft.id,'DELETE',{version:draft.version});setDraft(null);setSaved(null);await reload();setNotice('草稿已移入回收站。');});}
@@ -67,6 +69,8 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
     <label>生成要求<textarea rows={5} maxLength={4000} placeholder="教学对象、课时、难度、教学目标、重点内容或题目数量等" value={instructions} onChange={e=>setInstructions(e.target.value)} disabled={busy}/></label>
     {kind==='report'&&<><div className="form-grid"><label>报告开始日期（UTC）<input required disabled={busy} type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>报告结束日期（UTC）<input required disabled={busy} type="date" min={from} value={until} onChange={e=>setUntil(e.target.value)}/></label></div><p className="muted">自动统计只包含班级汇总数据。请勿在生成要求中填写学生个人身份信息或个人成绩。</p></>}
     {kind!=='report'&&<details className="workspace-details"><summary>选择参考资料（{sourceIds.length}/8）</summary><label>搜索参考资料<input value={sourceSearch} onChange={e=>setSourceSearch(e.target.value)}/></label><div className="workspace-checklist">{data?.sources.filter(s=>(s.title+' '+s.collection).toLowerCase().includes(sourceSearch.toLowerCase())).map(s=><label className="checkbox" key={s.id}><input type="checkbox" checked={sourceIds.includes(s.id)} disabled={busy||(!sourceIds.includes(s.id)&&sourceIds.length>=8)} onChange={e=>setSourceIds(ids=>e.target.checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>{s.title} · {s.collection}</label>)}{data?.sources.length===0&&<p className="muted">尚未关联课程资源。</p>}</div></details>}
+    <ReasoningEffortControl value={effort} options={data?.reasoning_efforts} onChange={setEffort} disabled={busy}/>
+    <ThinkingStatus active={generating}/>
     <button type="submit" disabled={busy||loading||!!loadError||!data?.configured}><Sparkles size={16}/>{busy?'正在处理…':'生成教学草稿'}</button>
    </form>
   </Panel>}
@@ -79,6 +83,7 @@ export default function TeachingWorkspace({classId,onDirtyChange,readOnly=false,
     {!draft?<Empty>生成新草稿，或选择已有草稿。</Empty>:<>
      <label>草稿标题<input maxLength={200} value={draft.title} disabled={busy||!!draft.applied||readOnly} onChange={e=>{setDraft({...draft,title:e.target.value});setConfirmed(false);}}/></label>
      <p role="status" className="muted">{draft.applied?'已应用，原始草稿保留供查看和导出。':dirty?'有未保存的修改':readOnly?'草稿已保存，可查看及导出。':'草稿已保存，可继续编辑。'}</p>
+     <ReasoningDisclosure key={draft.id} reasoning={draft.context?.reasoning}/>
      {draft.context?.report&&<details className="workspace-details" open><summary>报告原始汇总数据</summary><p>{draft.context.report.from} 至 {draft.context.report.until}（UTC）</p><div className="workspace-metrics">{Object.entries(draft.context.report.statistics).map(([key,value])=><div key={key}><small>{names[key]||key}</small><strong>{value===null?'无数据':Number(value.toFixed(2)).toLocaleString()}</strong></div>)}</div></details>}
      {!!draft.context?.sources?.length&&<p className="muted">引用资料：{draft.context.sources.map(s=>s.title).join('、')}</p>}
      {draft.kind==='questions'?<fieldset disabled={busy||!!draft.applied||readOnly} className="workspace-fieldset">{questions.map((q,i)=><div key={q.id}><QuestionEditor draftMode value={q} onChange={value=>editQuestions(questions.map((v,j)=>j===i?value:v))} onRemove={()=>editQuestions(questions.filter((_,j)=>j!==i))}/><label>参考解析与评分要点<textarea rows={3} value={q.explanation||''} onChange={e=>editQuestions(questions.map((v,j)=>j===i?{...v,explanation:e.target.value}:v))}/></label></div>)}<button className="secondary" type="button" disabled={questions.length>=30} onClick={()=>editQuestions([...questions,newQuestion()])}>添加题目</button></fieldset>:<>

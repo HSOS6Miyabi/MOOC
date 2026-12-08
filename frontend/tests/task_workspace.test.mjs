@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {csvText} from '../src/lib/export.ts';
 import {taskStatus,actionable,compareTasks,effectiveEnd,calendarFile,time} from '../src/lib/taskWorkspace.ts';
 
 const now=Date.parse('2026-12-05T04:00:00Z'),at=n=>new Date(now+n*60000).toISOString();
@@ -51,4 +52,14 @@ test('calendar UTC, escaped text, UTF-8 folding, excludes past and drafts',()=>{
  assert.equal((unfolded.match(/BEGIN:VEVENT/g)||[]).length,3);
  assert(content.split('\r\n').every(line=>Buffer.byteLength(line,'utf8')<=75));
  assert.equal(calendarFile([{...task,closes_at:at(0)}],classes,now).count,0);
+});
+
+test('CSV exports quote fields, keep numeric values and treat formula-like text literally',()=>{
+ const cells=['姓名','含"引号",逗号','普通\n换行',null,-2,0,'=1+1','  +1+1','\t普通文本','\n@value','\ufeff-1','＝1+1','＋1','＠value','－1','安全文本'];
+ const output=csvText(['列'],[cells]);
+ assert.equal(output,'\ufeff"列"\r\n'+[
+  '"姓名"','"含""引号"",逗号"','"普通\n换行"','""','"-2"','"0"',
+  '"\'=1+1"','"\'  +1+1"','"\'\t普通文本"','"\'\n@value"','"\'\ufeff-1"',
+  '"\'＝1+1"','"\'＋1"','"\'＠value"','"\'－1"','"安全文本"'
+ ].join(','));
 });

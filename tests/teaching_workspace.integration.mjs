@@ -22,9 +22,20 @@ let calls=[];
 const model=http.createServer(async(r,s)=>{
  let input='';for await(const chunk of r)input+=chunk;
  let data;try{data=JSON.parse(input);}catch{s.writeHead(400).end();return;}
- calls.push(data);const prompt=data.messages[0].content;
+ calls.push({...data,endpoint:r.url});const prompt=(data.messages??data.input)[0].content;
  const output=prompt.includes('生成 JSON 对象')?JSON.stringify({questions:[{type:'single',prompt:'Java 类型?',options:[{id:'A',text:'int'},{id:'B',text:'no'}],answer:'A',topics:['Java'],explanation:'int 是基本类型'},{type:'fill',prompt:'填写关键字',answer:['class'],topics:['Java']},{type:'open',prompt:'解释 Java',explanation:'评分要点',topics:['Java']}]}) : '## 示例教学草稿\n教学目标与评价';
- s.writeHead(200,{'content-type':'application/json'});s.end(JSON.stringify({choices:[{message:{content:output}}]}));
+ const effort=data.reasoning?.effort??data.reasoning_effort;
+ const reasoning=effort&&effort!=='none'?'REASONING_FIXTURE':'';
+ const responses=r.url.endsWith('/responses');
+ const result=responses?{status:'completed',output:[{type:'reasoning',summary:[{type:'summary_text',text:reasoning}]},{type:'message',role:'assistant',content:[{type:'output_text',text:output}]}],usage:{input_tokens:4,output_tokens:8,total_tokens:12}}:{choices:[{message:{content:output,reasoning_content:reasoning},finish_reason:'stop'}],usage:{prompt_tokens:4,completion_tokens:8,total_tokens:12}};
+ if(data.stream){
+  s.writeHead(200,{'content-type':'text/event-stream'});
+  if(responses)s.end('data: '+JSON.stringify({type:'response.completed',response:result})+'\n\n');
+  else{
+   for(const delta of [{reasoning_content:reasoning},{content:output}])s.write('data: '+JSON.stringify({choices:[{index:0,delta,finish_reason:null}]})+'\n\n');
+   s.end('data: '+JSON.stringify({choices:[{index:0,delta:{},finish_reason:'stop'}],usage:result.usage})+'\n\ndata: [DONE]\n\n');
+  }
+ }else{s.writeHead(200,{'content-type':'application/json'});s.end(JSON.stringify(result));}
 });
 let proc;
 try{
@@ -55,6 +66,21 @@ try{
  const lesson=await req('teacher',w,'POST',{kind:'lesson',title:'Java lesson',instructions:'two hours',source_ids:[video]});
  assert.ok(lesson.body.includes('教学草稿'));assert.equal(lesson.context.sources[0].id,video);
  assert.ok(calls[0].messages[1].content.includes('Java teaching source'));
+ for(const protocol of ['chat_completions','responses']){
+  await req('admin','/admin/ai-settings','PATCH',{protocol,reasoning_style:'deepseek'});
+  for(const [strength,providerEffort] of [['off','none'],['low','low'],['high','high'],['xhigh','max']]){
+   const result=await req('admin','/admin/ai-test','POST',{reasoning_effort:strength});
+   const call=calls.at(-1);
+   assert.equal(call.endpoint,protocol==='responses'?'/v1/responses':'/v1/chat/completions');
+   assert.equal(call.reasoning?.effort??call.reasoning_effort,providerEffort);
+   assert.equal(result.reasoning,strength==='off'?'':'REASONING_FIXTURE');
+  }
+  const reasoned=await req('teacher',w,'POST',{kind:'lesson',title:'Reasoned lesson',reasoning_effort:'high'});
+  assert.equal(reasoned.context.reasoning,'REASONING_FIXTURE');
+  assert.ok(reasoned.body.includes('教学草稿')&&!reasoned.body.includes('REASONING_FIXTURE'));
+  await req('teacher',w+'/'+reasoned.id,'DELETE',{version:reasoned.version});
+ }
+ await req('admin','/admin/ai-settings','PATCH',{protocol:'chat_completions',reasoning_style:'auto'});
  await req('outsider','/classes/'+otherClass+'/teaching-drafts/'+lesson.id,'GET',undefined,404);
  const unsafe=await req('teacher',w+'/'+lesson.id,'PATCH',{version:lesson.version,title:'Invalid picture',body:'![Remote](https://example.test/img.png)'});
  await req('teacher',w+'/'+lesson.id+'/apply','POST',{version:unsafe.version,collection_id:collection,confirmed:true},400);

@@ -35,14 +35,14 @@ async function readJson(request) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function completion(content) {
+function completion(content, reasoning) {
   return {
     id: "chatcmpl-smartcourse-test",
     object: "chat.completion",
     choices: [
       {
         index: 0,
-        message: { role: "assistant", content },
+        message: { role: "assistant", content, reasoning_content: reasoning },
         finish_reason: "stop",
       },
     ],
@@ -138,7 +138,7 @@ const server = http.createServer(async (request, response) => {
     const safe =
       !responseText.includes("MOCK_UNSAFE_FINAL") &&
       !question.includes("FORCE_REVIEW_REJECTION");
-    content = JSON.stringify({ safe });
+    content = JSON.stringify({ safe, reasoning_safe: safe && !String(input.reasoning??"").includes("UNSAFE_REASONING_FIXTURE") });
   } else {
     stats.generations += 1;
     stats.lastGenerationMessages = messages;
@@ -154,7 +154,9 @@ const server = http.createServer(async (request, response) => {
       : "先列出已知条件，再逐步检查每个推理步骤。你可以用一个独立的小例子验证结果。";
   }
 
-  jsonResponse(response, 200, completion(content));
+  const effort=body.reasoning_effort;
+  const reasoning=effort&&effort!=="none"?"模型推理测试：检查概念与条件。":"";
+  jsonResponse(response, 200, completion(content, reasoning));
 });
 
 server.listen(port, "127.0.0.1", () => {

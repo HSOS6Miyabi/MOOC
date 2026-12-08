@@ -4,6 +4,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {csv} from '../lib/export';
 import {LatestRequest} from '../lib/latestRequest';
+import {useNavigationProtection} from '../lib/navigationGuard';
 import {readUserImport,importHeaders,type ImportRow} from '../lib/userImport';
 import Modal from './Modal';
 import {Panel,Empty,ErrorMessage} from './ui';
@@ -25,8 +26,8 @@ function label(entry:Entry,items:Entry[]):string{
  for(let i=0;i<5&&parent;i++){const value=items.find(x=>x.id===parent);if(!value)break;names.unshift(value.name);parent=value.parent_id;}
  return names.join(' / ');
 }
-function SelectEntry({items,value,onChange,title,empty='未指定',required=false,allItems=items}:{items:Entry[];value:string;onChange:(value:string)=>void;title:string;empty?:string;required?:boolean;allItems?:Entry[]}){
- return <label>{title}<select aria-label={title} value={value} required={required} onChange={e=>onChange(e.target.value)}><option value="">{empty}</option>{items.map(item=><option value={item.id} key={item.id}>{label(item,allItems)}</option>)}</select></label>;
+function SelectEntry({items,value,onChange,title,empty='未指定',required=false,disabled=false,allItems=items}:{items:Entry[];value:string;onChange:(value:string)=>void;title:string;empty?:string;required?:boolean;disabled?:boolean;allItems?:Entry[]}){
+ return <label>{title}<select aria-label={title} value={value} required={required} disabled={disabled} onChange={e=>onChange(e.target.value)}><option value="">{empty}</option>{items.map(item=><option value={item.id} key={item.id}>{label(item,allItems)}</option>)}</select></label>;
 }
 function useMutation(onDone:()=>void){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -120,18 +121,20 @@ export function ClassAcademicSettings({classroom,owner,onChange,onBack}:{classro
  const metadata=useMutation(()=>{setNotice('教学周期及组织机构已保存。');onChange();});
  const deletion=useMutation(onBack);
  const lifecycle=useMutation(()=>{setDialog(null);setNotice(dialog==='copy'?'教学班已复制。':'所有权已转移。');onChange();});
+ const busy=metadata.busy||deletion.busy||lifecycle.busy;
+ useNavigationProtection(false,'教学班设置正在保存，请稍候。',busy);
  return <Panel title="组织机构、教学周期与教学班管理">
-  <form onSubmit={e=>{e.preventDefault();void metadata.submit('/classes/'+classroom.id+'/academic' as ApiRequestPath,{organization_id:organization||null,period_id:period||null});}}>
-   <div className="form-grid"><SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization}/><SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} allItems={catalog.data.periods} value={period} onChange={setPeriod}/></div>
-   <button type="submit" disabled={metadata.busy||catalog.loading}>保存教学周期及组织机构</button>
+  <form onSubmit={e=>{e.preventDefault();if(busy)return;void metadata.submit('/classes/'+classroom.id+'/academic' as ApiRequestPath,{organization_id:organization||null,period_id:period||null});}}>
+   <div className="form-grid"><SelectEntry title="所属组织机构" items={catalog.data.organizations} value={organization} onChange={setOrganization} disabled={busy}/><SelectEntry title="学期" items={catalog.data.periods.filter(x=>x.kind==='term')} allItems={catalog.data.periods} value={period} onChange={setPeriod} disabled={busy}/></div>
+   <button type="submit" disabled={busy||catalog.loading}>保存教学周期及组织机构</button>
   </form><ErrorMessage message={catalog.error||metadata.error||(!dialog?lifecycle.error:'')}/>{notice&&<p className="notice" role="status">{notice}</p>}
-  <div className="section-actions"><p className="muted">复制教学班时保留共享集合的关联、题库、活动草稿及教学配置。</p><div className="actions"><button className="secondary" disabled={lifecycle.busy} onClick={()=>{lifecycle.clearError();setName(classroom.name+'（副本）');setCopyPeriod('');setDialog('copy');}}>复制教学班</button>{owner&&<button className="secondary" disabled={lifecycle.busy} onClick={()=>{lifecycle.clearError();setUsername('');setDialog('transfer');}}>转移所有权</button>}</div></div>
+  <div className="section-actions"><p className="muted">复制教学班时保留共享集合的关联、题库、活动草稿及教学配置。</p><div className="actions"><button className="secondary" disabled={busy} onClick={()=>{lifecycle.clearError();setName(classroom.name+'（副本）');setCopyPeriod('');setDialog('copy');}}>复制教学班</button>{owner&&<button className="secondary" disabled={busy} onClick={()=>{lifecycle.clearError();setUsername('');setDialog('transfer');}}>转移所有权</button>}</div></div>
   {dialog&&<Modal title={dialog==='copy'?'复制教学班':'转移教学班所有权'} onDismiss={()=>{if(!lifecycle.busy)setDialog(null);}}><form className="dialog" onSubmit={e=>{e.preventDefault();if(dialog==='copy')void lifecycle.submit('/classes/'+classroom.id+'/copy' as ApiRequestPath,{name,period_id:copyPeriod||null});else if(window.confirm('确认将教学班所有权转移给 '+username+'？'))void lifecycle.submit('/classes/'+classroom.id+'/transfer' as ApiRequestPath,{username});}}>
    <h2>{dialog==='copy'?'复制教学班':'转移教学班所有权'}</h2>
    {dialog==='copy'?<><label>新教学班名称<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label><SelectEntry title="新学期" items={catalog.data.periods.filter(x=>x.kind==='term')} allItems={catalog.data.periods} value={copyPeriod} onChange={setCopyPeriod}/><p className="muted">共享课程和资料继续使用原集合，作业与考试为独立草稿，原学生、学习记录与成绩不会复制。请在新教学班中重新安排开放时间。</p></>:<><label>新负责人账号<input required maxLength={250} value={username} onChange={e=>setUsername(e.target.value)}/></label><p className="muted">转移后原负责人保留协作教师身份。</p></>}
    <ErrorMessage message={lifecycle.error}/><Buttons busy={lifecycle.busy} onClose={()=>setDialog(null)} submitLabel={dialog==='copy'?'创建副本':'确认转移'}/>
   </form></Modal>}
-  {owner&&<div className="section-actions"><p className="muted">删除教学班后，成员暂时无法访问。可在回收站恢复，期满自动清理。</p><button type="button" className="secondary" disabled={deletion.busy||lifecycle.busy} onClick={()=>{if(window.confirm('确认将“'+classroom.name+'”移入回收站？'))void deletion.submit('/classes/'+classroom.id+'/delete' as ApiRequestPath,{});}}>{deletion.busy?'正在删除…':'移入回收站'}</button></div>}
+  {owner&&<div className="section-actions"><p className="muted">删除教学班后，成员暂时无法访问。可在回收站恢复，期满自动清理。</p><button type="button" className="secondary" disabled={busy} onClick={()=>{if(!busy&&window.confirm('确认将“'+classroom.name+'”移入回收站？'))void deletion.submit('/classes/'+classroom.id+'/delete' as ApiRequestPath,{});}}>{deletion.busy?'正在删除…':'移入回收站'}</button></div>}
   <ErrorMessage message={deletion.error}/>
  </Panel>;
 }

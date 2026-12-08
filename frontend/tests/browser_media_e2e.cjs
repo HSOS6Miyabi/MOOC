@@ -316,7 +316,8 @@ async function main() {
         type: 'video/mp4',
         lastModified: 1700000000002,
       });
-      const key = 'smartcourse-upload:' + JSON.stringify([chunkedFile.name, chunkedFile.size, chunkedFile.lastModified]);
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await chunkedFile.arrayBuffer())), value => value.toString(16).padStart(2, '0')).join('');
+      const key = 'smartcourse-upload-v2:' + JSON.stringify([chunkedFile.name, chunkedFile.size, digest, null]);
       const firstController = new AbortController();
       const firstRequests = [];
       globalThis.fetch = (input, init) => {

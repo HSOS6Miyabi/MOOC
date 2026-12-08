@@ -130,7 +130,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   let asset=sourceAsset;
   if(!asset){
    setStatus('正在上传并保留原视频');
-   asset=await upload(file,false,setProgress,signal);
+   asset=await upload(file,false,setProgress,signal,undefined,undefined,phase=>setStatus(phase==='checking'?'正在校验原视频':phase==='compressing'?'正在压缩原视频':'正在上传并保留原视频'));
   }
   while(asset.state==='processing'){
    setStatus('正在读取原视频信息');
@@ -162,7 +162,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,controller.signal);
    if(!optimize||file.size>policy.upload_max_mib*1024*1024){
     setStatus(file.size>policy.upload_max_mib*1024*1024?'正在压缩视频以满足上传限制':'正在上传视频');
-    asset=await upload(file,false,setProgress,controller.signal);
+    asset=await upload(file,false,setProgress,controller.signal,undefined,undefined,phase=>setStatus(phase==='checking'?'正在校验视频':phase==='compressing'?'正在压缩视频以满足上传限制':'正在上传视频'));
    }else if(method==='browser'){
     original=await readySource(controller.signal);
     check(controller.signal);
@@ -171,7 +171,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     const encoded=await encodeVideoInWorkspace(file,crf,effort,setProgress,controller.signal);
     check(controller.signal);
     setStatus('正在上传优化版本');
-    asset=await upload(encoded,false,setProgress,controller.signal);
+    asset=await upload(encoded,false,setProgress,controller.signal,undefined,undefined,phase=>setStatus(phase==='checking'?'正在校验优化版本':phase==='compressing'?'正在压缩优化版本':'正在上传优化版本'));
     await request(`/assets/${asset.id}/original`,'POST',{source_asset_id:original.id},controller.signal);
    }else{
     original=await readySource(controller.signal);

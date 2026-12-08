@@ -44,7 +44,7 @@ async fn reports(
         .await?
         .quality_max_calls_per_job;
     Ok(Json(
-        json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap}),
+        json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap,"reasoning_efforts":crate::ai_management::feature_reasoning_efforts(&app,"quality").await}),
     ))
 }
 async fn enqueue(
@@ -61,6 +61,8 @@ async fn enqueue(
     if !crate::ai_management::configured(&app, "quality").await {
         return Err(bad("尚未配置 AI 服务"));
     }
+    let effort = llm::Effort::from_body(&body)?;
+    crate::ai_management::validate_effort(&app, "quality", effort).await?;
     let question = crate::domain::required(&body, "question_id")?;
     let questions: Value = row.get("questions");
     if !questions
@@ -90,7 +92,7 @@ async fn enqueue(
     }
     let job = Uuid::new_v4();
     let class: Uuid = row.get("class_id");
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'quality',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":question,"rounds":rounds,"dimensions":dimensions,"guidelines":guidelines,"max_calls":max_calls})).bind(user.id).bind(class).execute(&app.db).await?;
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'quality',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":question,"rounds":rounds,"dimensions":dimensions,"guidelines":guidelines,"max_calls":max_calls,"reasoning_effort":effort.map(llm::Effort::as_str)})).bind(user.id).bind(class).execute(&app.db).await?;
     Ok(Json(json!({"job_id":job})))
 }
 async fn apply(
@@ -311,10 +313,15 @@ async fn execute_scoped(
     let model_priority = runtime.number("QUALITY_MODEL_PRIORITY") as i32;
     let mut call_count = 0u64;
     let mut rounds = vec![];
+    let effort = if payload["reasoning_effort"].is_null() {
+        None
+    } else {
+        llm::Effort::from_body(payload).map_err(|e| anyhow::anyhow!(e.1))?
+    };
     for _ in 0..payload["rounds"].as_u64().unwrap_or(1) {
         anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
         call_count += 1;
-        let (first, first_id) = llm::complete_tracked(
+        let (first, first_id) = llm::complete_output(
             app,
             vec![
                 json!({"role":"system","content":system}),
@@ -324,9 +331,12 @@ async fn execute_scoped(
             2600,
             model_priority,
             None,
+            effort,
         )
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
+        let mut reasoning = first.reasoning;
+        let first = first.content;
         let structured = parse_structured(&first, dimensions);
         let parsed_text = parse(&first, dimensions);
         let mut scores = structured
@@ -336,7 +346,7 @@ async fn execute_scoped(
         if scores.is_none() {
             anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
             call_count += 1;
-            let (fixed, _) = llm::complete_tracked(
+            let (fixed, _) = llm::complete_output(
                 app,
                 vec![
                     json!({"role":"system","content":system}),
@@ -348,10 +358,17 @@ async fn execute_scoped(
                 200,
                 model_priority,
                 Some(first_id),
+                effort,
             )
             .await
             .map_err(|e| anyhow::anyhow!(e.1))?;
-            scores = parse(&fixed, dimensions);
+            if !fixed.reasoning.is_empty() {
+                if !reasoning.is_empty() {
+                    reasoning.push('\n');
+                }
+                reasoning.push_str(&fixed.reasoning);
+            }
+            scores = parse(&fixed.content, dimensions);
         }
         let scores = scores.ok_or_else(|| anyhow::anyhow!("模型评分格式无效"))?;
         let comment = if let Some((comment, _)) = structured {
@@ -368,7 +385,7 @@ async fn execute_scoped(
             first
         };
         let score = scores.iter().sum::<f64>();
-        rounds.push(json!({"comment":comment,"scores":scores,"score":score}));
+        rounds.push(json!({"comment":comment,"scores":scores,"score":score,"reasoning":reasoning}));
     }
     let mut sorted: Vec<f64> = rounds
         .iter()

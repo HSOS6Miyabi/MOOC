@@ -265,10 +265,10 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
             upstream_error("Dify 响应格式无效")
         })?;
         if endpoint == "/chat-messages" {
-            if !value["answer"]
-                .as_str()
-                .is_some_and(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
-            {
+            if !value["answer"].as_str().is_some_and(|answer| {
+                let output = crate::llm::split_reasoning(answer);
+                !output.content.trim().is_empty() && output.content.len() <= 48_000
+            }) {
                 error_code = Some("empty_answer");
                 return Err(upstream_error("Dify 未返回有效答案"));
             }
@@ -326,19 +326,49 @@ pub async fn retrieve(app: &App, config: &Config, query: &str) -> Result<Vec<Val
     retrieval_sources(&value)
 }
 
-pub async fn chat(
+impl Config {
+    pub fn reasoning_efforts(&self) -> &'static [&'static str] {
+        if self.mode == "chat" && self.inputs.get("reasoning_effort").is_some() {
+            &["off", "low", "high", "xhigh"]
+        } else {
+            &["off"]
+        }
+    }
+
+    pub fn validate_effort(&self, effort: Option<crate::llm::Effort>) -> Result<()> {
+        if effort.is_some_and(|e| !self.reasoning_efforts().contains(&e.as_str())) {
+            return Err(bad("当前 Dify 应用未配置思考强度输入变量"));
+        }
+        Ok(())
+    }
+}
+
+pub async fn chat_with_reasoning(
     app: &App,
     config: &Config,
     query: &str,
     conversation: Uuid,
-) -> Result<(String, Vec<Value>)> {
-    let value = call(app, config, "/chat-messages", json!({"query":query,"inputs":config.inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
+    effort: Option<crate::llm::Effort>,
+) -> Result<(crate::llm::ModelOutput, Vec<Value>)> {
+    config.validate_effort(effort)?;
+    let mut inputs = config.inputs.clone();
+    if let Some(effort) = effort.filter(|_| inputs.get("reasoning_effort").is_some()) {
+        inputs["reasoning_effort"] = json!(effort.as_str());
+    }
+    let value = call(app, config, "/chat-messages", json!({"query":query,"inputs":inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
     let answer = value["answer"]
         .as_str()
-        .filter(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
+        .filter(|answer| !answer.trim().is_empty())
         .ok_or_else(|| upstream_error("Dify 未返回有效答案"))?;
     let sources = value["metadata"]["retriever_resources"].as_array().map(|items| items.iter().take(8).enumerate().map(|(index,item)| json!({"item_id":format!("dify:{}",index),"title":clipped(&item["document_name"],200),"location":"Dify 知识库","excerpt":clipped(&item["content"],180)})).collect::<Vec<Value>>()).unwrap_or_default();
-    Ok((answer.to_owned(), sources))
+    let mut output = crate::llm::split_reasoning(answer);
+    if output.reasoning.is_empty() {
+        output.reasoning = value["reasoning_content"].as_str().unwrap_or("").to_owned();
+    }
+    if output.content.is_empty() {
+        return Err(upstream_error("Dify 未返回有效答案"));
+    }
+    Ok((output, sources))
 }
 
 async fn test(
@@ -352,6 +382,7 @@ async fn test(
     let config = stored(&app, class)
         .await?
         .ok_or(bad("请先保存 Dify 配置"))?;
+    let effort = crate::llm::Effort::from_body(&body)?;
     let query = crate::domain::required(&body, "query")?;
     if config.mode == "dataset" {
         let sources = crate::ai_management::scoped(
@@ -365,10 +396,12 @@ async fn test(
     } else {
         let (answer, sources) = crate::ai_management::scoped(
             crate::ai_management::Context::new("assistant", Some(user.id), Some(class), vec![]),
-            chat(&app, &config, query, Uuid::new_v4()),
+            chat_with_reasoning(&app, &config, query, Uuid::new_v4(), effort),
         )
         .await?;
-        Ok(Json(json!({"ok":true,"answer":answer,"sources":sources})))
+        Ok(Json(
+            json!({"ok":true,"answer":answer.content,"reasoning":answer.reasoning,"sources":sources}),
+        ))
     }
 }
 

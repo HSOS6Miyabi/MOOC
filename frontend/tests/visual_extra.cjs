@@ -42,11 +42,11 @@ async function main(){
   await page.setViewportSize({width:1440,height:900});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' desktop');await desktop(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
+  if(/^(24a|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-desktop');
   await page.setViewportSize({width:390,height:720});
   if(target)await target.scrollIntoViewIfNeeded();
   await geometry(page,name+' mobile');await mobile(page,name);
-  if(/^(26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
+  if(/^(24a|26[ac]|29[abc]|30[ab]|31[abc]|32[abc])-/.test(name))await inspectImage(page,name+'-mobile');
   await page.setViewportSize({width:1440,height:900});
  }
  async function sourceResources(page){
@@ -568,6 +568,12 @@ async function main(){
     }));
     const cards=await teacher.locator('.statistics-records').evaluateAll(wrappers=>wrappers.map(wrapper=>({name:wrapper.querySelector('table').getAttribute('aria-label'),fits:wrapper.scrollWidth<=wrapper.clientWidth+1,rows:[...wrapper.querySelectorAll('tbody tr')].map(row=>({cells:row.cells.length,grid:getComputedStyle(row).display==='grid',labels:[...row.cells].every(cell=>{const label=cell.querySelector('.statistics-cell-label');return label?.textContent===cell.dataset.label&&label.getAttribute('aria-hidden')==='true'&&getComputedStyle(label).display!=='none';}),fits:[...row.cells].every(cell=>{const c=cell.getBoundingClientRect(),r=row.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&cell.scrollWidth<=cell.clientWidth+1;})}))})));
     check('statistics records display all fields without horizontal scrolling at '+width,cards.length===3&&cards.every(card=>card.fits&&card.rows.length>0&&card.rows.every(row=>row.grid&&row.labels&&row.fits)));
+    check('mobile attempt cards keep the full student identity readable at '+width,await attemptRow.locator('td[data-label="学生"]').evaluate(cell=>{
+     const row=cell.closest('tr'),style=getComputedStyle(row),bounds=row.getBoundingClientRect(),rect=cell.getBoundingClientRect();
+     const available=bounds.width-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-parseFloat(style.borderLeftWidth)-parseFloat(style.borderRightWidth);
+     const identity=cell.querySelectorAll('.identity-name,.identity-account');
+     return identity.length===2&&rect.width>=available-2&&[...identity].every(el=>getComputedStyle(el).whiteSpace==='normal'&&el.scrollWidth<=el.clientWidth+1);
+    }));
    }
    await teacher.setViewportSize({width:390,height:720});
    check('mobile statistics preserves accessible activity cell names',await attemptTable.getByRole('cell',{name:names.examName,exact:true}).count()>0);
@@ -624,8 +630,25 @@ async function main(){
    await teacher.getByLabel('清除已有密钥（须停用）').check();
    await teacher.getByRole('button',{name:'保存 Dify 配置'}).click();
    await teacher.getByText('Dify 配置已保存。',{exact:true}).waitFor();
+   const failOverview=route=>route.fulfill({status:503,json:{error:'学情数据暂时不可用'}});
+   const failRules=route=>route.fulfill({status:503,json:{error:'预警规则暂时不可用'}});
+   await teacher.route('**/insights',failOverview);
+   await teacher.route('**/insights/rules',failRules);
    await tab(teacher,'智慧学情');
+   await teacher.getByText('学情数据暂时不可用',{exact:true}).waitFor();
+   check('failed initial insight request has a retry action and no false loading state',await teacher.getByRole('button',{name:'重新加载'}).isEnabled()&&await teacher.getByText('暂时无法读取学情数据。',{exact:true}).isVisible()&&await teacher.getByText('正在读取学情数据…',{exact:true}).count()===0);
+   await teacher.unroute('**/insights',failOverview);
+   await snap(teacher,'24a-insight-load-failed');
+   await teacher.getByRole('button',{name:'重新加载'}).click();
    await teacher.getByRole('heading',{name:'班级学情报告'}).waitFor();
+   await teacher.route('**/insights',route=>route.fulfill({status:503,json:{error:'学情刷新暂时失败'}}),{times:1});
+   await teacher.getByRole('button',{name:'刷新学情',exact:true}).click();
+   await teacher.getByText('学情刷新暂时失败',{exact:true}).waitFor();
+   check('temporary refresh failure keeps the last successful report',await teacher.getByRole('heading',{name:'班级学情报告'}).isVisible()&&await teacher.getByText('当前显示上次成功读取的数据。',{exact:true}).isVisible());
+   await teacher.getByRole('button',{name:'刷新学情',exact:true}).click();
+   await teacher.getByText('当前显示上次成功读取的数据。',{exact:true}).waitFor({state:'hidden'});
+   await teacher.getByRole('button',{name:'刷新学情',exact:true}).waitFor();
+   check('successful refresh removes the previous refresh error',await teacher.getByText('学情刷新暂时失败',{exact:true}).count()===0);
    await snap(teacher,'24-learning-insights');
    await teacher.setViewportSize({width:390,height:720});
    const profileAction=teacher.getByRole('button',{name:'查看画像'}).first();
@@ -639,7 +662,21 @@ async function main(){
    await teacher.getByRole('heading',{name:'教师教学活动画像'}).waitFor();
    await snap(teacher,'25-course-teacher-profiles');
    await tab(teacher,'预警规则');
-   await teacher.getByLabel('启用自动学情预警').check();
+   await teacher.getByText('预警规则暂时不可用',{exact:true}).waitFor();
+   check('failed rule request provides an independent retry action',await teacher.getByRole('button',{name:'重新读取预警规则'}).isEnabled()&&await teacher.getByText('正在读取规则…',{exact:true}).count()===0);
+   await teacher.unroute('**/insights/rules',failRules);
+   await snap(teacher,'26a-insight-rules-load-failed');
+   await teacher.getByRole('button',{name:'重新读取预警规则'}).click();
+   const ruleEnabled=teacher.getByLabel('启用自动学情预警');
+   await ruleEnabled.waitFor();
+   const initialRuleEnabled=await ruleEnabled.isChecked();
+   await ruleEnabled.setChecked(!initialRuleEnabled);
+   teacher.once('dialog',dialog=>dialog.dismiss());
+   await tab(teacher,'课程知识库');
+   check('declining navigation retains the unsaved insight rule',await ruleEnabled.isVisible()&&await ruleEnabled.isChecked()!==initialRuleEnabled);
+   await teacher.getByRole('button',{name:'取消修改',exact:true}).click();
+   check('canceling rule changes restores the persisted value',await ruleEnabled.isChecked()===initialRuleEnabled&&await teacher.getByRole('button',{name:'保存预警规则'}).isDisabled());
+   await ruleEnabled.check();
    await teacher.getByLabel('新成员及课程宽限期（天）').fill('0');
    await teacher.getByLabel('最低课程完成率（%）').fill('100');
    await teacher.getByLabel('未活动预警（天）').fill('0');
@@ -712,7 +749,24 @@ async function main(){
    await teacher.getByLabel('处理方式').selectOption('start');
    await teacher.getByLabel('教师处理记录').fill('核对学习进度，安排复习。');
    await teacher.getByLabel('发送给学生的通知（可选）').fill('请复习未完成的课程并反馈学习进度。');
-   await teacher.getByRole('button',{name:'保存干预记录'}).click();
+   teacher.once('dialog',dialog=>dialog.dismiss());
+   await teacher.getByRole('button',{name:'关闭详情'}).click();
+   check('declining to close an intervention preserves the draft',await teacher.getByLabel('教师处理记录').inputValue()==='核对学习进度，安排复习。'&&await teacher.getByLabel('发送给学生的通知（可选）').inputValue()==='请复习未完成的课程并反馈学习进度。');
+   let releaseIntervention;
+   const interventionGate=new Promise(resolve=>{releaseIntervention=resolve;});
+   await teacher.route('**/insights/alerts/*',async route=>{
+    await interventionGate;
+    await route.continue();
+   },{times:1});
+   try{
+    await teacher.getByRole('button',{name:'保存干预记录'}).click();
+    await teacher.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='关闭详情'&&button.disabled));
+    check('intervention form cannot be edited or dismissed while saving',
+     await teacher.getByLabel('处理方式').isDisabled()&&await teacher.getByLabel('教师处理记录').isDisabled()&&
+     await teacher.getByLabel('发送给学生的通知（可选）').isDisabled()&&await teacher.getByRole('button',{name:'关闭详情'}).isDisabled());
+    await tab(teacher,'课程知识库');
+    check('intervention save protects the active workspace',await teacher.getByRole('heading',{name:'预警详情：课程完成率偏低'}).isVisible());
+   }finally{releaseIntervention();}
    await teacher.getByText('干预记录已保存。',{exact:true}).waitFor();
    await snap(teacher,'27-alert-intervention',teacher.getByRole('heading',{name:'预警详情：课程完成率偏低'}));
    await tab(student,'智慧学情');

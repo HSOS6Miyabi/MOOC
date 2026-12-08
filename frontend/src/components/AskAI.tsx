@@ -1,3 +1,4 @@
+import {effectiveEffort,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
 import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -37,6 +38,8 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const storageKey=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
  const [conversation,setConversation]=useState<string|null>(null);
  const [messages,setMessages]=useState<any[]>([]);
+ const [effort,setEffort]=useState<ReasoningEffort>('off'),[effortOptions,setEffortOptions]=useState<ReasoningEffort[]|undefined>(),[difyMode,setDifyMode]=useState<string|null>(null);
+ const selectedEffort=effectiveEffort(effort,effortOptions);
  const [text,setText]=useState('');
  const [selectedText,setSelectedText]=useState('');
  const [errorText,setErrorText]=useState('');
@@ -53,12 +56,12 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
 
  useEffect(()=>{
   let active=true;let checkController:AbortController|null=null;
-  setAvailable(false);setHistoryAvailable(false);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');setAvailabilityError('');
+  setAvailable(false);setHistoryAvailable(false);setEffortOptions(undefined);setDifyMode(null);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');setAvailabilityError('');
   const check=()=>{
    checkController?.abort();const controller=new AbortController();checkController=controller;
    void request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,controller.signal).then(value=>{
    if(!active||controller.signal.aborted)return;
-   setAvailabilityError('');setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
+   setAvailabilityError('');setEffortOptions(value.reasoning_efforts);setDifyMode(value.dify_mode??null);setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
    if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
   }).catch(e=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);setAvailabilityError((e as Error).message||'暂时无法读取助教状态。');}});
   };
@@ -147,11 +150,14 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    }
    const contextCount=[context.selected_text,context.error,context.code].filter(Boolean).length;
    const pendingId=`pending-ai-${current}-${++messageSequence.current}`;
-   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,role:'assistant',content:'',sources:[]}]);
-   await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context},(event,data)=>{
+   setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,client_id:pendingId,role:'assistant',content:'',sources:[]}]);
+   await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context,reasoning_effort:selectedEffort},(event,data)=>{
     if(current!==generation.current)return;
     if(event==='meta'){
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,server_id:data.id||null,sources:data.sources||[]}:message));
+    }else if(event==='reasoning_delta'){
+     const delta=String(data?.content||'');
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,reasoning:(message.reasoning||'')+delta}:message));
     }else if(event==='delta'){
      const delta=String(data?.content||'');
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,content:(message.content||'')+delta}:message));
@@ -163,7 +169,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    if(!completed&&current===generation.current)throw new Error('回复连接已中断，请重新打开历史会话查看处理结果。');
    if(current===generation.current){
     setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);
-    if(id){try{const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath,'GET',undefined,controller.signal);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}catch(e){if(current===generation.current&&!controller.signal.aborted)setError('回复已完成，但暂时无法刷新历史记录。可重新打开历史会话查看。');}}
+    if(id){try{const saved=await request(('/assistant/conversations/'+id) as ApiRequestPath,'GET',undefined,controller.signal);if(current===generation.current){setMessages(previous=>{const known=new Set(saved.messages.map((message:any)=>message.id));const byId=new Map(previous.map(message=>[message.id,message]));return [...previous.filter(message=>message.id&&!known.has(message.id)&&!String(message.id).startsWith('pending-ai-')),...saved.messages.map((message:any)=>({...message,client_id:byId.get(message.id)?.client_id}))];});setConversationTitle(saved.title||'');setHasMore(!!saved.has_more);}}catch(e){if(current===generation.current&&!controller.signal.aborted)setError('回复已完成，但暂时无法刷新历史记录。可重新打开历史会话查看。');}}
    }
   }catch(e){
    if((e as Error).name==='AbortError')return;
@@ -193,13 +199,14 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
     {welcome&&<p className="ai-welcome">{welcome}</p>}
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
-    {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
+    {messages.map((message,index)=><div key={message.client_id||message.id||index} className={'ai-message '+message.role}>
      <small className="ai-message-identity">{message.role==='user'?<UserIdentity name={identity.name} username={identity.username} assetId={identity.assetId} size={24}/>:<>AI 助教</>}</small>
+     {message.role==='assistant'&&<ReasoningDisclosure reasoning={message.reasoning}/>}
      <p>{message.content}</p>
      {message.context_count>0&&<><small className="muted">已附带 {message.context_count} 项上下文</small>{message.context&&[message.context.selected_text,message.context.error,message.context.code].some(Boolean)&&<details className="ai-history-context"><summary>查看附加内容</summary>{([["selected_text","选中文本"],["error","报错"],["code","代码"]] as const).map(([key,label])=>message.context[key]&&<div key={key}><small>{label}</small><pre>{message.context[key]}</pre></div>)}</details>}</>}
      {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,sourceIndex:number)=><span key={(source.source_id||source.faq_id||source.item_id||source.assessment_id||'source')+'-'+sourceIndex}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
     </div>)}
-    {busy&&<p className="muted">正在思考…</p>}
+    <ThinkingStatus active={busy}/>
     <div ref={bottom}/>
    </div>
    <div className="ai-compose">
@@ -216,6 +223,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
      <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!canAsk||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
      <div className="ai-code-context"><div className="section-actions"><strong>我的代码</strong><small className={codeText.length>30000?'error':'muted'}>{codeText.length} / 30000</small></div><CodeEditor label="我的代码" value={codeText} onChange={setCodeText} height={160} readOnly={!canAsk||busy}/></div>
     </div>}
+    <ReasoningEffortControl value={selectedEffort} options={effortOptions} note={difyMode==='chat'&&effortOptions?.length===1?'思考模式由 Dify 应用配置决定。':undefined} onChange={setEffort} disabled={!canAsk||busy}/>
     <form onSubmit={e=>{e.preventDefault();void send();}}>
      <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
      <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()||codeText.length>30000}><Send size={17}/></button>

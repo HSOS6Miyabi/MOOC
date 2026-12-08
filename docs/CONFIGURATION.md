@@ -99,7 +99,7 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 ## AI 助教
 
-系统管理员可在“系统管理”页面配置 OpenAI 兼容的服务地址、模型名称、API 密钥、请求超时、每名学生每分钟助教问题数和单次代码审阅模型调用上限。配置持久保存在服务器数据库中，API 密钥不会通过读取接口或前端页面返回。管理员保存的值优先于部署环境变量；未设置的项目使用 AI_BASE_URL、AI_MODEL、AI_API_KEY、AI_TIMEOUT_SECONDS、ASSISTANT_RATE_LIMIT_PER_MINUTE 和 QUALITY_MAX_CALLS_PER_JOB 作为初始值与回退值。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1；服务端在其后添加 /chat/completions。供应商须兼容 JSON 对象响应模式。
+系统管理员可在“系统管理”页面配置 OpenAI 兼容的服务地址、模型名称、API 密钥、请求超时、每名学生每分钟助教问题数和单次代码审阅模型调用上限。配置持久保存在服务器数据库中，API 密钥不会通过读取接口或前端页面返回。管理员保存的值优先于部署环境变量；未设置的项目使用 AI_BASE_URL、AI_MODEL、AI_API_KEY、AI_TIMEOUT_SECONDS、ASSISTANT_RATE_LIMIT_PER_MINUTE 和 QUALITY_MAX_CALLS_PER_JOB 作为初始值与回退值。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1。AI_API_PROTOCOL 可选 chat_completions（默认）或 responses；服务端分别在地址后添加 /chat/completions 或 /responses。AI_REASONING_STYLE 可选 auto（默认）、compatible、openai、deepseek、dashscope 或 legacy；自动模式根据模型名称与服务地址选择参数格式。对于不接受推理扩展参数的模型，可选 legacy。独立模型服务可在模型管理页面设置协议和推理参数格式。供应商须兼容 JSON 对象响应模式。
 
 AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。并发数、模型调用优先级和机构提示词在“运行配置 / AI 策略”中设置，保存后优先于环境变量。
 
@@ -155,3 +155,7 @@ CAS、LDAP 或管理员密钥完成首次身份验证后，已登记认证方式
 ## 备份管理接入
 
 `MAINTENANCE_API_TOKEN` 为 API 与维护服务共用的独立接入令牌（至少 32 个字母、数字、下划线或连字符），仅配置在服务端。维护控制台使用独立的 `MAINTENANCE_PASSWORD`。两者不得相同。`MAINTENANCE_INTERNAL_URL` 指定主站 API 到维护服务的内部根地址（同一 Compose 项目默认为 `http://maintenance:18310`），`MAINTENANCE_URL` 指定管理员浏览器可访问的独立控制台地址。未配置接入令牌时仍可单独运行维护控制台。定时数据库备份计划在主站及独立控制台均可设置，随维护目录保存，详见 [部署与恢复](DEPLOYMENT.md)。
+
+### 模型思考强度与推理内容
+
+课程助教、教学草稿、代码质量审阅、学情分析与模型连接测试均可选择关闭、低、高或极高思考强度。请求使用 `reasoning_effort`，依次取值 `off`、`low`、`high`、`xhigh`；DeepSeek 的极高强度转换为 `max`。已识别的模型根据接口支持情况提供可用档位。未识别的自动配置服务在关闭档位下沿用常规请求参数；明确支持标准推理参数的服务可设置 compatible。始终思考的模型默认使用最低可用档位。Qwen3.8 系列的高强度对应服务的 medium，极高对应 xhigh；旧版百炼混合思考模型可使用 thinking_budget。支持 Responses API 推理摘要的 OpenAI 模型会返回摘要；兼容服务可返回独立推理文本。页面默认折叠推理内容，正文、结构化数据、草稿导出与成绩计算独立处理。助教仅在学术诚信审查通过后展示适合学生阅读的推理内容。Dify 对话应用可定义 `reasoning_effort` 输入变量，并在课程 Dify 固定输入中配置同名字段，由应用自身将该变量转换为所用模型的思考参数。
