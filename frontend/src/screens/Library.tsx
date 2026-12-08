@@ -9,6 +9,7 @@ import {PageHeading,Panel,ErrorMessage,Empty} from '../components/ui';
 import VideoUpload from '../components/VideoUpload';
 import CollectionSettings from '../components/CollectionSettings';
 import RevisionHistory from '../components/RevisionHistory';
+import {archivedDraftKey,draftChanged,draftHistory} from '../lib/courseDraft';
 const MarkdownEditor=lazy(()=>import('../components/MarkdownEditor'));
 const initial=():Partial<Course>=>({title:'',description:'',kind:'content',body_markdown:'',chapter:'',position:0,reading_seconds:60,completion_ratio:0.9,asset_id:null,subtitle_asset_id:null});
 export default function Library({initialCollection,onReturn}:{initialCollection?:Collection;onReturn?:()=>void}={}){
@@ -18,6 +19,8 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
  const directoryRequest=useRef(new LatestRequest()).current,itemRequest=useRef(new LatestRequest()).current;
  const [loadingCollections,setLoadingCollections]=useState(true),[directoryError,setDirectoryError]=useState('');
  const [loadingItems,setLoadingItems]=useState(!!initialCollection),[itemsError,setItemsError]=useState(''),[savingCourse,setSavingCourse]=useState(false),[storageError,setStorageError]=useState('');
+ const originalDraft=useRef<Partial<Course>|null>(null),lastStoredDraft=useRef<Partial<Course>|null>(null);
+ const [draftHistoryOpen,setDraftHistoryOpen]=useState(false),[historyEntries,setHistoryEntries]=useState<{key:string;updated_at:string}[]>([]);
  const pendingDraft=useRef<{key:string;value:Partial<Course>}|null>(null);
  const draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const selectedId=useRef<string|null>(initialCollection?.id??null);
@@ -36,7 +39,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
   try{
    const updated_at=new Date().toISOString();
    localStorage.setItem(snapshot.key,JSON.stringify({updated_at,base_revision:snapshot.value.content_revision??null,value:snapshot.value}));
-   pendingDraft.current=null;
+   pendingDraft.current=null;lastStoredDraft.current=snapshot.value;
    if(show){setDraftSavedAt(updated_at);setStorageError('');}
    return true;
   }catch{
@@ -52,7 +55,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
  function openDraft(value:Partial<Course>){
   if(busy||!flushDraft())return;
   setStorageError('');
-  setAsset(null);setError('');setDraftSavedAt('');
+  setAsset(null);setError('');setDraftSavedAt('');originalDraft.current=value;lastStoredDraft.current=null;
   const key=localDraftKey(value);
   if(!key){setDraft(value);return;}
   let raw:string|null;
@@ -61,10 +64,34 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
   try{
    const saved=JSON.parse(raw),updatedAt=Date.parse(saved.updated_at||'');
    if(!Number.isFinite(updatedAt)||Date.now()-updatedAt>30*24*60*60*1000){removeLocalDraft(key);setDraft(value);return;}
-   if(value.id&&saved.base_revision!==value.content_revision){setNotice('检测到旧版本的本地草稿，服务器内容已经更新，因此未自动恢复。');setDraft(value);return;}
-   if(window.confirm(`发现 ${new Date(updatedAt).toLocaleString()} 自动保存的本地草稿，是否恢复？`)){setDraft({...value,...saved.value});setDraftSavedAt(saved.updated_at);return;}
-  }catch{removeLocalDraft(key);}
+   const stale=!!value.id&&saved.base_revision!==value.content_revision;
+   if(window.confirm(stale?`发现 ${new Date(updatedAt).toLocaleString()} 保存的旧版本草稿。是否将其作为当前版本的编辑内容恢复？`:`发现 ${new Date(updatedAt).toLocaleString()} 自动保存的本地草稿，是否恢复？`)){
+    const restored={...value,...saved.value,id:value.id,revision:value.revision,content_revision:value.content_revision};
+    if(stale)localStorage.setItem(archivedDraftKey(key,saved.updated_at),raw);
+    lastStoredDraft.current=stale?null:restored;setDraft(restored);setDraftSavedAt(saved.updated_at);return;
+   }
+   localStorage.setItem(archivedDraftKey(key,saved.updated_at),raw);
+   localStorage.removeItem(key);
+   setNotice('原草稿已保存在本机草稿历史中。');
+  }catch{setStorageError('无法读取或归档本地草稿，请检查浏览器存储设置。');setDraft(null);return;}
   setDraft(value);
+ }
+ function showDraftHistory(){
+  if(!draft||busy||!flushDraft())return;
+  try{setHistoryEntries(draftHistory(localStorage,localDraftKey(draft)));setDraftHistoryOpen(true);}
+  catch{setStorageError('无法读取本地草稿历史。');}
+ }
+ function restoreArchived(entry:{key:string;updated_at:string}){
+  if(!draft||busy||!flushDraft())return;
+  const key=localDraftKey(draft);if(!key)return;
+  try{
+   const raw=localStorage.getItem(entry.key);if(!raw)throw new Error('草稿已不存在');
+   const saved=JSON.parse(raw);
+   const current=localStorage.getItem(key);
+   if(current){const record=JSON.parse(current);localStorage.setItem(archivedDraftKey(key,record.updated_at),current);}
+   const restored={...draft,...saved.value,id:draft.id,revision:draft.revision,content_revision:draft.content_revision};
+   originalDraft.current={};lastStoredDraft.current=null;setDraft(restored);setDraftHistoryOpen(false);setNotice('已恢复本地草稿，请检查内容后保存。');
+  }catch{setStorageError('无法恢复本地草稿。');}
  }
  function restoreRevision(value:Course){
   if(busy||!navigation.check()||!flushDraft())return false;
@@ -73,7 +100,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
    try{if(localStorage.getItem(key)&&!window.confirm('此课程已有本地草稿，是否用选中的历史版本替换该草稿？'))return false;}
    catch{throw new Error('无法读取本地草稿，请检查浏览器存储设置后重试。');}
   }
-  setSettings(false);setAsset(null);setError('');setStorageError('');setDraftSavedAt('');setDraft(value);
+  setSettings(false);setAsset(null);setError('');setStorageError('');setDraftSavedAt('');originalDraft.current={};lastStoredDraft.current=null;setDraft(value);
   return true;
  }
  async function loadItems(c:Collection){
@@ -89,6 +116,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
  useEffect(()=>{
   if(!selected||!draft)return;
   const key=localDraftKey(draft);if(!key)return;
+  if(!draftChanged(lastStoredDraft.current??originalDraft.current,draft)){clearPendingDraft();return;}
   pendingDraft.current={key,value:draft};
   const timer=setTimeout(()=>flushDraft(),800);draftTimer.current=timer;
   return()=>clearTimeout(timer);
@@ -128,6 +156,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
  {draft.kind==='video'&&<div className="upload-box"><label><Upload size={18}/> 上传 WebVTT 字幕<input type="file" accept=".vtt,text/vtt" disabled={busy} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void attachSubtitle(file);}}/></label>{draft.subtitle_asset_id&&<div className="section-actions"><span className="muted">字幕已配置</span><button type="button" className="text-button" disabled={busy} onClick={()=>setDraft({...draft,subtitle_asset_id:null})}>移除字幕</button></div>}</div>}
  {draft.kind!=='content'&&draft.kind!=='video'&&<div className="upload-box"><label><Upload size={18}/> 上传主要文件<input type="file" disabled={busy} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void attach(file);}}/></label>{draft.asset_id&&<p className={asset?.state==='failed'?'error':'asset-status'} role="status"><strong>{asset?.name||'已关联主要文件'}</strong> · {asset?.state==='processing'?'正在处理':asset?.state==='failed'?'处理失败，请重新上传':'已就绪'}</p>}{asset?.state==='processing'&&<button className="secondary" disabled={busy} onClick={async()=>{try{const info=await request(`/assets/${asset.id}/metadata`);setAsset(previous=>previous?.id===asset.id?{...previous,...info}:previous);}catch(e){setError((e as Error).message);}}}>刷新文件状态</button>}</div>}
  <div className="section-actions"><label>课程正文</label>{draftSavedAt&&<small className="muted" role="status">草稿已自动保存至本机 · {new Date(draftSavedAt).toLocaleTimeString()}</small>}</div><div inert={busy}><Suspense fallback={<p className="muted">正在加载编辑器…</p>}><MarkdownEditor key={draft.id||'new'} value={draft.body_markdown||''} onChange={value=>setDraft(d=>({...d,body_markdown:value}))}/></Suspense></div>
- <div className="form-grid">{draft.kind!=='video'&&<label>最低阅读秒数<input type="number" disabled={busy} min={0} max={86400} value={draft.reading_seconds??60} onChange={e=>setDraft({...draft,reading_seconds:Number(e.target.value)})}/></label>}{draft.kind==='video'&&<label>完成观看比例（%）<input type="number" disabled={busy} min={0} max={100} step={1} value={Math.round((draft.completion_ratio??0.9)*100)} onChange={e=>setDraft({...draft,completion_ratio:Math.max(0,Math.min(100,Number(e.target.value)))/100})}/></label>}</div><div className="editor-actions"><span className="muted">{draft.title||'未命名课程'}</span><div className="actions"><button className="secondary" disabled={busy} onClick={()=>{if(!flushDraft())return;setDraft(null);setDraftSavedAt('');setNotice('本地草稿已保留，可在再次编辑时恢复。');}}>取消</button><button className="text-button" type="button" disabled={busy} onClick={()=>{if(draft){clearPendingDraft();removeLocalDraft(localDraftKey(draft));setDraft(null);setDraftSavedAt('');setNotice('本地草稿已放弃。');}}}>放弃草稿</button><button disabled={busy||!!asset&&asset.state!=='ready'} onClick={()=>void saveCourse()}><Save size={16}/>{busy?'处理中…':'保存内容'}</button></div></div></Panel>:<Panel>{selected.kind==='resource'?resourceGroups.map(([directory,group])=><section className="resource-directory" key={directory||'/' }><h3>{directory||'根目录'}</h3>{group.map(itemRow)}</section>):items.map(itemRow)}{loadingItems?<p className="muted" role="status">正在加载内容…</p>:itemsError?<><ErrorMessage message={itemsError}/><button type="button" className="secondary" disabled={busy} onClick={()=>void loadItems(selected)}>重新加载内容</button></>:items.length===0&&<Empty>集合中还没有内容。</Empty>}</Panel>}</>}
- {newCollection&&<Modal title="创建共享集合" onDismiss={()=>{if(!busy&&!mutationLock.current)setNewCollection(false);}}><form className="dialog" onSubmit={e=>{e.preventDefault();void saveCollection();}}><h2>创建共享集合</h2><label>名称<input required maxLength={200} disabled={busy} value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>集合类型<select disabled={busy} value={form.kind} onChange={e=>setForm({...form,kind:e.target.value})}><option value="course">课程集</option><option value="resource">资料集</option></select></label><label>介绍<textarea rows={3} disabled={busy} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setNewCollection(false)}>取消</button><button disabled={busy||!form.name.trim()} type="submit">{busy?'正在创建…':'创建集合'}</button></div></form></Modal>}</>;
+ <div className="form-grid">{draft.kind!=='video'&&<label>最低阅读秒数<input type="number" disabled={busy} min={0} max={86400} value={draft.reading_seconds??60} onChange={e=>setDraft({...draft,reading_seconds:Number(e.target.value)})}/></label>}{draft.kind==='video'&&<label>完成观看比例（%）<input type="number" disabled={busy} min={0} max={100} step={1} value={Math.round((draft.completion_ratio??0.9)*100)} onChange={e=>setDraft({...draft,completion_ratio:Math.max(0,Math.min(100,Number(e.target.value)))/100})}/></label>}</div><div className="editor-actions"><span className="muted">{draft.title||'未命名课程'}</span><div className="actions"><button className="secondary" disabled={busy} onClick={()=>{if(!flushDraft())return;setDraft(null);setDraftSavedAt('');setNotice('本地草稿已保留，可在再次编辑时恢复。');}}>取消</button><button className="text-button" type="button" disabled={busy} onClick={showDraftHistory}>草稿历史</button><button className="text-button" type="button" disabled={busy} onClick={()=>{if(draft&&window.confirm('确定放弃当前草稿？')){if(!removeLocalDraft(localDraftKey(draft)))return;clearPendingDraft();setDraft(null);setDraftSavedAt('');setNotice('本地草稿已放弃。');}}}>放弃草稿</button><button disabled={busy||!!asset&&asset.state!=='ready'} onClick={()=>void saveCourse()}><Save size={16}/>{busy?'处理中…':'保存内容'}</button></div></div></Panel>:<Panel>{selected.kind==='resource'?resourceGroups.map(([directory,group])=><section className="resource-directory" key={directory||'/' }><h3>{directory||'根目录'}</h3>{group.map(itemRow)}</section>):items.map(itemRow)}{loadingItems?<p className="muted" role="status">正在加载内容…</p>:itemsError?<><ErrorMessage message={itemsError}/><button type="button" className="secondary" disabled={busy} onClick={()=>void loadItems(selected)}>重新加载内容</button></>:items.length===0&&<Empty>集合中还没有内容。</Empty>}</Panel>}</>}
+ {draftHistoryOpen&&draft&&<Modal title="本地草稿历史" onDismiss={()=>setDraftHistoryOpen(false)}><div className="dialog"><h2>本地草稿历史</h2><ErrorMessage message={storageError}/>{historyEntries.length?historyEntries.map(entry=><div className="section-actions" key={entry.key}><span>{new Date(entry.updated_at).toLocaleString()}</span><div className="actions"><button type="button" className="secondary" onClick={()=>restoreArchived(entry)}>恢复</button><button type="button" className="text-button" onClick={()=>{if(!window.confirm('确定删除此历史草稿？'))return;try{localStorage.removeItem(entry.key);setHistoryEntries(previous=>previous.filter(item=>item.key!==entry.key));}catch{setStorageError('无法删除本地草稿。');}}}>删除</button></div></div>):<Empty>没有历史草稿。</Empty>}<button type="button" className="secondary" onClick={()=>setDraftHistoryOpen(false)}>关闭</button></div></Modal>}
+  {newCollection&&<Modal title="创建共享集合" onDismiss={()=>{if(!busy&&!mutationLock.current)setNewCollection(false);}}><form className="dialog" onSubmit={e=>{e.preventDefault();void saveCollection();}}><h2>创建共享集合</h2><label>名称<input required maxLength={200} disabled={busy} value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>集合类型<select disabled={busy} value={form.kind} onChange={e=>setForm({...form,kind:e.target.value})}><option value="course">课程集</option><option value="resource">资料集</option></select></label><label>介绍<textarea rows={3} disabled={busy} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setNewCollection(false)}>取消</button><button disabled={busy||!form.name.trim()} type="submit">{busy?'正在创建…':'创建集合'}</button></div></form></Modal>}</>;
 }
