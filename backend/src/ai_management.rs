@@ -127,7 +127,11 @@ pub async fn feature_reasoning_efforts(app: &App, feature: &str) -> &'static [&'
     }
 }
 
-pub async fn validate_effort(app: &App, feature: &str, effort: Option<crate::llm::Effort>) -> Result<()> {
+pub async fn validate_effort(
+    app: &App,
+    feature: &str,
+    effort: Option<crate::llm::Effort>,
+) -> Result<()> {
     if effort.is_some() {
         let selected = model(app, feature, None).await?;
         crate::llm::check_effort(&selected.config, effort)?;

@@ -422,7 +422,10 @@ async fn message(
         return Err(bad("尚未配置 AI 服务"));
     }
     let effort = llm::Effort::from_body(&body)?;
-    if let Some(config) = crate::dify::active(&app, class).await?.filter(|config| config.mode == "chat") {
+    if let Some(config) = crate::dify::active(&app, class)
+        .await?
+        .filter(|config| config.mode == "chat")
+    {
         config.validate_effort(effort)?;
     } else {
         crate::ai_management::validate_effort(&app, "assistant", effort).await?;

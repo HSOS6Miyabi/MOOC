@@ -56,10 +56,11 @@ async fn read(
     );
     value["history_available"] = json!(crate::assistant::permitted(&app, &user).await.is_ok());
     let dify = crate::dify::active(&app, class).await?;
-    value["reasoning_efforts"] = json!(match dify.as_ref().filter(|config| config.mode == "chat") {
-        Some(config) => config.reasoning_efforts(),
-        None => crate::ai_management::feature_reasoning_efforts(&app, "assistant").await,
-    });
+    value["reasoning_efforts"] =
+        json!(match dify.as_ref().filter(|config| config.mode == "chat") {
+            Some(config) => config.reasoning_efforts(),
+            None => crate::ai_management::feature_reasoning_efforts(&app, "assistant").await,
+        });
     value["dify_mode"] = json!(dify.map(|c| c.mode));
     Ok(Json(value))
 }

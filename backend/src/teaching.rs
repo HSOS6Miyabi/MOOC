@@ -168,7 +168,8 @@ async fn list(
     result["sources"] = json!(sources);
     result["collections"] = json!(collections);
     result["configured"] = json!(crate::ai_management::configured(&app, "teaching").await);
-    result["reasoning_efforts"] = json!(crate::ai_management::feature_reasoning_efforts(&app, "teaching").await);
+    result["reasoning_efforts"] =
+        json!(crate::ai_management::feature_reasoning_efforts(&app, "teaching").await);
     Ok(Json(result))
 }
 

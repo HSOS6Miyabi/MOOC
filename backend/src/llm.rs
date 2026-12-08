@@ -274,7 +274,10 @@ fn resolved_style(model: &str, base_url: &str, style: &str) -> &'static str {
         "openai"
     } else if model.starts_with("deepseek") {
         "deepseek"
-    } else if model.starts_with("qwen3") || model.starts_with("qwen4") || model.starts_with("gpt-oss") {
+    } else if model.starts_with("qwen3")
+        || model.starts_with("qwen4")
+        || model.starts_with("gpt-oss")
+    {
         "compatible"
     } else {
         "auto"
@@ -311,7 +314,10 @@ pub fn reasoning_efforts(model: &str, base_url: &str, style: &str) -> &'static [
     }
 }
 
-pub fn check_effort(config: &crate::settings::AiRuntimeConfig, effort: Option<Effort>) -> Result<()> {
+pub fn check_effort(
+    config: &crate::settings::AiRuntimeConfig,
+    effort: Option<Effort>,
+) -> Result<()> {
     if let Some(effort) = effort {
         let options = reasoning_efforts(&config.model, &config.base_url, &config.reasoning_style);
         if !options.contains(&effort.as_str()) {
@@ -346,7 +352,8 @@ fn request_body(
     let budget = tokens.saturating_add(effort.map_or(0, Effort::extra_tokens));
     let effort_value = |effort: Effort| {
         if dashscope {
-            if model.contains("deepseek") || model.contains("glm-5") || model.contains("kimi-k3.1") {
+            if model.contains("deepseek") || model.contains("glm-5") || model.contains("kimi-k3.1")
+            {
                 return effort.provider_value(true);
             }
             if effort == Effort::High
@@ -396,7 +403,9 @@ fn request_body(
             } else if dashscope {
                 body["enable_thinking"] = json!(enabled);
                 if enabled {
-                    if (model.starts_with("qwen3") || model.starts_with("qwen-plus") || model.starts_with("qwen-flash"))
+                    if (model.starts_with("qwen3")
+                        || model.starts_with("qwen-plus")
+                        || model.starts_with("qwen-flash"))
                         && !model.starts_with("qwen3.8")
                         && !model.starts_with("qwen3.6-flash")
                     {
@@ -441,7 +450,10 @@ pub fn split_reasoning(text: &str) -> ModelOutput {
     }
 
     if json_body(text) {
-        return ModelOutput { content: text.to_owned(), reasoning: String::new() };
+        return ModelOutput {
+            content: text.to_owned(),
+            reasoning: String::new(),
+        };
     }
 
     let mut output = ModelOutput::default();
@@ -467,7 +479,11 @@ pub fn split_reasoning(text: &str) -> ModelOutput {
             continue;
         }
         if code.is_none() || depth > 0 {
-            let starts = |tag: &[u8]| bytes.get(..tag.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(tag));
+            let starts = |tag: &[u8]| {
+                bytes
+                    .get(..tag.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(tag))
+            };
             if starts(b"<think>") {
                 if depth == 0 && !output.reasoning.is_empty() {
                     output.reasoning.push('\n');
@@ -486,7 +502,9 @@ pub fn split_reasoning(text: &str) -> ModelOutput {
                     if !output.reasoning.is_empty() {
                         output.reasoning.push('\n');
                     }
-                    output.reasoning.push_str(&std::mem::take(&mut output.content));
+                    output
+                        .reasoning
+                        .push_str(&std::mem::take(&mut output.content));
                 }
                 cursor += 8;
                 if depth == 0 && output.content.trim().is_empty() && json_body(&text[cursor..]) {
@@ -660,7 +678,11 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
     let mut response_reasoning = BTreeMap::<(u64, u64), String>::new();
     let mut response_summaries = BTreeMap::<(u64, u64), String>::new();
     let mut response_refused = false;
-    for line in text.trim_start_matches('\u{feff}').lines().chain(std::iter::once("")) {
+    for line in text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .chain(std::iter::once(""))
+    {
         if let Some(data) = line.strip_prefix("data:") {
             lines.push(data.strip_prefix(' ').unwrap_or(data));
             continue;
@@ -693,20 +715,32 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
             match kind {
                 "response.output_text.delta" => {
                     if let Some(delta) = event["delta"].as_str() {
-                        response_text.entry((output_index, content_index)).or_default().push_str(delta);
+                        response_text
+                            .entry((output_index, content_index))
+                            .or_default()
+                            .push_str(delta);
                     }
                 }
                 "response.reasoning_text.delta" | "response.reasoning_summary_text.delta" => {
                     if let Some(delta) = event["delta"].as_str() {
                         if kind == "response.reasoning_text.delta" {
-                            response_reasoning.entry((output_index, content_index)).or_default().push_str(delta);
+                            response_reasoning
+                                .entry((output_index, content_index))
+                                .or_default()
+                                .push_str(delta);
                         } else {
-                            response_summaries.entry((output_index, summary_index)).or_default().push_str(delta);
+                            response_summaries
+                                .entry((output_index, summary_index))
+                                .or_default()
+                                .push_str(delta);
                         }
                     }
                 }
                 "response.refusal.delta" | "response.refusal.done" => response_refused = true,
-                "response.incomplete" | "response.failed" | "response.cancelled" | "response.completed" => {
+                "response.incomplete"
+                | "response.failed"
+                | "response.cancelled"
+                | "response.completed" => {
                     let mut response = event["response"].clone();
                     if !response.is_object() {
                         return Err("invalid_stream");
@@ -723,7 +757,9 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
                 usage = event["usage"].clone();
             }
             if let Some(choice) = event["choices"].as_array().and_then(|items| {
-                items.iter().find(|choice| choice["index"].as_u64().unwrap_or(0) == 0)
+                items
+                    .iter()
+                    .find(|choice| choice["index"].as_u64().unwrap_or(0) == 0)
             }) {
                 let delta = &choice["delta"];
                 if let Some(part) = delta["content"].as_str() {
@@ -754,17 +790,33 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
             return Ok(result);
         }
         let mut items = result["output"].as_array().cloned().unwrap_or_default();
-        let has_text = items.iter().any(|item| item["type"] == "message"
-            && item["content"].as_array().is_some_and(|parts| parts.iter().any(|part|
-                part["type"] == "output_text" && part["text"].as_str().is_some_and(|t| !t.is_empty()))));
-        let has_reasoning = items.iter().any(|item| item["type"] == "reasoning"
-            && ["summary", "content"].iter().any(|field| item[*field].as_array().is_some_and(|parts|
-                parts.iter().any(|part| part["text"].as_str().is_some_and(|t| !t.is_empty())))));
+        let has_text = items.iter().any(|item| {
+            item["type"] == "message"
+                && item["content"].as_array().is_some_and(|parts| {
+                    parts.iter().any(|part| {
+                        part["type"] == "output_text"
+                            && part["text"].as_str().is_some_and(|t| !t.is_empty())
+                    })
+                })
+        });
+        let has_reasoning = items.iter().any(|item| {
+            item["type"] == "reasoning"
+                && ["summary", "content"].iter().any(|field| {
+                    item[*field].as_array().is_some_and(|parts| {
+                        parts
+                            .iter()
+                            .any(|part| part["text"].as_str().is_some_and(|t| !t.is_empty()))
+                    })
+                })
+        });
         if !has_text && !response_text.is_empty() {
             items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":response_text.into_values().collect::<String>()}]}));
         }
         if !has_reasoning {
-            let raw_items = response_reasoning.keys().map(|(index, _)| *index).collect::<std::collections::BTreeSet<_>>();
+            let raw_items = response_reasoning
+                .keys()
+                .map(|(index, _)| *index)
+                .collect::<std::collections::BTreeSet<_>>();
             for (key, summary) in response_summaries {
                 if !raw_items.contains(&key.0) {
                     response_reasoning.insert(key, summary);
@@ -1127,8 +1179,13 @@ mod reasoning_tests {
         assert_eq!(body["temperature"], 0.2);
         assert!(body.get("reasoning_effort").is_none());
         let (_, body, _) = request_body(
-            &config("chat_completions", "auto"), vec![], false, 100, Some(Effort::Off)
-        ).unwrap();
+            &config("chat_completions", "auto"),
+            vec![],
+            false,
+            100,
+            Some(Effort::Off),
+        )
+        .unwrap();
         assert!(body.get("reasoning_effort").is_none());
         let (_, body, _) = request_body(
             &config("chat_completions", "legacy"),
@@ -1174,13 +1231,17 @@ mod reasoning_tests {
             cfg.model = model.into();
             assert_eq!(reasoning_efforts(model, &cfg.base_url, "openai"), options);
             for effort in [Effort::Off, Effort::Low, Effort::High, Effort::ExtraHigh] {
-                assert_eq!(request_body(&cfg, vec![], false, 100, Some(effort)).is_ok(), options.contains(&effort.as_str()));
+                assert_eq!(
+                    request_body(&cfg, vec![], false, 100, Some(effort)).is_ok(),
+                    options.contains(&effort.as_str())
+                );
             }
         }
         cfg.reasoning_style = "dashscope".into();
         cfg.model = "qwen3.8-max".into();
         let (_, high, _) = request_body(&cfg, vec![], false, 100, Some(Effort::High)).unwrap();
-        let (_, xhigh, _) = request_body(&cfg, vec![], false, 100, Some(Effort::ExtraHigh)).unwrap();
+        let (_, xhigh, _) =
+            request_body(&cfg, vec![], false, 100, Some(Effort::ExtraHigh)).unwrap();
         assert_eq!(high["reasoning_effort"], "medium");
         assert_eq!(xhigh["reasoning_effort"], "xhigh");
         cfg.model = "qwen3-32b".into();
@@ -1199,7 +1260,10 @@ mod reasoning_tests {
         let output = split_reasoning("<think>outer<THINK>nested</THINK>tail</think>\nanswer");
         assert_eq!(output.content, "answer");
         assert_eq!(output.reasoning, "outernestedtail");
-        assert_eq!(split_reasoning(&format!("<think>work</think>\n{literal}")).content, literal);
+        assert_eq!(
+            split_reasoning(&format!("<think>work</think>\n{literal}")).content,
+            literal
+        );
         assert!(parse_output("chat_completions", &json!({"choices":[{"finish_reason":"stop","message":{"content":"partial<think>unfinished"}}]})).is_err());
         assert!(parse_output("responses", &json!({"output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]})).is_err());
     }
@@ -1211,8 +1275,15 @@ mod reasoning_tests {
             json!({"choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":" two"},{"type":"reasoning.encrypted","data":"opaque"}]}}]}),
             json!({"choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":"stop"}]}),
         ];
-        let stream = chat.iter().map(|v| format!("data: {v}\n\n")).collect::<String>();
-        let output = parse_output("chat_completions", &parse_sse("chat_completions",stream.as_bytes()).unwrap()).unwrap();
+        let stream = chat
+            .iter()
+            .map(|v| format!("data: {v}\n\n"))
+            .collect::<String>();
+        let output = parse_output(
+            "chat_completions",
+            &parse_sse("chat_completions", stream.as_bytes()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(output.reasoning, "one two");
         assert_eq!(output.content, "answer");
         let events = [
@@ -1221,9 +1292,12 @@ mod reasoning_tests {
             json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"swer"}),
             json!({"type":"response.completed","response":{"status":"completed","output":[],"usage":{"total_tokens":9}}}),
         ];
-        let stream = events.iter().map(|v| format!("data: {v}\n\n")).collect::<String>();
-        let value = parse_sse("responses",stream.as_bytes()).unwrap();
-        let output = parse_output("responses",&value).unwrap();
+        let stream = events
+            .iter()
+            .map(|v| format!("data: {v}\n\n"))
+            .collect::<String>();
+        let value = parse_sse("responses", stream.as_bytes()).unwrap();
+        let output = parse_output("responses", &value).unwrap();
         assert_eq!(output.content, "answer");
         assert_eq!(output.reasoning, "reasoning");
         assert_eq!(value["usage"]["total_tokens"], 9);

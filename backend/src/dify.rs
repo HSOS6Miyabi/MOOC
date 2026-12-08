@@ -265,13 +265,10 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
             upstream_error("Dify 响应格式无效")
         })?;
         if endpoint == "/chat-messages" {
-            if !value["answer"]
-                .as_str()
-                .is_some_and(|answer| {
-                    let output = crate::llm::split_reasoning(answer);
-                    !output.content.trim().is_empty() && output.content.len() <= 48_000
-                })
-            {
+            if !value["answer"].as_str().is_some_and(|answer| {
+                let output = crate::llm::split_reasoning(answer);
+                !output.content.trim().is_empty() && output.content.len() <= 48_000
+            }) {
                 error_code = Some("empty_answer");
                 return Err(upstream_error("Dify 未返回有效答案"));
             }

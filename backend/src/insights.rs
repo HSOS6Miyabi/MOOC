@@ -623,7 +623,8 @@ async fn advice(
     }
     let effort = crate::llm::Effort::from_body(&body)?;
     let mut reasoning = String::new();
-    let selected = if risks.is_empty() || !crate::ai_management::configured(&app, "insights").await {
+    let selected = if risks.is_empty() || !crate::ai_management::configured(&app, "insights").await
+    {
         None
     } else {
         crate::ai_management::validate_effort(&app, "insights", effort).await?;
