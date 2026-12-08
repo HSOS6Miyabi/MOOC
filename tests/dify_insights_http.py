@@ -56,7 +56,8 @@ class Mock(BaseHTTPRequestHandler):
             if "academic integrity classifier" in system:
                 content = json.dumps({"allowed": "FORCE_DENY" not in all_text})
             elif "Review tutoring output" in system:
-                content = json.dumps({"safe": "UNSAFE_DIFY" not in all_text})
+                review_input = json.loads(messages[1]["content"])
+                content = json.dumps({"safe": "UNSAFE_DIFY" not in all_text, "reasoning_safe": "UNSAFE_REASONING_FIXTURE" not in review_input.get("reasoning", "")})
             elif "教学数据分析助手" in system:
                 assert student not in all_text and "学生甲" not in all_text
                 state["advice_requests"] = state.get("advice_requests", 0) + 1
@@ -72,6 +73,8 @@ class Mock(BaseHTTPRequestHandler):
                 state["model_context"] = "DIFY_MARKER" in all_text
                 content = "可以通过例子理解概念。"
             payload = {"choices": [{"message": {"content": content}}]}
+            if "教学数据分析助手" in system and data.get("reasoning_effort") == "high":
+                payload["choices"][0]["message"]["reasoning_content"] = "ADVICE_REASONING_FIXTURE"
         elif self.path == "/v1/datasets/" + dataset + "/retrieve":
             assert self.headers["Authorization"] == "Bearer dataset-key"
             assert isinstance(data["query"], str) and len(data["query"]) <= 250
@@ -84,9 +87,13 @@ class Mock(BaseHTTPRequestHandler):
             assert self.headers["Authorization"] == "Bearer app-key"
             assert data["response_mode"] == "blocking" and data["conversation_id"] == ""
             assert uuid.UUID(data["user"])
-            assert data["inputs"] == {"course": "Java"}
+            assert data["inputs"].get("course") == "Java"
+            assert set(data["inputs"]) <= {"course", "reasoning_effort"}
+            state["dify_effort"] = data["inputs"].get("reasoning_effort")
             state["chat"] += 1
             payload = {"answer": "可以独立分析循环的终止条件。", "metadata": {"retriever_resources": [{"document_name": "应用讲义", "content": "循环条件"}]}}
+            if state["dify_effort"] == "high":
+                payload["reasoning_content"] = "UNSAFE_REASONING_FIXTURE" if "UNSAFE_REASONING_TEST" in data["query"] else "DIFY_REASONING_FIXTURE"
         else:
             status, payload = 404, {"error": "unexpected route"}
         encoded = json.dumps(payload, ensure_ascii=False).encode()
@@ -311,8 +318,8 @@ def run():
     assert call(detail, student)["title"] == "循环复习记录"
     assert call(listing + "&q=FAQ_UNIQUE_913", student)["items"][0]["id"] == cid
     paged = conversation()
-    sql(f"""INSERT INTO ai_messages(id,conversation_id,role,content,created_at)
-        SELECT gen_random_uuid(),'{paged}',CASE WHEN n%2=0 THEN 'assistant' ELSE 'user' END,'message-'||n,now()-interval '1 day'+n*interval '1 second' FROM generate_series(1,54) n""")
+    sql(f"""INSERT INTO ai_messages(id,conversation_id,role,content,reasoning,created_at)
+        SELECT gen_random_uuid(),'{paged}',CASE WHEN n%2=0 THEN 'assistant' ELSE 'user' END,'message-'||n,CASE WHEN n%2=0 THEN 'reasoning-'||n ELSE '' END,now()-interval '1 day'+n*interval '1 second' FROM generate_series(1,54) n""")
     first = call(history_path + "/" + paged, student)
     older = call(history_path + "/" + paged + "?offset=50", student)
     assert len(first["messages"]) == 50 and first["has_more"]
@@ -327,9 +334,10 @@ def run():
     recovered = call(history_path + "/" + paged, student)
     assert len(recovered["messages"]) == 50 and recovered["has_more"]
     assert recovered["messages"][-1]["content"] == "message-54"
+    assert recovered["messages"][-1]["reasoning"] == "reasoning-54"
     call(history_path + "/" + paged, student, "DELETE")
-    sql(f"UPDATE ai_conversations SET deleted_at=now()-interval '91 days' WHERE id='{paged}'; SELECT maintain_asset_retention(24,90)")
-    assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}' AND (content<>'' OR sources<>'[]'::jsonb OR context<>'{{}}'::jsonb)").strip() == "0"
+    sql(f"UPDATE ai_messages SET content='' WHERE conversation_id='{paged}' AND reasoning='reasoning-54'; UPDATE ai_conversations SET deleted_at=now()-interval '91 days' WHERE id='{paged}'; SELECT maintain_asset_retention(24,90)")
+    assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}' AND (content<>'' OR reasoning<>'' OR sources<>'[]'::jsonb OR context<>'{{}}'::jsonb)").strip() == "0"
     assert sql(f"SELECT count(*) FROM ai_messages WHERE conversation_id='{paged}' AND role='user'").strip() == "27"
     assert not any(c["id"] == paged for c in call("/recycle-bin?kind=conversation", student)["items"])
     previous = state["retrieval"]
@@ -343,6 +351,18 @@ def run():
     reply = ask(cid, "请解释另一个循环概念")
     assert state["chat"] == 2 and "终止条件" in reply["content"]
     assert any(s["title"] == "应用讲义" for s in reply["sources"])
+    message_path = history_path + "/" + cid + "/messages"
+    call(message_path, student, "POST", {"content": "请解释概念", "reasoning_effort": "high"}, 400)
+    assert state["chat"] == 2
+    cfg["inputs"] = {"course": "Java", "reasoning_effort": "off"}
+    call(dify, teacher, "PATCH", cfg)
+    tested = call(dify + "/test", teacher, "POST", {"query": "循环", "reasoning_effort": "high"})
+    assert tested["reasoning"] == "DIFY_REASONING_FIXTURE" and state["dify_effort"] == "high"
+    reply = call(message_path, student, "POST", {"content": "请解释概念", "reasoning_effort": "high"})
+    assert reply["reasoning"] == "DIFY_REASONING_FIXTURE" and "DIFY_REASONING_FIXTURE" not in reply["content"]
+    assert call(history_path + "/" + cid, student)["messages"][-1]["reasoning"] == "DIFY_REASONING_FIXTURE"
+    reply = call(message_path, student, "POST", {"content": "UNSAFE_REASONING_TEST", "reasoning_effort": "high"})
+    assert reply["reasoning"] == "" and "终止条件" in reply["content"]
     call(dify, teacher, "PATCH", {**cfg, "enabled": False, "clear_api_key": True, "api_key": ""})
     call(insight, outsider, expected=403)
     all_data = call(insight)
@@ -375,8 +395,10 @@ def run():
     call(advice_path, student, "POST", {"student_id": student}, 403)
     call(advice_path, outsider, "POST", {"student_id": student}, 403)
     call(advice_path, teacher, "POST", {"student_id": outsider}, 404)
-    advice = call(advice_path, teacher, "POST", {"student_id": student})
+    advice = call(advice_path, teacher, "POST", {"student_id": student, "reasoning_effort": "high"})
     assert advice["source"] == "model", advice
+    assert advice["reasoning"] == "ADVICE_REASONING_FIXTURE"
+    assert "ADVICE_REASONING_FIXTURE" not in json.dumps(advice["items"])
     items = {item["kind"]: item for item in advice["items"]}
     assert set(items) == {"completion", "grade", "topic"}, advice
     assert items["completion"]["actual"] == 0 and items["grade"]["actual"] == 20

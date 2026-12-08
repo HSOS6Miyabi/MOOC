@@ -526,17 +526,24 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
             for item in items {
                 match item["type"].as_str() {
                     Some("reasoning") => {
-                        for field in ["summary", "content"] {
+                        let mut reasoning = String::new();
+                        for field in ["content", "summary"] {
                             if let Some(parts) = item[field].as_array() {
                                 for part in parts {
                                     if matches!(
                                         part["type"].as_str(),
                                         Some("summary_text" | "reasoning_text" | "text")
                                     ) {
-                                        append_text(&mut output.reasoning, &part["text"]);
+                                        append_text(&mut reasoning, &part["text"]);
                                     }
                                 }
                             }
+                            if !reasoning.trim().is_empty() {
+                                break;
+                            }
+                        }
+                        if !reasoning.trim().is_empty() {
+                            append_text(&mut output.reasoning, &Value::String(reasoning));
                         }
                     }
                     Some("message")
@@ -598,17 +605,7 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
         }
     }
     if protocol != "responses" && output.reasoning.is_empty() {
-        if let Some(parts) = value["choices"][0]["message"]["reasoning_details"].as_array() {
-            for part in parts {
-                if matches!(
-                    part["type"].as_str(),
-                    Some("reasoning.text" | "reasoning.summary")
-                ) {
-                    append_text(&mut output.reasoning, &part["text"]);
-                    append_text(&mut output.reasoning, &part["summary"]);
-                }
-            }
-        }
+        output.reasoning = reasoning_details(&value["choices"][0]["message"]["reasoning_details"]);
     }
     let separated = split_reasoning(&output.content);
     output.content = separated.content;
@@ -661,6 +658,8 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
     let mut terminal = None;
     let mut response_text = BTreeMap::<(u64, u64), String>::new();
     let mut response_reasoning = BTreeMap::<(u64, u64), String>::new();
+    let mut response_summaries = BTreeMap::<(u64, u64), String>::new();
+    let mut response_refused = false;
     for line in text.trim_start_matches('\u{feff}').lines().chain(std::iter::once("")) {
         if let Some(data) = line.strip_prefix("data:") {
             lines.push(data.strip_prefix(' ').unwrap_or(data));
@@ -699,22 +698,21 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
                 }
                 "response.reasoning_text.delta" | "response.reasoning_summary_text.delta" => {
                     if let Some(delta) = event["delta"].as_str() {
-                        let part = if kind == "response.reasoning_text.delta" { content_index } else { summary_index };
-                        response_reasoning.entry((output_index, part)).or_default().push_str(delta);
+                        if kind == "response.reasoning_text.delta" {
+                            response_reasoning.entry((output_index, content_index)).or_default().push_str(delta);
+                        } else {
+                            response_summaries.entry((output_index, summary_index)).or_default().push_str(delta);
+                        }
                     }
                 }
-                "response.refusal.delta" | "response.refusal.done" => return Err("model_refusal"),
-                "response.incomplete" | "response.failed" | "response.cancelled" => return Err("incomplete_response"),
-                "response.completed" => {
+                "response.refusal.delta" | "response.refusal.done" => response_refused = true,
+                "response.incomplete" | "response.failed" | "response.cancelled" | "response.completed" => {
                     let mut response = event["response"].clone();
                     if !response.is_object() {
                         return Err("invalid_stream");
                     }
-                    if response["status"].is_null() {
-                        response["status"] = json!("completed");
-                    }
-                    if response["status"] != "completed" {
-                        return Err("incomplete_response");
+                    if kind != "response.completed" || response["status"].is_null() {
+                        response["status"] = json!(kind.trim_start_matches("response."));
                     }
                     terminal = Some(response);
                 }
@@ -749,8 +747,11 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
     }
     if protocol == "responses" {
         let mut result = terminal.ok_or("incomplete_response")?;
-        if !result["error"].is_null() {
-            return Err("upstream_stream_error");
+        if response_refused {
+            result["error"] = json!({"code":"model_refusal"});
+        }
+        if result["status"] != "completed" || !result["error"].is_null() {
+            return Ok(result);
         }
         let mut items = result["output"].as_array().cloned().unwrap_or_default();
         let has_text = items.iter().any(|item| item["type"] == "message"
@@ -762,8 +763,16 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
         if !has_text && !response_text.is_empty() {
             items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":response_text.into_values().collect::<String>()}]}));
         }
-        if !has_reasoning && !response_reasoning.is_empty() {
-            items.push(json!({"type":"reasoning","content":[{"type":"reasoning_text","text":response_reasoning.into_values().collect::<Vec<_>>().join("\n")}]}));
+        if !has_reasoning {
+            let raw_items = response_reasoning.keys().map(|(index, _)| *index).collect::<std::collections::BTreeSet<_>>();
+            for (key, summary) in response_summaries {
+                if !raw_items.contains(&key.0) {
+                    response_reasoning.insert(key, summary);
+                }
+            }
+            if !response_reasoning.is_empty() {
+                items.push(json!({"type":"reasoning","content":[{"type":"reasoning_text","text":response_reasoning.into_values().collect::<Vec<_>>().join("\n")}]}));
+            }
         }
         result["output"] = json!(items);
         return Ok(result);
@@ -1218,7 +1227,12 @@ mod reasoning_tests {
         assert_eq!(output.content, "answer");
         assert_eq!(output.reasoning, "reasoning");
         assert_eq!(value["usage"]["total_tokens"], 9);
-        assert!(parse_sse("responses",b"event: response.failed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n").is_err());
+        let failed = parse_sse("responses",b"event: response.failed\ndata: {\"response\":{\"status\":\"completed\",\"usage\":{\"total_tokens\":42}}}\n\n").unwrap();
+        assert_eq!(failed["usage"]["total_tokens"], 42);
+        assert!(parse_output("responses", &failed).is_err());
+        let incomplete = parse_sse("responses", b"data: {\"type\":\"response.incomplete\",\"response\":{\"usage\":{\"total_tokens\":7}}}\n\n").unwrap();
+        assert_eq!(incomplete["usage"]["total_tokens"], 7);
+        assert!(parse_output("responses", &incomplete).is_err());
     }
 
     #[test]
