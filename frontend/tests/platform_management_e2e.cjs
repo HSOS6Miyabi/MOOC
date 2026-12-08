@@ -209,7 +209,7 @@ async function main(){
   if(width<=760){
    await p.getByRole('button',{name:'打开导航'}).click();
    await p.getByRole('button',{name:'系统管理',exact:true}).click();
-   await p.locator('.mobile-topbar button[aria-expanded="false"]').waitFor();
+   await p.locator('.mobile-topbar button[aria-controls="workspace-navigation"][aria-expanded="false"]').waitFor();
   }
   const layout=await p.locator('.admin-overview-metrics').evaluate(el=>{const parent=el.getBoundingClientRect(),rows={};for(const child of el.children){const r=child.getBoundingClientRect(),button=child.querySelector('button')?.getBoundingClientRect();(rows[r.y]??=[]).push({left:r.left,right:r.right,bottom:r.bottom,buttonBottom:button?.bottom});}return {left:parent.left,right:parent.right,rows:Object.values(rows)};});
   check(layout.rows.every(row=>Math.abs(row[0].left-layout.left)<2&&Math.abs(row.at(-1).right-layout.right)<2&&row.every(card=>Math.abs(card.bottom-row[0].bottom)<2&&Math.abs(card.buttonBottom-row[0].buttonBottom)<2)),'operations metric cards fill rows and align actions at '+width+'px');
