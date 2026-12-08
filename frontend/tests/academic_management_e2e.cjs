@@ -199,7 +199,7 @@ async function teacherFlow(page){
  await both(page,'09-members',row(page,'Excel 共享字符串学生'));
  await page.setViewportSize({width:390,height:844});
  assert.ok(await page.getByLabel('选择所有成员').isVisible());
- const nameCell=row(page,'Excel 共享字符串学生').locator('td[data-label="姓名"]');
+ const nameCell=row(page,'Excel 共享字符串学生').getByRole('cell',{name:'Excel 共享字符串学生',exact:true});
  assert.ok((await nameCell.boundingBox()).width>=100,'mobile roster names have sufficient width');
  await page.getByRole('cell',{name:'Excel 共享字符串学生',exact:true}).waitFor();
  await page.setViewportSize({width:1440,height:900});

@@ -1,4 +1,4 @@
-import UserAvatar from '../components/UserAvatar';
+import {UserIdentity} from '../components/UserAvatar';
 import {useEffect,useState} from 'react';
 import {request,type Collection} from '../lib/api';
 import {Panel,Empty,ErrorMessage} from '../components/ui';
@@ -6,7 +6,7 @@ import Library from './Library';
 import {csv} from '../lib/export';
 import {allAdminRows,useAdminColumns,AdminSort,AdminPagination,AdminSortHeader} from '../components/AdminTableTools';
 
-type Entry=Collection&{owner:string;owner_avatar_asset_id?:string|null;class_count:number;item_count:number};
+type Entry=Collection&{owner:string;owner_username?:string|null;owner_avatar_asset_id?:string|null;class_count:number;item_count:number};
 export default function AdminCourses(){
  const [data,setData]=useState<{items:Entry[];total:number}|null>(null);
  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(1);
@@ -33,7 +33,7 @@ export default function AdminCourses(){
    <button type="button" className="secondary" disabled={busy} onClick={()=>setGeneration(value=>value+1)}>刷新</button>
   <button type="button" className="secondary" disabled={!data||busy||exporting} onClick={()=>void exportAll()}>{exporting?'正在导出 '+progress:'导出全部记录'}</button>{cols.control}<button type="button" className="secondary" disabled={busy||exporting} onClick={()=>{setSearch('');setQuery('');setFilter('');setSecondary('');setSort('');setDirection('asc');setPage(1);}}>重置筛选</button></div></form>
   <ErrorMessage message={error}/>
-  {busy&&!data?<p role="status">正在加载…</p>:!data?.items.length?<Empty>暂无符合条件的课程或资料。</Empty>:<div className="table-scroll admin-records" role="region" aria-label="课程与资料管理表" tabIndex={0}><table className="responsive-record-table admin-configurable-table" data-hidden={cols.hidden} role="table"><thead role="rowgroup"><tr role="row">{sortHeader('名称','name')}{sortHeader('负责人','owner')}{sortHeader('类型 / 状态','kind')}{sortHeader('内容 / 教学班','items')}<th role="columnheader">操作</th></tr></thead><tbody role="rowgroup">{data.items.map(row=><tr role="row" key={row.id}><td role="cell" data-label="名称"><strong>{row.name}</strong></td><td role="cell" data-label="负责人"><span className="user-identity"><UserAvatar name={row.owner} assetId={row.owner_avatar_asset_id} size={32}/><span>{row.owner}</span></span></td><td role="cell" data-label="类型 / 状态">{row.kind==='course'?'课程集':'资料集'}<small>{row.deleted?'回收站':row.published?'已发布':'草稿'}</small></td><td role="cell" data-label="内容 / 教学班">{row.item_count} 项内容<small>{row.class_count} 个教学班</small></td><td role="cell" data-label="操作"><button type="button" className="text-button" onClick={()=>setSelected(row)}>进入管理</button></td></tr>)}</tbody></table></div>}
+  {busy&&!data?<p role="status">正在加载…</p>:!data?.items.length?<Empty>暂无符合条件的课程或资料。</Empty>:<div className="table-scroll admin-records" role="region" aria-label="课程与资料管理表" tabIndex={0}><table className="responsive-record-table admin-configurable-table" data-hidden={cols.hidden} role="table"><thead role="rowgroup"><tr role="row">{sortHeader('名称','name')}{sortHeader('负责人','owner')}{sortHeader('类型 / 状态','kind')}{sortHeader('内容 / 教学班','items')}<th role="columnheader">操作</th></tr></thead><tbody role="rowgroup">{data.items.map(row=><tr role="row" key={row.id}><td role="cell" data-label="名称"><strong>{row.name}</strong></td><td role="cell" data-label="负责人"><UserIdentity name={row.owner} username={row.owner_username} assetId={row.owner_avatar_asset_id} size={32}/></td><td role="cell" data-label="类型 / 状态">{row.kind==='course'?'课程集':'资料集'}<small>{row.deleted?'回收站':row.published?'已发布':'草稿'}</small></td><td role="cell" data-label="内容 / 教学班">{row.item_count} 项内容<small>{row.class_count} 个教学班</small></td><td role="cell" data-label="操作"><button type="button" className="text-button" onClick={()=>setSelected(row)}>进入管理</button></td></tr>)}</tbody></table></div>}
   <AdminPagination page={page} total={data?.total||0} pageSize={pageSize} disabled={busy||exporting} onPage={setPage} onPageSize={n=>{setPageSize(n);setPage(1);}}/>
  </Panel>;
 }

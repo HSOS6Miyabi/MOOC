@@ -1,7 +1,7 @@
 use crate::{App, auth, domain::Result};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::{get, post},
 };
@@ -70,11 +70,16 @@ async fn gradebook(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(query): Query<crate::grade_calculation::GradeQuery>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let result = sqlx::query_scalar("WITH data AS (SELECT class_gradebook($1) AS v) SELECT jsonb_set(v,'{students}',COALESCE((SELECT jsonb_agg(s.value||jsonb_build_object('avatar_asset_id',u.avatar_asset_id) ORDER BY s.ordinality) FROM jsonb_array_elements(v->'students') WITH ORDINALITY s(value,ordinality) LEFT JOIN users u ON u.id=(s.value->>'id')::uuid),'[]'::jsonb)) FROM data")
+    let (search, offset, limit) = query.parameters()?;
+    let result = sqlx::query_scalar("SELECT class_gradebook($1,$2,$3,$4)")
         .bind(class)
+        .bind(search)
+        .bind(offset)
+        .bind(limit)
         .fetch_one(&app.db)
         .await?;
     Ok(Json(result))

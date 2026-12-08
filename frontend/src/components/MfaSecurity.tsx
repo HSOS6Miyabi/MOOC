@@ -3,6 +3,7 @@ import {Fingerprint,KeyRound,ShieldCheck,Smartphone,Copy,Trash2} from 'lucide-re
 import {request} from '../lib/api';
 import {authenticatePasskey,registerPasskey,supportsPasskey,type MfaStatus} from '../lib/mfa';
 import {ErrorMessage} from './ui';
+import {useNavigationProtection} from '../lib/navigationGuard';
 import './mfa-security.css';
 
 type Mode='login'|'stepup'|'manage';
@@ -20,6 +21,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
  const [method,setMethod]=useState<Method>('passkey'),[code,setCode]=useState(''),[name,setName]=useState(''),[bootstrap,setBootstrap]=useState('');
  const [setup,setSetup]=useState<Setup|null>(null),[codes,setCodes]=useState<string[]>([]),[busy,setBusy]=useState(false);
  const operation=useRef<AbortController|null>(null),mounted=useRef(true);
+ useNavigationProtection(mode==='manage'&&(codes.length>0||!!setup),codes.length?'恢复码尚未确认保存，离开后将无法再次查看。是否离开？':'动态验证码尚未登记完成，是否离开？',mode==='manage'&&busy);
  async function load(signal?:AbortSignal){
   const value=await request<MfaStatus>('/me/mfa','GET',undefined,signal);
   if(!mounted.current)return;
@@ -75,6 +77,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
   await run(async signal=>{await registerPasskey({name:name.trim()||'Passkey',enrollment_token:bootstrap},signal);complete();},mode==='manage');
  }
  async function generateRecovery(){
+  if(codes.length||operation.current)return;
   if(status?.recovery_remaining&&!window.confirm('重新生成恢复码将使所有旧恢复码失效。是否继续？'))return;
   await run(async signal=>{const data=await request<{codes:string[]}>('/me/mfa/recovery','POST',{},signal);setCodes(data.codes);setNotice('已生成新的恢复码。');});
  }
@@ -126,7 +129,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
    </>}
   </div>}
   {mode==='manage'&&enrolled&&<div className="mfa-block"><h3>已登记的认证方式</h3><div className="mfa-factor-list">{status.factors.map(f=><div key={f.id} className="mfa-factor"><span className="mfa-factor-icon">{f.kind==='passkey'?<Fingerprint size={21}/>:<Smartphone size={21}/>}</span><div><strong>{f.name}</strong><p className="muted">{f.kind==='passkey'?'Passkey':'动态验证码'} · 登记于 {new Date(f.created_at).toLocaleDateString('zh-CN')}</p></div><button type="button" className="secondary" aria-label={'移除 '+f.name} disabled={!canManage||busy||status.factors.length<=1} onClick={()=>void remove(f.id,f.name)}><Trash2 size={16}/>移除</button></div>)}</div>{status.factors.length===1&&<p className="muted">建议登记备用认证方式。至少保留一种有效的认证方式。</p>}</div>}
-  {mode==='manage'&&enrolled&&<div className="mfa-block"><h3>一次性恢复码</h3><p className="muted">认证设备无法使用时，可使用恢复码进行验证。剩余 {status.recovery_remaining} 个。</p><button disabled={!canManage||busy} className="secondary" onClick={()=>void generateRecovery()}><KeyRound size={16}/>{status.recovery_remaining?'重新生成恢复码':'生成恢复码'}</button>{codes.length>0&&<div className="mfa-recovery"><strong>请立即将恢复码保存在安全的位置，离开页面后无法再次查看。</strong><div className="mfa-code-grid">{codes.map(value=><code key={value}>{value}</code>)}</div><div className="mfa-methods"><button type="button" className="secondary" onClick={()=>void copy(codes.join('\n'))}><Copy size={16}/>复制全部</button><button type="button" onClick={()=>setCodes([])}>已保存</button></div></div>}</div>}
+  {mode==='manage'&&enrolled&&<div className="mfa-block"><h3>一次性恢复码</h3><p className="muted">认证设备无法使用时，可使用恢复码进行验证。剩余 {status.recovery_remaining} 个。</p><button disabled={!canManage||busy||codes.length>0} className="secondary" onClick={()=>void generateRecovery()}><KeyRound size={16}/>{status.recovery_remaining?'重新生成恢复码':'生成恢复码'}</button>{codes.length>0&&<div className="mfa-recovery"><strong>请立即将恢复码保存在安全的位置，离开页面后无法再次查看。</strong><div className="mfa-code-grid">{codes.map(value=><code key={value}>{value}</code>)}</div><div className="mfa-methods"><button type="button" className="secondary" onClick={()=>void copy(codes.join('\n'))}><Copy size={16}/>复制全部</button><button type="button" onClick={()=>setCodes([])}>已保存</button></div></div>}</div>}
   {onLogout&&!expired&&<button className="secondary mfa-logout" disabled={busy} onClick={onLogout}>退出登录</button>}
  </section>;
 }

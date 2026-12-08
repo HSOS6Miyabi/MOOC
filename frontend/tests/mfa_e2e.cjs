@@ -23,8 +23,8 @@ async function capture(page,name,focus){
   await page.setViewportSize({width,height:width===1440?900:740});
   if(focus)await page.locator(focus).scrollIntoViewIfNeeded();
   await page.evaluate(()=>document.fonts.ready);
-  const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,dialog:[...document.querySelectorAll('dialog[open]')].every(d=>d.getBoundingClientRect().width<=innerWidth+1)}));
-  check(name+' responsive '+width,layout.scroll<=width+1&&layout.dialog);
+  const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,dialog:[...document.querySelectorAll('dialog[open]')].every(d=>d.getBoundingClientRect().width<=innerWidth+1),overflow:[...document.querySelectorAll('main.workspace *, .mfa-entry *')].map(el=>({tag:el.tagName,class:typeof el.className==='string'?el.className:'',right:Math.round(el.getBoundingClientRect().right)})).filter(el=>el.right>innerWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)}));
+  check(name+' responsive '+width+(layout.scroll>width+1?' '+JSON.stringify(layout):''),layout.scroll<=width+1&&layout.dialog);
   const data=await page.screenshot({path:path.join(output,name+'-'+width+'.jpg'),type:'jpeg',quality:68,animations:'disabled',maskColor:'#e2e8f0',mask:[page.locator('input[type=password]'),page.locator('input[readonly]'),page.locator('.mfa-code-grid'),page.locator('input[autocomplete=one-time-code]')]});
   if(width!==320){const encoded=data.toString('base64');const parts=encoded.match(/.{1,6000}/g);parts.forEach((part,i)=>console.log('MFA_VISUAL '+name+'-'+width+' '+(i+1)+'/'+parts.length+' '+part));}
  }
@@ -83,7 +83,7 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   await page.getByRole('button',{name:'添加动态验证码',exact:true}).click();
   const secret=await page.getByLabel('身份验证器密钥').inputValue();
   check('TOTP enrollment secret returned only for enrollment',/^[A-Z2-7]{32}$/.test(secret));
-  await capture(page,'totp-enroll');
+  await capture(page,'totp-enroll','.mfa-block input[readonly]');
   const step=Math.floor(Date.now()/30000);
   const code=totp(secret,step);
   await page.getByLabel('6 位动态验证码').fill(code);
@@ -98,6 +98,10 @@ async function state(context){const r=await api(context,'/me/mfa');assert.equal(
   check('eight unique recovery codes',codes.length===8&&new Set(codes).size===8&&codes.every(c=>/^[A-Za-z0-9_-]{22}$/.test(c)));
   await capture(page,'account-security','.mfa-factor-list');
   await capture(page,'recovery-codes','.mfa-recovery');
+   check('visible recovery codes cannot be replaced before acknowledgement',await page.getByRole('button',{name:'重新生成恢复码',exact:true}).isDisabled());
+   await page.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+   await page.getByRole('button',{name:'外部接入',exact:true}).click();
+   check('canceling navigation retains recovery codes',JSON.stringify(await page.locator('.mfa-code-grid code').allTextContents())===JSON.stringify(codes));
   await page.getByRole('button',{name:'已保存',exact:true}).click();
   const me=await (await api(context,'/me')).json();
   check('recovery digests stored',Number(sql("SELECT count(*) FROM mfa_recovery_codes WHERE user_id="+quoted(me.user.id)))===8);

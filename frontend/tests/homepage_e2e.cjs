@@ -14,12 +14,14 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   let loginBody=null,authenticated=false,joinPosted=false;
+  let releaseOptions;
+  const optionsGate=new Promise(resolve=>{releaseOptions=resolve;});
   await page.route('**/api/v1/**',async route=>{
    const req=route.request(),url=new URL(req.url());
    const reply=(status,json)=>route.fulfill({status,json});
    switch(url.pathname){
     case '/api/v1/auth/branding':return reply(200,{});
-    case '/api/v1/auth/options':return reply(200,{cas:true,ldap:true,cas_sources:[{id:'test',label:'校园统一认证'}]});
+    case '/api/v1/auth/options':await optionsGate;return reply(200,{cas:true,ldap:true,cas_sources:[{id:'test',label:'校园统一认证'}]});
     case '/api/v1/me':return authenticated?reply(200,{user:{id:'student-test',username:'student',display_name:'测试学生',platform_role:'student'}}):reply(401,{error:'未登录'});
     case '/api/v1/classes':return reply(200,{items:[]});
     case '/api/v1/features':return reply(200,{modules:['content','knowledge','discussion','assessments','statistics','insights','evaluation','assistant','teaching','construction','workspace','notifications','integrations','recycle','templates','reports'].map(id=>({id,enabled:true,site_enabled:true,class_enabled:true}))});
@@ -33,6 +35,10 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.goto(origin);
   const hero=page.locator('.landing-hero');
   await hero.waitFor();
+  await page.getByText('正在读取登录方式…',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('管理员密钥').count(),0,'No credential field until authentication options arrive');
+  releaseOptions();
+  await page.getByLabel('机构账号').waitFor({state:'attached'});
   assert.equal(await page.title(),'智慧课程平台');
   assert.ok(await hero.getByRole('heading',{level:1}).isVisible());
   assert.ok(await hero.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),'Hero fills the first viewport');
@@ -171,7 +177,14 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await page.locator('.shell').waitFor();
   await page.getByText('入班申请已提交，请等待教师审核。').waitFor();
   assert.ok(joinPosted);
+  await page.evaluate(()=>{window.__homeNavigationMarker=true;});
   if(viewport.width<=760)await page.getByRole('button',{name:'打开导航'}).click();
+  await page.locator('aside a.brand:visible').click();
+  assert.equal(await page.evaluate(()=>window.__homeNavigationMarker),true,'Brand navigation preserves the application instance');
+  if(viewport.width<=760){
+   await page.locator('.mobile-topbar button[aria-expanded="false"]').waitFor();
+   await page.getByRole('button',{name:'打开导航'}).click();
+  }
   await page.getByRole('button',{name:'退出登录'}).click();
   await hero.waitFor();
   assert.deepEqual(errors,[]);

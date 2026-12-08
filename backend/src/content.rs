@@ -70,7 +70,7 @@ async fn list(
         return Err(forbidden());
     }
     let (limit, offset) = crate::domain::directory_page(options.page_size, options.offset)?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY c.created_at DESC,c.id DESC LIMIT $4 OFFSET $5")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('owner_name',u.display_name,'owner_username',u.username,'owner_avatar_asset_id',u.avatar_asset_id) FROM collections c JOIN users u ON u.id=c.owner_id WHERE c.purged_at IS NULL AND (NOT c.deleted OR $3) AND ($2 OR c.owner_id=$1 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$1)) ORDER BY c.created_at DESC,c.id DESC LIMIT $4 OFFSET $5")
  .bind(user.id).bind(user.platform_role=="admin").bind(options.include_deleted.unwrap_or(false)).bind(limit).bind(offset).fetch_all(&app.db).await?;
     Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
@@ -511,7 +511,7 @@ async fn class_collections(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
     let teacher = crate::rbac::legacy_manager(&app, user.id, class).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download,'owner_name',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id JOIN users u ON u.id=c.owner_id WHERE cc.class_id=$1 AND NOT c.deleted AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c)||jsonb_build_object('position',cc.position,'open_at',cc.open_at,'allow_download',cc.allow_download,'owner_name',u.display_name,'owner_username',u.username,'owner_avatar_asset_id',u.avatar_asset_id) FROM class_collections cc JOIN collections c ON c.id=cc.collection_id JOIN users u ON u.id=c.owner_id WHERE cc.class_id=$1 AND NOT c.deleted AND ($2 OR (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()))) ORDER BY cc.position,c.name")
  .bind(class).bind(teacher).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }

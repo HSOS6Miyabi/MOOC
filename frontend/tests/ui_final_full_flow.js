@@ -584,6 +584,9 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '确认完成' }).click();
   const learningResponse = await learningPromise;
   await student.getByLabel('讨论内容').fill(studentComment);
+  await student.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+  await student.getByRole('tab',{name:'自由讨论',exact:true}).click();
+  check('canceling a classroom tab change retains the discussion draft',await student.getByLabel('讨论内容').inputValue()===studentComment);
   const commentPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/classes/${result.ids.classId}/comments`);
   await student.getByRole('button', { name: '发布讨论' }).click();
   const commentResponse = await commentPromise;
@@ -1011,8 +1014,18 @@ async (sourcePage, capture = async () => {}) => {
   await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).click();
   await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
   check('student second Java file retains its independent content',(await studentWorkspace.locator('.cm-content').innerText()).includes('class Helper'));
+  await student.evaluate(()=>{const original=window.confirm;window.confirm=()=>{window.confirm=original;return false;};});
+  await studentWorkspace.getByRole('button',{name:'移除Helper.java',exact:true}).click();
+  check('canceling source file removal retains both files and code',await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).count()===1&&(await studentWorkspace.locator('.cm-content').innerText()).includes('class Helper'));
   await studentWorkspace.getByRole('button',{name:'Main.java',exact:true}).click();
   await studentWorkspace.locator('.cm-content').waitFor({state:'visible'});
+  const importPicker=studentWorkspace.locator('input[type="file"]');
+  if(await importPicker.count()){
+    await student.evaluate(()=>{const original=window.confirm;window.__rejectedJavaImport=false;window.confirm=()=>{window.confirm=original;window.__rejectedJavaImport=true;return false;};});
+    await importPicker.setInputFiles({name:'Replacement.java',mimeType:'text/plain',buffer:Buffer.from('class Replacement {}')});
+    await student.waitForFunction(()=>window.__rejectedJavaImport===true);
+    check('canceling source import retains the existing Java files',await studentWorkspace.getByRole('button',{name:'Helper.java',exact:true}).count()===1&&(await studentWorkspace.locator('.cm-content').innerText()).includes('TeacherMultiplier.twice'));
+  }
   const publicSampleText = await student.locator('.public-samples').innerText();
   const attemptProjection = await student.evaluate(async attemptId => {
     const response = await fetch(`/api/v1/attempts/${attemptId}`);
@@ -1228,6 +1241,9 @@ async (sourcePage, capture = async () => {}) => {
   const secondVisibleComment = await feedbackFields.nth(1).inputValue();
   await capture(teacher, '37-manual-grading');
   check('both manual grade forms retain their edited values before saving', firstVisibleScore === '2' && secondVisibleScore === '5' && secondVisibleComment === 'Correct input handling and output transformation.', { firstVisibleScore, secondVisibleScore, secondVisibleComment });
+  await teacher.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+  await teacher.getByRole('button',{name:'返回列表',exact:true}).click();
+  check('canceling navigation preserves unsaved grading changes',await scoreFields.nth(1).inputValue()==='5'&&await feedbackFields.nth(1).inputValue()==='Correct input handling and output transformation.');
   const gradeOnePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/grade`);
   await teacher.getByRole('button', { name: '保存本题评分' }).nth(0).click();
   const gradeOne = await gradeOnePromise;
@@ -1322,6 +1338,13 @@ async (sourcePage, capture = async () => {}) => {
     labStreamResponse.status() === 200 &&
     (await labAiRegion.innerText()).includes(labName),
     { payload: labConversationPayload, status: labStreamResponse.status() });
+  await labAiRegion.getByLabel('向 AI 提问').fill('Unsent laboratory question');
+  await student.getByRole('button', { name: '关闭 AI' }).click();
+  await student.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+  await student.getByRole('button', { name: '返回列表' }).click();
+  await student.getByRole('button', { name: '问 AI' }).click();
+  check('canceling navigation from a laboratory attempt retains the AI draft',await labAiRegion.getByLabel('向 AI 提问').inputValue()==='Unsent laboratory question');
+  await labAiRegion.getByLabel('向 AI 提问').clear();
   await student.getByRole('button', { name: '关闭 AI' }).click();
   await student.getByRole('button', { name: '返回列表' }).click();
   await student.waitForFunction(title => document.body.innerText.includes(title), labName);
@@ -1724,6 +1747,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByRole('button',{name:'添加建设记录',exact:true}).click();
   await teacher.getByLabel('名称',{exact:true}).fill('Java UI knowledge');
   await teacher.getByLabel('学习路径位置').fill('Week 1');
+  check('construction draft prevents competing record mutations and refresh',await teacher.getByRole('button',{name:'添加建设记录',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'从题库标签导入知识点',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'刷新统计',exact:true}).isDisabled());
   await teacher.getByRole('button',{name:'保存建设记录',exact:true}).click();
   await teacher.getByText('建设记录已保存。',{exact:true}).waitFor({state:'visible'});
   check('teacher registers course credits and a knowledge point',await teacher.getByText('Java UI knowledge',{exact:true}).isVisible());

@@ -39,7 +39,7 @@ const cookies=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const classId=randomUUID(),suffix=classId.slice(0,8);
 const names={admin:'头像测试管理员',teacher:'头像测试教师',student:'头像测试学生'};
 const className='头像测试教学班 '+suffix;
-const username=role=>'avatar-'+role+'-'+suffix;
+const username=role=>'avatar-'+role+'-'+suffix+(role==='teacher'?'-long-institution-account-1234567890':'');
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8'}).trim();
 let browser;
 const errors=[];
@@ -74,6 +74,23 @@ async function imageFixture(page,width,height){
 }
 function form(bytes,name='avatar.avif',type='image/avif'){
  const body=new FormData();body.append('file',new Blob([bytes],{type}),name);return body;
+}
+async function assertIdentity(page,selector,role){
+ const group=page.locator(selector+' .compact-user-identity:visible, '+selector+' .comment-heading:visible').filter({has:page.getByText(username(role),{exact:true})}).first();
+ await group.waitFor();
+ assert.equal(await group.locator('.identity-name').textContent().then(s=>s.replace(/^负责人 · /,'')),names[role]);
+ const geometry=await group.evaluate(node=>{
+  const avatar=node.querySelector('.user-avatar')||node.closest('.comment')?.querySelector('.user-avatar');
+  const text=node.querySelector('.identity-text'),name=node.querySelector('.identity-name'),account=node.querySelector('.identity-account');
+  const a=avatar.getBoundingClientRect(),t=text.getBoundingClientRect(),n=name.getBoundingClientRect(),u=account.getBoundingClientRect();
+  return {avatarHeight:a.height,textHeight:t.height,groupHeight:node.getBoundingClientRect().height,nameBottom:n.bottom,accountTop:u.top,nameFont:parseFloat(getComputedStyle(name).fontSize),accountFont:parseFloat(getComputedStyle(account).fontSize),nameLine:getComputedStyle(name).whiteSpace,accountLine:getComputedStyle(account).whiteSpace,textLeft:t.left,avatarRight:a.right};
+ });
+ assert(geometry.textHeight<=geometry.avatarHeight+1,'identity text fits avatar: '+JSON.stringify(geometry));
+ assert(geometry.groupHeight<=geometry.avatarHeight+1,'identity row fits avatar: '+JSON.stringify(geometry));
+ assert(geometry.nameBottom<=geometry.accountTop+1&&geometry.accountFont<geometry.nameFont,'account is smaller and below name');
+ assert(geometry.textLeft>=geometry.avatarRight-1,'identity text stays beside avatar');
+ assert.equal(geometry.nameLine,'nowrap');assert.equal(geometry.accountLine,'nowrap');
+ console.log('IDENTITY_GEOMETRY '+selector+' '+role+' '+JSON.stringify(geometry));
 }
 async function loadedAvatar(page,selector,id){
  const image=page.locator(selector+' [data-avatar-id="'+id+'"] img').first();
@@ -111,6 +128,12 @@ async function main(){
  await dialog.getByRole('slider',{name:/缩放/}).press('End');
  await dialog.getByRole('slider',{name:'水平位置',exact:true}).press('End');
  await page.waitForFunction(()=>{const canvas=document.querySelector('.avatar-crop-stage canvas');if(!canvas)return false;const pixel=canvas.getContext('2d').getImageData(256,256,1,1).data;return pixel[2]>190&&pixel[0]<80;});
+ const previousZoom=await dialog.getByRole('slider',{name:/缩放/}).inputValue();
+ await dialog.getByLabel('选择头像图片').setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
+ await dialog.getByRole('alert').waitFor();
+ assert.equal(await dialog.getByRole('slider',{name:/缩放/}).inputValue(),previousZoom,'invalid replacement retains the previous crop');
+ assert.ok(await dialog.getByText('portrait.png',{exact:true}).isVisible(),'invalid replacement retains the previous image');
+ assert.ok(await dialog.getByRole('button',{name:'保存头像',exact:true}).isEnabled());
  await snap(page,'01-crop-desktop');
  await page.setViewportSize({width:390,height:844});
  assert(await page.evaluate(()=>{const d=document.querySelector('.avatar-editor-modal').getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+1;}),'crop dialog fits mobile viewport');
@@ -121,7 +144,9 @@ async function main(){
  assert(id);
  assert.equal((await json('student','/me')).user.avatar_asset_id,id);
  await loadedAvatar(page,'.profile-summary',id);
+ await assertIdentity(page,'.profile-summary','student');
  await loadedAvatar(page,'.mobile-topbar',id);
+ await assertIdentity(page,'.mobile-topbar','student');
  await snap(page,'06-profile-mobile');
  const downloaded=await api('teacher','/avatars/'+id);
  assert.equal(downloaded.headers.get('content-type'),'image/avif');
@@ -140,26 +165,41 @@ async function main(){
  assert(owner.avatar_asset_id);
  const directory=(await json('student','/classes')).items.find(c=>c.id===classId);
  assert.equal(directory.owner_avatar_asset_id,owner.avatar_asset_id);
+ assert.equal(directory.owner_username,username('teacher'));
  const members=(await json('teacher','/classes/'+classId+'/members')).items;
  assert.equal(members.find(m=>m.id===users.student).avatar_asset_id,id);
  await api('student','/classes/'+classId+'/comments','POST',{target_kind:'class',body:'头像展示测试',images:[]},200);
  const comments=(await json('teacher','/classes/'+classId+'/comments')).items;
  assert.equal(comments.find(c=>c.author_id===users.student).author_avatar_asset_id,id);
+ assert.equal(comments.find(c=>c.author_id===users.student).author_username,username('student'));
  const teacher=await open('teacher');
+ await assertIdentity(teacher.page,'.profile','teacher');
+ await assertIdentity(teacher.page,'.class-card','teacher');
+ await snap(teacher.page,'12-class-directory-desktop');
+ await teacher.page.setViewportSize({width:390,height:844});
+ await assertIdentity(teacher.page,'.mobile-topbar','teacher');
+ await assertIdentity(teacher.page,'.class-card','teacher');
+ await snap(teacher.page,'13-class-directory-mobile');
+ await teacher.page.setViewportSize({width:1440,height:900});
  await teacher.page.locator('.class-card').filter({hasText:className}).click();
  await teacher.page.getByRole('tab',{name:'自由讨论',exact:true}).click();
  await loadedAvatar(teacher.page,'.comment-list',id);
+ await assertIdentity(teacher.page,'.comment-list','student');
  await snap(teacher.page,'03-discussion');
  await teacher.page.getByRole('tab',{name:'成员与入班',exact:true}).click();
  await loadedAvatar(teacher.page,'.member-table',id);
+ await assertIdentity(teacher.page,'.member-table','student');
  await snap(teacher.page,'04-members');
  await teacher.page.getByRole('tab',{name:'学习与成绩统计',exact:true}).click();
  await loadedAvatar(teacher.page,'table[aria-label="学生学习明细"]',id);
+ await assertIdentity(teacher.page,'table[aria-label="学生学习明细"]','student');
  await teacher.page.getByRole('tab',{name:'综合成绩册',exact:true}).click();
  await loadedAvatar(teacher.page,'.academic-gradebook',id);
+ await assertIdentity(teacher.page,'.academic-gradebook','student');
  await snap(teacher.page,'10-gradebook-desktop');
  await teacher.page.setViewportSize({width:390,height:844});
  await loadedAvatar(teacher.page,'.academic-gradebook',id);
+ await assertIdentity(teacher.page,'.academic-gradebook','student');
  await snap(teacher.page,'11-gradebook-mobile');
  const admin=await open('admin');
  await admin.page.getByRole('button',{name:'系统管理',exact:true}).click();
@@ -167,12 +207,15 @@ async function main(){
  await admin.page.getByLabel('搜索',{exact:true}).fill(username('student'));
  await admin.page.getByRole('button',{name:'查询',exact:true}).click();
  await loadedAvatar(admin.page,'.responsive-record-table',id);
+ await assertIdentity(admin.page,'.responsive-record-table','student');
  await snap(admin.page,'07-directory-desktop');
  await admin.page.setViewportSize({width:390,height:844});
+ await assertIdentity(admin.page,'.responsive-record-table','student');
  await snap(admin.page,'08-directory-mobile');
  await admin.page.setViewportSize({width:1440,height:900});
  await admin.page.getByRole('button',{name:'编辑资料',exact:true}).click();
  await loadedAvatar(admin.page,'.profile-editor',id);
+ await assertIdentity(admin.page,'.profile-editor','student');
  await admin.page.getByRole('button',{name:'更换头像',exact:true}).click();
  const adminCrop=admin.page.getByRole('dialog',{name:'裁剪头像',exact:true});
  await adminCrop.getByLabel('选择头像图片').setInputFiles({name:'replacement.png',mimeType:'image/png',buffer:square});

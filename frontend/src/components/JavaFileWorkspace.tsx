@@ -46,7 +46,8 @@ export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,al
   setError('');onChange([...files,next]);setSelected(files.length);setNewName('');onActivate?.();
  }
  function remove(i:number){
-  if(readOnly||(!allowEmpty&&files.length<=1))return;
+  if(readOnly||(!allowEmpty&&files.length<=1)||!files[i])return;
+  if(files[i].content.trim()&&!window.confirm('确定移除源码文件“'+files[i].name+'”？其中的代码将被删除。'))return;
   setRemoved(previous=>[...previous,{file:files[i],index:i}]);onChange(files.filter((_,n)=>n!==i));
   setSelected(index>i?index-1:Math.min(index,Math.max(0,files.length-2)));
   setError('');

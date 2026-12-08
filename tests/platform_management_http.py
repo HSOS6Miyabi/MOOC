@@ -250,6 +250,73 @@ def main():
         details = api("admin", "GET", f"/admin/users/{student}/details")
         check(details["profile"]["id"] == student and details["classes"][0]["id"] == classroom, "user details include teaching relationship")
         check(details["counts"]["attempts"] == 2, "user detail assessment count")
+        random_attempt = str(uuid.uuid4())
+        homework = assessments["homework"]
+        sql(f"""INSERT INTO attempts(id,assessment_id,user_id,status,questions,score,deadline,submitted_at,session_token)
+          VALUES ('{random_attempt}','{homework}','{student}','graded','[{{"id":"q","points":50}}]',45,
+          now()-interval '1 day',now()-interval '3 days','fixture');""")
+        check(api("teacher", "GET", grade_path)["items"][0]["score"] == 95.0, "highest selects normalized random paper score")
+        gradebook = api("teacher", "GET", f"/classes/{classroom}/gradebook")
+        check(gradebook["students"][0]["grades"][homework]["attempt_id"] == random_attempt, "gradebook selects normalized score")
+        stats_path = f"/classes/{classroom}/assessment-statistics?assessment_id={homework}"
+        check(next(x for x in api("teacher", "GET", stats_path)["attempts"] if x["selected"])["id"] == random_attempt, "legacy statistics selects normalized score")
+        check(api("teacher", "GET", stats_path+"&summary=true&view=attempts")["attempts"][0]["id"] == random_attempt, "paginated statistics selects normalized score")
+        sql(f"UPDATE assessments SET config=config||'{{\"score_policy\":\"latest\"}}'::jsonb WHERE id='{homework}'")
+        check(api("teacher", "GET", grade_path)["items"][0]["score"] == 90.0, "latest strategy retains chronological ordering")
+        sql(f"UPDATE assessments SET config=config-'score_policy' WHERE id='{homework}'; DELETE FROM attempts WHERE id='{random_attempt}'")
+        pending_attempt = str(uuid.uuid4())
+        sql(f"""INSERT INTO attempts(id,assessment_id,user_id,status,questions,deadline,submitted_at,session_token)
+          VALUES ('{pending_attempt}','{homework}','{student}','submitted','[{{"id":"q","points":50}}]',
+          now()-interval '1 day',now()-interval '1 day','fixture')""")
+        pending_grade = api("teacher", "GET", grade_path)["items"][0]
+        check(pending_grade["score"] == 90.0 and pending_grade["provisional"], "ungraded attempt leaves selected grade provisional")
+        sql(f"DELETE FROM attempts WHERE id='{pending_attempt}'")
+        check(api("teacher", "GET", grade_path+"?limit=1&offset=0")["total"] == 1, "grade calculation reports total")
+        check(api("teacher", "GET", grade_path+"?limit=1&offset=1")["items"] == [], "grade pagination beyond end")
+        gradebook_path = f"/classes/{classroom}/gradebook"
+        check(api("teacher", "GET", gradebook_path+"?limit=1")["total"] == 1, "gradebook reports total")
+        check(api("teacher", "GET", gradebook_path+"?limit=1&offset=1")["students"] == [], "gradebook pagination beyond end")
+        check(api("teacher", "GET", gradebook_path+"?view=export&search=Management")["students"][0]["id"] == student, "gradebook export filters students")
+        api("teacher", "GET", gradebook_path+"?limit=201", 400)
+        check(api("teacher", "GET", grade_path+"?view=export&search=Management")["items"][0]["id"] == student, "grade export filters students")
+        check(api("teacher", "GET", grade_path+"?search=nonexistent-student")["total"] == 0, "grade search excludes nonmatching students")
+        api("teacher", "GET", grade_path+"?limit=201", 400)
+        api("student", "GET", grade_path+"?view=export", 403)
+        paging_class = str(uuid.uuid4())
+        sql(f"""INSERT INTO classes(id,owner_id,name) VALUES ('{paging_class}','{teacher}','Grade pagination fixture');
+          INSERT INTO members(class_id,user_id,role,status) VALUES
+          ('{paging_class}','{teacher}','teacher','active'),('{paging_class}','{student}','student','active'),('{paging_class}','{outsider}','student','active')""")
+        for endpoint, key in (("gradebook", "students"), ("grade-calculation", "items")):
+            paging_path = f"/classes/{paging_class}/{endpoint}"
+            first_page = api("teacher", "GET", paging_path+"?limit=1&offset=0")
+            second_page = api("teacher", "GET", paging_path+"?limit=1&offset=1")
+            check(first_page["total"] == second_page["total"] == 2, "student count independent of page size")
+            check({first_page[key][0]["id"], second_page[key][0]["id"]} == {student, outsider}, "student pages are disjoint")
+            exported = api("teacher", "GET", paging_path+"?view=export")
+            check([x["id"] for x in exported[key]] == [first_page[key][0]["id"], second_page[key][0]["id"]], "export preserves pagination ordering")
+            check(api("teacher", "GET", paging_path+"?search=pm-outsider-")["total"] == 1, "student username search")
+        sql(f"DELETE FROM user_notifications WHERE class_id='{paging_class}'; DELETE FROM members WHERE class_id='{paging_class}'; DELETE FROM classes WHERE id='{paging_class}'")
+        # Existing attachments remain editable after a smaller course upload limit is configured.
+        comment_path = f"/classes/{classroom}/comments"
+        previous_asset, new_asset = (str(uuid.uuid4()) for _ in range(2))
+        sql(f"""INSERT INTO assets(id,owner_id,name,path,media_type,state,size) VALUES
+          ('{previous_asset}','{student}','historic.webp','fixture/{previous_asset}','image/webp','ready',2097152),
+          ('{new_asset}','{student}','new.webp','fixture/{new_asset}','image/webp','ready',2097152);
+          UPDATE classes SET attachment_max_mib=4 WHERE id='{classroom}';""")
+        comment = api("student", "POST", comment_path, data={"body": "Initial comment", "images": [previous_asset]})["id"]
+        edit_path = comment_path+"/"+comment
+        sql(f"UPDATE classes SET attachment_max_mib=1 WHERE id='{classroom}'")
+        api("student", "PATCH", edit_path, data={"body": "Edit without attachment field"})
+        read_comment = lambda: next(x for x in api("student", "GET", comment_path)["items"] if x["id"] == comment)
+        check([x["id"] for x in read_comment()["images"]] == [previous_asset], "omitting images retains historical attachment")
+        api("student", "PATCH", edit_path, data={"body": "Edit retained attachment", "images": [previous_asset]})
+        api("student", "PATCH", edit_path, 400, data={"body": "Invalid addition", "images": [previous_asset, new_asset]})
+        check(read_comment()["body"] == "Edit retained attachment", "failed attachment update preserves comment")
+        api("student", "PATCH", edit_path, 400, data={"deleted": "false"})
+        api("student", "PATCH", edit_path, 400, data={"body": 42, "images": [previous_asset]})
+        api("student", "PATCH", edit_path, data={"images": []})
+        check(read_comment()["body"] == "Edit retained attachment" and read_comment()["images"] == [], "empty images clears attachments and preserves body")
+        sql(f"DELETE FROM comments WHERE id='{comment}'; DELETE FROM assets WHERE id IN ('{previous_asset}','{new_asset}'); UPDATE classes SET attachment_max_mib=NULL WHERE id='{classroom}'")
         audience = {"roles": ["student"], "departments": [department], "classes": [classroom]}
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "No audience", "audience": {}})
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "Ambiguous audience", "audience": audience, "all_users": True})

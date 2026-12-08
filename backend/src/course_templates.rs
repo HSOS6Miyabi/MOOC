@@ -16,7 +16,10 @@ use uuid::Uuid;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/course-templates", get(list).post(create))
-        .route("/course-templates/{id}", axum::routing::patch(update))
+        .route(
+            "/course-templates/{id}",
+            axum::routing::patch(update).delete(remove),
+        )
         .route("/course-templates/{id}/instantiate", post(instantiate))
 }
 
@@ -28,7 +31,30 @@ async fn staff(app: &App, headers: &HeaderMap) -> Result<auth::User> {
     Ok(user)
 }
 
-const SUMMARY: &str = "jsonb_build_object('id',t.id,'name',t.name,'description',t.description,'owner_id',t.owner_id,'owner',u.display_name,'owner_avatar_asset_id',u.avatar_asset_id,'shared',t.shared,'archived',t.archived,'created_at',t.created_at,'updated_at',t.updated_at,'collections',jsonb_array_length(t.snapshot->'collections'),'items',COALESCE((SELECT sum(jsonb_array_length(c->'items')) FROM jsonb_array_elements(t.snapshot->'collections') c),0),'questions',jsonb_array_length(t.snapshot->'questions'),'assessments',jsonb_array_length(t.snapshot->'assessments'),'faq',jsonb_array_length(t.snapshot->'faq'))";
+fn optional_bool(body: &Value, key: &str) -> Result<Option<bool>> {
+    if !body.is_object() {
+        return Err(bad("模板参数必须为 JSON 对象"));
+    }
+    body.get(key)
+        .map(|value| value.as_bool().ok_or_else(|| bad("模板开关必须为布尔值")))
+        .transpose()
+}
+
+fn optional_text<'a>(body: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    if !body.is_object() {
+        return Err(bad("模板参数必须为 JSON 对象"));
+    }
+    body.get(key)
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| !s.contains('\0'))
+                .ok_or_else(|| bad("模板名称及说明必须为字符串"))
+        })
+        .transpose()
+}
+
+const SUMMARY: &str = "jsonb_build_object('id',t.id,'name',t.name,'description',t.description,'owner_id',t.owner_id,'owner',u.display_name,'owner_username',u.username,'owner_avatar_asset_id',u.avatar_asset_id,'shared',t.shared,'archived',t.archived,'created_at',t.created_at,'updated_at',t.updated_at,'collections',jsonb_array_length(t.snapshot->'collections'),'items',COALESCE((SELECT sum(jsonb_array_length(c->'items')) FROM jsonb_array_elements(t.snapshot->'collections') c),0),'questions',jsonb_array_length(t.snapshot->'questions'),'assessments',jsonb_array_length(t.snapshot->'assessments'),'faq',jsonb_array_length(t.snapshot->'faq'))";
 
 async fn list(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     let user = staff(&app, &headers).await?;
@@ -52,9 +78,9 @@ async fn create(
     let class = id(&body, "class_id")?;
     auth::class_access(&app, &user, class, true).await?;
     let name = required(&body, "name")?;
-    let description = body["description"].as_str().unwrap_or("");
-    let shared = body["shared"].as_bool().unwrap_or(false);
-    if name.chars().count() > 200 || description.chars().count() > 4000 {
+    let description = optional_text(&body, "description")?.unwrap_or("");
+    let shared = optional_bool(&body, "shared")?.unwrap_or(false);
+    if name.contains('\0') || name.chars().count() > 200 || description.chars().count() > 4000 {
         return Err(bad("模板名称或说明过长"));
     }
     if shared && user.platform_role != "admin" {
@@ -82,19 +108,19 @@ async fn create(
     // Keep every attachment referenced by the immutable template until the template is removed.
     let references: Vec<Uuid> = sqlx::query_scalar("WITH snapshot AS (SELECT $1::jsonb AS v), items AS (SELECT i FROM snapshot s CROSS JOIN LATERAL jsonb_array_elements(s.v->'collections') c CROSS JOIN LATERAL jsonb_array_elements(c->'items') i), refs AS (SELECT retention_uuid(i->>'asset_id') AS id FROM items UNION SELECT retention_uuid(i->>'subtitle_asset_id') FROM items UNION SELECT retention_uuid(x) FROM items CROSS JOIN LATERAL jsonb_array_elements_text(i->'images') x UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL retention_question_assets(s.v->'questions') r(id) UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL jsonb_array_elements(s.v->'assessments') a CROSS JOIN LATERAL retention_question_assets(a->'questions') r(id) UNION SELECT r.id FROM snapshot s CROSS JOIN LATERAL retention_link_assets(s.v::text) r(id)) SELECT DISTINCT id FROM refs WHERE id IS NOT NULL")
         .bind(&snapshot).fetch_all(&mut *tx).await?;
-    for asset in references {
-        let available: bool =
-            sqlx::query_scalar("SELECT recycle_at IS NULL FROM assets WHERE id=$1 FOR SHARE")
-                .bind(asset)
-                .fetch_optional(&mut *tx)
-                .await?
-                .unwrap_or(false);
-        if !available {
+    if !references.is_empty() {
+        let available: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM assets WHERE id=ANY($1) AND recycle_at IS NULL ORDER BY id FOR SHARE",
+        )
+        .bind(&references)
+        .fetch_all(&mut *tx)
+        .await?;
+        if available.len() != references.len() {
             return Err(bad("模板包含已删除或不可用的附件"));
         }
-        sqlx::query("INSERT INTO course_template_assets(template_id,asset_id) VALUES($1,$2)")
+        sqlx::query("INSERT INTO course_template_assets(template_id,asset_id) SELECT $1,id FROM unnest($2::uuid[]) AS a(id)")
             .bind(template)
-            .bind(asset)
+            .bind(&available)
             .execute(&mut *tx)
             .await?;
     }
@@ -116,10 +142,14 @@ async fn update(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
     let user = staff(&app, &headers).await?;
+    let name = optional_text(&body, "name")?;
+    let description = optional_text(&body, "description")?;
+    let shared = optional_bool(&body, "shared")?;
+    let archived = optional_bool(&body, "archived")?;
+    if name.is_none() && description.is_none() && shared.is_none() && archived.is_none() {
+        return Err(bad("请指定需要修改的模板字段"));
+    }
     let mut tx = app.db.begin().await?;
-    let name = body["name"].as_str();
-    let description = body["description"].as_str();
-    let shared = body["shared"].as_bool();
     if name.is_some_and(|n| n.trim().is_empty() || n.chars().count() > 200)
         || description.is_some_and(|d| d.chars().count() > 4000)
     {
@@ -129,7 +159,7 @@ async fn update(
         return Err(forbidden());
     }
     let changed = sqlx::query("UPDATE course_templates SET name=COALESCE($3,name),description=COALESCE($4,description),shared=COALESCE($5,shared),archived=COALESCE($6,archived),updated_at=now() WHERE id=$1 AND (owner_id=$2 OR $7)")
-        .bind(template).bind(user.id).bind(name.map(str::trim)).bind(description).bind(shared).bind(body["archived"].as_bool()).bind(user.platform_role=="admin").execute(&mut *tx).await?;
+        .bind(template).bind(user.id).bind(name.map(str::trim)).bind(description).bind(shared).bind(archived).bind(user.platform_role=="admin").execute(&mut *tx).await?;
     if changed.rows_affected() != 1 {
         return Err(missing());
     }
@@ -137,6 +167,40 @@ async fn update(
         &mut tx,
         user.id,
         "course_template_updated",
+        json!({"template_id":template}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn remove(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(template): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let user = staff(&app, &headers).await?;
+    let mut tx = app.db.begin().await?;
+    let archived: bool = sqlx::query_scalar(
+        "SELECT archived FROM course_templates WHERE id=$1 AND (owner_id=$2 OR $3) FOR UPDATE",
+    )
+    .bind(template)
+    .bind(user.id)
+    .bind(user.platform_role == "admin")
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    if !archived {
+        return Err(bad("请先归档课程模板"));
+    }
+    sqlx::query("DELETE FROM course_templates WHERE id=$1")
+        .bind(template)
+        .execute(&mut *tx)
+        .await?;
+    audit(
+        &mut tx,
+        user.id,
+        "course_template_deleted",
         json!({"template_id":template}),
     )
     .await?;
@@ -167,9 +231,13 @@ async fn instantiate(
 ) -> Result<Json<Value>> {
     let user = staff(&app, &headers).await?;
     let name = required(&body, "name")?;
-    if name.chars().count() > 200 {
+    if name.contains('\0') || name.chars().count() > 200 {
         return Err(bad("教学班名称过长"));
     }
+    let include_collections = optional_bool(&body, "include_collections")?.unwrap_or(true);
+    let include_questions = optional_bool(&body, "include_questions")?.unwrap_or(true);
+    let include_assessments = optional_bool(&body, "include_assessments")?.unwrap_or(true);
+    let include_faq = optional_bool(&body, "include_faq")?.unwrap_or(true);
     let mut tx = app.db.begin().await?;
     let snapshot: Value = sqlx::query_scalar("SELECT snapshot FROM course_templates WHERE id=$1 AND NOT archived AND (owner_id=$2 OR shared OR $3) FOR SHARE")
         .bind(template).bind(user.id).bind(user.platform_role=="admin").fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
@@ -187,7 +255,7 @@ async fn instantiate(
         .execute(&mut *tx)
         .await?;
     let mut question_ids: HashMap<String, Uuid> = HashMap::new();
-    if body["include_collections"] != false {
+    if include_collections {
         for collection in entries(&snapshot, "collections")? {
             let collection_id = Uuid::new_v4();
             sqlx::query("INSERT INTO collections(id,owner_id,kind,name,description,published) SELECT $1,$2,x.kind,x.name,x.description,x.published FROM jsonb_to_record($3) AS x(kind text,name text,description text,published boolean)")
@@ -206,7 +274,7 @@ async fn instantiate(
             }
         }
     }
-    if body["include_questions"] != false {
+    if include_questions {
         for question in entries(&snapshot, "questions")? {
             let new_id = Uuid::new_v4();
             let mut question = question.clone();
@@ -222,7 +290,7 @@ async fn instantiate(
                 .await?;
         }
     }
-    if body["include_assessments"] != false {
+    if include_assessments {
         for assessment in entries(&snapshot, "assessments")? {
             let mut questions = entries(assessment, "questions")?.clone();
             for question in &mut questions {
@@ -238,13 +306,13 @@ async fn instantiate(
                 .bind(clear_dates(&assessment["config"])).bind(json!(questions)).execute(&mut *tx).await?;
         }
     }
-    if body["include_faq"] != false {
+    if include_faq {
         for faq in entries(&snapshot, "faq")? {
             sqlx::query("INSERT INTO class_faq(id,class_id,question,answer,keywords,published) SELECT $1,$2,x.question,x.answer,x.keywords,x.published FROM jsonb_to_record($3) AS x(question text,answer text,keywords text,published boolean)")
                 .bind(Uuid::new_v4()).bind(class).bind(faq).execute(&mut *tx).await?;
         }
     }
-    if body["include_assessments"] != false && snapshot["grade_rules"].is_object() {
+    if include_assessments && snapshot["grade_rules"].is_object() {
         sqlx::query("INSERT INTO class_grade_rules(class_id,rules,updated_by) VALUES($1,$2,$3)")
             .bind(class)
             .bind(&snapshot["grade_rules"])
@@ -270,6 +338,18 @@ async fn instantiate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_fields_require_correct_types() {
+        assert_eq!(optional_bool(&json!({}), "shared").unwrap(), None);
+        assert_eq!(
+            optional_bool(&json!({"shared":false}), "shared").unwrap(),
+            Some(false)
+        );
+        assert!(optional_bool(&json!({"shared":"false"}), "shared").is_err());
+        assert!(optional_bool(&json!({"shared":null}), "shared").is_err());
+        assert!(optional_text(&json!({"name":42}), "name").is_err());
+    }
 
     #[test]
     fn assessment_templates_remove_old_dates() {

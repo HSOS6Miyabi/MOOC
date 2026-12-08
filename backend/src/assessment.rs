@@ -1421,7 +1421,7 @@ async fn attempt_detail(
         Vec::new()
     };
     let student: Option<Value> = if manager && !secure {
-        sqlx::query_scalar("SELECT jsonb_build_object('name',display_name,'student_no',student_no,'avatar_asset_id',avatar_asset_id) FROM users WHERE id=$1")
+        sqlx::query_scalar("SELECT jsonb_build_object('name',display_name,'username',username,'student_no',student_no,'avatar_asset_id',avatar_asset_id) FROM users WHERE id=$1")
             .bind(row.get::<Uuid, _>("user_id"))
             .fetch_optional(&app.db)
             .await?
@@ -1725,7 +1725,7 @@ async fn attempts(
     let scores =
         manager || (config["release_scores"].as_bool().unwrap_or(false) && !secure && !embargo);
     let closes = timestamp(&config, "closes_at")?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',CASE WHEN $6 THEN NULL ELSE (SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published') END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).bind(secure || embargo).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'username',u.username,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',CASE WHEN $6 THEN NULL ELSE (SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published') END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).bind(secure || embargo).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 async fn manual_grade(
@@ -2158,7 +2158,7 @@ async fn secure_get(
     let exam = exam_access(&app, &user, id, true).await?;
     let class: Uuid = exam.get("class_id");
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('participants',COALESCE((SELECT jsonb_agg(user_id) FROM secure_exam_participants WHERE policy_id=s.id),'[]'::jsonb)) FROM secure_exams s WHERE assessment_id=$1 ORDER BY starts_at DESC").bind(id).fetch_all(&app.db).await?;
-    let history:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',l.id,'action',l.action,'actor_id',l.actor_id,'actor_name',COALESCE(u.display_name,u.username,''),'actor_avatar_asset_id',u.avatar_asset_id,'details',l.details,'created_at',l.created_at) FROM audit_log l LEFT JOIN users u ON u.id=l.actor_id WHERE l.class_id=$1 AND l.action IN ('secure_exam_enabled','secure_exam_disabled') AND l.details->>'assessment_id'=$2 ORDER BY l.created_at DESC").bind(class).bind(id.to_string()).fetch_all(&app.db).await?;
+    let history:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',l.id,'action',l.action,'actor_id',l.actor_id,'actor_name',COALESCE(u.display_name,u.username,''),'actor_username',u.username,'actor_avatar_asset_id',u.avatar_asset_id,'details',l.details,'created_at',l.created_at) FROM audit_log l LEFT JOIN users u ON u.id=l.actor_id WHERE l.class_id=$1 AND l.action IN ('secure_exam_enabled','secure_exam_disabled') AND l.details->>'assessment_id'=$2 ORDER BY l.created_at DESC").bind(class).bind(id.to_string()).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows,"history":history})))
 }
 async fn secure_set(
