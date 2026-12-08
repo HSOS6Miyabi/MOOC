@@ -266,6 +266,11 @@ def main():
         sql(f"UPDATE assessments SET config=config-'score_policy' WHERE id='{homework}'; DELETE FROM attempts WHERE id='{random_attempt}'")
         check(api("teacher", "GET", grade_path+"?limit=1&offset=0")["total"] == 1, "grade calculation reports total")
         check(api("teacher", "GET", grade_path+"?limit=1&offset=1")["items"] == [], "grade pagination beyond end")
+        gradebook_path = f"/classes/{classroom}/gradebook"
+        check(api("teacher", "GET", gradebook_path+"?limit=1")["total"] == 1, "gradebook reports total")
+        check(api("teacher", "GET", gradebook_path+"?limit=1&offset=1")["students"] == [], "gradebook pagination beyond end")
+        check(api("teacher", "GET", gradebook_path+"?view=export&search=Management")["students"][0]["id"] == student, "gradebook export filters students")
+        api("teacher", "GET", gradebook_path+"?limit=201", 400)
         check(api("teacher", "GET", grade_path+"?view=export&search=Management")["items"][0]["id"] == student, "grade export filters students")
         check(api("teacher", "GET", grade_path+"?search=nonexistent-student")["total"] == 0, "grade search excludes nonmatching students")
         api("teacher", "GET", grade_path+"?limit=201", 400)

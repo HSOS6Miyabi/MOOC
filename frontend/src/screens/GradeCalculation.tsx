@@ -14,7 +14,7 @@ const format=(n:number|null)=>n===null?'—':n.toFixed(2);
 export default function GradeCalculation({classId,onDirtyChange,readOnly=false}:{classId:string;onDirtyChange:(dirty:boolean)=>void;readOnly?:boolean}){
  const [rules,setRules]=useState<Rules|null>(null),[saved,setSaved]=useState<Rules|null>(null),[items,setItems]=useState<Student[]>([]),[busy,setBusy]=useState(true),[dataReady,setDataReady]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(1),[total,setTotal]=useState(0),[exporting,setExporting]=useState(false);
  const path=('/classes/'+classId+'/grade-calculation') as ApiRequestPath;
- const navigation=useContext(NavigationGuardContext),saveLock=useRef(false),activeRead=useRef<AbortController|null>(null),loadedClass=useRef('');
+ const navigation=useContext(NavigationGuardContext),saveLock=useRef(false),activeRead=useRef<AbortController|null>(null),loadedClass=useRef(''),exportRequest=useRef<AbortController|null>(null);
  const pagePath=(targetPage=page,keyword=search)=>`${path}?view=page&limit=50&offset=${(targetPage-1)*50}&search=${encodeURIComponent(keyword.trim())}` as ApiRequestPath;
  type PageData={rules:Rules;items:Student[];total:number};
  useEffect(()=>navigation.register(()=>!saveLock.current),[navigation]);
@@ -31,15 +31,15 @@ export default function GradeCalculation({classId,onDirtyChange,readOnly=false}:
   }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
   finally{if(!controller.signal.aborted)setBusy(false);}
  }
- useEffect(()=>{setRules(null);setSaved(null);setItems([]);setTotal(0);setPage(1);setSearch('');setNotice('');loadedClass.current='';return()=>activeRead.current?.abort();},[classId]);
+ useEffect(()=>{setRules(null);setSaved(null);setItems([]);setTotal(0);setPage(1);setSearch('');setNotice('');loadedClass.current='';setExporting(false);return()=>{activeRead.current?.abort();exportRequest.current?.abort();exportRequest.current=null;};},[classId]);
  useEffect(()=>{setDataReady(false);setBusy(true);const timer=window.setTimeout(()=>void load(),search?200:0);return()=>{window.clearTimeout(timer);activeRead.current?.abort();};},[classId,page,search]);
  const rows=items;
  const pageCount=Math.max(1,Math.ceil(total/50)),currentPage=Math.min(page,pageCount);
  async function exportGrades(){
-  if(exporting||busy||!dataReady)return;setExporting(true);setError('');
-  try{const result=await request<PageData>(`${path}?view=export&search=${encodeURIComponent(search.trim())}` as ApiRequestPath);
+  if(exporting||busy||!dataReady)return;const controller=new AbortController();exportRequest.current=controller;setExporting(true);setError('');
+  try{const result=await request<PageData>(`${path}?view=export&search=${encodeURIComponent(search.trim())}` as ApiRequestPath,'GET',undefined,controller.signal);if(controller.signal.aborted)return;
    csv('综合成绩',['姓名','学号',...modes,'综合成绩','等级','状态'],result.items.map(v=>[v.name,v.student_no,...v.categories.map(c=>format(c.average)),format(v.score),v.level||'',v.provisional?'暂定':v.score===null?'暂无成绩':'已计算']));
-  }catch(e){setError((e as Error).message);}finally{setExporting(false);}
+  }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}finally{if(exportRequest.current===controller){exportRequest.current=null;setExporting(false);}}
  }
  const valid=rules&&rules.weights.every(v=>Number.isFinite(v)&&v>=0&&v<=100)&&Math.abs(rules.weights.reduce((a,b)=>a+b,0)-100)<0.000001&&rules.levels.length>0&&rules.levels.at(-1)?.minimum===0&&rules.levels.every((v,i)=>v.label.trim()&&v.minimum>=0&&v.minimum<=100&&(i===0||rules.levels[i-1].minimum>v.minimum));
  async function save(){

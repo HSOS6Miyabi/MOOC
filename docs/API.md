@@ -251,7 +251,7 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 
 ## 综合成绩与课程模板管理
 
-`GET /api/v1/classes/{class}/grade-calculation` 返回 `rules`、`items` 和匹配学生总数 `total`。默认每页 50 人，使用 `offset`、`limit`（1 至 200）和 `search`（姓名、用户名或学号）查询；`view=export` 返回所有匹配学生。最高成绩策略按实际作答试题总分折算百分制后选取作答，最近一次策略按提交时间选取。原始得分及试题总分仍保留。
+`GET /api/v1/classes/{class}/grade-calculation` 返回 `rules`、`items` 和匹配学生总数 `total`。成绩册 `GET /api/v1/classes/{id}/gradebook` 同样返回 `total` 并支持相同查询参数。默认每页 50 人，使用 `offset`、`limit`（1 至 200）和 `search`（姓名、用户名或学号）查询；`view=export` 返回所有匹配学生。最高成绩策略按实际作答试题总分折算百分制后选取作答，最近一次策略按提交时间选取。原始得分及试题总分仍保留。
 
 `DELETE /api/v1/course-templates/{id}` 仅供模板所有者和系统管理员永久删除已归档模板，返回 `{"ok":true}`。已创建的教学班保持不变。
 

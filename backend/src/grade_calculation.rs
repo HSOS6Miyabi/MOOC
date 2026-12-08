@@ -120,12 +120,34 @@ enum GradeView {
 }
 
 #[derive(Deserialize)]
-struct GradeQuery {
+pub(crate) struct GradeQuery {
     #[serde(default)]
     view: GradeView,
     search: Option<String>,
     offset: Option<i64>,
     limit: Option<i64>,
+}
+
+impl GradeQuery {
+    pub(crate) fn parameters(self) -> Result<(String, i64, Option<i64>)> {
+        let offset = self.offset.unwrap_or(0);
+        let limit = self.limit.unwrap_or(50);
+        if offset < 0 || !(1..=200).contains(&limit) {
+            return Err(bad("成绩分页参数无效"));
+        }
+        let search: String = self
+            .search
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        let (offset, limit) = match self.view {
+            GradeView::Page => (offset, Some(limit)),
+            GradeView::Export => (0, None),
+        };
+        Ok((search, offset, limit))
+    }
 }
 
 async fn read(
@@ -144,22 +166,7 @@ async fn read(
         return Err(missing());
     }
     let rules = rules(&app, class).await?;
-    let offset = query.offset.unwrap_or(0);
-    let limit = query.limit.unwrap_or(50);
-    if offset < 0 || !(1..=200).contains(&limit) {
-        return Err(bad("成绩分页参数无效"));
-    }
-    let search: String = query
-        .search
-        .unwrap_or_default()
-        .trim()
-        .chars()
-        .take(200)
-        .collect();
-    let (offset, limit) = match query.view {
-        GradeView::Page => (offset, Some(limit)),
-        GradeView::Export => (0, None),
-    };
+    let (search, offset, limit) = query.parameters()?;
     let mut data: Value = sqlx::query_scalar(include_str!("grade_calculation.sql"))
         .bind(class)
         .bind(search)

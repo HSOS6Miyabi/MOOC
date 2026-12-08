@@ -188,6 +188,16 @@ async function main(){
  await t.getByText('新教学班已创建，考核以草稿状态保存。',{exact:true}).waitFor();
  check(sql("SELECT count(*) FROM classes WHERE owner_id='"+users.teacher+"' AND name='复制教学班 "+suffix+"'")==='1','template instantiates a new class');
  await snap(t,'09-template-list');
+ const templateRow=t.getByRole('row').filter({hasText:'标准课程 '+suffix});
+ await templateRow.getByRole('button',{name:'归档',exact:true}).click();
+ await templateRow.waitFor({state:'detached'});
+ await t.getByLabel('显示已归档模板',{exact:true}).check();
+ await templateRow.getByRole('button',{name:'永久删除',exact:true}).waitFor();
+ await snap(t,'09b-template-archived');
+ await templateRow.getByRole('button',{name:'永久删除',exact:true}).click();
+ await t.getByText('课程模板已删除。',{exact:true}).waitFor();
+ await templateRow.waitFor({state:'detached'});
+ check(sql("SELECT count(*) FROM classes WHERE owner_id='"+users.teacher+"' AND name='复制教学班 "+suffix+"'")==='1','deleting archived template retains the instantiated class');
  await tab(p,'教学报表');
  await p.getByRole('button',{name:'生成自定义报表',exact:true}).click();
  await p.getByLabel('名称',{exact:true}).fill('教学报告 '+suffix);

@@ -183,7 +183,7 @@ POST /classes/{id}/transfer|Transfer teaching class ownership to a staff account
 POST /classes/{id}/academic|Set class organization and academic term; use null to clear|organization_id:nullableuuid,period_id:nullableuuid|
 POST /classes/{id}/copy|Copy teaching class configuration, shared collection links, question bank and unpublished assessments; no student data|name:string!,period_id:nullableuuid|
 POST /collections/{id}/transfer|Transfer course or resource collection ownership; optionally keep the previous owner as collaborator|username:string!,retain_collaboration:boolean|
-GET /classes/{id}/gradebook|Read student grades across published homework, lab and exam activities and learning completion||
+GET /classes/{id}/gradebook|Read paginated student grades across published homework, lab and exam activities and learning completion; use export for all matching students||view:page/export,search:string,offset:integer,limit:integer
 POST /classes/{id}/delete|Move a teaching class into the recycle bin; owner or administrator only||
 GET /classes/{class}/grade-calculation|Read weighted class grade rules and paginated calculated results; use export to read all matching students; class managers only||view:page/export,search:string,offset:integer,limit:integer
 PATCH /classes/{class}/grade-calculation|Save class grade rules; weights are homework, lab and exam and must sum to 100; levels descend to zero|weights:array!,absence:zero/exclude!,levels:array!|

@@ -11,15 +11,19 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT score / NULLIF(assessment_max_points(snapshot),0)
 $$;
 
-CREATE OR REPLACE FUNCTION class_gradebook(class_uuid uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
+CREATE FUNCTION class_gradebook(class_uuid uuid, search_text text, row_offset bigint, row_limit bigint)
+RETURNS jsonb LANGUAGE sql STABLE AS $
 WITH activities AS (
     SELECT id,title,mode,config,created_at,
         assessment_max_points(questions) AS max_score
     FROM assessments WHERE class_id=class_uuid AND NOT deleted AND published
-), students AS (
-    SELECT u.id,u.username,u.display_name,u.student_no
+), matching_students AS MATERIALIZED (
+    SELECT u.id,u.username,u.display_name,u.student_no,u.avatar_asset_id
     FROM members m JOIN users u ON u.id=m.user_id
     WHERE m.class_id=class_uuid AND m.role='student' AND m.status='active'
+      AND strpos(lower(concat_ws(' ',u.display_name,u.username,u.student_no)),lower(search_text))>0
+), students AS MATERIALIZED (
+    SELECT * FROM matching_students ORDER BY student_no,display_name,id LIMIT row_limit OFFSET row_offset
 ), ranked AS (
     SELECT t.assessment_id,t.user_id,t.id,t.score,t.status,
         assessment_max_points(t.questions) AS max_score,
@@ -45,14 +49,20 @@ WITH activities AS (
 ), learning AS (
     SELECT p.user_id,count(*) FILTER(WHERE p.completed) AS completed
     FROM progress p JOIN learning_items i ON i.id=p.item_id AND i.revision=p.revision
+    JOIN students s ON s.id=p.user_id
     WHERE p.class_id=class_uuid GROUP BY p.user_id
 )
 SELECT jsonb_build_object(
     'activities',COALESCE((SELECT jsonb_agg(to_jsonb(a)-'config'-'created_at' ORDER BY a.created_at,a.id) FROM activities a),'[]'),
     'learning_total',(SELECT count(*) FROM learning_items),
+    'total',(SELECT count(*) FROM matching_students),
     'students',COALESCE((SELECT jsonb_agg(to_jsonb(s)||jsonb_build_object(
         'grades',COALESCE(g.grades,'{}'),'total_score',g.total_score,'graded_max_score',g.graded_max_score,
         'graded_count',COALESCE(g.graded_count,0),'learning_completed',COALESCE(l.completed,0)
-    ) ORDER BY s.student_no,s.username,s.id) FROM students s LEFT JOIN scores g ON g.user_id=s.id LEFT JOIN learning l ON l.user_id=s.id),'[]')
+    ) ORDER BY s.student_no,s.display_name,s.id) FROM students s LEFT JOIN scores g ON g.user_id=s.id LEFT JOIN learning l ON l.user_id=s.id),'[]')
 )
+$$;
+
+CREATE OR REPLACE FUNCTION class_gradebook(class_uuid uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
+    SELECT class_gradebook(class_uuid,'',0,NULL)
 $$;
