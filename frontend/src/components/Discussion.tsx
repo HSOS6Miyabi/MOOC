@@ -1,3 +1,4 @@
+import {randomUuid} from '../lib/uuid';
 import UserAvatar,{UserIdentity,UserIdentityText} from './UserAvatar';
 import {retryAssetMedia} from '../lib/assetMedia';
 import {useContext,useEffect,useMemo,useRef,useState} from 'react';
@@ -128,7 +129,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   setError('');
   const selected=Array.from(files);
   if(selected.length+images.length+pending.length>8){setError('每条评论最多 8 个附件。');return;}
-  const created:PendingImage[]=selected.map(file=>({id:crypto.randomUUID(),file,progress:0,uploading:true,error:'',lossless,phase:'uploading'}));
+  const created:PendingImage[]=selected.map(file=>({id:randomUuid(),file,progress:0,uploading:true,error:'',lossless,phase:'uploading'}));
   setPending(old=>[...old,...created]);
   for(const item of created)void uploadPending(item);
  }
