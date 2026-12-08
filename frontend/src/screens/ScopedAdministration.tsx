@@ -46,7 +46,6 @@ const columns:Record<string,[string,string][]>={
 };
 export default function ScopedAdministration({user,onOpenClass,onDirtyChange,onBusyChange,initialSection,onSectionChange}:{user:User;initialSection?:string;onSectionChange?:(section:string)=>void;onOpenClass:(id:string)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const navigation=useContext(NavigationGuardContext);
- const navigation=useContext(NavigationGuardContext);
  const codes=user.permission_codes??[],has=(code:string)=>codes.includes(code);
  const features=useModuleFeatures();
  const available=sections.filter(s=>has(s.code)&&(!['ai-calls','prompt-templates','knowledge'].includes(s.id)||!has('system.ai.write'))&&(!['collections','reports'].includes(s.id)||allows(features.data,s.id==='collections'?'content':'reports')));
