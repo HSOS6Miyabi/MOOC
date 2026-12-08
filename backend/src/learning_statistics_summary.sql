@@ -1,5 +1,5 @@
 WITH students AS (
-    SELECT u.id,u.display_name AS name,u.student_no,u.avatar_asset_id
+    SELECT u.id,u.display_name AS name,u.username,u.student_no,u.avatar_asset_id
     FROM members m JOIN users u ON u.id=m.user_id
     WHERE m.class_id=$1 AND m.role='student' AND m.status='active' AND ($2 OR u.id=$3)
 ), courses AS (
@@ -37,7 +37,7 @@ WITH students AS (
         AND ($10::timestamptz IS NULL OR le.created_at<=$10)
     GROUP BY GROUPING SETS ((le.user_id),(le.item_id),(le.created_at::date))
 ), student_rows AS (
-    SELECT s.id,s.name,s.student_no,s.avatar_asset_id,COALESCE(c.started,0) AS started,
+    SELECT s.id,s.name,s.username,s.student_no,s.avatar_asset_id,COALESCE(c.started,0) AS started,
            COALESCE(c.completed,0) AS completed,COALESCE(a.seconds,0) AS active_seconds,a.last_active
     FROM selected_students s
     LEFT JOIN completion c ON c.user_id=s.id

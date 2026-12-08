@@ -1,8 +1,9 @@
-import UserAvatar,{CurrentAvatarContext} from './UserAvatar';
+import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {MessageCircle,Send,X,History} from 'lucide-react';
 import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
+import {useNavigationProtection} from '../lib/navigationGuard';
 import CodeEditor from './CodeEditor';
 import ConversationHistory from './ConversationHistory';
 
@@ -41,6 +42,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
  const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading;
+ const hasDraft=!!(text.trim()||selectedText.trim()||errorText.trim()||codeText.trim());
+ const draftMessage='尚有未发送的提问或附加内容，是否放弃？';
+ const canDiscard=()=>!hasDraft||window.confirm(draftMessage);
+ useNavigationProtection(!busy&&hasDraft,draftMessage);
  const generation=useRef(0),messageSequence=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
@@ -78,16 +83,19 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  },[classId,itemId,assessmentId,userId]);
  useEffect(()=>{
   if(keepScroll.current!==null&&messageList.current){messageList.current.scrollTop=messageList.current.scrollHeight-keepScroll.current;keepScroll.current=null;}
-  else bottom.current?.scrollIntoView({behavior:'smooth',block:'nearest'});
+  else bottom.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
  },[messages,open,showHistory]);
 
- function newConversation(){
+ function newConversation(){if(!canDiscard())return;resetConversation();}
+ function resetConversation(preserveDraft=false){
   generation.current++;streamController.current?.abort();streamController.current=null;
-  setConversation(null);setMessages([]);setConversationTitle('');setConversationContext('');setHasMore(false);setError('');setText('');setBusy(false);setOlderLoading(false);setHistoryLoading(false);
-  setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);setShowHistory(false);
+  setConversation(null);setMessages([]);setConversationTitle('');setConversationContext('');setHasMore(false);setError('');setBusy(false);setOlderLoading(false);setHistoryLoading(false);
+  if(!preserveDraft){setText('');setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);}setShowHistory(false);
   try{localStorage.removeItem(storageKey);}catch{}
  }
  async function openConversation(id:string){
+  if(id===conversation&&hasDraft){setShowHistory(false);return;}
+  if(!canDiscard())return;
   const current=++generation.current;
   const value=await request(('/assistant/conversations/'+id) as ApiRequestPath);
   if(current!==generation.current)return;
@@ -173,15 +181,15 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     <div className="ai-heading-title"><strong>{assistantName}</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
     <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button ref={closeRef} type="button" className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div>
    </div>
-   {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy} onChange={event=>setChosenClass(event.target.value)}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
-   {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){newConversation();setShowHistory(true);}}}/>:<>
+   {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy||historyLoading||olderLoading} onChange={event=>{if(event.target.value!==classId&&canDiscard())setChosenClass(event.target.value);}}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
+   {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){resetConversation(true);setShowHistory(true);}}}/>:<>
    <div className="ai-messages" ref={messageList} aria-live="polite">
     {historyLoading&&<p className="muted" role="status">正在恢复会话…</p>}
     {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
     {welcome&&<p className="ai-welcome">{welcome}</p>}
     <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
     {messages.map((message,index)=><div key={message.id||index} className={'ai-message '+message.role}>
-     <small className="ai-message-identity">{message.role==='user'?<><UserAvatar name={identity.name} assetId={identity.assetId} size={24}/>我</>:<>AI 助教</>}</small>
+     <small className="ai-message-identity">{message.role==='user'?<UserIdentity name={identity.name} username={identity.username} assetId={identity.assetId} size={24}/>:<>AI 助教</>}</small>
      <p>{message.content}</p>
      {message.context_count>0&&<><small className="muted">已附带 {message.context_count} 项上下文</small>{message.context&&[message.context.selected_text,message.context.error,message.context.code].some(Boolean)&&<details className="ai-history-context"><summary>查看附加内容</summary>{([["selected_text","选中文本"],["error","报错"],["code","代码"]] as const).map(([key,label])=>message.context[key]&&<div key={key}><small>{label}</small><pre>{message.context[key]}</pre></div>)}</details>}</>}
      {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,sourceIndex:number)=><span key={(source.source_id||source.faq_id||source.item_id||source.assessment_id||'source')+'-'+sourceIndex}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}

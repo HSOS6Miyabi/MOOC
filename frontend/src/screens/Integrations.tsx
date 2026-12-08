@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useNavigationProtection} from '../lib/navigationGuard';
 import {Copy,Download,KeyRound,RefreshCw,Trash2} from 'lucide-react';
 import {PageHeading,Panel,ErrorMessage} from '../components/ui';
 import {ApiError,authorizedFetch,readApiError} from '../lib/api';
@@ -24,6 +25,8 @@ export default function Integrations({mfaProtected=false}:{mfaProtected?:boolean
  const [issued,setIssued]=useState<NewToken|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(true);
  const [available,setAvailable]=useState(true),[loaded,setLoaded]=useState(false),[policy,setPolicy]=useState<TokenPolicy>({enabled:false,max_days:90,max_per_user:20});
  const requests=useRef(new LatestRequest()).current;
+ const mutation=useRef(false),[mutating,setMutating]=useState(false);
+ useNavigationProtection(!!issued,'新令牌尚未确认保存，离开后将无法再次查看。是否离开？',mutating);
  const config=JSON.stringify({mcpServers:{smartcourse:{url:apiRoot+'/mcp',headers:{Authorization:'Bearer YOUR_TOKEN'}}}},null,2);
  async function load(){
   const controller=requests.begin();setBusy(true);setError('');
@@ -34,16 +37,16 @@ export default function Integrations({mfaProtected=false}:{mfaProtected?:boolean
  useEffect(()=>{void load();return()=>requests.cancel();},[requests]);
  useEffect(()=>{if(mfaProtected)setIssued(null);},[mfaProtected]);
  async function create(event:FormEvent){
-  event.preventDefault();if(busy||!loaded||issued||mfaProtected||!policy.enabled||tokens.filter(t=>t.active).length>=policy.max_per_user)return;setError('');setNotice('');setIssued(null);setBusy(true);
+  event.preventDefault();if(mutation.current||busy||!loaded||issued||mfaProtected||!policy.enabled||tokens.filter(t=>t.active).length>=policy.max_per_user)return;mutation.current=true;setMutating(true);setError('');setNotice('');setIssued(null);setBusy(true);
   try{const value=await integrationRequest<NewToken>(tokenPath,'POST',{name:name.trim(),days:Number(days)});setIssued(value);setName('');await load();}
-  catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  catch(e){setError((e as Error).message);}finally{mutation.current=false;setMutating(false);setBusy(false);}
  }
  async function revoke(token:Token){
-  if(busy||!loaded)return;
+  if(mutation.current||busy||!loaded)return;
   if(!window.confirm('确定撤销接入令牌“'+token.name+'”？使用此令牌的客户端将无法继续访问。'))return;
-  setBusy(true);setError('');setNotice('');
+  mutation.current=true;setMutating(true);setBusy(true);setError('');setNotice('');
   try{await integrationRequest(tokenPath+'/'+token.id,'DELETE');if(issued?.id===token.id)setIssued(null);await load();setNotice('已撤销接入令牌。');}
-  catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  catch(e){setError((e as Error).message);}finally{mutation.current=false;setMutating(false);setBusy(false);}
  }
  async function copy(text:string,label:string){
   try{await navigator.clipboard.writeText(text);setNotice('已复制'+label+'。');}
@@ -58,8 +61,8 @@ export default function Integrations({mfaProtected=false}:{mfaProtected?:boolean
    <p className="muted">每个客户端使用独立令牌。令牌明文仅在创建时显示，请妥善保存。</p>
    <p className="muted">{!loaded?'暂未读取令牌使用策略。':policy.enabled?`最长有效期 ${policy.max_days} 天，每个账号最多 ${policy.max_per_user} 个有效令牌。`:"系统已暂停 API 令牌的使用和创建。"}</p>
    {mfaProtected?<p className="notice" role="status">当前账号受多因素认证保护，不能签发或使用外部接入令牌。仍可查看及撤销已有令牌。</p>:<form onSubmit={create} className="integration-token-form">
-    <label>令牌名称<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="例如：教学助手"/></label>
-    <label>有效期（天）<input type="number" min="1" max={policy.max_days} required value={days} onChange={e=>setDays(e.target.value)}/></label>
+    <label>令牌名称<input required maxLength={100} disabled={mutating||!!issued} value={name} onChange={e=>setName(e.target.value)} placeholder="例如：教学助手"/></label>
+    <label>有效期（天）<input type="number" min="1" max={policy.max_days} required disabled={mutating||!!issued} value={days} onChange={e=>setDays(e.target.value)}/></label>
     <button type="submit" disabled={busy||!loaded||!!issued||!name.trim()||!policy.enabled||tokens.filter(t=>t.active).length>=policy.max_per_user}><KeyRound size={16}/>创建令牌</button>
    </form>}
    {!mfaProtected&&issued&&<section className="integration-issued" aria-label="新建令牌"><h3>请保存新令牌</h3><p className="muted">有效期至 {date(issued.expires_at)}。离开此页面后无法再次查看完整令牌。</p><label>令牌<input readOnly value={issued.token} autoComplete="off" spellCheck={false} onFocus={e=>e.target.select()}/></label><div className="integration-actions"><button type="button" onClick={()=>void copy(issued.token,'令牌')}><Copy size={15}/>复制令牌</button><button type="button" className="secondary" onClick={()=>setIssued(null)}>已保存</button></div></section>}

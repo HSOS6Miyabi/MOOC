@@ -435,3 +435,10 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 评论编辑保留未指定的正文及附件，仅对新增附件应用当前上传限制。附件关联更新与正文修改在同一事务内完成。历史 WebP 附件可在讨论区内嵌显示及放大预览。
 - 课程模板请求校验布尔及文本字段；模板所有者和管理员可永久删除已归档模板，并解除模板的附件保留引用。已创建的教学班不受影响。课程模板归档筛选在窄屏保留正常复选框尺寸及完整标签，读取失败时显示明确的重试提示。OpenAPI 和 MCP 包含相应操作及参数说明。
 - 测试入口：`tests/platform_management_http.py`、`tests/institution_management.integration.py`、`frontend/tests/platform_management_e2e.cjs` 与 Rust 单元测试。状态：待完整流程测试，[PR #109](https://github.com/HSOS6Miyabi/MOOC/pull/109)。
+
+
+## 用户信息统一展示与界面检查（2026-12-08）
+
+状态：待测试。导航、个人资料、教学班、课程与资料、讨论、考核、成绩、学情、助教、消息、权限管理、安全管理、文件与报表统一采用 `UserIdentity` 或 `UserIdentityText`。姓名与用户名各占一行，字体及行高随原头像尺寸调整；长文本单行省略并保留完整内容，头像独立显示功能继续使用 `UserAvatar`。原有角色、学号及相关信息保留。既有授权接口补充用户名字段，学生匿名互评不返回目标身份；历史报表在读取时解析关联账号，不修改历史快照。
+
+在 `frontend/tests/user_avatars_e2e.cjs` 中增加桌面与移动端截图、长用户名、姓名/用户名行高、头像高度及身份接口回归检查。待构建、HTTP 集成及三角色完整浏览器流程通过后更新测试状态。

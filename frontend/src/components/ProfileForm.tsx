@@ -1,6 +1,6 @@
 import AvatarEditor from './AvatarEditor';
 import EmailCompletion from './EmailCompletion';
-import UserAvatar from './UserAvatar';
+import {UserIdentity} from './UserAvatar';
 import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -20,7 +20,7 @@ const institutionalFields=[
  {key:'department',label:'院系或部门',max:200},
 ] as const;
 const roles:Record<string,string>={admin:'系统管理员',teacher:'教师',student:'学生'};
-export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{userId?:string;onSaved:(value:Profile)=>void;onCancel?:()=>void;onBusyChange?:(busy:boolean)=>void}){
+export default function ProfileForm({userId,onSaved,onCancel,onBusyChange,onDirtyChange}:{userId?:string;onSaved:(value:Profile)=>void;onCancel?:()=>void;onBusyChange?:(busy:boolean)=>void;onDirtyChange?:(dirty:boolean)=>void}){
  const navigation=useContext(NavigationGuardContext),lock=useRef(false);
  const endpoint:ApiRequestPath=userId?`/admin/users/${userId}/profile`:'/me/profile';
  const [original,setOriginal]=useState<Profile|null>(null),[draft,setDraft]=useState<Profile|null>(null);
@@ -35,6 +35,12 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
  function change(key:keyof Profile,value:string){setDraft(previous=>previous?{...previous,[key]:value}:previous);setNotice('');}
  const editable=[...personalFields.map(field=>field.key),'bio',...(userId?institutionalFields.map(field=>field.key):[])] as (keyof Profile)[];
  const changed=!!draft&&!!original&&editable.some(key=>draft[key]!==original[key]);
+ useEffect(()=>{onDirtyChange?.(changed||busy);return()=>onDirtyChange?.(false);},[changed,busy,onDirtyChange]);
+ useEffect(()=>{
+  if(!changed&&!busy)return;
+  const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+  window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);
+ },[changed,busy]);
  useEffect(()=>navigation.register(()=>!lock.current&&(!changed||window.confirm('个人资料尚未保存，是否放弃修改？'))),[navigation,changed]);
  async function save(event:FormEvent){
   event.preventDefault();if(!original||!draft||!changed||busy||lock.current)return;
@@ -58,8 +64,8 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange}:{user
  }
  if(!draft)return <><ErrorMessage message={error}/>{error?<button type="button" className="secondary" onClick={()=>setGeneration(value=>value+1)}>重新加载</button>:<p role="status">正在加载个人资料…</p>}{onCancel&&<button type="button" className="secondary" onClick={onCancel}>关闭</button>}</>;
  return <form onSubmit={save} className="profile-form" aria-busy={busy}>
-  <div className="profile-summary"><UserAvatar name={draft.display_name} assetId={draft.avatar_asset_id} size={72} eager/><div><strong>{draft.display_name}</strong><p className="muted">{roles[draft.platform_role]||draft.platform_role} · {draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source}</p></div></div>
-  <div className="avatar-profile-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setEditingAvatar(true)}>更换头像</button>{draft.avatar_asset_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>{if(window.confirm('确定恢复默认头像？'))void saveAvatar().catch(e=>setError(e.message));}}>恢复默认头像</button>}<small className="muted">支持 JPEG、PNG、AVIF，裁剪后自动转换为 AVIF。</small></div>
+  <div className="profile-summary"><UserIdentity name={draft.display_name} username={draft.username} assetId={draft.avatar_asset_id} size={72} eager detail={[roles[draft.platform_role]||draft.platform_role,draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source].join(" · ")}/></div>
+  <div className="avatar-profile-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setEditingAvatar(true)}>更换头像</button>{draft.avatar_asset_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>{if(window.confirm('确定恢复默认头像？'))void saveAvatar().catch(e=>setError(e.message));}}>恢复默认头像</button>}<small className="muted">支持 JPEG、PNG、WebP、AVIF，裁剪后自动转换为 AVIF。</small></div>
   {editingAvatar&&<AvatarEditor onClose={()=>setEditingAvatar(false)} onSave={saveAvatar}/>}
   <h3>账号信息</h3>
   <div className="form-grid">

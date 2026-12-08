@@ -243,7 +243,15 @@ async function main(){
  check(await p.getByLabel('统计范围',{exact:true}).inputValue()===classId,'report retains the selected class when subsequent search has no matches');
  check(await p.getByLabel('统计范围',{exact:true}).getByRole('option',{name:className,exact:true}).count()===1,'selected report class remains visible');
  await snap(p,'10-report-create');
+ const reportDetailRoute='**/api/v1/admin/reports/*';
+ let detailFailures=0;
+ const rejectReportDetail=async route=>{if(route.request().method()==='GET'&&detailFailures++===0)await route.fulfill({status:503,json:{error:'报表详情暂不可用'}});else await route.continue();};
+ await p.route(reportDetailRoute,rejectReportDetail);
  await p.getByRole('button',{name:'生成报表',exact:true}).click();
+ await p.getByText('报表已生成，可重新查看详情。',{exact:true}).waitFor();
+ check(await p.getByRole('button',{name:'生成报表',exact:true}).count()===0,'created report dialog closes even when its detail request fails');
+ await p.unroute(reportDetailRoute,rejectReportDetail);
+ await p.getByRole('button',{name:'查看新生成的报表',exact:true}).click();
  await p.getByRole('button',{name:'返回报表列表',exact:true}).waitFor();
  await snap(p,'11-report-overview');
  await tab(p,'考核与成绩');

@@ -1,5 +1,5 @@
 import {AdminList} from './AdminTableTools';
-import UserAvatar from './UserAvatar';
+import {UserIdentity} from './UserAvatar';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {csv} from '../lib/export';
@@ -72,7 +72,7 @@ export function UserBulkDialog({accounts,onClose,onDone,delegated=false}:{accoun
   <label>账号状态<select aria-label="账号状态" value={enabled} onChange={e=>{setEnabled(e.target.value);setConfirmed(false);}}><option value="">保持不变</option><option value="enabled">启用</option><option value="disabled">停用</option></select></label>
   <SelectEntry title="所属组织机构" items={delegated?catalog.data.organizations:[...catalog.data.organizations,{id:'clear',kind:'',name:'清除组织机构',parent_id:null}]} value={organization} onChange={setOrganization} empty="保持不变"/>
   {!organization&&<><label className="checkbox"><input type="checkbox" checked={changeDepartment} onChange={e=>setChangeDepartment(e.target.checked)}/>修改院系文本</label>{changeDepartment&&<label>院系<input value={department} onChange={e=>setDepartment(e.target.value)}/></label>}</>}
-  {(role||enabled)&&<><div className="academic-account-preview"><strong>待修改账号（{accounts.length}）</strong><ul>{accounts.map(a=><li key={a.id}><span className="user-identity"><UserAvatar name={a.display_name} assetId={a.avatar_asset_id} size={26}/><span>{a.display_name}（{a.username}）</span></span></li>)}</ul></div><label className="checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>已核实以上账号及变更内容</label>{role==='admin'&&<label>授予管理员权限须输入“授权管理员”<input autoComplete="off" value={adminConfirmation} onChange={e=>setAdminConfirmation(e.target.value)}/></label>}</>}
+  {(role||enabled)&&<><div className="academic-account-preview"><strong>待修改账号（{accounts.length}）</strong><ul>{accounts.map(a=><li key={a.id}><UserIdentity name={a.display_name} username={a.username} assetId={a.avatar_asset_id} size={26}/></li>)}</ul></div><label className="checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>已核实以上账号及变更内容</label>{role==='admin'&&<label>授予管理员权限须输入“授权管理员”<input autoComplete="off" value={adminConfirmation} onChange={e=>setAdminConfirmation(e.target.value)}/></label>}</>}
   <ErrorMessage message={mutation.error||catalog.error}/><Buttons busy={mutation.busy} disabled={(!role&&!enabled&&!organization&&!changeDepartment)||!!(role||enabled)&&!confirmed||role==='admin'&&adminConfirmation!=='授权管理员'} onClose={onClose}/>
  </form></Modal>;
 }

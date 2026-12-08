@@ -35,6 +35,10 @@ async function main(){
    const token=await page.getByLabel('令牌',{exact:true}).inputValue();
    assert.match(token,/^sc_[a-f0-9]{64}$/);
    assert.ok(await page.getByRole('button',{name:'创建令牌',exact:true}).isDisabled(),'unsaved token cannot be replaced');
+   await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='刷新')?.disabled);
+   await page.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
+   await page.getByRole('button',{name:'个人资料',exact:true}).click();
+   assert.equal(await page.getByLabel('令牌',{exact:true}).inputValue(),token,'canceling navigation retains the issued token');
    assert.equal(await page.locator('.integration-config[open]').count(),0);
    await page.getByText('查看客户端配置示例',{exact:true}).click();
    assert.match(await page.getByLabel('客户端配置示例').inputValue(),/YOUR_TOKEN/);
