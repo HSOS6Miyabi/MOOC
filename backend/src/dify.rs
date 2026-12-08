@@ -267,7 +267,10 @@ async fn call(app: &App, config: &Config, endpoint: &str, body: Value) -> Result
         if endpoint == "/chat-messages" {
             if !value["answer"]
                 .as_str()
-                .is_some_and(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
+                .is_some_and(|answer| {
+                    let output = crate::llm::split_reasoning(answer);
+                    !output.content.trim().is_empty() && output.content.len() <= 48_000
+                })
             {
                 error_code = Some("empty_answer");
                 return Err(upstream_error("Dify 未返回有效答案"));
@@ -326,6 +329,23 @@ pub async fn retrieve(app: &App, config: &Config, query: &str) -> Result<Vec<Val
     retrieval_sources(&value)
 }
 
+impl Config {
+    pub fn reasoning_efforts(&self) -> &'static [&'static str] {
+        if self.mode == "chat" && self.inputs.get("reasoning_effort").is_some() {
+            &["off", "low", "high", "xhigh"]
+        } else {
+            &["off"]
+        }
+    }
+
+    pub fn validate_effort(&self, effort: Option<crate::llm::Effort>) -> Result<()> {
+        if effort.is_some_and(|e| !self.reasoning_efforts().contains(&e.as_str())) {
+            return Err(bad("当前 Dify 应用未配置思考强度输入变量"));
+        }
+        Ok(())
+    }
+}
+
 pub async fn chat_with_reasoning(
     app: &App,
     config: &Config,
@@ -333,6 +353,7 @@ pub async fn chat_with_reasoning(
     conversation: Uuid,
     effort: Option<crate::llm::Effort>,
 ) -> Result<(crate::llm::ModelOutput, Vec<Value>)> {
+    config.validate_effort(effort)?;
     let mut inputs = config.inputs.clone();
     if let Some(effort) = effort.filter(|_| inputs.get("reasoning_effort").is_some()) {
         inputs["reasoning_effort"] = json!(effort.as_str());
@@ -340,7 +361,7 @@ pub async fn chat_with_reasoning(
     let value = call(app, config, "/chat-messages", json!({"query":query,"inputs":inputs,"response_mode":"blocking","conversation_id":"","user":conversation.to_string()})).await?;
     let answer = value["answer"]
         .as_str()
-        .filter(|answer| !answer.trim().is_empty() && answer.len() <= 48000)
+        .filter(|answer| !answer.trim().is_empty())
         .ok_or_else(|| upstream_error("Dify 未返回有效答案"))?;
     let sources = value["metadata"]["retriever_resources"].as_array().map(|items| items.iter().take(8).enumerate().map(|(index,item)| json!({"item_id":format!("dify:{}",index),"title":clipped(&item["document_name"],200),"location":"Dify 知识库","excerpt":clipped(&item["content"],180)})).collect::<Vec<Value>>()).unwrap_or_default();
     let mut output = crate::llm::split_reasoning(answer);

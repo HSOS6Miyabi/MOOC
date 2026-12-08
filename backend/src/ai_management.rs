@@ -117,6 +117,24 @@ pub async fn selected(app: &App) -> Result<SelectedModel> {
     model(app, ctx.feature, ctx.provider).await
 }
 
+pub async fn feature_reasoning_efforts(app: &App, feature: &str) -> &'static [&'static str] {
+    match model(app, feature, None).await {
+        Ok(selected) if selected.config.configured() => {
+            let cfg = &selected.config;
+            crate::llm::reasoning_efforts(&cfg.model, &cfg.base_url, &cfg.reasoning_style)
+        }
+        _ => &["off"],
+    }
+}
+
+pub async fn validate_effort(app: &App, feature: &str, effort: Option<crate::llm::Effort>) -> Result<()> {
+    if effort.is_some() {
+        let selected = model(app, feature, None).await?;
+        crate::llm::check_effort(&selected.config, effort)?;
+    }
+    Ok(())
+}
+
 pub async fn configured(app: &App, feature: &str) -> bool {
     model(app, feature, None)
         .await
@@ -253,7 +271,14 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn management(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     crate::notifications::admin(&app, &headers).await?;
-    let providers: Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'api_key')||jsonb_build_object('api_key_configured',api_key<>'') FROM ai_model_providers p ORDER BY name,id").fetch_all(&app.db).await?;
+    let mut providers: Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'api_key')||jsonb_build_object('api_key_configured',api_key<>'') FROM ai_model_providers p ORDER BY name,id").fetch_all(&app.db).await?;
+    for provider in &mut providers {
+        provider["reasoning_efforts"] = json!(crate::llm::reasoning_efforts(
+            provider["model"].as_str().unwrap_or(""),
+            provider["base_url"].as_str().unwrap_or(""),
+            provider["reasoning_style"].as_str().unwrap_or("auto"),
+        ));
+    }
     let assignments: Vec<Value> =
         sqlx::query_scalar("SELECT to_jsonb(a) FROM ai_model_assignments a ORDER BY feature")
             .fetch_all(&app.db)

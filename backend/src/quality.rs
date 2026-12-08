@@ -44,7 +44,7 @@ async fn reports(
         .await?
         .quality_max_calls_per_job;
     Ok(Json(
-        json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap}),
+        json!({"reports":reports,"jobs":jobs,"max_calls_cap":max_calls_cap,"reasoning_efforts":crate::ai_management::feature_reasoning_efforts(&app,"quality").await}),
     ))
 }
 async fn enqueue(
@@ -62,6 +62,7 @@ async fn enqueue(
         return Err(bad("尚未配置 AI 服务"));
     }
     let effort = llm::Effort::from_body(&body)?;
+    crate::ai_management::validate_effort(&app, "quality", effort).await?;
     let question = crate::domain::required(&body, "question_id")?;
     let questions: Value = row.get("questions");
     if !questions

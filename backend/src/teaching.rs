@@ -168,6 +168,7 @@ async fn list(
     result["sources"] = json!(sources);
     result["collections"] = json!(collections);
     result["configured"] = json!(crate::ai_management::configured(&app, "teaching").await);
+    result["reasoning_efforts"] = json!(crate::ai_management::feature_reasoning_efforts(&app, "teaching").await);
     Ok(Json(result))
 }
 
@@ -242,6 +243,8 @@ async fn generate(
 ) -> Result<Json<Value>> {
     let user = manager(&app, &headers, class).await?;
     crate::assistant::permitted(&app, &user).await?;
+    let effort = llm::Effort::from_body(&body)?;
+    crate::ai_management::validate_effort(&app, "teaching", effort).await?;
     let kind = required(&body, "kind")?;
     let instruction = match kind {
         "lesson" => {
@@ -320,7 +323,6 @@ async fn generate(
     let courses: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT i.collection_id FROM items i JOIN collections c ON c.id=i.collection_id WHERE i.id=ANY($1) AND c.kind='course'")
         .bind(&source_ids).fetch_all(&app.db).await?;
     let managed_prompt = crate::managed_templates::prompt(&app, "teaching", String::new()).await?;
-    let effort = llm::Effort::from_body(&body)?;
     let (generated, _) = crate::ai_management::scoped(
         crate::ai_management::Context::new("teaching", Some(user.id), Some(class), courses),
         llm::complete_output(&app, vec![

@@ -115,6 +115,7 @@ async fn read(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Va
     require_admin(&app, &headers).await?;
     let runtime = ai_runtime(&app).await?;
     Ok(Json(json!({
+        "reasoning_efforts": crate::ai_management::feature_reasoning_efforts(&app, "default").await,
         "protocol": runtime.protocol,
         "reasoning_style": runtime.reasoning_style,
         "base_url": runtime.base_url,

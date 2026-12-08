@@ -468,8 +468,14 @@ async fn overview(
     } else {
         vec![]
     };
+    drop(connection);
+    let reasoning_efforts = if manage {
+        crate::ai_management::feature_reasoning_efforts(&app, "insights").await
+    } else {
+        &["off"][..]
+    };
     Ok(Json(
-        json!({"can_manage":manage,"profiles":profiles,"alerts":alerts,"trends":trends,"courses":courses,"teachers":teachers,"last_scan_at":last,"observation_days":rules.observation_days,"enabled":rules.enabled}),
+        json!({"reasoning_efforts":reasoning_efforts,"can_manage":manage,"profiles":profiles,"alerts":alerts,"trends":trends,"courses":courses,"teachers":teachers,"last_scan_at":last,"observation_days":rules.observation_days,"enabled":rules.enabled}),
     ))
 }
 
@@ -617,9 +623,10 @@ async fn advice(
     }
     let effort = crate::llm::Effort::from_body(&body)?;
     let mut reasoning = String::new();
-    let selected = if risks.is_empty() {
+    let selected = if risks.is_empty() || !crate::ai_management::configured(&app, "insights").await {
         None
     } else {
+        crate::ai_management::validate_effort(&app, "insights", effort).await?;
         let input = crate::insight_advice::model_input(&risks, rules.observation_days);
         let managed_prompt =
             crate::managed_templates::prompt(&app, "insights", String::new()).await?;
@@ -643,7 +650,6 @@ async fn advice(
                 reasoning = answer.reasoning;
                 parsed
             }),
-            Err(error) if error.0 == axum::http::StatusCode::BAD_REQUEST => return Err(error),
             Err(_) => None,
         }
     };
