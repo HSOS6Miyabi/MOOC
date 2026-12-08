@@ -93,7 +93,7 @@ POST /jobs/{id}/cancel|Cancel an authorized background job||
 POST /jobs/{id}/retry|Retry an authorized failed background job||
 GET /classes/{id}/comments|List class or content-item discussion threads||target_kind:string,item_id:uuid,offset:integer,limit:integer
 POST /classes/{id}/comments|Post a discussion message or reply|target_kind:string,item_id:uuid,parent_id:uuid,body:string!,images:uuidarray|
-PATCH /classes/{id}/comments/{comment}|Edit your own comment, or delete/restore a comment when authorized|body:string,images:uuidarray,deleted:boolean|
+PATCH /classes/{id}/comments/{comment}|Edit your own comment; omitted body or images remain unchanged, an empty images list removes attachments; or separately delete/restore a comment when authorized|body:string,images:uuidarray,deleted:boolean|
 POST /classes/{class}/items/{item}/learning|Record learning activity for the authenticated user. Never fabricate another person's activity.|event_id:uuid!,revision:integer,active_seconds:number,from:number,to:number,ranges:array,confirm:boolean,last_position:number|
 GET /classes/{class}/progress|Read current learning progress, optionally for one item||item_id:uuid
 GET /classes/{class}/statistics|Read learning completion, activity and duration statistics; summary returns filtered student and course aggregates with unfiltered filter choices||collection_id:uuid,item_id:uuid,student_id:uuid,from:datetime,until:datetime,summary:boolean,chapter:string,search:string
@@ -209,6 +209,7 @@ GET /admin/users/{user}/identities|List bound identities for a specified account
 GET /course-templates|List reusable course templates visible to the current staff account||
 POST /course-templates|Create a reusable snapshot of teaching content from a managed class; excludes student records|class_id:uuid!,name:string!,description:string,shared:boolean|
 PATCH /course-templates/{id}|Edit or archive a reusable course template|name:string,description:string,shared:boolean,archived:boolean|
+DELETE /course-templates/{id}|Permanently remove an archived template owned by you or managed as an administrator; confirm before deleting||
 POST /course-templates/{id}/instantiate|Create a new teaching class from a reusable template; confirm the chosen content and name|name:string!,include_collections:boolean,include_questions:boolean,include_assessments:boolean,include_faq:boolean|
 GET /admin/report-schedules|List teaching report schedules and next period||
 POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|

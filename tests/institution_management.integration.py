@@ -334,8 +334,18 @@ def main():
     check(sql(f"SELECT count(*) FROM assessments WHERE class_id='{new_class}' AND NOT published AND NOT (config?'closes_at')") == "1", "copied assessment is a draft without old dates")
     check(sql(f"SELECT count(*) FROM question_bank WHERE class_id='{new_class}' AND id<>'{question}'") == "1", "copied question receives a new identifier")
     check(sql(f"SELECT (a.rules=b.rules)::text FROM class_grade_rules a JOIN class_grade_rules b ON b.class_id='{classroom}' WHERE a.class_id='{new_class}'") == "true", "template retains grade calculation configuration")
+    call("POST", f"/course-templates/{template}/instantiate", tc,
+         {"name": "Invalid flag", "include_assessments": "false"}, expected=400)
+    call("PATCH", f"/course-templates/{template}", admin, {"archived": "true"}, expected=400)
+    call("DELETE", f"/course-templates/{template}", admin, expected=400)
+    call("DELETE", f"/course-templates/{template}", tc, expected=404)
     call("PATCH", f"/course-templates/{template}", admin, {"archived": True})
     call("POST", f"/course-templates/{template}/instantiate", tc, {"name": "Archived"}, expected=404)
+    call("DELETE", f"/course-templates/{template}", tc, expected=404)
+    call("DELETE", f"/course-templates/{template}", admin)
+    check(sql(f"SELECT count(*) FROM course_templates WHERE id='{template}'") == "0", "archived template removed")
+    check(sql(f"SELECT count(*) FROM course_template_assets WHERE template_id='{template}'") == "0", "deleted template releases attachment references")
+    check(sql(f"SELECT count(*) FROM classes WHERE id='{new_class}'") == "1", "instantiated class retained")
 
     period = {"name": "Institution report " + SUFFIX, "starts_on": start.isoformat(),
               "ends_on": end.isoformat(), "time_zone": "UTC", "class_id": classroom}
