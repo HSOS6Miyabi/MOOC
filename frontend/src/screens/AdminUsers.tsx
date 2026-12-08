@@ -30,10 +30,10 @@ type AiSettings={
  quality_max_calls_per_job:number;
 };
 
-export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onDirtyChange,onBusyChange,initialAlerts=false}:{initialAlerts?:boolean;currentUserId:string;onOpenClass:(id:string,tab?:string)=>void;onProfileSaved:(value:Profile)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
+export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onDirtyChange,onBusyChange,initialAlerts=false,initialSection,onSectionChange}:{initialAlerts?:boolean;initialSection?:string;onSectionChange?:(section:string)=>void;currentUserId:string;onOpenClass:(id:string,tab?:string)=>void;onProfileSaved:(value:Profile)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const navigation=useContext(NavigationGuardContext);
  const featureQuery=useModuleFeatures();
- const [tab,setTab]=useState(initialAlerts?'security':'overview'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testing,setTesting]=useState(false);
+ const [tab,setTab]=useState(initialSection??(initialAlerts?'security':'overview')),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testing,setTesting]=useState(false);
  const [runtimeDirty,setRuntimeDirty]=useState(false),[runtimeBusy,setRuntimeBusy]=useState(false);
  const [securityDirty,setSecurityDirty]=useState(false),[securityBusy,setSecurityBusy]=useState(false);
  const [savedAi,setSavedAi]=useState<AiSettings|null>(null);
@@ -68,7 +68,7 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
   setSavingAi(true);setError('');setNotice('');
   try{const value=await request<AiSettings>('/admin/ai-settings','PATCH',{reset_to_environment:true});setAi(value);setSavedAi(value);setApiKey('');setClearApiKey(false);setNotice('已恢复 AI 服务的部署配置。');}catch(e){setError((e as Error).message);}finally{setSavingAi(false);}
  }
- function navigate(v:string){if(v===tab)return true;if(busy||!navigation.check())return false;if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return false;setTab(v);setError('');setNotice('');}
+ function navigate(v:string){if(v===tab)return true;if(busy||!navigation.check())return false;if(dirty&&!window.confirm('当前页面有未保存的修改，是否放弃？'))return false;setTab(v);onSectionChange?.(v);setError('');setNotice('');}
  return <div className="admin-settings-shell"><PageHeading eyebrow="ADMINISTRATION" title="系统管理" description="管理账号、教学班、服务配置、文件存储、后台任务与操作日志。"/><div className="admin-workspace"><AdminNavigation value={tab} onChange={navigate} disabled={busy} groups={visibleGroups}/><div className="admin-workspace-content"><p className="muted" aria-label="当前管理页面">{visibleGroups.find(g=>g.items.some(i=>i.id===tab))?.label} / {visibleGroups.flatMap(g=>g.items).find(i=>i.id===tab)?.label}</p><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  {tab==='features'&&<ModuleSettings onBusyChange={setAdvancedBusy}/>}
  {tab==='roles'&&<RoleManagement onBusyChange={setAdvancedBusy} onDirtyChange={setAdvancedDirty}/>}

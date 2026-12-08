@@ -712,7 +712,7 @@ jobs:
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
           SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
         run: |
-          node --experimental-strip-types --test frontend/tests/task_workspace.test.mjs frontend/tests/latest_request.test.mjs frontend/tests/answer_recovery.test.mjs frontend/tests/course_draft.test.mjs
+          node --experimental-strip-types --test frontend/tests/task_workspace.test.mjs frontend/tests/latest_request.test.mjs frontend/tests/answer_recovery.test.mjs frontend/tests/course_draft.test.mjs frontend/tests/workspace_route.test.mjs
           node --experimental-transform-types --test frontend/tests/api_http.test.mjs frontend/tests/upload_resume.test.mjs
           node frontend/tests/task_workspace_e2e.cjs
       - name: Verify administrator runtime configuration

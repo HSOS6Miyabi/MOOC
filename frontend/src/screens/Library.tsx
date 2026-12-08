@@ -12,7 +12,7 @@ import RevisionHistory from '../components/RevisionHistory';
 import {archivedDraftKey,draftChanged,draftHistory} from '../lib/courseDraft';
 const MarkdownEditor=lazy(()=>import('../components/MarkdownEditor'));
 const initial=():Partial<Course>=>({title:'',description:'',kind:'content',body_markdown:'',chapter:'',position:0,reading_seconds:60,completion_ratio:0.9,asset_id:null,subtitle_asset_id:null});
-export default function Library({initialCollection,onReturn}:{initialCollection?:Collection;onReturn?:()=>void}={}){
+export default function Library({initialCollection,onReturn,routeCollectionId,onRouteCollection}:{initialCollection?:Collection;onReturn?:()=>void;routeCollectionId?:string;onRouteCollection?:(id?:string)=>void}={}){
  const [collections,setCollections]=useState<Collection[]>([]),[selected,setSelected]=useState<Collection|null>(initialCollection??null),[items,setItems]=useState<Course[]>([]),[draft,setDraft]=useState<Partial<Course>|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[asset,setAsset]=useState<Asset|null>(null),[notice,setNotice]=useState(''),[draftSavedAt,setDraftSavedAt]=useState(''),[trash,setTrash]=useState(!!initialCollection?.deleted),[settings,setSettings]=useState(false),[newCollection,setNewCollection]=useState(false),[form,setForm]=useState({name:'',description:'',kind:'course'});
  const {userId}=useContext(CurrentAvatarContext),navigation=useContext(NavigationGuardContext);
  const mutationLock=useRef(false);
@@ -23,9 +23,9 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
  const [draftHistoryOpen,setDraftHistoryOpen]=useState(false),[historyEntries,setHistoryEntries]=useState<{key:string;updated_at:string}[]>([]);
  const pendingDraft=useRef<{key:string;value:Partial<Course>}|null>(null);
  const draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- const selectedId=useRef<string|null>(initialCollection?.id??null);
- async function load(){const controller=directoryRequest.begin();setLoadingCollections(true);setDirectoryError('');try{const content=await request(`/collections?include_deleted=${trash}`,'GET',undefined,controller.signal);if(directoryRequest.isCurrent(controller))setCollections(content.items);}catch(e){if(directoryRequest.isCurrent(controller)){setCollections([]);setDirectoryError((e as Error).message);}}finally{if(directoryRequest.isCurrent(controller))setLoadingCollections(false);}}
- function closeCollection(checkNavigation=true){if((checkNavigation&&!navigation.check())||!flushDraft())return false;itemRequest.cancel();selectedId.current=null;setSelected(null);setItems([]);setDraft(null);setAsset(null);setSettings(false);setLoadingItems(false);setDraftSavedAt('');return true;}
+ const selectedId=useRef<string|null>(initialCollection?.id??null),initialRouteRestored=useRef(false);
+ async function load(){const controller=directoryRequest.begin();setLoadingCollections(true);setDirectoryError('');try{const content=await request(`/collections?include_deleted=${trash}`,'GET',undefined,controller.signal);if(directoryRequest.isCurrent(controller)){setCollections(content.items);if(routeCollectionId&&!initialRouteRestored.current){initialRouteRestored.current=true;const collection=content.items.find((c:Collection)=>c.id===routeCollectionId);if(collection)void loadItems(collection);else setError('指定共享集合已不可访问。');}}}catch(e){if(directoryRequest.isCurrent(controller)){setCollections([]);setDirectoryError((e as Error).message);}}finally{if(directoryRequest.isCurrent(controller))setLoadingCollections(false);}}
+ function closeCollection(checkNavigation=true){if((checkNavigation&&!navigation.check())||!flushDraft())return false;itemRequest.cancel();selectedId.current=null;onRouteCollection?.();setSelected(null);setItems([]);setDraft(null);setAsset(null);setSettings(false);setLoadingItems(false);setDraftSavedAt('');return true;}
  function localDraftKey(value:Partial<Course>){return selected&&userId?`smartcourse-course-draft:${userId}:${selected.id}:${value.id||'new'}`:'';}
  function clearPendingDraft(){
   if(draftTimer.current)clearTimeout(draftTimer.current);
@@ -105,7 +105,7 @@ export default function Library({initialCollection,onReturn}:{initialCollection?
  }
  async function loadItems(c:Collection){
   const controller=itemRequest.begin();
-  if(selectedId.current!==c.id){setSettings(false);setAsset(null);}
+  if(selectedId.current!==c.id){setSettings(false);setAsset(null);onRouteCollection?.(c.id);}
   selectedId.current=c.id;setError('');setItemsError('');setSelected(c);setItems([]);setDraft(null);setDraftSavedAt('');setLoadingItems(true);
   try{const content=await request(`/collections/${c.id}/items?include_deleted=${trash}`,'GET',undefined,controller.signal);if(itemRequest.isCurrent(controller))setItems(content.items);}
   catch(e){if(itemRequest.isCurrent(controller))setItemsError((e as Error).message);}
