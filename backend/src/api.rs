@@ -210,6 +210,7 @@ async fn write_guard(
         }
         crate::features::guard(&app, path, bearer, exam).await?;
     }
+    let _body_slot = crate::storage::upload_body_slot(request.method(), path).await?;
     let mut response = crate::rbac::scoped(grant, !bearer, next.run(request)).await;
     response.headers_mut().insert(
         "cache-control",
