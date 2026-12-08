@@ -558,7 +558,7 @@ async function main(){
    const adviceButton=teacher.getByRole('button',{name:'生成 AI 教学建议',exact:true});
    await teacher.route(advicePath,route=>route.abort('failed'),{times:1});
    await adviceButton.click();
-   const adviceError=teacher.locator('.insight-detail-anchor').getByRole('alert').filter({hasText:'无法连接服务器，请重试。'});
+   const adviceError=teacher.locator('.insight-detail-anchor').getByRole('alert').filter({hasText:'无法连接服务器，请检查网络连接后重试。'});
    await adviceError.waitFor();
    check('advice network failure is visible beside the action and can be retried',await adviceButton.isEnabled());
    await snap(teacher,'26a-advice-error',adviceError);
