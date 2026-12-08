@@ -17,6 +17,7 @@ async (sourcePage, capture = async () => {}) => {
   const expectedRuntimeErrors = [];
   let expectingStudentPermissionDenial = false;
   let expectingStudentUploadConnectionReset = false;
+  let expectingAnswerRecovery = false;
   let unavailableRevisionUrl = '';
 
   for (const role of ['teacher', 'student', 'admin']) {
@@ -43,6 +44,8 @@ async (sourcePage, capture = async () => {}) => {
       if (role === 'student' && expectingStudentPermissionDenial && message.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') {
         expectedRuntimeErrors.push(text);
       } else if (role === 'teacher' && unavailableRevisionUrl && message.location().url === unavailableRevisionUrl && message.text() === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)') {
+        expectedRuntimeErrors.push(text);
+      } else if (role === 'student' && expectingAnswerRecovery && /\/api\/v1\/attempts\/[^/]+\/answers$/.test(message.location().url) && /ERR_CONNECTION_RESET|status of 409/.test(message.text())) {
         expectedRuntimeErrors.push(text);
       } else if (role === 'student' && expectingStudentUploadConnectionReset && message.text() === 'Failed to load resource: net::ERR_CONNECTION_RESET') {
         expectedRuntimeErrors.push(text);
@@ -432,7 +435,7 @@ async (sourcePage, capture = async () => {}) => {
   await classTabs.waitFor();
   await teacher.getByRole('button',{name:'查看更多教学班功能'}).click();
   check('mobile classroom navigation scrolls through functions without increasing page width',await classTabs.evaluate(el=>el.scrollLeft>0&&el.scrollHeight<=72&&document.documentElement.scrollWidth<=innerWidth+1));
-  await teacher.getByRole('tab', {name:'教学班设置'}).click();
+  await teacher.getByLabel('快速选择教学班功能',{exact:true}).selectOption({label:'教学班设置'});
   await capture(teacher,'12a-classroom-navigation-mobile');
   check('active classroom tab stays within the mobile navigation rail',await classTabs.evaluate(el=>{const a=el.querySelector('[aria-selected=true]').getBoundingClientRect(),b=el.getBoundingClientRect();return a.left>=b.left-1&&a.right<=b.right+1;}));
   await teacher.setViewportSize({width:1440,height:900});
@@ -546,6 +549,16 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: new RegExp(`进入课程集|${collectionName}`) }).click();
   await student.getByRole('button', { name: lessonName }).click();
   await student.waitForFunction(title => document.body.innerText.includes(title), lessonName);
+  const lessonRoute = student.url();
+  check('course URL identifies the selected classroom, collection and lesson',new URL(lessonRoute).searchParams.get('class')===result.ids.classId&&new URL(lessonRoute).searchParams.get('item')===result.ids.itemId);
+  await student.getByLabel('讨论内容').fill('Unsent discussion draft '+suffix);
+  await student.getByRole('tab',{name:'作业与考试',exact:true}).click();
+  await student.goBack();
+  await student.getByLabel('讨论内容').waitFor();
+  check('browser history restores the course and its unsent discussion draft',student.url()===lessonRoute&&await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
+  await student.reload();
+  await student.getByLabel('讨论内容').waitFor();
+  check('reloading a course URL restores the discussion draft',await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
   await capture(student, '17-lesson-reading');
   const learningPromise = student.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(`/items/${result.ids.itemId}/learning`));
   await student.getByRole('button', { name: '确认完成' }).click();
@@ -1067,6 +1080,23 @@ async (sourcePage, capture = async () => {}) => {
 
   const answerPath = `/api/v1/attempts/${result.ids.homeworkAttemptId}/answers`;
   const submitPath = `/api/v1/attempts/${result.ids.homeworkAttemptId}/submit`;
+  const lostSaveAnswer='Answer committed before connection reset.';
+  const recoveredAnswer='Answer edited after connection reset.';
+  let lostSaveCommitted=false;
+  const loseSaveResponse=async route=>{if(route.request().method()!=='PATCH'||lostSaveCommitted){await route.continue();return;}const response=await route.fetch();if(!response.ok()){await route.fulfill({response});return;}lostSaveCommitted=true;await route.abort('connectionreset');};
+  expectingAnswerRecovery=true;
+  await student.route('**'+answerPath,loseSaveResponse);
+  try{
+    await openAnswer.fill(lostSaveAnswer);
+    await student.getByRole('button',{name:'保存答案',exact:true}).click();
+    await student.getByText('答案尚未保存，请重试',{exact:true}).waitFor();
+    await openAnswer.fill(recoveredAnswer);
+    await student.getByRole('button',{name:'保存答案',exact:true}).click();
+    await student.waitForFunction(()=>document.querySelector('.attempt-status')?.textContent.includes('已自动保存'));
+    const restored=await student.evaluate(async id=>(await(await fetch('/api/v1/attempts/'+id)).json()),result.ids.homeworkAttemptId);
+    check('lost response recovery saves the later answer without replacing it',lostSaveCommitted&&restored.answers[attemptProjection.questions.find(q=>q.type==='open').id]===recoveredAnswer&&await openAnswer.inputValue()===recoveredAnswer);
+  }finally{await student.unroute('**'+answerPath,loseSaveResponse);expectingAnswerRecovery=false;}
+
   const saveBodies = [];
   let firstSaveStarted, secondSaveStarted, releaseFirstSave, releaseSecondSave;
   const firstStarted = new Promise(resolve => { firstSaveStarted = resolve; });
@@ -1810,13 +1840,12 @@ async (sourcePage, capture = async () => {}) => {
   await admin.getByText(className,{exact:true}).waitFor({state:'visible'});
   await capture(admin,'58b-desktop-admin-classrooms');
   check('administrator can navigate classrooms, jobs and audit logs',true);
+  const expectedAnswerConflict=item=>item.role==='student'&&item.method==='PATCH'&&item.status===409&&item.path===answerPath;
   result.expectedHttpFailures = result.requests.filter(item =>
-    item.role === 'student' &&
-    item.status === 403 &&
-    item.path === `/api/v1/classes/${result.ids.classId}/comments`
+    (item.role === 'student' && item.status === 403 && item.path === `/api/v1/classes/${result.ids.classId}/comments`)||expectedAnswerConflict(item)
   );
   const permissionConsoleText = 'student: Failed to load resource: the server responded with a status of 403 (Forbidden)';
-  let remainingExpectedConsoleErrors = result.expectedHttpFailures.length;
+  let remainingExpectedConsoleErrors = result.expectedHttpFailures.filter(item=>item.status===403).length;
   const unexpectedConsoleErrors = [];
   for (const error of consoleErrors) {
     if (remainingExpectedConsoleErrors > 0 && error === permissionConsoleText) {
@@ -1831,7 +1860,7 @@ async (sourcePage, capture = async () => {}) => {
   check('three role pages complete without browser runtime errors', result.runtimeErrors.length === 0, { unexpected: result.runtimeErrors, expected: result.expectedRuntimeErrors });
   result.requestsOk = result.requests.filter(item =>
     (item.status < 200 || item.status >= 400) &&
-    !(item.role === 'student' && item.status === 403 && item.path === `/api/v1/classes/${result.ids.classId}/comments`)
+    !(item.role === 'student' && item.status === 403 && item.path === `/api/v1/classes/${result.ids.classId}/comments`)&&!expectedAnswerConflict(item)
   );
   check('all unexpected browser write requests succeed', result.requestsOk.length === 0, { unexpected: result.requestsOk, expected: result.expectedHttpFailures });
   result.passed = result.assertions.every(assertion => assertion.passed);

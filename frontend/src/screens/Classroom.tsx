@@ -55,7 +55,7 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
   try{const updated={...settings,name:settings.name.trim()};await request(`/classes/${info.id}/settings`,'PATCH',updated);loadRequests.cancel();setInfo(previous=>({...previous,...updated}));setSettingsDraft(null);setNotice('教学班设置已保存。');}
   catch(e){setError((e as Error).message);}finally{settingsLock.current=false;setSettingsBusy(false);}
  }
- async function load(){const controller=loadRequests.begin();try{const [next,content]=await Promise.all([request<ClassroomInfo>(`/classes/${info.id}`,'GET',undefined,controller.signal),featureEnabled('content')?request<{items:Collection[]}>(`/classes/${info.id}/collections`,'GET',undefined,controller.signal):Promise.resolve({items:[] as Collection[]})]);if(loadRequests.isCurrent(controller)){setInfo(next);setCollections(content.items);}}catch(e){if(loadRequests.isCurrent(controller))setError((e as Error).message);}}
+ async function load(){const controller=loadRequests.begin();try{const [next,content]=await Promise.all([request<ClassroomInfo>(`/classes/${info.id}`,'GET',undefined,controller.signal),featureEnabled('content')?request<{items:Collection[]}>(`/classes/${info.id}/collections`,'GET',undefined,controller.signal):Promise.resolve({items:[] as Collection[]})]);if(loadRequests.isCurrent(controller)){setInfo(next);setCollections(content.items);setCollectionsLoaded(true);}}catch(e){if(loadRequests.isCurrent(controller))setError((e as Error).message);}}
  async function loadMembers(){const controller=memberRequests.begin();try{const [roster,links]=await Promise.all([request<{items:Member[]}>(`/classes/${info.id}/members`,'GET',undefined,controller.signal),request<{items:Invite[]}>(`/classes/${info.id}/invites`,'GET',undefined,controller.signal)]);if(memberRequests.isCurrent(controller)){setMembers(roster.items);setInvites(links.items);}}catch(e){if(memberRequests.isCurrent(controller))setError((e as Error).message);}}
  async function classMutation(operation:()=>Promise<void>){if(classMutationLock.current)return;classMutationLock.current=true;setClassMutationBusy(true);setError('');setNotice('');try{await operation();}catch(e){setError((e as Error).message);}finally{classMutationLock.current=false;setClassMutationBusy(false);}}
  function createInvite(){const max=inviteSettings.max_uses.trim()?Number(inviteSettings.max_uses):null;if(max!==null&&(!Number.isInteger(max)||max<1||max>2147483647)){setError('请输入有效的正整数人数上限。');return;}const expiry=inviteSettings.expires_at?new Date(inviteSettings.expires_at):null;if(expiry&&(!Number.isFinite(expiry.getTime())||expiry.getTime()<=Date.now())){setError('请选择将来的入班链接有效期。');return;}
@@ -65,7 +65,7 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  useEffect(()=>{if(featureQuery.data)void load();},[classroom.id,featureQuery.data]);
  useEffect(()=>{if(tab==='members'&&manage)void loadMembers();if(tab==='content'&&manage&&featureEnabled('content'))void request('/collections').then(data=>setAvailable(data.items)).catch(e=>setError(e.message));},[tab,manage,featureQuery.data]);
  const collectionRequests=useRef(new LatestRequest()).current;
- const [coursesLoading,setCoursesLoading]=useState(false);
+ const [coursesLoading,setCoursesLoading]=useState(false),[collectionsLoaded,setCollectionsLoaded]=useState(false);
  const initialCollectionRestored=useRef(!initialCollectionId),initialContent=useRef({collectionId:initialCollectionId,itemId:initialItemId}).current;
  useEffect(()=>()=>collectionRequests.cancel(),[collectionRequests]);
  function closeCollection(updateRoute=true){if(updateRoute)onDestinationChange?.({tab:'content'});collectionRequests.cancel();setSelected(null);setCourse(null);setCourses([]);setCoursesLoading(false);}
@@ -77,7 +77,7 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
   catch(e){if(collectionRequests.isCurrent(token))setError((e as Error).message);}
   finally{if(collectionRequests.isCurrent(token))setCoursesLoading(false);}
  }
- useEffect(()=>{if(initialCollectionRestored.current||!initialContent.collectionId||tab!=='content')return;const collection=collections.find(c=>c.id===initialContent.collectionId);if(collection)void open(collection,initialContent.itemId,false);},[collections,tab,initialContent]);
+ useEffect(()=>{if(initialCollectionRestored.current||!initialContent.collectionId||tab!=='content')return;const collection=collections.find(c=>c.id===initialContent.collectionId);if(collection)void open(collection,initialContent.itemId,false);else if(collectionsLoaded){initialCollectionRestored.current=true;setError('指定集合已不可访问。');}},[collections,collectionsLoaded,tab,initialContent]);
  async function openKnowledgeItem(collectionId:string,itemId:string){
   const collection=collections.find(c=>c.id===collectionId);if(!collection)throw new Error('资料集合已不再开放。');
   const token=collectionRequests.begin();
