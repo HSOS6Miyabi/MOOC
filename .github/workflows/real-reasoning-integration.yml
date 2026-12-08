@@ -4,6 +4,7 @@ on:
     paths:
       - 'backend/**'
       - 'tests/real_reasoning_integration.py'
+      - 'tests/reasoning_protocol_integration.py'
       - '.github/workflows/real-reasoning-integration.yml'
   workflow_dispatch:
 
@@ -77,6 +78,10 @@ jobs:
           sudo apt-get install -y postgresql-client
           python3 -m py_compile tests/real_reasoning_integration.py
           python3 -u tests/real_reasoning_integration.py target/debug/smartcourse
+      - name: Verify every AI workflow with strict protocol responses
+        run: |
+          python3 -m py_compile tests/reasoning_protocol_integration.py
+          python3 -u tests/reasoning_protocol_integration.py target/debug/smartcourse
       - name: Collect inference diagnostics
         if: always()
         run: |
