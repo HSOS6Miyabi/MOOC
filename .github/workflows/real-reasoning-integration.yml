@@ -1,0 +1,90 @@
+name: Real reasoning model integration
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'tests/real_reasoning_integration.py'
+      - '.github/workflows/real-reasoning-integration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  actual-inference:
+    name: Real model with Chat Completions and Responses
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: smartcourse
+          POSTGRES_PASSWORD: smartcourse-reasoning-test
+          POSTGRES_DB: smartcourse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smartcourse"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://smartcourse:smartcourse-reasoning-test@127.0.0.1:5432/smartcourse
+      ADMIN_TOKEN: smartcourse-reasoning-integration-test
+      AI_BASE_URL: http://127.0.0.1:11434/v1
+      AI_MODEL: qwen3:0.6b
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compute Rust toolchain cache key
+        id: toolchain
+        run: echo "digest=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore tested backend binary
+        id: binary
+        uses: actions/cache/restore@v6
+        with:
+          path: .local/build-cache/backend
+          key: smartcourse-tested-backend-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'backend/**') }}
+      - name: Restore model weights
+        uses: actions/cache@v6
+        with:
+          path: .local/ollama-reasoning-models
+          key: ollama-qwen3-0.6b-v1
+      - name: Start local inference service
+        run: |
+          mkdir -p .local/ollama-reasoning-models .local/real-reasoning
+          docker run -d --name smartcourse-reasoning -p 127.0.0.1:11434:11434 -v "$PWD/.local/ollama-reasoning-models:/root/.ollama/models" -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_MAX_LOADED_MODELS=1 -e OLLAMA_KEEP_ALIVE=20m -e OLLAMA_NO_CLOUD=1 ollama/ollama:0.40.21
+          for i in {1..60}; do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:11434/api/version
+          docker exec smartcourse-reasoning ollama pull "$AI_MODEL"
+          docker exec smartcourse-reasoning ollama list
+      - uses: Swatinem/rust-cache@v2
+        if: steps.binary.outputs.cache-hit != 'true'
+        with:
+          shared-key: smartcourse-ci
+      - name: Build or restore backend
+        run: |
+          if [ -f .local/build-cache/backend/smartcourse ]; then
+            mkdir -p target/debug
+            install -m 0755 .local/build-cache/backend/smartcourse target/debug/smartcourse
+          else
+            cargo build --workspace --locked
+          fi
+      - name: Test isolated application against actual model
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          python3 -m py_compile tests/real_reasoning_integration.py
+          python3 -u tests/real_reasoning_integration.py target/debug/smartcourse
+      - name: Collect inference diagnostics
+        if: always()
+        run: |
+          mkdir -p .local/real-reasoning
+          docker logs smartcourse-reasoning > .local/real-reasoning/ollama.log 2>&1 || true
+          docker rm -f smartcourse-reasoning || true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: real-reasoning-validation
+          path: .local/real-reasoning/
