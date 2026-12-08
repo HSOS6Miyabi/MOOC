@@ -574,7 +574,7 @@ def main():
 
     with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
         pending_uploads = [executor.submit(upload_image_part, upload) for upload in sessions]
-        assert call("/me", who="student")["username"]
+        assert call("/me", who="student")["user"]["username"]
         for pending in pending_uploads:
             pending.result(timeout=120)
 
