@@ -164,6 +164,8 @@ async function main(){
  try{
   await t.getByRole('button',{name:'课程模板',exact:true}).click();
   await t.getByRole('button',{name:'重新读取模板',exact:true}).waitFor();
+  check(await t.getByRole('alert').filter({hasText:'无法读取课程模板，请检查网络连接后重试。'}).isVisible(),'network failure has a readable template error');
+  check(await t.getByRole('button',{name:'创建模板',exact:true}).isDisabled(),'template creation disabled until list is loaded');
   check(!await t.getByText('没有符合条件的模板。',{exact:true}).isVisible(),'模板读取失败不会显示为空列表');
  }finally{
   await t.unroute(templateRoute,failTemplateRead);
@@ -188,10 +190,27 @@ async function main(){
  await t.getByText('新教学班已创建，考核以草稿状态保存。',{exact:true}).waitFor();
  check(sql("SELECT count(*) FROM classes WHERE owner_id='"+users.teacher+"' AND name='复制教学班 "+suffix+"'")==='1','template instantiates a new class');
  await snap(t,'09-template-list');
+ const archiveFilter=t.getByRole('checkbox',{name:'显示已归档模板',exact:true});
+ const archiveLabel=t.getByText('显示已归档模板',{exact:true});
+ for(const width of [320,390,1440]){
+  await t.setViewportSize({width,height:844});
+  const geometry=await archiveFilter.evaluate(el=>{
+   const label=el.closest('label'),box=el.getBoundingClientRect(),bounds=label.getBoundingClientRect();
+   const range=document.createRange();
+   range.setStartAfter(el);range.setEnd(label,label.childNodes.length);
+   const text=Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0);
+   return {boxWidth:box.width,boxHeight:box.height,labelHeight:bounds.height,textLines:text.length,textFits:text.every(r=>r.left>=box.right-1&&r.right<=bounds.right+1&&r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1),pageFits:document.documentElement.scrollWidth<=innerWidth+1};
+  });
+  check(geometry.boxWidth>=14&&geometry.boxWidth<=24&&geometry.boxHeight>=14&&geometry.boxHeight<=24&&Math.abs(geometry.boxWidth-geometry.boxHeight)<=2&&geometry.labelHeight>=44&&geometry.textLines===1&&geometry.textFits&&geometry.pageFits,'template archive filter layout '+width+'px: '+JSON.stringify(geometry));
+  await archiveLabel.click();
+  check(await archiveFilter.isChecked(),'archive filter label checks at '+width+'px');
+  await archiveLabel.click();
+  check(!await archiveFilter.isChecked(),'archive filter label unchecks at '+width+'px');
+ }
  const templateRow=t.getByRole('row').filter({hasText:'标准课程 '+suffix});
  await templateRow.getByRole('button',{name:'归档',exact:true}).click();
  await templateRow.waitFor({state:'detached'});
- await t.getByLabel('显示已归档模板',{exact:true}).check();
+ await archiveFilter.check();
  await templateRow.getByRole('button',{name:'永久删除',exact:true}).waitFor();
  await snap(t,'09b-template-archived');
  await templateRow.getByRole('button',{name:'永久删除',exact:true}).click();
