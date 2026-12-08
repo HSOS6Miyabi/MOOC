@@ -570,7 +570,16 @@ async function main(){
    await teacher.unroute('**/insights/rules',failRules);
    await snap(teacher,'26a-insight-rules-load-failed');
    await teacher.getByRole('button',{name:'重新读取预警规则'}).click();
-   await teacher.getByLabel('启用自动学情预警').check();
+   const ruleEnabled=teacher.getByLabel('启用自动学情预警');
+   await ruleEnabled.waitFor();
+   const initialRuleEnabled=await ruleEnabled.isChecked();
+   await ruleEnabled.setChecked(!initialRuleEnabled);
+   teacher.once('dialog',dialog=>dialog.dismiss());
+   await tab(teacher,'课程知识库');
+   check('declining navigation retains the unsaved insight rule',await ruleEnabled.isVisible()&&await ruleEnabled.isChecked()!==initialRuleEnabled);
+   await teacher.getByRole('button',{name:'取消修改',exact:true}).click();
+   check('canceling rule changes restores the persisted value',await ruleEnabled.isChecked()===initialRuleEnabled&&await teacher.getByRole('button',{name:'保存预警规则'}).isDisabled());
+   await ruleEnabled.check();
    await teacher.getByLabel('新成员及课程宽限期（天）').fill('0');
    await teacher.getByLabel('最低课程完成率（%）').fill('100');
    await teacher.getByLabel('未活动预警（天）').fill('0');
@@ -643,6 +652,9 @@ async function main(){
    await teacher.getByLabel('处理方式').selectOption('start');
    await teacher.getByLabel('教师处理记录').fill('核对学习进度，安排复习。');
    await teacher.getByLabel('发送给学生的通知（可选）').fill('请复习未完成的课程并反馈学习进度。');
+   teacher.once('dialog',dialog=>dialog.dismiss());
+   await teacher.getByRole('button',{name:'关闭详情'}).click();
+   check('declining to close an intervention preserves the draft',await teacher.getByLabel('教师处理记录').inputValue()==='核对学习进度，安排复习。'&&await teacher.getByLabel('发送给学生的通知（可选）').inputValue()==='请复习未完成的课程并反馈学习进度。');
    let releaseIntervention;
    const interventionGate=new Promise(resolve=>{releaseIntervention=resolve;});
    await teacher.route('**/insights/alerts/*',async route=>{
@@ -655,6 +667,8 @@ async function main(){
     check('intervention form cannot be edited or dismissed while saving',
      await teacher.getByLabel('处理方式').isDisabled()&&await teacher.getByLabel('教师处理记录').isDisabled()&&
      await teacher.getByLabel('发送给学生的通知（可选）').isDisabled()&&await teacher.getByRole('button',{name:'关闭详情'}).isDisabled());
+    await tab(teacher,'课程知识库');
+    check('intervention save protects the active workspace',await teacher.getByRole('heading',{name:'预警详情：课程完成率偏低'}).isVisible());
    }finally{releaseIntervention();}
    await teacher.getByText('干预记录已保存。',{exact:true}).waitFor();
    await snap(teacher,'27-alert-intervention',teacher.getByRole('heading',{name:'预警详情：课程完成率偏低'}));
