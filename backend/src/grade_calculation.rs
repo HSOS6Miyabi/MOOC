@@ -4,7 +4,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::get,
 };
@@ -111,10 +111,50 @@ async fn rules(app: &App, class: Uuid) -> Result<Rules> {
         .map(|v| v.unwrap_or_default())
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum GradeView {
+    #[default]
+    Page,
+    Export,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GradeQuery {
+    #[serde(default)]
+    view: GradeView,
+    search: Option<String>,
+    offset: Option<i64>,
+    limit: Option<i64>,
+}
+
+impl GradeQuery {
+    pub(crate) fn parameters(self) -> Result<(String, i64, Option<i64>)> {
+        let offset = self.offset.unwrap_or(0);
+        let limit = self.limit.unwrap_or(50);
+        if offset < 0 || !(1..=200).contains(&limit) {
+            return Err(bad("成绩分页参数无效"));
+        }
+        let search: String = self
+            .search
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        let (offset, limit) = match self.view {
+            GradeView::Page => (offset, Some(limit)),
+            GradeView::Export => (0, None),
+        };
+        Ok((search, offset, limit))
+    }
+}
+
 async fn read(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
+    Query(query): Query<GradeQuery>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
@@ -126,10 +166,16 @@ async fn read(
         return Err(missing());
     }
     let rules = rules(&app, class).await?;
-    let rows: Vec<Value> = sqlx::query_scalar(include_str!("grade_calculation.sql"))
+    let (search, offset, limit) = query.parameters()?;
+    let mut data: Value = sqlx::query_scalar(include_str!("grade_calculation.sql"))
         .bind(class)
-        .fetch_all(&app.db)
+        .bind(search)
+        .bind(offset)
+        .bind(limit)
+        .fetch_one(&app.db)
         .await?;
+    let rows: Vec<Value> =
+        serde_json::from_value(data["items"].take()).map_err(anyhow::Error::from)?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|mut row| {
@@ -137,24 +183,16 @@ async fn read(
             let mut provisional = false;
             let mut summaries = Vec::new();
             for (index, mode) in MODES.iter().enumerate() {
-                let entries = row["activities"].as_array().into_iter().flatten().filter(|v| v["mode"] == *mode);
-                let (mut sum, mut graded, mut absent, mut pending) = (0.0, 0, 0, 0);
-                for entry in entries {
-                    provisional |= entry["open"] == true && rules.weights[index] > 0.0;
-                    if let Some(score) = entry["percentage"].as_f64() {
-                        sum += score;
-                        graded += 1;
-                    } else if entry["absent"] == true {
-                        absent += 1;
-                    } else {
-                        pending += 1;
-                    }
-                }
+                let entry = row["activities"].as_array().into_iter().flatten().find(|v| v["mode"] == *mode);
+                let sum = entry.and_then(|v| v["total"].as_f64()).unwrap_or(0.0);
+                let graded = entry.and_then(|v| v["graded"].as_i64()).unwrap_or(0);
+                let absent = entry.and_then(|v| v["absent"].as_i64()).unwrap_or(0);
+                let pending = entry.and_then(|v| v["pending"].as_i64()).unwrap_or(0);
                 let denominator = graded + if rules.absence == "zero" { absent } else { 0 };
                 if denominator > 0 {
-                    averages[index] = Some(sum / f64::from(denominator));
+                    averages[index] = Some(sum / denominator as f64);
                 }
-                provisional |= pending > 0 && rules.weights[index] > 0.0;
+                provisional |= rules.weights[index] > 0.0 && (pending > 0 || entry.is_some_and(|v| v["provisional"] == true));
                 summaries.push(json!({"mode":mode,"average":averages[index],"graded":graded,"absent":absent,"pending":pending}));
             }
             let score = rules.grade(averages);
@@ -167,7 +205,9 @@ async fn read(
             row
         })
         .collect();
-    Ok(Json(json!({"rules":rules,"items":items})))
+    Ok(Json(
+        json!({"rules":rules,"items":items,"total":data["total"]}),
+    ))
 }
 
 async fn save(

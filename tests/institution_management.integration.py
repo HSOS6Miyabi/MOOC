@@ -322,10 +322,13 @@ def main():
     bound = call("GET", f"/admin/users/{student}/identities", admin)["items"]
     check({name_dup, name_s}.issubset({i["account_name"] for i in bound}), "both local identities remain bound")
 
+    template_asset = str(uuid.uuid4())
+    sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES('{template_asset}','{teacher}','template.webp','template-fixture/{template_asset}','image/webp',1,'ready'); INSERT INTO item_images(item_id,asset_id) VALUES('{item}','{template_asset}')")
     template = call("POST", "/course-templates", admin,
                     {"class_id": classroom, "name": "Institution template " + SUFFIX,
                      "description": "Reusable snapshot", "shared": True})["id"]
     check(any(x["id"] == template for x in call("GET", "/course-templates", tc)["items"]), "shared template visible to teacher")
+    check(sql(f"SELECT count(*) FROM course_template_assets WHERE template_id='{template}' AND asset_id='{template_asset}'") == "1", "template protects referenced attachment")
     sql(f"UPDATE items SET title='Source changed' WHERE id='{item}'")
     new_class = call("POST", f"/course-templates/{template}/instantiate", tc,
                      {"name": "Next class " + SUFFIX})["id"]
@@ -334,8 +337,19 @@ def main():
     check(sql(f"SELECT count(*) FROM assessments WHERE class_id='{new_class}' AND NOT published AND NOT (config?'closes_at')") == "1", "copied assessment is a draft without old dates")
     check(sql(f"SELECT count(*) FROM question_bank WHERE class_id='{new_class}' AND id<>'{question}'") == "1", "copied question receives a new identifier")
     check(sql(f"SELECT (a.rules=b.rules)::text FROM class_grade_rules a JOIN class_grade_rules b ON b.class_id='{classroom}' WHERE a.class_id='{new_class}'") == "true", "template retains grade calculation configuration")
+    call("POST", f"/course-templates/{template}/instantiate", tc,
+         {"name": "Invalid flag", "include_assessments": "false"}, expected=400)
+    call("PATCH", f"/course-templates/{template}", admin, {"archived": "true"}, expected=400)
+    call("DELETE", f"/course-templates/{template}", admin, expected=400)
+    call("DELETE", f"/course-templates/{template}", tc, expected=404)
     call("PATCH", f"/course-templates/{template}", admin, {"archived": True})
     call("POST", f"/course-templates/{template}/instantiate", tc, {"name": "Archived"}, expected=404)
+    call("DELETE", f"/course-templates/{template}", tc, expected=404)
+    call("DELETE", f"/course-templates/{template}", admin)
+    check(sql(f"SELECT count(*) FROM course_templates WHERE id='{template}'") == "0", "archived template removed")
+    check(sql(f"SELECT count(*) FROM course_template_assets WHERE template_id='{template}'") == "0", "deleted template releases attachment references")
+    check(sql(f"SELECT count(*) FROM classes WHERE id='{new_class}'") == "1", "instantiated class retained")
+    check(sql(f"SELECT count(*) FROM item_images im JOIN items i ON i.id=im.item_id JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}' AND im.asset_id='{template_asset}'") == "1", "instantiated class retains its attachment")
 
     period = {"name": "Institution report " + SUFFIX, "starts_on": start.isoformat(),
               "ends_on": end.isoformat(), "time_zone": "UTC", "class_id": classroom}

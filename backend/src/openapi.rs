@@ -40,7 +40,7 @@ fn build() -> Value {
         ("/admin/identity-merge", "post", "Administration"),
         ("/admin/users/{user}/identities", "get", "Administration"),
         ("/course-templates", "get post", "Teaching"),
-        ("/course-templates/{id}", "patch", "Teaching"),
+        ("/course-templates/{id}", "patch delete", "Teaching"),
         ("/course-templates/{id}/instantiate", "post", "Teaching"),
         ("/admin/report-schedules", "get post", "Administration"),
         ("/admin/report-schedules/{id}", "patch", "Administration"),

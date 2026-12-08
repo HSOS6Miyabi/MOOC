@@ -25,10 +25,10 @@ learning_by_class AS (
 ranked AS MATERIALIZED (
     SELECT t.id,t.assessment_id,t.user_id,t.status,t.score,t.questions,t.grading,t.started_at,t.submitted_at,
         a.class_id,a.title,a.mode,a.config,
-        (SELECT sum((q->>'points')::double precision) FROM jsonb_array_elements(t.questions) q) AS max_score,
+        assessment_max_points(t.questions) AS max_score,
         row_number() OVER(PARTITION BY t.assessment_id,t.user_id ORDER BY
-            CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN t.score END DESC NULLS LAST,
-            t.submitted_at DESC,t.started_at DESC,t.id) AS rank
+            CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN assessment_score_fraction(t.score,t.questions) END DESC NULLS LAST,
+            t.submitted_at DESC NULLS LAST,t.started_at DESC,t.id DESC) AS rank
     FROM attempts t JOIN assessments a ON a.id=t.assessment_id JOIN class_scope c ON c.id=a.class_id
     JOIN roster r ON r.class_id=a.class_id AND r.user_id=t.user_id AND r.role='student'
     WHERE a.published AND NOT a.deleted AND t.status<>'working' AND t.submitted_at>=$1 AND t.submitted_at<$2

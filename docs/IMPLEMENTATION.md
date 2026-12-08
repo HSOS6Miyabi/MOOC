@@ -428,3 +428,10 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 - 教学班 Dify 配置在同一事务内读取当前配置、保存设置和记录操作日志，省略密钥时使用当前已保存的密钥。
 - 本地账号登录和修改密码在申请数据库事务前检查密码处理并发数量；达到并发限制时返回 HTTP 429，避免等待账号行锁的登录请求耗尽数据库连接。机构账号专项测试覆盖并发登录、普通接口访问、失败计数和成功登录后的恢复。
 - 测试入口：`cargo test --workspace`、`tests/integrations_http.py`、`tests/assessment_http.ps1`、`tests/assistant_http.ps1`。升级测试使用实际 WebP 文件及历史配置；自动交卷测试覆盖异常与正常作答同时到期和重试；助教测试覆盖处理心跳、重复请求及会话失效；`tests/dify_insights_http.py` 验证并发更新配置时保留最新密钥。状态：提交 `db9df435` 已通过完整流程测试。[CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47891013408)、[S3 专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47891013344)、[附件保留专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47891013383)。
+
+## 考核成绩、讨论附件与课程模板（2026-12-08）
+
+- 按作答快照中的试题总分折算百分制成绩，统一最高成绩选取规则，并保留原始分值。综合成绩在数据库端按类别汇总，仅查询所选学生分页；搜索支持姓名、用户名和学号，导出使用独立查询模式。存在未完成评分的作答时标记成绩为暂定。
+- 评论编辑保留未指定的正文及附件，仅对新增附件应用当前上传限制。附件关联更新与正文修改在同一事务内完成。历史 WebP 附件可在讨论区内嵌显示及放大预览。
+- 课程模板请求校验布尔及文本字段；模板所有者和管理员可永久删除已归档模板，并解除模板的附件保留引用。已创建的教学班不受影响。课程模板归档筛选在窄屏保留正常复选框尺寸及完整标签，读取失败时显示明确的重试提示。OpenAPI 和 MCP 包含相应操作及参数说明。
+- 测试入口：`tests/platform_management_http.py`、`tests/institution_management.integration.py`、`frontend/tests/platform_management_e2e.cjs` 与 Rust 单元测试。状态：待完整流程测试，[PR #109](https://github.com/HSOS6Miyabi/MOOC/pull/109)。

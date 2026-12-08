@@ -15,7 +15,7 @@ WITH students AS (
         a.title,a.mode,t.status,t.score,t.started_at,t.submitted_at,t.questions,t.grading,
         CASE WHEN a.config->>'closes_at' IS NULL THEN false ELSE t.submitted_at>(a.config->>'closes_at')::timestamptz END AS late,
         row_number() OVER(PARTITION BY t.assessment_id,t.user_id ORDER BY
-            CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN t.score END DESC NULLS LAST,
+            CASE WHEN COALESCE(a.config->>'score_policy','highest')='highest' THEN assessment_score_fraction(t.score,t.questions) END DESC NULLS LAST,
             t.submitted_at DESC,t.started_at DESC,t.id DESC) AS rank
     FROM attempts t JOIN selected_activities a ON a.id=t.assessment_id
     JOIN selected_students s ON s.id=t.user_id
@@ -31,7 +31,6 @@ WITH students AS (
         CASE WHEN q.max_score>0 THEN t.score/q.max_score*100 END AS percent
     FROM chosen t
     CROSS JOIN LATERAL (
-        SELECT COALESCE(sum((q->>'points')::double precision),0) AS max_score
-        FROM jsonb_array_elements(t.questions) q
+        SELECT assessment_max_points(t.questions) AS max_score
     ) q
 )
