@@ -405,9 +405,15 @@ async fn revoke(
     ))
 }
 
-async fn test_ai(State(app): State<Arc<App>>, headers: HeaderMap, body: Option<Json<Value>>) -> Result<Json<Value>> {
+async fn test_ai(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Result<Json<Value>> {
     let user = admin(&app, &headers).await?;
-    let effort = body.as_ref().map_or(Ok(None), |Json(body)| llm::Effort::from_body(body))?;
+    let effort = body
+        .as_ref()
+        .map_or(Ok(None), |Json(body)| llm::Effort::from_body(body))?;
     let start = std::time::Instant::now();
     let (output, _) = crate::ai_management::scoped(
         crate::ai_management::Context::new("default", Some(user.id), None, vec![]),

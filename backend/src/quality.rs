@@ -312,7 +312,11 @@ async fn execute_scoped(
     let model_priority = runtime.number("QUALITY_MODEL_PRIORITY") as i32;
     let mut call_count = 0u64;
     let mut rounds = vec![];
-    let effort = if payload["reasoning_effort"].is_null() { None } else { llm::Effort::from_body(payload).map_err(|e| anyhow::anyhow!(e.1))? };
+    let effort = if payload["reasoning_effort"].is_null() {
+        None
+    } else {
+        llm::Effort::from_body(payload).map_err(|e| anyhow::anyhow!(e.1))?
+    };
     for _ in 0..payload["rounds"].as_u64().unwrap_or(1) {
         anyhow::ensure!(call_count < max_calls, "模型调用额度已耗尽");
         call_count += 1;
@@ -358,7 +362,9 @@ async fn execute_scoped(
             .await
             .map_err(|e| anyhow::anyhow!(e.1))?;
             if !fixed.reasoning.is_empty() {
-                if !reasoning.is_empty() { reasoning.push('\n'); }
+                if !reasoning.is_empty() {
+                    reasoning.push('\n');
+                }
                 reasoning.push_str(&fixed.reasoning);
             }
             scores = parse(&fixed.content, dimensions);

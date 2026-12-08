@@ -347,7 +347,9 @@ pub async fn chat_with_reasoning(
     if output.reasoning.is_empty() {
         output.reasoning = value["reasoning_content"].as_str().unwrap_or("").to_owned();
     }
-    if output.content.is_empty() { return Err(upstream_error("Dify 未返回有效答案")); }
+    if output.content.is_empty() {
+        return Err(upstream_error("Dify 未返回有效答案"));
+    }
     Ok((output, sources))
 }
 
@@ -379,7 +381,9 @@ async fn test(
             chat_with_reasoning(&app, &config, query, Uuid::new_v4(), effort),
         )
         .await?;
-        Ok(Json(json!({"ok":true,"answer":answer.content,"reasoning":answer.reasoning,"sources":sources})))
+        Ok(Json(
+            json!({"ok":true,"answer":answer.content,"reasoning":answer.reasoning,"sources":sources}),
+        ))
     }
 }
 

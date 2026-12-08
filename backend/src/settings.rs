@@ -75,8 +75,16 @@ pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
     let protocol = string("protocol", "AI_API_PROTOCOL");
     let reasoning_style = string("reasoning_style", "AI_REASONING_STYLE");
     Ok(AiRuntimeConfig {
-        protocol: if protocol.is_empty() { "chat_completions".into() } else { protocol },
-        reasoning_style: if reasoning_style.is_empty() { "auto".into() } else { reasoning_style },
+        protocol: if protocol.is_empty() {
+            "chat_completions".into()
+        } else {
+            protocol
+        },
+        reasoning_style: if reasoning_style.is_empty() {
+            "auto".into()
+        } else {
+            reasoning_style
+        },
         base_url: string("base_url", "AI_BASE_URL"),
         model: string("model", "AI_MODEL"),
         api_key,
@@ -141,9 +149,15 @@ async fn update(
         object.clear();
     }
 
-    for (key, valid) in [("protocol", crate::llm::valid_protocol as fn(&str)->bool), ("reasoning_style", crate::llm::valid_reasoning_style)] {
+    for (key, valid) in [
+        ("protocol", crate::llm::valid_protocol as fn(&str) -> bool),
+        ("reasoning_style", crate::llm::valid_reasoning_style),
+    ] {
         if let Some(raw) = body.get(key) {
-            let value = raw.as_str().filter(|v| valid(v)).ok_or(bad("模型接口配置无效"))?;
+            let value = raw
+                .as_str()
+                .filter(|v| valid(v))
+                .ok_or(bad("模型接口配置无效"))?;
             object.insert(key.into(), json!(value));
         }
     }

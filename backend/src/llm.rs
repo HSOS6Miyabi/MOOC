@@ -166,11 +166,17 @@ pub async fn complete_tracked(
     retry_of: Option<uuid::Uuid>,
 ) -> Result<(String, uuid::Uuid)> {
     complete_output(app, messages, json_mode, tokens, priority, retry_of, None)
-        .await.map(|(output, id)| (output.content, id))
+        .await
+        .map(|(output, id)| (output.content, id))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Effort { Off, Low, High, ExtraHigh }
+pub enum Effort {
+    Off,
+    Low,
+    High,
+    ExtraHigh,
+}
 
 impl Effort {
     pub fn from_body(body: &Value) -> Result<Option<Self>> {
@@ -187,7 +193,12 @@ impl Effort {
     }
 
     pub fn as_str(self) -> &'static str {
-        match self { Self::Off => "off", Self::Low => "low", Self::High => "high", Self::ExtraHigh => "xhigh" }
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::High => "high",
+            Self::ExtraHigh => "xhigh",
+        }
     }
 
     fn provider_value(self, deepseek: bool) -> &'static str {
@@ -199,7 +210,12 @@ impl Effort {
     }
 
     fn extra_tokens(self) -> u32 {
-        match self { Self::Off => 0, Self::Low => 4096, Self::High => 16384, Self::ExtraHigh => 32768 }
+        match self {
+            Self::Off => 0,
+            Self::Low => 4096,
+            Self::High => 16384,
+            Self::ExtraHigh => 32768,
+        }
     }
 }
 
@@ -214,7 +230,10 @@ pub fn valid_protocol(value: &str) -> bool {
 }
 
 pub fn valid_reasoning_style(value: &str) -> bool {
-    matches!(value, "auto" | "openai" | "deepseek" | "compatible" | "dashscope" | "legacy")
+    matches!(
+        value,
+        "auto" | "openai" | "deepseek" | "compatible" | "dashscope" | "legacy"
+    )
 }
 
 fn request_body(
@@ -225,12 +244,30 @@ fn request_body(
     requested: Option<Effort>,
 ) -> Result<(&'static str, Value, u32)> {
     let model = config.model.to_ascii_lowercase();
-    let host = url::Url::parse(&config.base_url).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
+    let host = url::Url::parse(&config.base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default();
     let style = match config.reasoning_style.as_str() {
         "auto" if host == "api.deepseek.com" || model.starts_with("deepseek") => "deepseek",
-        "auto" if model.starts_with("gpt-4") || model.starts_with("gpt-3") || model.starts_with("qwen2") || model.starts_with("llama3") => "legacy",
+        "auto"
+            if model.starts_with("gpt-4")
+                || model.starts_with("gpt-3")
+                || model.starts_with("qwen2")
+                || model.starts_with("llama3") =>
+        {
+            "legacy"
+        }
         "auto" if host.ends_with("aliyuncs.com") => "dashscope",
-        "auto" if model.starts_with("gpt-5") || model.starts_with("gpt-6") || model.starts_with("o1") || model.starts_with("o3") || model.starts_with("o4") => "openai",
+        "auto"
+            if model.starts_with("gpt-5")
+                || model.starts_with("gpt-6")
+                || model.starts_with("o1")
+                || model.starts_with("o3")
+                || model.starts_with("o4") =>
+        {
+            "openai"
+        }
         "auto" => "compatible",
         other => other,
     };
@@ -244,7 +281,8 @@ fn request_body(
     }
     let budget = tokens.saturating_add(effort.map_or(0, Effort::extra_tokens));
     if config.protocol == "responses" {
-        let mut body = json!({"model":config.model,"input":messages,"max_output_tokens":budget,"store":false});
+        let mut body =
+            json!({"model":config.model,"input":messages,"max_output_tokens":budget,"store":false});
         if let Some(effort) = effort {
             if style != "legacy" {
                 body["reasoning"] = json!({"effort":effort.provider_value(deepseek)});
@@ -253,21 +291,35 @@ fn request_body(
                 }
             }
         }
-        if !enabled && !openai { body["temperature"] = json!(0.2); }
-        if enabled { body["stream"] = json!(true); }
-        if json_mode { body["text"] = json!({"format":{"type":"json_object"}}); }
+        if !enabled && !openai {
+            body["temperature"] = json!(0.2);
+        }
+        if enabled {
+            body["stream"] = json!(true);
+        }
+        if json_mode {
+            body["text"] = json!({"format":{"type":"json_object"}});
+        }
         Ok(("responses", body, budget))
     } else if config.protocol == "chat_completions" {
         let mut body = json!({"model":config.model,"messages":messages});
-        body[if openai { "max_completion_tokens" } else { "max_tokens" }] = json!(budget);
-        if !enabled && !openai { body["temperature"] = json!(0.2); }
+        body[if openai {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }] = json!(budget);
+        if !enabled && !openai {
+            body["temperature"] = json!(0.2);
+        }
         if let Some(effort) = effort {
             if deepseek {
                 body["thinking"] = json!({"type":if enabled {"enabled"} else {"disabled"}});
                 body["reasoning_effort"] = json!(effort.provider_value(true));
             } else if dashscope {
                 body["enable_thinking"] = json!(enabled);
-                if enabled { body["reasoning_effort"] = json!(effort.provider_value(false)); }
+                if enabled {
+                    body["reasoning_effort"] = json!(effort.provider_value(false));
+                }
             } else if style != "legacy" {
                 body["reasoning_effort"] = json!(effort.provider_value(false));
             }
@@ -276,7 +328,9 @@ fn request_body(
             body["stream"] = json!(true);
             body["stream_options"] = json!({"include_usage":true});
         }
-        if json_mode { body["response_format"] = json!({"type":"json_object"}); }
+        if json_mode {
+            body["response_format"] = json!({"type":"json_object"});
+        }
         Ok(("chat/completions", body, budget))
     } else {
         Err(bad("模型接口协议无效"))
@@ -285,7 +339,9 @@ fn request_body(
 
 fn append_text(target: &mut String, value: &Value) {
     if let Some(text) = value.as_str().filter(|s| !s.trim().is_empty()) {
-        if !target.is_empty() { target.push('\n'); }
+        if !target.is_empty() {
+            target.push('\n');
+        }
         target.push_str(text);
     }
 }
@@ -298,18 +354,24 @@ pub fn split_reasoning(text: &str) -> ModelOutput {
         output.content.push_str(&rest[..start]);
         rest = &rest[start + "<think>".len()..];
         if let Some(end) = rest.find("</think>") {
-            if !output.reasoning.is_empty() { output.reasoning.push('\n'); }
+            if !output.reasoning.is_empty() {
+                output.reasoning.push('\n');
+            }
             output.reasoning.push_str(&rest[..end]);
             rest = &rest[end + "</think>".len()..];
         } else {
-            if !output.reasoning.is_empty() { output.reasoning.push('\n'); }
+            if !output.reasoning.is_empty() {
+                output.reasoning.push('\n');
+            }
             output.reasoning.push_str(rest);
             rest = "";
             break;
         }
     }
     if let Some(end) = rest.find("</think>") {
-        if !output.reasoning.is_empty() { output.reasoning.push('\n'); }
+        if !output.reasoning.is_empty() {
+            output.reasoning.push('\n');
+        }
         output.reasoning.push_str(&rest[..end]);
         rest = &rest[end + "</think>".len()..];
     }
@@ -322,7 +384,10 @@ pub fn split_reasoning(text: &str) -> ModelOutput {
 fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutput, &'static str> {
     let mut output = ModelOutput::default();
     if protocol == "responses" {
-        if value["status"].as_str().is_some_and(|status| status != "completed") {
+        if value["status"]
+            .as_str()
+            .is_some_and(|status| status != "completed")
+        {
             return Err("incomplete_response");
         }
         if let Some(items) = value["output"].as_array() {
@@ -332,14 +397,19 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
                         for field in ["summary", "content"] {
                             if let Some(parts) = item[field].as_array() {
                                 for part in parts {
-                                    if matches!(part["type"].as_str(), Some("summary_text" | "reasoning_text" | "text")) {
+                                    if matches!(
+                                        part["type"].as_str(),
+                                        Some("summary_text" | "reasoning_text" | "text")
+                                    ) {
                                         append_text(&mut output.reasoning, &part["text"]);
                                     }
                                 }
                             }
                         }
                     }
-                    Some("message") if item["role"].as_str().is_none_or(|role| role == "assistant") => {
+                    Some("message")
+                        if item["role"].as_str().is_none_or(|role| role == "assistant") =>
+                    {
                         if let Some(parts) = item["content"].as_array() {
                             for part in parts {
                                 match part["type"].as_str() {
@@ -360,11 +430,16 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
         }
     } else {
         let choice = &value["choices"][0];
-        if choice["finish_reason"].as_str().is_some_and(|reason| !matches!(reason, "stop" | "end_turn")) {
+        if choice["finish_reason"]
+            .as_str()
+            .is_some_and(|reason| !matches!(reason, "stop" | "end_turn"))
+        {
             return Err("incomplete_response");
         }
         let message = &choice["message"];
-        if message["refusal"].as_str().is_some_and(|s| !s.is_empty()) { return Err("model_refusal"); }
+        if message["refusal"].as_str().is_some_and(|s| !s.is_empty()) {
+            return Err("model_refusal");
+        }
         append_text(&mut output.content, &message["content"]);
         for field in ["reasoning_content", "reasoning", "thinking"] {
             if let Some(text) = message[field].as_str().filter(|s| !s.trim().is_empty()) {
@@ -376,7 +451,10 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
     if protocol != "responses" && output.reasoning.is_empty() {
         if let Some(parts) = value["choices"][0]["message"]["reasoning_details"].as_array() {
             for part in parts {
-                if matches!(part["type"].as_str(), Some("reasoning.text" | "reasoning.summary")) {
+                if matches!(
+                    part["type"].as_str(),
+                    Some("reasoning.text" | "reasoning.summary")
+                ) {
                     append_text(&mut output.reasoning, &part["text"]);
                     append_text(&mut output.reasoning, &part["summary"]);
                 }
@@ -385,12 +463,15 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
     }
     let separated = split_reasoning(&output.content);
     output.content = separated.content;
-    if output.reasoning.is_empty() { output.reasoning = separated.reasoning; }
-    else if !separated.reasoning.is_empty() && output.reasoning.trim() != separated.reasoning {
+    if output.reasoning.is_empty() {
+        output.reasoning = separated.reasoning;
+    } else if !separated.reasoning.is_empty() && output.reasoning.trim() != separated.reasoning {
         output.reasoning.push('\n');
         output.reasoning.push_str(&separated.reasoning);
     }
-    if output.content.is_empty() { return Err("empty_answer"); }
+    if output.content.is_empty() {
+        return Err("empty_answer");
+    }
     Ok(output)
 }
 
@@ -428,7 +509,12 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
                         return Err("invalid_stream");
                     }
                     if response["status"].is_null() {
-                        response["status"] = json!(event["type"].as_str().unwrap_or("").trim_start_matches("response."));
+                        response["status"] = json!(
+                            event["type"]
+                                .as_str()
+                                .unwrap_or("")
+                                .trim_start_matches("response.")
+                        );
                     }
                     terminal = Some(response);
                 }
@@ -439,7 +525,9 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
                 usage = event["usage"].clone();
             }
             if let Some(choice) = event["choices"].as_array().and_then(|items| {
-                items.iter().find(|choice| choice["index"].as_u64().unwrap_or(0) == 0)
+                items
+                    .iter()
+                    .find(|choice| choice["index"].as_u64().unwrap_or(0) == 0)
             }) {
                 let delta = &choice["delta"];
                 if let Some(part) = delta["content"].as_str() {
@@ -464,7 +552,9 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
         return terminal.ok_or("incomplete_response");
     }
     let finish = finish.ok_or("incomplete_response")?;
-    Ok(json!({"choices":[{"finish_reason":finish,"message":{"content":content,"reasoning_content":reasoning,"refusal":refusal}}],"usage":usage}))
+    Ok(
+        json!({"choices":[{"finish_reason":finish,"message":{"content":content,"reasoning_content":reasoning,"refusal":refusal}}],"usage":usage}),
+    )
 }
 
 pub async fn complete_output(
@@ -527,10 +617,16 @@ pub async fn complete_output(
             error_code = Some("http_status");
             return Err(unavailable());
         }
-        let is_sse = response.headers().get(reqwest::header::CONTENT_TYPE)
+        let is_sse = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.to_ascii_lowercase().starts_with("text/event-stream"));
-        let limit = if is_sse { 16 * 1024 * 1024 } else { 1024 * 1024 };
+        let limit = if is_sse {
+            16 * 1024 * 1024
+        } else {
+            1024 * 1024
+        };
         if response.content_length().is_some_and(|n| n > limit as u64) {
             error_code = Some("response_too_large");
             return Err(unavailable());
@@ -587,7 +683,9 @@ pub async fn complete_output(
         upstream_status,
     )
     .await?;
-    answer.map(|output| (output, usage_id)).map_err(|_| unavailable())
+    answer
+        .map(|output| (output, usage_id))
+        .map_err(|_| unavailable())
 }
 
 pub fn object(text: &str) -> Result<Value> {
@@ -660,44 +758,88 @@ mod reasoning_tests {
     use super::*;
     fn config(protocol: &str, style: &str) -> crate::settings::AiRuntimeConfig {
         crate::settings::AiRuntimeConfig {
-            base_url:"https://example.com/v1".into(), model:"test".into(), api_key:None,
-            timeout_seconds:90, assistant_rate_limit_per_minute:5, quality_max_calls_per_job:20,
-            protocol:protocol.into(), reasoning_style:style.into(),
+            base_url: "https://example.com/v1".into(),
+            model: "test".into(),
+            api_key: None,
+            timeout_seconds: 90,
+            assistant_rate_limit_per_minute: 5,
+            quality_max_calls_per_job: 20,
+            protocol: protocol.into(),
+            reasoning_style: style.into(),
         }
     }
     #[test]
     fn request_protocols_and_efforts() {
-        for (effort, standard, deepseek) in [(Effort::Off,"none","none"),(Effort::Low,"low","low"),(Effort::High,"high","high"),(Effort::ExtraHigh,"xhigh","max")] {
-            let (path, body, budget) = request_body(&config("chat_completions","openai"), vec![], true, 100, Some(effort)).unwrap();
-            assert_eq!(path,"chat/completions");
-            assert_eq!(body["reasoning_effort"],standard);
-            assert_eq!(body["max_completion_tokens"],budget);
-            assert_eq!(body["response_format"]["type"],"json_object");
+        for (effort, standard, deepseek) in [
+            (Effort::Off, "none", "none"),
+            (Effort::Low, "low", "low"),
+            (Effort::High, "high", "high"),
+            (Effort::ExtraHigh, "xhigh", "max"),
+        ] {
+            let (path, body, budget) = request_body(
+                &config("chat_completions", "openai"),
+                vec![],
+                true,
+                100,
+                Some(effort),
+            )
+            .unwrap();
+            assert_eq!(path, "chat/completions");
+            assert_eq!(body["reasoning_effort"], standard);
+            assert_eq!(body["max_completion_tokens"], budget);
+            assert_eq!(body["response_format"]["type"], "json_object");
             assert!(body.get("temperature").is_none());
-            let (path, body, _) = request_body(&config("responses","deepseek"),vec![],true,100,Some(effort)).unwrap();
-            assert_eq!(path,"responses");
-            assert_eq!(body["reasoning"]["effort"],deepseek);
-            assert_eq!(body["text"]["format"]["type"],"json_object");
-            assert_eq!(body["store"],false);
-            let (_, body, _) = request_body(&config("chat_completions","deepseek"),vec![],false,100,Some(effort)).unwrap();
-            assert_eq!(body["reasoning_effort"],deepseek);
-            assert_eq!(body["thinking"]["type"],if effort == Effort::Off {"disabled"} else {"enabled"});
+            let (path, body, _) = request_body(
+                &config("responses", "deepseek"),
+                vec![],
+                true,
+                100,
+                Some(effort),
+            )
+            .unwrap();
+            assert_eq!(path, "responses");
+            assert_eq!(body["reasoning"]["effort"], deepseek);
+            assert_eq!(body["text"]["format"]["type"], "json_object");
+            assert_eq!(body["store"], false);
+            let (_, body, _) = request_body(
+                &config("chat_completions", "deepseek"),
+                vec![],
+                false,
+                100,
+                Some(effort),
+            )
+            .unwrap();
+            assert_eq!(body["reasoning_effort"], deepseek);
+            assert_eq!(
+                body["thinking"]["type"],
+                if effort == Effort::Off {
+                    "disabled"
+                } else {
+                    "enabled"
+                }
+            );
         }
     }
     #[test]
     fn reasoning_never_enters_answer() {
         let chat = json!({"choices":[{"finish_reason":"stop","message":{"content":"<think>hidden</think>answer","reasoning_content":"separate"}}]});
-        let answer = parse_output("chat_completions",&chat).unwrap();
-        assert_eq!(answer.content,"answer");
-        assert_eq!(answer.reasoning,"separate\nhidden");
+        let answer = parse_output("chat_completions", &chat).unwrap();
+        assert_eq!(answer.content, "answer");
+        assert_eq!(answer.reasoning, "separate\nhidden");
         let response = json!({"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"summary"}],"encrypted_content":"opaque"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]});
-        let answer = parse_output("responses",&response).unwrap();
-        assert_eq!(answer.content,"answer");
-        assert_eq!(answer.reasoning,"summary");
-        assert!(parse_output("responses",&json!({"status":"incomplete"})).is_err());
-        assert!(parse_output("chat_completions",&json!({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})).is_err());
-        assert_eq!(split_reasoning("<think>unfinished").content,"");
-        assert_eq!(split_reasoning("hidden</think>answer").content,"answer");
+        let answer = parse_output("responses", &response).unwrap();
+        assert_eq!(answer.content, "answer");
+        assert_eq!(answer.reasoning, "summary");
+        assert!(parse_output("responses", &json!({"status":"incomplete"})).is_err());
+        assert!(
+            parse_output(
+                "chat_completions",
+                &json!({"choices":[{"finish_reason":"length","message":{"content":"partial"}}]})
+            )
+            .is_err()
+        );
+        assert_eq!(split_reasoning("<think>unfinished").content, "");
+        assert_eq!(split_reasoning("hidden</think>answer").content, "answer");
     }
     #[test]
     fn streaming_keeps_reasoning_and_content_separate() {
@@ -708,7 +850,11 @@ mod reasoning_tests {
             json!({"choices":[{"index":0,"delta":{"content":"案"},"finish_reason":"stop"}]}),
             json!({"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":4,"total_tokens":6}}),
         ];
-        let stream = frames.iter().map(|frame| format!("data: {frame}\r\n\r\n")).collect::<String>() + "data: [DONE]\r\n\r\n";
+        let stream = frames
+            .iter()
+            .map(|frame| format!("data: {frame}\r\n\r\n"))
+            .collect::<String>()
+            + "data: [DONE]\r\n\r\n";
         let value = parse_sse("chat_completions", stream.as_bytes()).unwrap();
         let output = parse_output("chat_completions", &value).unwrap();
         assert_eq!(output.content, "答案");
@@ -721,21 +867,63 @@ mod reasoning_tests {
         assert_eq!(output.content, "答案");
         assert_eq!(output.reasoning, "分析");
         assert!(parse_sse("responses", b"data: {\"type\":\"response.created\"}\n\n").is_err());
-        assert!(parse_sse("chat_completions", b"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").is_err());
-        assert!(parse_sse("chat_completions", b"data: {\"error\":{\"message\":\"failed\"}}\n\n").is_err());
+        assert!(
+            parse_sse(
+                "chat_completions",
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_sse(
+                "chat_completions",
+                b"data: {\"error\":{\"message\":\"failed\"}}\n\n"
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn legacy_requests_preserve_parameters() {
-        let (_, body, budget) = request_body(&config("chat_completions","auto"),vec![],false,100,None).unwrap();
-        assert_eq!(budget,100);
-        assert_eq!(body["max_tokens"],100);
-        assert_eq!(body["temperature"],0.2);
+        let (_, body, budget) = request_body(
+            &config("chat_completions", "auto"),
+            vec![],
+            false,
+            100,
+            None,
+        )
+        .unwrap();
+        assert_eq!(budget, 100);
+        assert_eq!(body["max_tokens"], 100);
+        assert_eq!(body["temperature"], 0.2);
         assert!(body.get("reasoning_effort").is_none());
-        let (_, body, _) = request_body(&config("chat_completions", "legacy"), vec![], false, 100, Some(Effort::Off)).unwrap();
+        let (_, body, _) = request_body(
+            &config("chat_completions", "legacy"),
+            vec![],
+            false,
+            100,
+            Some(Effort::Off),
+        )
+        .unwrap();
         assert!(body.get("reasoning_effort").is_none());
-        assert!(request_body(&config("chat_completions", "legacy"), vec![], false, 100, Some(Effort::High)).is_err());
-        let (_, body, _) = request_body(&config("chat_completions", "compatible"), vec![], false, 100, Some(Effort::Off)).unwrap();
+        assert!(
+            request_body(
+                &config("chat_completions", "legacy"),
+                vec![],
+                false,
+                100,
+                Some(Effort::High)
+            )
+            .is_err()
+        );
+        let (_, body, _) = request_body(
+            &config("chat_completions", "compatible"),
+            vec![],
+            false,
+            100,
+            Some(Effort::Off),
+        )
+        .unwrap();
         assert_eq!(body["reasoning_effort"], "none");
     }
 }

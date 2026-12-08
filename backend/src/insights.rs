@@ -647,7 +647,9 @@ async fn advice(
     };
     let mut result =
         crate::insight_advice::render(&risks, selected.as_ref(), rules.observation_days, &notes);
-    if result["source"] == "model" { result["reasoning"] = json!(reasoning); }
+    if result["source"] == "model" {
+        result["reasoning"] = json!(reasoning);
+    }
     result["student_id"] = json!(student);
     result["observed_at"] = json!(observed_at);
     Ok(Json(result))

@@ -75,7 +75,18 @@ pub async fn model(app: &App, feature: &str, provider: Option<Uuid>) -> Result<S
     let selected: Option<(Uuid,String,String,String,String,i32,bool,String,String)> = sqlx::query_as("SELECT p.id,p.name,p.base_url,p.model,p.api_key,p.timeout_seconds,p.enabled,p.protocol,p.reasoning_style FROM ai_model_providers p WHERE p.id=COALESCE($2,(SELECT provider_id FROM ai_model_assignments WHERE feature=$1),(SELECT provider_id FROM ai_model_assignments WHERE feature='default'))")
         .bind(feature).bind(provider).fetch_optional(&app.db).await?;
     let mut config = crate::settings::ai_runtime(app).await?;
-    if let Some((id, name, base_url, model, api_key, timeout_seconds, enabled, protocol, reasoning_style)) = selected {
+    if let Some((
+        id,
+        name,
+        base_url,
+        model,
+        api_key,
+        timeout_seconds,
+        enabled,
+        protocol,
+        reasoning_style,
+    )) = selected
+    {
         if !enabled {
             return Err(bad("指定的 AI 模型服务已停用"));
         }
@@ -269,8 +280,14 @@ struct Provider {
 impl Provider {
     fn validate(&self) -> Result<()> {
         let url = url::Url::parse(&self.base_url).map_err(|_| bad("模型服务地址无效"))?;
-        if self.protocol.as_deref().is_some_and(|v| !crate::llm::valid_protocol(v))
-            || self.reasoning_style.as_deref().is_some_and(|v| !crate::llm::valid_reasoning_style(v))
+        if self
+            .protocol
+            .as_deref()
+            .is_some_and(|v| !crate::llm::valid_protocol(v))
+            || self
+                .reasoning_style
+                .as_deref()
+                .is_some_and(|v| !crate::llm::valid_reasoning_style(v))
             || !["http", "https"].contains(&url.scheme())
             || url.host().is_none()
             || !url.username().is_empty()
@@ -387,7 +404,9 @@ async fn test_provider(
     let user = crate::notifications::admin(&app, &headers).await?;
     let mut context = Context::new("default", Some(user.id), None, vec![]);
     context.provider = Some(id);
-    let effort = body.as_ref().map_or(Ok(None), |Json(body)| crate::llm::Effort::from_body(body))?;
+    let effort = body
+        .as_ref()
+        .map_or(Ok(None), |Json(body)| crate::llm::Effort::from_body(body))?;
     let start = std::time::Instant::now();
     let (output, _) = scoped(
         context,
