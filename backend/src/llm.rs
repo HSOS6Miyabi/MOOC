@@ -236,6 +236,95 @@ pub fn valid_reasoning_style(value: &str) -> bool {
     )
 }
 
+const ALL_EFFORTS: &[&str] = &["off", "low", "high", "xhigh"];
+const NO_EFFORTS: &[&str] = &["off"];
+
+fn resolved_style(model: &str, base_url: &str, style: &str) -> &'static str {
+    if style != "auto" {
+        return match style {
+            "openai" => "openai",
+            "deepseek" => "deepseek",
+            "dashscope" => "dashscope",
+            "compatible" => "compatible",
+            "legacy" => "legacy",
+            _ => "invalid",
+        };
+    }
+    let model = model.to_ascii_lowercase();
+    let host = url::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    if model.starts_with("gpt-4")
+        || model.starts_with("gpt-3")
+        || model.starts_with("qwen2")
+        || model.starts_with("llama3")
+    {
+        "legacy"
+    } else if host == "api.deepseek.com" {
+        "deepseek"
+    } else if host == "aliyuncs.com" || host.ends_with(".aliyuncs.com") {
+        "dashscope"
+    } else if model.starts_with("gpt-5")
+        || model.starts_with("gpt-6")
+        || model.starts_with("o1")
+        || model.starts_with("o3")
+        || model.starts_with("o4")
+    {
+        "openai"
+    } else if model.starts_with("deepseek") {
+        "deepseek"
+    } else if model.starts_with("qwen3") || model.starts_with("qwen4") || model.starts_with("gpt-oss") {
+        "compatible"
+    } else {
+        "auto"
+    }
+}
+
+pub fn reasoning_efforts(model: &str, base_url: &str, style: &str) -> &'static [&'static str] {
+    let model = model.to_ascii_lowercase();
+    match resolved_style(&model, base_url, style) {
+        "legacy" | "invalid" => NO_EFFORTS,
+        "openai" => {
+            if model.starts_with("gpt-6.2")
+                || model.starts_with("gpt-6.1-sol")
+                || model.starts_with("gpt-6-astra")
+            {
+                &["low", "high", "xhigh"]
+            } else if model.starts_with("o1")
+                || model.starts_with("o3")
+                || model.starts_with("o4")
+                || model == "gpt-5"
+                || model.starts_with("gpt-5-")
+            {
+                &["low", "high"]
+            } else if model.starts_with("gpt-5.1") && !model.contains("codex") {
+                &["off", "low", "high"]
+            } else {
+                ALL_EFFORTS
+            }
+        }
+        "dashscope" if model.contains("glm-5.3") || model.contains("kimi-k2.7-code") => {
+            &["low", "high", "xhigh"]
+        }
+        _ => ALL_EFFORTS,
+    }
+}
+
+pub fn check_effort(config: &crate::settings::AiRuntimeConfig, effort: Option<Effort>) -> Result<()> {
+    if let Some(effort) = effort {
+        let options = reasoning_efforts(&config.model, &config.base_url, &config.reasoning_style);
+        if !options.contains(&effort.as_str()) {
+            return Err(bad(if effort == Effort::Off {
+                "所选模型必须启用思考，请选择可用的思考强度"
+            } else {
+                "所选模型不支持此思考强度，请选择可用档位"
+            }));
+        }
+    }
+    Ok(())
+}
+
 fn request_body(
     config: &crate::settings::AiRuntimeConfig,
     messages: Vec<Value>,
@@ -243,60 +332,41 @@ fn request_body(
     tokens: u32,
     requested: Option<Effort>,
 ) -> Result<(&'static str, Value, u32)> {
+    check_effort(config, requested)?;
     let model = config.model.to_ascii_lowercase();
-    let host = url::Url::parse(&config.base_url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .unwrap_or_default();
-    let style = match config.reasoning_style.as_str() {
-        "auto" if host == "api.deepseek.com" || model.starts_with("deepseek") => "deepseek",
-        "auto"
-            if model.starts_with("gpt-4")
-                || model.starts_with("gpt-3")
-                || model.starts_with("qwen2")
-                || model.starts_with("llama3") =>
-        {
-            "legacy"
-        }
-        "auto" if host.ends_with("aliyuncs.com") => "dashscope",
-        "auto"
-            if model.starts_with("gpt-5")
-                || model.starts_with("gpt-6")
-                || model.starts_with("o1")
-                || model.starts_with("o3")
-                || model.starts_with("o4") =>
-        {
-            "openai"
-        }
-        "auto" => "compatible",
-        other => other,
-    };
+    let style = resolved_style(&model, &config.base_url, &config.reasoning_style);
     let deepseek = style == "deepseek";
     let openai = style == "openai";
     let dashscope = style == "dashscope";
+    if style == "invalid" {
+        return Err(bad("模型推理参数格式无效"));
+    }
     let effort = requested.or_else(|| (deepseek || openai || dashscope).then_some(Effort::Low));
     let enabled = effort.is_some_and(|e| e != Effort::Off);
-    if style == "legacy" && enabled {
-        return Err(bad("所选模型不支持设置思考强度"));
-    }
-    if openai
-        && effort == Some(Effort::Off)
-        && (model.starts_with("gpt-6.2")
-            || model.starts_with("gpt-6.1-sol")
-            || model.starts_with("gpt-6-astra"))
-    {
-        return Err(bad("所选模型必须启用思考，请选择低、高或极高"));
-    }
     let budget = tokens.saturating_add(effort.map_or(0, Effort::extra_tokens));
+    let effort_value = |effort: Effort| {
+        if dashscope {
+            if model.contains("deepseek") || model.contains("glm-5") || model.contains("kimi-k3.1") {
+                return effort.provider_value(true);
+            }
+            if effort == Effort::High
+                && (model.contains("qwen3.8") || model.contains("qwen3.6-flash"))
+            {
+                return "medium";
+            }
+        }
+        effort.provider_value(deepseek)
+    };
+    // Unclassified existing services retain their original non-thinking request format.
+    // An explicit compatible profile opts in to the standard disabling parameter.
+    let send_effort = style != "legacy" && (style != "auto" || enabled);
     if config.protocol == "responses" {
         let mut body =
             json!({"model":config.model,"input":messages,"max_output_tokens":budget,"store":false});
-        if let Some(effort) = effort {
-            if style != "legacy" {
-                body["reasoning"] = json!({"effort":effort.provider_value(deepseek)});
-                if openai && enabled {
-                    body["reasoning"]["summary"] = json!("auto");
-                }
+        if let Some(effort) = effort.filter(|_| send_effort) {
+            body["reasoning"] = json!({"effort":effort_value(effort)});
+            if openai && enabled {
+                body["reasoning"]["summary"] = json!("auto");
             }
         }
         if !enabled && !openai {
@@ -319,17 +389,25 @@ fn request_body(
         if !enabled && !openai {
             body["temperature"] = json!(0.2);
         }
-        if let Some(effort) = effort {
+        if let Some(effort) = effort.filter(|_| send_effort) {
             if deepseek {
                 body["thinking"] = json!({"type":if enabled {"enabled"} else {"disabled"}});
-                body["reasoning_effort"] = json!(effort.provider_value(true));
+                body["reasoning_effort"] = json!(effort_value(effort));
             } else if dashscope {
                 body["enable_thinking"] = json!(enabled);
                 if enabled {
-                    body["reasoning_effort"] = json!(effort.provider_value(false));
+                    if (model.starts_with("qwen3") || model.starts_with("qwen-plus") || model.starts_with("qwen-flash"))
+                        && !model.starts_with("qwen3.8")
+                        && !model.starts_with("qwen3.6-flash")
+                    {
+                        body["thinking_budget"] = json!(effort.extra_tokens());
+                        body["max_tokens"] = json!(tokens);
+                    } else {
+                        body["reasoning_effort"] = json!(effort_value(effort));
+                    }
                 }
-            } else if style != "legacy" {
-                body["reasoning_effort"] = json!(effort.provider_value(false));
+            } else {
+                body["reasoning_effort"] = json!(effort_value(effort));
             }
         }
         if enabled {
@@ -354,48 +432,94 @@ fn append_text(target: &mut String, value: &Value) {
     }
 }
 
-// Some compatible servers put reasoning in explicit tags in the content field.
+// Separate provider-defined reasoning envelopes while preserving literal examples in
+// JSON, inline code and fenced code blocks.
 pub fn split_reasoning(text: &str) -> ModelOutput {
+    fn json_body(text: &str) -> bool {
+        matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+            && serde_json::from_str::<Value>(text).is_ok()
+    }
+
+    if json_body(text) {
+        return ModelOutput { content: text.to_owned(), reasoning: String::new() };
+    }
+
     let mut output = ModelOutput::default();
-    let mut rest = text;
-    while let Some(start) = rest.find("<think>") {
-        output.content.push_str(&rest[..start]);
-        rest = &rest[start + "<think>".len()..];
-        if let Some(end) = rest.find("</think>") {
-            if !output.reasoning.is_empty() {
-                output.reasoning.push('\n');
+    let mut cursor = 0;
+    let mut depth = 0usize;
+    let mut code: Option<(u8, usize)> = None;
+    let mut saw_tag = false;
+    while cursor < text.len() {
+        let rest = &text[cursor..];
+        let bytes = rest.as_bytes();
+        if depth == 0 && (bytes[0] == b'\x60' || bytes[0] == b'~') {
+            let marker = bytes[0];
+            let count = bytes.iter().take_while(|&&b| b == marker).count();
+            if code.is_none() && (marker == b'\x60' || count >= 3) {
+                code = Some((marker, count));
+            } else if code.is_some_and(|(kind, size)| {
+                kind == marker && (count == size || (size >= 3 && count >= size))
+            }) {
+                code = None;
             }
-            output.reasoning.push_str(&rest[..end]);
-            rest = &rest[end + "</think>".len()..];
+            output.content.push_str(&rest[..count]);
+            cursor += count;
+            continue;
+        }
+        if code.is_none() || depth > 0 {
+            let starts = |tag: &[u8]| bytes.get(..tag.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(tag));
+            if starts(b"<think>") {
+                if depth == 0 && !output.reasoning.is_empty() {
+                    output.reasoning.push('\n');
+                }
+                saw_tag = true;
+                depth += 1;
+                cursor += 7;
+                continue;
+            }
+            if starts(b"</think>") {
+                saw_tag = true;
+                if depth > 0 {
+                    depth -= 1;
+                } else {
+                    // Some servers omit the opening tag.
+                    if !output.reasoning.is_empty() {
+                        output.reasoning.push('\n');
+                    }
+                    output.reasoning.push_str(&std::mem::take(&mut output.content));
+                }
+                cursor += 8;
+                if depth == 0 && output.content.trim().is_empty() && json_body(&text[cursor..]) {
+                    output.content.push_str(&text[cursor..]);
+                    break;
+                }
+                continue;
+            }
+        }
+        let ch = rest.chars().next().expect("nonempty");
+        if depth > 0 {
+            output.reasoning.push(ch);
         } else {
-            if !output.reasoning.is_empty() {
-                output.reasoning.push('\n');
-            }
-            output.reasoning.push_str(rest);
-            rest = "";
-            break;
+            output.content.push(ch);
         }
+        cursor += ch.len_utf8();
     }
-    if let Some(end) = rest.find("</think>") {
-        if !output.reasoning.is_empty() {
-            output.reasoning.push('\n');
-        }
-        output.reasoning.push_str(&rest[..end]);
-        rest = &rest[end + "</think>".len()..];
+    if depth > 0 {
+        output.content.clear();
+    } else if saw_tag {
+        output.content = output.content.trim().to_owned();
     }
-    output.content.push_str(rest);
-    output.content = output.content.trim().to_owned();
     output.reasoning = output.reasoning.trim().to_owned();
     output
 }
 
 fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutput, &'static str> {
     let mut output = ModelOutput::default();
+    if !value["error"].is_null() {
+        return Err("upstream_error");
+    }
     if protocol == "responses" {
-        if value["status"]
-            .as_str()
-            .is_some_and(|status| status != "completed")
-        {
+        if value["status"] != "completed" {
             return Err("incomplete_response");
         }
         if let Some(items) = value["output"].as_array() {
@@ -448,7 +572,24 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
         if message["refusal"].as_str().is_some_and(|s| !s.is_empty()) {
             return Err("model_refusal");
         }
-        append_text(&mut output.content, &message["content"]);
+        if let Some(text) = message["content"].as_str() {
+            output.content.push_str(text);
+        } else if let Some(parts) = message["content"].as_array() {
+            for part in parts {
+                match part["type"].as_str() {
+                    Some("text" | "output_text") => {
+                        if let Some(text) = part["text"].as_str() {
+                            output.content.push_str(text);
+                        }
+                    }
+                    Some("reasoning_text" | "thinking") => {
+                        append_text(&mut output.reasoning, &part["text"]);
+                    }
+                    Some("refusal") => return Err("model_refusal"),
+                    _ => {}
+                }
+            }
+        }
         for field in ["reasoning_content", "reasoning", "thinking"] {
             if let Some(text) = message[field].as_str().filter(|s| !s.trim().is_empty()) {
                 output.reasoning = text.to_owned();
@@ -477,27 +618,63 @@ fn parse_output(protocol: &str, value: &Value) -> std::result::Result<ModelOutpu
         output.reasoning.push('\n');
         output.reasoning.push_str(&separated.reasoning);
     }
-    if output.content.is_empty() {
+    if output.content.trim().is_empty() {
         return Err("empty_answer");
     }
     Ok(output)
 }
 
+fn reasoning_details(parts: &Value) -> String {
+    let mut result = String::new();
+    if let Some(parts) = parts.as_array() {
+        for part in parts {
+            match part["type"].as_str() {
+                Some("reasoning.text") => {
+                    if let Some(text) = part["text"].as_str() {
+                        result.push_str(text);
+                    }
+                }
+                Some("reasoning.summary") => {
+                    if let Some(text) = part["summary"].as_str() {
+                        result.push_str(text);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    result
+}
+
 fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'static str> {
+    use std::collections::BTreeMap;
+
     let text = std::str::from_utf8(bytes).map_err(|_| "invalid_stream")?;
     let mut lines = Vec::new();
+    let mut event_name = "";
     let mut content = String::new();
     let mut reasoning = String::new();
+    let mut detail_reasoning = String::new();
     let mut refusal = String::new();
     let mut finish = None;
     let mut usage = Value::Null;
     let mut terminal = None;
-    for line in text.lines().chain(std::iter::once("")) {
+    let mut response_text = BTreeMap::<(u64, u64), String>::new();
+    let mut response_reasoning = BTreeMap::<(u64, u64), String>::new();
+    for line in text.trim_start_matches('\u{feff}').lines().chain(std::iter::once("")) {
         if let Some(data) = line.strip_prefix("data:") {
             lines.push(data.strip_prefix(' ').unwrap_or(data));
             continue;
         }
-        if !line.is_empty() || lines.is_empty() {
+        if let Some(name) = line.strip_prefix("event:") {
+            event_name = name.trim();
+            continue;
+        }
+        if !line.is_empty() {
+            continue;
+        }
+        let name = std::mem::take(&mut event_name);
+        if lines.is_empty() {
             continue;
         }
         let raw = lines.join("\n");
@@ -506,23 +683,38 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
             break;
         }
         let event: Value = serde_json::from_str(&raw).map_err(|_| "invalid_stream")?;
-        if !event["error"].is_null() || event["type"] == "error" {
+        let kind = event["type"].as_str().unwrap_or(name);
+        if !event["error"].is_null() || kind == "error" {
             return Err("upstream_stream_error");
         }
         if protocol == "responses" {
-            match event["type"].as_str() {
-                Some("response.completed" | "response.incomplete" | "response.failed") => {
+            let output_index = event["output_index"].as_u64().unwrap_or(0);
+            let content_index = event["content_index"].as_u64().unwrap_or(0);
+            let summary_index = event["summary_index"].as_u64().unwrap_or(0);
+            match kind {
+                "response.output_text.delta" => {
+                    if let Some(delta) = event["delta"].as_str() {
+                        response_text.entry((output_index, content_index)).or_default().push_str(delta);
+                    }
+                }
+                "response.reasoning_text.delta" | "response.reasoning_summary_text.delta" => {
+                    if let Some(delta) = event["delta"].as_str() {
+                        let part = if kind == "response.reasoning_text.delta" { content_index } else { summary_index };
+                        response_reasoning.entry((output_index, part)).or_default().push_str(delta);
+                    }
+                }
+                "response.refusal.delta" | "response.refusal.done" => return Err("model_refusal"),
+                "response.incomplete" | "response.failed" | "response.cancelled" => return Err("incomplete_response"),
+                "response.completed" => {
                     let mut response = event["response"].clone();
                     if !response.is_object() {
                         return Err("invalid_stream");
                     }
                     if response["status"].is_null() {
-                        response["status"] = json!(
-                            event["type"]
-                                .as_str()
-                                .unwrap_or("")
-                                .trim_start_matches("response.")
-                        );
+                        response["status"] = json!("completed");
+                    }
+                    if response["status"] != "completed" {
+                        return Err("incomplete_response");
                     }
                     terminal = Some(response);
                 }
@@ -533,9 +725,7 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
                 usage = event["usage"].clone();
             }
             if let Some(choice) = event["choices"].as_array().and_then(|items| {
-                items
-                    .iter()
-                    .find(|choice| choice["index"].as_u64().unwrap_or(0) == 0)
+                items.iter().find(|choice| choice["index"].as_u64().unwrap_or(0) == 0)
             }) {
                 let delta = &choice["delta"];
                 if let Some(part) = delta["content"].as_str() {
@@ -547,6 +737,7 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
                         break;
                     }
                 }
+                detail_reasoning.push_str(&reasoning_details(&delta["reasoning_details"]));
                 if let Some(part) = delta["refusal"].as_str() {
                     refusal.push_str(part);
                 }
@@ -557,9 +748,30 @@ fn parse_sse(protocol: &str, bytes: &[u8]) -> std::result::Result<Value, &'stati
         }
     }
     if protocol == "responses" {
-        return terminal.ok_or("incomplete_response");
+        let mut result = terminal.ok_or("incomplete_response")?;
+        if !result["error"].is_null() {
+            return Err("upstream_stream_error");
+        }
+        let mut items = result["output"].as_array().cloned().unwrap_or_default();
+        let has_text = items.iter().any(|item| item["type"] == "message"
+            && item["content"].as_array().is_some_and(|parts| parts.iter().any(|part|
+                part["type"] == "output_text" && part["text"].as_str().is_some_and(|t| !t.is_empty()))));
+        let has_reasoning = items.iter().any(|item| item["type"] == "reasoning"
+            && ["summary", "content"].iter().any(|field| item[*field].as_array().is_some_and(|parts|
+                parts.iter().any(|part| part["text"].as_str().is_some_and(|t| !t.is_empty())))));
+        if !has_text && !response_text.is_empty() {
+            items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":response_text.into_values().collect::<String>()}]}));
+        }
+        if !has_reasoning && !response_reasoning.is_empty() {
+            items.push(json!({"type":"reasoning","content":[{"type":"reasoning_text","text":response_reasoning.into_values().collect::<Vec<_>>().join("\n")}]}));
+        }
+        result["output"] = json!(items);
+        return Ok(result);
     }
     let finish = finish.ok_or("incomplete_response")?;
+    if reasoning.trim().is_empty() {
+        reasoning = detail_reasoning;
+    }
     Ok(
         json!({"choices":[{"finish_reason":finish,"message":{"content":content,"reasoning_content":reasoning,"refusal":refusal}}],"usage":usage}),
     )
@@ -906,6 +1118,10 @@ mod reasoning_tests {
         assert_eq!(body["temperature"], 0.2);
         assert!(body.get("reasoning_effort").is_none());
         let (_, body, _) = request_body(
+            &config("chat_completions", "auto"), vec![], false, 100, Some(Effort::Off)
+        ).unwrap();
+        assert!(body.get("reasoning_effort").is_none());
+        let (_, body, _) = request_body(
             &config("chat_completions", "legacy"),
             vec![],
             false,
@@ -933,6 +1149,76 @@ mod reasoning_tests {
         )
         .unwrap();
         assert_eq!(body["reasoning_effort"], "none");
+    }
+
+    #[test]
+    fn provider_capabilities_match_known_model_families() {
+        let mut cfg = config("chat_completions", "openai");
+        for (model, options) in [
+            ("gpt-5", &["low", "high"][..]),
+            ("gpt-5-mini", &["low", "high"][..]),
+            ("o3", &["low", "high"][..]),
+            ("gpt-5.1", &["off", "low", "high"][..]),
+            ("gpt-5.2", ALL_EFFORTS),
+            ("gpt-6.2-sol", &["low", "high", "xhigh"][..]),
+        ] {
+            cfg.model = model.into();
+            assert_eq!(reasoning_efforts(model, &cfg.base_url, "openai"), options);
+            for effort in [Effort::Off, Effort::Low, Effort::High, Effort::ExtraHigh] {
+                assert_eq!(request_body(&cfg, vec![], false, 100, Some(effort)).is_ok(), options.contains(&effort.as_str()));
+            }
+        }
+        cfg.reasoning_style = "dashscope".into();
+        cfg.model = "qwen3.8-max".into();
+        let (_, high, _) = request_body(&cfg, vec![], false, 100, Some(Effort::High)).unwrap();
+        let (_, xhigh, _) = request_body(&cfg, vec![], false, 100, Some(Effort::ExtraHigh)).unwrap();
+        assert_eq!(high["reasoning_effort"], "medium");
+        assert_eq!(xhigh["reasoning_effort"], "xhigh");
+        cfg.model = "qwen3-32b".into();
+        let (_, old, _) = request_body(&cfg, vec![], false, 100, Some(Effort::High)).unwrap();
+        assert_eq!(old["thinking_budget"], 16384);
+        assert_eq!(old["max_tokens"], 100);
+        assert!(old.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn literal_markup_and_nested_reasoning_are_separated() {
+        let literal = r#"{"explanation":"示例 <think>文本</think>"}"#;
+        assert_eq!(split_reasoning(literal).content, literal);
+        let example = "代码示例：\n\x60\x60\x60xml\n<think>例子</think>\n\x60\x60\x60\n以及 \x60<think>\x60。";
+        assert_eq!(split_reasoning(example).content, example);
+        let output = split_reasoning("<think>outer<THINK>nested</THINK>tail</think>\nanswer");
+        assert_eq!(output.content, "answer");
+        assert_eq!(output.reasoning, "outernestedtail");
+        assert_eq!(split_reasoning(&format!("<think>work</think>\n{literal}")).content, literal);
+        assert!(parse_output("chat_completions", &json!({"choices":[{"finish_reason":"stop","message":{"content":"partial<think>unfinished"}}]})).is_err());
+        assert!(parse_output("responses", &json!({"output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]})).is_err());
+    }
+
+    #[test]
+    fn streaming_details_and_sparse_completed_responses() {
+        let chat = [
+            json!({"choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":"one"}]}}]}),
+            json!({"choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":" two"},{"type":"reasoning.encrypted","data":"opaque"}]}}]}),
+            json!({"choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":"stop"}]}),
+        ];
+        let stream = chat.iter().map(|v| format!("data: {v}\n\n")).collect::<String>();
+        let output = parse_output("chat_completions", &parse_sse("chat_completions",stream.as_bytes()).unwrap()).unwrap();
+        assert_eq!(output.reasoning, "one two");
+        assert_eq!(output.content, "answer");
+        let events = [
+            json!({"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"reasoning"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"an"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"swer"}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[],"usage":{"total_tokens":9}}}),
+        ];
+        let stream = events.iter().map(|v| format!("data: {v}\n\n")).collect::<String>();
+        let value = parse_sse("responses",stream.as_bytes()).unwrap();
+        let output = parse_output("responses",&value).unwrap();
+        assert_eq!(output.content, "answer");
+        assert_eq!(output.reasoning, "reasoning");
+        assert_eq!(value["usage"]["total_tokens"], 9);
+        assert!(parse_sse("responses",b"event: response.failed\ndata: {\"response\":{\"status\":\"completed\"}}\n\n").is_err());
     }
 
     #[test]
