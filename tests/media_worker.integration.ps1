@@ -939,6 +939,30 @@ WEBVTT
     $rejectedInvalidUpload = Upload-Asset -Path (Join-Path $fixtureDirectory $manifest.invalid_document.file) -Session $script:Session
     Assert-Status $rejectedInvalidUpload 400 'reject invalid synthetic DOCX during upload validation'
 
+    $invalidDocumentBytes = [System.IO.File]::ReadAllBytes((Join-Path $fixtureDirectory $manifest.invalid_document.file))
+    $invalidResumable = Invoke-Api -Method POST -Path '/uploads' -Session $script:Session -Body @{
+        name = 'invalid-resumable.docx'
+        size = $invalidDocumentBytes.Length
+    }
+    Assert-Status $invalidResumable 200 'create invalid document resumable session'
+    $invalidResumableId = [string]$invalidResumable.Json.id
+    $invalidChunkSize = [int]$invalidResumable.Json.chunk_size
+    for ($position = 0; $position -lt [int]$invalidResumable.Json.chunks; $position++) {
+        $offset = $position * $invalidChunkSize
+        $length = [Math]::Min($invalidChunkSize, $invalidDocumentBytes.Length - $offset)
+        $slice = [byte[]]::new($length)
+        [Array]::Copy($invalidDocumentBytes, $offset, $slice, 0, $length)
+        $content = [System.Net.Http.ByteArrayContent]::new($slice)
+        $content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new('application/octet-stream')
+        $chunk = Invoke-Api -Method PUT -Path "/uploads/$invalidResumableId/chunks/$position" -Session $script:Session -Content $content
+        Assert-Status $chunk 200 "upload invalid document chunk $position"
+    }
+    $invalidCompletion = Invoke-Api -Method POST -Path "/uploads/$invalidResumableId/complete" -Session $script:Session -Body @{}
+    Assert-Status $invalidCompletion 422 'reject invalid resumable Office document with permanent content error'
+    $invalidStatus = Invoke-Api -Method GET -Path "/uploads/$invalidResumableId" -Session $script:Session
+    Assert-Status $invalidStatus 200 'read invalid upload session'
+    Assert-True ($invalidStatus.Json.state -eq 'uploading' -and -not $invalidStatus.Json.asset_id) 'invalid upload does not publish an asset'
+
     if ($WorkerLifecycleOnly) {
         Set-Content -LiteralPath $modePath -Value 'timeout' -NoNewline -Encoding ascii
         Write-Host 'INFO automatic retry check uses the synthetic timeout mode.'
