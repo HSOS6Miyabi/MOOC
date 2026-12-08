@@ -1,4 +1,4 @@
-import {ModelProtocolFields,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ModelProtocol,type ReasoningStyle,type ReasoningEffort} from '../components/AiReasoning';
+import {effectiveEffort,ModelProtocolFields,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ModelProtocol,type ReasoningStyle,type ReasoningEffort} from '../components/AiReasoning';
 import ModuleSettings from '../components/ModuleSettings';
 import {allows,useModuleFeatures} from '../lib/features';
 import AdminReports from './AdminReports';
@@ -24,6 +24,7 @@ import AdminNavigation,{adminGroups} from '../components/AdminNavigation';
 import RecycleBin from './RecycleBin';
 
 type AiSettings={
+ reasoning_efforts?:ReasoningEffort[];
  protocol?:ModelProtocol;
  reasoning_style?:ReasoningStyle;
  base_url:string;
@@ -51,11 +52,11 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
  const dirty=runtimeDirty||securityDirty||advancedDirty||(tab==='ai'&&aiDirty),busy=runtimeBusy||securityBusy||advancedBusy||savingAi||testing;
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
  useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
- useEffect(()=>{if(tab!=='ai')return;const controller=new AbortController();setAi(null);setSavedAi(null);setApiKey('');setClearApiKey(false);void request<AiSettings>('/admin/ai-settings','GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted){setAi(value);setSavedAi(value);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[tab]);
- async function testAi(){setTesting(true);setError('');setNotice('');setTestReasoning('');try{const value=await request<{elapsed_ms:number;reasoning?:string}>('/admin/ai-test','POST',{reasoning_effort:effort});setNotice('模型连接成功，耗时 '+value.elapsed_ms+' 毫秒。');setTestReasoning(value.reasoning||'');}catch(e){setError((e as Error).message);}finally{setTesting(false);}}
+ useEffect(()=>{if(tab!=='ai')return;const controller=new AbortController();setAi(null);setSavedAi(null);setTestReasoning('');setApiKey('');setClearApiKey(false);void request<AiSettings>('/admin/ai-settings','GET',undefined,controller.signal).then(value=>{if(!controller.signal.aborted){setAi(value);setSavedAi(value);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});return()=>controller.abort();},[tab]);
+ async function testAi(){setTesting(true);setError('');setNotice('');setTestReasoning('');try{const value=await request<{elapsed_ms:number;reasoning?:string}>('/admin/ai-test','POST',{reasoning_effort:effectiveEffort(effort,savedAi?.reasoning_efforts)});setNotice('模型连接成功，耗时 '+value.elapsed_ms+' 毫秒。');setTestReasoning(value.reasoning||'');}catch(e){setError((e as Error).message);}finally{setTesting(false);}}
  async function saveAi(e:FormEvent){
   e.preventDefault();if(!ai||!savedAi||!aiDirty||busy)return;
-  setSavingAi(true);setError('');setNotice('');
+  setSavingAi(true);setError('');setNotice('');setTestReasoning('');
   try{
    const value=await request<AiSettings>('/admin/ai-settings','PATCH',{
     ...(ai.protocol!==savedAi.protocol?{protocol:ai.protocol}:{}),
@@ -93,7 +94,7 @@ export default function AdminUsers({currentUserId,onOpenClass,onProfileSaved,onD
   </div>
   <label className="checkbox"><input type="checkbox" checked={clearApiKey} onChange={e=>{setClearApiKey(e.target.checked);if(e.target.checked)setApiKey('');}}/>清除当前 API 密钥</label></fieldset>
   <p className="muted">密钥只保存在服务器端，页面不会读取或显示密钥内容。留空时保留现有密钥。清空服务地址或模型名称可停用模型服务；恢复部署配置后使用环境变量。</p>
-  <ReasoningEffortControl value={effort} onChange={setEffort} disabled={busy}/><ThinkingStatus active={testing}/><ReasoningDisclosure reasoning={testReasoning}/>
+  <ReasoningEffortControl value={effort} options={savedAi?.reasoning_efforts} onChange={setEffort} disabled={busy}/><ThinkingStatus active={testing}/><ReasoningDisclosure reasoning={testReasoning}/>
   <div className="actions workspace-actions"><button type="button" className="secondary" disabled={savingAi||testing} onClick={()=>void resetAi()}>恢复部署配置</button><button type="button" className="secondary" disabled={savingAi||testing||!aiDirty} onClick={()=>{setAi(savedAi);setApiKey('');setClearApiKey(false);}}>取消修改</button><button type="submit" disabled={busy||!aiDirty}>{savingAi?'正在保存…':'保存 AI 配置'}</button><button type="button" className="secondary" disabled={savingAi||testing||aiDirty} onClick={()=>void testAi()}>{testing?'正在测试…':'测试已保存的 AI 配置'}</button></div>
  </form></Panel>}
 </div></div></div>;

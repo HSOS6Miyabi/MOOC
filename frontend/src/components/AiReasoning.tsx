@@ -4,10 +4,17 @@ export type ReasoningEffort = 'off' | 'low' | 'high' | 'xhigh';
 export type ModelProtocol = 'chat_completions' | 'responses';
 export type ReasoningStyle = 'auto' | 'compatible' | 'openai' | 'deepseek' | 'dashscope' | 'legacy';
 
-export function ReasoningEffortControl({value,onChange,disabled=false}:{value:ReasoningEffort;onChange:(value:ReasoningEffort)=>void;disabled?:boolean}) {
- return <label className="ai-effort-control">思考强度<select aria-label="思考强度" value={value} disabled={disabled} onChange={e=>onChange(e.target.value as ReasoningEffort)}>
-  <option value="off">关闭</option><option value="low">低</option><option value="high">高</option><option value="xhigh">极高</option>
- </select><small className="muted">实际可用强度由所选模型决定。</small></label>;
+const allEfforts:ReasoningEffort[]=['off','low','high','xhigh'];
+export function effectiveEffort(value:ReasoningEffort,options?:readonly ReasoningEffort[]):ReasoningEffort {
+ const available=options?.length?options:allEfforts;
+ return available.includes(value)?value:available[0];
+}
+
+export function ReasoningEffortControl({value,onChange,disabled=false,options,note,label='思考强度'}:{value:ReasoningEffort;onChange:(value:ReasoningEffort)=>void;disabled?:boolean;options?:readonly ReasoningEffort[];note?:string;label?:string}) {
+ const available=options?.length?options:allEfforts;
+ return <label className="ai-effort-control">思考强度<select aria-label={label} value={effectiveEffort(value,available)} disabled={disabled||available.length===1} onChange={e=>onChange(e.target.value as ReasoningEffort)}>
+  <option value="off" disabled={!available.includes('off')}>关闭</option><option value="low" disabled={!available.includes('low')}>低</option><option value="high" disabled={!available.includes('high')}>高</option><option value="xhigh" disabled={!available.includes('xhigh')}>极高</option>
+ </select><small className="muted">{note||(available.length===1?'当前服务未提供可调节的思考强度。':'实际可用强度由所选模型决定。')}</small></label>;
 }
 
 export function ThinkingStatus({active}:{active:boolean}) {

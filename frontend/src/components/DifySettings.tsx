@@ -1,4 +1,4 @@
-import {ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
+import {effectiveEffort,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
 import {useCallback,useEffect,useState} from 'react';
 import {request} from '../lib/api';
 import {Panel,ErrorMessage} from './ui';
@@ -29,7 +29,7 @@ export default function DifySettings({classId,readOnly=false}:{classId:string;re
  async function test(){
   if(readOnly||busy||dirty||!saved?.api_key_configured)return;
   setBusy('test');setError('');setResult(null);setNotice('');
-  try{setResult(await request<TestResult>(`${path}/test`,'POST',{query,reasoning_effort:effort}));}catch(e){setError((e as Error).message);}finally{setBusy(null);}
+  try{setResult(await request<TestResult>(`${path}/test`,'POST',{query,reasoning_effort:effectiveEffort(effort,saved.mode==='chat'&&Object.prototype.hasOwnProperty.call(saved.inputs,'reasoning_effort')?undefined:['off'])}));}catch(e){setError((e as Error).message);}finally{setBusy(null);}
  }
  return <div className="dify-settings"><Panel title="Dify 智能知识库与助教"><ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
  {loading?<p className="muted">正在读取配置…</p>:!config?<button className="secondary" onClick={()=>void load()}>重新加载</button>:<>
@@ -52,7 +52,7 @@ export default function DifySettings({classId,readOnly=false}:{classId:string;re
  </form>
  {!readOnly&&<><div className="section-actions"><h3>连接测试</h3></div>
  {dirty&&<p className="dify-help">请先保存修改，再测试当前配置。</p>}
- {saved?.mode==='chat'&&<><ReasoningEffortControl value={effort} onChange={setEffort} disabled={!!busy}/><ThinkingStatus active={busy==='test'}/></>}
+ {saved?.mode==='chat'&&<><ReasoningEffortControl value={effort} options={Object.prototype.hasOwnProperty.call(saved.inputs,'reasoning_effort')?undefined:['off']} note={Object.prototype.hasOwnProperty.call(saved.inputs,'reasoning_effort')?undefined:'思考模式由 Dify 应用配置决定。'} onChange={setEffort} disabled={!!busy}/><ThinkingStatus active={busy==='test'}/></>}
  <form className="dify-test" onSubmit={e=>{e.preventDefault();void test();}}><label>测试问题<input aria-label="Dify 测试问题" value={query} onChange={e=>{setQuery(e.target.value);setResult(null);}} required disabled={!!busy}/></label><button type="submit" className="secondary" disabled={!!busy||dirty||!query.trim()||!saved?.api_key_configured||!saved.allowed_base_urls.includes(saved.base_url)}>{busy==='test'?'正在测试…':'测试已保存配置'}</button></form>
  {result&&<div role="status" className="dify-result"><strong>连接成功{typeof result.count==='number'?'，检索到 '+result.count+' 个分段':''}。</strong>{result.reasoning&&<ReasoningDisclosure reasoning={result.reasoning}/>}{result.answer&&<p style={{whiteSpace:'pre-wrap'}}>{result.answer}</p>}{result.sources?.map((source,index)=><p key={index}><strong>{source.title}</strong><br/>{source.excerpt}</p>)}{result.count===0&&<p>服务可连接，本次问题未检索到匹配资料。</p>}</div>}</>}
  </>}

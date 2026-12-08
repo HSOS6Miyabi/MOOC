@@ -260,3 +260,5 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 ### AI 思考强度与推理内容
 
 模型生成接口接受可选的 `reasoning_effort`（`off`、`low`、`high`、`xhigh`）。助教消息和学情建议响应中的 `reasoning`、教学草稿 `context.reasoning`、代码质量报告各轮的 `reasoning` 均为独立文本字段。助教 SSE 在 `delta` 正文事件之前发送已审查的 `reasoning_delta` 事件，两类事件的 data 均为含有 `content` 字段的 JSON 对象；模型未返回推理文本或推理审查未通过时不发送推理事件。
+
+各业务的配置读取接口返回 `reasoning_efforts` 数组，列出当前模型的可用档位。已识别且不接受所选档位的模型会在调用前返回 HTTP 400。Dify 对话应用由已配置的输入变量控制思考强度；没有该变量时沿用应用配置。
