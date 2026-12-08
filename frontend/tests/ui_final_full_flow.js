@@ -1098,6 +1098,8 @@ async (sourcePage, capture = async () => {}) => {
     await openAnswer.fill(lostSaveAnswer);
     await student.getByRole('button',{name:'保存答案',exact:true}).click();
     await student.getByText('答案尚未保存，请重试',{exact:true}).waitFor();
+    const recoveryStatus=student.locator('.attempt-status').getByRole('status');
+    check('answer recovery has one visible save status',await student.getByText('答案尚未保存，请重试',{exact:true}).count()===1&&await recoveryStatus.innerText()==='答案尚未保存，请重试');
     await openAnswer.fill(recoveredAnswer);
     await student.getByRole('button',{name:'保存答案',exact:true}).click();
     await student.waitForFunction(()=>document.querySelector('.attempt-status')?.textContent.includes('已自动保存'));
