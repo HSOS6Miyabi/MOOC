@@ -537,6 +537,21 @@ def main():
     second = call("/assets", "POST", files={"file": ("proxy.txt", second_data)})
     assert stored(second).startswith("s3/" + b["id"] + "/")
     download(second, second_data)
+    multipart_barrier = threading.Barrier(8)
+
+    def upload_buffered(index):
+        payload = f"parallel multipart {index}".encode()
+        multipart_barrier.wait(timeout=30)
+        asset = call("/assets", "POST", files={"file": (f"buffered-{index}.txt", payload)})
+        return asset, payload
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        buffered = list(executor.map(upload_buffered, range(8)))
+    assert len({asset["id"] for asset, _ in buffered}) == 8
+    for asset, payload in buffered:
+        download(asset, payload)
+    print("Concurrent buffered multipart and proxy part uploads preserve file contents.")
+
     signed = call("/assets/" + second["id"], raw=True, expected=307).headers["Location"]
     response = requests.get(signed, headers={"Range": "bytes=1-3"}, timeout=30)
     assert response.status_code == 206 and response.content == second_data[1:4]
@@ -551,8 +566,18 @@ def main():
     # Parallel image completions must not require a second database connection.
     call("/admin/runtime-settings", "PATCH", {"values": {"IMAGE_CONCURRENCY": 2}}, "admin")
     sessions = [begin(f"parallel-{i}.avif", png, "student") for i in range(32)]
-    for upload in sessions:
+    upload_barrier = threading.Barrier(len(sessions))
+
+    def upload_image_part(upload):
+        upload_barrier.wait(timeout=30)
         part(upload, 0, png, "student", direct=False)
+
+    with ThreadPoolExecutor(max_workers=len(sessions)) as executor:
+        pending_uploads = [executor.submit(upload_image_part, upload) for upload in sessions]
+        assert call("/me", who="student")["username"]
+        for pending in pending_uploads:
+            pending.result(timeout=120)
+
     completion_barrier = threading.Barrier(len(sessions))
 
     def complete_image(upload):
