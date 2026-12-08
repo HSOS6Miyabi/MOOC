@@ -252,11 +252,12 @@ async function main(){
  try{
   await classRow.getByRole('button',{name:'进入教学班',exact:true}).click();
   await classRequested;
-  await p.getByText('正在读取教学班…',{exact:true}).waitFor();
+  await p.getByText('正在加载教学班…',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'系统管理',exact:true}).click();
   await tab(p,'运行概览');
   await p.getByRole('heading',{name:'管理工作台',exact:true}).waitFor();
   releaseClass();
-  await p.getByText('正在读取教学班…',{exact:true}).waitFor({state:'detached'});
+  await p.getByText('正在加载教学班…',{exact:true}).waitFor({state:'detached'});
   check(await p.getByRole('heading',{name:'管理工作台',exact:true}).isVisible(),'navigation cancels an outstanding classroom request');
  }finally{releaseClass();await p.unroute(classDetailRoute,slowClass);}
  await tab(p,'全站文件管理');

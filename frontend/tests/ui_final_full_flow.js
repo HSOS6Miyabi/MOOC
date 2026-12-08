@@ -557,7 +557,7 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('tab',{name:'作业与考试',exact:true,selected:true}).waitFor();
   await student.goBack();
   await student.waitForURL(lessonRoute);
-  await student.getByRole('tab',{name:'课程与资料',exact:true,selected:true}).waitFor();
+  try{await student.getByRole('tab',{name:'课程与资料',exact:true,selected:true}).waitFor();}catch(error){console.error('Course history restoration',await student.evaluate(()=>({url:location.href,history:history.state,tabs:[...document.querySelectorAll('[role=tab]')].map(tab=>({name:tab.textContent,selected:tab.getAttribute('aria-selected')}))})));throw error;}
   await student.locator('.course-list button.selected').filter({hasText:lessonName}).waitFor();
   await student.getByLabel('讨论内容').waitFor();
   check('browser history restores the course and its unsent discussion draft',student.url()===lessonRoute&&await student.getByLabel('讨论内容').inputValue()==='Unsent discussion draft '+suffix);
