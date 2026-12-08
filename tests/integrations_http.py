@@ -1,12 +1,14 @@
 """Integration credentials, REST authorization and MCP over actual HTTP/PostgreSQL."""
 import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -53,6 +55,30 @@ def request(method, path, expected, *, cookie=None, token=None, data=None, origi
         content = response.read()
         check(response.status == expected, f"{method} {path}: expected {expected}, received {response.status}")
         return json.loads(content) if content else None
+
+
+def split_cookie_request(method, path, expected, cookie, data=None):
+    parsed = urllib.parse.urlsplit(ROOT + path)
+    connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    connection = connection_type(parsed.hostname, parsed.port, timeout=20)
+    try:
+        connection.putrequest(method, parsed.path + ("?" + parsed.query if parsed.query else ""))
+        connection.putheader("Origin", ORIGIN)
+        connection.putheader("Cookie", "theme=light")
+        connection.putheader("Cookie", "smartcourse_session=" + cookie)
+        if data is not None:
+            raw = json.dumps(data).encode()
+            connection.putheader("Content-Type", "application/json")
+            connection.putheader("Content-Length", str(len(raw)))
+            connection.endheaders(raw)
+        else:
+            connection.endheaders()
+        response = connection.getresponse()
+        content = response.read()
+        check(response.status == expected, f"{method} {path} with split cookies: expected {expected}, received {response.status}")
+        return json.loads(content) if content else None
+    finally:
+        connection.close()
 
 
 def rpc(token, method, params=None, expected=200):
@@ -475,8 +501,24 @@ def main():
         call(teacher_token, "post_assessments_id_start", {"path":{"id":strict_exam}}, 403)
         check(sql(f"SELECT count(*) FROM attempts WHERE assessment_id='{strict_exam}'") == "0",
               "external start creates no strict examination attempt")
-        strict_attempt = request("POST", "/assessments/"+strict_exam+"/start", 200,
-                                 cookie=teacher_cookie, origin=ORIGIN, data={})["attempt_id"]
+        alternate_cookie = uuid.uuid4().hex
+        sql(f"INSERT INTO sessions(token,user_id,expires_at) VALUES ('{alternate_cookie}','{teacher}',now()+interval '1 hour')")
+        strict_path = "/assessments/" + strict_exam + "/start"
+        strict_attempt = split_cookie_request("POST", strict_path, 200, teacher_cookie, {})["attempt_id"]
+        check(sql(f"SELECT session_token='{teacher_cookie}' FROM attempts WHERE id='{strict_attempt}'") == "t",
+              "strict examination binds the authenticated session from split cookies")
+        attempt_path = "/attempts/" + strict_attempt
+        check(request("POST", strict_path, 200, cookie=teacher_cookie, origin=ORIGIN, data={})["attempt_id"] == strict_attempt,
+              "single Cookie header resumes the examination started with split cookies")
+        split_cookie_request("POST", strict_path, 409, alternate_cookie, {})
+        split_cookie_request("GET", attempt_path, 409, alternate_cookie)
+        detail = split_cookie_request("GET", attempt_path, 200, teacher_cookie)
+        split_cookie_request("PATCH", attempt_path+"/answers", 409, alternate_cookie,
+                             {"version": detail["version"], "answers": {}})
+        split_cookie_request("POST", attempt_path+"/submit", 409, alternate_cookie, {})
+        saved = split_cookie_request("PATCH", attempt_path+"/answers", 200, teacher_cookie,
+                                    {"version": detail["version"], "answers": {"q1": "Session-bound answer"}})
+        check(saved["version"] == detail["version"] + 1, "authenticated session can save examination answers")
         request("GET", "/me", 423, token=teacher_token)
         request("GET", "/openapi.json", 423, token=second["token"])
         rpc(teacher_token, "tools/list", expected=423)

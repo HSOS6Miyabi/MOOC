@@ -13,7 +13,7 @@ export default function Notifications({onUnreadChange,onOpenClass}:{onUnreadChan
  const [data,setData]=useState<LoadedInbox|null>(null),[unreadOnly,setUnreadOnly]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function load(only=unreadOnly,before?:number,signal?:AbortSignal){
   setBusy(true);setError('');
-  try{const params=new URLSearchParams();if(only)params.set('unread','true');if(before!==undefined)params.set('before',String(before));const value=await request<Inbox>(('/notifications?'+params) as ApiRequestPath,'GET',undefined,signal);if(!signal?.aborted){setData(old=>({...value,items:before!==undefined&&old?[...old.items,...value.items.filter(item=>!old.items.some(existing=>existing.id===item.id))]:value.items,cursor:value.items.at(-1)?.id??before}));onUnreadChange(value.unread);}}
+  try{const params=new URLSearchParams();if(only)params.set('unread','true');if(before!==undefined)params.set('before',String(before));const value=await request<Inbox>(('/notifications?'+params) as ApiRequestPath,'GET',undefined,signal);if(!signal?.aborted){setData(old=>{const known=new Set(old?.items.map(item=>item.id));return {...value,items:before!==undefined&&old?[...old.items,...value.items.filter(item=>!known.has(item.id))]:value.items,cursor:value.items.at(-1)?.id??before};});onUnreadChange(value.unread);}}
   catch(e){if(!signal?.aborted)setError((e as Error).message);}finally{if(!signal?.aborted)setBusy(false);}
  }
  useEffect(()=>{const c=new AbortController();void load(unreadOnly,undefined,c.signal);return()=>c.abort();},[unreadOnly]);

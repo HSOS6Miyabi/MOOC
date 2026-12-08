@@ -370,6 +370,29 @@ def main():
         api("student", "POST", f"/notifications/{message['id']}/read", data={})
         api("student", "POST", "/notifications/read-all", data={})
         check(api("student", "GET", "/notifications?unread=true")["unread"] == 0, "all notifications marked read")
+        pagination_prefix = "pagination:" + suffix + ":"
+        try:
+            sql(f"""INSERT INTO user_notifications(user_id,event_key,kind,title,body,read_at)
+                SELECT '{student}','{pagination_prefix}'||i,'membership','Pagination test','Inbox only',
+                CASE WHEN i%2=0 THEN now() ELSE NULL END FROM generate_series(1,110) i""")
+            first_page = api("student", "GET", "/notifications?unread=true")
+            check(first_page["more"] and len(first_page["items"]) == 50 and first_page["unread"] == 55,
+                  "unread pagination counts and page size")
+            cursor = first_page["items"][-1]["id"]
+            next_page = api("student", "GET", f"/notifications?unread=true&before={cursor}")
+            unread_ids = [m["id"] for m in first_page["items"] + next_page["items"]]
+            check(len(next_page["items"]) == 5 and not next_page["more"] and
+                  unread_ids == sorted(set(unread_ids), reverse=True) and
+                  all(m["read_at"] is None for m in first_page["items"] + next_page["items"]),
+                  "unread cursor returns distinct unread messages in descending order")
+            all_first = api("student", "GET", "/notifications")
+            all_next = api("student", "GET", f"/notifications?before={all_first['items'][-1]['id']}")
+            check(len(all_next["items"]) == 50 and
+                  max(m["id"] for m in all_next["items"]) < all_first["items"][-1]["id"] and
+                  any(m["read_at"] is not None for m in all_first["items"]),
+                  "unfiltered cursor includes read messages without overlap")
+        finally:
+            sql(f"DELETE FROM user_notifications WHERE user_id='{student}' AND event_key LIKE '{pagination_prefix}%'")
         deadline = time.monotonic() + 25
         while len(MailHandler.deliveries) < 2 and time.monotonic() < deadline:
             time.sleep(0.25)

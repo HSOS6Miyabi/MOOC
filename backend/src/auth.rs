@@ -40,14 +40,18 @@ pub async fn bootstrap(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn session_token(headers: &HeaderMap) -> &str {
+pub(crate) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all("cookie")
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .find_map(|value| value.trim().strip_prefix("smartcourse_session="))
-        .unwrap_or("")
+        .filter_map(|value| value.trim().split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+pub(crate) fn session_token(headers: &HeaderMap) -> &str {
+    cookie_value(headers, "smartcourse_session").unwrap_or("")
 }
 
 pub async fn current(app: &App, headers: &HeaderMap) -> Result<User> {
@@ -135,7 +139,7 @@ pub async fn class_access(app: &App, user: &User, class: Uuid, manage: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::session_token;
+    use super::{cookie_value, session_token};
     use axum::http::{HeaderMap, HeaderValue};
 
     #[test]
@@ -147,6 +151,22 @@ mod tests {
             HeaderValue::from_static("locale=zh; smartcourse_session=token"),
         );
         assert_eq!(session_token(&headers), "token");
+    }
+
+    #[test]
+    fn cookie_value_matches_exact_names_across_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            "cookie",
+            HeaderValue::from_static("smartcourse_oauth2_other=wrong; theme=light"),
+        );
+        headers.append(
+            "cookie",
+            HeaderValue::from_static("smartcourse_oauth2=state; smartcourse_cas=cas-state"),
+        );
+        assert_eq!(cookie_value(&headers, "smartcourse_oauth2"), Some("state"));
+        assert_eq!(cookie_value(&headers, "smartcourse_cas"), Some("cas-state"));
+        assert_eq!(cookie_value(&headers, "smartcourse_oidc"), None);
     }
 
     #[test]

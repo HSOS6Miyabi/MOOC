@@ -1,6 +1,7 @@
 """Verify federated login, identity isolation, email completion and SMTP verification."""
 import base64
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -72,6 +73,26 @@ def call(url, method="GET", body=None, cookie=None, expected=200):
         return response.headers, json.loads(raw) if raw and response.headers.get("Content-Type", "").startswith("application/json") else raw
 
 
+def split_cookie_call(url, method, cookie, expected):
+    parsed = urllib.parse.urlsplit(url)
+    connection = (http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=25,
+                                               context=ssl.create_default_context(cafile=CA))
+                  if parsed.scheme == "https" else
+                  http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=25))
+    try:
+        connection.putrequest(method, parsed.path + ("?" + parsed.query if parsed.query else ""))
+        connection.putheader("Origin", ORIGIN)
+        connection.putheader("Cookie", "theme=light")
+        connection.putheader("Cookie", cookie)
+        connection.endheaders()
+        response = connection.getresponse()
+        response.read()
+        check(response.status == expected, f"{method} {parsed.path} with split cookies: {response.status}")
+        return response.headers
+    finally:
+        connection.close()
+
+
 def api(path, method="GET", body=None, cookie=None, expected=200):
     return call(ROOT + "/api/v1" + path, method, body, cookie, expected)
 
@@ -95,7 +116,7 @@ class Issuer(http.server.BaseHTTPRequestHandler):
                         "id_token_signing_alg_values_supported": ["RS256"], "code_challenge_methods_supported": ["S256"]})
         elif endpoint == "keys":
             self.reply(JWKS)
-        elif endpoint == "userinfo" and realm == "oauth":
+        elif endpoint == "userinfo" and realm in ("oauth", "oauth-post", "oauth-invalid"):
             token = self.headers.get("Authorization", "").removeprefix("Bearer ")
             profile = OAUTH_TOKENS.get(token)
             self.reply(profile if profile is not None else {"error": "invalid_token"},
@@ -107,8 +128,9 @@ class Issuer(http.server.BaseHTTPRequestHandler):
                 assert q["kc_idp_hint"] == "school-saml"
             else:
                 assert "kc_idp_hint" not in q
-            if realm == "oauth":
+            if realm.startswith("oauth"):
                 assert q["scope"] == "profile" and "nonce" not in q
+                assert q["tenant"] == "school"
             code = secrets.token_urlsafe(24)
             CODES[code] = (realm, q)
             self.send_response(303)
@@ -128,7 +150,7 @@ class Issuer(http.server.BaseHTTPRequestHandler):
             assert realm == actual and q["grant_type"] == "authorization_code"
             assert q["redirect_uri"] == original["redirect_uri"]
             assert b64(hashlib.sha256(q["code_verifier"].encode()).digest()) == original["code_challenge"]
-            if realm == "second":
+            if realm in ("second", "oauth-post"):
                 assert q["client_id"] == CLIENT and q["client_secret"] == SECRET
             else:
                 prefix, encoded = self.headers["Authorization"].split(" ", 1)
@@ -148,10 +170,12 @@ class Issuer(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
                 pass
             return
-        if realm == "oauth":
+        if realm.startswith("oauth"):
             assert self.headers.get("Accept") == "application/json"
             token = secrets.token_urlsafe(24)
             OAUTH_TOKENS[token] = dict(OAUTH_PROFILE)
+            if realm == "oauth-invalid":
+                token = " " + token
             self.reply({"access_token": token, "token_type": "Bearer"})
             return
         now = int(time.time())
@@ -195,6 +219,15 @@ def main():
                 "userinfo_endpoint": ISSUER + "/oauth/userinfo",
                 "client_id": CLIENT, "client_secret": SECRET, "scope": "profile",
                 "subject_field": "login", "username_field": "login", "name_field": "name"}
+    for invalid in (
+        {"authorization_endpoint": ISSUER + "/oauth/authorize?%73tate=invalid"},
+        {"token_auth_method": False},
+        {"token_auth_method": None},
+    ):
+        api("/admin/identity-providers", "POST",
+            {"label": "Invalid OAuth 2.0", "protocol": "oauth2", "settings": {**settings, **invalid}},
+            admin, 400)
+    settings["authorization_endpoint"] += "?tenant=school"
     _, source = api("/admin/identity-providers", "POST",
                     {"label": "OAuth 2.0 fixture", "protocol": "oauth2", "settings": settings}, admin)
     providers["oauth"] = source["id"]
@@ -202,9 +235,20 @@ def main():
     api(f"/admin/identity-providers/{source['id']}/test", "POST", {}, admin)
     api(f"/admin/identity-providers/{source['id']}", "PATCH", {"enabled": True}, admin)
 
-    def flow(realm, expected=303, wrong_cookie=False, details=False):
+    for realm in ("oauth-post", "oauth-invalid"):
+        alternate = {key: value.replace("/oauth/", f"/{realm}/") if isinstance(value, str) else value
+                     for key, value in settings.items()}
+        if realm == "oauth-post":
+            alternate["token_auth_method"] = "client_secret_post"
+        _, source = api("/admin/identity-providers", "POST",
+                        {"label": realm, "protocol": "oauth2", "settings": alternate}, admin)
+        providers[realm] = source["id"]
+        api(f"/admin/identity-providers/{source['id']}/test", "POST", {}, admin)
+        api(f"/admin/identity-providers/{source['id']}", "PATCH", {"enabled": True}, admin)
+
+    def flow(realm, expected=303, wrong_cookie=False, details=False, split_cookies=False):
         pid = providers[realm]
-        protocol = "oauth2" if realm == "oauth" else "oidc"
+        protocol = "oauth2" if realm.startswith("oauth") else "oidc"
         headers, _ = api(f"/auth/{protocol}/{pid}?return_to=%2F", expected=303)
         flow_cookie = headers["Set-Cookie"].split(";", 1)[0]
         check("HttpOnly" in headers["Set-Cookie"] and "SameSite=Lax" in headers["Set-Cookie"], "OIDC state cookie protected")
@@ -213,7 +257,10 @@ def main():
         callback = ROOT + location.path + "?" + location.query
         if wrong_cookie:
             call(callback, cookie=f"smartcourse_{protocol}=wrong", expected=403)
-        returned, _ = call(callback, cookie=flow_cookie, expected=expected)
+        if split_cookies:
+            returned = split_cookie_call(callback, "GET", flow_cookie, expected)
+        else:
+            returned, _ = call(callback, cookie=flow_cookie, expected=expected)
         call(callback, cookie=flow_cookie, expected=403)
         if expected == 303:
             cookie = returned["Set-Cookie"].split(";", 1)[0]
@@ -222,7 +269,7 @@ def main():
         check(returned.get("Set-Cookie") is None, "invalid token cannot create a session")
 
     flow("oversized", expected=502)
-    first = flow("first", wrong_cookie=True)
+    first = flow("first", wrong_cookie=True, split_cookies=True)
     check(flow("first") == first, "repeat OIDC login preserves account")
     second = flow("second")
     check(first != second, "equal subjects from separate providers remain independent")
@@ -234,6 +281,13 @@ def main():
     oidc_cookie, merged = flow("second", details=True)
     check(merged["user"]["id"] == first, "merged external identity resolves to retained account")
     verify_profile_completion(admin, flow, oidc_cookie)
+    oauth_cookie, oauth_user = flow("oauth-post", details=True, split_cookies=True)
+    check(oauth_user["user"]["id"] != first, "OAuth client_secret_post signs in to its own account")
+    split_cookie_call(ROOT + "/api/v1/auth/logout", "POST", oauth_cookie, 204)
+    api("/me", cookie=oauth_cookie, expected=401)
+    flow("oauth-invalid", expected=403)
+    api(f"/auth/oidc/{providers['oauth']}", expected=403)
+    api(f"/auth/oauth2/{providers['first']}", expected=403)
     api(f"/admin/identity-providers/{providers['first']}", "PATCH", {"enabled": False}, admin)
     api(f"/auth/oidc/{providers['first']}", expected=403)
     for pid in providers.values():
