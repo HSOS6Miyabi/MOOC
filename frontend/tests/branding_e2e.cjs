@@ -50,7 +50,7 @@ async function main(){
  sql('BEGIN; INSERT INTO users(id,username,display_name,platform_role) VALUES '+roles.map(r=>"('"+users[r]+"','branding-"+users[r]+"','品牌测试"+r+"','"+r+"')").join(',')+'; INSERT INTO sessions(token,user_id,expires_at) VALUES '+roles.map(r=>"('"+sessions[r]+"','"+users[r]+"',now()+interval '1 day')").join(',')+'; COMMIT;');
  try{
   const initial=await api(null,'/auth/branding');
-  check(Object.keys(initial).length===23&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
+  check(Object.keys(initial).length===25&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
   await api(null,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},401);
   for(const role of ['teacher','student'])await api(role,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},403);
   for(const values of [{SITE_NAME:' '},{SITE_NAME:'a'.repeat(81)},{SITE_NAME:'bad\u0000value'},{SITE_LOGO:'https://example.invalid/logo.png'},{SITE_LOGO:'data:image/svg+xml;base64,PHN2Zz4='},{SITE_FAVICON:'data:image/png;base64,AAAA'}]){
@@ -96,6 +96,7 @@ async function main(){
   const publicData=await api(null,'/auth/branding');
   check(publicData.name===config.SITE_NAME&&publicData.home_title===config.SITE_HOME_TITLE&&publicData.footer===config.SITE_FOOTER,'public branding reflects saved values');
   check(publicData.logo_url.startsWith('/api/v1/auth/branding/logo?v=')&&publicData.favicon_url.startsWith('/api/v1/auth/branding/favicon?v='),'public image URLs are same-origin and versioned');
+  check(publicData.logo_mime_type==='image/avif'&&publicData.favicon_mime_type==='image/avif','public image media types reflect the saved format');
   for(const path of [publicData.logo_url,publicData.favicon_url]){
    const res=await fetch(origin+path);check(res.ok&&res.headers.get('content-type')==='image/avif'&&res.headers.get('x-content-type-options')==='nosniff','safe public AVIF response');
    const bytes=Buffer.from(await res.arrayBuffer());check(bytes.subarray(4,12).toString()==='ftypavif','public asset contains AVIF bytes');

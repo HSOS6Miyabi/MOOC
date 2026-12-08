@@ -1,11 +1,11 @@
 use crate::{
     App, assistant, auth,
-    domain::{Result, bad, missing, required},
+    domain::{Result, bad, forbidden, missing, required},
 };
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, Method, StatusCode},
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -427,6 +427,9 @@ pub async fn local_search(
 }
 
 pub async fn verify_sources(app: &App, class: Uuid, sources: &[Value]) -> Result<()> {
+    if !sources.is_empty() {
+        crate::features::require(app, "knowledge", Some(class)).await?;
+    }
     for source in sources {
         let valid: bool = if let Some(id) = source["faq_id"].as_str() {
             let id: Uuid = id.parse().map_err(|_| bad("问答编号无效"))?;
@@ -485,8 +488,28 @@ async fn search(
             dify_status = "chat";
         }
     }
-    assistant::permitted(&app, &user).await?;
-    auth::class_access(&app, &user, class, false).await?;
+    let identity = auth::current_with_exam(&app, &headers).await?;
+    if identity.user.id != user.id {
+        return Err(forbidden());
+    }
+    let path = format!("/classes/{class}/knowledge/search");
+    let bearer = headers.contains_key("authorization");
+    crate::api::session_policy(&app, &identity, &path, &Method::POST, bearer).await?;
+    if identity.exam.is_some() {
+        return Err(crate::domain::Error(
+            StatusCode::LOCKED,
+            "安全考试期间无法检索课程知识库".into(),
+        ));
+    }
+    if bearer
+        && (!crate::integration::allowed_request(&path, "POST", &identity.user.platform_role)
+            || crate::integration::token_read_only(&app, &headers).await?)
+    {
+        return Err(forbidden());
+    }
+    crate::features::guard(&app, &path, bearer, identity.exam).await?;
+    assistant::permitted(&app, &identity.user).await?;
+    auth::class_access(&app, &identity.user, class, false).await?;
     verify_sources(&app, class, &local).await?;
     Ok(Json(json!({"items":results,"dify_status":dify_status})))
 }

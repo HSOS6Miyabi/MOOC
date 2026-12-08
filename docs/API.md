@@ -248,3 +248,11 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 ### 附件大小限制
 
 `GET /me` 返回全局 `upload_max_mib`；教学班详情及设置接口使用可空的 `attachment_max_mib`，教师编辑的每道题目也可设置该字段。单位为 MiB，取所有适用上限中的最小值。讨论列表返回 `attachment_max_bytes`。讨论区上传时，普通上传通过查询参数 `discussion_class_id`，分片及 S3 上传初始化通过同名 JSON 字段指定教学班；后端检查成员权限、大小及文件类型。讨论发布和题目保存时再次检查已上传附件的实际大小。图片上传接口仅接受 AVIF。
+
+## 综合成绩与课程模板管理
+
+`GET /api/v1/classes/{class}/grade-calculation` 返回 `rules`、`items` 和匹配学生总数 `total`。成绩册 `GET /api/v1/classes/{id}/gradebook` 同样返回 `total` 并支持相同查询参数。默认每页 50 人，使用 `offset`、`limit`（1 至 200）和 `search`（姓名、用户名或学号）查询；`view=export` 返回所有匹配学生。最高成绩策略按实际作答试题总分折算百分制后选取作答，最近一次策略按提交时间选取。原始得分及试题总分仍保留。
+
+`DELETE /api/v1/course-templates/{id}` 仅供模板所有者和系统管理员永久删除已归档模板，返回 `{"ok":true}`。已创建的教学班保持不变。
+
+`PATCH /api/v1/classes/{id}/comments/{comment}` 省略 `body` 或 `images` 时保留对应字段，显式传入空附件数组时移除附件。修改正文与附件时仅对新增附件应用当前上传限制；删除或恢复评论使用单独的 `deleted` 布尔字段。

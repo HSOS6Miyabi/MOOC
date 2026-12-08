@@ -296,6 +296,8 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .admin-filter-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:14px 0}
 .admin-filter-form>label{margin:0;min-width:0;flex:1 1 160px}
 .admin-filter-form>label:first-child{flex:2 1 220px}
+.admin-filter-form>label.checkbox{min-height:44px;cursor:pointer}
+.admin-filter-form>label.checkbox>input[type=checkbox]{padding:0}
 .admin-filter-form>button{flex:none;min-height:42px}
 .teaching-draft-editor{min-width:0;scroll-margin-top:84px}
 .teaching-selected-description{display:none}
@@ -318,11 +320,11 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
  .insight-summary{padding:14px}
  .admin-filter-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
  .admin-filter-form>label{min-width:0;font-size:13px}
- .admin-filter-form>label:first-child,.admin-filter-form>label:last-of-type:nth-child(even){grid-column:1/-1}
+ .admin-filter-form>label:first-child,.admin-filter-form>label:last-of-type:nth-child(even),.admin-filter-form>label.checkbox{grid-column:1/-1}
  .admin-filter-form>label:nth-child(even):has(+.admin-sort-field){grid-column:1/-1}
  .admin-filter-form>.admin-sort-field{grid-column:1}
  .admin-filter-form>label.admin-sort-direction:last-of-type{grid-column:2}
- .admin-filter-form>label :is(input,select){width:100%;min-width:0}
+ .admin-filter-form>label :is(input:not([type=checkbox]):not([type=radio]),select){width:100%;min-width:0}
  .admin-filter-form>button{min-width:0;min-height:44px;padding:9px 6px;font-size:13px;white-space:normal}
  .admin-filter-form>.admin-column-picker{min-width:0;width:100%}
  .admin-filter-form>.admin-column-picker summary{min-height:44px;text-align:center;padding:10px 8px;font-size:13px}
@@ -933,7 +935,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .workspace-pagination>label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
 .workspace-pagination>label>select{width:auto;margin:0;min-height:44px}
 .workspace-pagination>button{min-height:44px}
-.admin-filter-form>label :is(input,select){min-height:44px}
+.admin-filter-form>label :is(input:not([type=checkbox]):not([type=radio]),select){min-height:44px}
 .admin-filter-form>button,.admin-column-picker summary{min-height:44px;padding-block:10px;line-height:1.5}
 .admin-records td[data-label="操作"] .row-actions{justify-content:flex-start;gap:4px 8px}
 .panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}

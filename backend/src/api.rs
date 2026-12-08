@@ -87,7 +87,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
-async fn session_policy(
+pub(crate) async fn session_policy(
     app: &App,
     identity: &auth::IdentityWithExam,
     path: &str,

@@ -62,6 +62,14 @@ async function main(){
  execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','color=c=blue:size=160x90:rate=12','-t','1','-c:v','libvpx-vp9','-pix_fmt','yuv420p',video]);
  sql(['teacher','student'].map(role=>"INSERT INTO users(id,username,display_name,platform_role) VALUES ('"+users[role]+"','attachment-"+role+"-"+suffix+"','附件测试"+role+"','"+role+"'); INSERT INTO sessions(token,user_id,expires_at) VALUES ('"+cookies[role]+"','"+users[role]+"',now()+interval '1 hour');").join('\n')+
  "INSERT INTO classes(id,owner_id,name) VALUES ('"+classId+"','"+users.teacher+"','"+className+"'); INSERT INTO members(class_id,user_id,role,status) VALUES ('"+classId+"','"+users.teacher+"','teacher','active'),('"+classId+"','"+users.student+"','student','active');");
+ const historicId=randomUUID(),historicCommentId=randomUUID(),historicKey='historic-'+historicId+'.webp';
+ const historicStorage=process.env.STORAGE_PATH||'storage';
+ fs.mkdirSync(historicStorage,{recursive:true});
+ const historicFile=path.join(historicStorage,historicKey);
+ const pngFile=path.join(folder,'historic.png');
+ fs.writeFileSync(pngFile,png.buffer);
+ execFileSync('ffmpeg',['-v','error','-y','-i',pngFile,'-frames:v','1','-c:v','libwebp',historicFile]);
+ sql("INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES ('"+historicId+"','"+users.student+"','historic.webp','"+historicKey+"','image/webp',"+fs.statSync(historicFile).size+",'ready'); INSERT INTO comments(id,class_id,author_id,body,target_kind) VALUES ('"+historicCommentId+"','"+classId+"','"+users.student+"','历史 WebP 附件 "+suffix+"','class'); INSERT INTO comment_images(comment_id,asset_id,position) VALUES ('"+historicCommentId+"','"+historicId+"',0);");
  const browser=await chromium.launch({headless:true});
  const errors=[];
  let teacher,student;
@@ -86,6 +94,16 @@ async function main(){
   const discussion=student.locator('.discussion');
   const composer=discussion.locator('.comment-compose');
   await composer.getByText(/每个附件最多 2 MiB/).waitFor();
+  const historical=discussion.locator('article.comment').filter({hasText:'历史 WebP 附件 '+suffix});
+  await historical.locator('.image-preview img').evaluate(img=>img.decode());
+  assert.equal(await historical.locator('.discussion-file').count(),0);
+  await capture(student,historical.locator('.comment-content'),'attachment-webp-desktop');
+  await student.setViewportSize({width:390,height:844});
+  await capture(student,historical.locator('.comment-content'),'attachment-webp-mobile');
+  await historical.locator('.image-preview').click();
+  await student.locator('img[alt="放大的讨论图片"]').evaluate(img=>img.decode());
+  await student.getByRole('button',{name:'关闭图片',exact:true}).click();
+  await student.setViewportSize({width:1440,height:900});
   const picker=composer.locator('input[type=file]');
   await picker.setInputFiles(large);
   const rejected=composer.locator('.pending-image').filter({hasText:large.name});

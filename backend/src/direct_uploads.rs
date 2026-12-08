@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{Acquire, Row, postgres::PgRow};
 use std::{io::ErrorKind, sync::Arc};
 use uuid::Uuid;
 
@@ -59,6 +59,7 @@ async fn start(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let name = crate::domain::required(&body, "name")?;
     let ext = extension(&name);
@@ -155,14 +156,24 @@ async fn status(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
     let size = row.get::<i64, _>("size") as u64;
     let chunks = size.div_ceil(PART_SIZE);
     let completed = row.get::<bool, _>("completed");
-    if completed && row.get::<Option<Uuid>, _>("asset_id").is_none() {
-        return Err(missing());
+    if completed {
+        let asset = row.get::<Option<Uuid>, _>("asset_id").ok_or_else(missing)?;
+        let available: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE id=$1 AND recycle_at IS NULL)",
+        )
+        .bind(asset)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !available {
+            return Err(missing());
+        }
     }
     let received: Vec<u64> = if completed {
         (0..chunks).collect()
@@ -207,6 +218,7 @@ async fn part_url(
     headers: HeaderMap,
     Path((id, position)): Path<(Uuid, u32)>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let class: Option<Uuid> = sqlx::query_scalar(
@@ -257,6 +269,7 @@ async fn proxy_part(
     Path((id, position)): Path<(Uuid, u32)>,
     data: Bytes,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let class: Option<Uuid> = sqlx::query_scalar(
@@ -295,7 +308,7 @@ async fn proxy_part(
 }
 
 async fn existing_asset(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid) -> Result<Value> {
-    let asset:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1")
+    let asset:Value=sqlx::query_scalar("SELECT (to_jsonb(a)-'path'-'preview_path')||jsonb_build_object('url','/api/v1/assets/'||a.id::text) FROM assets a WHERE id=$1 AND recycle_at IS NULL")
         .bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
     Ok(asset)
 }
@@ -305,6 +318,7 @@ async fn complete(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let policy = crate::security::load(&app).await?;
     let runtime = crate::runtime_settings::load(&app).await?;
@@ -461,6 +475,7 @@ async fn cancel(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    let _upload_slot = crate::storage::upload_slot().await?;
     let user = auth::current(&app, &headers).await?;
     let mut tx = app.db.begin().await?;
     let row = locked(&mut tx, user.id, id).await?;
@@ -476,22 +491,29 @@ pub async fn cleanup_expired(app: &App) -> Result<()> {
     let hours = crate::runtime_settings::load(app)
         .await?
         .number("UPLOAD_SESSION_RETENTION_HOURS");
-    let ids:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_uploads WHERE updated_at<now()-($1::text||' hours')::interval ORDER BY updated_at LIMIT 50")
+    let ids:Vec<Uuid>=sqlx::query_scalar("SELECT id FROM storage_uploads WHERE updated_at<now()-($1::text||' hours')::interval AND (cleanup_retry_at IS NULL OR cleanup_retry_at<=now()) ORDER BY COALESCE(cleanup_retry_at,updated_at),id LIMIT 50")
         .bind(hours).fetch_all(&app.db).await?;
+    let mut first_error = None;
     for id in ids {
         let mut tx = app.db.begin().await?;
-        let row=sqlx::query("SELECT * FROM storage_uploads WHERE id=$1 AND updated_at<now()-($2::text||' hours')::interval FOR UPDATE SKIP LOCKED")
+        let row=sqlx::query("SELECT * FROM storage_uploads WHERE id=$1 AND updated_at<now()-($2::text||' hours')::interval AND (cleanup_retry_at IS NULL OR cleanup_retry_at<=now()) FOR UPDATE SKIP LOCKED")
             .bind(id).bind(hours).fetch_optional(&mut *tx).await?;
         if let Some(row) = row {
-            match remove_session(app, &mut tx, &row).await {
-                Ok(()) => {
-                    tx.commit().await?;
+            let mut removal = tx.begin().await?;
+            match remove_session(app, &mut removal, &row).await {
+                Ok(()) => removal.commit().await?,
+                Err(error) => {
+                    removal.rollback().await?;
+                    sqlx::query("UPDATE storage_uploads SET cleanup_retry_at=clock_timestamp()+interval '5 minutes' WHERE id=$1")
+                        .bind(id).execute(&mut *tx).await?;
+                    tracing::warn!(session=%id,error=?error,"S3 upload cleanup deferred");
+                    first_error.get_or_insert(error);
                 }
-                Err(error) => tracing::warn!(session=%id,error=?error,"S3 upload cleanup deferred"),
             }
+            tx.commit().await?;
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 pub async fn cleanup_deletions(app: &App) -> Result<()> {
@@ -500,6 +522,7 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
     )
     .fetch_all(&app.db)
     .await?;
+    let mut first_error = None;
     for path in paths {
         let mut tx = app.db.begin().await?;
         if sqlx::query_scalar::<_, String>(
@@ -536,6 +559,7 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {
                 tracing::warn!(error=?error,"storage object deletion deferred");
+                first_error.get_or_insert_with(|| error.into());
                 sqlx::query("UPDATE storage_deletions SET created_at=now()+interval '1 minute' WHERE path=$1")
                     .bind(&path).execute(&mut *tx).await?;
                 tx.commit().await?;
@@ -548,5 +572,5 @@ pub async fn cleanup_deletions(app: &App) -> Result<()> {
             .await?;
         tx.commit().await?;
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }

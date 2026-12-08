@@ -53,7 +53,7 @@ DELETE /classes/{class}/teaching-drafts/{draft}|Move an unapplied draft to the r
 POST /classes/{class}/teaching-drafts/{draft}/apply|Apply a reviewed draft to its target; confirm the changes first|confirmed:boolean!,version:integer!,collection_id:uuid,chapter:string,title:string|
 GET /collections|List accessible shared content collections. Specify page_size (1-500) and follow next_offset until null for large directories; omit page_size for the complete list.||include_deleted:boolean,class_id:uuid,page_size:integer,offset:integer
 POST /collections|Create a shared content collection|name:string!,kind:string!,description:string|
-PATCH /collections/{id}|Update or delete/restore a shared collection. For updates supply the current name and publication state.|name:string,description:string,published:boolean,deleted:boolean|
+PATCH /collections/{id}|Update supplied collection settings or delete/restore a shared collection. Omitted settings are preserved.|name:string,description:string,published:boolean,deleted:boolean|
 GET /collections/{id}/collaborators|List collection collaborators||
 POST /collections/{id}/collaborators|Add or remove a collection collaborator by username|username:string!,remove:boolean|
 GET /collections/{id}/items|List content items and revisions available in the selected context||class_id:uuid,include_deleted:boolean
@@ -61,7 +61,7 @@ POST /collections/{id}/items|Create a content item. Upload referenced assets fir
 PATCH /collections/{id}/items/{item}|Update a content item or delete/restore it; preserve fields for a full edit|title:string,kind:string,description:string,body_markdown:string,asset_id:uuid,subtitle_asset_id:uuid,chapter:string,position:integer,reading_seconds:integer,completion_ratio:number,deleted:boolean|
 GET /collections/{id}/items/{item}/revisions|Read a content item's revision history||
 GET /classes/{id}/collections|List collections linked to a teaching class||
-POST /classes/{id}/collections|Link or update a shared collection in a class|collection_id:uuid!,position:integer,open_at:datetime,allow_download:boolean|
+POST /classes/{id}/collections|Link or update a shared collection in a class; omitted settings are preserved and null open_at clears its opening time|collection_id:uuid!,position:integer,open_at:nullabledatetime,allow_download:boolean|
 DELETE /classes/{id}/collections/{collection}|Unlink a collection from the class without deleting the collection||
 POST /assets|Upload a file using multipart/form-data; returns its asset ID|file:binary!,lossless:boolean|
 GET /assets/recycle|List files in the accessible recycle bin. Set page_size to paginate and use next_offset for the next request.||page_size:integer,offset:integer
@@ -93,7 +93,7 @@ POST /jobs/{id}/cancel|Cancel an authorized background job||
 POST /jobs/{id}/retry|Retry an authorized failed background job||
 GET /classes/{id}/comments|List class or content-item discussion threads||target_kind:string,item_id:uuid,offset:integer,limit:integer
 POST /classes/{id}/comments|Post a discussion message or reply|target_kind:string,item_id:uuid,parent_id:uuid,body:string!,images:uuidarray|
-PATCH /classes/{id}/comments/{comment}|Edit your own comment, or delete/restore a comment when authorized|body:string,images:uuidarray,deleted:boolean|
+PATCH /classes/{id}/comments/{comment}|Edit your own comment; omitted body or images remain unchanged, an empty images list removes attachments; or separately delete/restore a comment when authorized|body:string,images:uuidarray,deleted:boolean|
 POST /classes/{class}/items/{item}/learning|Record learning activity for the authenticated user. Never fabricate another person's activity.|event_id:uuid!,revision:integer,active_seconds:number,from:number,to:number,ranges:array,confirm:boolean,last_position:number|
 GET /classes/{class}/progress|Read current learning progress, optionally for one item||item_id:uuid
 GET /classes/{class}/statistics|Read learning completion, activity and duration statistics; summary returns filtered student and course aggregates with unfiltered filter choices||collection_id:uuid,item_id:uuid,student_id:uuid,from:datetime,until:datetime,summary:boolean,chapter:string,search:string
@@ -183,9 +183,9 @@ POST /classes/{id}/transfer|Transfer teaching class ownership to a staff account
 POST /classes/{id}/academic|Set class organization and academic term; use null to clear|organization_id:nullableuuid,period_id:nullableuuid|
 POST /classes/{id}/copy|Copy teaching class configuration, shared collection links, question bank and unpublished assessments; no student data|name:string!,period_id:nullableuuid|
 POST /collections/{id}/transfer|Transfer course or resource collection ownership; optionally keep the previous owner as collaborator|username:string!,retain_collaboration:boolean|
-GET /classes/{id}/gradebook|Read student grades across published homework, lab and exam activities and learning completion||
+GET /classes/{id}/gradebook|Read paginated student grades across published homework, lab and exam activities and learning completion; use export for all matching students||view:page/export,search:string,offset:integer,limit:integer
 POST /classes/{id}/delete|Move a teaching class into the recycle bin; owner or administrator only||
-GET /classes/{class}/grade-calculation|Read weighted class grade rules and calculated results; class managers only||
+GET /classes/{class}/grade-calculation|Read weighted class grade rules and paginated calculated results; use export to read all matching students; class managers only||view:page/export,search:string,offset:integer,limit:integer
 PATCH /classes/{class}/grade-calculation|Save class grade rules; weights are homework, lab and exam and must sum to 100; levels descend to zero|weights:array!,absence:zero/exclude!,levels:array!|
 GET /notifications|Read the authenticated user's messages and unread count||before:integer,unread:boolean,count_only:boolean
 POST /notifications/{id}/read|Mark the authenticated user's message as read||
@@ -209,6 +209,7 @@ GET /admin/users/{user}/identities|List bound identities for a specified account
 GET /course-templates|List reusable course templates visible to the current staff account||
 POST /course-templates|Create a reusable snapshot of teaching content from a managed class; excludes student records|class_id:uuid!,name:string!,description:string,shared:boolean|
 PATCH /course-templates/{id}|Edit or archive a reusable course template|name:string,description:string,shared:boolean,archived:boolean|
+DELETE /course-templates/{id}|Permanently remove an archived template owned by you or managed as an administrator; confirm before deleting||
 POST /course-templates/{id}/instantiate|Create a new teaching class from a reusable template; confirm the chosen content and name|name:string!,include_collections:boolean,include_questions:boolean,include_assessments:boolean,include_faq:boolean|
 GET /admin/report-schedules|List teaching report schedules and next period||
 POST /admin/report-schedules|Schedule recurring weekly or monthly reports or a report for a specified semester; end date is exclusive|name:string!,period:weekly/monthly/semester!,starts_on:string!,ends_on:string,time_zone:string,class_id:nullableuuid|

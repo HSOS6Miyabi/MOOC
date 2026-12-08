@@ -47,7 +47,7 @@ export const defaultLanding = {
 };
 export type LandingBranding=typeof defaultLanding;
 export type Branding={
- landing:LandingBranding;name:string;short_name:string;browser_title:string;description:string;logo_url:string;favicon_url:string;
+ landing:LandingBranding;name:string;short_name:string;browser_title:string;description:string;logo_url:string;favicon_url:string;logo_mime_type?:string;favicon_mime_type?:string;
  login_title:string;login_description:string;login_badge:string;login_form_title:string;login_form_description:string;login_button:string;
  home_title:string;home_eyebrow:string;home_description:string;workspace_label:string;workspace_tagline:string;footer:string;api_title:string;api_description:string;mcp_name:string;mcp_description:string;
 };
@@ -69,8 +69,8 @@ export function useDocumentBranding(branding:Branding){
   const description=document.querySelector<HTMLMetaElement>('meta[name="description"]');
   if(description)description.content=branding.description;
   const icon=document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if(icon){icon.href=branding.favicon_url;icon.type=branding.favicon_url==='/favicon.svg'?'image/svg+xml':'image/avif';}
- },[branding.browser_title,branding.description,branding.favicon_url]);
+  if(icon){icon.href=branding.favicon_url;icon.type=branding.favicon_mime_type||(branding.favicon_url==='/favicon.svg'?'image/svg+xml':'image/avif');}
+ },[branding.browser_title,branding.description,branding.favicon_url,branding.favicon_mime_type]);
 }
 export function BrandMark({branding,short=false}:{branding:Branding;short?:boolean}){
  const [failed,setFailed]=useState(false);

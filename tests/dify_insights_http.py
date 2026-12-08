@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB = os.environ["DATABASE_URL"]
@@ -20,6 +21,8 @@ teacher, student, other, outsider, class_id, second_class, collection, item, ass
 admin = uid()
 tokens = {key: uid() for key in (teacher, student, other, outsider, admin)}
 state = {"retrieval": 0, "chat": 0, "model_context": False}
+retrieval_started = threading.Event()
+retrieval_resume = threading.Event()
 
 
 def sql(statement):
@@ -73,6 +76,9 @@ class Mock(BaseHTTPRequestHandler):
             assert self.headers["Authorization"] == "Bearer dataset-key"
             assert isinstance(data["query"], str) and len(data["query"]) <= 250
             state["retrieval"] += 1
+            if data["query"] == "permission-change-regression":
+                retrieval_started.set()
+                assert retrieval_resume.wait(timeout=15)
             payload = {"records": [{"segment": {"id": "segment-1", "position": 2, "content": "DIFY_MARKER 循环的基本概念", "document": {"name": "Dify讲义"}}}]}
         elif self.path == "/v1/chat-messages":
             assert self.headers["Authorization"] == "Bearer app-key"
@@ -168,6 +174,54 @@ DELETE FROM users WHERE id IN ({ids});
 """)
 
 
+def verify_concurrent_dify_update(path, cfg):
+    # Hold the same class lock used by an earlier configuration update while
+    # a second request changes inputs without supplying an API key.
+    locker = subprocess.Popen(
+        ["psql", DB, "-X", "-Atq", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+    )
+    try:
+        locker.stdin.write(
+            f"BEGIN; SELECT id FROM classes WHERE id='{class_id}' FOR UPDATE; "
+            f"UPDATE class_dify_settings SET api_key='rotated-key' WHERE class_id='{class_id}'; "
+            "SELECT 'locked:'||pg_backend_pid();\n"
+        )
+        locker.stdin.flush()
+        assert locker.stdout.readline().strip() == class_id
+        ready = locker.stdout.readline().strip()
+        assert ready.startswith("locked:")
+        pid = int(ready.split(":")[1])
+        second = {key: value for key, value in cfg.items() if key != "api_key"}
+        second["inputs"] = {"course": "concurrent"}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(call, path, teacher, "PATCH", second)
+            try:
+                for _ in range(80):
+                    if int(sql(f"SELECT count(*) FROM pg_stat_activity WHERE {pid}=ANY(pg_blocking_pids(pid))")):
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError("concurrent configuration update did not wait for its predecessor")
+            finally:
+                locker.stdin.write("COMMIT;\n")
+                locker.stdin.flush()
+            result = future.result(timeout=20)
+            assert result["inputs"] == second["inputs"] and result["api_key_configured"]
+        assert sql(f"SELECT api_key FROM class_dify_settings WHERE class_id='{class_id}'") == "rotated-key"
+        print("Concurrent Dify update preserves the current API key")
+    finally:
+        if locker.stdin:
+            locker.stdin.close()
+        try:
+            locker.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            locker.kill()
+            locker.wait()
+        locker.stdout.close()
+    call(path, teacher, "PATCH", cfg)
+
+
 def run():
     base = "/classes/" + class_id
     dify = base + "/dify"
@@ -178,6 +232,7 @@ def run():
     call(dify, teacher, "PATCH", {**cfg, "base_url": "http://unapproved.invalid/v1"}, 400)
     saved = call(dify, teacher, "PATCH", cfg)
     assert saved["api_key_configured"] and "dataset-key" not in json.dumps(saved)
+    verify_concurrent_dify_update(dify, cfg)
     call("/admin/knowledge/dify", teacher, expected=403)
     inventory = call("/admin/knowledge/dify?search=" + dataset, admin)
     assert len(inventory["items"]) == 1 and inventory["items"][0]["class_id"] == class_id
@@ -207,6 +262,30 @@ def run():
     assert any(s["faq_id"] == created and "FAQ_REFERENCE_913" in s["excerpt"] for s in local["items"] if s.get("faq_id"))
     assert any(s["title"] == "Dify讲义" for s in local["items"])
     call(knowledge + "/search", outsider, "POST", {"query": "循环"}, 403)
+    for expected in (401, 403):
+        retrieval_started.clear()
+        retrieval_resume.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(
+                call, knowledge + "/search", student, "POST",
+                {"query": "permission-change-regression"}, expected,
+            )
+            try:
+                assert retrieval_started.wait(timeout=10)
+                if expected == 401:
+                    sql(f"UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token='{tokens[student]}'")
+                else:
+                    call(base + "/features", teacher, "PATCH", {"knowledge": False})
+            finally:
+                retrieval_resume.set()
+            try:
+                future.result(timeout=20)
+            finally:
+                if expected == 401:
+                    sql(f"UPDATE sessions SET expires_at=now()+interval '1 day' WHERE token='{tokens[student]}'")
+                else:
+                    call(base + "/features", teacher, "PATCH", {"knowledge": True})
+    print("Knowledge search rechecks session and feature permissions before returning retrieval results")
     assert any(s["id"] == item and s["included"] for s in call(knowledge, student)["items"])
     call(knowledge + "/items/" + item, student, "PATCH", {"included": False}, 403)
     call(knowledge + "/items/" + item, teacher, "PATCH", {"included": False})

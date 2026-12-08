@@ -71,7 +71,7 @@ async fn list(
     ))
 }
 
-async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Result<Vec<Uuid>> {
+fn requested_images(body: &Value) -> Result<Vec<Uuid>> {
     let values = match body.get("images") {
         None => return Ok(Vec::new()),
         Some(v) => v.as_array().ok_or(bad("附件列表无效"))?,
@@ -89,18 +89,36 @@ async fn images(app: &App, user: &auth::User, class: Uuid, body: &Value) -> Resu
             out.push(id);
         }
     }
-    if !out.is_empty() {
-        let policy = crate::security::load(app).await?;
-        let limit = crate::security::class_attachment_limit(app, class).await?;
-        let maximum =
-            crate::security::effective_attachment_bytes(policy.upload_max_mib, limit, None);
-        let available: i64 = sqlx::query_scalar("SELECT count(*) FROM assets WHERE id=ANY($1) AND owner_id=$2 AND (media_type='image/avif' OR media_type NOT LIKE 'image/%') AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3")
-            .bind(&out).bind(user.id).bind(maximum as i64).fetch_one(&app.db).await?;
-        if available != out.len() as i64 {
-            return Err(bad("附件不可用、超出大小限制或没有使用权限"));
-        }
-    }
     Ok(out)
+}
+
+async fn validate_new_images(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user: Uuid,
+    class: Uuid,
+    images: &[Uuid],
+) -> Result<()> {
+    if images.is_empty() {
+        return Ok(());
+    }
+    let policy = crate::security::load_locked(tx).await?;
+    let limit: Option<i32> = sqlx::query_scalar(
+        "SELECT attachment_max_mib FROM classes WHERE id=$1 AND deleted_at IS NULL",
+    )
+    .bind(class)
+    .fetch_one(&mut **tx)
+    .await?;
+    let maximum = crate::security::effective_attachment_bytes(
+        policy.upload_max_mib,
+        limit.map(|n| n as u64),
+        None,
+    );
+    let available: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM assets WHERE id=ANY($1) AND owner_id=$2 AND (media_type IN ('image/avif','image/webp') OR media_type NOT LIKE 'image/%') AND state='ready' AND recycle_at IS NULL AND size BETWEEN 1 AND $3 ORDER BY id FOR SHARE")
+        .bind(images).bind(user).bind(maximum as i64).fetch_all(&mut **tx).await?;
+    if available.len() != images.len() {
+        return Err(bad("附件不可用、超出大小限制或没有使用权限"));
+    }
+    Ok(())
 }
 
 async fn insert_images(
@@ -116,8 +134,12 @@ async fn insert_images(
 }
 
 fn validate_body(body: &Value, images: &[Uuid]) -> Result<String> {
-    let text = body["body"].as_str().unwrap_or("").trim();
-    if text.len() > 20000 {
+    let text = match body.get("body") {
+        None => "",
+        Some(value) => value.as_str().ok_or_else(|| bad("评论正文必须为字符串"))?,
+    }
+    .trim();
+    if text.len() > 20000 || text.contains('\0') {
         return Err(bad("评论内容过长"));
     }
     if text.is_empty() && images.is_empty() {
@@ -151,7 +173,7 @@ async fn create(
     let item = optional_uuid(&body, "item_id", "课程编号无效")?;
     let parent = optional_uuid(&body, "parent_id", "回复编号无效")?;
     check(&app, &user, class, kind, item).await?;
-    let images = images(&app, &user, class, &body).await?;
+    let images = requested_images(&body)?;
     let text = validate_body(&body, &images)?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
@@ -165,6 +187,7 @@ async fn create(
     if archived {
         return Err(bad("教学班已归档"));
     }
+    validate_new_images(&mut tx, user.id, class, &images).await?;
     if let Some(parent) = parent {
         let valid: Option<Uuid> = sqlx::query_scalar("SELECT id FROM comments WHERE id=$1 AND class_id=$2 AND target_kind=$3 AND item_id IS NOT DISTINCT FROM $4 AND NOT deleted FOR SHARE").bind(parent).bind(class).bind(kind).bind(item).fetch_optional(&mut *tx).await?;
         if valid.is_none() {
@@ -202,7 +225,16 @@ async fn update(
     )
     .await?;
     let author: Uuid = comment.get("author_id");
-    if let Some(deleted) = body["deleted"].as_bool() {
+    if !body.is_object() {
+        return Err(bad("评论修改参数无效"));
+    }
+    if let Some(deleted) = body.get("deleted") {
+        let deleted = deleted
+            .as_bool()
+            .ok_or_else(|| bad("删除状态必须为布尔值"))?;
+        if body.get("body").is_some() || body.get("images").is_some() {
+            return Err(bad("请分别修改评论内容与删除状态"));
+        }
         if user.id != author {
             auth::class_access(&app, &user, class, true).await?;
         }
@@ -219,23 +251,88 @@ async fn update(
         if user.id != author {
             return Err(forbidden());
         }
-        let images = images(&app, &user, class, &body).await?;
-        let text = validate_body(&body, &images)?;
+        if body.get("body").is_none() && body.get("images").is_none() {
+            return Err(bad("请指定需要修改的评论内容或附件"));
+        }
         let mut tx = app.db.begin().await?;
-        let updated = sqlx::query("UPDATE comments SET body=$2 WHERE id=$1 AND purged_at IS NULL")
+        let archived: bool = sqlx::query_scalar(
+            "SELECT archived FROM classes WHERE id=$1 AND deleted_at IS NULL FOR SHARE",
+        )
+        .bind(class)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(forbidden)?;
+        if archived {
+            return Err(bad("教学班已归档"));
+        }
+        let previous_body: String = sqlx::query_scalar(
+            "SELECT body FROM comments WHERE id=$1 AND NOT deleted AND purged_at IS NULL FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(crate::domain::missing)?;
+        let previous: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM comment_images WHERE comment_id=$1 ORDER BY position,asset_id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let images = if body.get("images").is_some() {
+            requested_images(&body)?
+        } else {
+            previous.clone()
+        };
+        let added: Vec<Uuid> = images
+            .iter()
+            .copied()
+            .filter(|asset| !previous.contains(asset))
+            .collect();
+        validate_new_images(&mut tx, user.id, class, &added).await?;
+        let content = if body.get("body").is_some() {
+            body
+        } else {
+            json!({"body":previous_body})
+        };
+        let text = validate_body(&content, &images)?;
+        sqlx::query("UPDATE comments SET body=$2 WHERE id=$1")
             .bind(id)
             .bind(text)
             .execute(&mut *tx)
             .await?;
-        if updated.rows_affected() != 1 {
-            return Err(crate::domain::missing());
-        }
-        sqlx::query("DELETE FROM comment_images WHERE comment_id=$1")
+        if previous != images {
+            sqlx::query(
+                "DELETE FROM comment_images WHERE comment_id=$1 AND NOT (asset_id=ANY($2))",
+            )
             .bind(id)
+            .bind(&images)
             .execute(&mut *tx)
             .await?;
-        insert_images(&mut tx, id, &images).await?;
+            sqlx::query("INSERT INTO comment_images(comment_id,asset_id,position) SELECT $1,x.asset_id,(x.ordinality-1)::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS x(asset_id,ordinality) WHERE NOT (x.asset_id=ANY($3))")
+                .bind(id).bind(&images).bind(&previous).execute(&mut *tx).await?;
+            sqlx::query("UPDATE comment_images c SET position=(x.ordinality-1)::integer FROM unnest($2::uuid[]) WITH ORDINALITY AS x(asset_id,ordinality) WHERE c.comment_id=$1 AND c.asset_id=x.asset_id")
+                .bind(id).bind(&images).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
     }
     Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_and_body_types_are_validated() {
+        let asset = Uuid::new_v4();
+        assert_eq!(
+            requested_images(&json!({"images":[asset,asset]})).unwrap(),
+            vec![asset]
+        );
+        assert!(requested_images(&json!({"images":null})).is_err());
+        assert!(requested_images(&json!({"images":["invalid"]})).is_err());
+        assert!(validate_body(&json!({"body":false}), &[asset]).is_err());
+        assert!(validate_body(&json!({"body":""}), &[]).is_err());
+        assert!(validate_body(&json!({"body":""}), &[asset]).is_ok());
+    }
 }

@@ -295,6 +295,56 @@ impl FileStorage {
     }
 }
 
+// Limit upload operations that can hold database connections across storage I/O.
+static UPLOAD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
+
+pub(crate) async fn upload_slot() -> crate::domain::Result<tokio::sync::SemaphorePermit<'static>> {
+    UPLOAD_SLOTS.acquire().await.map_err(|_| {
+        crate::domain::Error(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "上传服务暂不可用".into(),
+        )
+    })
+}
+
+// Reserve deletion before publishing an object. The publication transaction
+// locks the queue entry and removes it only when the database reference commits.
+pub(crate) async fn reserve_pending_write(
+    app: &crate::App,
+    path: &str,
+) -> crate::domain::Result<()> {
+    sqlx::query(
+        "INSERT INTO storage_deletions(path,created_at) VALUES($1,now()+interval '15 minutes')",
+    )
+    .bind(path)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn lock_pending_write(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    path: &str,
+) -> crate::domain::Result<()> {
+    sqlx::query_scalar::<_, String>("SELECT path FROM storage_deletions WHERE path=$1 FOR UPDATE")
+        .bind(path)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| crate::domain::bad("文件上传已过期，请重试"))?;
+    Ok(())
+}
+
+pub(crate) async fn finish_pending_write(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    path: &str,
+) -> crate::domain::Result<()> {
+    sqlx::query("DELETE FROM storage_deletions WHERE path=$1")
+        .bind(path)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub struct LocalFile {
     path: PathBuf,
     temporary: Option<PathBuf>,
@@ -316,6 +366,17 @@ impl Drop for LocalFile {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn upload_slots_release_capacity() {
+        let mut permits = Vec::new();
+        for _ in 0..12 {
+            permits.push(upload_slot().await.unwrap());
+        }
+        assert!(UPLOAD_SLOTS.try_acquire().is_err());
+        permits.pop();
+        assert!(upload_slot().await.is_ok());
+    }
 
     #[tokio::test]
     async fn remote_materialization_checks_actual_stream_length() -> io::Result<()> {

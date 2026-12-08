@@ -263,7 +263,11 @@ pub fn allowed_request(path: &str, method: &str, role: &str) -> bool {
     if matches!(path, "/mcp" | "/openapi.json") {
         return true;
     }
-    let method = method.to_ascii_lowercase();
+    let method = if method.eq_ignore_ascii_case("HEAD") {
+        "get".to_owned()
+    } else {
+        method.to_ascii_lowercase()
+    };
     crate::openapi::spec_ref()["paths"]
         .as_object()
         .is_some_and(|paths| {
@@ -282,6 +286,10 @@ mod tests {
     #[test]
     fn route_permissions() {
         assert!(allowed_request("/classes", "GET", "teacher"));
+        assert!(allowed_request("/classes", "HEAD", "teacher"));
+        assert!(allowed_request("/assets/abc", "HEAD", "teacher"));
+        assert!(!allowed_request("/admin/users", "HEAD", "teacher"));
+        assert!(!allowed_request("/classes", "HEAD", "student"));
         assert!(allowed_request("/admin/users", "GET", "admin"));
         assert!(!allowed_request("/admin/users", "GET", "teacher"));
         assert!(!allowed_request("/classes", "GET", "student"));

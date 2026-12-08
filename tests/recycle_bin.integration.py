@@ -20,6 +20,7 @@ users = {role: str(uuid.uuid4()) for role in ("teacher", "student", "outsider", 
 tokens = {role: uuid.uuid4().hex for role in users}
 ids = {kind: str(uuid.uuid4()) for kind in ("class", "collection", "item", "comment", "assessment", "question", "faq", "draft", "conversation", "message", "shared_item", "ordinary_exam", "ordinary_attempt", "media_job", "queue_high", "queue_low", "source_item", "source_collection")}
 files = []
+pending_write_files = []
 worker = None
 checks = 0
 
@@ -64,7 +65,41 @@ def upload(name, content=None):
     file = STORAGE / path
     files.append((asset["id"], file))
     check(file.is_file(), "uploaded file exists in actual local storage")
+    check(sql(f"SELECT count(*) FROM storage_deletions WHERE path='{path}'") == "0",
+          "successful upload clears its pending deletion")
     return asset["id"]
+
+
+def verify_failed_upload():
+    name = "failed-publication-" + uuid.uuid4().hex + ".txt"
+    marker = "uncommitted-content-" + uuid.uuid4().hex
+    boundary = "retention-" + uuid.uuid4().hex
+    raw = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+           f"Content-Type: text/plain\r\n\r\n{marker}\r\n--{boundary}--\r\n").encode()
+    before = set(sql("SELECT path FROM storage_deletions").splitlines())
+    sql(f"""
+        CREATE FUNCTION reject_test_asset_publication() RETURNS trigger LANGUAGE plpgsql AS $fixture$
+        BEGIN
+            IF NEW.name='{name}' THEN RAISE EXCEPTION 'test publication failure'; END IF;
+            RETURN NEW;
+        END; $fixture$;
+        CREATE TRIGGER reject_test_asset_publication BEFORE INSERT ON assets
+            FOR EACH ROW EXECUTE FUNCTION reject_test_asset_publication();
+    """)
+    try:
+        call("/assets", method="POST", raw=raw, content_type="multipart/form-data; boundary=" + boundary,
+             expected=500)
+    finally:
+        sql("DROP TRIGGER reject_test_asset_publication ON assets; DROP FUNCTION reject_test_asset_publication();")
+    check(sql(f"SELECT count(*) FROM assets WHERE name='{name}'") == "0", "failed publication leaves no asset")
+    new_paths = set(sql("SELECT path FROM storage_deletions").splitlines()) - before
+    candidates = [path for path in new_paths if (STORAGE / path).is_file()
+                  and (STORAGE / path).read_bytes() == marker.encode()]
+    check(len(candidates) == 1, "uncommitted uploaded object is recorded in the durable deletion queue")
+    path = candidates[0]
+    pending_write_files.append(STORAGE / path)
+    sql(f"UPDATE storage_deletions SET created_at=now()-interval '1 second' WHERE path='{path}'")
+    return path
 
 
 def listed(who, kind):
@@ -103,6 +138,7 @@ def main():
     """)
     unique = upload("recycle-unique.txt")
     shared = upload("recycle-shared.txt")
+    failed_path = verify_failed_upload()
     sql(f"""
         INSERT INTO items(id,collection_id,title,kind,asset_id,body_markdown) VALUES
             ('{ids['item']}','{ids['collection']}','Recycle item','file','{unique}','[Shared](/api/v1/assets/{shared})'),
@@ -241,6 +277,15 @@ def main():
             time.sleep(0.5)
         check(not files[0][1].exists(), "worker physically removed the expired local attachment")
         check(files[1][1].is_file(), "worker preserved shared physical file")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if (not (STORAGE / failed_path).exists()
+                    and sql(f"SELECT count(*) FROM storage_deletions WHERE path='{failed_path}'") == "0"):
+                break
+            time.sleep(0.25)
+        check(not (STORAGE / failed_path).exists(), "worker removes an object from a failed upload")
+        check(sql(f"SELECT count(*) FROM storage_deletions WHERE path='{failed_path}'") == "0",
+              "failed upload deletion is completed durably")
         deadline = time.monotonic() + 150
         while time.monotonic() < deadline:
             if sql(f"SELECT count(DISTINCT path) FROM assets WHERE id IN ('{duplicate_a}','{duplicate_b}')") == "1":
@@ -357,6 +402,9 @@ finally:
         DELETE FROM users WHERE id IN ({','.join("'" + value + "'" for value in users.values())});
     """)
     for _, path in files:
+        path.unlink(missing_ok=True)
+    for path in pending_write_files:
+        sql(f"DELETE FROM storage_deletions WHERE path='{path.relative_to(STORAGE).as_posix()}'")
         path.unlink(missing_ok=True)
 
 
