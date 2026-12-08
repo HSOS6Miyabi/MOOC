@@ -295,7 +295,7 @@ def main():
             exported = api("teacher", "GET", paging_path+"?view=export")
             check([x["id"] for x in exported[key]] == [first_page[key][0]["id"], second_page[key][0]["id"]], "export preserves pagination ordering")
             check(api("teacher", "GET", paging_path+"?search=pm-outsider-")["total"] == 1, "student username search")
-        sql(f"DELETE FROM members WHERE class_id='{paging_class}'; DELETE FROM classes WHERE id='{paging_class}'")
+        sql(f"DELETE FROM user_notifications WHERE class_id='{paging_class}'; DELETE FROM members WHERE class_id='{paging_class}'; DELETE FROM classes WHERE id='{paging_class}'")
         # Existing attachments remain editable after a smaller course upload limit is configured.
         comment_path = f"/classes/{classroom}/comments"
         previous_asset, new_asset = (str(uuid.uuid4()) for _ in range(2))
