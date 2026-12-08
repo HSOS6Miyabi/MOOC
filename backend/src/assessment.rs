@@ -957,15 +957,53 @@ fn session_token(headers: &HeaderMap) -> String {
     {
         return format!("integration:{}", crate::integration::hash(token));
     }
-    headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| {
-            s.split(';')
-                .find_map(|v| v.trim().strip_prefix("smartcourse_session="))
-        })
-        .unwrap_or("")
-        .into()
+    auth::session_token(headers).to_owned()
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn assessment_session_matches_authentication_across_cookie_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append("cookie", HeaderValue::from_static("theme=light"));
+        headers.append(
+            "cookie",
+            HeaderValue::from_static("smartcourse_session=first-session; locale=zh"),
+        );
+        assert_eq!(session_token(&headers), auth::session_token(&headers));
+        assert_eq!(session_token(&headers), "first-session");
+
+        headers.remove("cookie");
+        headers.append("cookie", HeaderValue::from_static("theme=light"));
+        headers.append(
+            "cookie",
+            HeaderValue::from_static("smartcourse_session=second-session"),
+        );
+        assert_eq!(session_token(&headers), "second-session");
+    }
+
+    #[test]
+    fn assessment_integration_session_uses_token_digest() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "cookie",
+            HeaderValue::from_static("smartcourse_session=browser"),
+        );
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer integration-token"),
+        );
+        assert_eq!(
+            session_token(&headers),
+            format!(
+                "integration:{}",
+                crate::integration::hash("integration-token")
+            )
+        );
+    }
 }
 
 async fn start(
