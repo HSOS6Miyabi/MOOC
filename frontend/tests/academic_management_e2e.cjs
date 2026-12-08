@@ -258,8 +258,23 @@ async function teacherFlow(page){
  await button(page,'移入回收站').waitFor({state:'hidden'});
  assert.equal(sql("SELECT owner_id FROM classes WHERE id='"+source+"'"),id.other);
  await button(page,'返回教学班').click();await page.locator('.class-card').filter({hasText:copyName}).click();
- await tab(page,'教学班设置').click();await button(page,'移入回收站').click();
- await page.getByRole('button',{name:'回收站',exact:true}).click();
+ await tab(page,'教学班设置').click();
+ let releaseDelete,startedDelete;
+ const deleteGate=new Promise(resolve=>{releaseDelete=resolve;});
+ const deleteStarted=new Promise(resolve=>{startedDelete=resolve;});
+ const deletePath='**/api/v1/classes/'+copy+'/delete';
+ await page.route(deletePath,async route=>{startedDelete();await deleteGate;await route.continue();});
+ try{
+  await button(page,'移入回收站').click();await deleteStarted;
+  await button(page,'正在删除…').waitFor();
+  assert.equal(await button(page,'复制教学班').isDisabled(),true);
+  assert.equal(await page.getByLabel('所属组织机构',{exact:true}).isDisabled(),true);
+  await button(page,'回收站').click();
+  assert.equal(await button(page,'正在删除…').isVisible(),true,'navigation remains on the classroom while deletion is pending');
+ }finally{releaseDelete();}
+ await page.locator('.class-card').filter({hasText:className}).waitFor();
+ await page.unroute(deletePath);
+ await button(page,'回收站').click();
  await page.getByLabel('内容类型',{exact:true}).selectOption('class');
  await row(page,copyName).waitFor();await both(page,'14-recycle');
  await button(page,'恢复 '+copyName).click();await row(page,copyName).waitFor({state:'detached'});
