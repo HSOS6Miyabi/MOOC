@@ -103,6 +103,13 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   setFinalSize(null);
   setPendingChoice(null);
  }
+ async function finishOperation(controller:AbortController){
+  const pendingJob=job.current;
+  job.current=null;
+  if(controller.signal.aborted&&pendingJob)await request(`/jobs/${pendingJob}/cancel`,'POST',{}).catch(()=>{});
+  control.current=null;
+  setBusy(false);onBusy(false);
+ }
  function check(signal:AbortSignal){if(signal.aborted)throw new Error('操作已取消');}
  async function wait(signal:AbortSignal){await new Promise(resolve=>setTimeout(resolve,750));check(signal);}
  function options(sampleSeconds?:number){
@@ -189,11 +196,9 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    }
    setProgress(100);
   }catch(e){
-   if(!controller.signal.aborted)job.current=null;
    setError(controller.signal.aborted?'操作已取消':(e as Error).message);
   }finally{
-   if(controller.signal.aborted&&job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}
-   setBusy(false);onBusy(false);control.current=null;
+   await finishOperation(controller);
   }
  }
  async function trialEncode(){
@@ -225,14 +230,10 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   }catch(e){
    setError(controller.signal.aborted?'操作已取消':(e as Error).message);
   }finally{
-   if(controller.signal.aborted&&job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}
-   setBusy(false);onBusy(false);control.current=null;
+   await finishOperation(controller);
   }
  }
- async function cancel(){
-  control.current?.abort();
-  if(job.current){await request(`/jobs/${job.current}/cancel`,'POST',{}).catch(()=>{});job.current=null;}
- }
+ function cancel(){control.current?.abort();}
  function saveTemplate(){
   const name=templateName.trim();
   if(!name){setError('请输入参数模板名称。');return;}
@@ -282,7 +283,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} ref={trialSourceVideo} className="course-video" controls playsInline preload="metadata" src={sourcePreview} onTimeUpdate={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)} onSeeked={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}/></figure><figure><figcaption>试编码结果</figcaption><video crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} ref={trialOutputVideo} className="course-video" controls playsInline preload="metadata" src={trial.url} onTimeUpdate={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)} onSeeked={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)}/></figure></div><div className="actions"><button type="button" className="secondary" onClick={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}>同步到源视频位置</button></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒 · 实际参数：{trial.parameters}。拖动任一预览后，另一段视频会同步到同一时间点。</p></div>}
   {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:finalSize.output>finalSize.source?` · 增加 ${((finalSize.output/finalSize.source-1)*100).toFixed(1)}%`:' · 大小相同'}</p>}
   {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
-  <div className="actions"><button disabled={busy||!file||!!pendingChoice||(optimize&&(!encoderAvailable||!encodingValid))} onClick={()=>void start()} type="button">{busy?'处理中…':error?'重试视频处理':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={()=>void cancel()}>取消</button>}</div>
+  <div className="actions"><button disabled={busy||!file||!!pendingChoice||(optimize&&(!encoderAvailable||!encodingValid))} onClick={()=>void start()} type="button">{busy?'处理中…':error?'重试视频处理':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={cancel}>取消</button>}</div>
   {status&&<p role="status">{status} · {Math.round(progress)}%</p>}
   {taskLog&&<details className="upload-box"><summary>服务器编码日志</summary><pre>{taskLog}</pre></details>}
   {busy&&<progress max={100} value={progress}/>}

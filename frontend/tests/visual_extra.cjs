@@ -356,6 +356,31 @@ async function main(){
   check('invalid encoding parameters disable trial and upload',await upload.getByRole('button',{name:'试编码前 10 秒'}).isDisabled()&&await upload.getByRole('button',{name:'上传视频',exact:true}).isDisabled());
   await crfInput.fill('24');
   await snap(teacher,'14-server-encoding',crfInput);
+  const mockJobId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const mockEncodePath='**/assets/*/encode',mockJobPath='**/jobs/'+mockJobId,mockCancelPath=mockJobPath+'/cancel';
+  const mockEncode=route=>route.fulfill({status:200,json:{job_id:mockJobId,asset_id:mockJobId}});
+  const mockJob=route=>route.fulfill({status:200,json:{status:'running',progress:0.25}});
+  let releaseCancel,cancelRequests=0;
+  const heldCancel=new Promise(resolve=>{releaseCancel=resolve;});
+  const mockCancel=async route=>{cancelRequests++;await heldCancel;await route.fulfill({status:200,json:{status:'cancelled'}});};
+  await teacher.route(mockEncodePath,mockEncode);await teacher.route(mockJobPath,mockJob);await teacher.route(mockCancelPath,mockCancel);
+  try{
+   const runningJob=teacher.waitForRequest(r=>r.method()==='GET'&&new URL(r.url()).pathname.endsWith('/jobs/'+mockJobId));
+   await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
+   await runningJob;
+   const startedCancel=teacher.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/jobs/'+mockJobId+'/cancel'));
+   await upload.getByRole('button',{name:'取消',exact:true}).click();
+   await startedCancel;
+   await upload.getByText('操作已取消',{exact:true}).waitFor();
+   await upload.getByRole('button',{name:'取消',exact:true}).click();
+   check('trial cancellation keeps controls disabled until the server cancellation returns',await upload.getByRole('button',{name:'试编码前 10 秒'}).isDisabled()&&await videoInput.isDisabled());
+   releaseCancel();
+   await upload.getByRole('button',{name:'取消',exact:true}).waitFor({state:'hidden'});
+   check('repeated cancel clicks send one server cancellation',cancelRequests===1&&!(await upload.getByRole('button',{name:'试编码前 10 秒'}).isDisabled()));
+  }finally{
+   releaseCancel();
+   await teacher.unroute(mockEncodePath,mockEncode);await teacher.unroute(mockJobPath,mockJob);await teacher.unroute(mockCancelPath,mockCancel);
+  }
   await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
   await upload.getByText('试编码画面对照',{exact:true}).waitFor({timeout:120000});
   await snap(teacher,'14b-server-trial',upload.locator('.trial-comparison'));
