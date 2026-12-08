@@ -724,9 +724,10 @@ async function main(){
    await renamed.locator('.ai-history-select').click();
    await student.locator('.ai-message.user').getByText(prompt,{exact:true}).waitFor();
    await snap(student,'31c-assistant-resumed',student.locator('.ai-window'));
+   const savedClassRoute=student.url();
    await student.reload();
-   await student.locator('.shell').waitFor();
-   await openClass(student);
+   await student.getByRole('heading',{name:names.className,exact:true}).waitFor();
+   check('reloading preserves the classroom location',student.url()===savedClassRoute);
    await tab(student,'自由讨论');
    await student.getByRole('button',{name:'问 AI',exact:true}).waitFor();
    await student.getByRole('button',{name:'问 AI',exact:true}).click();
