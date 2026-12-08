@@ -344,16 +344,39 @@ async function main(){
   await teacher.getByLabel('主要内容').selectOption('video');
   execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','testsrc2=size=320x180:rate=24','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','3','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac',video]);
   const upload=teacher.locator('.video-upload');
-  await upload.getByLabel('视频文件').setInputFiles(video);
+  const videoInput=upload.getByLabel('视频文件');
+  await videoInput.setInputFiles({name:'unsupported.mkv',mimeType:'video/x-matroska',buffer:Buffer.from('invalid source')});
+  await upload.getByText('请选择 MP4、WebM 或 MOV 格式的视频文件。',{exact:true}).waitFor();
+  check('unsupported source video cannot start an upload',await upload.getByRole('button',{name:'重试视频处理',exact:true}).isDisabled());
+  await videoInput.setInputFiles(video);
+  check('selecting a supported video clears the previous error',await upload.getByText('请选择 MP4、WebM 或 MOV 格式的视频文件。',{exact:true}).count()===0);
   await upload.locator('select[aria-label="编码器"] option[value="libvpx-vp9"]').waitFor({state:'attached',timeout:60000});
-  await snap(teacher,'14-server-encoding',upload.getByLabel('CRF 质量参数'));
+  const crfInput=upload.getByLabel('CRF 质量参数');
+  await crfInput.fill('64');
+  check('invalid encoding parameters disable trial and upload',await upload.getByRole('button',{name:'试编码前 10 秒'}).isDisabled()&&await upload.getByRole('button',{name:'上传视频',exact:true}).isDisabled());
+  await crfInput.fill('24');
+  await snap(teacher,'14-server-encoding',crfInput);
   await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
   await upload.getByText('试编码画面对照',{exact:true}).waitFor({timeout:120000});
   await snap(teacher,'14b-server-trial',upload.locator('.trial-comparison'));
   check('server VP9 trial is complete',await upload.getByText(/实际参数：服务器 · WebM \/ VP9/).isVisible());
   await upload.getByLabel('编码位置').selectOption('browser');
   await upload.getByLabel('保存当前参数').fill('教学视频 VP9');
+  await teacher.evaluate(()=>{
+   const original=Storage.prototype.setItem;
+   window.restoreVideoTemplateStorage=()=>{Storage.prototype.setItem=original;};
+   Storage.prototype.setItem=function(key,value){
+    if(key==='smartcourse-video-encoding-templates')throw new DOMException('Storage disabled','SecurityError');
+    return original.call(this,key,value);
+   };
+  });
+  try{
+   await upload.getByRole('button',{name:'保存参数模板'}).click();
+   await upload.getByText('无法保存参数模板，请检查浏览器本地存储权限或可用空间。',{exact:true}).waitFor();
+   check('blocked template storage preserves the entered name',await upload.getByLabel('保存当前参数').inputValue()==='教学视频 VP9');
+  }finally{await teacher.evaluate(()=>{window.restoreVideoTemplateStorage?.();delete window.restoreVideoTemplateStorage;});}
   await upload.getByRole('button',{name:'保存参数模板'}).click();
+  check('template save recovers once local storage is available',await upload.getByLabel('参数模板').locator('option[value="教学视频 VP9"]').count()===1&&await upload.getByText('无法保存参数模板，请检查浏览器本地存储权限或可用空间。',{exact:true}).count()===0);
   await snap(teacher,'15-browser-encoding',upload.getByRole('button',{name:'试编码前 10 秒'}));
   await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
   await upload.getByText('试编码画面对照',{exact:true}).waitFor({timeout:120000});
