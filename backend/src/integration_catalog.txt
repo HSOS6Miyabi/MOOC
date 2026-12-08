@@ -35,7 +35,7 @@ POST /admin/recycle-bin/cleanup|Permanently clear selected recycle entries or ru
 GET /admin/audit|Read platform audit records||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string
 POST /admin/users/{user}/revoke-sessions|Revoke the target user's sessions and external access tokens||
 GET /admin/ai-settings|Read effective model configuration without exposing secrets||
-PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope|
+PATCH /admin/ai-settings|Update platform AI endpoint, model, timeouts and limits|base_url:string,model:string,api_key:string,clear_api_key:boolean,timeout_seconds:integer,assistant_rate_limit_per_minute:integer,quality_max_calls_per_job:integer,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope/legacy|
 POST /admin/ai-test|Test the configured AI model service|reasoning_effort:off/low/high/xhigh|
 GET /admin/storage|List storage providers, registered logical and unique object bytes, recycled bytes and daily usage history without exposing credentials||
 POST /admin/storage|Register an S3-compatible provider|name:string!,endpoint:string!,bucket:string!,region:string!,key_prefix:string,path_style:boolean,access_key:string!,secret_key:string!,session_token:string,direct_upload:boolean,direct_download:boolean,student_direct_download:boolean|
@@ -198,8 +198,8 @@ PATCH /admin/smtp|Configure SMTP with required TLS; omit the password to keep it
 POST /admin/smtp/test|Send a test email to the specified recipient after confirmation|to:string!,category:string|
 GET /admin/users/{user}/details|Read user profile teaching relationships and usage statistics||
 GET /admin/ai-management|Read configured model providers feature assignments and quotas without API keys||
-POST /admin/ai-providers|Create a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope|
-PATCH /admin/ai-providers/{id}|Update a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,clear_api_key:boolean,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope|
+POST /admin/ai-providers|Create a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope/legacy|
+PATCH /admin/ai-providers/{id}|Update a compatible AI model provider|name:string!,base_url:string!,model:string!,timeout_seconds:integer!,enabled:boolean!,api_key:string,clear_api_key:boolean,protocol:chat_completions/responses,reasoning_style:auto/compatible/openai/deepseek/dashscope/legacy|
 DELETE /admin/ai-providers/{id}|Remove an unassigned AI model provider||
 POST /admin/ai-providers/{id}/test|Test the selected AI model provider|reasoning_effort:off/low/high/xhigh|
 PATCH /admin/ai-assignments|Assign a provider to a feature or restore the default selection with null|feature:default/assistant/teaching/quality/insights!,provider_id:nullableuuid!|

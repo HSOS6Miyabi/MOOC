@@ -623,7 +623,7 @@ async fn advice(
         let input = crate::insight_advice::model_input(&risks, rules.observation_days);
         let managed_prompt =
             crate::managed_templates::prompt(&app, "insights", String::new()).await?;
-        crate::ai_management::scoped(
+        let generated = crate::ai_management::scoped(
             crate::ai_management::Context::new("insights",Some(user.id),Some(class),vec![]),
             crate::llm::complete_output(
             &app,
@@ -637,13 +637,15 @@ async fn advice(
             None,
             effort,
         ))
-        .await
-        .ok()
-        .and_then(|(answer, _)| {
-            let parsed = crate::llm::object(&answer.content).ok()?;
-            reasoning = answer.reasoning;
-            Some(parsed)
-        })
+        .await;
+        match generated {
+            Ok((answer, _)) => crate::llm::object(&answer.content).ok().map(|parsed| {
+                reasoning = answer.reasoning;
+                parsed
+            }),
+            Err(error) if error.0 == axum::http::StatusCode::BAD_REQUEST => return Err(error),
+            Err(_) => None,
+        }
     };
     let mut result =
         crate::insight_advice::render(&risks, selected.as_ref(), rules.observation_days, &notes);

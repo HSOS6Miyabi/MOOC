@@ -99,7 +99,7 @@ TITAN RTX 需要在实际服务器配置 NVIDIA 驱动与容器 GPU 访问。Wor
 
 ## AI 助教
 
-系统管理员可在“系统管理”页面配置 OpenAI 兼容的服务地址、模型名称、API 密钥、请求超时、每名学生每分钟助教问题数和单次代码审阅模型调用上限。配置持久保存在服务器数据库中，API 密钥不会通过读取接口或前端页面返回。管理员保存的值优先于部署环境变量；未设置的项目使用 AI_BASE_URL、AI_MODEL、AI_API_KEY、AI_TIMEOUT_SECONDS、ASSISTANT_RATE_LIMIT_PER_MINUTE 和 QUALITY_MAX_CALLS_PER_JOB 作为初始值与回退值。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1。AI_API_PROTOCOL 可选 chat_completions（默认）或 responses；服务端分别在地址后添加 /chat/completions 或 /responses。AI_REASONING_STYLE 可选 auto（默认）、compatible、openai、deepseek 或 dashscope；自动模式根据模型名称与服务地址选择参数格式。独立模型服务可在模型管理页面设置协议和推理参数格式。供应商须兼容 JSON 对象响应模式。
+系统管理员可在“系统管理”页面配置 OpenAI 兼容的服务地址、模型名称、API 密钥、请求超时、每名学生每分钟助教问题数和单次代码审阅模型调用上限。配置持久保存在服务器数据库中，API 密钥不会通过读取接口或前端页面返回。管理员保存的值优先于部署环境变量；未设置的项目使用 AI_BASE_URL、AI_MODEL、AI_API_KEY、AI_TIMEOUT_SECONDS、ASSISTANT_RATE_LIMIT_PER_MINUTE 和 QUALITY_MAX_CALLS_PER_JOB 作为初始值与回退值。AI_BASE_URL 包含 API 前缀，例如 https://provider.example/v1。AI_API_PROTOCOL 可选 chat_completions（默认）或 responses；服务端分别在地址后添加 /chat/completions 或 /responses。AI_REASONING_STYLE 可选 auto（默认）、compatible、openai、deepseek、dashscope 或 legacy；自动模式根据模型名称与服务地址选择参数格式。对于不接受推理扩展参数的模型，可选 legacy。独立模型服务可在模型管理页面设置协议和推理参数格式。供应商须兼容 JSON 对象响应模式。
 
 AI_MODEL_CONCURRENCY 控制单个进程同时发往模型服务的请求数，默认 4。共享 Rust 模型客户端对等待中的模型请求按优先级调度，数值较大的请求先执行，同优先级保持先来先处理。ASSISTANT_MODEL_PRIORITY 默认 20，QUALITY_MODEL_PRIORITY 默认 10。ASSISTANT_CONCURRENCY 控制同时处理的助教消息数，默认 4。ASSISTANT_PROMPT_PREFIX 可以追加机构教学提示词，固定的学术诚信规则始终保留。并发数、模型调用优先级和机构提示词在“运行配置 / AI 策略”中设置，保存后优先于环境变量。
 

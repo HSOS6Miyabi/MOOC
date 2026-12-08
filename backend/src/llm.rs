@@ -279,6 +279,14 @@ fn request_body(
     if style == "legacy" && enabled {
         return Err(bad("所选模型不支持设置思考强度"));
     }
+    if openai
+        && effort == Some(Effort::Off)
+        && (model.starts_with("gpt-6.2")
+            || model.starts_with("gpt-6.1-sol")
+            || model.starts_with("gpt-6-astra"))
+    {
+        return Err(bad("所选模型必须启用思考，请选择低、高或极高"));
+    }
     let budget = tokens.saturating_add(effort.map_or(0, Effort::extra_tokens));
     if config.protocol == "responses" {
         let mut body =
@@ -925,5 +933,13 @@ mod reasoning_tests {
         )
         .unwrap();
         assert_eq!(body["reasoning_effort"], "none");
+    }
+
+    #[test]
+    fn mandatory_reasoning_models_reject_off() {
+        let mut cfg = config("responses", "openai");
+        cfg.model = "gpt-6.2-sol".into();
+        assert!(request_body(&cfg, vec![], false, 100, Some(Effort::Off)).is_err());
+        assert!(request_body(&cfg, vec![], false, 100, Some(Effort::Low)).is_ok());
     }
 }

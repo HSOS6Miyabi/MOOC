@@ -565,7 +565,12 @@ async fn message(
             };
             (answer, reasoning, external, outcome)
         }
-        Err(error) if error.0 == StatusCode::TOO_MANY_REQUESTS => {
+        Err(error)
+            if matches!(
+                error.0,
+                StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_REQUEST
+            ) =>
+        {
             sqlx::query("UPDATE ai_messages SET response_status='failed' WHERE id=$1 AND response_status='pending'")
                 .bind(request_id)
                 .execute(&app.db)
