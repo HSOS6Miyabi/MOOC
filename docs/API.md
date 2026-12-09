@@ -59,7 +59,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | `selected_only` | 默认为 true，按考核配置选取最高成绩或最近一次作答；false 统计所有已结束的作答 |
 | `offset`、`limit` | 分页偏移量及条数，默认 0、50；条数为 1 至 200，导出不受分页范围限制 |
 
-汇总包含 `assessment_choices`、`student_choices`、`assessments`、`scores`、`questions`、`topics`、`events`、`scatter`、`attempts` 和 `attempt_count` 等字段。题目按所属考核及试题内容统计，散点最多返回 2,000 份等距抽样作答。已启用安全考试名单时，预计提交人数按名单及已有作答记录中的当前有效学生去重统计；名单解除后按教学班有效学生统计。未设置 `summary=true` 时保留原有明细响应格式。
+汇总包含 `assessment_choices`、`student_choices`、`assessments`、`scores`、`questions`、`topics`、`events`、`scatter`、`attempts` 和 `attempt_count` 等字段。题目按所属考核及试题内容统计，散点最多返回 2,000 份等距抽样作答。已启用安全考试名单时，预计提交人数按名单及已有作答记录中的当前有效学生去重统计；名单解除后按教学班有效学生统计。默认返回作答明细，考核和学生的统计范围与汇总相同。教师可通过 `GET /assessments/{id}/attempts` 查阅一项考核的历次提交。
 
 相似度报告 `GET /assessments/{id}/similarity?summary=true` 返回任务摘要；完整报告通过原接口读取。
 

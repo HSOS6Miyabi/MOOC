@@ -3,31 +3,9 @@
         avg(percent) AS average,
         100.0*count(*) FILTER(WHERE percent>=60)/NULLIF(count(percent),0) AS pass_rate
     FROM attempt_rows GROUP BY assessment_id
-), enabled_rosters AS (
-    SELECT s.id,s.assessment_id FROM secure_exams s
-    JOIN selected_activities a ON a.id=s.assessment_id
-    WHERE s.enabled AND a.mode='exam'
-), restricted_activities AS (
-    SELECT DISTINCT assessment_id FROM enabled_rosters
-), roster_eligible AS (
-    SELECT r.assessment_id,p.user_id
-    FROM enabled_rosters r JOIN secure_exam_participants p ON p.policy_id=r.id
-    JOIN selected_students s ON s.id=p.user_id
-    UNION
-    SELECT t.assessment_id,t.user_id
-    FROM attempts t JOIN restricted_activities r ON r.assessment_id=t.assessment_id
-    JOIN selected_students s ON s.id=t.user_id
-), roster_counts AS (
-    SELECT assessment_id,count(*) AS expected FROM roster_eligible GROUP BY assessment_id
 ), assessment_rows AS (
-    SELECT a.id,a.title,a.mode,a.created_at,
-        CASE WHEN r.assessment_id IS NULL THEN (SELECT count(*) FROM selected_students)
-            ELSE COALESCE(c.expected,0) END AS expected_students,
-        COALESCE(p.submitted,0) AS submitted,p.average,p.pass_rate
-    FROM selected_activities a
-    LEFT JOIN participation p ON p.assessment_id=a.id
-    LEFT JOIN restricted_activities r ON r.assessment_id=a.id
-    LEFT JOIN roster_counts c ON c.assessment_id=a.id
+    SELECT a.*,COALESCE(p.submitted,0) AS submitted,p.average,p.pass_rate
+    FROM assessment_roster a LEFT JOIN participation p ON p.assessment_id=a.id
 ), score_summary AS (
     SELECT count(percent) AS scored_count,avg(percent) AS average,
         100.0*count(*) FILTER(WHERE percent>=60)/NULLIF(count(percent),0) AS pass_rate,
@@ -57,13 +35,6 @@
     FROM question_samples q
     CROSS JOIN LATERAL (SELECT DISTINCT value FROM jsonb_array_elements_text(q.topics)) topic
     GROUP BY topic.value
-), events AS (
-    SELECT e.kind,count(*) AS count,count(DISTINCT t.user_id) AS students
-    FROM exam_events e JOIN attempts t ON t.id=e.attempt_id
-    JOIN selected_activities a ON a.id=t.assessment_id JOIN selected_students s ON s.id=t.user_id
-    WHERE ($4::timestamptz IS NULL OR e.created_at>=$4)
-        AND ($5::timestamptz IS NULL OR e.created_at<=$5)
-    GROUP BY e.kind
 ), scatter_rows AS (
     SELECT duration_seconds,percent,row_number() OVER(ORDER BY submitted_at DESC,id DESC) AS rn,
         count(*) OVER() AS total
