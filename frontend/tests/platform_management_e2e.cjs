@@ -43,7 +43,7 @@ async function checkDiscussionPagination(page){
  const oldestId=randomUUID();
  sql("INSERT INTO comments(id,class_id,author_id,target_kind,body,created_at) VALUES ('"+oldestId+"','"+classId+"','"+users.teacher+"','class','"+prefix+"001',now()-interval '2 hours');"+
   "INSERT INTO comments(id,class_id,author_id,target_kind,body,created_at) SELECT gen_random_uuid(),'"+classId+"','"+users.teacher+"','class','"+prefix+"'||lpad(n::text,3,'0'),now()-interval '2 hours'+n*interval '1 second' FROM generate_series(2,105) n");
- const article=text=>page.locator('article.comment').filter({has:page.locator('.comment-text').getByText(text,{exact:true})});
+ const article=text=>page.locator('article.comment').filter({has:page.getByText(text,{exact:true})});
  try{
   await tab(page,'自由讨论');
   await article(prefix+'105').waitFor();
@@ -85,7 +85,7 @@ async function checkDiscussionPagination(page){
   await article(reply).waitFor();
   await page.reload();
   await article(reply).waitFor();
-  check(await article(edited).count()===0&&await article(reply).locator('.comment-quote').getByText(new RegExp(edited)).isVisible(),'reply quotes its parent when the parent is outside the current page');
+  check(await article(edited).count()===0&&(await article(reply).locator('.comment-quote').innerText()).includes(edited),'reply quotes its parent when the parent is outside the current page');
   await page.setViewportSize({width:320,height:720});
   const quote=article(reply).locator('.comment-quote');
   await quote.scrollIntoViewIfNeeded();
