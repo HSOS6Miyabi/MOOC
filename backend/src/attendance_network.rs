@@ -1,11 +1,12 @@
 use crate::{
     App, auth,
-    domain::{Result, bad, forbidden},
+    domain::{Error, Result, bad, forbidden},
 };
 use axum::{
     Json,
     extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
@@ -22,19 +23,30 @@ pub struct NetworkConfig {
 }
 
 impl NetworkConfig {
-    pub fn from_runtime(settings: &crate::runtime_settings::RuntimeSettings) -> Result<Self> {
+    pub fn from_runtime(
+        settings: &crate::runtime_settings::RuntimeSettings,
+        public_url: &str,
+    ) -> Result<Self> {
         let url = settings.text("ATTENDANCE_NETWORK_URL");
         let key = settings.text("ATTENDANCE_NETWORK_PROXY_SECRET");
-        let parsed = url::Url::parse(&url).map_err(|_| bad("请配置校内考勤地址"))?;
+        if url.trim().is_empty() {
+            return Err(bad("管理员尚未配置校内考勤接口地址"));
+        }
+        if !valid_key(&key) {
+            return Err(bad("管理员尚未正确配置校内考勤代理密钥"));
+        }
+        let parsed = url::Url::parse(&url).map_err(|_| bad("校内考勤接口地址格式无效"))?;
         if !matches!(parsed.scheme(), "http" | "https")
             || parsed.host_str().is_none()
             || !parsed.username().is_empty()
             || parsed.password().is_some()
             || parsed.query().is_some()
             || parsed.fragment().is_some()
-            || !valid_key(&key)
         {
-            return Err(bad("校内考勤配置无效"));
+            return Err(bad("校内考勤接口地址格式无效"));
+        }
+        if public_url.starts_with("https://") && parsed.scheme() != "https" {
+            return Err(bad("校内考勤接口必须使用 HTTPS"));
         }
         Ok(Self {
             url: parsed.to_string(),
@@ -95,7 +107,7 @@ fn keyed_mac(key: &[u8], message: &str) -> Hmac<Sha256> {
     mac
 }
 
-fn ip_claim(key: Uuid, ip: IpAddr) -> String {
+pub(crate) fn ip_claim(key: Uuid, ip: IpAddr) -> String {
     URL_SAFE_NO_PAD.encode(
         keyed_mac(key.as_bytes(), &canonical_ip(ip).to_string())
             .finalize()
@@ -211,17 +223,38 @@ pub async fn preflight(
 #[serde(deny_unknown_fields)]
 pub struct Probe {
     ticket: String,
+    code: Option<String>,
+    position: Option<crate::attendance::Position>,
 }
 
 pub async fn network_proof(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Json(body): Json<Probe>,
-) -> Result<(HeaderMap, Json<Value>)> {
-    let response = cors(&app, &headers)?;
-    let failure = || bad("考勤未通过，请重试或联系教师");
-    let config = NetworkConfig::from_runtime(&crate::runtime_settings::load(&app).await?)
-        .map_err(|_| failure())?;
+    body: std::result::Result<Json<Probe>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let cors_headers = match cors(&app, &headers) {
+        Ok(value) => value,
+        Err(error) => return error.into_response(),
+    };
+    let result = match body {
+        Ok(Json(body)) => accept_campus(&app, &headers, body).await,
+        Err(_) => Err(crate::attendance::student_failure()),
+    };
+    let mut response = match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => Error(error.0, "考勤未通过，请重试或联系教师".into()).into_response(),
+    };
+    response.headers_mut().extend(cors_headers);
+    response
+}
+
+async fn accept_campus(app: &App, headers: &HeaderMap, body: Probe) -> Result<Value> {
+    let failure = crate::attendance::student_failure;
+    let config = NetworkConfig::from_runtime(
+        &crate::runtime_settings::load(app).await?,
+        &app.public_url,
+    )
+    .map_err(|_| failure())?;
     let supplied = headers
         .get("x-smartcourse-attendance-proxy")
         .and_then(|v| v.to_str().ok())
@@ -239,50 +272,18 @@ pub async fn network_proof(
     let now = Utc::now().timestamp();
     if body.ticket.len() <= 256 && config.valid_teacher_ticket(&body.ticket, now) {
         let cidr = format!("{ip}/{}", if ip.is_ipv4() { 16 } else { 64 });
-        return Ok((response, Json(json!({"ip":ip.to_string(),"cidr":cidr}))));
+        return Ok(json!({"ip":ip.to_string(),"cidr":cidr}));
     }
-    if body.ticket.len() != 64 || !body.ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(failure());
-    }
-    let hash = crate::integration::hash(&body.ticket);
-    let mut tx = app.db.begin().await?;
-    let found: Option<(Uuid, Uuid, String, Uuid)> = sqlx::query_as(
-        "SELECT a.id,r.user_id,a.network_cidr,a.network_key FROM attendance_records r
-         JOIN attendance_sessions a ON a.id=r.attendance_id
-         JOIN classes c ON c.id=a.class_id
-         JOIN members m ON m.class_id=a.class_id AND m.user_id=r.user_id
-         JOIN users u ON u.id=r.user_id
-         WHERE r.challenge_hash=$1 AND r.challenge_issued_at>clock_timestamp()-interval '90 seconds'
-         AND a.network_enabled AND a.starts_at<=clock_timestamp() AND a.ends_at>clock_timestamp()
-         AND NOT c.archived AND c.deleted_at IS NULL AND m.role='student' AND m.status='active'
-         AND u.enabled AND NOT r.present AND r.source IS DISTINCT FROM 'manual'
-         AND feature_enabled('attendance',a.class_id)",
+    crate::attendance::campus_submit(
+        app,
+        ip,
+        crate::attendance::Submission {
+            challenge: body.ticket,
+            code: body.code,
+            position: body.position,
+        },
     )
-    .bind(&hash)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let (attendance, user, cidr, key) = found.ok_or_else(failure)?;
-    if !NetworkRange::parse(&cidr).is_some_and(|range| range.contains(ip)) {
-        return Err(failure());
-    }
-    let claimed = ip_claim(key, ip);
-    let result = sqlx::query(
-        "UPDATE attendance_records SET challenge_network_claim=$4,challenge_network_at=clock_timestamp()
-         WHERE attendance_id=$1 AND user_id=$2 AND challenge_hash=$3
-         AND challenge_issued_at>clock_timestamp()-interval '90 seconds'
-         AND NOT present AND source IS DISTINCT FROM 'manual'",
-    )
-    .bind(attendance)
-    .bind(user)
-    .bind(hash)
-    .bind(claimed)
-    .execute(&mut *tx)
-    .await?;
-    if result.rows_affected() != 1 {
-        return Err(failure());
-    }
-    tx.commit().await?;
-    Ok((response, Json(json!({"ok":true}))))
+    .await
 }
 
 pub async fn teacher_probe(
@@ -295,7 +296,10 @@ pub async fn teacher_probe(
     }
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let config = NetworkConfig::from_runtime(&crate::runtime_settings::load(&app).await?)?;
+    let config = NetworkConfig::from_runtime(
+        &crate::runtime_settings::load(&app).await?,
+        &app.public_url,
+    )?;
     Ok(Json(json!({
         "url":config.url,
         "ticket":config.teacher_ticket(Utc::now().timestamp())

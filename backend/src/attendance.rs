@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{FromRow, Postgres, Transaction};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, net::IpAddr, sync::Arc};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -49,6 +49,7 @@ struct Attendance {
     location_enabled: bool,
     network_enabled: bool,
     network_cidr: Option<String>,
+    network_key: Uuid,
     code_secret: String,
     rotation_seconds: i32,
     latitude: Option<f64>,
@@ -291,7 +292,7 @@ async fn create(
     let config = crate::runtime_settings::load_on(&mut *tx).await?;
     let network_cidr = body.network_range()?;
     if body.network_enabled {
-        crate::attendance_network::NetworkConfig::from_runtime(&config)?;
+        crate::attendance_network::NetworkConfig::from_runtime(&config, &app.public_url)?;
     }
     let id = Uuid::new_v4();
     sqlx::query(
@@ -382,7 +383,7 @@ async fn update(
     let network_cidr = body.network_range()?;
     if body.network_enabled {
         let config = crate::runtime_settings::load_on(&mut *tx).await?;
-        crate::attendance_network::NetworkConfig::from_runtime(&config)?;
+        crate::attendance_network::NetworkConfig::from_runtime(&config, &app.public_url)?;
     }
     // Keep the policy associated with this activity stable while rotating its
     // secret whenever the attendance conditions are changed.
@@ -405,7 +406,7 @@ async fn update(
     .bind(network_cidr)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE attendance_records SET challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,challenge_network_claim=NULL,challenge_network_at=NULL WHERE attendance_id=$1")
+    sqlx::query("UPDATE attendance_records SET challenge_hash=NULL,challenge_session_id=NULL,challenge_issued_at=NULL WHERE attendance_id=$1")
         .bind(id).execute(&mut *tx).await?;
     audit(
         &mut tx,
@@ -477,7 +478,7 @@ async fn records(
     let versions: Vec<_> = body.rows.iter().map(|row| row.version).collect();
     let updated = sqlx::query(
         "UPDATE attendance_records r SET present=c.present,source='manual',updated_at=now(),
-         version=r.version+1,challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,challenge_network_claim=NULL,challenge_network_at=NULL
+         version=r.version+1,challenge_hash=NULL,challenge_session_id=NULL,challenge_issued_at=NULL
          FROM unnest($2::uuid[],$3::boolean[],$4::bigint[]) c(user_id,present,version)
          WHERE r.attendance_id=$1 AND r.user_id=c.user_id AND r.version=c.version",
     )
@@ -537,10 +538,8 @@ struct StudentRecord {
     present: bool,
     source: Option<String>,
     challenge_hash: Option<String>,
-    challenge_session_hash: Option<String>,
+    challenge_session_id: Option<Uuid>,
     challenge_issued_at: Option<DateTime<Utc>>,
-    challenge_network_claim: Option<String>,
-    challenge_network_at: Option<DateTime<Utc>>,
     attempts: i32,
     attempt_window: Option<DateTime<Utc>>,
 }
@@ -552,8 +551,8 @@ async fn student_record(
     user: Uuid,
 ) -> Result<StudentRecord> {
     sqlx::query_as(
-        "SELECT r.present,r.source,r.challenge_hash,r.challenge_session_hash,r.challenge_issued_at,
-         r.challenge_network_claim,r.challenge_network_at,r.attempts,r.attempt_window FROM attendance_records r
+        "SELECT r.present,r.source,r.challenge_hash,r.challenge_session_id,r.challenge_issued_at,
+         r.attempts,r.attempt_window FROM attendance_records r
          JOIN members m ON m.user_id=r.user_id AND m.class_id=$1
          JOIN classes c ON c.id=m.class_id JOIN users u ON u.id=m.user_id
          WHERE r.attendance_id=$2 AND r.user_id=$3 AND m.role='student'
@@ -578,7 +577,7 @@ fn attempt_count(r: &StudentRecord, now: DateTime<Utc>) -> i32 {
     }
 }
 
-fn student_failure() -> Error {
+pub(crate) fn student_failure() -> Error {
     bad("考勤未通过，请重试或联系教师")
 }
 
@@ -611,23 +610,24 @@ async fn challenge(
     if attempt_count(&r, now) >= 5 {
         return Err(rate_limit());
     }
+    let session_id = live_session(&app, &headers, user.id).await?;
     let token = secret();
     let network_url = if a.network_enabled {
         let config = crate::runtime_settings::load_on(&mut *tx).await?;
-        let config = crate::attendance_network::NetworkConfig::from_runtime(&config)
+        let config = crate::attendance_network::NetworkConfig::from_runtime(&config, &app.public_url)
             .map_err(|_| student_failure())?;
         Some(config.url)
     } else {
         None
     };
     sqlx::query(
-        "UPDATE attendance_records SET challenge_hash=$3,challenge_session_hash=$4,
-         challenge_issued_at=$5,challenge_network_claim=NULL,challenge_network_at=NULL WHERE attendance_id=$1 AND user_id=$2",
+        "UPDATE attendance_records SET challenge_hash=$3,challenge_session_id=$4,
+         challenge_issued_at=$5 WHERE attendance_id=$1 AND user_id=$2",
     )
     .bind(id)
     .bind(user.id)
     .bind(crate::integration::hash(&token))
-    .bind(crate::integration::hash(auth::session_token(&headers)))
+    .bind(session_id)
     .bind(now)
     .execute(&mut *tx)
     .await?;
@@ -637,7 +637,7 @@ async fn challenge(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Position {
+pub(crate) struct Position {
     latitude: f64,
     longitude: f64,
     accuracy: f64,
@@ -646,10 +646,10 @@ struct Position {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Submission {
-    challenge: String,
-    code: Option<String>,
-    position: Option<Position>,
+pub(crate) struct Submission {
+    pub challenge: String,
+    pub code: Option<String>,
+    pub position: Option<Position>,
 }
 
 fn location_valid(a: &Attendance, p: &Position, issued: DateTime<Utc>, now: DateTime<Utc>) -> bool {
@@ -664,6 +664,15 @@ fn location_valid(a: &Attendance, p: &Position, issued: DateTime<Utc>, now: Date
             if distance_m(lat, lon, p.latitude, p.longitude) <= f64::from(a.radius_m))
 }
 
+async fn live_session(app: &App, headers: &HeaderMap, user: Uuid) -> Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>clock_timestamp()")
+        .bind(auth::session_token(headers))
+        .bind(user)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(student_failure)
+}
+
 async fn submit(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -671,12 +680,82 @@ async fn submit(
     Json(body): Json<Submission>,
 ) -> Result<Json<Value>> {
     let user = browser(&app, &headers, class, false).await?;
+    let session = live_session(&app, &headers, user.id).await?;
+    Ok(Json(
+        record_submission(&app, class, id, user.id, session, None, body).await?,
+    ))
+}
+
+pub(crate) async fn campus_submit(app: &App, ip: IpAddr, body: Submission) -> Result<Value> {
+    if body.challenge.len() != 64 || !body.challenge.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(student_failure());
+    }
+    let hash = crate::integration::hash(&body.challenge);
+    let (class, id, user, session): (Uuid, Uuid, Uuid, Uuid) = sqlx::query_as(
+        "SELECT a.class_id,r.attendance_id,r.user_id,r.challenge_session_id
+         FROM attendance_records r JOIN attendance_sessions a ON a.id=r.attendance_id
+         WHERE r.challenge_hash=$1 AND r.challenge_session_id IS NOT NULL
+         AND a.network_enabled",
+    )
+    .bind(hash)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(student_failure)?;
+    let identity: auth::IdentityWithExam = sqlx::query_as(
+        "SELECT u.id,u.username,u.display_name,u.email,u.student_no,u.department,u.platform_role,u.avatar_asset_id,
+         active_restricted_exam(u.id) AS exam, EXISTS(SELECT 1 FROM mfa_factors f WHERE f.user_id=u.id) AS has_mfa,
+         cardinality(authorization_codes(u.id))>0 AS delegated,s.mfa_verified_at
+         FROM users u JOIN sessions s ON s.user_id=u.id
+         WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>clock_timestamp() AND u.enabled",
+    )
+    .bind(session)
+    .bind(user)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(student_failure)?;
+    if identity.exam.is_some() {
+        return Err(student_failure());
+    }
+    let path = format!("/classes/{class}/attendance/{id}/submit");
+    crate::api::session_policy(app, &identity, &path, &axum::http::Method::POST, false)
+        .await
+        .map_err(|_| student_failure())?;
+    record_submission(app, class, id, user, session, Some(ip), body).await
+}
+
+async fn record_submission(
+    app: &App,
+    class: Uuid,
+    id: Uuid,
+    user: Uuid,
+    session: Uuid,
+    ip: Option<IpAddr>,
+    body: Submission,
+) -> Result<Value> {
     let mut tx = app.db.begin().await?;
     let a = event(&mut tx, class, id, false).await?;
-    let r = student_record(&mut tx, class, id, user.id).await?;
+    let r = student_record(&mut tx, class, id, user).await?;
+    let live: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>clock_timestamp() FOR SHARE",
+    )
+    .bind(session)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let enabled: bool = sqlx::query_scalar("SELECT feature_enabled('attendance',$1)")
+        .bind(class)
+        .fetch_one(&mut *tx)
+        .await?;
+    if live.is_none()
+        || !enabled
+        || auth::restricted_exam_on(&mut tx, user).await?.is_some()
+        || a.network_enabled != ip.is_some()
+    {
+        return Err(student_failure());
+    }
     let now = Utc::now();
     if r.present {
-        return Ok(Json(json!({"present":true})));
+        return Ok(json!({"present":true}));
     }
     if !a.open(now)
         || (!a.code_enabled && !a.location_enabled && !a.network_enabled)
@@ -690,10 +769,9 @@ async fn submit(
     }
     let issued = r.challenge_issued_at.ok_or_else(student_failure)?;
     let challenge_hash = crate::integration::hash(&body.challenge);
-    let session_hash = crate::integration::hash(auth::session_token(&headers));
     if body.challenge.len() != 64
         || r.challenge_hash.as_deref() != Some(challenge_hash.as_str())
-        || r.challenge_session_hash.as_deref() != Some(session_hash.as_str())
+        || r.challenge_session_id != Some(session)
         || now - issued >= Duration::seconds(90)
     {
         return Err(student_failure());
@@ -710,16 +788,19 @@ async fn submit(
             .is_some_and(|p| location_valid(&a, p, issued, now));
     let mut network_valid = !a.network_enabled;
     if a.network_enabled && valid_code && valid_location {
-        if let Some(claim) = r.challenge_network_claim.as_deref().filter(|_| {
-            r.challenge_network_at
-                .is_some_and(|seen| now - seen < Duration::seconds(45))
+        if let Some(ip) = ip.filter(|ip| {
+            a.network_cidr
+                .as_deref()
+                .and_then(crate::attendance_network::NetworkRange::parse)
+                .is_some_and(|range| range.contains(*ip))
         }) {
+            let claim = crate::attendance_network::ip_claim(a.network_key, ip);
             let claimed = sqlx::query(
                 "INSERT INTO attendance_network_claims(attendance_id,user_id,ip_hash)
                  VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
             )
             .bind(id)
-            .bind(user.id)
+            .bind(user)
             .bind(claim)
             .execute(&mut *tx)
             .await?;
@@ -729,14 +810,14 @@ async fn submit(
     let accepted = valid_code && valid_location && network_valid;
     sqlx::query(
         "UPDATE attendance_records SET attempts=$3,attempt_window=$4,
-         challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,challenge_network_claim=NULL,challenge_network_at=NULL,
+         challenge_hash=NULL,challenge_session_id=NULL,challenge_issued_at=NULL,
          present=$5,source=CASE WHEN $5 THEN 'self' ELSE source END,
          updated_at=CASE WHEN $5 THEN $6 ELSE updated_at END,
          version=version+CASE WHEN $5 THEN 1 ELSE 0 END
          WHERE attendance_id=$1 AND user_id=$2",
     )
     .bind(id)
-    .bind(user.id)
+    .bind(user)
     .bind(count + 1)
     .bind(if count == 0 {
         now
@@ -750,7 +831,7 @@ async fn submit(
     if accepted {
         audit(
             &mut tx,
-            user.id,
+            user,
             class,
             "attendance_self_recorded",
             json!({"attendance_id":id}),
@@ -759,7 +840,7 @@ async fn submit(
     } else {
         audit(
             &mut tx,
-            user.id,
+            user,
             class,
             "attendance_self_rejected",
             json!({"attendance_id":id,"reason":if !valid_code {"code"} else if !valid_location {"location"} else {"network"}}),
@@ -770,7 +851,7 @@ async fn submit(
     if !accepted {
         return Err(student_failure());
     }
-    Ok(Json(json!({"present":true})))
+    Ok(json!({"present":true}))
 }
 
 async fn summary(
@@ -804,6 +885,7 @@ mod tests {
             location_enabled: true,
             network_enabled: false,
             network_cidr: None,
+            network_key: Uuid::nil(),
             code_secret: "attendance-test-secret".into(),
             rotation_seconds: 7,
             latitude: Some(35.0),
