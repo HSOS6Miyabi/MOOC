@@ -211,7 +211,9 @@ async function main(){
   const bankId=(await imported.json()).id;
   try{
    await teacher.getByRole('button',{name:'创建作业、实验或考试'}).click();
-   await teacher.getByLabel('从题库添加').selectOption(bankId);
+   await teacher.evaluate(()=>Object.defineProperty(crypto,'randomUUID',{value:undefined,configurable:true}));
+   try{await teacher.getByLabel('从题库添加').selectOption(bankId);}
+   finally{await teacher.evaluate(()=>Reflect.deleteProperty(crypto,'randomUUID'));}
    const importedEditor=teacher.locator('.question-editor').last();
    const option=importedEditor.getByLabel('选项 '+longId,{exact:true});
    for(const width of [320,390]){
@@ -363,8 +365,15 @@ async function main(){
   await teacher.getByText(/分析 \d+ 份有效代码/).waitFor({timeout:60000});
   await snap(teacher,'10-similarity-report',teacher.getByText(/分析 \d+ 份有效代码/));
   await teacher.getByRole('button',{name:'查看作答'}).first().click();
+  const qualityRoute=url=>url.pathname.endsWith('/quality')&&url.searchParams.has('question_id');
+  await teacher.route(qualityRoute,route=>route.fulfill({status:503,json:{error:'审阅状态暂时不可用'}}),{times:1});
   await teacher.getByRole('button',{name:'代码质量审阅'}).click();
   const quality=teacher.locator('.quality-review');
+  await quality.getByRole('alert').filter({hasText:'审阅状态暂时不可用'}).waitFor();
+  check('quality review cannot submit before its history is loaded',await quality.getByRole('button',{name:'提交后台审阅'}).isDisabled());
+  await quality.getByRole('button',{name:'重新读取审阅状态'}).click();
+  await quality.getByLabel('审阅轮次').waitFor();
+  await teacher.waitForFunction(()=>!document.querySelector('.quality-review select')?.disabled);
   await quality.getByLabel('代码正确性满分').fill('44');
   check('invalid review dimension total disables submission',await quality.getByRole('button',{name:'提交后台审阅'}).isDisabled());
   await quality.getByLabel('代码正确性满分').fill('45');
