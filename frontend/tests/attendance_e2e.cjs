@@ -57,21 +57,26 @@ async function pageFor(role,mobile=false,slowList=false){
  const page=await context.newPage();page.setDefaultTimeout(25000);
  page.on('pageerror',error=>errors.push(error.message));
  page.on('dialog',dialog=>void dialog.accept());
- let reads=0;
- const listUrl=origin+'/api/v1'+endpoint;
- if(slowList)await page.route(listUrl,async route=>{
-  if(++reads===1){
-   const response=await route.fetch();
-   await new Promise(resolve=>setTimeout(resolve,6200));
-   await route.fulfill({response});
-  }else await route.continue();
- });
  await page.goto(origin+'/?class='+ids.class+'&tab=attendance');await page.locator('.shell').waitFor();
  await page.getByRole('heading',{name:'课程考勤',exact:true}).waitFor();
  if(slowList){
-  await page.getByText('暂无考勤记录。',{exact:true}).waitFor();
-  assert.equal(reads,1,'initial read must not be aborted by the periodic refresh');
-  await page.unroute(listUrl);
+  const empty=page.getByText('暂无考勤记录。',{exact:true});
+  await empty.waitFor();
+  const listUrl=origin+'/api/v1'+endpoint;
+  let reads=0;
+  const slowRead=async route=>{
+   reads++;
+   const response=await route.fetch();
+   await new Promise(resolve=>setTimeout(resolve,6200));
+   await route.fulfill({response});
+  };
+  await page.route(listUrl,slowRead);
+  try{
+   await page.locator('.attendance-screen').getByRole('button',{name:'刷新',exact:true}).click();
+   await page.getByText('正在读取考勤…',{exact:true}).waitFor();
+   await empty.waitFor();
+   assert.equal(reads,1,'the periodic refresh must not interrupt an outstanding list read');
+  }finally{await page.unroute(listUrl,slowRead);}
  }
  return {page,context};
 }
