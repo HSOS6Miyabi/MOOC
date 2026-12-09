@@ -35,7 +35,8 @@ function MemberClassroom({classroom,userId,admin,onBack,initialTab,initialAssess
  const featureQuery=useModuleFeatures(info.id);
  const featureEnabled=(key:string)=>allows(featureQuery.data,key);
  const tabs=[{id:'content',label:'课程与资料'},{id:'knowledge',label:'课程知识库'},{id:'discussion',label:'自由讨论'},{id:'assessments',label:'作业与考试'},{id:'statistics',label:'学习与成绩统计'},{id:'insights',label:'智慧学情'},{id:'evaluation',label:'多主体评价'},...(manage?[{id:'assistant',label:'AI 助教管理'},{id:'teaching',label:'AI 教师工作台'},{id:'construction',label:'建设指标'},{id:'members',label:'成员与入班'},{id:'settings',label:'教学班设置'}]:[])].filter(item=>['members','settings'].includes(item.id)||featureEnabled(item.id));
- const tab=tabs.some(item=>item.id===requestedTab)?requestedTab:tabs[0]?.id??'';
+ const activeTab=tabs.find(item=>item.id===requestedTab)??(featureQuery.data?tabs[0]:undefined);
+ const tab=activeTab?.id??'';
  useEffect(()=>{if(featureQuery.data&&tab!==requestedTab)setTab(tab);},[featureQuery.data,tab,requestedTab]);
  const [childDirty,setChildDirty]=useState(false),[settingsDraft,setSettingsDraft]=useState<SettingsDraft|null>(null),[settingsBusy,setSettingsBusy]=useState(false);
  const settingsLock=useRef(false),classMutationLock=useRef(false),loadRequests=useRef(new LatestRequest()).current,memberRequests=useRef(new LatestRequest()).current;
