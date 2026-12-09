@@ -553,13 +553,11 @@ async function main(){
  const mockSource={id:'polling-fixture',name:'索引刷新测试',titles:'测试资料',media_type:'text/vtt',state:'ready',ref_count:1,index_kind:'subtitle',has_index:false,index_status:'queued'};
  const queuedPage={items:[mockSource],total:1,summary:{queued:1}};
  const readyPage={items:[{...mockSource,has_index:true,index_status:'ready'}],total:1,summary:{ready:1}};
- let pollRequests=0,releasePoll,notifyPollStarted;
+ let pollRequests=0,releasePoll;
  const pollGate=new Promise(resolve=>{releasePoll=resolve;});
- const pollStarted=new Promise(resolve=>{notifyPollStarted=resolve;});
  const slowKnowledge=async route=>{
   pollRequests++;
   if(pollRequests===1){await route.fulfill({json:queuedPage});return;}
-  notifyPollStarted();
   await pollGate;
   await route.fulfill({json:readyPage}).catch(()=>{});
  };
@@ -567,7 +565,7 @@ async function main(){
  try{
   await knowledgeRefresh.click();
   await p.getByRole('row').filter({hasText:mockSource.name}).getByText('等待处理',{exact:true}).waitFor();
-  await pollStarted;
+  await p.waitForRequest(req=>knowledgeRoute(new URL(req.url()))&&req.method()==='GET',{timeout:15000});
   await p.waitForTimeout(5500);
   check(pollRequests===2,'slow index refresh completes without being superseded by another timer');
   releasePoll();
