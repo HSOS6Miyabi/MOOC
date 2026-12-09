@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {csvText} from '../src/lib/export.ts';
-import {taskStatus,actionable,compareTasks,effectiveEnd,calendarCount,calendarFile,time} from '../src/lib/taskWorkspace.ts';
+import {taskStatus,actionable,compareTasks,sortTasks,effectiveEnd,taskSchedule,nextDeadline,calendarCount,calendarFile,time} from '../src/lib/taskWorkspace.ts';
 
 const now=Date.parse('2026-12-05T04:00:00Z'),at=n=>new Date(now+n*60000).toISOString();
 const task={id:'a',class_id:'c',title:'实验',mode:'lab',published:true,my_role:'student',opens_at:null,closes_at:at(30),allow_late:false,late_until:null,max_attempts:2,evaluation_started:false,attempt_count:0,pending_grading:0,graded_count:0,submitted_count:0,working_count:0,submitted_students:0,working_deadline:null};
@@ -75,4 +75,51 @@ test('calendar event count matches export for deadlines, drafts and invalid date
  assert.equal(calendarCount(tasks,now),5);
  assert.equal(calendarCount(tasks,now),calendarFile(tasks,[],now).count);
  assert.equal(calendarCount(tasks,now+60*60000),0);
+});
+
+test('secure exam window determines availability, deadlines and calendar events',()=>{
+ const secured={...task,mode:'exam',closes_at:at(90),secure_starts_at:at(20),secure_ends_at:at(50),roster_eligible:true};
+ assert.deepEqual(taskSchedule(secured),{start:time(at(20)),close:time(at(50)),end:time(at(50))});
+ assert.equal(taskStatus(secured,now),'upcoming');
+ assert.equal(nextDeadline(secured,now),time(at(20)));
+ assert.equal(taskStatus(secured,time(at(20))),'todo');
+ assert.equal(nextDeadline(secured,time(at(20))),time(at(50)));
+ assert.equal(taskStatus(secured,time(at(50))),'missed');
+ assert.equal(taskStatus({...secured,my_role:'teacher'},time(at(50))),'closed');
+ const calendar=calendarFile([secured],[],now);
+ assert.equal(calendar.count,2);
+ assert(calendar.content.includes('安全考试开始'));
+ assert(calendar.content.includes('安全考试截止'));
+ assert(calendar.content.includes('DTSTART:20261205T042000Z'));
+ assert(calendar.content.includes('DTSTART:20261205T045000Z'));
+ assert(!calendar.content.includes('DTSTART:20261205T053000Z'));
+ const historic={...secured,roster_eligible:false,attempt_count:1,submitted_count:1,graded_count:1};
+ assert.equal(taskStatus(historic,now),'graded');
+ assert.equal(calendarCount([historic],now),0);
+});
+
+test('late submission deadlines respect the secure exam window',()=>{
+ const secured={...task,mode:'exam',closes_at:at(30),allow_late:true,late_until:at(90),secure_starts_at:at(20),secure_ends_at:at(50)};
+ assert.equal(taskStatus(secured,time(at(30))),'late');
+ assert.equal(effectiveEnd(secured),time(at(50)));
+ assert.equal(calendarCount([secured],now),3);
+ const lateOnly={...secured,secure_starts_at:at(40)};
+ assert.equal(taskStatus(lateOnly,now),'upcoming');
+ assert.equal(taskStatus(lateOnly,time(at(40))),'late');
+ const calendar=calendarFile([lateOnly],[],now);
+ assert.equal(calendar.count,2);
+ assert(!calendar.content.includes('DTSTART:20261205T043000Z'));
+ assert(calendar.content.includes('安全考试截止'));
+});
+
+test('large task lists compute date-based sort keys once per task without changing ordering',t=>{
+ const tasks=Array.from({length:512},(_,i)=>({...task,id:String(i),title:['实验','作业','考试'][i%3],opens_at:at(i%7-3),closes_at:at(i%31+1),secure_starts_at:at(i%5),secure_ends_at:at(i%23+7),allow_late:i%2===0,late_until:at(50),working_count:i%11===0?1:0,working_deadline:at(5)}));
+ const original=tasks.map(item=>item.id);
+ const expected=[...tasks].sort((a,b)=>compareTasks(a,b,now)).map(item=>item.id);
+ let parses=0;
+ const parse=Date.parse;
+ t.mock.method(Date,'parse',value=>{parses++;return parse(value);});
+ assert.deepEqual(sortTasks(tasks,now).map(item=>item.id),expected);
+ assert(parses<=12*tasks.length,`expected linear date parsing, got ${parses}`);
+ assert.deepEqual(tasks.map(item=>item.id),original);
 });

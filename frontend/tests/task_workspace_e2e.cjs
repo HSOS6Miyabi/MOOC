@@ -49,6 +49,7 @@ async function snap(page,name,width=1440,height=900){
  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' document width');
  check(await page.evaluate(()=>[...document.querySelectorAll('.task-row button,.task-filters input,.task-filters select,.class-directory-filters input,.class-directory-filters select')].filter(e=>e.getBoundingClientRect().width>0).every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.height>=32;})),name+' visible control bounds');
+ check(await page.evaluate(()=>[...document.querySelectorAll('.task-dates')].every(dates=>{const columns=[...dates.querySelectorAll('dd')].map(value=>value.getBoundingClientRect().left);return columns.every(left=>Math.abs(left-columns[0])<=1);})),name+' aligned task date values');
  if(['02-student-desktop','03-student-mobile','05-teacher-desktop','06-teacher-mobile','07-admin-desktop'].includes(name))check(await page.evaluate(()=>{const r=document.querySelector('.task-row')?.getBoundingClientRect();return !!r&&r.top>=0&&r.top+Math.min(100,r.height)<=innerHeight;}),name+' first task visible in initial viewport');
  await capture(page,name);
  const jpeg=(await page.screenshot({type:'jpeg',quality:48,animations:'disabled'})).toString('base64');
@@ -168,6 +169,16 @@ async function main(){
  const admin=await pageFor('admin');await workspace(admin);
  await row(admin,'班外私有任务').waitFor();
  await snap(admin,'07-admin-desktop');
+ const scheduled=await make('teacher','main','计划安全考试','exam',true,{duration_minutes:30,max_attempts:1000});
+ const secureStart=at(30),secureEnd=at(60);
+ await api('teacher','/assessments/'+scheduled+'/secure','POST',{enabled:true,participants:[users.student],starts_at:secureStart,ends_at:secureEnd});
+ const scheduledTask=(await api('student','/workspace/tasks')).items.find(t=>t.id===scheduled);
+ check(scheduledTask?.roster_eligible===true&&Date.parse(scheduledTask.secure_starts_at)===Date.parse(secureStart)&&Date.parse(scheduledTask.secure_ends_at)===Date.parse(secureEnd),'student task reflects scheduled secure exam window');
+ check(!(await api('other','/workspace/tasks')).items.some(t=>t.id===scheduled),'unlisted student has no actionable secure exam task');
+ const managedTask=(await api('teacher','/workspace/tasks')).items.find(t=>t.id===scheduled);
+ check(managedTask?.roster_eligible===true&&Date.parse(managedTask.secure_ends_at)===Date.parse(secureEnd),'teacher task reflects secure exam window');
+ await api('teacher','/assessments/'+scheduled+'/secure','POST',{enabled:false});
+ check((await api('other','/workspace/tasks')).items.some(t=>t.id===scheduled),'disabling secure exam restores general task visibility');
  // The normal task endpoint must be denied once the secure exam begins.
  const secure=await make('teacher','main','安全考试验证','exam',true,{duration_minutes:30,max_attempts:1});
  await api('teacher','/assessments/'+secure+'/secure','POST',{enabled:true,participants:[users.student],starts_at:at(-1),ends_at:at(30)});

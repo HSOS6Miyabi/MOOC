@@ -137,3 +137,37 @@ test('multipart MFA retries once and refreshes access state when verification is
  assert.equal(calls,3);
  assert.equal(changes(),2);
 });
+
+for(const transport of ['fetch','multipart']){
+ test('cancelling '+transport+' while MFA is pending rejects without waiting for verification',{timeout:5000},async t=>{
+  const changes=accessEvents(t),controller=new AbortController();
+  let release,started;
+  const challenge=new Promise(resolve=>{release=resolve;});
+  const begun=new Promise(resolve=>{started=resolve;});
+  let calls=0;
+  setMfaChallengeHandler(()=>{started();return challenge;});
+  t.after(()=>release());
+  if(transport==='multipart'){
+   const descriptor=Object.getOwnPropertyDescriptor(globalThis,'XMLHttpRequest');
+   Object.defineProperty(globalThis,'XMLHttpRequest',{configurable:true,value:class {
+    upload={};open(){}getResponseHeader(){return 'application/json';}
+    send(){calls++;this.status=428;this.responseText='{"error":"需要身份验证"}';this.onload();}
+   }});
+   t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'XMLHttpRequest',descriptor);else delete globalThis.XMLHttpRequest;});
+   t.mock.method(globalThis,'fetch',async()=>json({mode:'proxy'}));
+  }else t.mock.method(globalThis,'fetch',async()=>{calls++;return json({error:'需要身份验证'},428);});
+  const pending=transport==='multipart'
+   ?upload(new File(['contents'],'sample.txt'),false,()=>{},controller.signal)
+   :request('/classes','POST',{},controller.signal);
+  const rejected=assert.rejects(pending,error=>error.name==='AbortError');
+  await begun;
+  controller.abort();
+  await rejected;
+  assert.equal(calls,1);
+  assert.equal(changes(),0);
+  release();
+  await challenge;
+  await Promise.resolve();
+  assert.equal(calls,1);
+ });
+}
