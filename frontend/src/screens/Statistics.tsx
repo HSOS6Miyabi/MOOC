@@ -70,7 +70,7 @@ export default function Statistics({classId,manage,onDirtyChange,permissions}:{c
   setError('');setExportError('');setPageBusy(false);setExportBusy(false);setAttemptPage(0);setStudentPage(0);setLoading(true);
   try{
    if(tab==='learning'){
-    const params=new URLSearchParams({summary:'true'});
+    const params=new URLSearchParams({summary:'true',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone});
     if(collection)params.set('collection_id',collection);
     if(chapter!==null)params.set('chapter',chapter);
     if(filterSearch.trim())params.set('search',filterSearch.trim());

@@ -108,14 +108,17 @@ function App(){
   setSelected(previous=>previous?.owner_id===value.id?{...previous,owner_name:value.display_name,owner_avatar_asset_id:value.avatar_asset_id}:previous);
   void refresh();
  }
+ const createDirty=creating&&!!(name.trim()||description.trim());
+ function canDismissCreate(){
+  return !createLock.current&&(!createDirty||window.confirm('教学班尚未创建，是否放弃输入的内容？'));
+ }
  function mayLeaveWorkspace(){
-  if(createBusy||stepup)return false;
-  if(creating&&(name.trim()||description.trim())&&!window.confirm('教学班尚未创建，是否放弃输入的内容？'))return false;
+  if(stepup||!canDismissCreate())return false;
   if(!navigationGuards.check())return false;
   if(view==='admin'&&(adminBusy||(adminDirty&&!window.confirm('系统管理中有未保存的修改，是否放弃？'))))return false;
   return !selected||!classroomDirty||window.confirm('教学班中有未保存的修改，是否放弃？');
  }
- useEffect(()=>{if(!(view==='admin'&&(adminDirty||adminBusy))&&!(selected&&classroomDirty)&&!createBusy)return;const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[view,adminDirty,adminBusy,selected?.id,classroomDirty,createBusy]);
+ useEffect(()=>{if(!(view==='admin'&&(adminDirty||adminBusy))&&!(selected&&classroomDirty)&&!createDirty&&!createBusy)return;const guard=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[view,adminDirty,adminBusy,selected?.id,classroomDirty,createDirty,createBusy]);
  function resetPrivateState(){
   setCompletion(null);setCompletionDismissed(false);
   queryClient.removeQueries({predicate:query=>!['auth-options','site-branding'].includes(String(query.queryKey[0]))});
@@ -231,6 +234,7 @@ function App(){
  useEffect(()=>{if(!user&&!loading)void optionsQuery.refetch();},[user,loading]);
  useEffect(()=>{if(!user||exam||mfaPending||completionBlocked||maintenance.mode==='blocked')return;const match=location.pathname.match(/^\/join\/([a-zA-Z0-9-]+)$/);if(!match)return;void request(`/join/${match[1]}`,'POST',{}).then(data=>{setNotice(data.status==='pending'?'入班申请已提交，请等待教师审核。':'已成功加入教学班。');navigate('/',{replace:true});return refresh();}).catch(e=>setError(e.message));},[user?.id,exam,mfaPending,completionBlocked,maintenance.mode,location.pathname,navigate]);
  async function login(e:React.FormEvent){e.preventDefault();if(loginLock.current||logoutBusy||authOptionsPending||authOptionsFailed)return;loginLock.current=true;setLoginBusy(true);setError('');try{if(currentLoginMode==='local'){await request('/auth/local','POST',{username,password});setPassword('');}else if(currentLoginMode==='ldap'&&ldapAvailable){await request(activeLdapSource?`/auth/ldap/${activeLdapSource}`:'/auth/ldap','POST',{username,password});setPassword('');}else{await request('/auth/admin','POST',{token});setToken('');}await refresh(true);}catch(e){setError((e as Error).message);}finally{loginLock.current=false;setLoginBusy(false);}}
+ function cancelCreate(){if(canDismissCreate())dismissCreate();}
  function dismissCreate(){if(createLock.current)return;setCreating(false);setCreateError('');setName('');setDescription('');}
  async function create(e:React.FormEvent){
   e.preventDefault();if(createLock.current)return;
@@ -258,7 +262,7 @@ function App(){
  {siteAllows('assistant')&&!exam&&!route.classId&&view!=='integrations'&&view!=='admin'&&view!=='recycle'&&view!=='notifications'&&<Suspense fallback={null}><AskAI key={user.id} classOptions={classes.filter(c=>c.assistant_enabled!==false)} userId={user.id}/></Suspense>}
  {!exam&&maintenance.mode==='off'&&completion?.mode==='remind'&&completion.needs_email&&!completionDismissed&&<EmailCompletion key={user.id} email={user.email??''} verificationRequired={completion.verification_required} onSaved={()=>void refresh(true)} onDismiss={()=>setCompletionDismissed(true)}/>}
  {stepupDialog}
- {!exam&&creating&&<Modal title="创建教学班" onDismiss={dismissCreate}><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} disabled={createBusy} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><label>教学班介绍<textarea disabled={createBusy} value={description} onChange={e=>setDescription(e.target.value)} rows={4}/></label><ErrorMessage message={createError}/><div className="actions"><button type="button" className="secondary" disabled={createBusy} onClick={dismissCreate}>取消</button><button type="submit" disabled={createBusy||!name.trim()}>{createBusy?'正在创建…':'创建教学班'}</button></div></form></Modal>}</main></div></CurrentAvatarContext.Provider></NavigationGuardContext.Provider>;
+ {!exam&&creating&&<Modal title="创建教学班" onDismiss={cancelCreate}><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} disabled={createBusy} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><label>教学班介绍<textarea disabled={createBusy} value={description} onChange={e=>setDescription(e.target.value)} rows={4}/></label><ErrorMessage message={createError}/><div className="actions"><button type="button" className="secondary" disabled={createBusy} onClick={cancelCreate}>取消</button><button type="submit" disabled={createBusy||!name.trim()}>{createBusy?'正在创建…':'创建教学班'}</button></div></form></Modal>}</main></div></CurrentAvatarContext.Provider></NavigationGuardContext.Provider>;
 }
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }

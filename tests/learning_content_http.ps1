@@ -619,6 +619,19 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $futureLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?collection_id=$collectionId&student_id=$studentAId&from=$futureFrom" -Cookie $teacherCookie
     Assert-Status $futureLearningStatistics 200 'teacher applies a future learning activity time filter'
     Assert-True (@($futureLearningStatistics.Json.activity).Count -eq 0 -and @($futureLearningStatistics.Json.daily).Count -eq 0) 'learning activity time filter excludes events outside the selected period'
+    $historicalEvent = [Guid]::NewGuid()
+    Invoke-DbSql -Sql @"
+INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload,created_at)
+SELECT '$historicalEvent','$classId','$studentAId',id,revision,'{"active_seconds":12}','2000-01-01T18:00:00Z'
+FROM items WHERE id='$videoItemId';
+"@ | Out-Null
+    foreach ($summary in @('true', 'false')) {
+        $historical = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?summary=$summary&student_id=$studentAId&item_id=$videoItemId&until=2000-01-03T00:00:00Z&timezone=Asia%2FShanghai" -Cookie $teacherCookie
+        Assert-Status $historical 200 'teacher reads historical daily learning activity'
+        Assert-True (@($historical.Json.daily).Count -eq 1 -and $historical.Json.daily[0].date -eq '2000-01-02' -and $historical.Json.daily[0].active_seconds -eq 12) 'end date includes older activity on the selected local day'
+    }
+    $unknownZone = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?timezone=Unknown%2FZone" -Cookie $teacherCookie
+    Assert-Status $unknownZone 400 'learning statistics reject an unknown time zone'
     $outsiderLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $outsiderCookie
     Assert-Status $outsiderLearningStatistics 403 'student outside the class cannot read class learning statistics'
 

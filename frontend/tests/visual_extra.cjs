@@ -187,6 +187,11 @@ async function main(){
   const createClass=classDialog.getByRole('button',{name:'创建教学班'});
   check('empty classroom name disables submission',await createClass.isDisabled());
   await classDialog.getByLabel('教学班名称').fill('界面检查教学班');
+  check('an unsaved classroom warns before unloading',await teacher.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))));
+  teacher.once('dialog',dialog=>dialog.dismiss());
+  await teacher.keyboard.press('Escape');
+  check('declining to discard keeps the classroom name',await classDialog.getByLabel('教学班名称').inputValue()==='界面检查教学班');
+  teacher.once('dialog',dialog=>dialog.accept());
   await dialogCheck(teacher,'02-create-class',createClass);
   await openClass(teacher);
   await tab(teacher,'教学班设置');await teacher.getByRole('heading',{name:'教学班设置',exact:true}).waitFor();await snap(teacher,'03-class-settings');

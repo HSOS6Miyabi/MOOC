@@ -162,11 +162,13 @@ pub fn objective_grade(question: &Value, answer: &Value) -> Option<f64> {
                 s
             };
             answer.as_str().is_some_and(|s| {
-                correct
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|x| x.as_str().is_some_and(|x| normalize(x) == normalize(s)))
+                let answer = normalize(s);
+                !answer.is_empty()
+                    && correct
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|x| x.as_str().is_some_and(|x| normalize(x) == answer))
             })
         }
         _ => return None,
@@ -321,6 +323,13 @@ mod tests {
 
         assert_eq!(objective_grade(&question, &json!(" rust ")), Some(4.0));
         assert_eq!(objective_grade(&question, &json!("Python")), Some(0.0));
+
+        let blank_key = json!({"type":"fill","answer":["  ", "Rust"]});
+        assert_eq!(objective_grade(&blank_key, &json!("")), Some(0.0));
+        assert_eq!(objective_grade(&blank_key, &json!("  ")), Some(0.0));
+        assert_eq!(objective_grade(&blank_key, &json!("Rust")), Some(1.0));
+        let exact = json!({"type":"fill","trim":false,"answer":[" "]});
+        assert_eq!(objective_grade(&exact, &json!(" ")), Some(1.0));
     }
 
     #[test]

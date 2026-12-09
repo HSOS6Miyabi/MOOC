@@ -598,6 +598,7 @@ COMMIT;
     Assert-True ($snapshotDeadline -gt [DateTimeOffset]::UtcNow.AddMinutes(19) -and $snapshotDeadline -le $startBefore.AddMinutes(20).AddSeconds(5)) 'attempt deadline reflects configured duration'
     $snapshotResume = Invoke-Api -Method POST -Path "/api/v1/assessments/$snapshotId/start" -Cookie $studentACookie -Origin $AllowedOrigin
     Assert-Status $snapshotResume 200 'student resumes an existing attempt in the same session'
+    Assert-True ($snapshotResume.Json.deadline -eq $snapshotStart.Json.deadline) 'resuming preserves the original deadline'
     Assert-True ($snapshotResume.Json.resumed -eq $true -and $snapshotResume.Json.attempt_id -eq $snapshotAttemptId) 'resume keeps the same attempt and snapshot'
     $otherSessionStart = Invoke-Api -Method POST -Path "/api/v1/assessments/$snapshotId/start" -Cookie $studentAAltCookie -Origin $AllowedOrigin
     Assert-Status $otherSessionStart 409 'single-session examination rejects a second login session'
@@ -609,6 +610,7 @@ COMMIT;
     Assert-Status $teacherSessionReset 200 'teacher can reset an attempt session'
     $snapshotSessionTakeover = Invoke-Api -Method POST -Path "/api/v1/assessments/$snapshotId/start" -Cookie $studentAAltCookie -Origin $AllowedOrigin
     Assert-Status $snapshotSessionTakeover 200 'student can resume after teacher resets the attempt session'
+    Assert-True ($snapshotSessionTakeover.Json.deadline -eq $snapshotStart.Json.deadline) 'resuming preserves the original deadline'
     Assert-True ($snapshotSessionTakeover.Json.resumed -eq $true -and $snapshotSessionTakeover.Json.attempt_id -eq $snapshotAttemptId) 'session reset preserves the existing attempt'
     $snapshotOldSessionDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$snapshotAttemptId" -Cookie $studentACookie
     Assert-Status $snapshotOldSessionDetail 409 'previous session loses edit access after session reset'
@@ -883,7 +885,7 @@ COMMIT;
             type = 'fill'
             prompt = 'Normalized fill grading'
             points = 3
-            answer = @('answer')
+            answer = @('answer', '  ')
             trim = $true
             ignore_case = $true
         },
@@ -931,8 +933,11 @@ COMMIT;
     Assert-Status $manualSecondAttempt 200 'student can start the second permitted homework attempt'
     Assert-True ($manualSecondAttempt.Json.resumed -eq $false -and $manualSecondAttempt.Json.attempt_id -ne $manualAttemptId) 'second permitted attempt receives a new identifier'
     $manualSecondAttemptId = [string]$manualSecondAttempt.Json.attempt_id
-    $manualSecondSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$manualSecondAttemptId/submit" -Cookie $studentBAltCookie -Origin $AllowedOrigin -Body @{}
+    $manualSecondSubmit = Invoke-Api -Method POST -Path "/api/v1/attempts/$manualSecondAttemptId/submit" -Cookie $studentBAltCookie -Origin $AllowedOrigin -Body @{ version = 0; answers = @{ 'manual-fill' = ' ' } }
     Assert-Status $manualSecondSubmit 200 'student submits the second homework attempt'
+    $blankFill = Invoke-Api -Method GET -Path "/api/v1/attempts/$manualSecondAttemptId" -Cookie $teacherCookie
+    Assert-Status $blankFill 200 'teacher reads the second homework grade'
+    Assert-True ($blankFill.Json.grading['manual-fill'].score -eq 0) 'blank lines in the answer key never award credit for an empty response'
     $manualAttemptLimit = Invoke-Api -Method POST -Path "/api/v1/assessments/$manualId/start" -Cookie $studentBCookie -Origin $AllowedOrigin
     Assert-Status $manualAttemptLimit 400 'homework maximum attempt count is enforced'
     $studentBAttempts = Invoke-Api -Method GET -Path "/api/v1/assessments/$manualId/attempts" -Cookie $studentBCookie
@@ -1273,8 +1278,8 @@ COMMIT;
             Start-Sleep -Seconds 1
         }
         Assert-True ($timeoutStatus -eq 'submitted') 'worker automatically submits an expired open-response attempt'
-        $timeoutState = Invoke-DbSql -Sql "SELECT status||'|'||(answers->>'timeout-open')||'|'||(submitted_at IS NOT NULL)::text FROM attempts WHERE id='$timeoutAttemptId';"
-        Assert-True ($timeoutState -eq 'submitted|Saved before the deadline|true') 'automatic timeout submission preserves the saved response and submission time'
+        $timeoutState = Invoke-DbSql -Sql "SELECT status||'|'||(answers->>'timeout-open')||'|'||(submitted_at=deadline)::text FROM attempts WHERE id='$timeoutAttemptId';"
+        Assert-True ($timeoutState -eq 'submitted|Saved before the deadline|true') 'automatic timeout submission preserves the saved response and records the attempt deadline'
         $brokenState = Invoke-DbSql -Sql "SELECT status||'|'||(auto_submit_retry_at>now())::text FROM attempts WHERE id='$brokenAttempt';"
         Assert-True ($brokenState -eq 'working|true') 'a malformed historical attempt is deferred without blocking other submissions'
         Invoke-DbSql -Sql "UPDATE attempts SET questions=(SELECT questions FROM attempts WHERE id='$timeoutAttemptId'),auto_submit_retry_at=now()-interval '1 second' WHERE id='$brokenAttempt';" | Out-Null
