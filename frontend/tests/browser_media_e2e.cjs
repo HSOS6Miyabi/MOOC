@@ -134,7 +134,7 @@ async function main() {
         browserVp9: encodingParameterSummary('browser','libvpx-vp9',31,4,20,'medium','p6'),
         serverNvenc: encodingParameterSummary('server','h264_nvenc',24,2,18,'medium','p7'),
         syncSame: synchronizedTrialTime(4, 10),
-        syncClamp: synchronizedTrialTime(12, 10),
+        syncOutside: synchronizedTrialTime(12, 10),
         syncUnavailable: synchronizedTrialTime(4, Number.NaN),
       };
     });
@@ -146,9 +146,9 @@ async function main() {
       videoUploadPolicies.browserVp9 === '浏览器 · WebM / VP9 · CRF 31 · cpu-used=4' &&
       videoUploadPolicies.serverNvenc === '服务器 · H.264 / NVENC · CQ 18 · preset=p7',
       videoUploadPolicies);
-    check('trial preview synchronization keeps both videos at the same valid time',
+    check('trial preview synchronization uses only the shared video duration',
       videoUploadPolicies.syncSame === 4 &&
-      videoUploadPolicies.syncClamp === 10 &&
+      videoUploadPolicies.syncOutside === null &&
       videoUploadPolicies.syncUnavailable === null,
       videoUploadPolicies);
 
