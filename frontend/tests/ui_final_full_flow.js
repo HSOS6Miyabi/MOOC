@@ -19,6 +19,7 @@ async (sourcePage, capture = async () => {}) => {
   let expectingStudentUploadConnectionReset = false;
   let expectingAnswerRecovery = false;
   let unavailableRevisionUrl = '';
+  const expectedGradeReadFailures = new Map();
 
   for (const role of ['teacher', 'student', 'admin']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -44,6 +45,10 @@ async (sourcePage, capture = async () => {}) => {
       if (role === 'student' && expectingStudentPermissionDenial && message.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') {
         expectedRuntimeErrors.push(text);
       } else if (role === 'teacher' && unavailableRevisionUrl && message.location().url === unavailableRevisionUrl && message.text() === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)') {
+        expectedRuntimeErrors.push(text);
+      } else if (role === 'teacher' && (expectedGradeReadFailures.get(message.location().url) || 0) > 0 && message.text() === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)') {
+        const url = message.location().url;
+        expectedGradeReadFailures.set(url, expectedGradeReadFailures.get(url) - 1);
         expectedRuntimeErrors.push(text);
       } else if (role === 'student' && expectingAnswerRecovery && /\/api\/v1\/attempts\/[^/]+\/answers$/.test(message.location().url) && /ERR_CONNECTION_RESET|status of 409/.test(message.text())) {
         expectedRuntimeErrors.push(text);
@@ -1297,7 +1302,10 @@ async (sourcePage, capture = async () => {}) => {
       if (response.ok()) rejectGradeRead = true;
       return route.fulfill({response});
     }
-    if (req.method() === 'GET' && rejectGradeRead) return route.fulfill({status:503,json:{error:'评分读取暂时不可用'}});
+    if (req.method() === 'GET' && new URL(req.url()).pathname === gradingPath && rejectGradeRead) {
+      expectedGradeReadFailures.set(req.url(), (expectedGradeReadFailures.get(req.url()) || 0) + 1);
+      return route.fulfill({status:503,json:{error:'评分读取暂时不可用'}});
+    }
     return route.continue();
   };
   await teacher.route(gradingRoute, gradingHandler);
