@@ -659,7 +659,7 @@ def main():
     # Legacy server-side multipart uploads retain their original S3 destination.
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": False}, "admin")
     assert begin("legacy.txt", b"abc")["mode"] == "proxy"
-    legacy_data = b"b" * (8 * 1024 * 1024) + b"legacy"
+    legacy_data = b"b" * (16 * 1024 * 1024) + b"legacy"
     legacy = call("/uploads", "POST", {"name": "legacy.txt", "size": len(legacy_data)})
     for position in range(legacy["chunks"]):
         offset = position * legacy["chunk_size"]
@@ -668,6 +668,15 @@ def main():
              headers={"Content-Type": "application/octet-stream"})
     legacy_work = pathlib.Path(os.environ["STORAGE_PATH"]) / "upload-work" / legacy["id"]
     assert legacy_work.is_dir()
+    next(legacy_work.glob("0-*.part")).unlink()
+    next(legacy_work.glob("2-*.part")).write_bytes(b"")
+    call(f"/uploads/{legacy['id']}/complete", "POST", {}, expected=409)
+    assert call(f"/uploads/{legacy['id']}")["received"] == [1]
+    for position in (0, 2):
+        offset = position * legacy["chunk_size"]
+        call(f"/uploads/{legacy['id']}/chunks/{position}", "PUT",
+             data=legacy_data[offset:offset+legacy["chunk_size"]],
+             headers={"Content-Type": "application/octet-stream"})
     (legacy_work / "assembled.txt").write_bytes(b"incomplete previous assembly")
     (legacy_work / "untracked.part").write_bytes(b"interrupted write")
     activate(None)

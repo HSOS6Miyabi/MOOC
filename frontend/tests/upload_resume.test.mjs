@@ -68,6 +68,25 @@ test('resumable upload works when browser storage is disabled',async t=>{
  assert.deepEqual(parts,[8*1024*1024,8*1024*1024,5*1024*1024]);
 });
 
+for(const direct of [false,true]){
+ test((direct?'S3':'local')+' resumes from the number of bytes already stored',async t=>{
+  const uploadKey=await sessionKey(file,direct);
+  storage(t,[[uploadKey,session.id]]);
+  const path='/api/v1/'+(direct?'storage/uploads':'uploads')+'/'+session.id;
+  const progress=[],sent=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+   if(url===path)return json({...session,mode:direct?'s3':undefined,received:[2]});
+   if(url===path+'/complete')return json(asset);
+   if(options.method==='POST'&&url.startsWith(path+'/parts/'))return json({error:'Use proxy upload'},503);
+   if(options.method==='PUT'){sent.push(options.body.size);return json({received:true});}
+   assert.fail('Unexpected request '+url);
+  });
+  assert.deepEqual(await upload(file,false,n=>progress.push(n)),asset);
+  assert.deepEqual(sent,[session.chunk_size,session.chunk_size]);
+  assert.deepEqual([...new Set(progress)],[5/21*100,13/21*100,100]);
+ });
+}
+
 test('expired upload session is replaced without losing a valid new session',async t=>{
  const values=storage(t,[[key,session.id]]);
  t.mock.method(globalThis,'fetch',async(url)=>{
