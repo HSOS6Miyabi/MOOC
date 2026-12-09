@@ -1,3 +1,4 @@
+import './discussion.css';
 import {randomUuid} from '../lib/uuid';
 import UserAvatar,{UserIdentity,UserIdentityText} from './UserAvatar';
 import {retryAssetMedia} from '../lib/assetMedia';
