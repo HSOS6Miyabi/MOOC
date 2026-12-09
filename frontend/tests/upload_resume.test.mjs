@@ -13,6 +13,13 @@ const session={id:'existing',chunks:3,chunk_size:8*1024*1024,received:[]};
 const asset={id:'original-asset',state:'ready'};
 const json=(value,status=200)=>Response.json(value,{status});
 
+test('empty files are reported before creating a session or starting media conversion',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('Unexpected upload request'));
+ for(const name of ['empty.txt','empty.png']){
+  await assert.rejects(upload(new File([],name)),/文件不能为空/);
+ }
+});
+
 function storage(t,initial=[],blocked=false){
  const values=new Map(initial);
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage');

@@ -240,6 +240,8 @@ async function uploadDirect(file:File,lossless:boolean,key:string|null,onProgres
  }
 }
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
+ checkUploadCancelled(signal);
+ if(file.size===0)throw new Error('文件不能为空。');
  const image=/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name);
  const video=/^video\//i.test(file.type)||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
  if(attachmentLimit!==undefined||image||video){

@@ -165,8 +165,14 @@ async fn start(
     if name.len() > 255 || media_type(name).is_none() {
         return Err(bad("文件名或格式无效"));
     }
-    let size = body["size"].as_i64().ok_or(bad("文件大小无效"))?;
-    if !(1..=8 * 1024 * 1024 * 1024).contains(&size) {
+    let size = body["size"]
+        .as_i64()
+        .filter(|size| *size >= 0)
+        .ok_or_else(|| bad("文件大小无效"))?;
+    if size == 0 {
+        return Err(bad("文件不能为空"));
+    }
+    if size > 8 * 1024 * 1024 * 1024 {
         return Err(bad("文件不能超过 8 GiB"));
     }
     let policy = crate::security::load(&app).await?;

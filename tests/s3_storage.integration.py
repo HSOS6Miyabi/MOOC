@@ -660,6 +660,10 @@ def main():
     call("/admin/storage/" + b["id"], "PATCH", {"direct_upload": False}, "admin")
     assert begin("legacy.txt", b"abc")["mode"] == "proxy"
     legacy_data = b"b" * (16 * 1024 * 1024) + b"legacy"
+    for endpoint in ("/uploads", "/storage/uploads"):
+        assert call(endpoint, "POST", {"name": "empty.txt", "size": 0}, expected=400)["error"] == "文件不能为空"
+        assert call(endpoint, "POST", {"name": "invalid.txt", "size": -1}, expected=400)["error"] == "文件大小无效"
+    assert call("/assets", "POST", files={"file": ("empty.txt", b"")}, expected=400)["error"] == "文件不能为空"
     legacy = call("/uploads", "POST", {"name": "legacy.txt", "size": len(legacy_data)})
     for position in range(legacy["chunks"]):
         offset = position * legacy["chunk_size"]

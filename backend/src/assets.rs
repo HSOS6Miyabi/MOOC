@@ -78,6 +78,9 @@ async fn upload(
         )?;
         let mut bytes = Vec::new();
         while let Some(chunk) = field.chunk().await.map_err(|_| bad("读取上传文件失败"))? {
+            if chunk.is_empty() {
+                continue;
+            }
             crate::security::check_scoped_upload(
                 &policy,
                 &user.platform_role,
