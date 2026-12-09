@@ -688,9 +688,7 @@ async fn submit(
     if count >= 5 {
         return Err(rate_limit());
     }
-    let issued = r
-        .challenge_issued_at
-        .ok_or_else(student_failure)?;
+    let issued = r.challenge_issued_at.ok_or_else(student_failure)?;
     let challenge_hash = crate::integration::hash(&body.challenge);
     let session_hash = crate::integration::hash(auth::session_token(&headers));
     if body.challenge.len() != 64

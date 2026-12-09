@@ -57,9 +57,7 @@ impl NetworkConfig {
             return false;
         };
         let mut fields = message.split('|');
-        if fields.next() != Some("teacher")
-            || fields.next().is_none_or(|nonce| nonce.len() != 32)
-        {
+        if fields.next() != Some("teacher") || fields.next().is_none_or(|nonce| nonce.len() != 32) {
             return false;
         }
         let expiry = fields.next().and_then(|value| value.parse::<i64>().ok());
@@ -68,14 +66,18 @@ impl NetworkConfig {
         {
             return false;
         }
-        URL_SAFE_NO_PAD.decode(signature).is_ok_and(|signature| {
-            self.mac(message).verify_slice(&signature).is_ok()
-        })
+        URL_SAFE_NO_PAD
+            .decode(signature)
+            .is_ok_and(|signature| self.mac(message).verify_slice(&signature).is_ok())
     }
 
     fn accepts_proxy(&self, supplied: &str) -> bool {
         self.mac("campus-proxy")
-            .verify_slice(&keyed_mac(supplied.as_bytes(), "campus-proxy").finalize().into_bytes())
+            .verify_slice(
+                &keyed_mac(supplied.as_bytes(), "campus-proxy")
+                    .finalize()
+                    .into_bytes(),
+            )
             .is_ok()
     }
 }
@@ -103,7 +105,10 @@ fn ip_claim(key: Uuid, ip: IpAddr) -> String {
 
 pub fn canonical_ip(ip: IpAddr) -> IpAddr {
     match ip {
-        IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(ip)),
+        IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(ip)),
         other => other,
     }
 }
@@ -137,7 +142,9 @@ impl NetworkRange {
     pub fn contains(self, address: IpAddr) -> bool {
         match (self.ip, canonical_ip(address)) {
             (IpAddr::V4(a), IpAddr::V4(b)) => u32::from(a) == (u32::from(b) & mask32(self.prefix)),
-            (IpAddr::V6(a), IpAddr::V6(b)) => u128::from(a) == (u128::from(b) & mask128(self.prefix)),
+            (IpAddr::V6(a), IpAddr::V6(b)) => {
+                u128::from(a) == (u128::from(b) & mask128(self.prefix))
+            }
             _ => false,
         }
     }
@@ -148,11 +155,19 @@ impl NetworkRange {
 }
 
 fn mask32(prefix: u8) -> u32 {
-    if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) }
+    if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    }
 }
 
 fn mask128(prefix: u8) -> u128 {
-    if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) }
+    if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    }
 }
 
 fn cors(app: &App, headers: &HeaderMap) -> Result<HeaderMap> {
@@ -166,10 +181,22 @@ fn cors(app: &App, headers: &HeaderMap) -> Result<HeaderMap> {
         HeaderValue::from_str(origin).map_err(|_| forbidden())?,
     );
     response.insert("vary", HeaderValue::from_static("Origin"));
-    response.insert("cache-control", HeaderValue::from_static("private, no-store"));
-    response.insert("access-control-allow-methods", HeaderValue::from_static("POST, OPTIONS"));
-    response.insert("access-control-allow-headers", HeaderValue::from_static("Content-Type"));
-    response.insert("access-control-allow-private-network", HeaderValue::from_static("true"));
+    response.insert(
+        "cache-control",
+        HeaderValue::from_static("private, no-store"),
+    );
+    response.insert(
+        "access-control-allow-methods",
+        HeaderValue::from_static("POST, OPTIONS"),
+    );
+    response.insert(
+        "access-control-allow-headers",
+        HeaderValue::from_static("Content-Type"),
+    );
+    response.insert(
+        "access-control-allow-private-network",
+        HeaderValue::from_static("true"),
+    );
     Ok(response)
 }
 
@@ -287,12 +314,22 @@ mod tests {
         assert!(range.contains("::ffff:172.20.52.66".parse().unwrap()));
         assert!(!range.contains("172.21.0.1".parse().unwrap()));
         assert_eq!(
-            NetworkRange::parse("2001:db8::1234/64").unwrap().normalized(),
+            NetworkRange::parse("2001:db8::1234/64")
+                .unwrap()
+                .normalized(),
             "2001:db8::/64"
         );
         assert!(NetworkRange::parse("172.20.1.2/33").is_none());
-        assert!(NetworkRange::parse("::ffff:172.20.1.2/112").unwrap().contains("172.20.0.1".parse().unwrap()));
-        assert!(NetworkRange::parse("0.0.0.0/0").unwrap().contains("172.20.0.1".parse().unwrap()));
+        assert!(
+            NetworkRange::parse("::ffff:172.20.1.2/112")
+                .unwrap()
+                .contains("172.20.0.1".parse().unwrap())
+        );
+        assert!(
+            NetworkRange::parse("0.0.0.0/0")
+                .unwrap()
+                .contains("172.20.0.1".parse().unwrap())
+        );
     }
 
     #[test]
