@@ -641,6 +641,10 @@ VALUES ('default','$disabledProviderId'::uuid),('quality','$qualityProviderId'::
     # Reports are teacher-only, and student requests do not create jobs.
     $teacherView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:TeacherCookie
     Assert-True ($teacherView.Status -eq 200 -and @($teacherView.Json.reports).Count -ge 5) 'teacher can read completed reports'
+    $questionView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality?question_id=q-java" -Cookie $script:TeacherCookie
+    Assert-True ($questionView.Status -eq 200 -and @($questionView.Json.reports).Count -eq @($teacherView.Json.reports).Count -and @($questionView.Json.jobs).Count -gt 0) 'question review returns its reports and jobs'
+    $emptyQuestionView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality?question_id=other-question" -Cookie $script:TeacherCookie
+    Assert-True ($emptyQuestionView.Status -eq 200 -and @($emptyQuestionView.Json.reports).Count -eq 0 -and @($emptyQuestionView.Json.jobs).Count -eq 0) 'question review excludes unrelated reports and jobs'
     $studentView = Invoke-Api -Method GET -Path "/attempts/$($script:AttemptId)/quality" -Cookie $script:StudentCookie
     Assert-True ($studentView.Status -eq 403) 'student cannot read teacher quality reports'
     $jobCountBeforeDeniedRequest = [int](Invoke-TestSql -Sql "SELECT count(*) FROM jobs WHERE kind='quality' AND payload->>'attempt_id'='$($script:AttemptId)';")

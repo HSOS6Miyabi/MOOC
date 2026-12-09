@@ -293,6 +293,21 @@ def run():
         data = call(path)
         student = next(r for r in data[key] if r["id"] == USERS["s2"])
         assert student["attendance_expected"] == 3 and student["attendance_present"] == 2, student
+    gradebook = f"/classes/{CLASS}/gradebook"
+    expected_rows = call(gradebook + "?view=export")["students"]
+    assert len(expected_rows) == 4
+    for offset, expected_row in enumerate(expected_rows):
+        page = call(gradebook + f"?view=page&limit=1&offset={offset}")
+        assert page["total"] == 4 and page["students"] == [expected_row], page
+    filtered = call(gradebook + "?view=page&search=s2&limit=1&offset=0")
+    assert filtered["total"] == 1 and filtered["students"] == [expected_rows[1]], filtered
+    empty = call(gradebook + "?view=page&limit=1&offset=4")
+    assert empty["total"] == 4 and empty["students"] == [], empty
+    open_event = call(BASE, "teacher", "POST", config("Open attendance"))["id"]
+    try:
+        assert call(gradebook + "?view=export")["students"] == expected_rows
+    finally:
+        call(BASE + "/" + open_event, "teacher", "DELETE")
     data = call(f"/classes/{CLASS}/insights", "s2")
     assert [p["id"] for p in data["profiles"]] == [USERS["s2"]]
     now = dt.datetime.now(dt.timezone.utc).date()

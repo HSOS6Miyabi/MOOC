@@ -257,6 +257,27 @@ async function teacherFlow(page){
  assert.equal(await gradebook.getByText('Java 作业',{exact:true}).count(),0);
  await page.getByLabel('活动类型',{exact:true}).selectOption('');
  const download=page.waitForEvent('download');await button(page,'导出 CSV').click();assert.equal((await download).suggestedFilename(),'综合成绩册.csv');
+ await tab(page,'综合成绩').click();
+ const gradeFilters=page.locator('.grade-calculation-filters');
+ await gradeFilters.getByRole('button',{name:'刷新',exact:true}).waitFor();
+ await page.getByRole('region',{name:'综合成绩表'}).waitFor();
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:900});
+  const layout=await gradeFilters.evaluate(el=>{
+   const input=el.querySelector('input').getBoundingClientRect();
+   const [refresh,download]=[...el.querySelectorAll('button')].map(button=>button.getBoundingClientRect());
+   return {input:input.toJSON(),refresh:refresh.toJSON(),download:download.toJSON(),width:el.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth>innerWidth+1};
+  });
+  assert.equal(layout.overflow,false,'grade calculation page overflow at '+width);
+  assert.ok(Math.abs(layout.refresh.bottom-layout.download.bottom)<=1,'grade action buttons align at '+width);
+  if(width===1440)assert.ok(Math.abs(layout.input.bottom-layout.refresh.bottom)<=2,'desktop grade search and actions align');
+  else{
+   assert.ok(layout.input.bottom<=layout.refresh.top,'mobile search occupies its own row');
+   assert.ok(Math.abs(layout.refresh.width-layout.download.width)<=2,'mobile grade actions have equal widths');
+   assert.ok(layout.input.width>=layout.width-2,'mobile grade search spans the filter width');
+  }
+ }
+ await page.setViewportSize({width:1440,height:900});
  await tab(page,'教学班设置').click();await button(page,'保存教学周期及组织机构').waitFor();
  await both(page,'11-class-settings');
  await button(page,'复制教学班').click();const duplicate=dialog(page,'复制教学班');

@@ -19,6 +19,7 @@ async (sourcePage, capture = async () => {}) => {
   let expectingStudentUploadConnectionReset = false;
   let expectingAnswerRecovery = false;
   let unavailableRevisionUrl = '';
+  const expectedGradeReadFailures = new Map();
 
   for (const role of ['teacher', 'student', 'admin']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -44,6 +45,10 @@ async (sourcePage, capture = async () => {}) => {
       if (role === 'student' && expectingStudentPermissionDenial && message.text() === 'Failed to load resource: the server responded with a status of 403 (Forbidden)') {
         expectedRuntimeErrors.push(text);
       } else if (role === 'teacher' && unavailableRevisionUrl && message.location().url === unavailableRevisionUrl && message.text() === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)') {
+        expectedRuntimeErrors.push(text);
+      } else if (role === 'teacher' && (expectedGradeReadFailures.get(message.location().url) || 0) > 0 && message.text() === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)') {
+        const url = message.location().url;
+        expectedGradeReadFailures.set(url, expectedGradeReadFailures.get(url) - 1);
         expectedRuntimeErrors.push(text);
       } else if (role === 'student' && expectingAnswerRecovery && /\/api\/v1\/attempts\/[^/]+\/answers$/.test(message.location().url) && /ERR_CONNECTION_RESET|status of 409/.test(message.text())) {
         expectedRuntimeErrors.push(text);
@@ -1286,11 +1291,38 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.evaluate(()=>{const confirm=window.confirm;window.confirm=()=>{window.confirm=confirm;return false;};});
   await teacher.getByRole('button',{name:'返回列表',exact:true}).click();
   check('canceling navigation preserves unsaved grading changes',await scoreFields.nth(1).inputValue()==='5'&&await feedbackFields.nth(1).inputValue()==='Correct input handling and output transformation.');
-  const gradeOnePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/attempts/${result.ids.homeworkAttemptId}/grade`);
-  await teacher.getByRole('button', { name: '保存本题评分' }).nth(0).click();
-  const gradeOne = await gradeOnePromise;
+  const gradingPath = '/api/v1/attempts/' + result.ids.homeworkAttemptId;
+  const gradingRoute = url => url.pathname === gradingPath || url.pathname === gradingPath + '/grade';
+  let gradeOneWrites = 0, rejectGradeRead = false;
+  const gradingHandler = async route => {
+    const req = route.request();
+    if (req.method() === 'POST' && new URL(req.url()).pathname === gradingPath + '/grade') {
+      gradeOneWrites++;
+      const response = await route.fetch();
+      if (response.ok()) rejectGradeRead = true;
+      return route.fulfill({response});
+    }
+    if (req.method() === 'GET' && new URL(req.url()).pathname === gradingPath && rejectGradeRead) {
+      expectedGradeReadFailures.set(req.url(), (expectedGradeReadFailures.get(req.url()) || 0) + 1);
+      return route.fulfill({status:503,json:{error:'评分读取暂时不可用'}});
+    }
+    return route.continue();
+  };
+  await teacher.route(gradingRoute, gradingHandler);
+  let gradeOne;
+  try {
+    const gradeOnePromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === gradingPath + '/grade');
+    await teacher.getByRole('button', { name: '保存本题评分' }).nth(0).click();
+    gradeOne = await gradeOnePromise;
+    const firstGradeForm = teacher.locator('.manual-grade').nth(0);
+    await firstGradeForm.getByRole('alert').filter({hasText:'评分已保存，但未能刷新评分结果'}).waitFor();
+    check('a committed manual grade retains its submitted score during a read failure', await scoreFields.nth(0).inputValue() === '2' && await scoreFields.nth(0).isDisabled() && await firstGradeForm.getByRole('button',{name:'保存本题评分'}).count() === 0);
+    rejectGradeRead = false;
+    await firstGradeForm.getByRole('button',{name:'重新读取评分'}).click();
+    await teacher.waitForFunction(() => document.body.innerText.includes('评分已保存。'), null, { timeout: 10000 });
+    check('retrying the grade read does not repeat the grading write', gradeOneWrites === 1);
+  } finally { await teacher.unroute(gradingRoute, gradingHandler); }
   const gradeOnePayload = JSON.parse(gradeOne.request().postData() || '{}');
-  await teacher.waitForFunction(() => document.body.innerText.includes('评分已保存。'), null, { timeout: 10000 });
   const secondScoreAfterFirstSave = await scoreFields.nth(1).inputValue();
   const secondCommentAfterFirstSave = await feedbackFields.nth(1).inputValue();
   check('saving question one preserves the unsaved question two edits', secondScoreAfterFirstSave === '5' && secondCommentAfterFirstSave === 'Correct input handling and output transformation.', { secondScoreAfterFirstSave, secondCommentAfterFirstSave });
