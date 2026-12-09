@@ -1,5 +1,6 @@
 """Exercise attendance authorization, timing, position, concurrency and report aggregation."""
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
@@ -19,6 +20,9 @@ TOKENS["second_session"] = uuid.uuid4().hex
 CLASS, OTHER_CLASS = str(uuid.uuid4()), str(uuid.uuid4())
 BASE = f"/classes/{CLASS}/attendance"
 REPORTS = []
+PROXY_KEY = uuid.uuid4().hex + uuid.uuid4().hex
+NETWORK_URL = "https://campus.example.test/attendance"
+FAILURE = "考勤未通过，请重试或联系教师"
 
 
 def sql(statement):
@@ -27,13 +31,13 @@ def sql(statement):
     ).strip()
 
 
-def call(path, who="teacher", method="GET", body=None, expected=200):
+def call(path, who="teacher", method="GET", body=None, expected=200, extra_headers=None):
     request = urllib.request.Request(
         ROOT + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={"Cookie": "smartcourse_session=" + TOKENS[who],
-                 "Origin": ORIGIN, "Content-Type": "application/json"},
+                 "Origin": ORIGIN, "Content-Type": "application/json", **(extra_headers or {})},
     )
     try:
         response = urllib.request.urlopen(request, timeout=30)
@@ -96,6 +100,91 @@ def location(lat=35.0, lon=139.0, accuracy=12.0, observed=None):
 def submit(event, student, token, code=None, pos=None, expected=200):
     return call(event + "/submit", student, "POST",
                 {"challenge": token, "code": code, "position": pos}, expected)
+
+
+def campus(ticket, ip, expected=200, key=PROXY_KEY):
+    return call("/attendance/network-proof", "teacher", "POST", {"ticket": ticket}, expected,
+                {"X-Smartcourse-Attendance-Proxy": key, "X-Smartcourse-Attendance-IP": ip})
+
+
+def verify_network():
+    keys = ("ATTENDANCE_NETWORK_URL", "ATTENDANCE_NETWORK_PROXY_SECRET")
+    saved = sql("SELECT COALESCE((SELECT jsonb_object_agg(k,v) FROM system_settings s "
+                "CROSS JOIN LATERAL jsonb_each(s.value) e(k,v) WHERE s.key='runtime' "
+                "AND k IN ('ATTENDANCE_NETWORK_URL','ATTENDANCE_NETWORK_PROXY_SECRET')),'{}'::jsonb)")
+    try:
+        call("/admin/runtime-settings", "admin", "PATCH",
+             {"values": {"ATTENDANCE_NETWORK_PROXY_SECRET": "short"}}, 400)
+        settings = call("/admin/runtime-settings", "admin", "PATCH",
+                        {"values": {keys[0]: NETWORK_URL, keys[1]: PROXY_KEY}})
+        secret_field = next(f for f in settings["fields"] if f["key"] == keys[1])
+        assert secret_field["value"] is None and secret_field["configured"]
+        teacher = call(BASE + "/network-probe", "teacher", "POST", {})
+        call(BASE + "/network-probe", "s1", "POST", {}, 403)
+        campus(teacher["ticket"], "172.20.52.66", 403, "invalid")
+        found = campus(teacher["ticket"], "172.20.52.66")
+        assert found["ip"] == "172.20.52.66" and found["cidr"] == "172.20.52.66/16"
+
+        payload = {**config("Network only"), "network_enabled": True, "network_cidr": "172.20.52.66/16"}
+        call(BASE, "teacher", "POST", {**payload, "network_cidr": "172.20.52.66/33"}, 400)
+        event = BASE + "/" + call(BASE, "teacher", "POST", payload)["id"]
+        assert call(event)["attendance"]["network_cidr"] == "172.20.0.0/16"
+        visible = next(a for a in call(BASE, "s1")["items"] if a["id"] == event.rsplit("/", 1)[1])
+        assert visible["network_enabled"] and "network_cidr" not in visible
+        assert "network_key" not in json.dumps(call(event))
+        first = call(event + "/challenge", "s1", "POST", {})
+        assert first["network_url"] == NETWORK_URL
+        assert set(first) == {"challenge", "network_url"}
+        assert submit(event, "s1", first["challenge"], expected=400)["error"] == FAILURE
+        first = challenge(event, "s1")
+        assert campus(first, "172.21.1.1", 400)["error"] == FAILURE
+        assert campus(first, "172.20.1.2") == {"ok": True}
+        assert submit(event, "s1", first)["present"]
+
+        # Concurrent students sharing an address cannot both receive attendance credit.
+        tokens = [challenge(event, role) for role in ("s2", "s3")]
+        for ticket in tokens:
+            assert campus(ticket, "172.20.1.3") == {"ok": True}
+        def attempt(pair):
+            role, ticket = pair
+            req = urllib.request.Request(ROOT + event + "/submit", method="POST",
+                data=json.dumps({"challenge": ticket, "code": None, "position": None}).encode(),
+                headers={"Cookie": "smartcourse_session=" + TOKENS[role], "Origin": ORIGIN,
+                         "Content-Type": "application/json"})
+            try:
+                response = urllib.request.urlopen(req, timeout=30)
+            except urllib.error.HTTPError as error:
+                response = error
+            with response:
+                return response.status, json.loads(response.read())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(attempt, zip(("s2", "s3"), tokens)))
+        assert sorted(status for status, _ in outcomes) == [200, 400], outcomes
+        assert all(body == {"present": True} if status == 200 else body["error"] == FAILURE
+                   for status, body in outcomes)
+        assert call(event)["items"] and sum(row["present"] for row in call(event)["items"]) == 2
+
+        combined = {**config("All methods", code=True, location=True), "network_enabled": True,
+                    "network_cidr": "172.20.0.0/16"}
+        event2 = BASE + "/" + call(BASE, "teacher", "POST", combined)["id"]
+        event2_id = event2.rsplit("/", 1)[1]
+        sql(f"UPDATE attendance_sessions SET rotation_seconds=120,radius_m=100,max_accuracy_m=50 "
+            f"WHERE id='{event2_id}'")
+        ticket = challenge(event2, "s4")
+        assert campus(ticket, "172.20.1.2") == {"ok": True}
+        assert submit(event2, "s4", ticket, call(event2 + "/code")["code"], location())["present"]
+        assert sql(f"SELECT count(*) FROM attendance_network_claims WHERE attendance_id='{event2_id}'") == "1"
+        sql(f"UPDATE attendance_sessions SET ends_at=now()-interval '1 second' WHERE id='{event2_id}'")
+        assert call(event2 + "/challenge", "s1", "POST", {}, 400)["error"] == FAILURE
+        rows = call(event2)["items"]
+        row = next(r for r in rows if r["id"] == USERS["s1"])
+        call(event2 + "/records", "teacher", "POST", {"rows": [{"user_id": row["id"], "present": True, "version": row["version"]}]})
+        assert next(r for r in call(event2)["items"] if r["id"] == USERS["s1"])["present"]
+        print("PASS campus configuration, CIDR normalization, IP uniqueness, combination and time window", flush=True)
+    finally:
+        quoted = saved.replace("'", "''")
+        sql("UPDATE system_settings SET value=(value-'ATTENDANCE_NETWORK_URL'-"
+            f"'ATTENDANCE_NETWORK_PROXY_SECRET')||'{quoted}'::jsonb WHERE key='runtime'")
 
 
 def run():
@@ -213,6 +302,7 @@ def run():
     assert sum(r["attendance_present"] for r in payload["daily"]) == 4
     assert next(r for r in payload["attendance_students"] if r["user_id"] == USERS["s2"])["attendance_present"] == 2
     print("PASS attendance CRUD, authorization, rotation, location, replay protection, rate limit and analytics", flush=True)
+    verify_network()
 
 
 if __name__ == "__main__":

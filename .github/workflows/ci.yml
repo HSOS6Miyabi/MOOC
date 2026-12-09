@@ -742,6 +742,8 @@ jobs:
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
           SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+          SMARTCOURSE_ATTENDANCE_BACKEND: http://127.0.0.1:18314
         run: node frontend/tests/attendance_e2e.cjs
       - name: Verify site branding and image safety
         env:
