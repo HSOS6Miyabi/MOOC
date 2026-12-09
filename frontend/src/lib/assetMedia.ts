@@ -18,3 +18,9 @@ export function assetHtml(html:string):string {
  }
  return template.innerHTML;
 }
+
+export function mediaRetryPosition(previous:number|null,media:Pick<HTMLVideoElement,'currentTime'|'readyState'>):number|null{
+ if(previous!==null)return previous;
+ const {currentTime,readyState}=media;
+ return Number.isFinite(currentTime)&&currentTime>=0&&(readyState>0||currentTime>0)?currentTime:null;
+}

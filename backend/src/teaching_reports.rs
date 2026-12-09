@@ -229,15 +229,15 @@ async fn detail(
     }
     users.sort_unstable();
     users.dedup();
-    let avatars: Value = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id),'{}'::jsonb) FROM users WHERE id=ANY($1) AND avatar_asset_id IS NOT NULL")
-        .bind(&users)
-        .fetch_one(&app.db)
-        .await?;
+    let (avatars, usernames): (Value, Value) = sqlx::query_as(
+        "SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id) FILTER (WHERE avatar_asset_id IS NOT NULL),'{}'::jsonb),
+                COALESCE(jsonb_object_agg(id::text,username),'{}'::jsonb)
+         FROM users WHERE id=ANY($1)",
+    )
+    .bind(&users)
+    .fetch_one(&app.db)
+    .await?;
     row["avatar_assets"] = avatars;
-    let usernames: Value = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,username),'{}'::jsonb) FROM users WHERE id=ANY($1)")
-        .bind(&users)
-        .fetch_one(&app.db)
-        .await?;
     row["usernames"] = usernames;
     Ok(Json(row))
 }
