@@ -255,6 +255,8 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 
 `DELETE /api/v1/course-templates/{id}` 仅供模板所有者和系统管理员永久删除已归档模板，返回 `{"ok":true}`。已创建的教学班保持不变。
 
+`GET /api/v1/classes/{id}/comments` 默认按评论发布时间及编号升序分页，支持 `offset` 和 `limit`（每页最多 200 条）。传入 `newest=true` 时按降序返回；当 `more` 为 `true` 时，使用 `next_before.time` 和 `next_before.id` 分别作为下一次请求的 `before_time` 和 `before_id`，读取更早的评论。指定 `comment_id` 可查询当前讨论区内的单条评论。回复记录的 `parent` 字段包含被回复评论的作者、正文摘要及删除状态；已删除评论的摘要为空。
+
 `PATCH /api/v1/classes/{id}/comments/{comment}` 省略 `body` 或 `images` 时保留对应字段，显式传入空附件数组时移除附件。修改正文与附件时仅对新增附件应用当前上传限制；删除或恢复评论使用单独的 `deleted` 布尔字段。
 
 ### AI 思考强度与推理内容
