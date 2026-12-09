@@ -15,20 +15,26 @@ function context(output:HTMLCanvasElement){
 }
 export async function fitAvif(width:number,height:number,maximum:number,preferLossless:boolean,encode:(quality:number,lossless?:boolean)=>Promise<Blob>,resize:(width:number,height:number)=>void,signal?:AbortSignal):Promise<Blob>{
  if(!Number.isSafeInteger(maximum)||maximum<1)throw new Error('附件大小限制无效。');
+ const encodeChecked=async(quality:number,lossless=false)=>{
+  abort(signal);
+  const result=await encode(quality,lossless);
+  abort(signal);
+  return result;
+ };
  for(let scale=0;scale<10;scale++){
   abort(signal);
   resize(width,height);
   if(preferLossless&&scale===0){
-   const lossless=await encode(100,true);
+   const lossless=await encodeChecked(100,true);
    if(lossless.size<=maximum)return lossless;
   }
-  const high=await encode(95);
+  const high=await encodeChecked(95);
   if(high.size<=maximum)return high;
-  const low=await encode(25);
+  const low=await encodeChecked(25);
   if(low.size<=maximum){
    let best=low,lo=25,hi=95;
    while(hi-lo>5){
-    const middle=Math.floor((lo+hi)/2),candidate=await encode(middle);
+    const middle=Math.floor((lo+hi)/2),candidate=await encodeChecked(middle);
     if(candidate.size<=maximum){lo=middle;best=candidate;}else hi=middle;
    }
    return best;
@@ -74,16 +80,17 @@ export async function compressImage(file:File,maximum:number,preferLossless=fals
  abort(signal);
  const limit=Math.min(maximum,imageLimit);
  const bitmap=await createImageBitmap(file);
- const [width,height]=dimensions(bitmap.width,bitmap.height,maxDimension);
- const output=canvas(width,height);
+ let output:HTMLCanvasElement|undefined;
  try{
   abort(signal);
+  const [width,height]=dimensions(bitmap.width,bitmap.height,maxDimension);
   if(file.type==='image/avif'&&/\.avif$/i.test(file.name)&&file.size<=limit&&width===bitmap.width&&height===bitmap.height)return file;
+  output=canvas(width,height);
   context(output).drawImage(bitmap,0,0,width,height);
   const blob=await encodeCanvasAvif(output,limit,preferLossless,signal);
   abort(signal);
   return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.avif',{type:'image/avif',lastModified:file.lastModified});
- }finally{bitmap.close();output.width=output.height=0;}
+ }finally{bitmap.close();if(output)output.width=output.height=0;}
 }
 export async function prepareMedia(file:File,maximum:number,preferLossless=false,signal?:AbortSignal,onProgress?:(value:number)=>void):Promise<File>{
  abort(signal);
