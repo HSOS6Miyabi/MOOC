@@ -92,7 +92,7 @@ async fn validate_scope(app: &App, class: Option<Uuid>, zone: &str) -> Result<()
 
 async fn schedules(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('class_name',c.name,'due',c.deleted_at IS NULL AND (s.next_end::timestamp AT TIME ZONE s.time_zone)<=now()) FROM teaching_report_schedules s LEFT JOIN classes c ON c.id=s.class_id ORDER BY s.created_at DESC,s.id")
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('class_name',c.name,'completed',s.period='semester' AND EXISTS(SELECT 1 FROM teaching_reports r WHERE r.schedule_id=s.id),'due',s.enabled AND (s.class_id IS NULL OR (c.id IS NOT NULL AND c.deleted_at IS NULL)) AND (s.next_end::timestamp AT TIME ZONE s.time_zone)<=now()) FROM teaching_report_schedules s LEFT JOIN classes c ON c.id=s.class_id ORDER BY s.created_at DESC,s.id")
         .fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }

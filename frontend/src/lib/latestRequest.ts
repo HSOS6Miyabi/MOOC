@@ -53,18 +53,27 @@ export function resolveRoster(text: string, members: StudentIdentity[]) {
 /** Coalesce concurrent flushes and drain pending changes with one writer. */
 export class SerialFlush {
   private pending: Promise<void> | null = null;
+  private requested = false;
 
   get active(): boolean {
     return this.pending !== null;
   }
 
   flush(writeNext: () => Promise<boolean>): Promise<void> {
-    if (this.pending) return this.pending;
-    const work = Promise.resolve().then(async () => {
-      while (await writeNext()) { /* Continue until all changes are saved. */ }
-    });
-    const pending = work.finally(() => {
-      if (this.pending === pending) this.pending = null;
+    if (this.pending) {
+      this.requested = true;
+      return this.pending;
+    }
+    const pending = Promise.resolve().then(async () => {
+      try {
+        do {
+          this.requested = false;
+          if (!await writeNext() && !this.requested) break;
+        } while (true);
+      } finally {
+        this.pending = null;
+        this.requested = false;
+      }
     });
     this.pending = pending;
     return pending;
