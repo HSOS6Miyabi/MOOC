@@ -39,7 +39,7 @@ WITH refs AS (
     LEFT JOIN asset_subtitle_text st ON st.asset_id=a.id
     LEFT JOIN LATERAL (SELECT id,status,error,tries,updated_at FROM jobs WHERE kind='knowledge_index' AND payload->>'asset_id'=a.id::text ORDER BY (status IN ('queued','running')) DESC,updated_at DESC,id DESC LIMIT 1) j ON true
     WHERE a.recycle_at IS NULL
-), indexed AS (
+), indexed AS MATERIALIZED (
     SELECT *,CASE WHEN index_kind='unsupported' THEN 'unsupported'
         WHEN state<>'ready' THEN 'source_unavailable'
         WHEN job_status IN ('queued','running','failed','cancelled') THEN job_status
@@ -90,17 +90,29 @@ async fn list(
     {
         return Err(bad("索引查询条件无效"));
     }
-    let filter = "FROM indexed WHERE ($1='' OR index_status=$1) AND strpos(lower(concat_ws(' ',id::text,name,titles,media_type)),lower($2))>0";
-    let total: i64 = sqlx::query_scalar(&format!("{SOURCES} SELECT count(*) {filter}"))
-        .bind(&status)
-        .bind(&search)
-        .fetch_one(&app.db)
-        .await?;
-    let items: Vec<Value> = sqlx::query_scalar(&format!("{SOURCES} SELECT to_jsonb(indexed) {filter} ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET $3"))
-        .bind(status).bind(search).bind((page-1)*50).fetch_all(&app.db).await?;
-    let summary: Value = sqlx::query_scalar(&format!("{SOURCES} SELECT COALESCE(jsonb_object_agg(index_status,n),'{{}}'::jsonb) FROM (SELECT index_status,count(*) n FROM indexed GROUP BY index_status) s"))
-        .fetch_one(&app.db).await?;
-    Ok(Json(json!({"items":items,"total":total,"summary":summary})))
+    let result: Value = sqlx::query_scalar(&format!(
+        "{SOURCES}, filtered AS (
+            SELECT * FROM indexed WHERE ($1='' OR index_status=$1)
+              AND strpos(lower(concat_ws(' ',id::text,name,titles,media_type)),lower($2))>0
+        )
+        SELECT jsonb_build_object(
+            'total',(SELECT count(*) FROM filtered),
+            'items',COALESCE((
+                SELECT jsonb_agg(to_jsonb(p) ORDER BY p.created_at DESC,p.id DESC)
+                FROM (SELECT * FROM filtered ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET $3) p
+            ),'[]'::jsonb),
+            'summary',COALESCE((
+                SELECT jsonb_object_agg(index_status,n)
+                FROM (SELECT index_status,count(*) n FROM indexed GROUP BY index_status) s
+            ),'{{}}'::jsonb)
+        )"
+    ))
+    .bind(status)
+    .bind(search)
+    .bind((page - 1) * 50)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]

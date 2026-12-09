@@ -16,7 +16,7 @@ export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canW
  const [category,setCategory]=useState(''),[page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
  const [data,setData]=useState<Catalog|null>(null),[draft,setDraft]=useState<Draft|null>(null),[view,setView]=useState<Draft|null>(null);
  const [enable,setEnable]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[plain,setPlain]=useState(false);
- const [to,setTo]=useState(''),[smtpAvailable,setSmtpAvailable]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [to,setTo]=useState(''),[smtpAvailable,setSmtpAvailable]=useState(false),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const dirty=!!draft;
  const smtpReady=smtpEnabled??smtpAvailable;
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
@@ -29,9 +29,9 @@ export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canW
  },[mail,canWrite,smtpEnabled]);
  useEffect(()=>{
   const c=new AbortController();
-  setLoading(true);setError('');
+  setLoading(true);setLoadError('');
   const q=new URLSearchParams({family,page:String(page)});if(category)q.set('category',category);
-  void request<Catalog>(('/admin/templates?'+q) as ApiRequestPath,'GET',undefined,c.signal).then(v=>{if(!c.signal.aborted)setData(v);}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
+  void request<Catalog>(('/admin/templates?'+q) as ApiRequestPath,'GET',undefined,c.signal).then(v=>{if(!c.signal.aborted)setData(v);}).catch(e=>{if(!c.signal.aborted){setData(null);setLoadError((e as Error).message);}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
   return()=>c.abort();
  },[family,category,page,refresh]);
  async function act(fn:()=>Promise<void>){
@@ -60,15 +60,17 @@ export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canW
   setDraft(null);setView(null);setError('');
  }
  const dialogTitle=preview?'邮件效果预览':draft?'编辑新版本':'模板内容';
- const available=!!data&&!loading&&!busy;
+ const available=!!data&&!loading&&!busy&&!loadError;
  return <>
   <Panel title={mail?'邮件通知模板':'提示词模板管理'}>
    <p className="muted">{mail?'按通知类型配置邮件主题及正文，支持 HTML 与纯文本两种格式。':'按业务分类管理机构附加提示词。系统权限、学术诚信检查及输出格式要求始终有效。'}</p>
+   <ErrorMessage message={loadError}/>
+   {loadError&&<button type="button" className="secondary" disabled={loading||busy} onClick={()=>setRefresh(n=>n+1)}>重新加载模板</button>}
    {!draft&&!preview&&!view&&<ErrorMessage message={error}/>}
    {notice&&<p className="notice" role="status">{notice}</p>}
    <div className="section-actions">
     <label>模板分类<select value={category||data?.category||''} disabled={!available} onChange={e=>{setCategory(e.target.value);setPage(1);setData(null);setNotice('');}}>{data?.categories.map(v=><option key={v.key} value={v.key}>{v.label}</option>)}</select></label>
-    <div><strong>{data?data.active_version==null?'当前使用系统默认模板':'当前使用版本 '+data.active_version:'正在读取模板…'}</strong>{data?.active_template&&<small className="muted" style={{display:'block'}}>{data.active_template.name}</small>}</div>
+    <div><strong>{data?data.active_version==null?'当前使用系统默认模板':'当前使用版本 '+data.active_version:loadError?'模板读取失败':'正在读取模板…'}</strong>{data?.active_template&&<small className="muted" style={{display:'block'}}>{data.active_template.name}</small>}</div>
    </div>
    {data&&<>
     <div className="actions">

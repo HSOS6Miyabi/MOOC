@@ -512,13 +512,27 @@ async function main(){
  check(callDialog.x>=0&&callDialog.x+callDialog.width<=320,'AI call detail fits 320px');
  await p.getByRole('button',{name:'关闭详情',exact:true}).click();
  await p.setViewportSize({width:1440,height:900});
+ const templateRoute=url=>url.pathname==='/api/v1/admin/templates';
+ const rejectTemplate=route=>route.request().method()==='GET'
+  ?route.fulfill({status:503,json:{error:'模板列表暂不可用'}}):route.fallback();
+ await p.route(templateRoute,rejectTemplate);
  await tab(p,'提示词模板');
+ await p.getByText('模板列表暂不可用',{exact:true}).waitFor();
+ check(await p.getByRole('button',{name:'创建新版本',exact:true}).count()===0,'template actions are unavailable when the first read fails');
+ await p.unroute(templateRoute,rejectTemplate);
+ await p.getByRole('button',{name:'重新加载模板',exact:true}).click();
  await p.getByRole('button',{name:'创建新版本',exact:true}).click();
  await p.getByLabel('模板名称',{exact:true}).fill('浏览器测试 '+suffix);
  await p.getByLabel('附加提示词',{exact:true}).fill('使用清晰的教学示例。');
  await p.getByLabel('保存后立即启用',{exact:true}).check();
  await snap(p,'15-prompt-template-editor');
+ await p.route(templateRoute,rejectTemplate);
  await p.getByRole('button',{name:'保存版本',exact:true}).click();
+ await p.getByText('模板列表暂不可用',{exact:true}).waitFor();
+ check(await p.getByRole('button',{name:'创建新版本',exact:true}).count()===0,'failed refresh does not expose stale template actions');
+ check(await p.getByText(/已保存版本 /).count()===1,'successful save remains visible after a refresh failure');
+ await p.unroute(templateRoute,rejectTemplate);
+ await p.getByRole('button',{name:'重新加载模板',exact:true}).click();
  await p.getByText(/当前使用版本 /).waitFor();
  await p.getByRole('button',{name:'恢复系统默认',exact:true}).click();
  await p.getByText('当前使用系统默认模板',{exact:true}).waitFor();
@@ -535,6 +549,33 @@ async function main(){
  await p.unroute(knowledgeRoute,rejectKnowledge);
  await p.getByRole('button',{name:'刷新',exact:true}).click();
  await p.getByText('知识库查询暂不可用',{exact:true}).waitFor({state:'detached'});
+ const knowledgeRefresh=p.getByRole('button',{name:'刷新',exact:true});
+ const mockSource={id:'polling-fixture',name:'索引刷新测试',titles:'测试资料',media_type:'text/vtt',state:'ready',ref_count:1,index_kind:'subtitle',has_index:false,index_status:'queued'};
+ const queuedPage={items:[mockSource],total:1,summary:{queued:1}};
+ const readyPage={items:[{...mockSource,has_index:true,index_status:'ready'}],total:1,summary:{ready:1}};
+ let pollRequests=0,releasePoll,notifyPollStarted;
+ const pollGate=new Promise(resolve=>{releasePoll=resolve;});
+ const pollStarted=new Promise(resolve=>{notifyPollStarted=resolve;});
+ const slowKnowledge=async route=>{
+  pollRequests++;
+  if(pollRequests===1){await route.fulfill({json:queuedPage});return;}
+  notifyPollStarted();
+  await pollGate;
+  await route.fulfill({json:readyPage}).catch(()=>{});
+ };
+ await p.route(knowledgeRoute,slowKnowledge);
+ try{
+  await knowledgeRefresh.click();
+  await p.getByRole('row').filter({hasText:mockSource.name}).getByText('等待处理',{exact:true}).waitFor();
+  await pollStarted;
+  await p.waitForTimeout(5500);
+  check(pollRequests===2,'slow index refresh completes without being superseded by another timer');
+  releasePoll();
+  await p.getByRole('row').filter({hasText:mockSource.name}).getByText('已索引',{exact:true}).waitFor();
+ }finally{
+  releasePoll();
+  await p.unroute(knowledgeRoute,slowKnowledge);
+ }
  await tab(p,'Dify 知识库');
  await p.getByRole('heading',{name:'Dify 知识库状态',exact:true}).waitFor();
  await snap(p,'17-dify-knowledge-index');
