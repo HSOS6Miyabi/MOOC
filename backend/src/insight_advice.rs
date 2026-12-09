@@ -28,6 +28,11 @@ fn measures(kind: &str) -> [Measure; 2] {
             "安排个别辅导，和学生共同分析已评分作答中的错误。",
             "复查后续已评分任务的得分率。",
         ),
+        "attendance" => (
+            "核实缺勤记录及原因，帮助学生制定后续出勤计划。",
+            "与学生讨论到课困难，约定可行的课堂参与安排。",
+            "复查后续已结束考勤的出勤情况。",
+        ),
         "missed" => (
             "核实缺交情况，确认可补交的任务和提交时间。",
             "与学生逐项梳理待完成的作业或实验，约定提交安排。",
@@ -100,6 +105,7 @@ fn label(kind: &str) -> (&'static str, &'static str) {
         "completion" => ("课程完成率", "%"),
         "activity" => ("有效学习时长", "分钟"),
         "grade" => ("已评分得分率", "%"),
+        "attendance" => ("出勤率", "%"),
         "missed" => ("缺交任务数", "项"),
         "topic" => ("薄弱知识点最低得分率", "%"),
         _ => unreachable!("diagnoses only returns known risk kinds"),

@@ -65,13 +65,6 @@ pub fn public_config(config: &Value) -> Value {
                 "closes_at",
                 "duration_minutes",
                 "max_attempts",
-                "shuffle_questions",
-                "shuffle_options",
-                "single_session",
-                "disable_copy_paste",
-                "require_fullscreen",
-                "restrict_browser",
-                "random_count",
                 "score_policy",
                 "release_scores",
                 "answer_release_at",
@@ -82,6 +75,23 @@ pub fn public_config(config: &Value) -> Value {
         });
     }
     config
+}
+
+fn public_attempt_config(config: &Value, working: bool) -> Value {
+    let mut visible = public_config(config);
+    if working {
+        for key in [
+            "single_session",
+            "disable_copy_paste",
+            "require_fullscreen",
+            "restrict_browser",
+        ] {
+            if let Some(value) = config.get(key) {
+                visible[key] = value.clone();
+            }
+        }
+    }
+    visible
 }
 
 pub fn timestamp(config: &Value, key: &str) -> Result<Option<DateTime<Utc>>> {
@@ -1100,7 +1110,7 @@ async fn start(
             tx.commit().await?;
             return Err(Error(
                 StatusCode::CONFLICT,
-                "已有其他登录会话正在作答，请联系教师恢复会话".into(),
+                "暂时无法进入作答，请联系教师".into(),
             ));
         }
         return Ok(Json(
@@ -1168,9 +1178,7 @@ async fn start(
         .fetch_one(&mut *tx)
         .await?;
         if overlap {
-            return Err(bad(
-                "本次作答时间与其他安全考试冲突，请联系教师调整考试安排",
-            ));
+            return Err(bad("暂时无法开始作答，请联系教师"));
         }
     }
     let attempt = Uuid::new_v4();
@@ -1212,7 +1220,7 @@ fn check_bound_session(
     if required && row.get::<String, _>("session_token") != session_token(headers) {
         return Err(Error(
             StatusCode::CONFLICT,
-            "当前会话没有这次作答的编辑权限".into(),
+            "暂时无法继续作答，请联系教师".into(),
         ));
     }
     Ok(())
@@ -1295,7 +1303,7 @@ async fn attempt_access(
                 .await?;
             return Err(Error(
                 StatusCode::CONFLICT,
-                "当前会话没有这次作答的编辑权限".into(),
+                "暂时无法继续作答，请联系教师".into(),
             ));
         }
     }
@@ -1476,7 +1484,7 @@ async fn attempt_detail(
         None
     };
     Ok(Json(
-        json!({"id":id,"student":student,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_config(&config)},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
+        json!({"id":id,"student":student,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_attempt_config(&config,status=="working")},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
 }
 
@@ -2063,7 +2071,7 @@ async fn run(
         .find(|q| q["id"] == key && q["type"] == "java")
         .ok_or(bad("编程题不存在"))?;
     if row.get::<String, _>("mode") == "exam" && has_private_dependencies(question) {
-        return Err(bad("此编程题包含教师专用源码，仅在正式判题时使用"));
+        return Err(bad("当前题目不支持在线运行"));
     }
     validate_files(&body["files"])?;
     let stdin = body["stdin"].as_str().unwrap_or("");

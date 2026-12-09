@@ -87,7 +87,7 @@ async fn gradebook(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
     let (search, offset, limit) = query.parameters()?;
-    let result = sqlx::query_scalar("SELECT class_gradebook($1,$2,$3,$4)")
+    let result = sqlx::query_scalar(include_str!("attendance_gradebook.sql"))
         .bind(class)
         .bind(search)
         .bind(offset)

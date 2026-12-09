@@ -42,6 +42,8 @@ struct Rules {
     min_completion_pct: u32,
     min_activity_minutes: u32,
     min_grade_pct: u32,
+    #[serde(default)]
+    min_attendance_pct: u32,
     missed_threshold: u32,
     min_topic_samples: u32,
     min_topic_pct: u32,
@@ -58,6 +60,7 @@ impl Default for Rules {
             min_completion_pct: 60,
             min_activity_minutes: 0,
             min_grade_pct: 60,
+            min_attendance_pct: 0,
             missed_threshold: 1,
             min_topic_samples: 3,
             min_topic_pct: 60,
@@ -74,6 +77,7 @@ impl Rules {
             || self.min_completion_pct > 100
             || self.min_activity_minutes > 100000
             || self.min_grade_pct > 100
+            || self.min_attendance_pct > 100
             || self.missed_threshold > 1000
             || !(1..=1000).contains(&self.min_topic_samples)
             || self.min_topic_pct > 100
@@ -181,6 +185,18 @@ fn diagnoses(profile: &Value, rules: &Rules) -> Vec<Value> {
                 grade,
                 actual < grade / 2.0,
                 "分析失分题目，安排针对性的辅导与练习。",
+            ));
+        }
+    }
+    let attendance = rules.min_attendance_pct as f64;
+    if let Some(actual) = profile["attendance_pct"].as_f64() {
+        if attendance > 0.0 && actual < attendance {
+            results.push(risk(
+                "attendance",
+                actual,
+                attendance,
+                actual < attendance / 2.0,
+                "核实缺勤记录及原因，与学生商定后续出勤安排。",
             ));
         }
     }
@@ -445,7 +461,7 @@ async fn overview(
             .bind(class).bind(user.id).fetch_all(&mut *connection).await?
     };
     let trends: Vec<Value> = if manage {
-        sqlx::query_scalar("SELECT jsonb_build_object('day',day,'students',count(*),'completion_pct',avg((profile->>'completion_pct')::double precision),'grade_pct',avg((profile->>'grade_pct')::double precision),'activity_minutes',sum((profile->>'activity_minutes')::double precision)) FROM learning_profile_snapshots WHERE class_id=$1 AND day>=CURRENT_DATE-$2::int GROUP BY day ORDER BY day")
+        sqlx::query_scalar("SELECT jsonb_build_object('day',day,'students',count(*),'completion_pct',avg((profile->>'completion_pct')::double precision),'grade_pct',avg((profile->>'grade_pct')::double precision),'activity_minutes',sum((profile->>'activity_minutes')::double precision),'attendance_pct',100.0*sum((profile->>'attendance_present')::double precision)/NULLIF(sum((profile->>'attendance_expected')::double precision),0)) FROM learning_profile_snapshots WHERE class_id=$1 AND day>=CURRENT_DATE-$2::int GROUP BY day ORDER BY day")
             .bind(class).bind(rules.observation_days as i32).fetch_all(&mut *connection).await?
     } else {
         vec![]
@@ -656,6 +672,10 @@ async fn advice(
     };
     let mut result =
         crate::insight_advice::render(&risks, selected.as_ref(), rules.observation_days, &notes);
+    result["attendance_expected"] = profile["attendance_expected"].clone();
+    result["attendance_present"] = profile["attendance_present"].clone();
+    result["attendance_absent"] = profile["attendance_absent"].clone();
+    result["attendance_pct"] = profile["attendance_pct"].clone();
     if result["source"] == "model" {
         result["reasoning"] = json!(reasoning);
     }

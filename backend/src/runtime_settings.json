@@ -1005,4 +1005,52 @@
     "help": "支持自定义；留空隐藏该项文字。",
     "max_length": 80
   }
+,
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_CODE_ROTATION_SECONDS",
+    "label": "动态码轮换周期（秒）",
+    "kind": "integer",
+    "default": 7,
+    "min": 5,
+    "max": 120,
+    "help": "新建考勤时采用此轮换周期，接受当前及上一周期的动态码。"
+  },
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_RADIUS_METERS",
+    "label": "考勤范围半径（米）",
+    "kind": "integer",
+    "default": 100,
+    "min": 10,
+    "max": 2000,
+    "help": "新建定位考勤时，学生位置与教师指定地点的距离不得超过此半径。"
+  },
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_MAX_ACCURACY_METERS",
+    "label": "允许的最大定位误差（米）",
+    "kind": "integer",
+    "default": 50,
+    "min": 5,
+    "max": 500,
+    "help": "新建定位考勤时，要求浏览器报告的位置精度满足此限制。"
+  }
+,
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_NETWORK_URL",
+    "label": "校内网络考勤接口地址",
+    "kind": "http_url",
+    "default": "",
+    "help": "浏览器直接访问的完整 HTTP(S) 地址，可使用校内域名、IP、端口及路径。HTTPS 站点须使用 HTTPS 校内接口。通过校内 Nginx 映射到后端 /api/v1/attendance/network-proof，详见配置示例。"
+  },
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_NETWORK_PROXY_SECRET",
+    "label": "校内考勤代理密钥",
+    "kind": "secret",
+    "default": "",
+    "help": "至少 32 个随机英文字母、数字、连字符或下划线。校内代理配置与此值一致，仅由代理发送。"
+  }
 ]

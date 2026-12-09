@@ -27,7 +27,7 @@ function SecureExamSession({id}:{id:string}){
   return()=>controller.abort();
  },[id,revision]);
  if(attempt)return <Attempt key={attempt} id={attempt} secure/>;
- return <><PageHeading eyebrow="SECURE EXAM" title={data?.title||'安全考试模式'} description="请参加指定考试。考试期间仅可使用本次考试的功能。"/><ErrorMessage message={error}/>
+ return <><PageHeading eyebrow="SECURE EXAM" title={data?.title||'安全考试模式'} description="请参加指定考试。考试期间仅可使用本次考试的功能。"/><ErrorMessage message={error?'暂时无法进入考试，请重试或联系教师。':''}/>
   {loading?<Panel><p role="status">正在读取考试信息…</p></Panel>:!data?<Panel><button className="secondary" onClick={()=>setRevision(n=>n+1)}>重新加载考试</button></Panel>:<Panel title="考试说明">
    <p className="preserve-lines">{data.config.instructions||'请仔细阅读题目，独立完成作答。'}</p><p>作答时长：{data.config.duration_minutes||'—'} 分钟</p>
    <button disabled={busy} onClick={async()=>{if(busy)return;setBusy(true);setError('');try{const value=await request(`/assessments/${id}/start`,'POST',{});setAttempt(value.attempt_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>{busy?'正在进入…':'进入考试'}</button>

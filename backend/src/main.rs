@@ -6,6 +6,8 @@ mod assessment;
 mod assets;
 mod assistant;
 mod assistant_management;
+mod attendance;
+mod attendance_network;
 mod auth;
 mod branding;
 mod classroom;
@@ -126,6 +128,13 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/health",
             get(|| async { Json(json!({"status":"ok"})) }),
+        )
+        .route(
+            "/api/v1/attendance/network-proof",
+            axum::routing::post(attendance_network::network_proof)
+                .options(attendance_network::preflight)
+                .layer(axum::extract::DefaultBodyLimit::max(2048))
+                .with_state(app.clone()),
         )
         .nest("/api/v1", api::routes(app.clone()))
         .fallback_service(

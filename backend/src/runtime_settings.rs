@@ -245,6 +245,12 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
     } else {
         raw.trim()
     };
+    if descriptor["key"] == "ATTENDANCE_NETWORK_PROXY_SECRET"
+        && !value.is_empty()
+        && !crate::attendance_network::valid_key(value)
+    {
+        return Err(invalid());
+    }
     if descriptor["key"] == "CAS_VALIDATION_PATH" {
         let path = value.strip_prefix('/').unwrap_or(value);
         return if matches!(path, "validate" | "serviceValidate" | "p3/serviceValidate") {

@@ -778,6 +778,10 @@ COMMIT;
     Assert-Status $strictAlternateClass 423 'strict examination restrictions apply to all login sessions of the student'
     $strictDetail = Invoke-Api -Method GET -Path "/api/v1/attempts/$strictAttemptId" -Cookie $studentBCookie
     Assert-True ($strictDetail.Json.config.restrict_browser -eq $true -and $strictDetail.Json.config.disable_copy_paste -eq $true -and $strictDetail.Json.config.require_fullscreen -eq $true -and $strictDetail.Json.config.single_session -eq $true) 'new examination defaults enable all browser and session protections'
+    Assert-True (-not $strictDetail.Json.config.ContainsKey('shuffle_questions') -and -not $strictDetail.Json.config.ContainsKey('shuffle_options') -and -not $strictDetail.Json.config.ContainsKey('random_count')) 'student working attempt exposes only necessary controls'
+    $strictStudentDetail = Invoke-Api -Method GET -Path "/api/v1/assessments/$strictExamId" -Cookie $studentBCookie
+    Assert-Status $strictStudentDetail 200 'student reads examination description'
+    Assert-True (-not $strictStudentDetail.Json.config.ContainsKey('single_session') -and -not $strictStudentDetail.Json.config.ContainsKey('restrict_browser') -and -not $strictStudentDetail.Json.config.ContainsKey('disable_copy_paste')) 'examination description omits internal controls'
     $strictJava = @($strictDetail.Json.questions | Where-Object { $_.id -eq 'private-java' })[0]
     Assert-True ($strictJava.public_run_allowed -eq $false -and -not $strictJava.ContainsKey('dependencies')) 'private teacher source stays unavailable to interactive runs'
     $strictRun = Invoke-Api -Method POST -Path "/api/v1/attempts/$strictAttemptId/run" -Cookie $studentBCookie -Origin $AllowedOrigin -Body @{question_id='private-java'; files=@(@{name='Main.java';content='public class Main {}'}); stdin=''}

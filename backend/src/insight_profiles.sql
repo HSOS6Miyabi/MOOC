@@ -63,6 +63,12 @@ WITH students AS (
  FROM students s JOIN deadlines d ON d.due_at>=GREATEST(s.joined_at,now()-make_interval(days=>$2::int)) AND d.due_at<=now()
  WHERE NOT EXISTS (SELECT 1 FROM attempts t WHERE t.assessment_id=d.id AND t.user_id=s.id AND t.submitted_at IS NOT NULL)
  GROUP BY s.id
+), attendance AS (
+ SELECT r.user_id,count(*) AS expected,count(*) FILTER(WHERE r.present) AS present
+ FROM attendance_records r JOIN attendance_sessions a ON a.id=r.attendance_id
+ JOIN students s ON s.id=r.user_id
+ WHERE a.class_id=$1 AND a.ends_at>=now()-make_interval(days=>$2::int) AND a.ends_at<=now()
+ GROUP BY r.user_id
 ), totals AS (
  SELECT count(*) AS expected FROM eligible
 )
@@ -76,6 +82,9 @@ SELECT jsonb_build_object(
  'last_activity',GREATEST(l.last_seen,i.last_seen,b.last_seen),
  'inactive_days',EXTRACT(EPOCH FROM now()-GREATEST(s.joined_at,l.last_seen,i.last_seen,b.last_seen))/86400.0,
  'graded',COALESCE(g.graded,0),'grade_pct',CASE WHEN g.possible>0 THEN 100*g.earned/g.possible END,
+ 'attendance_expected',COALESCE(at.expected,0),'attendance_present',COALESCE(at.present,0),
+ 'attendance_absent',COALESCE(at.expected,0)-COALESCE(at.present,0),
+ 'attendance_pct',100.0*at.present/NULLIF(at.expected,0),
  'missed',COALESCE(m.missed,0),'topics',COALESCE(t.topics,'[]'::jsonb))
 FROM students s CROSS JOIN totals
 LEFT JOIN completion c ON c.user_id=s.id
@@ -85,4 +94,5 @@ LEFT JOIN submissions b ON b.user_id=s.id
 LEFT JOIN scores g ON g.user_id=s.id
 LEFT JOIN missed m ON m.user_id=s.id
 LEFT JOIN topic_summary t ON t.user_id=s.id
+LEFT JOIN attendance at ON at.user_id=s.id
 ORDER BY s.display_name,s.id

@@ -504,6 +504,8 @@ jobs:
           SMARTCOURSE_SMTP_CERT: ${{ github.workspace }}/.local/smtp-cert.pem
           SMARTCOURSE_SMTP_KEY: ${{ github.workspace }}/.local/smtp-key.pem
         run: python3 tests/platform_management_http.py http://127.0.0.1:18303
+      - name: Verify attendance authorization, check-in and report aggregation
+        run: python3 tests/attendance_http.py http://127.0.0.1:18303
       - name: Verify file administration and batch task operations
         run: python3 tests/admin_file_task_http.py http://127.0.0.1:18303
       - name: Run classroom and identity regression
@@ -736,6 +738,13 @@ jobs:
         run: |
           node --experimental-strip-types --test frontend/tests/user_import.test.mjs
           node frontend/tests/academic_management_e2e.cjs
+      - name: Verify attendance teacher and mobile browser flows
+        env:
+          SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright
+          SMARTCOURSE_UI_ORIGIN: http://localhost:5174
+          SMARTCOURSE_VISUAL_DIR: ${{ github.workspace }}/.local/ui-visual
+          SMARTCOURSE_ATTENDANCE_BACKEND: http://127.0.0.1:18314
+        run: node frontend/tests/attendance_e2e.cjs
       - name: Verify site branding and image safety
         env:
           SMARTCOURSE_PLAYWRIGHT_PACKAGE: ${{ github.workspace }}/.local/playwright/node_modules/playwright

@@ -1535,7 +1535,7 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '进入全屏' }).waitFor({ state: 'visible' });
   if (await student.evaluate(() => Boolean(navigator.locks))) {
     await studentSecondTab.getByRole('button', { name: '进入考试' }).click();
-    await studentSecondTab.getByText('另一个标签页正在作答', { exact: true }).waitFor({ state: 'visible' });
+    await studentSecondTab.getByText('暂时无法进入作答', { exact: true }).waitFor({ state: 'visible' });
     check('a duplicate browser tab cannot display or edit the same active examination',
       await studentSecondTab.getByText('Which value is an integer?').count() === 0 &&
       await studentSecondTab.getByRole('button', { name: '提交作答' }).count() === 0);
@@ -1617,7 +1617,7 @@ async (sourcePage, capture = async () => {}) => {
   await student.getByRole('button', { name: '提交作答' }).click();
     await student.getByRole('dialog',{name:'提交本次作答'}).getByRole('button',{name:'确认提交'}).click();
   const secureSubmit = await submitSecurePromise;
-  await student.waitForFunction(() => document.body.innerText.includes('请等待统一结束时间或教师解除安全考试模式'));
+  await student.waitForFunction(() => document.body.innerText.includes('请等待考试结束或教师通知'));
   await capture(student, '45-exam-submitted');
   check('browser operation guards are removed after the attempt is submitted',
     await student.evaluate(() => !document.documentElement.classList.contains('exam-print-protected')));

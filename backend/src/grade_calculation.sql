@@ -45,6 +45,11 @@ WITH enabled_rosters AS MATERIALIZED (
  LEFT JOIN roster_students r ON r.assessment_id=a.id AND r.user_id=u.id
  WHERE NOT a.roster_restricted OR r.user_id IS NOT NULL OR t.id IS NOT NULL
  GROUP BY u.id,a.mode
+), attendance AS (
+ SELECT r.user_id,count(*) AS expected,count(*) FILTER(WHERE r.present) AS present
+ FROM attendance_records r JOIN attendance_sessions a ON a.id=r.attendance_id
+ JOIN students u ON u.id=r.user_id
+ WHERE a.class_id=$1 AND a.ends_at<=now() GROUP BY r.user_id
 ), summaries AS (
  SELECT user_id,jsonb_agg(jsonb_build_object('mode',mode,'total',total,'graded',graded,
     'absent',absent,'pending',pending,'provisional',provisional)) AS items
@@ -54,5 +59,8 @@ SELECT jsonb_build_object(
  'total',(SELECT count(*) FROM matching_students),
  'items',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',u.id,'name',u.display_name,
   'username',u.username,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,
+  'attendance_expected',COALESCE(at.expected,0),'attendance_present',COALESCE(at.present,0),
+  'attendance_absent',COALESCE(at.expected,0)-COALESCE(at.present,0),
+  'attendance_pct',100.0*at.present/NULLIF(at.expected,0),
   'activities',COALESCE(s.items,'[]'::jsonb)) ORDER BY u.student_no,u.display_name,u.id)
-  FROM students u LEFT JOIN summaries s ON s.user_id=u.id),'[]'::jsonb))
+  FROM students u LEFT JOIN summaries s ON s.user_id=u.id LEFT JOIN attendance at ON at.user_id=u.id),'[]'::jsonb))
