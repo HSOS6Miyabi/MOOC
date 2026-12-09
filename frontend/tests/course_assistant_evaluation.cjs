@@ -161,7 +161,21 @@ async function main(){
   await region.getByRole('button',{name:'历史会话'}).click();
   await region.locator('.ai-history-select').filter({hasText:'Java 循环条件怎样理解'}).waitFor();
   await snap(a,'03-mobile-history',393,852,true);
-  await region.locator('.ai-history-select').filter({hasText:'Java 循环条件怎样理解'}).click();
+  const stored=await api('a',classPath+'/assistant-conversations?item_id='+item);
+  const restoreId=stored.items.find(row=>row.title.includes('Java 循环条件怎样理解')).id;
+  const restorePath='**/api/v1/assistant/conversations/'+restoreId;
+  let releaseRestore;
+  const restoreGate=new Promise(resolve=>{releaseRestore=resolve;});
+  await a.route(restorePath,async route=>{await restoreGate;await route.continue();},{times:1});
+  try{
+    const started=a.waitForRequest(restorePath);
+    await region.locator('.ai-history-select').filter({hasText:'Java 循环条件怎样理解'}).click();
+    await started;
+    check(await region.getByRole('button',{name:'历史会话',exact:true}).isDisabled(),'history cannot be hidden while a conversation is opening');
+    check(await region.getByRole('button',{name:'关闭 AI',exact:true}).isDisabled(),'assistant close is disabled during history operations');
+    await a.keyboard.press('Escape');
+    check(await region.locator('.ai-history').isVisible(),'Escape does not interrupt a pending history operation');
+  }finally{releaseRestore();}
   await region.getByText('已附带 1 项上下文',{exact:true}).waitFor();
   await region.getByText('查看附加内容',{exact:true}).click();
   check(await region.getByText('循环需要检查终止条件',{exact:true}).isVisible(),'restored attachment text available');
