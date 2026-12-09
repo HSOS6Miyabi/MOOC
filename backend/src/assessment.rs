@@ -1178,9 +1178,7 @@ async fn start(
         .fetch_one(&mut *tx)
         .await?;
         if overlap {
-            return Err(bad(
-                "暂时无法开始作答，请联系教师",
-            ));
+            return Err(bad("暂时无法开始作答，请联系教师"));
         }
     }
     let attempt = Uuid::new_v4();
