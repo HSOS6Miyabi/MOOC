@@ -114,6 +114,7 @@ fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Settings {
     title: String,
     starts_at: DateTime<Utc>,
@@ -366,12 +367,14 @@ async fn remove(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RecordChange {
     user_id: Uuid,
     present: bool,
     version: i64,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Batch {
     rows: Vec<RecordChange>,
 }
@@ -532,6 +535,7 @@ async fn challenge(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Position {
     latitude: f64,
     longitude: f64,
@@ -540,6 +544,7 @@ struct Position {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Submission {
     challenge: String,
     code: Option<String>,
