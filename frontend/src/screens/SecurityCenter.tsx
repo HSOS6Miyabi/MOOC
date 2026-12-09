@@ -40,40 +40,45 @@ type ListKey={ [K in keyof Policy]:Policy[K] extends string[]?K:never }[keyof Po
 export default function SecurityCenter({onDirtyChange,onBusyChange,initialTab='policy',onTabChange}:{onDirtyChange:(value:boolean)=>void;onBusyChange:(value:boolean)=>void;initialTab?:'policy'|RecordKind;onTabChange?:(tab:'policy'|RecordKind)=>void}){
  const [tab,setTab]=useState<'policy'|RecordKind>(initialTab);
  const [saved,setSaved]=useState<Policy|null>(null),[policy,setPolicy]=useState<Policy|null>(null),[proxyText,setProxyText]=useState('');
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [saving,setSaving]=useState(false),[loading,setLoading]=useState(false),[policyRevision,setPolicyRevision]=useState(0);
+ const [error,setError]=useState(''),[notice,setNotice]=useState('');
+ const busy=loading||saving;
  const dirty=!!policy&&!!saved&&(JSON.stringify(policy)!==JSON.stringify(saved)||proxyText!==saved.trusted_proxies.join('\n'));
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
- useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
- async function loadPolicy(signal?:AbortSignal){
-  setBusy(true);setError('');setNotice('');
-  try{const data=await request<Policy>('/admin/security/policy','GET',undefined,signal);if(!signal?.aborted){setPolicy(data);setSaved(data);setProxyText(data.trusted_proxies.join('\n'));}}
-  catch(e){if(!signal?.aborted)setError((e as Error).message);}finally{if(!signal?.aborted)setBusy(false);}
- }
- useEffect(()=>{if(tab!=='policy')return;const controller=new AbortController();void loadPolicy(controller.signal);return()=>controller.abort();},[tab]);
+ useEffect(()=>{onBusyChange(saving);return()=>onBusyChange(false);},[saving,onBusyChange]);
+ useEffect(()=>{
+  if(tab!=='policy')return;
+  const controller=new AbortController(),{signal}=controller;
+  setLoading(true);setError('');setNotice('');
+  void request<Policy>('/admin/security/policy','GET',undefined,signal).then(data=>{
+   if(!signal.aborted){setPolicy(data);setSaved(data);setProxyText(data.trusted_proxies.join('\n'));}
+  }).catch(e=>{if(!signal.aborted)setError(e.message);}).finally(()=>{if(!signal.aborted)setLoading(false);});
+  return()=>controller.abort();
+ },[tab,policyRevision]);
  function change<K extends keyof Policy>(key:K,value:Policy[K]){setPolicy(p=>p?{...p,[key]:value}:p);}
  async function save(e:FormEvent){
   e.preventDefault();if(!policy||!saved||busy||!dirty)return;
   const next={...policy,trusted_proxies:proxyText.split(/[\s,，]+/).map(s=>s.trim()).filter(Boolean)};
   if(!window.confirm('保存安全策略？新策略将立即影响相应的系统访问和文件上传。'))return;
-  setBusy(true);setError('');setNotice('');
+  setSaving(true);setError('');setNotice('');
   try{const result=await request<Policy>('/admin/security/policy','PATCH',{previous:saved,policy:next});setPolicy(result);setSaved(result);setProxyText(result.trusted_proxies.join('\n'));setNotice('安全策略已保存。');}
-  catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  catch(e){setError((e as Error).message);}finally{setSaving(false);}
  }
  async function cleanup(){
   if(dirty||busy||!window.confirm('按已保存的保留期限立即清理过期日志及会话？此操作无法撤销。'))return;
-  setBusy(true);setError('');setNotice('');
+  setSaving(true);setError('');setNotice('');
   try{const result=await request<Record<string,number>>('/admin/security/cleanup','POST',{});setNotice('清理完成：操作日志 '+result.audit+' 条，登录日志 '+result.logins+' 条，告警 '+result.alerts+' 条，任务日志 '+result.job_logs+' 条，过期会话 '+result.expired_sessions+' 个。');}
-  catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  catch(e){setError((e as Error).message);}finally{setSaving(false);}
  }
  const number=(key:NumberKey,label:string,min:number,max:number)=><label key={key}>{label}<input type="number" required min={min} max={max} step={1} value={Number.isFinite(policy?.[key])?policy![key]:''} onChange={e=>change(key,e.target.valueAsNumber)}/></label>;
  const toggle=(key:BooleanKey,label:string)=><label className="security-check" key={key}><input type="checkbox" checked={!!policy?.[key]} onChange={e=>change(key,e.target.checked)}/><span>{label}</span></label>;
  const checks=(key:ListKey,items:string[],names:Record<string,string>={})=><div className="security-check-grid">{items.map(item=><label className="security-check" key={item}><input type="checkbox" checked={!!policy?.[key].includes(item)} onChange={e=>change(key,e.target.checked?[...(policy?.[key]||[]),item]:(policy?.[key]||[]).filter(x=>x!==item))}/><span>{names[item]||item.toUpperCase()}</span></label>)}</div>;
  return <div className="security-center">
-  <SettingsNavigation label="安全管理分类" value={tab} disabled={busy} onChange={v=>{if(v===tab)return true;if(busy)return false;if(dirty&&!window.confirm('放弃尚未保存的安全策略？'))return false;if(dirty&&saved){setPolicy(saved);setProxyText(saved.trusted_proxies.join('\n'));}setError('');setNotice('');if(onTabChange)onTabChange(v as 'policy'|RecordKind);else setTab(v as 'policy'|RecordKind);}} items={[{id:'policy',label:'安全策略'},{id:'sessions',label:labels.sessions},{id:'tokens',label:labels.tokens},{id:'logins',label:labels.logins},{id:'alerts',label:labels.alerts}]}/>
+  <SettingsNavigation label="安全管理分类" value={tab} disabled={saving} onChange={v=>{if(v===tab)return true;if(saving)return false;if(dirty&&!window.confirm('放弃尚未保存的安全策略？'))return false;if(dirty&&saved){setPolicy(saved);setProxyText(saved.trusted_proxies.join('\n'));}setError('');setNotice('');if(onTabChange)onTabChange(v as 'policy'|RecordKind);else setTab(v as 'policy'|RecordKind);}} items={[{id:'policy',label:'安全策略'},{id:'sessions',label:labels.sessions},{id:'tokens',label:labels.tokens},{id:'logins',label:labels.logins},{id:'alerts',label:labels.alerts}]}/>
   <ErrorMessage message={error}/>{notice&&<p role="status" className="notice">{notice}</p>}
-  {tab==='policy'&&!policy&&<Panel title="安全策略"><p role="status">{busy?'正在读取安全策略…':'无法读取安全策略。'}</p><button className="secondary" disabled={busy} onClick={()=>void loadPolicy()}>重新加载</button></Panel>}
+  {tab==='policy'&&!policy&&<Panel title="安全策略"><p role="status">{busy?'正在读取安全策略…':'无法读取安全策略。'}</p><button className="secondary" disabled={busy} onClick={()=>setPolicyRevision(n=>n+1)}>重新加载</button></Panel>}
   {tab==='policy'&&policy&&<form onSubmit={save}>
-   <div className="security-toolbar"><button className="secondary" type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的修改并重新读取安全策略？'))void loadPolicy();}}><RefreshCw size={16}/>刷新安全策略</button></div>
+   <div className="security-toolbar"><button className="secondary" type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm('放弃尚未保存的修改并重新读取安全策略？'))setPolicyRevision(n=>n+1);}}><RefreshCw size={16}/>刷新安全策略</button></div>
    <fieldset className="security-fields" disabled={busy}>
     <Panel title="登录安全与账号权限"><div className="security-section-heading"><ShieldCheck size={22}/><p>限制来自同一网络地址及同一账号的登录尝试次数，管理员授权须明确确认目标账号。</p></div><div className="form-grid">
      {number('login_window_seconds','登录频率统计周期（秒）',10,3600)}{number('login_ip_limit','每个来源地址的尝试次数',1,100000)}{number('login_account_limit','每个账号的尝试次数',1,10000)}{number('session_hours','新登录会话有效期（小时）',1,168)}
@@ -88,23 +93,25 @@ export default function SecurityCenter({onDirtyChange,onBusyChange,initialTab='p
    </fieldset>
    <div className={'security-save-bar'+(dirty?' dirty':'')}><span role="status">{dirty?'有未保存的修改':'安全策略已同步'}</span><div className="row-actions"><button type="button" className="secondary" disabled={!dirty||busy} onClick={()=>{if(saved){setPolicy(saved);setProxyText(saved.trusted_proxies.join('\n'));}}}>放弃修改</button><button type="submit" disabled={!dirty||busy}>{busy?'正在保存…':'保存安全策略'}</button></div></div>
   </form>}
-  {tab!=='policy'&&<SecurityRecords key={tab} kind={tab} onBusyChange={setBusy}/>}
+  {tab!=='policy'&&<SecurityRecords key={tab} kind={tab} onBusyChange={setSaving}/>}
  </div>;
 }
 
 function SecurityRecords({kind,onBusyChange}:{kind:RecordKind;onBusyChange:(v:boolean)=>void}){
  const [data,setData]=useState<Page>(emptyPage),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(50),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[dateFrom,setDateFrom]=useState(''),[dateTo,setDateTo]=useState('');
- const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0),[shorten,setShorten]=useState<SecurityRecord|null>(null),[days,setDays]=useState(1);
- useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
+ const [error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0),[shorten,setShorten]=useState<SecurityRecord|null>(null),[days,setDays]=useState(1);
+ const [loading,setLoading]=useState(false),[saving,setSaving]=useState(false);
+ const busy=loading||saving;
+ useEffect(()=>{onBusyChange(saving);return()=>onBusyChange(false);},[saving,onBusyChange]);
  useEffect(()=>{
-  const controller=new AbortController();setBusy(true);setError('');
+  const controller=new AbortController();setLoading(true);setError('');
   const params=new URLSearchParams({search:query,filter,page:String(page),page_size:String(pageSize),sort,direction});if(dateFrom)params.set('date_from',dateFrom);if(dateTo)params.set('date_to',dateTo);
-  void request<Page>(`/admin/security/records/${kind}?${params}`,'GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted){const last=Math.max(1,Math.ceil(result.total/pageSize));if(page>last)setPage(last);else setData(result);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+  void request<Page>(`/admin/security/records/${kind}?${params}`,'GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted){const last=Math.max(1,Math.ceil(result.total/pageSize));if(page>last)setPage(last);else setData(result);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
  },[kind,query,filter,page,refresh,pageSize,sort,direction,dateFrom,dateTo]);
  async function mutate(action:()=>Promise<unknown>,message:string){
-  setBusy(true);setError('');setNotice('');
-  try{await action();setNotice(message);setRefresh(r=>r+1);if(kind==='alerts')window.dispatchEvent(new Event('security-alerts-updated'));return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy(false);}
+  setSaving(true);setError('');setNotice('');
+  try{await action();setNotice(message);setRefresh(r=>r+1);if(kind==='alerts')window.dispatchEvent(new Event('security-alerts-updated'));return true;}catch(e){setError((e as Error).message);return false;}finally{setSaving(false);}
  }
  const tokenAction=(r:SecurityRecord,body:object,message:string)=>mutate(()=>request(`/admin/security/tokens/${r.id}`,'PATCH',body),message);
  const columns=kind==='sessions'?['账号 / 设备','来源地址','登录时间 / 到期时间','操作']:kind==='tokens'?['账号 / 令牌','状态','创建时间 / 到期时间','操作']:kind==='logins'?['账号 / 登录方式','结果','来源地址 / 设备','时间']:['告警 / 详情','次数','时间 / 状态','操作'];

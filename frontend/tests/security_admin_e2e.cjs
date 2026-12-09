@@ -81,9 +81,25 @@ async function main(){
   assert.equal(new URL(alertsUrl).searchParams.get('security'),'alerts');
   await page.reload();
   await page.getByRole('region',{name:'异常告警表'}).waitFor();
-  await page.goBack();
-  await page.waitForURL(url=>url.searchParams.get('section')==='directory');
-  await page.getByRole('tab',{name:'用户与角色',selected:true}).waitFor();
+  const alertList=url=>url.pathname==='/api/v1/admin/security/records/alerts'&&url.searchParams.has('sort');
+  let releaseRefresh;
+  const refreshReady=new Promise(resolve=>{releaseRefresh=resolve;});
+  const holdRefresh=async route=>{await refreshReady;await route.continue().catch(()=>{});};
+  await page.route(alertList,holdRefresh,{times:1});
+  try{
+   const refreshing=page.waitForRequest(request=>alertList(new URL(request.url())));
+   await page.getByRole('button',{name:'刷新',exact:true}).click();
+   const request=await refreshing;
+   const cancelled=page.waitForEvent('requestfailed',failed=>failed===request);
+   await page.goBack();
+   await page.waitForURL(url=>url.searchParams.get('section')==='directory');
+   await page.getByRole('tab',{name:'用户与角色',selected:true}).waitFor();
+   releaseRefresh();
+   await cancelled;
+  }finally{
+   releaseRefresh();
+   await page.unroute(alertList,holdRefresh);
+  }
   await page.goForward();
   await page.waitForURL(alertsUrl);
   await page.getByRole('region',{name:'异常告警表'}).waitFor();
