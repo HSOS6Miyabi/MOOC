@@ -22,6 +22,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/classes/{class}/attendance", get(list).post(create))
         .route("/classes/{class}/attendance/summary", get(summary))
         .route(
+            "/classes/{class}/attendance/network-probe",
+            post(crate::attendance_network::teacher_probe),
+        )
+        .route(
             "/classes/{class}/attendance/{id}",
             get(detail).patch(update).delete(remove),
         )
@@ -43,6 +47,8 @@ struct Attendance {
     ends_at: DateTime<Utc>,
     code_enabled: bool,
     location_enabled: bool,
+    network_enabled: bool,
+    network_cidr: Option<String>,
     code_secret: String,
     rotation_seconds: i32,
     latitude: Option<f64>,
@@ -62,6 +68,7 @@ impl Attendance {
             "id": self.id, "title": self.title, "starts_at": self.starts_at,
             "ends_at": self.ends_at, "code_enabled": self.code_enabled,
             "location_enabled": self.location_enabled, "version": self.version,
+            "network_enabled":self.network_enabled,"network_cidr":self.network_cidr,
             "latitude": self.latitude, "longitude": self.longitude,
             "rotation_seconds": self.rotation_seconds, "radius_m": self.radius_m,
             "max_accuracy_m": self.max_accuracy_m
@@ -126,13 +133,32 @@ struct Settings {
     ends_at: DateTime<Utc>,
     code_enabled: bool,
     location_enabled: bool,
+    #[serde(default)]
+    network_enabled: bool,
+    network_cidr: Option<String>,
     latitude: Option<f64>,
     longitude: Option<f64>,
     version: Option<i64>,
 }
 
 impl Settings {
+    fn network_range(&self) -> Result<Option<String>> {
+        if self.network_enabled {
+            let range = self
+                .network_cidr
+                .as_deref()
+                .and_then(crate::attendance_network::NetworkRange::parse)
+                .ok_or_else(|| bad("请输入有效的考勤网段 CIDR"))?;
+            Ok(Some(range.normalized()))
+        } else if self.network_cidr.is_some() {
+            Err(bad("未启用内网考勤时不得设置网段"))
+        } else {
+            Ok(None)
+        }
+    }
+
     fn validate(&self) -> Result<()> {
+        self.network_range()?;
         if self.title.trim().is_empty() || self.title.trim().chars().count() > 200 {
             return Err(bad("考勤名称须为 1 至 200 个字符"));
         }
@@ -217,7 +243,7 @@ async fn list(
     let items: Vec<Value> = if manage {
         sqlx::query_scalar(
             "SELECT jsonb_build_object('id',a.id,'title',a.title,'starts_at',a.starts_at,
-             'ends_at',a.ends_at,'code_enabled',a.code_enabled,'location_enabled',a.location_enabled,
+             'ends_at',a.ends_at,'code_enabled',a.code_enabled,'location_enabled',a.location_enabled,'network_enabled',a.network_enabled,
              'version',a.version,'expected',count(r.user_id),'present_count',count(r.user_id) FILTER(WHERE r.present))
              FROM attendance_sessions a LEFT JOIN attendance_records r ON r.attendance_id=a.id
              WHERE a.class_id=$1 GROUP BY a.id ORDER BY a.starts_at DESC,a.id",
@@ -228,10 +254,11 @@ async fn list(
     } else {
         sqlx::query_scalar(
             "SELECT jsonb_build_object('id',a.id,'title',a.title,'starts_at',a.starts_at,
-             'ends_at',a.ends_at,'code_enabled',a.code_enabled,'location_enabled',a.location_enabled,
+             'ends_at',a.ends_at,'code_enabled',a.code_enabled,'location_enabled',a.location_enabled,'network_enabled',a.network_enabled,
              'present',r.present,'source',r.source,'updated_at',r.updated_at,
              'can_submit',r.source IS DISTINCT FROM 'manual' AND NOT r.present
-                AND (a.code_enabled OR a.location_enabled) AND a.starts_at<=now() AND now()<a.ends_at)
+                AND (a.code_enabled OR a.location_enabled OR a.network_enabled) AND a.starts_at<=now() AND now()<a.ends_at
+                AND EXISTS(SELECT 1 FROM classes c WHERE c.id=a.class_id AND NOT c.archived))
              FROM attendance_sessions a JOIN attendance_records r ON r.attendance_id=a.id
              WHERE a.class_id=$1 AND r.user_id=$2 ORDER BY a.starts_at DESC,a.id",
         )
@@ -262,11 +289,15 @@ async fn create(
         return Err(bad("教学班已归档或不可用"));
     }
     let config = crate::runtime_settings::load_on(&mut *tx).await?;
+    let network_cidr = body.network_range()?;
+    if body.network_enabled {
+        crate::attendance_network::NetworkConfig::from_runtime(&config)?;
+    }
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO attendance_sessions(id,class_id,created_by,title,starts_at,ends_at,
-         code_enabled,location_enabled,code_secret,rotation_seconds,latitude,longitude,radius_m,max_accuracy_m)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+         code_enabled,location_enabled,code_secret,rotation_seconds,latitude,longitude,radius_m,max_accuracy_m,network_enabled,network_cidr)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
     .bind(id)
     .bind(class)
@@ -282,6 +313,8 @@ async fn create(
     .bind(body.longitude)
     .bind(config.number("ATTENDANCE_RADIUS_METERS") as i32)
     .bind(config.number("ATTENDANCE_MAX_ACCURACY_METERS") as i32)
+    .bind(body.network_enabled)
+    .bind(network_cidr)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -346,11 +379,17 @@ async fn update(
     if body.version != Some(before.version) {
         return Err(conflict());
     }
+    let network_cidr = body.network_range()?;
+    if body.network_enabled {
+        let config = crate::runtime_settings::load_on(&mut *tx).await?;
+        crate::attendance_network::NetworkConfig::from_runtime(&config)?;
+    }
     // Keep the policy associated with this activity stable while rotating its
     // secret whenever the attendance conditions are changed.
     sqlx::query(
         "UPDATE attendance_sessions SET title=$2,starts_at=$3,ends_at=$4,code_enabled=$5,
          location_enabled=$6,latitude=$7,longitude=$8,code_secret=$9,
+         network_enabled=$10,network_cidr=$11,
          version=version+1,updated_at=now() WHERE id=$1",
     )
     .bind(id)
@@ -362,9 +401,11 @@ async fn update(
     .bind(body.latitude)
     .bind(body.longitude)
     .bind(secret())
+    .bind(body.network_enabled)
+    .bind(network_cidr)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE attendance_records SET challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL WHERE attendance_id=$1")
+    sqlx::query("UPDATE attendance_records SET challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,challenge_network_claim=NULL,challenge_network_at=NULL WHERE attendance_id=$1")
         .bind(id).execute(&mut *tx).await?;
     audit(
         &mut tx,
@@ -436,7 +477,7 @@ async fn records(
     let versions: Vec<_> = body.rows.iter().map(|row| row.version).collect();
     let updated = sqlx::query(
         "UPDATE attendance_records r SET present=c.present,source='manual',updated_at=now(),
-         version=r.version+1,challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL
+         version=r.version+1,challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,challenge_network_claim=NULL,challenge_network_at=NULL
          FROM unnest($2::uuid[],$3::boolean[],$4::bigint[]) c(user_id,present,version)
          WHERE r.attendance_id=$1 AND r.user_id=c.user_id AND r.version=c.version",
     )
@@ -498,6 +539,8 @@ struct StudentRecord {
     challenge_hash: Option<String>,
     challenge_session_hash: Option<String>,
     challenge_issued_at: Option<DateTime<Utc>>,
+    challenge_network_claim: Option<String>,
+    challenge_network_at: Option<DateTime<Utc>>,
     attempts: i32,
     attempt_window: Option<DateTime<Utc>>,
 }
@@ -510,7 +553,7 @@ async fn student_record(
 ) -> Result<StudentRecord> {
     sqlx::query_as(
         "SELECT r.present,r.source,r.challenge_hash,r.challenge_session_hash,r.challenge_issued_at,
-         r.attempts,r.attempt_window FROM attendance_records r
+         r.challenge_network_claim,r.challenge_network_at,r.attempts,r.attempt_window FROM attendance_records r
          JOIN members m ON m.user_id=r.user_id AND m.class_id=$1
          JOIN classes c ON c.id=m.class_id JOIN users u ON u.id=m.user_id
          WHERE r.attendance_id=$2 AND r.user_id=$3 AND m.role='student'
@@ -535,10 +578,14 @@ fn attempt_count(r: &StudentRecord, now: DateTime<Utc>) -> i32 {
     }
 }
 
+fn student_failure() -> Error {
+    bad("考勤未通过，请重试或联系教师")
+}
+
 fn rate_limit() -> Error {
     Error(
         StatusCode::TOO_MANY_REQUESTS,
-        "考勤尝试次数过多，请稍后重试".into(),
+        "考勤未通过，请稍后重试或联系教师".into(),
     )
 }
 
@@ -556,18 +603,26 @@ async fn challenge(
         return Ok(Json(json!({"present":true})));
     }
     if !a.open(now)
-        || (!a.code_enabled && !a.location_enabled)
+        || (!a.code_enabled && !a.location_enabled && !a.network_enabled)
         || r.source.as_deref() == Some("manual")
     {
-        return Err(bad("当前无法自主考勤，请联系教师"));
+        return Err(student_failure());
     }
     if attempt_count(&r, now) >= 5 {
         return Err(rate_limit());
     }
     let token = secret();
+    let network_url = if a.network_enabled {
+        let config = crate::runtime_settings::load_on(&mut *tx).await?;
+        let config = crate::attendance_network::NetworkConfig::from_runtime(&config)
+            .map_err(|_| student_failure())?;
+        Some(config.url)
+    } else {
+        None
+    };
     sqlx::query(
         "UPDATE attendance_records SET challenge_hash=$3,challenge_session_hash=$4,
-         challenge_issued_at=$5 WHERE attendance_id=$1 AND user_id=$2",
+         challenge_issued_at=$5,challenge_network_claim=NULL,challenge_network_at=NULL WHERE attendance_id=$1 AND user_id=$2",
     )
     .bind(id)
     .bind(user.id)
@@ -577,7 +632,7 @@ async fn challenge(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"challenge":token,"expires_in_seconds":90})))
+    Ok(Json(json!({"challenge":token,"network_url":network_url})))
 }
 
 #[derive(Deserialize)]
@@ -624,10 +679,10 @@ async fn submit(
         return Ok(Json(json!({"present":true})));
     }
     if !a.open(now)
-        || (!a.code_enabled && !a.location_enabled)
+        || (!a.code_enabled && !a.location_enabled && !a.network_enabled)
         || r.source.as_deref() == Some("manual")
     {
-        return Err(bad("当前无法自主考勤，请联系教师"));
+        return Err(student_failure());
     }
     let count = attempt_count(&r, now);
     if count >= 5 {
@@ -635,7 +690,7 @@ async fn submit(
     }
     let issued = r
         .challenge_issued_at
-        .ok_or_else(|| bad("考勤请求已失效，请重新准备考勤"))?;
+        .ok_or_else(student_failure)?;
     let challenge_hash = crate::integration::hash(&body.challenge);
     let session_hash = crate::integration::hash(auth::session_token(&headers));
     if body.challenge.len() != 64
@@ -643,7 +698,7 @@ async fn submit(
         || r.challenge_session_hash.as_deref() != Some(session_hash.as_str())
         || now - issued >= Duration::seconds(90)
     {
-        return Err(bad("考勤请求已失效，请重新准备考勤"));
+        return Err(student_failure());
     }
     let valid_code = !a.code_enabled
         || body
@@ -655,10 +710,28 @@ async fn submit(
             .position
             .as_ref()
             .is_some_and(|p| location_valid(&a, p, issued, now));
-    let accepted = valid_code && valid_location;
+    let mut network_valid = !a.network_enabled;
+    if a.network_enabled && valid_code && valid_location {
+        if let Some(claim) = r.challenge_network_claim.as_deref().filter(|_| {
+            r.challenge_network_at
+                .is_some_and(|seen| now - seen < Duration::seconds(45))
+        }) {
+            let claimed = sqlx::query(
+                "INSERT INTO attendance_network_claims(attendance_id,user_id,ip_hash)
+                 VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+            )
+            .bind(id)
+            .bind(user.id)
+            .bind(claim)
+            .execute(&mut *tx)
+            .await?;
+            network_valid = claimed.rows_affected() == 1;
+        }
+    }
+    let accepted = valid_code && valid_location && network_valid;
     sqlx::query(
         "UPDATE attendance_records SET attempts=$3,attempt_window=$4,
-         challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,
+         challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL,challenge_network_claim=NULL,challenge_network_at=NULL,
          present=$5,source=CASE WHEN $5 THEN 'self' ELSE source END,
          updated_at=CASE WHEN $5 THEN $6 ELSE updated_at END,
          version=version+CASE WHEN $5 THEN 1 ELSE 0 END
@@ -691,17 +764,13 @@ async fn submit(
             user.id,
             class,
             "attendance_self_rejected",
-            json!({"attendance_id":id,"reason":if valid_code {"location"} else {"code"}}),
+            json!({"attendance_id":id,"reason":if !valid_code {"code"} else if !valid_location {"location"} else {"network"}}),
         )
         .await?;
     }
     tx.commit().await?;
     if !accepted {
-        return Err(bad(if !valid_code {
-            "动态码无效或已过期，请输入教师当前显示的动态码"
-        } else {
-            "定位精度、时间或距离不符合考勤要求，请重新获取位置"
-        }));
+        return Err(student_failure());
     }
     Ok(Json(json!({"present":true})))
 }
@@ -735,6 +804,8 @@ mod tests {
             ends_at: starts_at + Duration::hours(1),
             code_enabled: true,
             location_enabled: true,
+            network_enabled: false,
+            network_cidr: None,
             code_secret: "attendance-test-secret".into(),
             rotation_seconds: 7,
             latitude: Some(35.0),

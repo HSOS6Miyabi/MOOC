@@ -1,6 +1,9 @@
 {$SMARTCOURSE_DOMAIN} {
     encode zstd gzip
-    reverse_proxy api:18300
+    reverse_proxy api:18300 {
+        header_up -X-Smartcourse-Attendance-Proxy
+        header_up -X-Smartcourse-Attendance-IP
+    }
     header {
         X-Content-Type-Options nosniff
         Referrer-Policy same-origin

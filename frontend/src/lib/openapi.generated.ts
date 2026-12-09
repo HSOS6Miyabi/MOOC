@@ -150,6 +150,7 @@ export type ApiPath =
   | "/classes/{class}/attendance/{id}/code"
   | "/classes/{class}/attendance/{id}/records"
   | "/classes/{class}/attendance/{id}/submit"
+  | "/classes/{class}/attendance/network-probe"
   | "/classes/{class}/attendance/summary"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
@@ -398,6 +399,7 @@ export interface ApiMethodMap {
   "/classes/{class}/attendance/{id}/code": "GET";
   "/classes/{class}/attendance/{id}/records": "POST";
   "/classes/{class}/attendance/{id}/submit": "POST";
+  "/classes/{class}/attendance/network-probe": "POST";
   "/classes/{class}/attendance/summary": "GET";
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
