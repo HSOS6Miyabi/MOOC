@@ -69,7 +69,7 @@ async fn inbox(
         ""
     };
     let sql = format!(
-        "SELECT jsonb_build_object('id',n.id,'kind',n.kind,'title',n.title,'body',n.body,'class_id',n.class_id,'created_at',n.created_at,'read_at',n.read_at,'author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id) FROM user_notifications n LEFT JOIN site_announcements a ON a.id=n.announcement_id LEFT JOIN comments c ON n.kind='discussion' AND n.event_key LIKE 'reply:%' AND c.id=retention_uuid(substr(n.event_key,7)) AND NOT c.deleted LEFT JOIN users u ON u.id=COALESCE(a.author_id,c.author_id) WHERE n.user_id=$1{cursor_filter}{unread_filter} ORDER BY n.id DESC LIMIT 51"
+        "SELECT jsonb_build_object('id',n.id,'kind',n.kind,'title',n.title,'body',n.body,'class_id',n.class_id,'assessment_id',target.id,'attempt_id',CASE WHEN target.id IS NOT NULL THEN t.id END,'created_at',n.created_at,'read_at',n.read_at,'author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id) FROM user_notifications n LEFT JOIN site_announcements a ON a.id=n.announcement_id LEFT JOIN comments c ON n.kind='discussion' AND n.event_key LIKE 'reply:%' AND c.id=retention_uuid(substr(n.event_key,7)) AND NOT c.deleted LEFT JOIN users u ON u.id=COALESCE(a.author_id,c.author_id) LEFT JOIN attempts t ON n.kind='grade' AND n.event_key LIKE 'grade:%' AND t.id=retention_uuid(split_part(n.event_key,':',2)) AND t.user_id=n.user_id LEFT JOIN assessments target ON target.id=CASE WHEN n.kind='assessment' AND n.event_key LIKE 'assessment:%' THEN retention_uuid(split_part(n.event_key,':',2)) WHEN n.kind='grade' THEN t.assessment_id END AND target.class_id=n.class_id AND target.published AND NOT target.deleted WHERE n.user_id=$1{cursor_filter}{unread_filter} ORDER BY n.id DESC LIMIT 51"
     );
     let query = sqlx::query_scalar(&sql).bind(user.id);
     let mut rows: Vec<Value> = if let Some(before) = page.before {
@@ -175,7 +175,19 @@ async fn announcements(
     let predicate = "strpos(lower(concat_ws(' ',a.title,a.body,u.display_name,u.username)),lower($1))>0 AND ($2::boolean IS NULL OR a.send_email=$2)";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM site_announcements a JOIN users u ON u.id=a.author_id WHERE {predicate}"))
         .bind(&search).bind(q.email).fetch_one(&app.db).await?;
-    let rows: Vec<Value> = sqlx::query_scalar(&format!("SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending,'emails_disabled',s.disabled) FROM site_announcements a JOIN users u ON u.id=a.author_id CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending,count(*) FILTER(WHERE email_status='disabled') AS disabled FROM user_notifications WHERE announcement_id=a.id) s WHERE {predicate} ORDER BY {column} {direction},a.id LIMIT $3 OFFSET $4"))
+    let projection = "SELECT to_jsonb(a)||jsonb_build_object('author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id,'recipients',s.recipients,'read',s.read,'emails_sent',s.sent,'emails_failed',s.failed,'emails_pending',s.pending,'emails_disabled',s.disabled)";
+    let statistics = "CROSS JOIN LATERAL (SELECT count(*) AS recipients,count(*) FILTER(WHERE read_at IS NOT NULL) AS read,count(*) FILTER(WHERE email_status='sent') AS sent,count(*) FILTER(WHERE email_status IN ('failed','skipped')) AS failed,count(*) FILTER(WHERE email_status IN ('pending','sending')) AS pending,count(*) FILTER(WHERE email_status='disabled') AS disabled FROM user_notifications WHERE announcement_id=a.id) s";
+    let order = format!("{column} {direction},a.id");
+    let sql = if matches!(q.sort.as_deref(), Some("recipients" | "read" | "sent")) {
+        format!(
+            "{projection} FROM site_announcements a JOIN users u ON u.id=a.author_id {statistics} WHERE {predicate} ORDER BY {order} LIMIT $3 OFFSET $4"
+        )
+    } else {
+        format!(
+            "{projection} FROM (SELECT a.* FROM site_announcements a JOIN users u ON u.id=a.author_id WHERE {predicate} ORDER BY {order} LIMIT $3 OFFSET $4) a JOIN users u ON u.id=a.author_id {statistics} ORDER BY {order}"
+        )
+    };
+    let rows: Vec<Value> = sqlx::query_scalar(&sql)
         .bind(search).bind(q.email).bind(size).bind((page-1)*size).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows,"total":total})))
 }
