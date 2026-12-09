@@ -19,7 +19,6 @@ TOKENS = {role: uuid.uuid4().hex for role in NAMES}
 TOKENS["second_session"] = uuid.uuid4().hex
 CLASS, OTHER_CLASS = str(uuid.uuid4()), str(uuid.uuid4())
 BASE = f"/classes/{CLASS}/attendance"
-REPORTS = []
 PROXY_KEY = uuid.uuid4().hex + uuid.uuid4().hex
 NETWORK_URL = "https://campus.example.test/attendance"
 FAILURE = "考勤未通过，请重试或联系教师"
@@ -102,9 +101,11 @@ def submit(event, student, token, code=None, pos=None, expected=200):
                 {"challenge": token, "code": code, "position": pos}, expected)
 
 
-def campus(ticket, ip, expected=200, key=PROXY_KEY):
-    return call("/attendance/network-proof", "teacher", "POST", {"ticket": ticket}, expected,
-                {"X-Smartcourse-Attendance-Proxy": key, "X-Smartcourse-Attendance-IP": ip})
+def campus(ticket, ip, expected=200, key=PROXY_KEY, code=None, pos=None):
+    return call("/attendance/network-proof", "teacher", "POST",
+                {"ticket": ticket, "code": code, "position": pos}, expected,
+                {"Cookie": "", "X-Smartcourse-Attendance-Proxy": key,
+                 "X-Smartcourse-Attendance-IP": ip})
 
 
 def verify_network():
@@ -112,7 +113,11 @@ def verify_network():
     saved = sql("SELECT COALESCE((SELECT jsonb_object_agg(k,v) FROM system_settings s "
                 "CROSS JOIN LATERAL jsonb_each(s.value) e(k,v) WHERE s.key='runtime' "
                 "AND k IN ('ATTENDANCE_NETWORK_URL','ATTENDANCE_NETWORK_PROXY_SECRET')),'{}'::jsonb)")
+    saved_editor = sql("SELECT COALESCE(updated_by::text,'') FROM system_settings WHERE key='runtime'")
     try:
+        call("/admin/runtime-settings", "admin", "PATCH",
+             {"values": {keys[0]: "", keys[1]: ""}})
+        call(BASE + "/network-probe", "teacher", "POST", {}, 400)
         call("/admin/runtime-settings", "admin", "PATCH",
              {"values": {"ATTENDANCE_NETWORK_PROXY_SECRET": "short"}}, 400)
         settings = call("/admin/runtime-settings", "admin", "PATCH",
@@ -138,19 +143,19 @@ def verify_network():
         assert submit(event, "s1", first["challenge"], expected=400)["error"] == FAILURE
         first = challenge(event, "s1")
         assert campus(first, "172.21.1.1", 400)["error"] == FAILURE
-        assert campus(first, "172.20.1.2") == {"ok": True}
-        assert submit(event, "s1", first)["present"]
+        first = challenge(event, "s1")
+        assert campus(first, "172.20.1.2") == {"present": True}
+        campus(first, "172.20.1.2", 400)
 
-        # Concurrent students sharing an address cannot both receive attendance credit.
+        # Concurrent submissions from the same observed address are atomic.
         tokens = [challenge(event, role) for role in ("s2", "s3")]
-        for ticket in tokens:
-            assert campus(ticket, "172.20.1.3") == {"ok": True}
         def attempt(pair):
             role, ticket = pair
-            req = urllib.request.Request(ROOT + event + "/submit", method="POST",
-                data=json.dumps({"challenge": ticket, "code": None, "position": None}).encode(),
-                headers={"Cookie": "smartcourse_session=" + TOKENS[role], "Origin": ORIGIN,
-                         "Content-Type": "application/json"})
+            req = urllib.request.Request(ROOT + "/attendance/network-proof", method="POST",
+                data=json.dumps({"ticket": ticket}).encode(),
+                headers={"Origin": ORIGIN, "Content-Type": "application/json",
+                         "X-Smartcourse-Attendance-Proxy": PROXY_KEY,
+                         "X-Smartcourse-Attendance-IP": "172.20.1.3"})
             try:
                 response = urllib.request.urlopen(req, timeout=30)
             except urllib.error.HTTPError as error:
@@ -164,6 +169,12 @@ def verify_network():
                    for status, body in outcomes)
         assert call(event)["items"] and sum(row["present"] for row in call(event)["items"]) == 2
 
+        revoked = challenge(event, "s4")
+        sql(f"DELETE FROM sessions WHERE token='{TOKENS['s4']}'")
+        campus(revoked, "172.20.1.4", 400)
+        sql(f"INSERT INTO sessions(token,user_id,expires_at) VALUES('{TOKENS['s4']}','{USERS['s4']}',now()+interval '1 hour')")
+        campus(revoked, "172.20.1.4", 400)
+
         combined = {**config("All methods", code=True, location=True), "network_enabled": True,
                     "network_cidr": "172.20.0.0/16"}
         event2 = BASE + "/" + call(BASE, "teacher", "POST", combined)["id"]
@@ -171,8 +182,8 @@ def verify_network():
         sql(f"UPDATE attendance_sessions SET rotation_seconds=120,radius_m=100,max_accuracy_m=50 "
             f"WHERE id='{event2_id}'")
         ticket = challenge(event2, "s4")
-        assert campus(ticket, "172.20.1.2") == {"ok": True}
-        assert submit(event2, "s4", ticket, call(event2 + "/code")["code"], location())["present"]
+        assert submit(event2, "s4", ticket, call(event2 + "/code")["code"], location(), 400)["error"] == FAILURE
+        assert campus(ticket, "172.20.1.2", code=call(event2 + "/code")["code"], pos=location())["present"]
         assert sql(f"SELECT count(*) FROM attendance_network_claims WHERE attendance_id='{event2_id}'") == "1"
         sql(f"UPDATE attendance_sessions SET ends_at=now()-interval '1 second' WHERE id='{event2_id}'")
         assert call(event2 + "/challenge", "s1", "POST", {}, 400)["error"] == FAILURE
@@ -183,8 +194,9 @@ def verify_network():
         print("PASS campus configuration, CIDR normalization, IP uniqueness, combination and time window", flush=True)
     finally:
         quoted = saved.replace("'", "''")
+        editor = "'" + saved_editor + "'::uuid" if saved_editor else "NULL"
         sql("UPDATE system_settings SET value=(value-'ATTENDANCE_NETWORK_URL'-"
-            f"'ATTENDANCE_NETWORK_PROXY_SECRET')||'{quoted}'::jsonb WHERE key='runtime'")
+            f"'ATTENDANCE_NETWORK_PROXY_SECRET')||'{quoted}'::jsonb,updated_by={editor} WHERE key='runtime'")
 
 
 def run():

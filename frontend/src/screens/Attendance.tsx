@@ -169,7 +169,7 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
    if(c.signal.aborted||!active.current)return;
    if(document.visibilityState!=='visible')throw new Error(failure);
    const next={challenge:value.challenge,position:p,networkUrl:value.network_url??undefined};
-   if(activity.code_enabled){setPrepared(next);requestAnimationFrame(()=>input.current?.focus());}
+   if(activity.code_enabled){setPrepared(next);requestAnimationFrame(()=>{input.current?.focus({preventScroll:true});input.current?.closest('.attendance-student-entry')?.scrollIntoView({block:'center'});});}
    else await send(next,undefined,c.signal);
   }catch(e){if(active.current&&!c.signal.aborted)setError(e instanceof CampusUnavailable?networkFailure:failure);}
   finally{lock.current=false;if(active.current)setBusy(false);}
@@ -185,15 +185,15 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
   finally{lock.current=false;if(active.current)setBusy(false);}
  }
  if(done||activity.present)return <Panel title={activity.title}><div className="attendance-success" role="status"><CheckCircle2 size={48} aria-hidden="true"/><h3>考勤成功，已记录出勤。</h3><p>考勤结果已保存。</p></div></Panel>;
- return <Panel title={activity.title}><div className="attendance-checkin">
+ return <Panel title={activity.title}><div className={"attendance-checkin"+(prepared?" attendance-checkin-prepared":"")}>
   <div className="attendance-checkin-meta"><Status tone="active">自主考勤</Status><span className="muted">{methodLabel(activity)}</span></div>
   <p className="attendance-deadline"><span>考勤截止</span><strong>{formatDate(activity.ends_at)}</strong></p>
-  {activity.location_enabled&&<p className="attendance-requirement"><MapPin size={18} aria-hidden="true"/>请在教室内开启定位。</p>}
-  {activity.network_enabled&&<p className="attendance-requirement"><Wifi size={18} aria-hidden="true"/>请连接教师指定的校内网络。</p>}
+  {!prepared&&activity.location_enabled&&<p className="attendance-requirement"><MapPin size={18} aria-hidden="true"/>请在教室内开启定位。</p>}
+  {!prepared&&activity.network_enabled&&<p className="attendance-requirement"><Wifi size={18} aria-hidden="true"/>请连接教师指定的校内网络。</p>}
   <ErrorMessage message={error}/>
   {prepared?<div className="attendance-student-entry"><label htmlFor="attendance-pin">输入教师显示的四位动态码</label>
    <div className="attendance-pin-wrap"><input id="attendance-pin" ref={input} className="attendance-pin" aria-label="四位动态码" type="text" inputMode="numeric" autoComplete="off" maxLength={4} pattern="[0-9]{4}" value={digits} disabled={busy} onChange={e=>void enter(e.target.value)}/><div className="attendance-pin-boxes" aria-hidden="true">{Array.from({length:4},(_,i)=><span key={i} className={digits.length===i?'attendance-pin-next':undefined}>{digits[i]??''}</span>)}</div></div>
-   <p className="muted" role="status">{busy?'正在提交考勤…':'输入四位数字后自动提交。'}</p>
+   <p className="muted" role="status">{busy?'正在提交考勤…':'点击输入框，输入四位数字后自动提交。'}</p>
    <button type="button" className="secondary" disabled={busy} onClick={()=>void prepare()}>重新准备考勤</button>
   </div>:<button type="button" className="attendance-primary" disabled={busy||!activity.can_submit} onClick={()=>void prepare()}>{busy?'正在准备考勤…':activity.location_enabled&&!activity.network_enabled?(activity.code_enabled?'获取位置并准备考勤':'定位并提交考勤'):'开始考勤'}</button>}
  </div></Panel>;
@@ -402,7 +402,7 @@ export function AttendanceStatistics({classId,manage}:{classId:string;manage:boo
  return <div className="attendance-screen attendance-statistics"><ErrorMessage message={error}/><Panel title={manage?'考勤统计':'我的考勤统计'} actions={<button type="button" className="secondary" disabled={loading} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={16}/>刷新数据</button>}>
   <p className="muted">累计指标仅统计已结束的考勤；进行中的考勤单独显示待考勤人数。</p>
   {data?<><div className="attendance-summary"><div><span>应到人次</span><strong>{data.expected}</strong></div><div><span>出勤人次</span><strong className="attendance-green">{data.present}</strong></div><div><span>缺勤人次</span><strong className="attendance-red">{data.absent}</strong></div><div><span>累计出勤率</span><strong>{percent(data.attendance_pct)}</strong></div></div>
-   {data.events.length?<><Chart label="各项考勤出勤与缺勤人数" option={{grid:{left:40,right:12,top:42,bottom:82},legend:{data:['出勤','缺勤','待考勤']},xAxis:{type:'category',data:data.events.map(e=>e.title),axisLabel:{rotate:25,width:86,overflow:'truncate'}},yAxis:{type:'value',minInterval:1},dataZoom:data.events.length>8?[{type:'inside',startValue:Math.max(0,data.events.length-8)}]:[],series:[{name:'出勤',type:'bar',stack:'attendance',itemStyle:{color:'#16a34a'},data:data.events.map(e=>e.present)},{name:'缺勤',type:'bar',stack:'attendance',itemStyle:{color:'#dc2626'},data:data.events.map(e=>e.absent)},{name:'待考勤',type:'bar',stack:'attendance',itemStyle:{color:'#94a3b8'},data:data.events.map(e=>e.pending??0)}]}}/>
+   {data.events.length?<><Chart label="各项考勤出勤与缺勤人数" option={{grid:{left:40,right:12,top:42,bottom:82},legend:{data:['出勤','缺勤','待考勤']},xAxis:{type:'category',data:data.events.map(e=>e.title),axisLabel:{rotate:25,width:86,overflow:'truncate'}},yAxis:{type:'value',minInterval:1},dataZoom:data.events.length>8?[{type:'inside',startValue:Math.max(0,data.events.length-8)}]:[],series:[{name:'出勤',type:'bar',stack:'attendance',barMaxWidth:72,itemStyle:{color:'#16a34a'},data:data.events.map(e=>e.present)},{name:'缺勤',type:'bar',stack:'attendance',barMaxWidth:72,itemStyle:{color:'#dc2626'},data:data.events.map(e=>e.absent)},{name:'待考勤',type:'bar',stack:'attendance',barMaxWidth:72,itemStyle:{color:'#94a3b8'},data:data.events.map(e=>e.pending??0)}]}}/>
     <div className="section-actions"><h3>各项考勤</h3><button type="button" className="secondary" onClick={()=>csv('各项考勤统计',['考勤名称','开始时间','结束时间','状态','应到','出勤','缺勤','待考勤','出勤率%'],data.events.map(e=>[e.title,e.starts_at,e.ends_at,e.closed?'已结束':'进行中',e.expected,e.present,e.absent,e.pending??0,e.attendance_pct]))}>导出 CSV</button></div>
     <AttendanceTable rows={data.events} columns={eventColumns} sort={eventSort} onSort={setEventSort} label="各项考勤汇总"/>
    </>:<Empty>暂无已开始的考勤。</Empty>}

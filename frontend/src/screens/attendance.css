@@ -121,3 +121,10 @@ dialog.attendance-presentation{position:fixed;inset:0;margin:0;padding:0;border:
 .attendance-presentation-code>span{background:#fff;color:#102b51;border-radius:clamp(10px,2vw,30px);padding:clamp(10px,3vh,40px) 0;box-shadow:0 4px 18px #0c21476b}
 .attendance-presentation-footer{padding-bottom:12px}
 @media(max-width:760px){.attendance-network-status{padding-left:12px}.attendance-network-status .text-button{min-height:40px}.attendance-presentation-toolbar{justify-content:center}.attendance-presentation-toolbar>div{width:100%;justify-content:center}}
+
+.attendance-code-progress{appearance:none;border:0;border-radius:999px;background:#e2e8f0;overflow:hidden}
+.attendance-code-progress::-webkit-progress-bar{background:#e2e8f0;border-radius:999px}
+.attendance-code-progress::-webkit-progress-value{background:#2563eb;border-radius:999px}
+.attendance-code-progress::-moz-progress-bar{background:#2563eb;border-radius:999px}
+.attendance-checkin-prepared{gap:12px}
+@media(max-width:760px){.attendance-screen{scroll-margin-top:76px}.attendance-student-entry{scroll-margin-top:76px}.attendance-checkin-prepared .attendance-checkin-meta{font-size:12px}.attendance-checkin-prepared .attendance-deadline{padding:9px 12px}.attendance-pin-wrap{height:60px}.attendance-statistics>.panel>.panel-heading-actions>button{width:100%}}

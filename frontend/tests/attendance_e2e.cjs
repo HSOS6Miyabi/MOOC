@@ -14,7 +14,7 @@ const prefix='attendance-ui-'+randomUUID().slice(0,8);
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq','-c',statement],{encoding:'utf8'}).trim();
 const endpoint='/classes/'+ids.class+'/attendance';
 const errors=[];
-let browser,proxy,oldSettings;
+let browser,proxy,oldSettings,campusUrl,delayCampus=false;
 const proxyKey=randomUUID().replaceAll('-','')+randomUUID().replaceAll('-','');
 async function screenshot(page,name,target){
  if(target)await target.scrollIntoViewIfNeeded();
@@ -33,15 +33,16 @@ async function startCampus(){
  const backend=new URL(process.env.SMARTCOURSE_ATTENDANCE_BACKEND||'http://127.0.0.1:18314');
  proxy=http.createServer((req,res)=>{
   if(req.url!=='/attendance'||!['POST','OPTIONS'].includes(req.method)){res.writeHead(404).end();return;}
+  if(delayCampus&&req.method==='POST'){req.resume();const timer=setTimeout(()=>{if(!res.destroyed)res.writeHead(503).end();},8000);res.on('close',()=>clearTimeout(timer));return;}
   const headers={'content-type':req.headers['content-type']||'application/json',origin:req.headers.origin||'', 'x-smartcourse-attendance-proxy':proxyKey,'x-smartcourse-attendance-ip':req.socket.remoteAddress};
   for(const name of ['access-control-request-method','access-control-request-headers','access-control-request-private-network'])if(req.headers[name])headers[name]=req.headers[name];
   const upstream=http.request(new URL('/api/v1/attendance/network-proof',backend),{method:req.method,headers},answer=>{res.writeHead(answer.statusCode,answer.headers);answer.pipe(res);});
   upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});req.pipe(upstream);
  });
  await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(0,ip,resolve);});
- const url='http://'+ip+':'+proxy.address().port+'/attendance';
+ campusUrl='http://'+ip+':'+proxy.address().port+'/attendance';
  oldSettings=sql("SELECT COALESCE((SELECT jsonb_object_agg(k,v) FROM system_settings s CROSS JOIN LATERAL jsonb_each(s.value) e(k,v) WHERE s.key='runtime' AND k IN ('ATTENDANCE_NETWORK_URL','ATTENDANCE_NETWORK_PROXY_SECRET')),'{}'::jsonb)");
- const value=JSON.stringify({ATTENDANCE_NETWORK_URL:url,ATTENDANCE_NETWORK_PROXY_SECRET:proxyKey});
+ const value=JSON.stringify({ATTENDANCE_NETWORK_URL:'',ATTENDANCE_NETWORK_PROXY_SECRET:''});
  sql("INSERT INTO system_settings(key,value) VALUES('runtime','"+value+"'::jsonb) ON CONFLICT(key) DO UPDATE SET value=system_settings.value||EXCLUDED.value");
  return ip;
 }
@@ -85,6 +86,8 @@ function cleanup(){
   const page=teacher.page;
   await page.getByRole('button',{name:'新建考勤',exact:true}).click();
   await page.getByLabel('考勤名称',{exact:true}).fill('课堂考勤 01');
+  await page.getByText('管理员尚未配置校内考勤接口地址',{exact:true}).waitFor();
+  assert.ok(await page.getByRole('checkbox',{name:'启用校内网络考勤',exact:true}).isDisabled());
   await screenshot(page,'01-teacher-create-desktop',page.getByRole('heading',{name:'新建考勤',exact:true}));
   await page.getByRole('button',{name:'保存考勤',exact:true}).click();
   const roster=page.getByRole('region',{name:'学生考勤名单'});
@@ -109,8 +112,13 @@ function cleanup(){
   await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
   await page.getByRole('button',{name:'新建考勤',exact:true}).click();
   await page.getByLabel('考勤名称',{exact:true}).fill('课堂考勤 02');
-  await page.getByText('启用校内网络考勤',{exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('.attendance-network-tools')?.textContent.includes('当前 IP'));
+  await page.getByText('管理员尚未配置校内考勤接口地址',{exact:true}).waitFor();
+  const config=JSON.stringify({ATTENDANCE_NETWORK_URL:campusUrl,ATTENDANCE_NETWORK_PROXY_SECRET:proxyKey});
+  sql("UPDATE system_settings SET value=value||'"+config+"'::jsonb WHERE key='runtime'");
+  await page.getByRole('button',{name:'重新检测',exact:true}).click();
+  await page.getByText('校内考勤接口可用',{exact:true}).waitFor();
+  await page.getByRole('checkbox',{name:'启用校内网络考勤',exact:true}).check();
+  await page.waitForFunction(value=>[...document.querySelectorAll('input')].some(e=>e.value===value),campusIp+'/16');
   assert.equal(await page.getByLabel('考勤网段（CIDR）').inputValue(),campusIp+'/16');
   assert.ok((await page.locator('.attendance-network-tools').innerText()).includes(campusIp));
   await page.getByText('启用四位动态码',{exact:true}).click();
@@ -119,23 +127,42 @@ function cleanup(){
   await screenshot(page,'04-teacher-network-settings-desktop',page.getByText('考勤网段（CIDR）',{exact:true}));
   await page.getByRole('button',{name:'保存考勤',exact:true}).click();
   await page.getByRole('region',{name:'学生考勤名单'}).waitFor();
-  const start=new Date(Date.now()-30000).toISOString(),end=new Date(Date.now()+3600000).toISOString();
   const event=(await api('teacher',endpoint)).items.find(a=>a.title==='课堂考勤 02');
-  sql(`UPDATE attendance_sessions SET rotation_seconds=120,radius_m=100,max_accuracy_m=50,starts_at=now()-interval '30 seconds' WHERE id='${event.id}'`);
-  await page.getByLabel('当前考勤动态码').waitFor();
+  await page.waitForFunction(()=>/^\d{4}$/.test(document.querySelector('[aria-label="当前考勤动态码"]')?.textContent||''));
   await screenshot(page,'05-teacher-code-desktop',page.getByLabel('当前考勤动态码'));
+  await page.getByRole('button',{name:'大屏展示',exact:true}).click();
+  const display=page.getByRole('dialog');
+  await display.waitFor();
+  await page.waitForFunction(()=>/^\d{4}$/.test(document.querySelector('[aria-label="大屏考勤码"]')?.textContent||''));
+  const previousCode=await page.getByLabel('大屏考勤码').innerText();
+  const bounds=await display.boundingBox();
+  assert.ok(bounds&&bounds.width>=1439&&bounds.height>=899,'projection fills the viewport');
+  await screenshot(page,'05a-teacher-presentation-desktop');
+  await page.waitForFunction(old=>{const value=document.querySelector('[aria-label="大屏考勤码"]')?.textContent||'';return /^\d{4}$/.test(value)&&value!==old;},previousCode,{timeout:15000});
+  await page.setViewportSize({width:390,height:720});
+  await screenshot(page,'05b-teacher-presentation-mobile');
+  await page.setViewportSize({width:1440,height:900});
+  await page.getByRole('button',{name:'退出大屏',exact:true}).click();
+  await display.waitFor({state:'hidden'});
+  sql(`UPDATE attendance_sessions SET rotation_seconds=120,radius_m=100,max_accuracy_m=50,starts_at=now()-interval '30 seconds' WHERE id='${event.id}'`);
   const student=await pageFor('zulu',true);
   const row=student.page.getByRole('row').filter({hasText:'课堂考勤 02'});
   await screenshot(student.page,'06-student-list-mobile',row);
   await row.getByRole('button',{name:'自主考勤',exact:true}).click();
   await screenshot(student.page,'07-student-checkin-mobile',student.page.getByRole('heading',{name:'课堂考勤 02',exact:true}));
+  const submissions=[];
+  const track=req=>{if(req.method()==='POST'&&(req.url()===campusUrl||req.url().endsWith('/attendance/'+event.id+'/submit')))submissions.push(req.url());};
+  student.page.on('request',track);
   await student.page.getByRole('button',{name:'开始考勤',exact:true}).click();
   const input=student.page.getByRole('textbox',{name:'四位动态码'});
   await input.waitFor();
   await screenshot(student.page,'08-student-code-mobile',student.page.locator('.attendance-pin-wrap'));
   const {code}=await api('teacher',endpoint+'/'+event.id+'/code');
+  assert.deepEqual(submissions,[]);
   await input.fill(code);
   await student.page.getByText('考勤成功，已记录出勤。',{exact:true}).waitFor();
+  student.page.off('request',track);
+  assert.deepEqual(submissions,[campusUrl]);
   await screenshot(student.page,'09-student-success-mobile',student.page.locator('.attendance-success'));
   const detail=await api('teacher',endpoint+'/'+event.id);
   assert.equal(detail.items.find(r=>r.id===ids.zulu).present,true);
@@ -148,6 +175,20 @@ function cleanup(){
   await second.page.getByRole('alert').filter({hasText:'考勤未通过，请重试或联系教师。'}).waitFor();
   assert.ok(!(await second.page.locator('.attendance-screen').innerText()).includes(campusIp));
   await screenshot(second.page,'10-student-failure-mobile',second.page.locator('.attendance-checkin'));
+  await second.page.getByRole('button',{name:'开始考勤',exact:true}).click();
+  const retry=second.page.getByRole('textbox',{name:'四位动态码'});
+  await retry.waitFor();
+  const retryCode=(await api('teacher',endpoint+'/'+event.id+'/code')).code;
+  delayCampus=true;
+  const begin=performance.now();
+  try{
+   await retry.fill(retryCode);
+   await second.page.getByRole('alert').filter({hasText:'无法连接考勤服务，请确认已连接校内网络后重试。'}).waitFor();
+   const elapsed=performance.now()-begin;
+   assert.ok(elapsed>=3200&&elapsed<5200,'campus timeout: '+elapsed);
+   await screenshot(second.page,'10a-student-timeout-mobile',second.page.locator('.attendance-checkin'));
+  }finally{delayCampus=false;}
+  assert.equal((await api('teacher',endpoint+'/'+event.id)).items.find(r=>r.id===ids.alpha).present,false);
   await second.context.close();
   sql("UPDATE attendance_sessions SET ends_at=now()-interval '1 second',starts_at=now()-interval '1 hour' WHERE class_id='"+ids.class+"'");
   await page.getByRole('tab',{name:'学习与成绩统计',exact:true}).click();
