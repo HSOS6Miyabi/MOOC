@@ -16,9 +16,9 @@ function equal(a:unknown,b:unknown):boolean{
 export function mergeAnswers(base:Answers,local:Answers,remote:Answers,unconfirmed?:Answers){
  const entries:[string,unknown][]=[],conflicts:string[]=[];
  for(const key of new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)])){
-  const remoteValue=ownValue(remote,key),localValue=ownValue(local,key),unconfirmedValue=ownValue(unconfirmed,key);
-  const original=unconfirmed&&equal(remoteValue,unconfirmedValue)?unconfirmedValue:ownValue(base,key);
-  const changed=!equal(localValue,original);
+  const baseValue=ownValue(base,key),remoteValue=ownValue(remote,key),localValue=ownValue(local,key),unconfirmedValue=ownValue(unconfirmed,key);
+  const original=unconfirmed&&equal(remoteValue,unconfirmedValue)?unconfirmedValue:baseValue;
+  const changed=!equal(localValue,original)||(unconfirmed!==undefined&&!equal(localValue,unconfirmedValue)&&!equal(remoteValue,baseValue));
   if(changed&&!equal(remoteValue,original)&&!equal(localValue,remoteValue))conflicts.push(key);
   const source=changed?local:remote;
   if(Object.hasOwn(source,key))entries.push([key,source[key]]);

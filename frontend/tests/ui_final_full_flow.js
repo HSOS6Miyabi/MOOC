@@ -309,6 +309,31 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByRole('button', { name: '放弃草稿' }).click();
   await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
 
+  const restoredAssetId='00000000-0000-4000-8000-000000000125';
+  const restoredAssetPath='**/api/v1/assets/'+restoredAssetId+'/metadata';
+  let restoredAssetState='processing';
+  const restoredAssetMetadata=route=>route.fulfill({json:{id:restoredAssetId,name:'恢复的文档.pdf',media_type:'application/pdf',size:1,metadata:{},state:restoredAssetState}});
+  await teacher.route(restoredAssetPath,restoredAssetMetadata);
+  try{
+    await teacher.evaluate(async ({teacherId,collectionId,itemId,assetId})=>{
+      const response=await fetch('/api/v1/collections/'+collectionId+'/items');
+      if(!response.ok)throw new Error('Cannot read course fixture');
+      const item=(await response.json()).items.find(value=>value.id===itemId);
+      localStorage.setItem('smartcourse-course-draft:'+teacherId+':'+collectionId+':'+itemId,
+        JSON.stringify({updated_at:new Date().toISOString(),base_revision:item.content_revision,value:{...item,kind:'document',asset_id:assetId}}));
+    },{teacherId,collectionId:result.ids.collectionId,itemId:result.ids.itemId,assetId:restoredAssetId});
+    teacher.once('dialog',dialog=>dialog.accept());
+    await lessonRow().getByRole('button',{name:'编辑'}).click();
+    const assetStatus=teacher.locator('.asset-status');
+    await assetStatus.filter({hasText:'正在处理'}).waitFor();
+    check('restored course draft cannot be saved before its attachment is ready',await teacher.getByRole('button',{name:'保存内容'}).isDisabled());
+    restoredAssetState='ready';
+    await assetStatus.filter({hasText:'已就绪'}).waitFor();
+    check('restored course draft becomes saveable after attachment processing',await teacher.getByRole('button',{name:'保存内容'}).isEnabled());
+    await teacher.getByRole('button',{name:'放弃草稿'}).click();
+    await teacher.getByRole('dialog',{name:'放弃当前草稿'}).getByRole('button',{name:'确认放弃'}).click();
+  }finally{await teacher.unroute(restoredAssetPath,restoredAssetMetadata);}
+
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').fill('Draft when browser storage is unavailable');
   await teacher.evaluate(()=>{const original=Storage.prototype.setItem;window.__restoreDraftStorage=()=>{Storage.prototype.setItem=original;delete window.__restoreDraftStorage;};Storage.prototype.setItem=function(key,value){if(key.startsWith('smartcourse-course-draft:'))throw new DOMException('Storage unavailable','QuotaExceededError');return original.call(this,key,value);};});
