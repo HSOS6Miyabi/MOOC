@@ -7,7 +7,7 @@ LOCK TABLE collections, items, item_revisions, item_images, item_revision_images
     comments, comment_images, question_bank, assessments, attempts, uploads,
     storage_uploads, jobs, assets, teaching_drafts, class_faq,
     ai_conversations, ai_messages, system_settings IN EXCLUSIVE MODE;
-DO $
+DO $$
 DECLARE
     v_avatar uuid := gen_random_uuid();
     v_template uuid := gen_random_uuid();
@@ -288,7 +288,7 @@ LOCK TABLE collections, items, item_revisions, item_images, item_revision_images
     comments, comment_images, question_bank, assessments, attempts, uploads,
     storage_uploads, jobs, assets, teaching_drafts, class_faq,
     ai_conversations, ai_messages, system_settings IN EXCLUSIVE MODE;
-DO $
+DO $$
 DECLARE
     v_admin uuid := gen_random_uuid();
     v_teacher uuid := gen_random_uuid();
@@ -380,7 +380,7 @@ LOCK TABLE collections, items, item_revisions, item_images, item_revision_images
     comments, comment_images, question_bank, assessments, attempts, uploads,
     storage_uploads, jobs, assets, teaching_drafts, class_faq,
     ai_conversations, ai_messages, system_settings IN EXCLUSIVE MODE;
-DO $
+DO $$
 DECLARE
     v_admin uuid := gen_random_uuid();
     v_teacher uuid := gen_random_uuid();
