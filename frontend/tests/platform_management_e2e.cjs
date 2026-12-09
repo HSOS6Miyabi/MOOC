@@ -595,12 +595,13 @@ async function main(){
  const smtpRead=url=>url.pathname==='/api/v1/admin/smtp';
  const audienceRead=url=>url.pathname==='/api/v1/admin/announcement-audiences';
  const unavailableConfig=route=>route.fulfill({status:503,json:{error:'配置读取暂时不可用'}});
- await p.route(smtpRead,unavailableConfig,{times:1});
- await p.route(audienceRead,unavailableConfig,{times:1});
+ await p.route(smtpRead,unavailableConfig);
+ await p.route(audienceRead,unavailableConfig);
  await tab(p,'公告与邮件');
  await p.getByRole('button',{name:'重新读取发布范围'}).waitFor();
  check(await p.getByLabel('学生',{exact:true}).isDisabled(),'unloaded announcement audience cannot be selected');
  await p.getByLabel('公告标题',{exact:true}).fill('测试公告 '+suffix);
+ await p.unroute(audienceRead,unavailableConfig);
  await p.getByRole('button',{name:'重新读取发布范围'}).click();
  await p.getByLabel('学生',{exact:true}).check();
  check(await p.getByLabel('公告标题',{exact:true}).inputValue()==='测试公告 '+suffix,'retry preserves announcement draft');
@@ -612,6 +613,8 @@ async function main(){
  await p.getByRole('button',{name:'发布公告',exact:true}).click();
  await p.getByText('公告已发布，接收人数 1。',{exact:true}).waitFor();
  await tab(p,'SMTP 邮件服务');
+ await p.getByRole('button',{name:'重新读取邮件配置'}).waitFor();
+ await p.unroute(smtpRead,unavailableConfig);
  await p.getByRole('button',{name:'重新读取邮件配置'}).click();
  await p.getByLabel('SMTP 服务地址',{exact:true}).fill('smtps://smtp.example.test:465');
  await p.getByLabel('发件人地址',{exact:true}).fill('mooc@example.test');

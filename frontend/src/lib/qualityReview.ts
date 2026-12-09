@@ -4,3 +4,13 @@ export function normalizeQualityBudget(rounds:number,maxCalls:number,serverCap?:
  const calls=Number.isFinite(maxCalls)?Math.floor(maxCalls):allowed;
  return {rounds:allowed,maxCalls:Math.max(allowed,Math.min(calls,cap)),cap};
 }
+
+export class GradingReadQueue {
+ private tail:Promise<void>=Promise.resolve();
+
+ run<T>(read:()=>Promise<T>):Promise<T>{
+  const result=this.tail.then(read);
+  this.tail=result.then(()=>{},()=>{});
+  return result;
+ }
+}

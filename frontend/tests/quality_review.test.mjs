@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {normalizeQualityBudget} from '../src/lib/qualityReview.ts';
+import {GradingReadQueue,normalizeQualityBudget} from '../src/lib/qualityReview.ts';
 
 test('quality review budgets respect every supported server cap',()=>{
  for(let cap=1;cap<=50;cap++){
@@ -21,4 +21,19 @@ test('quality review reduces rounds and calls when the server cap changes',()=>{
  assert.deepEqual(normalizeQualityBudget(3,2,2),{rounds:1,maxCalls:2,cap:2});
  assert.deepEqual(normalizeQualityBudget(5,2,4),{rounds:3,maxCalls:3,cap:4});
  assert.deepEqual(normalizeQualityBudget(1,20),{rounds:1,maxCalls:20,cap:20});
+});
+
+test('grading reads are serialized and a failed read does not prevent a later refresh',async()=>{
+ const queue=new GradingReadQueue(),order=[];
+ let release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const first=queue.run(async()=>{order.push('first');await gate;throw new Error('read failed');});
+ const firstRejected=assert.rejects(first,/read failed/);
+ const second=queue.run(async()=>{order.push('second');return 'updated';});
+ await Promise.resolve();
+ assert.deepEqual(order,['first']);
+ release();
+ await firstRejected;
+ assert.equal(await second,'updated');
+ assert.deepEqual(order,['first','second']);
 });

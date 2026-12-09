@@ -366,11 +366,13 @@ async function main(){
   await snap(teacher,'10-similarity-report',teacher.getByText(/分析 \d+ 份有效代码/));
   await teacher.getByRole('button',{name:'查看作答'}).first().click();
   const qualityRoute=url=>url.pathname.endsWith('/quality')&&url.searchParams.has('question_id');
-  await teacher.route(qualityRoute,route=>route.fulfill({status:503,json:{error:'审阅状态暂时不可用'}}),{times:1});
+  const failQualityRead=route=>route.fulfill({status:503,json:{error:'审阅状态暂时不可用'}});
+  await teacher.route(qualityRoute,failQualityRead);
   await teacher.getByRole('button',{name:'代码质量审阅'}).click();
   const quality=teacher.locator('.quality-review');
   await quality.getByRole('alert').filter({hasText:'审阅状态暂时不可用'}).waitFor();
   check('quality review cannot submit before its history is loaded',await quality.getByRole('button',{name:'提交后台审阅'}).isDisabled());
+  await teacher.unroute(qualityRoute,failQualityRead);
   await quality.getByRole('button',{name:'重新读取审阅状态'}).click();
   await quality.getByLabel('审阅轮次').waitFor();
   await teacher.waitForFunction(()=>!document.querySelector('.quality-review select')?.disabled);
