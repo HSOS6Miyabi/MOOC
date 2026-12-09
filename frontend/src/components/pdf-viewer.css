@@ -1,0 +1,10 @@
+.pdf-viewer{container-type:inline-size}
+.pdf-viewer .pdf-pagination{flex-wrap:wrap;max-width:100%}
+.pdf-viewer .pdf-search label,.pdf-viewer .pdf-search input{min-width:0}
+.pdf-viewer .pdf-search-results .text-button,.pdf-viewer .pdf-text p{min-width:0;overflow-wrap:anywhere}
+@container (max-width:300px){
+ .pdf-viewer .pdf-pagination{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:4px}
+ .pdf-viewer .pdf-pagination button{min-width:0;white-space:normal;overflow-wrap:anywhere;padding-inline:4px}
+ .pdf-viewer .pdf-pagination label{min-width:0;justify-content:center;white-space:nowrap}
+ .pdf-viewer .pdf-search [role="status"]{flex-basis:100%}
+}

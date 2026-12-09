@@ -192,13 +192,14 @@ function Upload-AssetResumable {
     }
     $completed = Invoke-Api -Method POST -Path "/uploads/$uploadId/complete" -Session $Session -Body @{}
     Assert-Status $completed 200 'complete resumable upload'
+    Assert-True ($completed.Json.name -ceq [System.IO.Path]::GetFileName($Path)) 'completion returns the original filename'
     $status = Invoke-Api -Method GET -Path "/uploads/$uploadId" -Session $Session
     Assert-Status $status 200 'read completed resumable upload status'
     Assert-True ($status.Json.state -eq 'completed' -and $status.Json.asset_id -eq $completed.Json.id) 'completed upload references the original asset'
     Assert-True ((@($status.Json.received) -join ',') -eq ((0..($chunks - 1)) -join ',')) 'completed upload reports all parts after temporary chunks are removed'
     $retried = Invoke-Api -Method POST -Path "/uploads/$uploadId/complete" -Session $Session -Body @{}
     Assert-Status $retried 200 'retry completion after a lost response'
-    Assert-True ($retried.Json.id -eq $completed.Json.id) 'retry completion returns the same asset'
+    Assert-True ($retried.Json.id -eq $completed.Json.id -and $retried.Json.name -ceq $completed.Json.name) 'retry completion returns the same asset and filename'
     return $completed
 }
 

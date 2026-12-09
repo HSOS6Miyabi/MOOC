@@ -3,6 +3,7 @@ import type {PDFDocumentProxy} from 'pdfjs-dist';
 import {PdfTextCache} from '../lib/pdfTextCache';
 import workerURL from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {ErrorMessage} from './ui';
+import './pdf-viewer.css';
 
 type SearchMatch={page:number;excerpt:string};
 const pageTexts=new WeakMap<PDFDocumentProxy,PdfTextCache>();

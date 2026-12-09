@@ -384,6 +384,10 @@ def main():
                 time.sleep(1)
             check(sql(f"SELECT count(*) FROM teaching_reports WHERE schedule_id='{schedule}'") == "1", "scheduled report automatically generated")
             check(sql(f"SELECT enabled::text FROM teaching_report_schedules WHERE id='{schedule}'") == "false", "semester schedule completed")
+            schedules = call("GET", "/admin/report-schedules", admin)["items"]
+            completed = next(row for row in schedules if row["id"] == schedule)
+            check(completed["completed"] is True, "semester schedule exposes completion")
+            check(completed["due"] is False, "completed semester schedule is not due")
             check(sql(f"SELECT count(*) FROM teaching_reports WHERE schedule_id='{schedule}'") == "1", "unique report per period")
         finally:
             worker.terminate()

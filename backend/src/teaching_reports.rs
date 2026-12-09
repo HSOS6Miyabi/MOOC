@@ -92,7 +92,7 @@ async fn validate_scope(app: &App, class: Option<Uuid>, zone: &str) -> Result<()
 
 async fn schedules(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&app, &headers).await?;
-    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('class_name',c.name,'due',c.deleted_at IS NULL AND (s.next_end::timestamp AT TIME ZONE s.time_zone)<=now()) FROM teaching_report_schedules s LEFT JOIN classes c ON c.id=s.class_id ORDER BY s.created_at DESC,s.id")
+    let rows: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(s)||jsonb_build_object('class_name',c.name,'completed',s.period='semester' AND EXISTS(SELECT 1 FROM teaching_reports r WHERE r.schedule_id=s.id),'due',s.enabled AND (s.class_id IS NULL OR (c.id IS NOT NULL AND c.deleted_at IS NULL)) AND (s.next_end::timestamp AT TIME ZONE s.time_zone)<=now()) FROM teaching_report_schedules s LEFT JOIN classes c ON c.id=s.class_id ORDER BY s.created_at DESC,s.id")
         .fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
@@ -229,15 +229,15 @@ async fn detail(
     }
     users.sort_unstable();
     users.dedup();
-    let avatars: Value = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id),'{}'::jsonb) FROM users WHERE id=ANY($1) AND avatar_asset_id IS NOT NULL")
-        .bind(&users)
-        .fetch_one(&app.db)
-        .await?;
+    let (avatars, usernames): (Value, Value) = sqlx::query_as(
+        "SELECT COALESCE(jsonb_object_agg(id::text,avatar_asset_id) FILTER (WHERE avatar_asset_id IS NOT NULL),'{}'::jsonb),
+                COALESCE(jsonb_object_agg(id::text,username),'{}'::jsonb)
+         FROM users WHERE id=ANY($1)",
+    )
+    .bind(&users)
+    .fetch_one(&app.db)
+    .await?;
     row["avatar_assets"] = avatars;
-    let usernames: Value = sqlx::query_scalar("SELECT COALESCE(jsonb_object_agg(id::text,username),'{}'::jsonb) FROM users WHERE id=ANY($1)")
-        .bind(&users)
-        .fetch_one(&app.db)
-        .await?;
     row["usernames"] = usernames;
     Ok(Json(row))
 }

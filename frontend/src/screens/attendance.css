@@ -128,3 +128,4 @@ dialog.attendance-presentation{position:fixed;inset:0;margin:0;padding:0;border:
 .attendance-code-progress::-moz-progress-bar{background:#2563eb;border-radius:999px}
 .attendance-checkin-prepared{gap:12px}
 @media(max-width:760px){.attendance-screen{scroll-margin-top:76px}.attendance-student-entry{scroll-margin-top:76px}.attendance-checkin-prepared .attendance-checkin-meta{font-size:12px}.attendance-checkin-prepared .attendance-deadline{padding:9px 12px}.attendance-pin-wrap{height:60px}.attendance-statistics>.panel>.panel-heading-actions>button{width:100%}}
+.attendance-record-state{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0}.attendance-screen .attendance-state-action{font-size:12px;color:#b91c1c;white-space:nowrap}

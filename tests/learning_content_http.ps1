@@ -589,6 +589,9 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $singleProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress?item_id=$videoItemId" -Cookie $studentACookie
     Assert-Status $singleProgress 200 'student reads progress for one item'
     Assert-True (@($singleProgress.Json.items).Count -eq 1 -and $singleProgress.Json.items[0].item_id -eq $videoItemId) 'item filter omits all other progress records'
+    Assert-True ([Math]::Abs([double]$singleProgress.Json.items[0].watched_ratio - [double]$zeroTimeRecord.Json.watched_ratio) -lt 0.0001) 'saved video progress exposes the same watched ratio as the learning event response'
+    $savedReadingProgress = @($studentProgress.Json.items | Where-Object { $_.item_id -eq $readingItemId })[0]
+    Assert-True ($savedReadingProgress.ContainsKey('watched_ratio') -and [double]$savedReadingProgress.watched_ratio -eq 0) 'reading progress exposes a zero watched ratio'
     $studentBProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentBCookie
     Assert-Status $studentBProgress 200 'another student reads their own progress'
     Assert-True (@($studentBProgress.Json.items).Count -eq 0) 'student progress does not expose another students records'
@@ -662,6 +665,7 @@ FROM items WHERE id='$videoItemId';
     Assert-True ($highestRows.Count -eq 2 -and @($highestRows | Where-Object { $_.selected -eq $true }).Count -eq 1) 'highest-score policy selects exactly one attempt'
     $selectedHighest = @($highestRows | Where-Object { $_.selected -eq $true })[0]
     Assert-True ([double]$selectedHighest.score -eq 2) 'highest-score policy selects the larger score'
+    Assert-True ($selectedHighest.grading.'score-policy-choice'.score -eq 2 -and $selectedHighest.questions[0].id -eq 'score-policy-choice' -and -not $selectedHighest.questions[0].ContainsKey('answer')) 'detailed statistics include question identity and awarded points'
     $highestAssessmentSummary = @($highestStatistics.Json.assessments | Where-Object { $_.id -eq $highestAssessmentId })[0]
     Assert-True ([int]$highestAssessmentSummary.expected_students -eq 1) 'assessment statistics expose expected enrollment after applying the student filter'
     $latestStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/assessment-statistics?assessment_id=$latestAssessmentId" -Cookie $teacherCookie
@@ -761,6 +765,35 @@ DELETE FROM secure_exams WHERE id='$rosterPolicyId';
 DELETE FROM assessments WHERE id='$rosterExamId';
 COMMIT;
 "@ | Out-Null
+    }
+
+    Invoke-DbSql -Sql @"
+INSERT INTO exam_events(id,attempt_id,kind) VALUES
+(gen_random_uuid(),'$latestFirstAttempt','window_blur'),(gen_random_uuid(),'$highestFirstAttempt','window_blur');
+"@ | Out-Null
+    $statisticsPath = "/api/v1/classes/$classId/assessment-statistics"
+    $memberChange = Invoke-Api -Method POST -Path "/api/v1/classes/$classId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentBName; role = 'student'; status = 'removed' }
+    Assert-Status $memberChange 200 'teacher removes a student with past submissions'
+    $currentStatistics = Invoke-Api -Method GET -Path $statisticsPath -Cookie $teacherCookie
+    Assert-Status $currentStatistics 200 'teacher reads statistics after a roster change'
+    Assert-True (@($currentStatistics.Json.attempts).Count -eq 2 -and @($currentStatistics.Json.attempts | Where-Object { $_.student_id -eq $studentAId }).Count -eq 2) 'assessment statistics retain the two submissions from the current student'
+    $currentEvents = @($currentStatistics.Json.events | Where-Object { $_.kind -eq 'window_blur' })
+    Assert-True ($currentEvents.Count -eq 1 -and $currentEvents[0].count -eq 1 -and $currentEvents[0].students -eq 1) 'event counts use the current student roster'
+    $homeworkDetails = Invoke-Api -Method GET -Path "/api/v1/assessments/$highestAssessmentId" -Cookie $teacherCookie
+    Assert-Status $homeworkDetails 200 'teacher reads homework settings'
+    $homeworkDetails.Json.published = $false
+    $withdrawal = Invoke-Api -Method PATCH -Path "/api/v1/assessments/$highestAssessmentId" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body $homeworkDetails.Json
+    Assert-Status $withdrawal 200 'teacher withdraws published homework with past submissions'
+    foreach ($query in @('', '?summary=true&selected_only=false')) {
+        $currentStatistics = Invoke-Api -Method GET -Path ($statisticsPath + $query) -Cookie $teacherCookie
+        Assert-Status $currentStatistics 200 'teacher reads current published assessment statistics'
+        Assert-True (@($currentStatistics.Json.assessments).Count -eq 1 -and $currentStatistics.Json.assessments[0].id -eq $latestAssessmentId -and $currentStatistics.Json.assessments[0].expected_students -eq 1) 'published assessments use current enrollment'
+        Assert-True (@($currentStatistics.Json.attempts).Count -eq 0 -and @($currentStatistics.Json.events).Count -eq 0) 'attempts and events cover the same students and assessments as participation counts'
+    }
+    foreach ($assessmentId in @($highestAssessmentId, $latestAssessmentId)) {
+        $history = Invoke-Api -Method GET -Path "/api/v1/assessments/$assessmentId/attempts" -Cookie $teacherCookie
+        Assert-Status $history 200 'teacher reads the submission history of an assessment'
+        Assert-True (@($history.Json.items).Count -eq 2) 'both historical submissions remain accessible to the teacher'
     }
 
     $collaboratorAdd = Invoke-Api -Method POST -Path "/api/v1/collections/$collectionId/collaborators" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $collaboratorName }

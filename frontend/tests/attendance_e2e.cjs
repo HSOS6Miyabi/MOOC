@@ -98,11 +98,17 @@ function cleanup(){
   assert.match(await body.locator('tr').first().innerText(),/Alpha/);
   const toggle=roster.getByRole('switch',{name:'Alpha出勤'});
   assert.equal(await toggle.isChecked(),false);
+  assert.match(await body.locator('tr').filter({hasText:'Alpha'}).innerText(),/待考勤/);
+  await roster.getByRole('button',{name:'将 Zulu 设置为缺勤',exact:true}).click();
+  assert.match(await body.locator('tr').filter({hasText:'Zulu'}).innerText(),/缺勤/);
   await toggle.check();
   await page.getByRole('button',{name:'批量保存出勤状态',exact:true}).click();
   await page.getByText('出勤状态已保存。',{exact:true}).waitFor();
   const manual=(await api('teacher',endpoint)).items.find(a=>a.title==='课堂考勤 01');
   assert.equal(manual.present_count,1);
+  const manualDetail=await api('teacher',endpoint+'/'+manual.id);
+  const absent=manualDetail.items.find(s=>s.id===ids.zulu);
+  assert.equal(absent.present,false);assert.equal(absent.source,'manual');
   await screenshot(page,'02-teacher-roster-desktop',roster);
   await page.setViewportSize({width:390,height:844});
   await page.getByLabel('学生考勤名单排序方式').selectOption('display_name');

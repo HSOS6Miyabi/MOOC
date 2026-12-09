@@ -1,6 +1,6 @@
 import {effectiveEffort,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
 import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
-import {useContext,useEffect,useRef,useState} from 'react';
+import {useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {MessageCircle,Send,X,History} from 'lucide-react';
 import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
@@ -19,11 +19,13 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [open,setOpen]=useState(false),[mobile,setMobile]=useState(()=>window.matchMedia('(max-width:760px)').matches);
  const windowRef=useRef<HTMLElement>(null),launchRef=useRef<HTMLButtonElement>(null),closeRef=useRef<HTMLButtonElement>(null),wasOpen=useRef(false),capturedSelection=useRef('');
  const [availabilityError,setAvailabilityError]=useState(''),[checkRevision,setCheckRevision]=useState(0);
+ const [historyBusy,setHistoryBusy]=useState(false),historyBusyRef=useRef(false);
+ const onHistoryBusyChange=useCallback((active:boolean)=>{historyBusyRef.current=active;setHistoryBusy(active);},[]);
  useEffect(()=>{const query=window.matchMedia('(max-width:760px)');const changed=()=>setMobile(query.matches);query.addEventListener('change',changed);return()=>query.removeEventListener('change',changed);},[]);
  useEffect(()=>{if(open){wasOpen.current=true;closeRef.current?.focus({preventScroll:true});}else if(wasOpen.current){wasOpen.current=false;launchRef.current?.focus({preventScroll:true});}},[open]);
  useEffect(()=>{if(!open)return;const panel=windowRef.current;if(!panel)return;const overflow=document.body.style.overflow;if(mobile){document.body.style.overflow='hidden';if(!panel.contains(document.activeElement))closeRef.current?.focus({preventScroll:true});}
   const keydown=(event:KeyboardEvent)=>{if(event.defaultPrevented||document.querySelector('dialog[open]'))return;
-   if(event.key==='Escape'&&panel.contains(document.activeElement)){event.preventDefault();setOpen(false);return;}
+   if(event.key==='Escape'&&panel.contains(document.activeElement)){event.preventDefault();if(!historyBusyRef.current)setOpen(false);return;}
    if(!mobile||event.key!=='Tab')return;
    const targets=Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex]:not([tabindex="-1"]),[contenteditable="true"]')).filter(element=>element.tabIndex>=0&&element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden');
    const first=targets[0],last=targets.at(-1);if(!first||!last)return;
@@ -47,7 +49,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [showContext,setShowContext]=useState(false);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
- const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading;
+ const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading&&!historyBusy;
  const hasDraft=!!(text.trim()||selectedText.trim()||errorText.trim()||codeText.trim());
  const draftMessage='尚有未发送的提问或附加内容，是否放弃？';
  const canDiscard=()=>!hasDraft||window.confirm(draftMessage);
@@ -80,11 +82,12 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   if(!classId)return;
   let id:string|null=null;try{id=localStorage.getItem(storageKey);}catch{}
   if(id){
-   const current=generation.current;
+   const current=generation.current,controller=new AbortController();
    setHistoryLoading(true);
-   void request(('/assistant/conversations/'+id) as ApiRequestPath).then(value=>{
-    if(current===generation.current){setConversation(value.id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);}
-   }).catch(e=>{if(current!==generation.current)return;if(e instanceof ApiError&&[403,404,410].includes(e.status)){try{localStorage.removeItem(storageKey);}catch{}}else setError('暂时无法恢复上次会话，请从历史会话中重新打开。');}).finally(()=>{if(current===generation.current)setHistoryLoading(false);});
+   void request(('/assistant/conversations/'+id) as ApiRequestPath,'GET',undefined,controller.signal).then(value=>{
+    if(!controller.signal.aborted&&current===generation.current){setConversation(value.id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);}
+   }).catch(e=>{if(controller.signal.aborted||current!==generation.current)return;if(e instanceof ApiError&&[403,404,410].includes(e.status)){try{localStorage.removeItem(storageKey);}catch{}}else setError('暂时无法恢复上次会话，请从历史会话中重新打开。');}).finally(()=>{if(!controller.signal.aborted&&current===generation.current)setHistoryLoading(false);});
+   return()=>controller.abort();
   }
  },[classId,itemId,assessmentId,userId]);
  useEffect(()=>{
@@ -99,12 +102,12 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   if(!preserveDraft){setText('');setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);}setShowHistory(false);
   try{localStorage.removeItem(storageKey);}catch{}
  }
- async function openConversation(id:string){
+ async function openConversation(id:string,signal:AbortSignal){
   if(id===conversation&&hasDraft){setShowHistory(false);return;}
   if(!canDiscard())return;
   const current=++generation.current;
-  const value=await request(('/assistant/conversations/'+id) as ApiRequestPath);
-  if(current!==generation.current)return;
+  const value=await request(('/assistant/conversations/'+id) as ApiRequestPath,'GET',undefined,signal);
+  if(signal.aborted||current!==generation.current)return;
   setConversation(id);setMessages(value.messages);setConversationTitle(value.title||'');setConversationContext(value.context_title||'教学班学习辅导');setHasMore(!!value.has_more);setError('');setText('');setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);setShowHistory(false);
   try{if((value.item_id||null)===(itemId||null)&&(value.assessment_id||null)===(assessmentId||null))localStorage.setItem(storageKey,id);else localStorage.removeItem(storageKey);}catch{}
  }
@@ -115,7 +118,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   try{const value=await request(('/assistant/conversations/'+conversation+'?offset='+messages.length) as ApiRequestPath);
    if(current!==generation.current)return;
    if(messageList.current)keepScroll.current=messageList.current.scrollHeight-messageList.current.scrollTop;
-   setMessages(previous=>[...value.messages.filter((message:any)=>!previous.some(existing=>existing.id===message.id)),...previous]);setHasMore(!!value.has_more);
+   setMessages(previous=>{const known=new Set(previous.map(message=>message.id));return [...value.messages.filter((message:any)=>!known.has(message.id)),...previous];});setHasMore(!!value.has_more);
   }catch(e){if(current===generation.current)setError((e as Error).message);}finally{if(current===generation.current)setOlderLoading(false);}
  }
 
@@ -129,7 +132,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   setError('');
  }
  async function send(){
-  if(!text.trim()||busy||!canAsk)return;
+  if(!text.trim()||busy||!canAsk||historyBusyRef.current)return;
   if(codeText.length>30000){setError('附带的代码最多 30000 个字符，请缩短后发送。');return;}
   setBusy(true);setError('');
   const current=generation.current,content=text.trim();
@@ -190,10 +193,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   {open&&<section ref={windowRef} className="ai-window" role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="问 AI">
    <div className="ai-heading">
     <div className="ai-heading-title"><strong>{assistantName}</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
-    <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button ref={closeRef} type="button" className="icon" aria-label="关闭 AI" onClick={()=>setOpen(false)}><X size={18}/></button></div>
+    <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading||historyBusy} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button ref={closeRef} type="button" className="icon" aria-label="关闭 AI" disabled={historyBusy} onClick={()=>{if(!historyBusyRef.current)setOpen(false);}}><X size={18}/></button></div>
    </div>
-   {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy||historyLoading||olderLoading} onChange={event=>{if(event.target.value!==classId&&canDiscard())setChosenClass(event.target.value);}}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
-   {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){resetConversation(true);setShowHistory(true);}}}/>:<>
+   {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy||historyLoading||olderLoading||historyBusy} onChange={event=>{if(!historyBusyRef.current&&event.target.value!==classId&&canDiscard())setChosenClass(event.target.value);}}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
+   {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onBusyChange={onHistoryBusyChange} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){resetConversation(true);setShowHistory(true);}}}/>:<>
    <div className="ai-messages" ref={messageList} aria-live="polite">
     {historyLoading&&<p className="muted" role="status">正在恢复会话…</p>}
     {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
@@ -228,7 +231,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
      <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
      <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()||codeText.length>30000}><Send size={17}/></button>
     </form>
-    <button className="text-button" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading} onClick={newConversation}>开始新对话</button>
+    <button className="text-button" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading||historyBusy} onClick={newConversation}>开始新对话</button>
    </div>
    </>}
   </section>}

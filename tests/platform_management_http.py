@@ -368,8 +368,14 @@ def main():
         check(announcement["recipients"] == 1, "intersection of department role and class targets")
         messages = api("student", "GET", "/notifications")
         message = next(m for m in messages["items"] if m["title"] == "定向通知")
-        check(any(m["kind"] == "assessment" for m in messages["items"]), "assessment notification created")
-        check(any(m["kind"] == "grade" for m in messages["items"]), "grade notification created")
+        assessment_targets = {m["assessment_id"] for m in messages["items"] if m["kind"] == "assessment" and m["assessment_id"]}
+        check(assessment_targets.issuperset(assessments.values()), "published assessment notifications identify the assessment")
+        grade_targets = {m["assessment_id"] for m in messages["items"] if m["kind"] == "grade" and m["attempt_id"]}
+        check(grade_targets.issuperset({assessments["homework"], assessments["exam"]}), "grade notifications identify an existing attempt and its assessment")
+        removed = next(m for m in messages["items"] if m["kind"] == "assessment" and m["body"] == "Future homework")
+        check(removed["assessment_id"] is None and removed["attempt_id"] is None, "deleted assessments fall back to the classroom")
+        check(any(m["kind"] == "grade" and m["assessment_id"] is None and m["attempt_id"] is None for m in messages["items"]), "deleted attempts fall back to the classroom")
+        check(message["assessment_id"] is None and message["attempt_id"] is None, "announcements have no assessment destination")
         check(sql(f"SELECT count(*) FROM user_notifications WHERE user_id='{outsider}'") == "0", "disabled account excluded from announcement")
         sql(f"UPDATE users SET enabled=true,department='Other' WHERE id='{outsider}'")
         check(not any(m["title"] == "定向通知" for m in api("outsider", "GET", "/notifications")["items"]), "other user cannot read targeted announcement")
@@ -401,6 +407,28 @@ def main():
                   "unfiltered cursor includes read messages without overlap")
         finally:
             sql(f"DELETE FROM user_notifications WHERE user_id='{student}' AND event_key LIKE '{pagination_prefix}%'")
+        summary_prefix = "summary-" + suffix
+        summary_ids = []
+        try:
+            for ending in ("a", "b", "c"):
+                created = api("admin", "POST", "/admin/announcements", data={
+                    "title": summary_prefix + "-" + ending, "body": "Summary fixture",
+                    "audience": audience, "send_email": False
+                })
+                summary_ids.append(created["id"])
+            entry = next(m for m in api("student", "GET", "/notifications")["items"] if m["title"] == summary_prefix + "-c")
+            api("student", "POST", f"/notifications/{entry['id']}/read", data={})
+            endpoint = f"/admin/announcements?search={summary_prefix}&email=false&page_size=1"
+            for page, expected_id in enumerate(summary_ids, 1):
+                result = api("admin", "GET", endpoint + f"&sort=title&direction=asc&page={page}")
+                check(result["total"] == 3 and len(result["items"]) == 1 and result["items"][0]["id"] == expected_id, "metadata sorting paginates before recipient summaries")
+                row = result["items"][0]
+                check(row["recipients"] == 1 and row["read"] == int(page == 3) and row["emails_disabled"] == 1, "paginated announcement summaries retain recipient and email counts")
+            result = api("admin", "GET", endpoint + "&sort=read&direction=desc")
+            check(result["total"] == 3 and result["items"][0]["id"] == summary_ids[-1] and result["items"][0]["read"] == 1, "recipient-statistic sorting ranks all matching announcements")
+        finally:
+            for announcement_id in summary_ids:
+                sql(f"DELETE FROM site_announcements WHERE id='{announcement_id}'")
         deadline = time.monotonic() + 25
         while len(MailHandler.deliveries) < 2 and time.monotonic() < deadline:
             time.sleep(0.25)
@@ -517,6 +545,7 @@ def main():
         verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
         verify_concurrent_quality_grading(api, classroom, student)
         verify_file_reference_pages(api, teacher, classroom, suffix)
+        verify_knowledge_index_listing(api, teacher, course, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
     finally:
         sql(f"""
@@ -735,6 +764,43 @@ def verify_file_reference_pages(api, teacher, classroom, suffix):
         check(any(a["details"].get("asset_id") == asset for a in audit["items"]), "file rename details visible in audit history")
     finally:
         sql(f"DELETE FROM jobs WHERE payload->>'asset_id'='{asset}'; DELETE FROM assets WHERE id='{asset}';")
+
+
+def verify_knowledge_index_listing(api, teacher, course, suffix):
+    indexed, unsupported, first, second, third = [str(uuid.uuid4()) for _ in range(5)]
+    label = "knowledge-list-" + suffix
+    sql(f"""
+      INSERT INTO assets(id,owner_id,name,path,media_type,size,metadata,created_at) VALUES
+      ('{indexed}','{teacher}','{label}.docx','fixture/{indexed}',
+       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',1,
+       jsonb_build_object('text','Learning material'),now()-interval '1 day'),
+      ('{unsupported}','{teacher}','{label}.txt','fixture/{unsupported}','text/plain',1,'{{}}',now());
+      INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES
+      ('{first}','{course}','{label} first','document','{indexed}'),
+      ('{second}','{course}','{label} second','document','{indexed}'),
+      ('{third}','{course}','{label} third','file','{unsupported}');
+    """)
+    try:
+        path = "/admin/knowledge?search=" + label
+        result = api("admin", "GET", path)
+        check(result["total"] == 2 and [row["id"] for row in result["items"]] == [unsupported, indexed],
+              "knowledge index counts distinct files and preserves creation order")
+        ready = api("admin", "GET", path + "&status=ready")
+        check(ready["total"] == 1 and ready["items"][0]["id"] == indexed,
+              "index status filters the total and list consistently")
+        check(ready["items"][0]["ref_count"] == 2 and ready["items"][0]["has_index"],
+              "knowledge index retains reference counts and text availability")
+        check(ready["summary"].get("ready", 0) >= 1 and ready["summary"].get("unsupported", 0) >= 1,
+              "summary includes all index states independently of the search filter")
+        empty = api("admin", "GET", path + "&page=2")
+        check(empty["total"] == 2 and empty["items"] == [],
+              "out-of-range knowledge page retains the filtered count and returns an empty array")
+    finally:
+        sql(f"""
+          DELETE FROM item_revisions WHERE item_id IN ('{first}','{second}','{third}');
+          DELETE FROM items WHERE id IN ('{first}','{second}','{third}');
+          DELETE FROM assets WHERE id IN ('{indexed}','{unsupported}');
+        """)
 
 
 if __name__ == "__main__":

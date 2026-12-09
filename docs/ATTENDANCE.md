@@ -1,6 +1,6 @@
 # 教学班考勤
 
-考勤独立于作业、实验和考试。教学班教师及系统管理员可以创建、编辑、删除考勤，查看学生名单及批量设置出勤状态。考勤创建时保存有效在班学生名单，默认全部缺勤；后续成员变化不改变历史考勤的应到人数。教师可修正历史记录。
+考勤独立于作业、实验和考试。教学班教师及系统管理员可以创建、编辑、删除考勤，查看学生名单及批量设置出勤状态。考勤创建时保存有效在班学生名单，初始记录为待考勤。考勤结束后，尚未记录出勤的学生计为缺勤；教师可在考勤结束前明确设置学生缺勤。后续成员变化不改变历史考勤的应到人数。教师可修正历史记录。
 
 ## 教师操作
 
@@ -35,3 +35,21 @@
 ## 测试
 
 HTTP 集成测试使用独立的测试数据库及应用服务。浏览器测试检查教师管理、移动端自主考勤、校内接口不可用与超时、统计和大屏展示，并保存实际页面截图。相关测试由项目 CI 执行。
+
+## API
+
+以下接口均位于 `/api/v1` 下，使用平台会话认证并检查教学班访问权限。`{class}` 为教学班 ID，`{id}` 为考勤 ID。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/classes/{class}/attendance` | 考勤列表 |
+| POST | `/classes/{class}/attendance` | 创建考勤 |
+| GET、PATCH、DELETE | `/classes/{class}/attendance/{id}` | 查看名单、编辑或删除考勤 |
+| POST | `/classes/{class}/attendance/{id}/records` | 批量设置出勤状态 |
+| GET | `/classes/{class}/attendance/{id}/code` | 读取教师动态码 |
+| POST | `/classes/{class}/attendance/{id}/challenge` | 准备自主考勤 |
+| POST | `/classes/{class}/attendance/{id}/submit` | 提交非校内网络考勤 |
+| POST | `/classes/{class}/attendance/network-probe` | 准备教师端校内接口检测 |
+| GET | `/classes/{class}/attendance/summary` | 考勤统计 |
+
+编辑考勤和批量设置出勤状态时须提交相应记录的 `version`。教师可查看教学班名单和统计，学生仅可查看自己的考勤结果及统计。校内网络考勤须通过管理员配置的专用接口提交。

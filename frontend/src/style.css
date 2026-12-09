@@ -129,7 +129,11 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .question-editor .upload-box{margin:12px 0;padding:14px}
 .question-editor .upload-box label{margin:10px 0}
 .question-editor>.section-actions:first-child{margin-top:0}
-.option-editor{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:8px;margin:10px 0;min-width:0}
+.option-editor{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:10px 0;min-width:0}
+.option-editor .option-correct{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:36px;margin:0;cursor:pointer}
+.option-editor .option-correct span{min-width:0;overflow-wrap:anywhere}
+.option-editor .option-fields{display:flex;flex:1 1 10rem;align-items:center;gap:6px;min-width:0}
+.option-editor .option-fields input{flex:1;min-width:0}
 .option-editor input{margin:0}
 .option-editor button{white-space:nowrap}
 .manual-grade{align-items:start}
@@ -242,8 +246,10 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .shared-code-editor .monaco-editor .find-widget input{background:transparent;color:inherit}
 .java-file-workspace,.java-source-group{min-width:0;max-width:100%}
 .java-file-workspace .code-tabs{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
-.java-file-workspace .code-tabs>div{flex:none}
-.java-file-workspace .code-tabs button{display:flex;align-items:center;gap:6px;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.java-file-workspace .code-tabs>div{flex:none;max-width:100%}
+.java-file-workspace .code-tabs button{display:flex;align-items:center;gap:6px;min-width:0;max-width:260px}
+.java-file-workspace .code-tabs button svg{flex:none}
+.java-file-workspace .code-tabs button span{overflow:hidden;text-overflow:ellipsis}
 .java-file-workspace .code-tabs button[aria-pressed=true]{color:#1d4ed8;font-weight:600}
 .java-file-workspace .java-filename{margin:10px 0}
 .java-source-group>p{margin:4px 0 12px}
@@ -1004,6 +1010,7 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .admin-filter-actions>button,.admin-filter-actions .admin-column-picker summary{min-height:44px}
 .admin-filter-actions>.actions{margin:0;justify-content:flex-start}
 .admin-filter-actions .admin-column-picker{align-self:center}
+.admin-filter-actions>.admin-column-picker:first-child>div{left:0;right:auto}
 @media(max-width:760px){
  .admin-filter-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
  .admin-filter-fields>label{font-size:13px}

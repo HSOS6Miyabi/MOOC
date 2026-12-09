@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {fitAvif} from '../src/lib/mediaCompression.ts';
+import {fitAvif,compressImage} from '../src/lib/mediaCompression.ts';
 import {parseEncodingTemplates,supportedVideoFilename,validEncodingParameters} from '../src/lib/videoEncodingPreferences.ts';
 
 function encoder(){
@@ -79,4 +79,32 @@ test('persisted video templates tolerate missing legacy fields and malformed ent
  assert.deepEqual(parsed.find(t=>t.name==='Lesson'),{name:'Lesson',method:'server',encoder:'libx264',crf:22,effort:2,cq:20,x264Preset:'medium',nvencPreset:'p6'});
  assert.equal(parsed.find(t=>t.name==='Browser').effort,2);
  assert.ok(parsed.every(validEncodingParameters));
+});
+
+test('cancels image encoding between asynchronous attempts and before returning a result',async()=>{
+ for(const [preferLossless,cancelAt] of [[true,1],[false,1],[false,2],[false,3]]){
+  const controller=new AbortController();let calls=0;
+  const encode=async quality=>{
+   if(++calls===cancelAt)controller.abort();
+   return new Blob([new Uint8Array(quality)]);
+  };
+  await assert.rejects(fitAvif(10,10,cancelAt===1?100:50,preferLossless,encode,()=>{},controller.signal),{name:'AbortError'});
+  assert.equal(calls,cancelAt);
+ }
+});
+
+test('compliant AVIF files reuse the input without creating a canvas',async t=>{
+ const file=new File(['avif'],'image.avif',{type:'image/avif'});
+ let closed=0,allocated=0;
+ for(const [key,value] of [
+  ['createImageBitmap',async()=>({width:100,height:100,close(){closed++;}})],
+  ['document',{createElement(){allocated++;throw new Error('unexpected canvas');}}]
+ ]){
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
+  Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});
+  t.after(()=>{if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
+ }
+ assert.equal(await compressImage(file,1024),file);
+ assert.equal(closed,1);
+ assert.equal(allocated,0);
 });

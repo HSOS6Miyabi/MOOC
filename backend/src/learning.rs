@@ -53,6 +53,14 @@ async fn item_access(
     Ok(row)
 }
 
+fn watched_ratio(watched: &[[f64; 2]], duration: f64) -> f64 {
+    if duration > 0.0 {
+        (watched.iter().map(|p| p[1] - p[0]).sum::<f64>() / duration).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 async fn record(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -130,11 +138,7 @@ async fn record(
         }
     }
     let active = prior.get::<f64, _>("active_seconds") + accepted;
-    let ratio = if duration > 0.0 {
-        watched.iter().map(|p| p[1] - p[0]).sum::<f64>() / duration
-    } else {
-        0.0
-    };
+    let ratio = watched_ratio(&watched, duration);
     let completed = prior.get::<bool, _>("completed")
         || if kind == "video" {
             duration > 0.0 && ratio >= course.get::<f32, _>("completion_ratio") as f64
@@ -174,7 +178,7 @@ async fn record(
     let prior_watched: Vec<[f64; 2]> =
         serde_json::from_value(prior.get("watched")).unwrap_or_default();
     Ok(Json(
-        json!({"completed":if saved{completed}else{prior.get::<bool,_>("completed")},"active_seconds":if saved{active}else{prior.get::<f64,_>("active_seconds")},"watched_ratio":if saved{ratio}else if duration>0.0{prior_watched.iter().map(|p|p[1]-p[0]).sum::<f64>()/duration}else{0.0},"last_position":if saved{position}else{prior.get::<f64,_>("last_position")} }),
+        json!({"completed":if saved{completed}else{prior.get::<bool,_>("completed")},"active_seconds":if saved{active}else{prior.get::<f64,_>("active_seconds")},"watched_ratio":if saved{ratio}else{watched_ratio(&prior_watched,duration)},"last_position":if saved{position}else{prior.get::<f64,_>("last_position")} }),
     ))
 }
 
@@ -186,9 +190,36 @@ async fn progress(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, false).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(p) FROM progress p JOIN items i ON i.id=p.item_id AND i.revision=p.revision JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id AND cc.class_id=p.class_id WHERE p.class_id=$1 AND p.user_id=$2 AND ($3::uuid IS NULL OR p.item_id=$3) AND NOT i.deleted AND NOT c.deleted AND (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) OR $4 OR c.owner_id=$2 OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))")
- .bind(class).bind(user.id).bind(filters.item_id).bind(user.platform_role=="admin").fetch_all(&app.db).await?;
-    Ok(Json(json!({"items":rows})))
+    let rows: Vec<(Value, Option<f64>)> = sqlx::query_as(
+        "SELECT to_jsonb(p),CASE WHEN jsonb_typeof(a.metadata->'duration')='number' THEN (a.metadata->>'duration')::double precision END
+         FROM progress p JOIN items i ON i.id=p.item_id AND i.revision=p.revision
+         JOIN collections c ON c.id=i.collection_id
+         JOIN class_collections cc ON cc.collection_id=c.id AND cc.class_id=p.class_id
+         LEFT JOIN assets a ON a.id=i.asset_id AND i.kind='video'
+         WHERE p.class_id=$1 AND p.user_id=$2 AND ($3::uuid IS NULL OR p.item_id=$3)
+         AND NOT i.deleted AND NOT c.deleted
+         AND (c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) OR $4 OR c.owner_id=$2
+              OR EXISTS(SELECT 1 FROM collaborators x WHERE x.collection_id=c.id AND x.user_id=$2))",
+    )
+    .bind(class)
+    .bind(user.id)
+    .bind(filters.item_id)
+    .bind(user.platform_role == "admin")
+    .fetch_all(&app.db)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(mut row, duration)| {
+            let ratio = duration.filter(|v| *v > 0.0).map_or(0.0, |duration| {
+                let watched: Vec<[f64; 2]> =
+                    serde_json::from_value(row["watched"].clone()).unwrap_or_default();
+                watched_ratio(&watched, duration)
+            });
+            row["watched_ratio"] = json!(ratio);
+            row
+        })
+        .collect();
+    Ok(Json(json!({"items":items})))
 }
 
 async fn statistics(
@@ -282,4 +313,17 @@ async fn statistics(
     Ok(Json(
         json!({"total_courses":total,"students":students,"courses":courses,"activity":activity,"daily":daily,"details":details,"can_manage":manage}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::watched_ratio;
+
+    #[test]
+    fn calculates_watched_ratio_for_saved_progress() {
+        assert_eq!(watched_ratio(&[[0.0, 10.0], [20.0, 30.0]], 100.0), 0.2);
+        assert_eq!(watched_ratio(&[], 100.0), 0.0);
+        assert_eq!(watched_ratio(&[[0.0, 10.0]], 0.0), 0.0);
+        assert_eq!(watched_ratio(&[[0.0, 101.0]], 100.0), 1.0);
+    }
 }

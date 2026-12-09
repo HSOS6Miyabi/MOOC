@@ -78,3 +78,21 @@ test('a rejected save releases the queue and permits a later retry',async()=>{
  assert.equal(dirty,false);
  assert.equal(attempts,2);
 });
+
+test('a save requested as the writer becomes idle is drained',async()=>{
+ const queue=new SerialFlush();
+ let dirty=false,writes=0,joined;
+ async function writeNext(){
+  if(!dirty){
+   if(!joined)queueMicrotask(()=>{dirty=true;joined=queue.flush(writeNext);});
+   return false;
+  }
+  dirty=false;writes++;return true;
+ }
+ const first=queue.flush(writeNext);
+ await first;
+ assert.equal(joined,first);
+ assert.equal(writes,1);
+ assert.equal(dirty,false);
+ assert.equal(queue.active,false);
+});

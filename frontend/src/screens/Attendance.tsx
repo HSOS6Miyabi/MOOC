@@ -261,6 +261,10 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   detailPoll.current?.abort();
   setChanges(old=>{const next={...old};if(present===s.present)delete next[s.id];else next[s.id]=present;return next;});
  }
+ function setAbsent(s:Student){
+  detailPoll.current?.abort();
+  setChanges(old=>({...old,[s.id]:false}));
+ }
  function setAll(present:boolean){
   detailPoll.current?.abort();
   setChanges(Object.fromEntries((detail?.items??[]).filter(s=>s.present!==present||!present&&s.source!=='manual').map(s=>[s.id,present])));
@@ -318,7 +322,8 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  }
  const studentActivity=items.find(a=>a.id===selected),current=detail?.attendance,serverNow=now+offset;
  const roster=(detail?.items??[]).filter(s=>[s.display_name,s.student_no,s.username].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
- const presentCount=(detail?.items??[]).filter(s=>changes[s.id]??s.present).length,pendingCount=Object.keys(changes).length;
+ const recordStatus=(s:Student)=>(changes[s.id]??s.present)?'出勤':hasOwn(changes,s.id)||s.source==='manual'||(current&&phase(current,serverNow)==='已结束')?'缺勤':'待考勤';
+ const presentCount=(detail?.items??[]).filter(s=>recordStatus(s)==='出勤').length,absentCount=(detail?.items??[]).filter(s=>recordStatus(s)==='缺勤').length,unrecordedCount=(detail?.items.length??0)-presentCount-absentCount,pendingCount=Object.keys(changes).length;
  const studentResult=(a:Activity)=>a.present?'出勤':phase(a,serverNow)==='已结束'||a.source==='manual'?'缺勤':'待考勤';
  const listColumns:Column<Activity>[]=[
   {key:'title',label:'考勤名称',value:a=>a.title,wide:true,render:a=><strong>{a.title}</strong>},
@@ -333,7 +338,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   {key:'display_name',label:'姓名',value:s=>s.display_name,wide:true,render:s=><strong>{s.display_name}</strong>},
   {key:'student_no',label:'学号',value:s=>s.student_no,render:s=>s.student_no||'—'},
   {key:'username',label:'账号',value:s=>s.username,render:s=>s.username},
-  {key:'present',label:'出勤状态',value:s=>changes[s.id]??s.present,render:s=><label className="attendance-switch"><input type="checkbox" role="switch" aria-label={s.display_name+'出勤'} disabled={busy} checked={changes[s.id]??s.present} onChange={e=>setPresent(s,e.target.checked)}/><span>{(changes[s.id]??s.present)?'出勤':'缺勤'}</span></label>},
+  {key:'present',label:'出勤状态',value:s=>recordStatus(s)==='出勤'?2:recordStatus(s)==='待考勤'?1:0,render:s=><div className="attendance-record-state"><label className="attendance-switch"><input type="checkbox" role="switch" aria-label={s.display_name+'出勤'} disabled={busy} checked={changes[s.id]??s.present} onChange={e=>setPresent(s,e.target.checked)}/><span>{recordStatus(s)}</span></label>{recordStatus(s)==='待考勤'&&<button type="button" className="text-button attendance-state-action" aria-label={'将 '+s.display_name+' 设置为缺勤'} disabled={busy} onClick={()=>setAbsent(s)}>设为缺勤</button>}</div>},
   {key:'source',label:'来源',value:s=>hasOwn(changes,s.id)?'manual':s.source,render:s=>hasOwn(changes,s.id)?'教师设置（待保存）':sourceLabel(s.source)},
   {key:'updated_at',label:'更新时间',value:s=>s.updated_at?Date.parse(s.updated_at):null,wide:true,render:s=>formatDate(s.updated_at)}
  ];
@@ -362,11 +367,11 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   {manage&&detail&&current&&!draft&&<>
    <Panel title={current.title} actions={<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={refreshRoster}><RefreshCw size={15}/>刷新名单</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>{detailPoll.current?.abort();setDraft(editDraft(current));setEditing(true);setNetworkCheck({state:'checking'});}}>编辑</button><button type="button" className="secondary attendance-delete" disabled={busy||dirty} onClick={()=>void remove()}>删除</button></div>}>
     <div className="attendance-detail-meta"><Status tone={phase(current,serverNow)==='进行中'?'active':'neutral'}>{phase(current,serverNow)}</Status><span>{methodLabel(current)}</span><span>{formatDate(current.starts_at)} 至 {formatDate(current.ends_at)}</span>{current.location_enabled&&<span>范围 {current.radius_m} 米 · 最大定位误差 {current.max_accuracy_m} 米</span>}{current.network_enabled&&<span>网段 {current.network_cidr}</span>}</div>
-    <div className="attendance-summary"><div><span>应到</span><strong>{detail.items.length}</strong></div><div><span>出勤</span><strong className="attendance-green">{presentCount}</strong></div><div><span>缺勤</span><strong className="attendance-red">{detail.items.length-presentCount}</strong></div></div>
+    <div className="attendance-summary"><div><span>应到</span><strong>{detail.items.length}</strong></div><div><span>出勤</span><strong className="attendance-green">{presentCount}</strong></div><div><span>缺勤</span><strong className="attendance-red">{absentCount}</strong></div><div><span>待考勤</span><strong>{unrecordedCount}</strong></div></div>
    </Panel>
    {current.code_enabled&&<TeacherCode classId={classId} activity={current} offset={offset}/>}
    <Panel title="学生考勤名单">
-    <div className="attendance-roster-tools"><label>搜索学生<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="姓名、学号或账号"/></label><div className="actions"><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(true)}>全部出勤</button><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(false)}>全部缺勤</button><button type="button" className="secondary" disabled={busy||dirty||!detail.items.length} onClick={()=>csv('考勤明细-'+current.title,['姓名','学号','账号','状态','来源','更新时间'],detail.items.map(s=>[s.display_name,s.student_no,s.username,s.present?'出勤':'缺勤',sourceLabel(s.source),s.updated_at]))}>导出 CSV</button></div></div>
+    <div className="attendance-roster-tools"><label>搜索学生<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="姓名、学号或账号"/></label><div className="actions"><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(true)}>全部出勤</button><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(false)}>全部缺勤</button><button type="button" className="secondary" disabled={busy||dirty||!detail.items.length} onClick={()=>csv('考勤明细-'+current.title,['姓名','学号','账号','状态','来源','更新时间'],detail.items.map(s=>[s.display_name,s.student_no,s.username,recordStatus(s),sourceLabel(s.source),s.updated_at]))}>导出 CSV</button></div></div>
     <p className="attendance-roster-hint muted">共 {detail.items.length} 名学生，当前显示 {roster.length} 名。批量设置适用于全部学生。</p>
     {roster.length?<AttendanceTable rows={roster} columns={rosterColumns} sort={rosterSort} onSort={setRosterSort} label="学生考勤名单"/>:<Empty>没有符合条件的学生。</Empty>}
     <div className={'attendance-save-bar'+(pendingCount?' attendance-save-pending':'')}><span className="muted" role="status">{pendingCount?`待保存 ${pendingCount} 项修改`:'所有出勤状态已保存'}</span><div className="actions"><button type="button" className="secondary" disabled={busy||!pendingCount} onClick={()=>setChanges({})}>取消修改</button><button type="button" disabled={busy||!pendingCount} onClick={()=>void saveRecords()}>批量保存出勤状态</button></div></div>

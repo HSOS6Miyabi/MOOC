@@ -33,4 +33,34 @@ WITH students AS (
     CROSS JOIN LATERAL (
         SELECT assessment_max_points(t.questions) AS max_score
     ) q
+), enabled_rosters AS (
+    SELECT s.id,s.assessment_id FROM secure_exams s
+    JOIN selected_activities a ON a.id=s.assessment_id
+    WHERE s.enabled AND a.mode='exam'
+), restricted_activities AS (
+    SELECT DISTINCT assessment_id FROM enabled_rosters
+), roster_eligible AS (
+    SELECT r.assessment_id,p.user_id
+    FROM enabled_rosters r JOIN secure_exam_participants p ON p.policy_id=r.id
+    JOIN selected_students s ON s.id=p.user_id
+    UNION
+    SELECT t.assessment_id,t.user_id
+    FROM attempts t JOIN restricted_activities r ON r.assessment_id=t.assessment_id
+    JOIN selected_students s ON s.id=t.user_id
+), roster_counts AS (
+    SELECT assessment_id,count(*) AS expected FROM roster_eligible GROUP BY assessment_id
+), assessment_roster AS (
+    SELECT a.id,a.title,a.mode,a.created_at,
+        CASE WHEN r.assessment_id IS NULL THEN (SELECT count(*) FROM selected_students)
+            ELSE COALESCE(c.expected,0) END AS expected_students
+    FROM selected_activities a
+    LEFT JOIN restricted_activities r ON r.assessment_id=a.id
+    LEFT JOIN roster_counts c ON c.assessment_id=a.id
+), events AS (
+    SELECT e.kind,count(*) AS count,count(DISTINCT t.user_id) AS students
+    FROM exam_events e JOIN attempts t ON t.id=e.attempt_id
+    JOIN selected_activities a ON a.id=t.assessment_id JOIN selected_students s ON s.id=t.user_id
+    WHERE ($4::timestamptz IS NULL OR e.created_at>=$4)
+        AND ($5::timestamptz IS NULL OR e.created_at<=$5)
+    GROUP BY e.kind
 )

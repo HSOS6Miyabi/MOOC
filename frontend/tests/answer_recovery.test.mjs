@@ -35,3 +35,20 @@ test('question identifiers are treated as own answer keys',()=>{
   assert.equal(Object.getPrototypeOf(merged.answers),Object.prototype);
  }
 });
+
+test('reverting an unconfirmed answer preserves the local choice when another session edits it',()=>{
+ const base={q:'original',r:'unchanged'},sent={q:'unconfirmed',r:'unchanged'},local={...base},remote={q:'other session',r:'remote update'};
+ const result=mergeAnswers(base,local,remote,sent);
+ assert.deepEqual(result,{answers:{q:'original',r:'remote update'},conflicts:['q'],dirty:true});
+ assert.deepEqual(resolveAnswers(result.answers,remote,result.conflicts,false),remote);
+ assert.deepEqual(resolveAnswers(result.answers,remote,result.conflicts,true),{q:'original',r:'remote update'});
+ assert.deepEqual(mergeAnswers(base,local,base,sent),{answers:base,conflicts:[],dirty:false});
+ assert.deepEqual(mergeAnswers(base,local,sent,sent),{answers:base,conflicts:[],dirty:true});
+});
+
+test('removing an unconfirmed new answer is also preserved as a local change',()=>{
+ const result=mergeAnswers({}, {}, {q:'other session'}, {q:'unconfirmed'});
+ assert.deepEqual(result,{answers:{},conflicts:['q'],dirty:true});
+ assert.deepEqual(resolveAnswers(result.answers,{q:'other session'},result.conflicts,false),{q:'other session'});
+ assert.deepEqual(resolveAnswers(result.answers,{q:'other session'},result.conflicts,true),{});
+});

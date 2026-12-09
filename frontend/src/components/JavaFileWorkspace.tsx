@@ -1,4 +1,4 @@
-import {memo,useCallback,useRef,useState,type ReactNode} from 'react';
+import {memo,useCallback,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {FileCode,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
 import {ErrorMessage} from './ui';
@@ -32,6 +32,22 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
 export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=false,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='添加文件',createFile,extraActions}:Props){
  const [selected,setSelected]=useState(0),[newName,setNewName]=useState(''),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
+ const tabStrip=useRef<HTMLDivElement>(null);
+ const selectedTab=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{
+  const strip=tabStrip.current,tab=selectedTab.current;
+  if(!strip||!tab)return;
+  const reveal=()=>{
+   const area=strip.getBoundingClientRect(),bounds=tab.getBoundingClientRect();
+   if(bounds.left<area.left)strip.scrollLeft+=bounds.left-area.left;
+   else if(bounds.right>area.right)strip.scrollLeft+=bounds.right-area.right;
+  };
+  reveal();
+  if(typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(reveal);
+  observer.observe(strip);
+  return()=>observer.disconnect();
+ },[active,index,file?.name,files.length]);
  const current=useRef({files,index,onChange});
  current.current={files,index,onChange};
  const updateContent=useCallback((content:string)=>{
@@ -55,9 +71,9 @@ export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,al
  return <div className="java-file-workspace" data-file-count={files.length}>
   <ErrorMessage message={error}/>{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
   {active&&file&&<>
-   <div className="code-tabs" role="group" aria-label="Java 文件">
-    {files.map((item,i)=><div key={i} className={index===i?'selected':''}>
-     <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>setSelected(i)}><FileCode size={14}/>{item.name||'未命名.java'}</button>
+   <div className="code-tabs" ref={tabStrip} role="group" aria-label="Java 文件">
+    {files.map((item,i)=><div key={i} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
+     <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>setSelected(i)}><FileCode size={14}/><span>{item.name||'未命名.java'}</span></button>
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
    </div>

@@ -122,6 +122,14 @@ async function checkDelegatedScheduling(){
     check(await selector.isVisible(),'delegated management has a compact mobile navigation');
     await selector.selectOption('jobs');
     await queue.getByRole('button',{name:'详情',exact:true}).first().waitFor();
+    if(canWrite){
+     const batch=page.locator('.admin-job-batch-toolbar');
+     const select=await batch.getByRole('button',{name:'选择本页'}).boundingBox();
+     const clear=await batch.getByRole('button',{name:'取消选择'}).boundingBox();
+     const priority=await batch.getByLabel('批量优先级',{exact:true}).boundingBox();
+     const apply=await batch.getByRole('button',{name:'批量修改优先级'}).boundingBox();
+     check(select&&clear&&priority&&apply&&Math.abs(select.x-clear.x)<=1&&Math.abs(select.width-clear.width)<=1&&Math.abs(priority.y+priority.height-apply.y-apply.height)<=1,'delegated mobile batch selection and priority controls align');
+    }
     await selector.selectOption('scheduler');
     await row.getByRole('button',{name:'执行历史'}).waitFor();
     await capture(page,'delegated-navigation-'+String(canWrite));
@@ -223,7 +231,7 @@ async function main(){
  "INSERT INTO classes(id,owner_id,name) VALUES ('"+classId+"','"+users.teacher+"','"+className+"');"+
  "INSERT INTO members(class_id,user_id,role,status) VALUES ('"+classId+"','"+users.teacher+"','teacher','active'),('"+classId+"','"+users.student+"','student','active');"+
  "INSERT INTO assessments(id,class_id,title,mode,published,config) VALUES ('"+assessmentId+"','"+classId+"','期末作业','homework',true,jsonb_build_object('closes_at',now()-interval '1 day'));"+
- "INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"type\":\"single\",\"points\":100,\"answer\":\"a\"}]','{\"q\":\"a\"}',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
+ "INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"type\":\"single\",\"prompt\":\"选择正确答案\",\"options\":[{\"id\":\"a\",\"text\":\"正确选项\"},{\"id\":\"b\",\"text\":\"其他选项\"}],\"points\":100,\"answer\":\"a\"}]','{\"q\":\"a\"}',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
  browser=await chromium.launch({headless:true});
  const admin=await open('admin'),p=admin.page;
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
@@ -449,7 +457,14 @@ async function main(){
  await scheduledRow.getByRole('button',{name:'暂停',exact:true}).waitFor();
  check(await tasks.getByRole('row').filter({hasText:'考试到期自动交卷'}).getByRole('button',{name:'暂停',exact:true}).count()===0,'protected automatic submission cannot be paused');
  await scheduledRow.getByRole('button',{name:'执行历史',exact:true}).click();
- await p.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭',exact:true}).click();
+ const taskHistory=p.getByRole('dialog',{name:'执行历史'});
+ await taskHistory.getByText('列设置',{exact:true}).click();
+ const finishedColumn=taskHistory.getByRole('checkbox',{name:'结束时间',exact:true});
+ await finishedColumn.uncheck();
+ check(await taskHistory.getByRole('columnheader',{name:'结束时间',exact:true}).count()===0,'task history column can be hidden from the dialog');
+ await taskHistory.getByRole('button',{name:'恢复默认列',exact:true}).click();
+ check(await finishedColumn.isChecked(),'task history column can be restored from the dialog');
+ await taskHistory.getByRole('button',{name:'关闭',exact:true}).click();
  await snap(p,'admin-scheduled-tasks');
  await p.setViewportSize({width:390,height:844});
  check(await tasks.locator('thead button:visible').count()===0,'mobile keyboard navigation skips clipped sort buttons');
@@ -512,13 +527,27 @@ async function main(){
  check(callDialog.x>=0&&callDialog.x+callDialog.width<=320,'AI call detail fits 320px');
  await p.getByRole('button',{name:'关闭详情',exact:true}).click();
  await p.setViewportSize({width:1440,height:900});
+ const templateRoute=url=>url.pathname==='/api/v1/admin/templates';
+ const rejectTemplate=route=>route.request().method()==='GET'
+  ?route.fulfill({status:503,json:{error:'模板列表暂不可用'}}):route.fallback();
+ await p.route(templateRoute,rejectTemplate);
  await tab(p,'提示词模板');
+ await p.getByText('模板列表暂不可用',{exact:true}).waitFor();
+ check(await p.getByRole('button',{name:'创建新版本',exact:true}).count()===0,'template actions are unavailable when the first read fails');
+ await p.unroute(templateRoute,rejectTemplate);
+ await p.getByRole('button',{name:'重新加载模板',exact:true}).click();
  await p.getByRole('button',{name:'创建新版本',exact:true}).click();
  await p.getByLabel('模板名称',{exact:true}).fill('浏览器测试 '+suffix);
  await p.getByLabel('附加提示词',{exact:true}).fill('使用清晰的教学示例。');
  await p.getByLabel('保存后立即启用',{exact:true}).check();
  await snap(p,'15-prompt-template-editor');
+ await p.route(templateRoute,rejectTemplate);
  await p.getByRole('button',{name:'保存版本',exact:true}).click();
+ await p.getByText('模板列表暂不可用',{exact:true}).waitFor();
+ check(await p.getByRole('button',{name:'创建新版本',exact:true}).count()===0,'failed refresh does not expose stale template actions');
+ check(await p.getByText(/已保存版本 /).count()===1,'successful save remains visible after a refresh failure');
+ await p.unroute(templateRoute,rejectTemplate);
+ await p.getByRole('button',{name:'重新加载模板',exact:true}).click();
  await p.getByText(/当前使用版本 /).waitFor();
  await p.getByRole('button',{name:'恢复系统默认',exact:true}).click();
  await p.getByText('当前使用系统默认模板',{exact:true}).waitFor();
@@ -535,6 +564,31 @@ async function main(){
  await p.unroute(knowledgeRoute,rejectKnowledge);
  await p.getByRole('button',{name:'刷新',exact:true}).click();
  await p.getByText('知识库查询暂不可用',{exact:true}).waitFor({state:'detached'});
+ const knowledgeRefresh=p.getByRole('button',{name:'刷新',exact:true});
+ const mockSource={id:'polling-fixture',name:'索引刷新测试',titles:'测试资料',media_type:'text/vtt',state:'ready',ref_count:1,index_kind:'subtitle',has_index:false,index_status:'queued'};
+ const queuedPage={items:[mockSource],total:1,summary:{queued:1}};
+ const readyPage={items:[{...mockSource,has_index:true,index_status:'ready'}],total:1,summary:{ready:1}};
+ let pollRequests=0,releasePoll;
+ const pollGate=new Promise(resolve=>{releasePoll=resolve;});
+ const slowKnowledge=async route=>{
+  pollRequests++;
+  if(pollRequests===1){await route.fulfill({json:queuedPage});return;}
+  await pollGate;
+  await route.fulfill({json:readyPage}).catch(()=>{});
+ };
+ await p.route(knowledgeRoute,slowKnowledge);
+ try{
+  await knowledgeRefresh.click();
+  await p.getByRole('row').filter({hasText:mockSource.name}).getByText('等待处理',{exact:true}).waitFor();
+  await p.waitForRequest(req=>knowledgeRoute(new URL(req.url()))&&req.method()==='GET',{timeout:15000});
+  await p.waitForTimeout(5500);
+  check(pollRequests===2,'slow index refresh completes without being superseded by another timer');
+  releasePoll();
+  await p.getByRole('row').filter({hasText:mockSource.name}).getByText('已索引',{exact:true}).waitFor();
+ }finally{
+  releasePoll();
+  await p.unroute(knowledgeRoute,slowKnowledge);
+ }
  await tab(p,'Dify 知识库');
  await p.getByRole('heading',{name:'Dify 知识库状态',exact:true}).waitFor();
  await snap(p,'17-dify-knowledge-index');
@@ -614,6 +668,18 @@ async function main(){
  const noticeTime=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'测试公告 '+suffix,exact:true})}).locator('time');
  check(!!(await noticeTime.getAttribute('datetime'))&&/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/.test(await noticeTime.innerText()),'notification dates use a Chinese 24-hour format');
  await snap(st,'09-inbox');
+ const assessmentNotice=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'新的教学考核已发布',exact:true})}).filter({hasText:'期末作业'});
+ await assessmentNotice.getByRole('button',{name:'查看相关考核',exact:true}).click();
+ await st.getByRole('heading',{name:'期末作业',exact:true}).waitFor();
+ check(new URL(st.url()).searchParams.get('assessment')===assessmentId,'publication notification opens the specific assessment');
+ await st.getByRole('button',{name:'消息中心',exact:true}).click();
+ const gradeNotice=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'考核成绩已更新',exact:true})}).first();
+ await gradeNotice.getByRole('button',{name:'查看作答',exact:true}).click();
+ await st.getByRole('heading',{name:'期末作业',exact:true}).waitFor();
+ await st.getByText('作答已提交',{exact:true}).waitFor();
+ check(new URL(st.url()).searchParams.get('attempt')===attemptId,'grade notification opens the specific submitted attempt');
+ await st.getByRole('button',{name:'消息中心',exact:true}).click();
+ await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
  for(const width of [320,390]){
   await st.setViewportSize({width,height:720});
   const heading=await st.locator('.page-heading>div:first-child').boundingBox();
