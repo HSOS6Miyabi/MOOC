@@ -187,6 +187,11 @@ async function main(){
   const createClass=classDialog.getByRole('button',{name:'创建教学班'});
   check('empty classroom name disables submission',await createClass.isDisabled());
   await classDialog.getByLabel('教学班名称').fill('界面检查教学班');
+  check('an unsaved classroom warns before unloading',await teacher.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))));
+  teacher.once('dialog',dialog=>dialog.dismiss());
+  await teacher.keyboard.press('Escape');
+  check('declining to discard keeps the classroom name',await classDialog.getByLabel('教学班名称').inputValue()==='界面检查教学班');
+  teacher.once('dialog',dialog=>dialog.accept());
   await dialogCheck(teacher,'02-create-class',createClass);
   await openClass(teacher);
   await tab(teacher,'教学班设置');await teacher.getByRole('heading',{name:'教学班设置',exact:true}).waitFor();await snap(teacher,'03-class-settings');
@@ -482,6 +487,7 @@ async function main(){
    await teacher.getByRole('button',{name:'共享内容库'}).click();
    await teacher.locator('.class-card').filter({hasText:names.collectionName}).click();
    const docs=[['docx','文档讲义'],['pptx','课堂演示'],['xlsx','实验工作表']];
+   let spreadsheetMetadataUrl;
    for(const [ext,title] of docs){
     await teacher.getByRole('button',{name:'添加内容'}).click();
     await teacher.getByLabel('标题',{exact:true}).fill(title);
@@ -490,41 +496,31 @@ async function main(){
     await teacher.locator('.asset-status').filter({hasText:'已就绪'}).waitFor({timeout:120000});
     await teacher.locator('[aria-label="editable markdown"]').fill('课程资料在线预览。');
     const saved=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+ids.collectionId+'/items');
-    await teacher.getByRole('button',{name:'保存内容'}).click();check(ext+' course saves',(await saved).ok());
+    await teacher.getByRole('button',{name:'保存内容'}).click();
+    const savedItem=await saved;
+    check(ext+' course saves',savedItem.ok());
+    if(ext==='xlsx'){
+     const {asset_id}=savedItem.request().postDataJSON();
+     assert.ok(asset_id,'Spreadsheet course has an asset ID');
+     spreadsheetMetadataUrl=new URL('/api/v1/assets/'+asset_id+'/metadata',config.origin).href;
+    }
    }
    await openClass(student);await student.locator('.class-card').filter({hasText:names.collectionName}).click();
    for(const [ext,title] of docs){
-    const metadataRoute='**/api/v1/assets/*/metadata';
-    let processingShown=false;
-    const delaySpreadsheet=async route=>{
-     const response=await route.fetch();
-     if(response.ok()&&!processingShown){
-      const value=await response.json();
-      if(value.media_type==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){
-       processingShown=true;
-       await route.fulfill({response,json:{...value,state:'processing',preview_ready:false,metadata:{...value.metadata,worksheet_previews:[]}}});
-       return;
-      }
-     }
-     await route.fulfill({response});
-    };
-    if(ext==='xlsx')await student.route(metadataRoute,delaySpreadsheet);
-    const processingResponse=ext==='xlsx'?student.waitForResponse(async response=>{
-     if(!/\/api\/v1\/assets\/[^/]+\/metadata$/.test(new URL(response.url()).pathname)||!response.ok())return false;
-     const value=await response.json();
-     return value.media_type==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'&&!value.preview_ready;
-    }):null;
+    if(ext==='xlsx')await student.route(spreadsheetMetadataUrl,route=>route.fulfill({
+     json:{state:'processing',preview_ready:false,metadata:{worksheet_previews:[]}}
+    }));
+    const processingResponse=ext==='xlsx'?student.waitForResponse(spreadsheetMetadataUrl):null;
     await student.getByRole('button',{name:title,exact:true}).click();
     if(processingResponse){
      await processingResponse;
-     const refresh=student.getByRole('button',{name:'刷新状态',exact:true});
+     const refresh=student.getByRole('button',{name:'刷新状态',exact:true,disabled:false});
      await refresh.waitFor();
-     await student.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='刷新状态'&&!button.disabled));
-     check('initial spreadsheet metadata is processing',processingShown);
+     check('initial spreadsheet metadata is processing',await student.getByText('正在准备文档预览…',{exact:true}).isVisible());
+     await student.unroute(spreadsheetMetadataUrl);
      await refresh.click();
      await student.locator('.worksheet-preview .table-scroll').waitFor();
      check('first worksheet is selected automatically after refresh',await student.locator('.worksheet-preview .table-scroll').count()===1);
-     await student.unroute(metadataRoute,delaySpreadsheet);
     }
     const canvas=student.locator('.pdf-viewer canvas').first();await canvas.waitFor({timeout:30000});
     await snap(student,'21-'+ext+'-preview',canvas);

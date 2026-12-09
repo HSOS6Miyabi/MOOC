@@ -77,10 +77,10 @@ const JOB_STATUS_SQL: &str = "SELECT jsonb_build_object(
     'log',log,
     'tries',tries,
     'created_at',created_at,
-    'started_at',locked_at,
+    'started_at',CASE WHEN status<>'queued' THEN locked_at END,
     'updated_at',updated_at,
-    'queue_ms',GREATEST(0,EXTRACT(EPOCH FROM (COALESCE(locked_at,updated_at)-created_at))*1000),
-    'execution_ms',CASE WHEN locked_at IS NULL THEN NULL ELSE GREATEST(0,EXTRACT(EPOCH FROM ((CASE WHEN status IN ('completed','failed','cancelled') THEN updated_at ELSE now() END)-locked_at))*1000) END
+    'queue_ms',GREATEST(0,EXTRACT(EPOCH FROM ((CASE WHEN status='queued' THEN now() ELSE COALESCE(locked_at,updated_at) END)-created_at))*1000),
+    'execution_ms',CASE WHEN locked_at IS NULL OR status='queued' THEN NULL ELSE GREATEST(0,EXTRACT(EPOCH FROM ((CASE WHEN status IN ('completed','failed','cancelled') THEN updated_at ELSE now() END)-locked_at))*1000) END
 ) FROM jobs WHERE id=$1";
 
 async fn status(

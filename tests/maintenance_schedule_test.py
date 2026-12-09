@@ -115,6 +115,77 @@ class ScheduleTests(unittest.TestCase):
             self.assertFalse(m.backups()[0]["valid"])
             load.assert_called_once()
 
+    def test_selective_restore_verifies_the_bytes_it_copies(self):
+        path = m.ROOT / "backups" / ("b" * 32)
+        source = path / "storage" / "lesson.txt"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"original")
+        entries = {"database.dump": {"bytes": 0, "sha256": "0" * 64},
+                   "storage/lesson.txt": {"bytes": 8, "sha256": m.digest(source)}}
+        m.atomic_json(path / "manifest.json", {"format_version": 2, "id": path.name, "created_at": m.now(),
+                      "components": sorted(m.COMPONENTS), "files": entries, "file_count": 2, "bytes": 8})
+        copy = m.copy_file
+
+        def replace_then_copy(source, target, *args, **kwargs):
+            source.write_bytes(b"modified")
+            return copy(source, target, *args, **kwargs)
+
+        job = m.new_job("restore", {"local"}, "independent", backup_id=path.name)
+        with patch.object(m, "copy_file", side_effect=replace_then_copy):
+            m.execute(job)
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(list((m.ROOT / "restores").iterdir()), [])
+
+        source.write_bytes(b"original")
+        retry = m.new_job("restore", {"local"}, "independent", backup_id=path.name)
+        opened = []
+        open_path = pathlib.Path.open
+
+        def track_open(file, *args, **kwargs):
+            if file == source:
+                opened.append(file)
+            return open_path(file, *args, **kwargs)
+
+        with patch.object(pathlib.Path, "open", track_open):
+            m.execute(retry)
+        self.assertEqual(retry["status"], "completed")
+        self.assertEqual(opened, [source])
+        self.assertEqual((m.ROOT / retry["storage"] / "lesson.txt").read_bytes(), b"original")
+
+    def test_database_restore_imports_verified_copy(self):
+        path = m.ROOT / "backups" / ("c" * 32)
+        path.mkdir()
+        source = path / "database.dump"
+        source.write_bytes(b"original")
+        manifest = {"format_version": 2, "id": path.name, "created_at": m.now(),
+                    "components": ["database"], "files": {"database.dump": {"bytes": 8, "sha256": m.digest(source)}},
+                    "file_count": 1, "bytes": 8}
+        m.atomic_json(path / "manifest.json", manifest)
+        job = m.new_job("restore", {"database"}, "independent", backup_id=path.name)
+        imported = []
+
+        def restore_command(command, *args, **kwargs):
+            if command == "createdb":
+                replacement = path / "next.dump"
+                replacement.write_bytes(b"modified")
+                replacement.replace(source)
+            elif command == "pg_restore":
+                imported.append(pathlib.Path(args[-1]).read_bytes())
+
+        with patch.object(m, "run", side_effect=restore_command), patch.object(m, "isolate_restored_database"):
+            m.execute(job)
+        self.assertEqual(imported, [b"original"])
+        self.assertEqual(job["status"], "completed")
+        result = m.ROOT / "restores" / job["id"]
+        self.assertEqual([file.name for file in result.iterdir()], ["restore.json"])
+
+        retry = m.new_job("restore", {"database"}, "independent", backup_id=path.name)
+        with patch.object(m, "run") as commands:
+            m.execute(retry)
+            commands.assert_not_called()
+        self.assertEqual(retry["status"], "failed")
+        self.assertEqual(list((m.ROOT / "restores").iterdir()), [result])
+
     def test_full_backup_plan_requires_independent_confirmation(self):
         job = m.request_full_backup("test")
         self.assertEqual(job["status"], "planned")

@@ -37,6 +37,32 @@ async function open(role){
  return {page,context,errors};
 }
 async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
+async function checkLateInboxResponses(page){
+ const home=page.locator('#workspace-navigation .nav:has(.site-nav-title)');
+ const inbox=page.getByRole('button',{name:'消息中心',exact:true});
+ for(const poll of [false,true]){
+  if(poll)await home.click();
+  const matches=url=>url.pathname==='/api/v1/notifications'&&(poll?url.searchParams.has('count_only'):!url.searchParams.has('count_only'));
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route(matches,async route=>{
+   await gate;
+   await route.fulfill({json:{items:[],more:false,unread:73}}).catch(()=>{});
+  },{times:1});
+  try{
+   const pending=page.waitForRequest(request=>matches(new URL(request.url())));
+   if(poll)await page.reload();
+   else await page.getByRole('button',{name:'刷新',exact:true}).click();
+   const request=await pending;
+   const cancelled=page.waitForEvent('requestfailed',failed=>failed===request);
+   if(!poll)await home.click();
+   await inbox.click();
+   await page.getByText('未读消息 0 条',{exact:true}).waitFor();
+   release();await cancelled;
+   check(!await page.locator('.nav-unread').count(),poll?'an earlier badge poll cannot replace the current count':'leaving the inbox cancels a pending refresh');
+  }finally{release();}
+ }
+}
 async function snap(page,name){
  for(const [width,height] of [[1440,900],[390,844]]){
   await page.setViewportSize({width,height});
@@ -612,6 +638,7 @@ async function main(){
  await st.getByLabel('仅查看未读消息').check();
  await st.getByRole('heading',{name:'分页消息 '+suffix+' 55',exact:true}).waitFor();
  const cursorMessage=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'分页消息 '+suffix+' 06',exact:true})});
+ sql("UPDATE user_notifications SET read_at=now() WHERE user_id='"+users.student+"' AND read_at IS NULL AND event_key NOT IN ('layout-"+suffix+"-55','layout-"+suffix+"-6','layout-"+suffix+"-2')");
  await cursorMessage.getByRole('button',{name:'标为已读',exact:true}).click();
  await cursorMessage.waitFor({state:'detached'});
  await st.getByRole('button',{name:'加载更多',exact:true}).click();
@@ -629,6 +656,35 @@ async function main(){
  check(await st.locator('.nav-unread').count()===0,'unread badge updates after reading');
  await st.getByLabel('仅查看未读消息').check();
  await st.getByText('暂无消息。',{exact:true}).waitFor();
+ sql("INSERT INTO user_notifications(user_id,event_key,kind,title,body) VALUES ('"+users.student+"','layout-"+suffix+"-refresh','announcement','刷新测试 "+suffix+"','测试正文')");
+ await st.getByRole('button',{name:'刷新',exact:true}).click();
+ await st.getByRole('heading',{name:'刷新测试 '+suffix,exact:true}).waitFor();
+ await st.route(url=>url.pathname==='/api/v1/notifications'&&url.searchParams.has('unread'),route=>route.fulfill({status:503,json:{error:'无法刷新未读消息'}}),{times:1});
+ await st.getByRole('button',{name:'全部标为已读',exact:true}).click();
+ await st.getByRole('alert').filter({hasText:'无法刷新未读消息'}).waitFor();
+ check(!await st.locator('.notification-entry').count()&&await st.getByText('未读消息 0 条',{exact:true}).isVisible(),'a failed refresh retains the confirmed read-all result');
+ await st.getByRole('button',{name:'刷新',exact:true}).click();
+ await st.getByText('暂无消息。',{exact:true}).waitFor();
+ await checkLateInboxResponses(st);
+ const readId=sql("INSERT INTO user_notifications(user_id,event_key,kind,title,body) VALUES ('"+users.student+"','layout-"+suffix+"-pending','announcement','待处理消息 "+suffix+"','测试正文') RETURNING id");
+ await st.getByRole('button',{name:'刷新',exact:true}).click();
+ const pendingEntry=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'待处理消息 '+suffix,exact:true})});
+ const readPath='**/notifications/'+readId+'/read';
+ let finishRead;
+ const readGate=new Promise(resolve=>{finishRead=resolve;});
+ await st.route(readPath,async route=>{await readGate;await route.continue();},{times:1});
+ try{
+  const started=st.waitForRequest(readPath);
+  await pendingEntry.getByRole('button',{name:'标为已读',exact:true}).click();
+  await started;
+  await st.locator('#workspace-navigation .nav:has(.site-nav-title)').click();
+  await st.getByRole('button',{name:'消息中心',exact:true}).click();
+  await pendingEntry.getByRole('button',{name:'标为已读',exact:true}).waitFor();
+  finishRead();
+  await pendingEntry.locator('small.muted').filter({hasText:/ · 已读$/}).waitFor();
+  check(await st.getByText('未读消息 0 条',{exact:true}).isVisible(),'returning to the inbox reflects a previously submitted read');
+ }finally{finishRead();}
+
  await tab(p,'功能开关');
  await p.getByRole('checkbox',{name:/^讨论/}).uncheck();
  await p.getByText('功能设置已保存。',{exact:true}).waitFor();

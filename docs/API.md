@@ -46,7 +46,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 
 学习进度 `GET /classes/{class}/progress` 支持可选的 `item_id` 参数。指定条目编号时仅返回该条目的可访问进度。
 
-学习统计 `GET /classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。课程完成状态仍按当前内容修订计算。
+学习统计 `GET /classes/{class}/statistics` 支持 `collection_id`、`item_id`、`student_id`、`from` 和 `until` 查询参数。集合、课程和学生筛选同时作用于有效学习活动；`from`/`until` 使用 RFC 3339 时间并作用于有效学习时长和活动趋势。未指定起止时间时，活动趋势显示最近 30 天的数据。可用 `timezone` 指定每日汇总使用的时区，例如 `Asia/Shanghai`。省略时使用数据库会话的时区。课程完成状态按当前内容修订计算。
 
 设置 `summary=true` 获取服务端汇总结果，支持附加的 `chapter`（章节名称）和 `search`（学生姓名或学号）筛选。返回 `students`、`courses`、`daily`、`total_courses`、`can_manage` 和可访问的 `student_choices`、`course_choices`。默认返回原有明细格式。学生仅能读取个人统计，教师和管理员按教学班权限读取统计。
 
@@ -102,7 +102,7 @@ POST /assessments/{id}/secure 接收 enabled、participants 用户编号数组�
 
 ## 媒体与任务
 
-POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。完成后调用 /complete。
+POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒体先 POST /uploads，再按返回的 chunk_size 和 chunks 上传分片；重复上传同一分片可恢复。上传完成后调用 `POST /uploads/{id}/complete`。如果服务端发现已登记的分片缺失或长度有误，该请求会返回 HTTP 409。客户端可通过 `GET /uploads/{id}` 获取最新的 `received` 列表，只重传缺少的分片，再次提交完成请求。
 
 服务端编码器必须出现在当前有效 Worker 的能力列表中。VP9 编码请求示例为 {"encoder":"libvpx-vp9","crf":24,"cpu_used":2}。NVENC 使用 encoder=h264_nvenc 或 hevc_nvenc，并设置 cq 和 preset。响应包含 job_id 和 asset_id。任务状态为 queued、running、completed、failed 或 cancelled，progress 在 0 至 1 之间。任务状态还返回 created_at、started_at、updated_at、queue_ms、execution_ms 和受长度限制的 `log`，便于查看排队、执行时间和服务器编码过程。试编码界面固定展示本次实际使用的编码器和质量参数，并可把源视频与试编码结果同步到同一播放位置。前端比较源文件与优化结果大小；优化结果大小不小于源文件时，教师需明确选择最终使用原视频或优化版本，源视频始终保留。
 

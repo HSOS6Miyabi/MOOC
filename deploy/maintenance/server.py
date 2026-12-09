@@ -70,12 +70,22 @@ def digest(path):
     return sha.hexdigest()
 
 
-def copy_file(source, target):
+def copy_file(source, target, expected=None):
     if not source.is_file() or source.is_symlink():
         raise Problem("源文件不可用。")
+    if expected is not None and source.stat().st_size != expected["bytes"]:
+        raise Problem("备份完整性校验失败。")
     target.parent.mkdir(parents=True, exist_ok=True)
     with source.open("rb") as inp, target.open("xb") as out:
-        shutil.copyfileobj(inp, out, CHUNK)
+        if expected is None:
+            shutil.copyfileobj(inp, out, CHUNK)
+        else:
+            sha = hashlib.sha256()
+            while block := inp.read(CHUNK):
+                out.write(block)
+                sha.update(block)
+            if out.tell() != expected["bytes"] or sha.hexdigest() != expected["sha256"]:
+                raise Problem("备份完整性校验失败。")
         out.flush()
         os.fsync(out.fileno())
 
@@ -288,23 +298,6 @@ def backup(job):
     save_job(job, status="completed", phase="complete", progress=100)
 
 
-def verify_backup(path, selected):
-    manifest = load_manifest(path)
-    if not selected <= set(manifest["components"]):
-        raise Problem("备份格式无效或不包含选定的数据。")
-    for key, entry in manifest["files"].items():
-        component = "database" if key == "database.dump" else "local" if key.startswith("storage/") else "objects" if key.startswith("objects/") else None
-        if component is None:
-            raise Problem("备份清单包含未知文件类型。")
-        if component in selected:
-            f = safe_path(path, key)
-            if not f.is_file() or f.stat().st_size != entry["bytes"] or digest(f) != entry["sha256"]:
-                raise Problem("备份完整性校验失败。")
-    if "database" in selected and "database.dump" not in manifest["files"]:
-        raise Problem("备份中缺少数据库文件。")
-    return manifest
-
-
 def isolate_restored_database(target):
     # A restored database must never write or delete objects in the source bucket.
     with db(target) as conn, conn.cursor() as cur:
@@ -361,21 +354,29 @@ def restore(job):
     path = backup_path(job["backup_id"])
     selected = set(job["components"])
     save_job(job, phase="verify", progress=5)
-    manifest = verify_backup(path, selected)
+    manifest = load_manifest(path)
+    if not selected <= set(manifest["components"]):
+        raise Problem("备份格式无效或不包含选定的数据。")
     target = "smartcourse_restore_" + job["id"]
     staging = ROOT / "restores" / (job["id"] + ".partial")
     staging.mkdir(mode=0o700)
     created = False
     try:
+        dump = staging / "database.dump"
+        if "database" in selected:
+            copy_file(safe_path(path, "database.dump"), dump, manifest["files"]["database.dump"])
         if selected & {"local", "objects"}:
             save_job(job, phase="files", progress=25)
             storage = staging / "storage"
             storage.mkdir()
-            for key in manifest["files"]:
+            for key, entry in manifest["files"].items():
                 if key.startswith("storage/") and "local" in selected:
-                    copy_file(safe_path(path, key), safe_path(storage, key[len("storage/"):]))
+                    destination = key[len("storage/"):]
                 elif key.startswith("objects/") and "objects" in selected:
-                    copy_file(safe_path(path, key), safe_path(storage, "restored-s3/" + key[len("objects/"):]))
+                    destination = "restored-s3/" + key[len("objects/"):]
+                else:
+                    continue
+                copy_file(safe_path(path, key), safe_path(storage, destination), entry)
         if "database" in selected:
             save_job(job, phase="database", progress=60)
             # Generated name, never a user-selected or existing database.
@@ -383,7 +384,8 @@ def restore(job):
             created = True
             save_job(job, database=target)
             run("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
-                "--single-transaction", "--dbname=" + target, str(path / "database.dump"), database=target)
+                "--single-transaction", "--dbname=" + target, str(dump), database=target)
+            dump.unlink()
             isolate_restored_database(target)
         atomic_json(staging / "restore.json", {"backup_id": job["backup_id"], "components": sorted(selected),
                                                "database": target if created else None, "created_at": now()})

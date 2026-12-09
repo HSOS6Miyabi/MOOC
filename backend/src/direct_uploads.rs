@@ -69,6 +69,9 @@ async fn start(
     }
     let class = crate::security::AttachmentScope::from_body(&body)?.discussion_class_id;
     let size = body["size"].as_u64().ok_or_else(|| bad("文件大小无效"))?;
+    if size == 0 {
+        return Err(bad("文件不能为空"));
+    }
     let maximum = if image(&ext) {
         20 * 1024 * 1024
     } else if ext == "vtt" {
@@ -76,7 +79,7 @@ async fn start(
     } else {
         8 * 1024 * 1024 * 1024u64
     };
-    if size == 0 || size > maximum {
+    if size > maximum {
         return Err(bad("文件大小超出允许范围"));
     }
     let policy = crate::security::load(&app).await?;

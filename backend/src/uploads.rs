@@ -165,8 +165,14 @@ async fn start(
     if name.len() > 255 || media_type(name).is_none() {
         return Err(bad("文件名或格式无效"));
     }
-    let size = body["size"].as_i64().ok_or(bad("文件大小无效"))?;
-    if !(1..=8 * 1024 * 1024 * 1024).contains(&size) {
+    let size = body["size"]
+        .as_i64()
+        .filter(|size| *size >= 0)
+        .ok_or_else(|| bad("文件大小无效"))?;
+    if size == 0 {
+        return Err(bad("文件不能为空"));
+    }
+    if size > 8 * 1024 * 1024 * 1024 {
         return Err(bad("文件不能超过 8 GiB"));
     }
     let policy = crate::security::load(&app).await?;
@@ -294,6 +300,17 @@ async fn chunk(
     }
     Ok(Json(json!({"position":position,"received":true})))
 }
+
+async fn remove_chunk_files(app: &App, paths: Vec<String>) {
+    for path in paths {
+        if let Err(error) = app.storage.remove_file(path).await
+            && error.kind() != ErrorKind::NotFound
+        {
+            tracing::warn!(error=?error,"failed to remove upload chunk");
+        }
+    }
+}
+
 async fn complete(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -354,20 +371,43 @@ async fn complete(
     }
     let mut file = app.storage.create_new(&path).await?;
     let mut total = 0;
+    let mut damaged = Vec::new();
     for (position, part) in parts.iter().enumerate() {
         if part.get::<i32, _>("position") != position as i32 {
             drop(file);
             let _ = app.storage.remove_file(&path).await;
             return Err(bad("分片不完整"));
         }
-        let mut input = app.storage.open(part.get::<String, _>("path")).await?;
-        let copied = tokio::io::copy(&mut input, &mut file).await?;
+        let copied = match app.storage.open(part.get::<String, _>("path")).await {
+            Ok(mut input) => tokio::io::copy(&mut input, &mut file).await?,
+            Err(error) if error.kind() == ErrorKind::NotFound => 0,
+            Err(error) => return Err(error.into()),
+        };
         if copied != part.get::<i32, _>("size") as u64 {
-            drop(file);
-            let _ = app.storage.remove_file(&path).await;
-            return Err(bad("分片长度不匹配"));
+            damaged.push(position as i32);
         }
         total += copied;
+    }
+    if !damaged.is_empty() {
+        drop(file);
+        let _ = app.storage.remove_file(&path).await;
+        let paths = sqlx::query_scalar(
+            "DELETE FROM upload_chunks WHERE upload_id=$1 AND position=ANY($2) RETURNING path",
+        )
+        .bind(id)
+        .bind(&damaged)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE uploads SET updated_at=now() WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        remove_chunk_files(&app, paths).await;
+        return Err(crate::domain::Error(
+            axum::http::StatusCode::CONFLICT,
+            "部分分片需要重新上传，请重新选择同一文件继续上传。".into(),
+        ));
     }
     file.flush().await?;
     drop(file);
@@ -450,13 +490,7 @@ async fn complete(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    for path in part_paths {
-        if let Err(error) = app.storage.remove_file(path).await {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(error=?error,"failed to remove completed upload chunk");
-            }
-        }
-    }
+    remove_chunk_files(&app, part_paths).await;
     remove_workspace(&app, id).await;
     Ok(Json(
         json!({"id":asset,"url":format!("/api/v1/assets/{asset}"),"state":state,"media_type":mime,"size":total,"metadata":metadata}),

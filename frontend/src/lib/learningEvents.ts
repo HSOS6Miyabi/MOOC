@@ -10,6 +10,7 @@ export type LearningEvent = {
 
 export class LearningEvents {
   private pending: LearningEvent | null = null;
+  private savedPosition: number | null = null;
   private tail: Promise<void> = Promise.resolve();
   private scheduled = 0;
   private seconds = 0;
@@ -43,10 +44,11 @@ export class LearningEvents {
       if (this.pending) {
         const previous = this.pending;
         await this.send(previous);
+        this.savedPosition = previous.last_position;
         this.pending = null;
         if (previous.confirm && confirm) this.confirmationRequested = false;
-        if (!this.confirmationRequested && !this.seconds && !this.ranges.length && previous.last_position === position) return;
       }
+      if (!this.confirmationRequested && !this.seconds && !this.ranges.length && this.savedPosition === position) return;
       this.pending = {
         event_id: this.newId(), revision: this.revision,
         active_seconds: this.seconds, ranges: this.ranges,
@@ -56,9 +58,10 @@ export class LearningEvents {
       this.ranges = [];
       this.confirmationRequested = false;
       await this.send(this.pending);
+      this.savedPosition = position;
       this.pending = null;
-    });
-    this.tail = task.catch(() => {}).finally(() => { this.scheduled--; });
+    }).finally(() => { this.scheduled--; });
+    this.tail = task.catch(() => {});
     return task;
   }
 }

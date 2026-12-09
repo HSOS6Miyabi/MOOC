@@ -101,3 +101,28 @@ test('learning and editor identifiers work without secure-context randomUUID', a
   assert.match(events[0].event_id, pattern);
   assert.equal(events[0].active_seconds, 5);
 });
+
+test('idle intervals and cleanup preserve the last recorded learning activity', async () => {
+  const {queue, events} = fixture();
+  await queue.flush(5);
+  for (let i = 0; i < 4; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    await queue.flush(5);
+  }
+  await queue.flush(5, false, true);
+  assert.deepEqual(events.map(event => event.last_position), [5]);
+
+  await queue.flush(12);
+  queue.addSeconds(3);
+  await queue.flush(12);
+  queue.addRange(12, 14);
+  await queue.flush(12);
+  await queue.flush(12, true);
+  assert.deepEqual(events.map(event => [event.last_position, event.active_seconds, event.ranges, event.confirm]), [
+    [5, 0, [], false],
+    [12, 0, [], false],
+    [12, 3, [], false],
+    [12, 0, [[12, 14]], false],
+    [12, 0, [], true],
+  ]);
+});
