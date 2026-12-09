@@ -445,7 +445,7 @@ async fn overview(
             .bind(class).bind(user.id).fetch_all(&mut *connection).await?
     };
     let trends: Vec<Value> = if manage {
-        sqlx::query_scalar("SELECT jsonb_build_object('day',day,'students',count(*),'completion_pct',avg((profile->>'completion_pct')::double precision),'grade_pct',avg((profile->>'grade_pct')::double precision),'activity_minutes',sum((profile->>'activity_minutes')::double precision)) FROM learning_profile_snapshots WHERE class_id=$1 AND day>=CURRENT_DATE-$2::int GROUP BY day ORDER BY day")
+        sqlx::query_scalar("SELECT jsonb_build_object('day',day,'students',count(*),'completion_pct',avg((profile->>'completion_pct')::double precision),'grade_pct',avg((profile->>'grade_pct')::double precision),'activity_minutes',sum((profile->>'activity_minutes')::double precision),'attendance_pct',100.0*sum((profile->>'attendance_present')::double precision)/NULLIF(sum((profile->>'attendance_expected')::double precision),0)) FROM learning_profile_snapshots WHERE class_id=$1 AND day>=CURRENT_DATE-$2::int GROUP BY day ORDER BY day")
             .bind(class).bind(rules.observation_days as i32).fetch_all(&mut *connection).await?
     } else {
         vec![]

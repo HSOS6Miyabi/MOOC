@@ -11,7 +11,7 @@ import {brandingQueryKey} from '../lib/branding';
 type Setting={key:string;group:string;label:string;kind:string;help:string;source:'saved'|'environment'|'default';value:string|number|boolean|null;configured?:boolean;min?:number;max?:number;max_length?:number;required?:boolean;options?:{value:string;label:string}[]};
 type RuntimeData={fields:Setting[];public_url:string};
 type Draft=Record<string,string|boolean>;
-const groups=[{id:'identity',label:'身份认证'},{id:'branding',label:'站点与品牌'},{id:'integrations',label:'外部服务'},{id:'ai',label:'AI 策略'},{id:'workers',label:'任务与并发'},{id:'retention',label:'资源保留'},{id:'deployment',label:'基础部署'}];
+const groups=[{id:'identity',label:'身份认证'},{id:'branding',label:'站点与品牌'},{id:'integrations',label:'外部服务'},{id:'ai',label:'AI 策略'},{id:'workers',label:'任务与并发'},{id:'attendance',label:'考勤设置'},{id:'retention',label:'资源保留'},{id:'deployment',label:'基础部署'}];
 const brandingSections=[
  {id:'landing-hero',label:'公开首页轮播',keys:["SITE_LANDING_SLIDE_1_LABEL","SITE_LANDING_SLIDE_1_SHORT","SITE_LANDING_SLIDE_1_TITLE","SITE_LANDING_SLIDE_1_DESCRIPTION","SITE_LANDING_SLIDE_2_LABEL","SITE_LANDING_SLIDE_2_SHORT","SITE_LANDING_SLIDE_2_TITLE","SITE_LANDING_SLIDE_2_DESCRIPTION","SITE_LANDING_SLIDE_3_LABEL","SITE_LANDING_SLIDE_3_SHORT","SITE_LANDING_SLIDE_3_TITLE","SITE_LANDING_SLIDE_3_DESCRIPTION","SITE_LANDING_HERO_CAPTION","SITE_LANDING_HERO_TAGLINE"]},
  {id:'landing-features',label:'公开首页平台介绍',keys:["SITE_LANDING_FEATURES_EYEBROW","SITE_LANDING_FEATURES_TITLE","SITE_LANDING_FEATURES_DESCRIPTION","SITE_LANDING_FEATURE_1_TITLE","SITE_LANDING_FEATURE_1_DESCRIPTION","SITE_LANDING_FEATURE_2_TITLE","SITE_LANDING_FEATURE_2_DESCRIPTION","SITE_LANDING_FEATURE_3_TITLE","SITE_LANDING_FEATURE_3_DESCRIPTION","SITE_LANDING_FEATURE_4_TITLE","SITE_LANDING_FEATURE_4_DESCRIPTION","SITE_LANDING_FEATURE_5_TITLE","SITE_LANDING_FEATURE_5_DESCRIPTION","SITE_LANDING_FEATURE_6_TITLE","SITE_LANDING_FEATURE_6_DESCRIPTION"]},
@@ -28,6 +28,7 @@ const help:Record<string,string>={
  integrations:'配置 Dify 许可地址与 Java 判题服务。',
  ai:'设置机构教学、代码审阅和模型请求策略。',
  workers:'新请求和下一次任务调度采用保存后的设置。',
+ attendance:'设置新建考勤的动态码轮换周期、地理范围和允许的定位误差。',
  retention:'缩短保留期限可能永久删除已到期的资源，请先备份。'
 };
 
