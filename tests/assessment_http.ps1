@@ -1269,6 +1269,9 @@ COMMIT;
             Start-Sleep -Milliseconds 200
         } while ([DateTimeOffset]::UtcNow -lt $leaseDeadline)
         Assert-True ($leaseState -eq 'failed|error') 'final expired judging lease and related grade fail atomically'
+        $expiredJob = Invoke-Api -Method GET -Path "/api/v1/jobs/$leaseJobId" -Cookie $teacherCookie
+        Assert-Status $expiredJob 200 'teacher reads the recovered task'
+        Assert-True ($expiredJob.Json.execution_ms -ge 300000) 'an expired final attempt retains its execution time'
         $timeoutStatus = 'working'
         for ($poll = 0; $poll -lt 30; $poll++) {
             $timeoutStatus = Invoke-DbSql -Sql "SELECT status FROM attempts WHERE id='$timeoutAttemptId';"

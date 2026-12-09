@@ -320,14 +320,20 @@ async fn deliver(app: &App, config: &Config) -> Result<bool> {
             "pending"
         }
     };
-    sqlx::query("UPDATE user_notifications SET email_status=CASE
+    sqlx::query(
+        "UPDATE user_notifications SET email_status=CASE
         WHEN $3='sent' THEN 'sent'
         WHEN email_status='disabled' THEN 'disabled'
         WHEN $3='pending' AND email_attempts>=5 THEN 'failed'
         ELSE $3 END,
         email_available_at=now()+make_interval(secs=>30*power(2,email_attempts)::int),
-        email_lease=NULL WHERE id=$1 AND email_lease=$2")
-        .bind(id).bind(lease).bind(status).execute(&app.db).await?;
+        email_lease=NULL WHERE id=$1 AND email_lease=$2",
+    )
+    .bind(id)
+    .bind(lease)
+    .bind(status)
+    .execute(&app.db)
+    .await?;
     Ok(true)
 }
 
