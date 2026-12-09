@@ -112,6 +112,8 @@ GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型
 
 创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和带位置的 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
 
+GET /attempts/{id}/quality 可通过 question_id 查询指定编程题的审阅报告与任务，省略该参数时返回整份作答的审阅信息。指定编程题时优先返回排队和执行中的任务。
+
 AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines，可选 max_calls。每个维度有 name 与 max，满分合计为 100；max_calls 必须不少于审阅轮次且不超过服务器当前配置的调用上限。质量报告记录执行时的模型名称、模型接口地址、实际模型调用次数和额度，不保存 API 密钥，默认独立保存。教师可 POST /attempts/{id}/quality/{report}/apply 并提供 0 至 1 的 weight，将质量分按指定权重与功能判题分合并。相似度报告返回相似比例及双方相似代码行范围。质量报告与相似度结果仅教师可见。
 
 ## 访问状态通知
