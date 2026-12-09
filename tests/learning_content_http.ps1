@@ -589,6 +589,9 @@ VALUES('$classId','$studentAId','$videoItemId',1,now()-interval '30 seconds'),
     $singleProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress?item_id=$videoItemId" -Cookie $studentACookie
     Assert-Status $singleProgress 200 'student reads progress for one item'
     Assert-True (@($singleProgress.Json.items).Count -eq 1 -and $singleProgress.Json.items[0].item_id -eq $videoItemId) 'item filter omits all other progress records'
+    Assert-True ([Math]::Abs([double]$singleProgress.Json.items[0].watched_ratio - [double]$zeroTimeRecord.Json.watched_ratio) -lt 0.0001) 'saved video progress exposes the same watched ratio as the learning event response'
+    $savedReadingProgress = @($studentProgress.Json.items | Where-Object { $_.item_id -eq $readingItemId })[0]
+    Assert-True ($savedReadingProgress.ContainsKey('watched_ratio') -and [double]$savedReadingProgress.watched_ratio -eq 0) 'reading progress exposes a zero watched ratio'
     $studentBProgress = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/progress" -Cookie $studentBCookie
     Assert-Status $studentBProgress 200 'another student reads their own progress'
     Assert-True (@($studentBProgress.Json.items).Count -eq 0) 'student progress does not expose another students records'

@@ -167,6 +167,28 @@ async function main() {
       assert.equal(await student.getByLabel('文档页码').inputValue(), '2');
       await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'), null, { timeout: 15000 });
       await layout(student, 'student PDF preview');
+      if (target.name === 'desktop-chromium') {
+        const viewport = student.viewportSize();
+        try {
+          await student.setViewportSize({ width: 320, height: 720 });
+          await student.waitForFunction(() => {
+            const toolbar = document.querySelector('.pdf-toolbar');
+            if (!toolbar) return false;
+            const bounds = toolbar.getBoundingClientRect();
+            const controls = Array.from(toolbar.querySelectorAll('button,input,select'));
+            const buttons = toolbar.querySelectorAll('.pdf-pagination button');
+            return bounds.width > 0 && controls.length === 4 &&
+              controls.every(control => {
+                const rect = control.getBoundingClientRect();
+                return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+              }) && buttons.length === 2 &&
+              Math.abs(buttons[0].getBoundingClientRect().top - buttons[1].getBoundingClientRect().top) <= 1;
+          });
+          checks.push({ name: '320px PDF pagination controls fit and align', passed: true });
+        } finally {
+          if (viewport) await student.setViewportSize(viewport);
+        }
+      }
       await selectTab(student, '作业与考试');
       const homework = student.locator('.panel').filter({ hasText: names.homeworkName });
       await homework.getByRole('button', { name: '我的作答' }).click();

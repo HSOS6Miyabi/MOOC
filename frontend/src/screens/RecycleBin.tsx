@@ -1,5 +1,6 @@
 import {AdminSort,AdminSortHeader,useAdminColumns,AdminPageSelect} from '../components/AdminTableTools';
 import {useEffect,useState} from 'react';
+import {RECYCLE_SELECTION_LIMIT,updateRecycleSelection} from '../lib/recycleSelection';
 import {RefreshCw,RotateCcw,Trash2} from 'lucide-react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Empty,ErrorMessage,PageHeading,Panel} from '../components/ui';
@@ -29,11 +30,14 @@ export default function RecycleBin({isAdmin=false,embedded=false}:{isAdmin?:bool
  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[selected,setSelected]=useState<Record<string,Entry>>({});
  const key=(e:Entry)=>e.kind+':'+e.id;
  const entries=Object.values(selected);
- function select(e:Entry,checked:boolean){setSelected(old=>{const next={...old};if(checked)next[key(e)]=e;else delete next[key(e)];return next;});}
+ function select(e:Entry,checked:boolean){setSelected(old=>updateRecycleSelection(old,[e],key,checked));}
  const [data,setData]=useState<Response|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState('');
  const [error,setError]=useState(''),[loadError,setLoadError]=useState(''),[notice,setNotice]=useState('');
  const pageRows=data?.items??[];
- const selectPage=(checked:boolean)=>setSelected(old=>{const next={...old};for(const row of pageRows){if(checked)next[key(row)]=row;else delete next[key(row)];}return next;});
+ const pageSelected=pageRows.filter(e=>!!selected[key(e)]).length;
+ const selectionFull=entries.length>=RECYCLE_SELECTION_LIMIT;
+ const pageSelectionDisabled=loading||!!busy||(selectionFull&&pageSelected<pageRows.length);
+ const selectPage=(checked:boolean)=>setSelected(old=>updateRecycleSelection(old,pageRows,key,checked));
  useEffect(()=>{
   const controller=new AbortController();
   setLoading(true);setLoadError('');
@@ -81,13 +85,14 @@ export default function RecycleBin({isAdmin=false,embedded=false}:{isAdmin?:bool
    <form className="admin-filter-form" onSubmit={e=>{e.preventDefault();setQuery(search.trim());setOffset(0);setSelected({});setRevision(v=>v+1);}}><div className="admin-filter-fields"><label>搜索<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="名称或所属位置" disabled={!!busy}/></label><label>内容类型<select aria-label="内容类型" value={kind} disabled={!!busy} onChange={e=>{setKind(e.target.value);setOffset(0);setNotice('');setSelected({});}}>
      <option value="">全部类型</option>{Object.entries(kinds).map(([key,label])=><option value={key} key={key}>{label}</option>)}
     </select></label><label>恢复条件<select value={restorable} disabled={loading||!!busy} onChange={e=>{setRestorable(e.target.value);setOffset(0);setSelected({});}}><option value="">全部</option><option value="true">可直接恢复</option><option value="false">需先恢复所属内容</option></select></label><AdminSort options={{title:'名称',kind:'类型',scope:'所属位置',deleted:'删除时间'}} sort={sort} direction={direction} disabled={loading||!!busy} onSort={s=>changeSort(s,direction)} onDirection={d=>changeSort(sort,d)}/></div><div className="admin-filter-actions">{cols.control}<button type="submit" disabled={loading||!!busy}>查询</button><button type="button" className="secondary" disabled={loading||!!busy} onClick={()=>{setSearch('');setQuery('');setKind('');setRestorable('');changeSort('','desc');setSelected({});}}>重置筛选</button></div></form>
-   <div className="section-actions"><span className="muted">已选择 {entries.length} 项（可跨页，最多 100 项）</span><div className="actions"><AdminPageSelect mobile label="选择当前页内容" total={pageRows.length} selected={pageRows.filter(e=>!!selected[key(e)]).length} disabled={loading||!!busy} onChange={selectPage}/><button type="button" className="secondary" disabled={!!busy||!entries.length} onClick={()=>setSelected({})}>取消选择</button><button type="button" disabled={loading||!!busy||!data||!entries.length||entries.length>100} onClick={()=>void batch(false)}>批量恢复</button>{isAdmin&&<><button type="button" className="secondary" disabled={loading||!!busy||!data||!entries.length||entries.length>100} onClick={()=>void batch(true)}>永久清理选中项</button><button type="button" className="secondary" disabled={loading||!!busy} onClick={()=>void batch(true,true)}>立即清理到期内容</button></>}</div></div>
+   <div className="section-actions"><span className="muted">已选择 {entries.length} 项（可跨页，最多 {RECYCLE_SELECTION_LIMIT} 项）</span><div className="actions"><AdminPageSelect mobile label="选择当前页内容" total={pageRows.length} selected={pageSelected} disabled={pageSelectionDisabled} onChange={selectPage}/><button type="button" className="secondary" disabled={!!busy||!entries.length} onClick={()=>setSelected({})}>取消选择</button><button type="button" disabled={loading||!!busy||!data||!entries.length||entries.length>RECYCLE_SELECTION_LIMIT} onClick={()=>void batch(false)}>批量恢复</button>{isAdmin&&<><button type="button" className="secondary" disabled={loading||!!busy||!data||!entries.length||entries.length>RECYCLE_SELECTION_LIMIT} onClick={()=>void batch(true)}>永久清理选中项</button><button type="button" className="secondary" disabled={loading||!!busy} onClick={()=>void batch(true,true)}>立即清理到期内容</button></>}</div></div>
+   {selectionFull&&<p className="muted" role="status">已达到选择上限，取消部分选择后可继续选择。</p>}
    {loading?<p role="status" className="muted">正在读取回收站…</p>:!data?.items.length?<Empty><Trash2 size={24}/><span>{loadError?'暂时无法读取回收站。':'回收站没有符合条件的内容。'}</span></Empty>:
     <div className="table-scroll admin-records" role="region" aria-label="回收站内容" tabIndex={0}>
      <table className="responsive-record-table admin-configurable-table" data-hidden={cols.hidden} role="table">
-      <thead role="rowgroup"><tr role="row"><th role="columnheader"><AdminPageSelect label="选择当前页内容" total={pageRows.length} selected={pageRows.filter(e=>!!selected[key(e)]).length} disabled={loading||!!busy} onChange={selectPage}/></th><AdminSortHeader label="名称 / 类型" field="title" sort={sort} direction={direction} onChange={changeSort} disabled={loading||!!busy}/><AdminSortHeader label="所属位置" field="scope" sort={sort} direction={direction} onChange={changeSort} disabled={loading||!!busy}/><AdminSortHeader label="删除时间" field="deleted" sort={sort} direction={direction} onChange={changeSort} disabled={loading||!!busy}/><th role="columnheader">预计清理时间</th><th role="columnheader">操作</th></tr></thead>
+      <thead role="rowgroup"><tr role="row"><th role="columnheader"><AdminPageSelect label="选择当前页内容" total={pageRows.length} selected={pageSelected} disabled={pageSelectionDisabled} onChange={selectPage}/></th><AdminSortHeader label="名称 / 类型" field="title" sort={sort} direction={direction} onChange={changeSort} disabled={loading||!!busy}/><AdminSortHeader label="所属位置" field="scope" sort={sort} direction={direction} onChange={changeSort} disabled={loading||!!busy}/><AdminSortHeader label="删除时间" field="deleted" sort={sort} direction={direction} onChange={changeSort} disabled={loading||!!busy}/><th role="columnheader">预计清理时间</th><th role="columnheader">操作</th></tr></thead>
       <tbody role="rowgroup">{data.items.map(entry=><tr role="row" key={entry.kind+':'+entry.id}>
-       <td role="cell" data-label="选择"><input type="checkbox" aria-label={'选择 '+entry.title} checked={!!selected[key(entry)]} disabled={!!busy} onChange={e=>select(entry,e.target.checked)}/></td><td role="cell" data-label="名称 / 类型"><strong style={{overflowWrap:'anywhere'}}>{entry.title}</strong><small>{kinds[entry.kind]}</small></td>
+       <td role="cell" data-label="选择"><input type="checkbox" aria-label={'选择 '+entry.title} checked={!!selected[key(entry)]} disabled={!!busy||(selectionFull&&!selected[key(entry)])} onChange={e=>select(entry,e.target.checked)}/></td><td role="cell" data-label="名称 / 类型"><strong style={{overflowWrap:'anywhere'}}>{entry.title}</strong><small>{kinds[entry.kind]}</small></td>
        <td role="cell" data-label="所属位置">{entry.scope}</td>
        <td role="cell" data-label="删除时间"><time dateTime={entry.deleted_at}>{timeLabel(entry.deleted_at)}</time></td>
        <td role="cell" data-label="预计清理时间"><time dateTime={entry.purge_after}>{timeLabel(entry.purge_after)}</time></td>
