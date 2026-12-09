@@ -188,7 +188,12 @@ async fn announcements(
         )
     };
     let rows: Vec<Value> = sqlx::query_scalar(&sql)
-        .bind(search).bind(q.email).bind(size).bind((page-1)*size).fetch_all(&app.db).await?;
+        .bind(search)
+        .bind(q.email)
+        .bind(size)
+        .bind((page - 1) * size)
+        .fetch_all(&app.db)
+        .await?;
     Ok(Json(json!({"items":rows,"total":total})))
 }
 
