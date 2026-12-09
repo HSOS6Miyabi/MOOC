@@ -368,8 +368,14 @@ def main():
         check(announcement["recipients"] == 1, "intersection of department role and class targets")
         messages = api("student", "GET", "/notifications")
         message = next(m for m in messages["items"] if m["title"] == "定向通知")
-        check(any(m["kind"] == "assessment" for m in messages["items"]), "assessment notification created")
-        check(any(m["kind"] == "grade" for m in messages["items"]), "grade notification created")
+        assessment_targets = {m["assessment_id"] for m in messages["items"] if m["kind"] == "assessment" and m["assessment_id"]}
+        check(assessment_targets.issuperset(assessments.values()), "published assessment notifications identify the assessment")
+        grade_targets = {m["assessment_id"] for m in messages["items"] if m["kind"] == "grade" and m["attempt_id"]}
+        check(grade_targets.issuperset({assessments["homework"], assessments["exam"]}), "grade notifications identify an existing attempt and its assessment")
+        removed = next(m for m in messages["items"] if m["kind"] == "assessment" and m["body"] == "Future homework")
+        check(removed["assessment_id"] is None and removed["attempt_id"] is None, "deleted assessments fall back to the classroom")
+        check(any(m["kind"] == "grade" and m["assessment_id"] is None and m["attempt_id"] is None for m in messages["items"]), "deleted attempts fall back to the classroom")
+        check(message["assessment_id"] is None and message["attempt_id"] is None, "announcements have no assessment destination")
         check(sql(f"SELECT count(*) FROM user_notifications WHERE user_id='{outsider}'") == "0", "disabled account excluded from announcement")
         sql(f"UPDATE users SET enabled=true,department='Other' WHERE id='{outsider}'")
         check(not any(m["title"] == "定向通知" for m in api("outsider", "GET", "/notifications")["items"]), "other user cannot read targeted announcement")
@@ -401,6 +407,28 @@ def main():
                   "unfiltered cursor includes read messages without overlap")
         finally:
             sql(f"DELETE FROM user_notifications WHERE user_id='{student}' AND event_key LIKE '{pagination_prefix}%'")
+        summary_prefix = "summary-" + suffix
+        summary_ids = []
+        try:
+            for ending in ("a", "b", "c"):
+                created = api("admin", "POST", "/admin/announcements", data={
+                    "title": summary_prefix + "-" + ending, "body": "Summary fixture",
+                    "audience": audience, "send_email": False
+                })
+                summary_ids.append(created["id"])
+            entry = next(m for m in api("student", "GET", "/notifications")["items"] if m["title"] == summary_prefix + "-c")
+            api("student", "POST", f"/notifications/{entry['id']}/read", data={})
+            endpoint = f"/admin/announcements?search={summary_prefix}&email=false&page_size=1"
+            for page, expected_id in enumerate(summary_ids, 1):
+                result = api("admin", "GET", endpoint + f"&sort=title&direction=asc&page={page}")
+                check(result["total"] == 3 and len(result["items"]) == 1 and result["items"][0]["id"] == expected_id, "metadata sorting paginates before recipient summaries")
+                row = result["items"][0]
+                check(row["recipients"] == 1 and row["read"] == int(page == 3) and row["emails_disabled"] == 1, "paginated announcement summaries retain recipient and email counts")
+            result = api("admin", "GET", endpoint + "&sort=read&direction=desc")
+            check(result["total"] == 3 and result["items"][0]["id"] == summary_ids[-1] and result["items"][0]["read"] == 1, "recipient-statistic sorting ranks all matching announcements")
+        finally:
+            for announcement_id in summary_ids:
+                sql(f"DELETE FROM site_announcements WHERE id='{announcement_id}'")
         deadline = time.monotonic() + 25
         while len(MailHandler.deliveries) < 2 and time.monotonic() < deadline:
             time.sleep(0.25)
