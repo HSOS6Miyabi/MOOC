@@ -76,7 +76,7 @@ async fn admin_save(
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO system_settings(key,value,updated_by) VALUES('email_preferences',$1,$2) ON CONFLICT(key) DO UPDATE SET value=system_settings.value||EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=now()")
         .bind(json!(patch)).bind(user.id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE user_notifications SET email_status='disabled' WHERE email_status='pending' AND NOT email_preference_allows(user_id,kind)")
+    sqlx::query("UPDATE user_notifications SET email_status='disabled' WHERE email_status IN ('pending','sending') AND NOT email_preference_allows(user_id,kind)")
         .execute(&mut *tx).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'email_preferences_updated',$3)")
         .bind(Uuid::new_v4()).bind(user.id).bind(json!(patch)).execute(&mut *tx).await?;
@@ -94,7 +94,7 @@ async fn user_save(
     let mut tx = app.db.begin().await?;
     sqlx::query("INSERT INTO user_email_preferences(user_id,preferences) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET preferences=user_email_preferences.preferences||EXCLUDED.preferences,updated_at=now()")
         .bind(user.id).bind(json!(patch)).execute(&mut *tx).await?;
-    sqlx::query("UPDATE user_notifications SET email_status='disabled' WHERE user_id=$1 AND email_status='pending' AND NOT email_preference_allows(user_id,kind)")
+    sqlx::query("UPDATE user_notifications SET email_status='disabled' WHERE user_id=$1 AND email_status IN ('pending','sending') AND NOT email_preference_allows(user_id,kind)")
         .bind(user.id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(read(&app, user.id).await?))

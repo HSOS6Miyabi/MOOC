@@ -402,7 +402,7 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
     let summary = json!({"attempt_id":attempt,"question_id":key,"score":earned,"verdict":status});
-    sqlx::query("UPDATE jobs SET status='completed',progress=1,result=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(job).bind(lease).bind(&summary).execute(&mut *tx).await?;
+    crate::worker::complete_job(&mut tx, job, lease, &summary).await?;
     tx.commit().await?;
     Ok(summary)
 }

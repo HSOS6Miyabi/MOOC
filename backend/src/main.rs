@@ -3,10 +3,10 @@ mod ai_calls;
 mod ai_management;
 mod api;
 mod assessment;
-mod attendance;
 mod assets;
 mod assistant;
 mod assistant_management;
+mod attendance;
 mod auth;
 mod branding;
 mod classroom;
@@ -143,7 +143,7 @@ async fn main() -> anyhow::Result<()> {
                 tracing::debug_span!("http_request", method = %request.method(), route, version = ?request.version())
             }),
         );
-    let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:3000".into());
+    let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:18300".into());
     tracing::info!(%address, "SmartCourse is ready");
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(

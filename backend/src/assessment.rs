@@ -205,16 +205,28 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
             }
         }
         "fill" => {
+            let trim = question["trim"].as_bool().unwrap_or(true);
             let answers = question["answer"]
-                .as_array()
+                .as_array_mut()
                 .ok_or(bad("填空题需要认可答案列表"))?;
-            if answers.is_empty()
-                || answers.len() > 30
+            if answers.len() > 30
                 || answers
                     .iter()
                     .any(|v| !v.as_str().is_some_and(|s| s.len() <= 1000))
             {
                 return Err(bad("填空题认可答案无效"));
+            }
+            answers.retain(|v| {
+                v.as_str().is_some_and(|s| {
+                    if trim {
+                        !s.trim().is_empty()
+                    } else {
+                        !s.is_empty()
+                    }
+                })
+            });
+            if answers.is_empty() {
+                return Err(bad("请至少填写一个有效的填空题答案"));
             }
         }
         "open" => {}
@@ -1061,7 +1073,8 @@ async fn start(
     let working=sqlx::query("SELECT id,deadline,session_token FROM attempts WHERE assessment_id=$1 AND user_id=$2 AND status='working' FOR UPDATE").bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
     if let Some(working) = working {
         let attempt: Uuid = working.get("id");
-        if working.get::<DateTime<Utc>, _>("deadline") <= now {
+        let deadline: DateTime<Utc> = working.get("deadline");
+        if deadline <= now {
             finalize(&mut tx, attempt).await?;
             tx.commit().await?;
             return Err(bad("上次作答已截止并提交，请重新进入"));
@@ -1073,11 +1086,7 @@ async fn start(
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            return Ok(Json(
-                json!({"attempt_id":attempt,"resumed":true,"late":late}),
-            ));
-        }
-        if (secure_end.is_some()
+        } else if (secure_end.is_some()
             || strict_exam(&mode, &config)
             || config["single_session"].as_bool().unwrap_or(mode == "exam"))
             && working.get::<String, _>("session_token") != session_token(&headers)
@@ -1095,7 +1104,7 @@ async fn start(
             ));
         }
         return Ok(Json(
-            json!({"attempt_id":attempt,"resumed":true,"late":late}),
+            json!({"attempt_id":attempt,"deadline":deadline,"resumed":true,"late":late}),
         ));
     }
     let count: i64 =
@@ -1165,7 +1174,7 @@ async fn start(
         }
     }
     let attempt = Uuid::new_v4();
-    sqlx::query("INSERT INTO attempts(id,assessment_id,user_id,questions,deadline,session_token,assessment_revision) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(attempt).bind(id).bind(user.id).bind(json!(questions)).bind(deadline).bind(session_token(&headers)).bind(exam.get::<i32,_>("revision")).execute(&mut *tx).await?;
+    let deadline: DateTime<Utc> = sqlx::query_scalar("INSERT INTO attempts(id,assessment_id,user_id,questions,deadline,session_token,assessment_revision) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING deadline").bind(attempt).bind(id).bind(user.id).bind(json!(questions)).bind(deadline).bind(session_token(&headers)).bind(exam.get::<i32,_>("revision")).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(
         json!({"attempt_id":attempt,"deadline":deadline,"resumed":false,"late":late}),
@@ -1372,7 +1381,7 @@ async fn attempt_detail(
     let status: String = row.get("status");
     let late = if let Some(close) = timestamp(&config, "closes_at")? {
         row.get::<Option<DateTime<Utc>>, _>("submitted_at")
-            .unwrap_or_else(Utc::now)
+            .unwrap_or_else(|| Utc::now().min(row.get("deadline")))
             > close
     } else {
         false
@@ -1498,17 +1507,22 @@ fn has_private_dependencies(question: &Value) -> bool {
         .is_some_and(|files| !files.is_empty())
 }
 
-fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
-    let object = answers.as_object().ok_or(bad("答案格式无效"))?;
-    if object.len() > 200 {
-        return Err(bad("答案数量过多"));
-    }
+fn questions_by_id(questions: &Value) -> BTreeMap<&str, &Value> {
     let mut by_id = BTreeMap::new();
     for question in questions.as_array().into_iter().flatten() {
         if let Some(id) = question["id"].as_str() {
             by_id.entry(id).or_insert(question);
         }
     }
+    by_id
+}
+
+fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
+    let object = answers.as_object().ok_or(bad("答案格式无效"))?;
+    if object.len() > 200 {
+        return Err(bad("答案数量过多"));
+    }
+    let by_id = questions_by_id(questions);
     for (id, answer) in object {
         let question = by_id
             .get(id.as_str())
@@ -1679,7 +1693,7 @@ async fn grade_submission(
             pending = true;
         }
     }
-    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,now()),version=version+1,grading_revision=$5,auto_submit_retry_at=NULL WHERE id=$1")
+    sqlx::query("UPDATE attempts SET status=$2,grading=$3,score=$4,submitted_at=COALESCE(submitted_at,LEAST(deadline,now())),version=version+1,grading_revision=$5,auto_submit_retry_at=NULL WHERE id=$1")
         .bind(id).bind(if pending{"submitted"}else{"graded"}).bind(json!(grading)).bind(if pending{None}else{Some(score)}).bind(generation).execute(&mut *connection).await?;
     Ok(())
 }
@@ -1763,7 +1777,7 @@ async fn attempts(
     let scores =
         manager || (config["release_scores"].as_bool().unwrap_or(false) && !secure && !embargo);
     let closes = timestamp(&config, "closes_at")?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'username',u.username,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',CASE WHEN $6 THEN NULL ELSE (SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published') END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,now())>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).bind(secure || embargo).fetch_all(&app.db).await?;
+    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',t.id,'user_id',u.id,'name',u.display_name,'username',u.username,'avatar_asset_id',u.avatar_asset_id,'student_no',u.student_no,'status',t.status,'score',CASE WHEN $4 THEN t.score ELSE NULL END,'evaluation_score',CASE WHEN $6 THEN NULL ELSE (SELECT (p.result->>'final_score')::double precision FROM evaluation_participants p JOIN evaluation_policies ep ON ep.assessment_id=p.assessment_id WHERE p.attempt_id=t.id AND ep.state='published') END,'deadline',t.deadline,'started_at',t.started_at,'submitted_at',t.submitted_at,'assessment_revision',t.assessment_revision,'late',CASE WHEN $5::timestamptz IS NULL THEN false ELSE COALESCE(t.submitted_at,LEAST(t.deadline,now()))>$5 END) FROM attempts t JOIN users u ON u.id=t.user_id WHERE assessment_id=$1 AND ($2 OR t.user_id=$3) ORDER BY started_at DESC").bind(id).bind(manager).bind(user.id).bind(scores).bind(closes).bind(secure || embargo).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":rows})))
 }
 async fn manual_grade(
@@ -1786,21 +1800,22 @@ async fn manual_grade(
     let questions: Value = row.get("questions");
     let mut grading: Value = row.get("grading");
     let scores = body["grades"].as_object().ok_or(bad("评分格式无效"))?;
+    let by_id = questions_by_id(&questions);
     for (key, value) in scores {
-        let question = questions
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|q| q["id"] == *key)
-            .ok_or(bad("题目不存在"))?;
+        let question = by_id.get(key.as_str()).ok_or(bad("题目不存在"))?;
         let points = value["score"].as_f64().ok_or(bad("分值无效"))?;
         let max = question["points"].as_f64().unwrap_or(1.0);
         if !points.is_finite() || points < 0.0 || points > max {
             return Err(bad("评分超出题目分值"));
         }
         grading[key] = json!({"status":"graded","score":points,"max_score":max,"comment":value["comment"].as_str().unwrap_or(""),"manual_override":true});
-        sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE kind='judge' AND payload->>'attempt_id'=$1 AND payload->>'question_id'=$2 AND status IN ('queued','running')").bind(id.to_string()).bind(key).execute(&mut *tx).await?;
     }
+    let question_ids: Vec<_> = scores.keys().map(String::as_str).collect();
+    sqlx::query("UPDATE jobs SET status='cancelled',updated_at=now() WHERE kind='judge' AND payload->>'attempt_id'=$1 AND payload->>'question_id'=ANY($2) AND status IN ('queued','running')")
+        .bind(id.to_string())
+        .bind(question_ids)
+        .execute(&mut *tx)
+        .await?;
     update_grade(&mut tx, id, &grading).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'manual_grade',$4)").bind(Uuid::new_v4()).bind(user.id).bind(class).bind(json!({"attempt_id":id,"grades":scores})).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -2630,6 +2645,20 @@ mod import_performance_tests {
         assert!(validate_question(&mut question).is_ok());
         assert_eq!(question["points"], json!(1.0));
         assert_eq!(question["difficulty"], "medium");
+    }
+
+    #[test]
+    fn fill_questions_require_a_nonempty_answer_after_normalization() {
+        let mut question = json!({"type":"fill","prompt":"Complete","answer":["answer", " "]});
+        assert!(validate_question(&mut question).is_ok());
+        assert_eq!(question["answer"], json!(["answer"]));
+        question["answer"] = json!([" "]);
+        assert!(validate_question(&mut question).is_err());
+        question["trim"] = json!(false);
+        question["answer"] = json!([" "]);
+        assert!(validate_question(&mut question).is_ok());
+        question["answer"] = json!([""]);
+        assert!(validate_question(&mut question).is_err());
     }
 
     #[test]

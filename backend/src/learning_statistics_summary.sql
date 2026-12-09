@@ -24,18 +24,18 @@ WITH students AS (
     WHERE p.class_id=$1
     GROUP BY GROUPING SETS ((p.user_id),(p.item_id))
 ), activity AS (
-    SELECT le.user_id,le.item_id,le.created_at::date AS day,
+    SELECT le.user_id,le.item_id,(le.created_at AT TIME ZONE COALESCE($11,current_setting('TimeZone')))::date AS day,
         sum(COALESCE((le.payload->>'active_seconds')::double precision,0)) AS seconds,
         max(le.created_at) AS last_active,
         sum(COALESCE((le.payload->>'active_seconds')::double precision,0))
-            FILTER (WHERE le.created_at>=COALESCE($9::timestamptz,now()-interval '30 days')) AS daily_seconds,
+            FILTER (WHERE $9::timestamptz IS NOT NULL OR $10::timestamptz IS NOT NULL OR le.created_at>=now()-interval '30 days') AS daily_seconds,
         count(DISTINCT le.user_id)
-            FILTER (WHERE le.created_at>=COALESCE($9::timestamptz,now()-interval '30 days')) AS daily_students
+            FILTER (WHERE $9::timestamptz IS NOT NULL OR $10::timestamptz IS NOT NULL OR le.created_at>=now()-interval '30 days') AS daily_students
     FROM learning_events le JOIN selected_students s ON s.id=le.user_id
     JOIN selected_courses c ON c.id=le.item_id
     WHERE le.class_id=$1 AND ($9::timestamptz IS NULL OR le.created_at>=$9)
         AND ($10::timestamptz IS NULL OR le.created_at<=$10)
-    GROUP BY GROUPING SETS ((le.user_id),(le.item_id),(le.created_at::date))
+    GROUP BY GROUPING SETS ((le.user_id),(le.item_id),((le.created_at AT TIME ZONE COALESCE($11,current_setting('TimeZone')))::date))
 ), student_rows AS (
     SELECT s.id,s.name,s.username,s.student_no,s.avatar_asset_id,COALESCE(c.started,0) AS started,
            COALESCE(c.completed,0) AS completed,COALESCE(a.seconds,0) AS active_seconds,a.last_active

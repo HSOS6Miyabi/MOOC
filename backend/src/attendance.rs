@@ -27,7 +27,10 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/classes/{class}/attendance/{id}/records", post(records))
         .route("/classes/{class}/attendance/{id}/code", get(code))
-        .route("/classes/{class}/attendance/{id}/challenge", post(challenge))
+        .route(
+            "/classes/{class}/attendance/{id}/challenge",
+            post(challenge),
+        )
         .route("/classes/{class}/attendance/{id}/submit", post(submit))
         .layer(DefaultBodyLimit::max(512 * 1024))
 }
@@ -101,7 +104,9 @@ fn secret() -> String {
 }
 
 fn coordinates(lat: f64, lon: f64) -> bool {
-    lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat)
+    lat.is_finite()
+        && lon.is_finite()
+        && (-90.0..=90.0).contains(&lat)
         && (-180.0..=180.0).contains(&lon)
 }
 
@@ -134,7 +139,9 @@ impl Settings {
         if self.ends_at <= self.starts_at
             || (self.code_enabled && self.ends_at - self.starts_at > Duration::hours(12))
         {
-            return Err(bad("考勤结束时间必须晚于开始时间，动态码考勤最长为 12 小时"));
+            return Err(bad(
+                "考勤结束时间必须晚于开始时间，动态码考勤最长为 12 小时",
+            ));
         }
         if self.location_enabled {
             if !matches!((self.latitude, self.longitude), (Some(lat), Some(lon)) if coordinates(lat, lon))
@@ -163,7 +170,11 @@ async fn event(
     id: Uuid,
     write: bool,
 ) -> Result<Attendance> {
-    let lock = if write { "FOR UPDATE OF a" } else { "FOR SHARE OF a" };
+    let lock = if write {
+        "FOR UPDATE OF a"
+    } else {
+        "FOR SHARE OF a"
+    };
     let sql = format!(
         "SELECT a.* FROM attendance_sessions a JOIN classes c ON c.id=a.class_id
          WHERE a.class_id=$1 AND a.id=$2 AND c.deleted_at IS NULL {lock}"
@@ -183,14 +194,16 @@ async fn audit(
     action: &str,
     details: Value,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,$4,$5)")
-        .bind(Uuid::new_v4())
-        .bind(actor)
-        .bind(class)
-        .bind(action)
-        .bind(details)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,$4,$5)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(class)
+    .bind(action)
+    .bind(details)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -280,7 +293,14 @@ async fn create(
     .bind(class)
     .execute(&mut *tx)
     .await?;
-    audit(&mut tx, user.id, class, "attendance_created", json!({"attendance_id":id})).await?;
+    audit(
+        &mut tx,
+        user.id,
+        class,
+        "attendance_created",
+        json!({"attendance_id":id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -304,7 +324,9 @@ async fn detail(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"attendance":a.public(),"items":items,"server_time":Utc::now()})))
+    Ok(Json(
+        json!({"attendance":a.public(),"items":items,"server_time":Utc::now()}),
+    ))
 }
 
 fn conflict() -> Error {
@@ -344,7 +366,14 @@ async fn update(
     .await?;
     sqlx::query("UPDATE attendance_records SET challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL WHERE attendance_id=$1")
         .bind(id).execute(&mut *tx).await?;
-    audit(&mut tx, user.id, class, "attendance_updated", json!({"attendance_id":id})).await?;
+    audit(
+        &mut tx,
+        user.id,
+        class,
+        "attendance_updated",
+        json!({"attendance_id":id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -361,7 +390,14 @@ async fn remove(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    audit(&mut tx, user.id, class, "attendance_deleted", json!({"attendance_id":id})).await?;
+    audit(
+        &mut tx,
+        user.id,
+        class,
+        "attendance_deleted",
+        json!({"attendance_id":id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -450,7 +486,9 @@ async fn code(
         .max(1);
     let current = rotating_code(&a.code_secret, slot);
     tx.commit().await?;
-    Ok(Json(json!({"code":current,"refresh_after_ms":refresh_after_ms})))
+    Ok(Json(
+        json!({"code":current,"refresh_after_ms":refresh_after_ms}),
+    ))
 }
 
 #[derive(FromRow)]
@@ -488,7 +526,9 @@ async fn student_record(
 }
 
 fn attempt_count(r: &StudentRecord, now: DateTime<Utc>) -> i32 {
-    if r.attempt_window.is_some_and(|t| now - t < Duration::seconds(60)) {
+    if r.attempt_window
+        .is_some_and(|t| now - t < Duration::seconds(60))
+    {
         r.attempts
     } else {
         0
@@ -496,7 +536,10 @@ fn attempt_count(r: &StudentRecord, now: DateTime<Utc>) -> i32 {
 }
 
 fn rate_limit() -> Error {
-    Error(StatusCode::TOO_MANY_REQUESTS, "考勤尝试次数过多，请稍后重试".into())
+    Error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "考勤尝试次数过多，请稍后重试".into(),
+    )
 }
 
 async fn challenge(
@@ -512,7 +555,10 @@ async fn challenge(
     if r.present {
         return Ok(Json(json!({"present":true})));
     }
-    if !a.open(now) || (!a.code_enabled && !a.location_enabled) || r.source.as_deref() == Some("manual") {
+    if !a.open(now)
+        || (!a.code_enabled && !a.location_enabled)
+        || r.source.as_deref() == Some("manual")
+    {
         return Err(bad("当前无法自主考勤，请联系教师"));
     }
     if attempt_count(&r, now) >= 5 {
@@ -577,14 +623,19 @@ async fn submit(
     if r.present {
         return Ok(Json(json!({"present":true})));
     }
-    if !a.open(now) || (!a.code_enabled && !a.location_enabled) || r.source.as_deref() == Some("manual") {
+    if !a.open(now)
+        || (!a.code_enabled && !a.location_enabled)
+        || r.source.as_deref() == Some("manual")
+    {
         return Err(bad("当前无法自主考勤，请联系教师"));
     }
     let count = attempt_count(&r, now);
     if count >= 5 {
         return Err(rate_limit());
     }
-    let issued = r.challenge_issued_at.ok_or_else(|| bad("考勤请求已失效，请重新准备考勤"))?;
+    let issued = r
+        .challenge_issued_at
+        .ok_or_else(|| bad("考勤请求已失效，请重新准备考勤"))?;
     let challenge_hash = crate::integration::hash(&body.challenge);
     let session_hash = crate::integration::hash(auth::session_token(&headers));
     if body.challenge.len() != 64
@@ -594,9 +645,16 @@ async fn submit(
     {
         return Err(bad("考勤请求已失效，请重新准备考勤"));
     }
-    let valid_code = !a.code_enabled || body.code.as_deref().is_some_and(|value| a.valid_code(now, value));
+    let valid_code = !a.code_enabled
+        || body
+            .code
+            .as_deref()
+            .is_some_and(|value| a.valid_code(now, value));
     let valid_location = !a.location_enabled
-        || body.position.as_ref().is_some_and(|p| location_valid(&a, p, issued, now));
+        || body
+            .position
+            .as_ref()
+            .is_some_and(|p| location_valid(&a, p, issued, now));
     let accepted = valid_code && valid_location;
     sqlx::query(
         "UPDATE attendance_records SET attempts=$3,attempt_window=$4,
@@ -609,13 +667,24 @@ async fn submit(
     .bind(id)
     .bind(user.id)
     .bind(count + 1)
-    .bind(if count == 0 { now } else { r.attempt_window.unwrap_or(now) })
+    .bind(if count == 0 {
+        now
+    } else {
+        r.attempt_window.unwrap_or(now)
+    })
     .bind(accepted)
     .bind(now)
     .execute(&mut *tx)
     .await?;
     if accepted {
-        audit(&mut tx, user.id, class, "attendance_self_recorded", json!({"attendance_id":id})).await?;
+        audit(
+            &mut tx,
+            user.id,
+            class,
+            "attendance_self_recorded",
+            json!({"attendance_id":id}),
+        )
+        .await?;
     } else {
         audit(
             &mut tx,
@@ -679,7 +748,9 @@ mod tests {
     #[test]
     fn codes_are_unique_and_accept_only_current_and_previous_slot() {
         let a = session();
-        let codes: HashSet<_> = (0..10000).map(|slot| rotating_code(&a.code_secret, slot)).collect();
+        let codes: HashSet<_> = (0..10000)
+            .map(|slot| rotating_code(&a.code_secret, slot))
+            .collect();
         assert_eq!(codes.len(), 10000);
         let now = a.starts_at + Duration::seconds(14);
         assert!(a.valid_code(now, &rotating_code(&a.code_secret, 2)));
@@ -687,7 +758,10 @@ mod tests {
         assert!(!a.valid_code(now, &rotating_code(&a.code_secret, 0)));
         assert!(!a.valid_code(now, "12345"));
         assert!(!a.valid_code(a.ends_at, &rotating_code(&a.code_secret, a.slot(a.ends_at))));
-        assert!(!a.valid_code(a.starts_at - Duration::milliseconds(1), &rotating_code(&a.code_secret, 0)));
+        assert!(!a.valid_code(
+            a.starts_at - Duration::milliseconds(1),
+            &rotating_code(&a.code_secret, 0)
+        ));
         assert!(!a.valid_code(a.starts_at, &rotating_code(&a.code_secret, -1)));
     }
 
@@ -695,7 +769,12 @@ mod tests {
     fn location_requires_fresh_precise_coordinates_within_radius() {
         let a = session();
         let now = a.starts_at + Duration::seconds(10);
-        let mut p = Position { latitude: 35.0, longitude: 139.0, accuracy: 20.0, observed_at: now };
+        let mut p = Position {
+            latitude: 35.0,
+            longitude: 139.0,
+            accuracy: 20.0,
+            observed_at: now,
+        };
         assert!(location_valid(&a, &p, a.starts_at, now));
         p.accuracy = 51.0;
         assert!(!location_valid(&a, &p, a.starts_at, now));

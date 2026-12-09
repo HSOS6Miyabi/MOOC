@@ -102,6 +102,9 @@ def main():
         request("PATCH", "/admin/files/" + asset, 200, cookie=ac, origin=ORIGIN, data={"name": name + ".renamed", "expected_name": name})
         request("PATCH", "/admin/files/" + asset, 400, cookie=ac, origin=ORIGIN, data={"name": "stale", "expected_name": name})
         check(sql(f"SELECT name FROM assets WHERE id='{asset}'") == name + ".renamed", "rename and optimistic concurrency")
+        sql(f"UPDATE jobs SET created_at=now()-interval '10 minutes',updated_at=now()-interval '10 minutes' WHERE id='{queued}'")
+        waiting = request("GET", "/jobs/" + queued, 200, cookie=tc)
+        check(waiting["queue_ms"] >= 600_000 and waiting["execution_ms"] is None, "queued job reports elapsed waiting time")
         request("GET", "/admin/maintenance", 200, cookie=ac)
         request("POST", "/admin/jobs/batch", 400, cookie=ac, origin=ORIGIN, data={"ids": [], "action": "cancel"})
         cancelled = request("POST", "/admin/jobs/batch", 200, cookie=ac, origin=ORIGIN,

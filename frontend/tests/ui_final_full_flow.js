@@ -1399,7 +1399,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByLabel('题目', { exact: true }).fill('Which value is an integer?');
   await teacher.getByLabel('分值').fill('1');
   await teacher.getByLabel('选项 A').fill('42');
-  await teacher.getByLabel('选项 B').fill('4.2');
+  await teacher.getByLabel('选项 B').fill('4.' + '2'.repeat(240));
   await teacher.getByLabel('A 正确答案').check();
   await teacher.getByLabel('仅限一个登录会话作答').check();
   await teacher.getByLabel('禁用复制粘贴').check();
@@ -1527,6 +1527,11 @@ async (sourcePage, capture = async () => {}) => {
   await student.waitForFunction(() => document.fullscreenElement !== null && document.body.innerText.includes('Which value is an integer?'));
   const fullscreenEventResponse = await fullscreenEventPromise;
   const fullscreen = await student.evaluate(() => document.fullscreenElement !== null);
+  const longOption = student.locator('.answer-option').nth(1);
+  check('long choice text wraps inside its answer label', await longOption.evaluate(label => {
+    const bounds = label.getBoundingClientRect();
+    return label.querySelector('span').getBoundingClientRect().right <= bounds.right;
+  }));
   await capture(student, '44-exam-attempt');
   check('student is restricted to the authorized exam and enters fullscreen with an event record',
     fullscreen && fullscreenEventResponse.status() === 200 && (await student.locator('body').innerText()).includes(examName),

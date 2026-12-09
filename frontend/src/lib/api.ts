@@ -145,6 +145,11 @@ function multipartUpload(file:File,lossless:boolean,onProgress:(percent:number)=
  });
 }
 type DirectUpload={mode:'s3'|'proxy';id:string;chunks:number;chunk_size:number;received:number[]};
+function receivedBytes(size:number,chunkSize:number,positions:Set<number>){
+ let bytes=0;
+ for(const position of positions)bytes+=Math.min(chunkSize,size-position*chunkSize);
+ return bytes;
+}
 export type UploadPhase='compressing'|'checking'|'uploading';
 function readUploadKey(key:string|null){if(!key)return null;try{return localStorage.getItem(key);}catch{return null;}}
 function saveUploadKey(key:string|null,value:string|null,expected?:string){if(!key)return;try{if(value)localStorage.setItem(key,value);else if(expected===undefined||localStorage.getItem(key)===expected)localStorage.removeItem(key);}catch{}}
@@ -196,30 +201,32 @@ async function uploadDirect(file:File,lossless:boolean,key:string|null,onProgres
   saveUploadKey(key,state.id);
  }
  const received=new Set(state.received);
+ let uploadedBytes=receivedBytes(file.size,state.chunk_size,received);
+ if(uploadedBytes)onProgress?.(uploadedBytes/file.size*100);
  let proxyOnly=false;
  for(let position=0;position<state.chunks;position++){
-  if(!received.has(position)){
-   const path='/storage/uploads/'+state.id+'/parts/'+position;
-   const start=position*state.chunk_size,part=file.slice(start,Math.min(file.size,start+state.chunk_size));
-   if(!proxyOnly){
-    try{
-     const signed=await request<{url:string}>(path as ApiRequestPath,'POST',{},signal);
-     await directPart(signed.url,part,n=>onProgress?.((start+n*part.size)/file.size*100),signal);
-    }catch(error){
-     if(signal?.aborted)throw error;
-     if(error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status)){
-      if([404,410].includes(error.status))saveUploadKey(key,null,state.id);
-      throw error;
-     }
-     proxyOnly=true;
+  if(received.has(position))continue;
+  const path='/storage/uploads/'+state.id+'/parts/'+position;
+  const start=position*state.chunk_size,part=file.slice(start,Math.min(file.size,start+state.chunk_size));
+  if(!proxyOnly){
+   try{
+    const signed=await request<{url:string}>(path as ApiRequestPath,'POST',{},signal);
+    await directPart(signed.url,part,n=>onProgress?.((uploadedBytes+n*part.size)/file.size*100),signal);
+   }catch(error){
+    if(signal?.aborted)throw error;
+    if(error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status)){
+     if([404,410].includes(error.status))saveUploadKey(key,null,state.id);
+     throw error;
     }
-   }
-   if(proxyOnly){
-    const response=await authorizedFetch(path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
-    if(!response.ok){if([404,410].includes(response.status))saveUploadKey(key,null,state.id);throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');}
+    proxyOnly=true;
    }
   }
-  onProgress?.(Math.min(file.size,(position+1)*state.chunk_size)/file.size*100);
+  if(proxyOnly){
+   const response=await authorizedFetch(path,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
+   if(!response.ok){if([404,410].includes(response.status))saveUploadKey(key,null,state.id);throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');}
+  }
+  uploadedBytes+=part.size;
+  onProgress?.(uploadedBytes/file.size*100);
  }
  try{
   const result=await request<Asset>(`/storage/uploads/${state.id}/complete`,'POST',{},signal);
@@ -233,6 +240,8 @@ async function uploadDirect(file:File,lossless:boolean,key:string|null,onProgres
  }
 }
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
+ checkUploadCancelled(signal);
+ if(file.size===0)throw new Error('文件不能为空。');
  const image=/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name);
  const video=/^video\//i.test(file.type)||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
  if(attachmentLimit!==undefined||image||video){
@@ -272,12 +281,15 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
   try{
    const received=new Set<number>(session.received);
    if(session.state!=='completed'){
+    let uploadedBytes=receivedBytes(file.size,session.chunk_size,received);
+    if(uploadedBytes)onProgress?.(uploadedBytes/file.size*100);
     for(let position=0;position<session.chunks;position++){
-     if(!received.has(position)){
-      const response=await authorizedFetch(`/uploads/${session.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:file.slice(position*session.chunk_size,Math.min(file.size,(position+1)*session.chunk_size))});
-      if(!response.ok)throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');
-     }
-     onProgress?.((position+1)/session.chunks*100);
+     if(received.has(position))continue;
+     const part=file.slice(position*session.chunk_size,(position+1)*session.chunk_size);
+     const response=await authorizedFetch(`/uploads/${session.id}/chunks/${position}`,{method:'PUT',signal,headers:{'Content-Type':'application/octet-stream'},body:part});
+     if(!response.ok)throw await readApiError(response,'分片上传失败，请重新选择同一文件继续上传。');
+     uploadedBytes+=part.size;
+     onProgress?.(uploadedBytes/file.size*100);
     }
    }
    const asset=await request<Asset>(`/uploads/${session.id}/complete`,'POST',{},signal);
