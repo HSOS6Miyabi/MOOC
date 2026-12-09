@@ -462,7 +462,7 @@ async fn complete(
     } else {
         "ready"
     };
-    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(asset).bind(user.id).bind(name).bind(destination).bind(mime).bind(total as i64).bind(state).bind(&metadata).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,size,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(asset).bind(user.id).bind(&name).bind(destination).bind(mime).bind(total as i64).bind(state).bind(&metadata).execute(&mut *tx).await?;
     if state == "processing" {
         sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,$2,$3,$4)")
             .bind(Uuid::new_v4())
@@ -493,7 +493,7 @@ async fn complete(
     remove_chunk_files(&app, part_paths).await;
     remove_workspace(&app, id).await;
     Ok(Json(
-        json!({"id":asset,"url":format!("/api/v1/assets/{asset}"),"state":state,"media_type":mime,"size":total,"metadata":metadata}),
+        json!({"id":asset,"name":name,"url":format!("/api/v1/assets/{asset}"),"state":state,"media_type":mime,"size":total,"metadata":metadata}),
     ))
 }
 
