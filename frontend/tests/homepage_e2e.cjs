@@ -85,6 +85,11 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   }
   await page.keyboard.press('Escape');
   assert.equal(await header.getByRole('button',{name:'打开首页目录'}).getAttribute('aria-expanded'),'false');
+  await header.getByRole('button',{name:'打开首页目录'}).click();
+  await header.locator('.landing-directory').locator('a, button:enabled').last().focus();
+  await page.keyboard.press('Tab');
+  await directory.waitFor({state:'hidden'});
+  assert.ok(await hero.getByRole('link',{name:'进入教学空间'}).evaluate(el=>el===document.activeElement));
   await page.getByRole('link',{name:'查看编程实践示例',exact:true}).click();
   const showcase=page.locator('#showcase');
   await showcase.getByRole('tab',{name:/编程实践/}).waitFor();
