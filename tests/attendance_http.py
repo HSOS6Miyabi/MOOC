@@ -195,10 +195,16 @@ def run():
     data = call(f"/classes/{CLASS}/insights", "s2")
     assert [p["id"] for p in data["profiles"]] == [USERS["s2"]]
     now = dt.datetime.now(dt.timezone.utc).date()
+    # The report API only accepts completed reporting periods.
+    historical_start = (now - dt.timedelta(days=1)).isoformat() + "T08:00:00Z"
+    historical_end = (now - dt.timedelta(days=1)).isoformat() + "T09:00:00Z"
+    sql(f"UPDATE classes SET created_at='{historical_start}' WHERE id='{CLASS}';"
+        f"UPDATE members SET joined_at='{historical_start}' WHERE class_id='{CLASS}';"
+        f"UPDATE attendance_sessions SET starts_at='{historical_start}',ends_at='{historical_end}' WHERE class_id='{CLASS}';")
     report = call("/admin/reports", "admin", "POST", {
         "name": PREFIX, "class_id": CLASS, "time_zone": "UTC",
         "starts_on": (now - dt.timedelta(days=1)).isoformat(),
-        "ends_on": (now + dt.timedelta(days=1)).isoformat(),
+        "ends_on": now.isoformat(),
     })
     payload = call("/admin/reports/" + report["id"], "admin")["payload"]
     assert payload["overview"]["attendance_expected"] == 12
