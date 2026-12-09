@@ -37,6 +37,85 @@ async function open(role){
  return {page,context,errors};
 }
 async function tab(page,name){await page.getByRole('tab',{name,exact:true}).click();}
+async function checkDiscussionPagination(page){
+ const prefix='讨论分页 '+suffix+' ';
+ const path='/api/v1/classes/'+classId+'/comments';
+ const oldestId=randomUUID();
+ sql("INSERT INTO comments(id,class_id,author_id,target_kind,body,created_at) VALUES ('"+oldestId+"','"+classId+"','"+users.teacher+"','class','"+prefix+"001',now()-interval '2 hours');"+
+  "INSERT INTO comments(id,class_id,author_id,target_kind,body,created_at) SELECT gen_random_uuid(),'"+classId+"','"+users.teacher+"','class','"+prefix+"'||lpad(n::text,3,'0'),now()-interval '2 hours'+n*interval '1 second' FROM generate_series(2,105) n");
+ const article=text=>page.locator('article.comment').filter({has:page.getByText(text,{exact:true})});
+ try{
+  const initialRead=url=>url.pathname===path&&!url.searchParams.has('before_id')&&!url.searchParams.has('comment_id');
+  const failInitial=route=>route.fulfill({status:503,json:{error:'首次讨论读取暂时不可用'}});
+  await page.route(initialRead,failInitial);
+  await tab(page,'自由讨论');
+  await page.getByRole('alert').filter({hasText:'首次讨论读取暂时不可用'}).waitFor();
+  await page.getByLabel('讨论内容',{exact:true}).fill(prefix+'draft');
+  check(await page.getByRole('button',{name:'发布讨论',exact:true}).isDisabled(),'initial read failure preserves the draft and prevents an incomplete discussion state');
+  await page.unroute(initialRead,failInitial);
+  await page.getByRole('button',{name:'重新加载讨论',exact:true}).click();
+  await article(prefix+'105').waitFor();
+  check(await page.locator('article.comment').count()===100&&await article(prefix+'001').count()===0,'a large discussion initially shows the newest 100 comments');
+  const posted=prefix+'new',concurrent=prefix+'concurrent';
+  await api('student','/classes/'+classId+'/comments','POST',{target_kind:'class',body:concurrent});
+  await page.getByLabel('讨论内容',{exact:true}).fill(posted);
+  await page.getByRole('button',{name:'发布讨论',exact:true}).click();
+  await article(posted).waitFor();
+  await article(concurrent).waitFor();
+  await page.getByRole('button',{name:'查看新评论',exact:true}).click();
+  check(await page.locator('article.comment').count()===102,'posting refreshes concurrent comments and retains the current page');
+  await page.route(url=>url.pathname===path&&url.searchParams.has('before_id'),route=>route.fulfill({status:503,json:{error:'分页暂时不可用'}}),{times:1});
+  await page.getByRole('button',{name:'加载更早的讨论',exact:true}).click();
+  await page.getByRole('alert').filter({hasText:'分页暂时不可用'}).waitFor();
+  check(await article(posted).count()===1,'a failed older page preserves the current comments');
+  const another=prefix+'another';
+  await page.getByLabel('讨论内容',{exact:true}).fill(another);
+  await page.getByRole('button',{name:'发布讨论',exact:true}).click();
+  await article(another).waitFor();
+  await page.getByRole('button',{name:'重新加载讨论',exact:true}).waitFor();
+  check(await page.getByRole('alert').filter({hasText:'分页暂时不可用'}).count()===1,'publishing does not discard a failed older-page request');
+  await page.getByRole('button',{name:'重新加载讨论',exact:true}).click();
+  const oldest=article(prefix+'001');
+  await oldest.waitFor();
+  check(await page.locator('article.comment').count()===108&&await page.getByRole('button',{name:'加载更早的讨论',exact:true}).count()===0,'retry loads the remaining comments without duplicates');
+  const edited='x'.repeat(100);
+  await oldest.getByRole('button',{name:'编辑',exact:true}).click();
+  await page.getByLabel('编辑评论内容',{exact:true}).fill(edited);
+  await page.route(url=>url.pathname===path&&url.searchParams.get('comment_id')===oldestId,route=>route.fulfill({status:503,json:{error:'评论刷新暂时不可用'}}),{times:1});
+  await page.getByRole('button',{name:'保存修改',exact:true}).click();
+  await page.getByRole('alert').filter({hasText:'评论刷新暂时不可用'}).waitFor();
+  check(await page.getByLabel('编辑评论内容',{exact:true}).count()===0&&await page.locator('article.comment').count()===108,'confirmed editing preserves pages when the individual refresh fails');
+  await page.getByRole('button',{name:'刷新最新讨论',exact:true}).click();
+  await page.getByRole('button',{name:'重新加载讨论',exact:true}).waitFor();
+  check(await page.getByRole('alert').filter({hasText:'评论刷新暂时不可用'}).count()===1,'refreshing the latest page preserves an unrelated failed comment refresh');
+  await page.getByRole('button',{name:'重新加载讨论',exact:true}).click();
+  const changed=article(edited);
+  await changed.waitFor();
+  check(await page.locator('article.comment').count()===108&&await article(posted).count()===1,'refreshing an edited comment retains the loaded discussion');
+  await changed.getByRole('button',{name:'删除',exact:true}).click();
+  const deleted=article('此评论已删除');
+  await deleted.waitFor();
+  check(await page.locator('article.comment').count()===108,'deleting an older comment retains loaded pages');
+  await deleted.getByRole('button',{name:'恢复',exact:true}).click();
+  await changed.waitFor();
+  await changed.getByRole('button',{name:'回复',exact:true}).click();
+  const reply=prefix+'reply';
+  await page.getByLabel('讨论内容',{exact:true}).fill(reply);
+  await page.getByRole('button',{name:'发布讨论',exact:true}).click();
+  await article(reply).waitFor();
+  await page.reload();
+  await article(reply).waitFor();
+  check(await article(edited).count()===0&&(await article(reply).locator('.comment-quote').innerText()).includes(edited),'reply quotes its parent when the parent is outside the current page');
+  await page.setViewportSize({width:320,height:720});
+  const quote=article(reply).locator('.comment-quote');
+  await quote.scrollIntoViewIfNeeded();
+  check(await quote.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1),'long unbroken reply quotes fit a 320px viewport');
+ }finally{
+  await page.setViewportSize({width:1440,height:900});
+  sql("DELETE FROM comments WHERE class_id='"+classId+"'");
+ }
+}
+
 async function checkLateInboxResponses(page){
  const home=page.locator('#workspace-navigation .nav:has(.site-nav-title)');
  const inbox=page.getByRole('button',{name:'消息中心',exact:true});
@@ -779,6 +858,7 @@ async function main(){
  await t.getByRole('checkbox',{name:/^讨论/}).check();
  await t.getByText('功能设置已保存。',{exact:true}).waitFor();
  await t.getByRole('tab',{name:'自由讨论',exact:true}).waitFor();
+ await checkDiscussionPagination(t);
  await tab(t,'作业与考试');
  await t.getByRole('button',{name:'作答与安全模式',exact:true}).click();
  await t.getByRole('checkbox',{name:'选择全部已提交作答',exact:true}).check();
