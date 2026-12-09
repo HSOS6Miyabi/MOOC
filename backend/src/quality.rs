@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     routing::get,
 };
@@ -26,20 +26,27 @@ async fn access(app: &App, user: &auth::User, id: Uuid) -> Result<sqlx::postgres
     auth::class_access(app, user, row.get("class_id"), true).await?;
     Ok(row)
 }
+#[derive(serde::Deserialize)]
+struct ReportQuery {
+    question_id: Option<String>,
+}
+
 async fn reports(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     access(&app, &user, id).await?;
     let reports: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(r) FROM quality_reports r WHERE attempt_id=$1 ORDER BY created_at DESC",
+        "SELECT to_jsonb(r) FROM quality_reports r WHERE attempt_id=$1 AND ($2::text IS NULL OR question_id=$2) ORDER BY created_at DESC,id DESC",
     )
     .bind(id)
+    .bind(query.question_id.as_deref())
     .fetch_all(&app.db)
     .await?;
-    let jobs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'error',error,'progress',progress,'question_id',payload->'question_id') FROM jobs WHERE kind='quality' AND payload->>'attempt_id'=$1 ORDER BY created_at DESC LIMIT 50").bind(id.to_string()).fetch_all(&app.db).await?;
+    let jobs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'error',error,'progress',progress,'question_id',payload->'question_id') FROM jobs WHERE kind='quality' AND payload->>'attempt_id'=$1 AND ($2::text IS NULL OR payload->>'question_id'=$2) ORDER BY CASE WHEN $2::text IS NOT NULL AND status IN ('queued','running') THEN 0 ELSE 1 END,created_at DESC,id DESC LIMIT 50").bind(id.to_string()).bind(query.question_id.as_deref()).fetch_all(&app.db).await?;
     let max_calls_cap = crate::settings::ai_runtime(&app)
         .await?
         .quality_max_calls_per_job;
