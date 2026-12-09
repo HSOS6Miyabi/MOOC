@@ -44,7 +44,13 @@ export function workspaceSearch(route:WorkspaceRoute):string{
  else if(route.view==='library'&&route.libraryCollectionId)params.set('collection',route.libraryCollectionId);
  return params.size?'?'+params.toString():'';
 }
-export function notificationDestination(kind:string,assessmentId?:string):WorkspaceDestination|undefined{
- const tab=({assessment:'assessments',grade:'assessments',membership:'members',discussion:'discussion',learning:'insights'} as Record<string,string>)[kind];
- return tab?{tab,...(tab==='assessments'&&assessmentId?{assessmentId}:{}),...(kind==='learning'?{insightsTab:'alerts' as const}:{})}:undefined;
+export function notificationDestination(kind:string,assessmentId?:string|null,attemptId?:string|null):WorkspaceDestination|undefined{
+ if(kind==='assessment'||kind==='grade'){
+  const assessment=identifier(assessmentId??null),attempt=kind==='grade'&&assessment?identifier(attemptId??null):undefined;
+  return {tab:'assessments',...(assessment?{assessmentId:assessment}:{}),...(attempt?{attemptId:attempt,review:true}:{})};
+ }
+ if(kind==='membership')return {tab:'members'};
+ if(kind==='discussion')return {tab:'discussion'};
+ if(kind==='learning')return {tab:'insights',insightsTab:'alerts'};
+ return undefined;
 }

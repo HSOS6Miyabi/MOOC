@@ -231,7 +231,7 @@ async function main(){
  "INSERT INTO classes(id,owner_id,name) VALUES ('"+classId+"','"+users.teacher+"','"+className+"');"+
  "INSERT INTO members(class_id,user_id,role,status) VALUES ('"+classId+"','"+users.teacher+"','teacher','active'),('"+classId+"','"+users.student+"','student','active');"+
  "INSERT INTO assessments(id,class_id,title,mode,published,config) VALUES ('"+assessmentId+"','"+classId+"','期末作业','homework',true,jsonb_build_object('closes_at',now()-interval '1 day'));"+
- "INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"type\":\"single\",\"points\":100,\"answer\":\"a\"}]','{\"q\":\"a\"}',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
+ "INSERT INTO attempts(id,assessment_id,user_id,status,questions,answers,score,deadline,submitted_at,session_token) VALUES ('"+attemptId+"','"+assessmentId+"','"+users.student+"','graded','[{\"id\":\"q\",\"type\":\"single\",\"prompt\":\"选择正确答案\",\"options\":[{\"id\":\"a\",\"text\":\"正确选项\"},{\"id\":\"b\",\"text\":\"其他选项\"}],\"points\":100,\"answer\":\"a\"}]','{\"q\":\"a\"}',86,now()-interval '1 day',now()-interval '2 days','pm-ui');");
  browser=await chromium.launch({headless:true});
  const admin=await open('admin'),p=admin.page;
  await p.getByRole('button',{name:'系统管理',exact:true}).click();
@@ -668,6 +668,18 @@ async function main(){
  const noticeTime=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'测试公告 '+suffix,exact:true})}).locator('time');
  check(!!(await noticeTime.getAttribute('datetime'))&&/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/.test(await noticeTime.innerText()),'notification dates use a Chinese 24-hour format');
  await snap(st,'09-inbox');
+ const assessmentNotice=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'新的教学考核已发布',exact:true})}).filter({hasText:'期末作业'});
+ await assessmentNotice.getByRole('button',{name:'查看相关考核',exact:true}).click();
+ await st.getByRole('heading',{name:'期末作业',exact:true}).waitFor();
+ check(new URL(st.url()).searchParams.get('assessment')===assessmentId,'publication notification opens the specific assessment');
+ await st.getByRole('button',{name:'消息中心',exact:true}).click();
+ const gradeNotice=st.locator('.notification-entry').filter({has:st.getByRole('heading',{name:'考核成绩已更新',exact:true})}).first();
+ await gradeNotice.getByRole('button',{name:'查看作答',exact:true}).click();
+ await st.getByRole('heading',{name:'期末作业',exact:true}).waitFor();
+ await st.getByText('作答已提交',{exact:true}).waitFor();
+ check(new URL(st.url()).searchParams.get('attempt')===attemptId,'grade notification opens the specific submitted attempt');
+ await st.getByRole('button',{name:'消息中心',exact:true}).click();
+ await st.getByRole('heading',{name:'测试公告 '+suffix,exact:true}).waitFor();
  for(const width of [320,390]){
   await st.setViewportSize({width,height:720});
   const heading=await st.locator('.page-heading>div:first-child').boundingBox();

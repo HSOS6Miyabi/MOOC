@@ -47,3 +47,16 @@ test('returning to the initial or previously restored entry remounts the workspa
  const restored=workspaceHistoryInstance(next,'lesson','POP');
  assert.notEqual(restored.instance,back.instance);
 });
+
+test('notification links open the exact assessment or graded attempt and survive reload',()=>{
+ const assessment='assessment-1',attempt='attempt-1';
+ assert.deepEqual(notificationDestination('assessment',assessment,attempt),{tab:'assessments',assessmentId:assessment});
+ const destination=notificationDestination('grade',assessment,attempt);
+ assert.deepEqual(destination,{tab:'assessments',assessmentId:assessment,attemptId:attempt,review:true});
+ const route={view:'classes',classId:'class-1',destination};
+ assert.deepEqual(parseWorkspaceRoute(workspaceSearch(route)),route);
+ assert.deepEqual(notificationDestination('grade',null,attempt),{tab:'assessments'});
+ assert.deepEqual(notificationDestination('grade',assessment,'/invalid'),{tab:'assessments',assessmentId:assessment});
+ assert.deepEqual(notificationDestination('assessment',null),{tab:'assessments'});
+ assert.equal(notificationDestination('announcement'),undefined);
+});
