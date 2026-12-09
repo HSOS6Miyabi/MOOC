@@ -1087,3 +1087,4 @@ select:not([multiple]):not([size]){
  .worksheet-preview .worksheet-cell-value{max-width:260px}
  .java-file-workspace .code-tabs button[aria-label^="移除"]{min-width:36px;min-height:36px;justify-content:center}
 }
+.runtime-attendance-guide{margin-top:14px;min-width:0}.runtime-attendance-guide summary{cursor:pointer;font-weight:600}.runtime-attendance-guide pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:8px;background:#eef3f8;color:#243d5a;font-size:12px}

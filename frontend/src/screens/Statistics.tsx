@@ -22,9 +22,11 @@ export default function Statistics({classId,manage,onDirtyChange,permissions}:{c
  const navigationGuard=useContext(NavigationGuardContext);
  const [gradeDirty,setGradeDirty]=useState(false);
  const changeGradeDirty=useCallback((value:boolean)=>{setGradeDirty(value);onDirtyChange(value);},[onDirtyChange]);
- const attendanceEnabled=allows(useModuleFeatures(classId).data,'attendance');
+ const featureData=useModuleFeatures(classId).data;
+ const attendanceEnabled=allows(featureData,'attendance');
  const [tab,setTab]=useState('learning'),[learning,setLearning]=useState<any>(null),[exams,setExams]=useState<any>(null),[error,setError]=useState(''),[search,setSearch]=useState(''),[collection,setCollection]=useState(''),[chapter,setChapter]=useState<string|null>(null),[course,setCourse]=useState(''),[assessment,setAssessment]=useState(''),[student,setStudent]=useState(''),[from,setFrom]=useState(''),[until,setUntil]=useState(''),[selectedOnly,setSelectedOnly]=useState(true),[questionType,setQuestionType]=useState(''),[onlyIncomplete,setOnlyIncomplete]=useState(false);
 
+ useEffect(()=>{if(tab==='attendance'&&featureData&&!attendanceEnabled)setTab('learning');},[tab,featureData,attendanceEnabled]);
  const [filtersOpen,setFiltersOpen]=useState(()=>window.matchMedia("(min-width: 761px)").matches);
  useEffect(()=>{const desktop=window.matchMedia("(min-width: 761px)");const resize=()=>setFiltersOpen(desktop.matches);desktop.addEventListener("change",resize);return()=>desktop.removeEventListener("change",resize);},[]);
  const activeFilters=[search,student,from,until,...(tab==="learning"?[collection,chapter!==null,course,onlyIncomplete]:[assessment,questionType,!selectedOnly])].filter(Boolean).length;
@@ -124,7 +126,7 @@ export default function Statistics({classId,manage,onDirtyChange,permissions}:{c
  const submittedTotal=assessmentRows.reduce((sum,row)=>sum+row.submitted,0);
  const absentTotal=assessmentRows.reduce((sum,row)=>sum+row.absent,0);
 
- const navigation=<Tabs value={tab} onChange={value=>{if(value===tab)return true;if(!navigationGuard.check()||gradeDirty&&!window.confirm('当前页面有未保存的修改，是否离开？'))return false;setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(attendanceEnabled?[{id:'attendance',label:'考勤统计'}]:[]),...(manage?[{id:'exams',label:'作业、实验与考试统计'},...(!permissions||permissions.includes('class.grade_rules.read')?[{id:'grades',label:'综合成绩'}]:[]),...(!permissions||permissions.includes('class.gradebook.read')?[{id:'gradebook',label:'综合成绩册'}]:[])]:[])]}/>;
+ const navigation=<Tabs label="统计分类" value={tab} onChange={value=>{if(value===tab)return true;if(!navigationGuard.check()||gradeDirty&&!window.confirm('当前页面有未保存的修改，是否离开？'))return false;setTab(value);setSearch('');}} tabs={[{id:'learning',label:'学习统计'},...(manage?[{id:'exams',label:'作业、实验与考试统计'},...(!permissions||permissions.includes('class.grade_rules.read')?[{id:'grades',label:'综合成绩'}]:[]),...(!permissions||permissions.includes('class.gradebook.read')?[{id:'gradebook',label:'综合成绩册'}]:[])]:[]),...(attendanceEnabled?[{id:'attendance',label:'考勤统计'}]:[])]}/>;
  if(tab==='attendance')return <>{navigation}{attendanceEnabled&&<AttendanceStatistics classId={classId} manage={manage}/>}</>;
  if(tab==='grades'&&manage)return <>{navigation}<GradeCalculation classId={classId} onDirtyChange={changeGradeDirty} readOnly={!!permissions&&!permissions.includes('class.grade_rules.write')}/></>;
  if(tab==='gradebook'&&manage)return <>{navigation}<Gradebook classId={classId} permissions={permissions}/></>;

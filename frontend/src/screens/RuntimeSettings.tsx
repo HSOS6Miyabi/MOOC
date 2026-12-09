@@ -28,7 +28,7 @@ const help:Record<string,string>={
  integrations:'配置 Dify 许可地址与 Java 判题服务。',
  ai:'设置机构教学、代码审阅和模型请求策略。',
  workers:'新请求和下一次任务调度采用保存后的设置。',
- attendance:'设置新建考勤的动态码轮换周期、地理范围和允许的定位误差。',
+ attendance:'配置动态码、地理位置及校内网络考勤。',
  retention:'缩短保留期限可能永久删除已到期的资源，请先备份。'
 };
 
@@ -147,6 +147,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
      <div className="runtime-identity-nav branding-sections" role="group" aria-label="站点与品牌分类">{brandingSections.map(item=><button type="button" key={item.id} className={brandingSection===item.id?'':'secondary'} aria-pressed={brandingSection===item.id} disabled={busy} onClick={()=>setBrandingSection(item.id)}>{item.label}</button>)}</div>
      <div className="runtime-grid branding-grid">{brandingSections.find(item=>item.id===brandingSection)!.keys.map(key=>list.find(field=>field.key===key)).filter((field):field is Setting=>!!field).map(control)}</div>
     </>:<div className="runtime-grid">{list.map(control)}</div>}
+    {group==='attendance'&&<details className="runtime-attendance-guide"><summary>校内 Nginx 映射示例</summary><p className="muted">在校内专用站点配置以下映射，后台填写学生浏览器实际访问的完整地址。替换示例后端地址、映射路径和代理密钥。若平台使用 HTTPS，校内接口也须使用可信 HTTPS 证书。</p><pre>{'location = /attendance {\n    proxy_pass http://api:18300/api/v1/attendance/network-proof;\n    proxy_set_header X-Smartcourse-Attendance-Proxy "<管理员配置的代理密钥>";\n    proxy_set_header X-Smartcourse-Attendance-IP $remote_addr;\n    proxy_set_header Cookie "";\n    proxy_set_header Authorization "";\n}'}</pre><p className="muted">限制校内接口的网络访问范围。若 Nginx 前还有代理，请先正确配置可信代理地址；公开站点不得注入这两个请求头。</p></details>}
     {group==='integrations'&&<div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('piston')}>{testing==='piston'?'正在测试…':'测试已保存的判题配置'}</button></div>}
    </Panel>
    <div className={"runtime-save-bar"+(dirty?" runtime-save-bar-dirty":"")}><span className="muted">{dirty?'待保存 '+(Object.keys(draft).length+reset.length)+' 项配置':'配置已同步'}</span><div className="actions workspace-actions"><button type="button" className="secondary" disabled={busy||!dirty} onClick={discard}>取消修改</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void load()}><RefreshCw size={15}/>刷新</button><button type="submit" disabled={busy||!dirty}><Settings2 size={16}/>{saving?'正在保存…':'保存运行配置'}</button></div></div>

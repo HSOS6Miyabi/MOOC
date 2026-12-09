@@ -73,3 +73,7 @@
  .statistics-summary > div, .statistics-summary > div:nth-child(n+4) { grid-column: span 1; }
  .statistics-summary > div:last-child { grid-column: 1 / -1; }
 }
+@media (max-width: 760px) {
+ .tabs[aria-label="统计分类"] {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .tabs[aria-label="统计分类"]>button:last-child:nth-child(odd) {grid-column:1/-1;}
+}
