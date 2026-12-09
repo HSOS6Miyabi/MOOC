@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {ArrowLeft,CheckCircle2,RefreshCw,MapPin,Wifi,Maximize,Monitor,X} from 'lucide-react';
 import {request} from '../lib/api';
+import {AttendanceReadTimeout,withAttendanceReadTimeout} from '../lib/attendanceRead';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import {csv} from '../lib/export';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
@@ -41,8 +42,9 @@ function compare(x:SortValue,y:SortValue){
 function Status({children,tone='neutral'}:{children:ReactNode;tone?:'neutral'|'active'|'present'|'absent'}){
  return <span className={'attendance-status attendance-status-'+tone}>{children}</span>;
 }
-function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label}:{rows:T[];columns:Column<T>[];sort:Sort;onSort:(s:Sort)=>void;label:string}){
- const [page,setPage]=useState(1);
+function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label,page:controlledPage,onPageChange}:{rows:T[];columns:Column<T>[];sort:Sort;onSort:(s:Sort)=>void;label:string;page?:number;onPageChange?:(page:number)=>void}){
+ const [localPage,setLocalPage]=useState(1);
+ const page=controlledPage??localPage,setPage=onPageChange??setLocalPage;
  const sortable=columns.filter(c=>c.value);
  const changeSort=(value:Sort)=>{setPage(1);onSort(value);};
  const ordered=useMemo(()=>{
@@ -52,7 +54,7 @@ function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label}
   return rows.map(row=>({row,key:value(row)})).sort((a,b)=>{const result=compare(a.key,b.key);return a.key==null||b.key==null?result:(sort.desc?-result:result);}).map(entry=>entry.row);
  },[rows,columns,sort]);
  const pages=Math.max(1,Math.ceil(ordered.length/attendancePageSize)),currentPage=Math.min(page,pages);
- useEffect(()=>{if(page!==currentPage)setPage(currentPage);},[page,currentPage]);
+ useEffect(()=>{if(page!==currentPage)setPage(currentPage);},[page,currentPage,setPage]);
  const visible=ordered.slice((currentPage-1)*attendancePageSize,currentPage*attendancePageSize);
  return <>
   <div className="attendance-mobile-sort"><label>排序方式<select aria-label={label+'排序方式'} value={sort.key} onChange={e=>changeSort({key:e.target.value,desc:false})}>{sortable.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label><button type="button" className="secondary" aria-label={sort.desc?'改为升序':'改为降序'} onClick={()=>changeSort({...sort,desc:!sort.desc})}>{sort.desc?'降序 ↓':'升序 ↑'}</button></div>
@@ -107,7 +109,7 @@ function TeacherCode({classId,activity,offset}:{classId:string;activity:Activity
    const c=new AbortController();controller=c;
    const started=performance.now();
    try{
-    const value=await request<{code:string;refresh_after_ms:number}>(`/classes/${classId}/attendance/${activity.id}/code`,'GET',undefined,c.signal);
+    const value=await withAttendanceReadTimeout(c.signal,signal=>request<{code:string;refresh_after_ms:number}>(`/classes/${classId}/attendance/${activity.id}/code`,'GET',undefined,signal),5000);
     if(c.signal.aborted||stopped)return;
     const delay=Math.max(100,value.refresh_after_ms-(performance.now()-started)/2);
     setCode(value.code);setExpires(Date.now()+delay);setClock(Date.now());schedule(delay);
@@ -208,7 +210,7 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
 }
 
 export default function Attendance({classId,manage}:{classId:string;manage:boolean}){
- const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[listError,setListError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
+ const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[listError,setListError]=useState(''),[detailError,setDetailError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[refreshingAfterSave,setRefreshingAfterSave]=useState(false),[listPage,setListPage]=useState(1),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
  const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),detailPoll=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null),networkRequest=useRef<AbortController|null>(null);
  const base=`/classes/${classId}/attendance` as const;
  const dirty=!!draft||Object.keys(changes).length>0;
@@ -216,16 +218,13 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  useNavigationProtection(dirty,'考勤页面有未保存的修改，是否放弃？',busy||studentBusy);
  const load=useCallback(async(initial=false)=>{
   listRequest.current?.abort();const c=new AbortController();listRequest.current=c;
-  if(initial){setLoading(true);setListError('');setError('');}
-  let timedOut=false;
-  const timeout=window.setTimeout(()=>{timedOut=true;c.abort();},30000);
+  if(initial)setLoading(true);
   try{
-   const result=await request<List>(base,'GET',undefined,c.signal);
+   const result=await withAttendanceReadTimeout(c.signal,signal=>request<List>(base,'GET',undefined,signal));
    if(!c.signal.aborted&&alive.current&&listRequest.current===c){setItems(result.items);setOffset(Date.parse(result.server_time)-Date.now());setListError('');}
   }catch(e){
-   if(alive.current&&listRequest.current===c&&(!c.signal.aborted||timedOut))setListError(timedOut?'读取考勤超时，请重试。':manage?(e as Error).message:'暂时无法读取考勤，请重试。');
+   if(alive.current&&listRequest.current===c&&!c.signal.aborted)setListError(e instanceof AttendanceReadTimeout||manage?(e as Error).message:'暂时无法读取考勤，请重试。');
   }finally{
-   window.clearTimeout(timeout);
    if(listRequest.current===c){listRequest.current=null;if(alive.current)setLoading(false);}
   }
  },[base,manage]);
@@ -241,12 +240,12 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   const timer=window.setInterval(async()=>{
    if(lock.current||dirtyRef.current||detailPoll.current&&!detailPoll.current.signal.aborted||document.visibilityState!=='visible')return;
    const c=new AbortController();detailPoll.current=c;
-   const timeout=window.setTimeout(()=>c.abort(),30000);
    try{
-    const value=await request<Detail>(`${base}/${selected}`,'GET',undefined,c.signal);
-    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current&&detailPoll.current===c){setDetail(previous=>previous?.attendance.id===selected?value:previous);setOffset(Date.parse(value.server_time)-Date.now());}
-   }catch{/* The explicit refresh reports errors. */}
-   finally{window.clearTimeout(timeout);if(detailPoll.current===c)detailPoll.current=null;}
+    const value=await withAttendanceReadTimeout(c.signal,signal=>request<Detail>(`${base}/${selected}`,'GET',undefined,signal));
+    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current&&detailPoll.current===c){setDetail(previous=>previous?.attendance.id===selected?value:previous);setOffset(Date.parse(value.server_time)-Date.now());setDetailError('');}
+   }catch(e){
+    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current&&detailPoll.current===c)setDetailError('自动刷新考勤名单失败，当前显示的是上次读取的记录：'+(e as Error).message);
+   }finally{if(detailPoll.current===c)detailPoll.current=null;}
   },5000);
   return()=>{window.clearInterval(timer);detailPoll.current?.abort();detailPoll.current=null;};
  },[base,manage,selected,hasDetail,hasDraft,dirty,busy]);
@@ -261,18 +260,18 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   finally{lock.current=false;if(alive.current)setBusy(false);}
  }
  async function fetchDetail(id:string,signal:AbortSignal,resetSearch=false){
-  const value=await request<Detail>(`${base}/${id}`,'GET',undefined,signal);
+  const value=await withAttendanceReadTimeout(signal,readSignal=>request<Detail>(`${base}/${id}`,'GET',undefined,readSignal));
   if(signal.aborted||!alive.current)return;
-  setDetail(value);setSelected(id);setChanges({});setDraft(null);setEditing(false);setOffset(Date.parse(value.server_time)-Date.now());if(resetSearch)setSearch('');
+  setDetail(value);setSelected(id);setChanges({});setDraft(null);setEditing(false);setDetailError('');setOffset(Date.parse(value.server_time)-Date.now());if(resetSearch)setSearch('');
  }
  function discard(){return !dirty||window.confirm('是否放弃当前未保存的考勤修改？');}
- function back(){if(busy||studentBusy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setDraft(null);setEditing(false);setSearch('');setError('');setNotice('');setNetworkCheck({state:'checking'});void load();}
+ function back(){if(busy||studentBusy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setDraft(null);setEditing(false);setSearch('');setError('');setDetailError('');setNotice('');setNetworkCheck({state:'checking'});void load();}
  function select(a:Activity){
   if(busy||!discard())return;
   setError('');setNotice('');
   if(manage)void run(signal=>fetchDetail(a.id,signal,true));else setSelected(a.id);
  }
- function create(){if(busy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setNotice('');setNetworkCheck({state:'checking'});}
+ function create(){if(busy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setDetailError('');setNotice('');setNetworkCheck({state:'checking'});}
  const setPresent=useCallback((s:Student,present:boolean)=>{
   detailPoll.current?.abort();
   setChanges(old=>{const next={...old};if(present===s.present)delete next[s.id];else next[s.id]=present;return next;});
@@ -306,14 +305,15 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   void detectNetwork();
   return()=>networkRequest.current?.abort();
  },[manage,hasDraft,detectNetwork]);
- async function refreshAfterMutation(id:string,signal:AbortSignal,notice:string,resetSearch=false){
+ async function refreshAfterMutation(id:string,signal:AbortSignal,message:string,resetSearch=false){
+  setNotice(message);setRefreshingAfterSave(true);
   try{await fetchDetail(id,signal,resetSearch);}
   catch(e){
    if(signal.aborted||!alive.current)return;
-   setSelected('');setDetail(null);setSearch('');
-   setError('修改已保存，但未能刷新考勤名单：'+(e as Error).message);
-  }
-  if(!signal.aborted&&alive.current){await load();if(!signal.aborted&&alive.current)setNotice(notice);}
+   setSelected('');setDetail(null);setSearch('');setDetailError('');
+   setError('修改已保存，但未能刷新考勤名单：'+(e as Error).message+'。请重新打开考勤。');
+  }finally{if(!signal.aborted&&alive.current)setRefreshingAfterSave(false);}
+  if(!signal.aborted&&alive.current)void load();
  }
  async function save(event:FormEvent){
   event.preventDefault();if(!draft)return;
@@ -343,7 +343,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  function refreshRoster(){if(discard())void run(signal=>fetchDetail(selected,signal));}
  async function remove(){
   if(!detail||!window.confirm('确定删除该项考勤及全部出勤记录？此操作不可撤销。'))return;
-  await run(async signal=>{await request(`${base}/${selected}`,'DELETE',undefined,signal);if(signal.aborted||!alive.current)return;setDetail(null);setSelected('');setChanges({});setDraft(null);await load();setNotice('考勤已删除。');});
+  await run(async signal=>{await request(`${base}/${selected}`,'DELETE',undefined,signal);if(signal.aborted||!alive.current)return;setDetail(null);setSelected('');setChanges({});setDraft(null);setDetailError('');setItems(old=>old.filter(item=>item.id!==selected));setNotice('考勤已删除。');void load();});
  }
  const studentActivity=items.find(a=>a.id===selected),current=detail?.attendance,serverNow=now+offset;
  const roster=useMemo(()=>{const keyword=search.trim().toLocaleLowerCase();return (detail?.items??[]).filter(s=>[s.display_name,s.student_no,s.username].join(' ').toLocaleLowerCase().includes(keyword));},[detail?.items,search]);
@@ -375,9 +375,9 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  ],[busy,changes,recordStatus,setPresent,setAbsent]);
  return <div className="attendance-screen" ref={screen}>
   {page!=='list'&&<div className="attendance-back"><button type="button" className="secondary" disabled={busy||studentBusy} onClick={back}><ArrowLeft size={16}/>返回考勤列表</button></div>}
-  <ErrorMessage message={error||listError}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  <ErrorMessage message={error}/><ErrorMessage message={listError}/>{page==='detail'&&<ErrorMessage message={detailError}/>}{notice&&<p className="notice" role="status">{notice}</p>}{refreshingAfterSave&&<p className="muted" role="status">正在刷新考勤名单…</p>}
   {page==='list'&&<Panel title="课程考勤" actions={<div className="actions"><button type="button" className="secondary" disabled={busy||loading} onClick={()=>void load(true)}><RefreshCw size={16}/>刷新</button>{manage&&<button type="button" disabled={busy} onClick={create}>新建考勤</button>}</div>}>
-   {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>暂无考勤记录。</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表"/>}
+   {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>{listError?'暂时无法读取考勤记录，请刷新重试。':'暂无考勤记录。'}</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表" page={listPage} onPageChange={setListPage}/>}
   </Panel>}
   {manage&&draft&&<Panel title={editing?'编辑考勤':'新建考勤'}><form className="attendance-form" onSubmit={e=>void save(e)}>
    <label>考勤名称<input required maxLength={200} disabled={busy} value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})} placeholder="例如：第 1 次课堂考勤"/></label>
@@ -402,10 +402,11 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
    </Panel>
    {current.code_enabled&&<TeacherCode classId={classId} activity={current} offset={offset}/>}
    <Panel title="学生考勤名单">
+    <p className="muted attendance-roster-hint">名单最后更新：{new Date(detail.server_time).toLocaleString('zh-CN',{hour12:false})}{refreshingAfterSave?' · 正在读取最新记录':''}</p>
     <div className="attendance-roster-tools"><label>搜索学生<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="姓名、学号或账号"/></label><div className="actions"><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(true)}>全部出勤</button><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(false)}>全部缺勤</button><button type="button" className="secondary" disabled={busy||dirty||!detail.items.length} onClick={()=>csv('考勤明细-'+current.title,['姓名','学号','账号','状态','来源','更新时间'],detail.items.map(s=>[s.display_name,s.student_no,s.username,recordStatus(s),sourceLabel(s.source),s.updated_at]))}>导出 CSV</button></div></div>
     <p className="attendance-roster-hint muted">共 {detail.items.length} 名学生，符合搜索条件 {roster.length} 名。批量设置适用于全部学生。</p>
     {roster.length?<AttendanceTable key={search.trim().toLocaleLowerCase()} rows={roster} columns={rosterColumns} sort={rosterSort} onSort={setRosterSort} label="学生考勤名单"/>:<Empty>没有符合条件的学生。</Empty>}
-    <div className={'attendance-save-bar'+(pendingCount?' attendance-save-pending':'')}><span className="muted" role="status">{pendingCount?`待保存 ${pendingCount} 项修改`:'所有出勤状态已保存'}</span><div className="actions"><button type="button" className="secondary" disabled={busy||!pendingCount} onClick={()=>setChanges({})}>取消修改</button><button type="button" disabled={busy||!pendingCount} onClick={()=>void saveRecords()}>批量保存出勤状态</button></div></div>
+    <div className={'attendance-save-bar'+(pendingCount?' attendance-save-pending':'')}><span className="muted" role="status">{refreshingAfterSave?'出勤状态已保存，正在刷新名单…':pendingCount?`待保存 ${pendingCount} 项修改`:'所有出勤状态已保存'}</span><div className="actions"><button type="button" className="secondary" disabled={busy||!pendingCount} onClick={()=>setChanges({})}>取消修改</button><button type="button" disabled={busy||!pendingCount} onClick={()=>void saveRecords()}>批量保存出勤状态</button></div></div>
    </Panel>
   </>}
   {!manage&&selected&&(studentActivity?(studentActivity.can_submit||studentActivity.present?<StudentCheckin key={studentActivity.id} classId={classId} activity={studentActivity} onSuccess={()=>void load()} onBusyChange={setStudentBusy}/>:<Panel title={studentActivity.title}><p>{studentActivity.source==='manual'||phase(studentActivity,serverNow)==='已结束'?'缺勤':'当前不可自主考勤。'}</p><p className="muted">如需更正，请联系教师。</p></Panel>):<Panel><Empty>该项考勤已删除或不可用。</Empty></Panel>)}
@@ -418,7 +419,7 @@ export function AttendanceStatistics({classId,manage}:{classId:string;manage:boo
  const [data,setData]=useState<Summary|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[loading,setLoading]=useState(true),[eventSort,setEventSort]=useState<Sort>({key:'starts_at',desc:true}),[studentSort,setStudentSort]=useState<Sort>({key:'student_no',desc:false});
  useEffect(()=>{
   const c=new AbortController();setLoading(true);setError('');
-  void request<Summary>(`/classes/${classId}/attendance/summary`,'GET',undefined,c.signal).then(v=>{if(!c.signal.aborted)setData(v);}).catch(e=>{if(!c.signal.aborted)setError(manage?e.message:'暂时无法读取考勤统计，请重试。');}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
+  void withAttendanceReadTimeout(c.signal,signal=>request<Summary>(`/classes/${classId}/attendance/summary`,'GET',undefined,signal)).then(v=>{if(!c.signal.aborted)setData(v);}).catch(e=>{if(!c.signal.aborted)setError(manage?e.message:'暂时无法读取考勤统计，请重试。');}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
   return()=>c.abort();
  },[classId,revision,manage]);
  const metrics:Column<SummaryRow>[]=[
@@ -442,6 +443,6 @@ export function AttendanceStatistics({classId,manage}:{classId:string;manage:boo
     <div className="section-actions"><h3>各项考勤</h3><button type="button" className="secondary" onClick={()=>csv('各项考勤统计',['考勤名称','开始时间','结束时间','状态','应到','出勤','缺勤','待考勤','出勤率%'],data.events.map(e=>[e.title,e.starts_at,e.ends_at,e.closed?'已结束':'进行中',e.expected,e.present,e.absent,e.pending??0,e.attendance_pct]))}>导出 CSV</button></div>
     <AttendanceTable rows={data.events} columns={eventColumns} sort={eventSort} onSort={setEventSort} label="各项考勤汇总"/>
    </>:<Empty>暂无已开始的考勤。</Empty>}
-  </>:loading?<p role="status">正在读取考勤统计…</p>:<Empty>暂无考勤数据。</Empty>}
+  </>:loading?<p role="status">正在读取考勤统计…</p>:<Empty>{error?'暂时无法读取考勤统计，请刷新重试。':'暂无考勤数据。'}</Empty>}
  </Panel>{manage&&data&&<Panel title="学生出勤汇总" actions={<button type="button" className="secondary" disabled={!data.students.length} onClick={()=>csv('学生出勤汇总',['姓名','学号','账号','应到','出勤','缺勤','出勤率%'],data.students.map(s=>[s.display_name,s.student_no,s.username,s.expected,s.present,s.absent,s.attendance_pct]))}>导出 CSV</button>}>{data.students.length?<AttendanceTable rows={data.students} columns={studentColumns} sort={studentSort} onSort={setStudentSort} label="学生考勤汇总"/>:<Empty>暂无已结束的考勤。</Empty>}</Panel>}</div>;
 }

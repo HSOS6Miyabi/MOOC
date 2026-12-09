@@ -124,9 +124,18 @@ function cleanup(){
   await toggle.check();
   const manualBefore=(await api('teacher',endpoint)).items.find(a=>a.title==='课堂考勤 01');
   const manualUrl=origin+'/api/v1'+endpoint+'/'+manualBefore.id;
-  await page.route(manualUrl,route=>route.request().method()==='GET'?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'暂时无法读取名单'})}):route.continue());
-  await page.getByRole('button',{name:'批量保存出勤状态',exact:true}).click();
-  await page.getByText('出勤状态已保存。',{exact:true}).waitFor();
+  let releaseRefresh;
+  const refreshGate=new Promise(resolve=>{releaseRefresh=resolve;});
+  await page.route(manualUrl,async route=>{
+   if(route.request().method()!=='GET')return route.continue();
+   await refreshGate;
+   await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'暂时无法读取名单'})});
+  });
+  try{
+   await page.getByRole('button',{name:'批量保存出勤状态',exact:true}).click();
+   await page.getByText('出勤状态已保存。',{exact:true}).waitFor();
+   await page.getByText('正在刷新考勤名单…',{exact:true}).waitFor();
+  }finally{releaseRefresh();}
   await page.getByRole('alert').filter({hasText:'修改已保存，但未能刷新考勤名单'}).waitFor();
   await page.unroute(manualUrl);
   const manualRow=page.getByRole('row').filter({hasText:'课堂考勤 01'});
@@ -263,6 +272,7 @@ function cleanup(){
   await page.getByText('待保存 53 项修改',{exact:true}).waitFor();
   await page.getByRole('button',{name:'批量保存出勤状态',exact:true}).click();
   await page.getByText('出勤状态已保存。',{exact:true}).waitFor();
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(button=>button.textContent?.trim()==='刷新名单'&&!button.disabled));
   const largeDetail=await api('teacher',endpoint+'/'+large.id);
   assert.equal(largeDetail.items.length,53);
   assert.ok(largeDetail.items.every(s=>s.present));
@@ -286,6 +296,33 @@ function cleanup(){
   await page.waitForFunction(label=>[...document.querySelectorAll('input[role=switch]')].some(input=>input.getAttribute('aria-label')===label&&!input.checked),lastStudent.name+'出勤');
   assert.equal(detailReads,1,'slow roster read must complete before another automatic request');
   await page.unroute(largeUrl);
+  const failedPoll=route=>route.fulfill({status:503,json:{error:'名单自动刷新测试失败'}});
+  await page.route(largeUrl,failedPoll);
+  const pollError=page.getByRole('alert').filter({hasText:'自动刷新考勤名单失败'});
+  try{
+   await pollError.waitFor();
+   await page.getByText('名单最后更新：',{exact:false}).waitFor();
+   assert.equal(await rows.count(),3,'a failed poll preserves the current roster page');
+  }finally{await page.unroute(largeUrl,failedPoll);}
+  await pollError.waitFor({state:'hidden'});
+  const listResponse=await api('teacher',endpoint);
+  const actual=listResponse.items.find(item=>item.id===large.id);
+  const fillers=Array.from({length:50},(_,i)=>({...actual,id:randomUUID(),title:'分页考勤 '+(i+1),starts_at:new Date(Date.parse(actual.starts_at)+(i+1)*1000).toISOString()}));
+  const listUrl=origin+'/api/v1'+endpoint;
+  const mockList=route=>route.fulfill({json:{...listResponse,items:[...fillers,actual]}});
+  await page.route(listUrl,mockList);
+  try{
+   await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
+   const listPagination=page.getByRole('navigation',{name:'考勤列表分页'});
+   await listPagination.getByText('1 / 2 页 · 51 条',{exact:true}).waitFor();
+   await listPagination.getByRole('button',{name:'下一页'}).click();
+   await listPagination.getByText('2 / 2 页 · 51 条',{exact:true}).waitFor();
+   await page.getByRole('row').filter({hasText:'大班考勤'}).getByRole('button',{name:'管理',exact:true}).click();
+   await largeRoster.waitFor();
+   await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
+   await listPagination.getByText('2 / 2 页 · 51 条',{exact:true}).waitFor();
+   await page.getByRole('row').filter({hasText:'大班考勤'}).waitFor();
+  }finally{await page.unroute(listUrl,mockList);}
   await student.context.close();await teacher.context.close();
   assert.deepEqual(errors,[]);
   console.log('PASS attendance teacher switches, sorting, mobile automatic code submission, geolocation and statistics');
