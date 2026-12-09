@@ -517,6 +517,7 @@ def main():
         verify_features_and_batch(api, classroom, teacher, student, outsider, suffix)
         verify_concurrent_quality_grading(api, classroom, student)
         verify_file_reference_pages(api, teacher, classroom, suffix)
+        verify_knowledge_index_listing(api, teacher, course, suffix)
         print("PASS platform management HTTP and SMTP integration", flush=True)
     finally:
         sql(f"""
@@ -735,6 +736,43 @@ def verify_file_reference_pages(api, teacher, classroom, suffix):
         check(any(a["details"].get("asset_id") == asset for a in audit["items"]), "file rename details visible in audit history")
     finally:
         sql(f"DELETE FROM jobs WHERE payload->>'asset_id'='{asset}'; DELETE FROM assets WHERE id='{asset}';")
+
+
+def verify_knowledge_index_listing(api, teacher, course, suffix):
+    indexed, unsupported, first, second, third = [str(uuid.uuid4()) for _ in range(5)]
+    label = "knowledge-list-" + suffix
+    sql(f"""
+      INSERT INTO assets(id,owner_id,name,path,media_type,size,metadata,created_at) VALUES
+      ('{indexed}','{teacher}','{label}.docx','fixture/{indexed}',
+       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',1,
+       jsonb_build_object('text','Learning material'),now()-interval '1 day'),
+      ('{unsupported}','{teacher}','{label}.txt','fixture/{unsupported}','text/plain',1,'{{}}',now());
+      INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES
+      ('{first}','{course}','{label} first','document','{indexed}'),
+      ('{second}','{course}','{label} second','document','{indexed}'),
+      ('{third}','{course}','{label} third','file','{unsupported}');
+    """)
+    try:
+        path = "/admin/knowledge?search=" + label
+        result = api("admin", "GET", path)
+        check(result["total"] == 2 and [row["id"] for row in result["items"]] == [unsupported, indexed],
+              "knowledge index counts distinct files and preserves creation order")
+        ready = api("admin", "GET", path + "&status=ready")
+        check(ready["total"] == 1 and ready["items"][0]["id"] == indexed,
+              "index status filters the total and list consistently")
+        check(ready["items"][0]["ref_count"] == 2 and ready["items"][0]["has_index"],
+              "knowledge index retains reference counts and text availability")
+        check(ready["summary"].get("ready", 0) >= 1 and ready["summary"].get("unsupported", 0) >= 1,
+              "summary includes all index states independently of the search filter")
+        empty = api("admin", "GET", path + "&page=2")
+        check(empty["total"] == 2 and empty["items"] == [],
+              "out-of-range knowledge page retains the filtered count and returns an empty array")
+    finally:
+        sql(f"""
+          DELETE FROM item_revisions WHERE item_id IN ('{first}','{second}','{third}');
+          DELETE FROM items WHERE id IN ('{first}','{second}','{third}');
+          DELETE FROM assets WHERE id IN ('{indexed}','{unsupported}');
+        """)
 
 
 if __name__ == "__main__":
