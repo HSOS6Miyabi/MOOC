@@ -39,14 +39,13 @@ async fn reports(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     access(&app, &user, id).await?;
-    let reports: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(r) FROM quality_reports r WHERE attempt_id=$1 AND ($2::text IS NULL OR question_id=$2) ORDER BY created_at DESC,id DESC",
-    )
-    .bind(id)
-    .bind(query.question_id.as_deref())
-    .fetch_all(&app.db)
-    .await?;
-    let jobs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'status',status,'error',error,'progress',progress,'question_id',payload->'question_id') FROM jobs WHERE kind='quality' AND payload->>'attempt_id'=$1 AND ($2::text IS NULL OR payload->>'question_id'=$2) ORDER BY CASE WHEN $2::text IS NOT NULL AND status IN ('queued','running') THEN 0 ELSE 1 END,created_at DESC,id DESC LIMIT 50").bind(id.to_string()).bind(query.question_id.as_deref()).fetch_all(&app.db).await?;
+    // Read reports and job states from the same PostgreSQL statement snapshot.
+    let (reports, jobs): (Value, Value) =
+        sqlx::query_as(include_str!("quality_history.sql"))
+            .bind(id)
+            .bind(query.question_id.as_deref())
+            .fetch_one(&app.db)
+            .await?;
     let max_calls_cap = crate::settings::ai_runtime(&app)
         .await?
         .quality_max_calls_per_job;
