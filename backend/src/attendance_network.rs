@@ -250,11 +250,9 @@ pub async fn network_proof(
 
 async fn accept_campus(app: &App, headers: &HeaderMap, body: Probe) -> Result<Value> {
     let failure = crate::attendance::student_failure;
-    let config = NetworkConfig::from_runtime(
-        &crate::runtime_settings::load(app).await?,
-        &app.public_url,
-    )
-    .map_err(|_| failure())?;
+    let config =
+        NetworkConfig::from_runtime(&crate::runtime_settings::load(app).await?, &app.public_url)
+            .map_err(|_| failure())?;
     let supplied = headers
         .get("x-smartcourse-attendance-proxy")
         .and_then(|v| v.to_str().ok())
@@ -296,10 +294,8 @@ pub async fn teacher_probe(
     }
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
-    let config = NetworkConfig::from_runtime(
-        &crate::runtime_settings::load(&app).await?,
-        &app.public_url,
-    )?;
+    let config =
+        NetworkConfig::from_runtime(&crate::runtime_settings::load(&app).await?, &app.public_url)?;
     Ok(Json(json!({
         "url":config.url,
         "ticket":config.teacher_ticket(Utc::now().timestamp())

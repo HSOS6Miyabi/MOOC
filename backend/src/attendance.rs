@@ -614,8 +614,9 @@ async fn challenge(
     let token = secret();
     let network_url = if a.network_enabled {
         let config = crate::runtime_settings::load_on(&mut *tx).await?;
-        let config = crate::attendance_network::NetworkConfig::from_runtime(&config, &app.public_url)
-            .map_err(|_| student_failure())?;
+        let config =
+            crate::attendance_network::NetworkConfig::from_runtime(&config, &app.public_url)
+                .map_err(|_| student_failure())?;
         Some(config.url)
     } else {
         None
@@ -669,12 +670,14 @@ async fn live_session<'e>(
     headers: &HeaderMap,
     user: Uuid,
 ) -> Result<Uuid> {
-    sqlx::query_scalar("SELECT id FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>clock_timestamp()")
-        .bind(auth::session_token(headers))
-        .bind(user)
-        .fetch_optional(executor)
-        .await?
-        .ok_or_else(student_failure)
+    sqlx::query_scalar(
+        "SELECT id FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>clock_timestamp()",
+    )
+    .bind(auth::session_token(headers))
+    .bind(user)
+    .fetch_optional(executor)
+    .await?
+    .ok_or_else(student_failure)
 }
 
 async fn submit(
