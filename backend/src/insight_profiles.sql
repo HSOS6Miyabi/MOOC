@@ -67,7 +67,7 @@ WITH students AS (
  SELECT r.user_id,count(*) AS expected,count(*) FILTER(WHERE r.present) AS present
  FROM attendance_records r JOIN attendance_sessions a ON a.id=r.attendance_id
  JOIN students s ON s.id=r.user_id
- WHERE a.class_id=$1 AND a.starts_at>=now()-make_interval(days=>$2::int) AND a.ends_at<=now()
+ WHERE a.class_id=$1 AND a.ends_at>=now()-make_interval(days=>$2::int) AND a.ends_at<=now()
  GROUP BY r.user_id
 ), totals AS (
  SELECT count(*) AS expected FROM eligible

@@ -392,24 +392,29 @@ async fn records(
     }
     let mut tx = app.db.begin().await?;
     event(&mut tx, class, id, true).await?;
-    let mut changes = Vec::new();
-    for row in body.rows {
-        let updated = sqlx::query(
-            "UPDATE attendance_records SET present=$3,source='manual',updated_at=now(),version=version+1,
-             challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL
-             WHERE attendance_id=$1 AND user_id=$2 AND version=$4",
-        )
-        .bind(id)
-        .bind(row.user_id)
-        .bind(row.present)
-        .bind(row.version)
-        .execute(&mut *tx)
-        .await?;
-        if updated.rows_affected() != 1 {
-            return Err(conflict());
-        }
-        changes.push(json!({"user_id":row.user_id,"present":row.present}));
+    let ids: Vec<_> = body.rows.iter().map(|row| row.user_id).collect();
+    let states: Vec<_> = body.rows.iter().map(|row| row.present).collect();
+    let versions: Vec<_> = body.rows.iter().map(|row| row.version).collect();
+    let updated = sqlx::query(
+        "UPDATE attendance_records r SET present=c.present,source='manual',updated_at=now(),
+         version=r.version+1,challenge_hash=NULL,challenge_session_hash=NULL,challenge_issued_at=NULL
+         FROM unnest($2::uuid[],$3::boolean[],$4::bigint[]) c(user_id,present,version)
+         WHERE r.attendance_id=$1 AND r.user_id=c.user_id AND r.version=c.version",
+    )
+    .bind(id)
+    .bind(&ids)
+    .bind(&states)
+    .bind(&versions)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() != body.rows.len() as u64 {
+        return Err(conflict());
     }
+    let changes: Vec<_> = body
+        .rows
+        .iter()
+        .map(|row| json!({"user_id":row.user_id,"present":row.present}))
+        .collect();
     audit(
         &mut tx,
         user.id,
@@ -606,6 +611,15 @@ async fn submit(
     .await?;
     if accepted {
         audit(&mut tx, user.id, class, "attendance_self_recorded", json!({"attendance_id":id})).await?;
+    } else {
+        audit(
+            &mut tx,
+            user.id,
+            class,
+            "attendance_self_rejected",
+            json!({"attendance_id":id,"reason":if valid_code {"location"} else {"code"}}),
+        )
+        .await?;
     }
     tx.commit().await?;
     if !accepted {

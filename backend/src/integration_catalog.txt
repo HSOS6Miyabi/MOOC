@@ -151,7 +151,7 @@ POST /classes/{class}/knowledge/search|Search course material and published FAQs
 PATCH /classes/{class}/knowledge/items/{item}|Enable or disable a material's participation in automatic retrieval|included:boolean!|
 GET /classes/{class}/insights|Read learning insights in the authorized scope||
 GET /classes/{class}/insights/rules|Read course learning alert rules||
-PATCH /classes/{class}/insights/rules|Replace the course learning alert rules|enabled:boolean!,observation_days:integer!,grace_days:integer!,inactivity_days:integer!,min_completion_pct:integer!,min_activity_minutes:integer!,min_grade_pct:integer!,missed_threshold:integer!,min_topic_samples:integer!,min_topic_pct:integer!,response_hours:integer!|
+PATCH /classes/{class}/insights/rules|Replace the course learning alert rules|enabled:boolean!,observation_days:integer!,grace_days:integer!,inactivity_days:integer!,min_completion_pct:integer!,min_activity_minutes:integer!,min_grade_pct:integer!,min_attendance_pct:integer,missed_threshold:integer!,min_topic_samples:integer!,min_topic_pct:integer!,response_hours:integer!|
 POST /classes/{class}/insights/scan|Run learning alert detection now||
 GET /classes/{class}/insights/alerts/{alert}|Read an authorized learning alert and intervention history||
 PATCH /classes/{class}/insights/alerts/{alert}|Record a learning intervention or status transition|action:string!,note:string!,student_message:string|

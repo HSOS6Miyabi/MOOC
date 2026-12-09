@@ -17,7 +17,7 @@ WITH teachers AS (
  WHERE a.class_id=$1 AND i.action IN ('start','record','resolve','dismiss')
  AND i.created_at>=now()-make_interval(days=>$2::int) GROUP BY i.actor_id
 )
-SELECT jsonb_build_object('id',u.id,'name',u.display_name,'username',u.username,'avatar_asset_id',u.avatar_asset_id,'courses',COALESCE(c.courses,0),
+SELECT jsonb_build_object('id',u.id,'name',u.display_name,'username',u.username,'avatar_asset_id',u.avatar_asset_id,'courses',COALESCE(c.courses,0),'attendance_sessions',(SELECT count(*) FROM attendance_sessions a WHERE a.class_id=$1 AND a.created_by=u.id AND a.ends_at>=now()-make_interval(days=>$2::int) AND a.ends_at<=now()),
  'comments',COALESCE(d.comments,0),'grading_actions',COALESCE(g.grading_actions,0),
  'interventions',COALESCE(i.interventions,0),'supported_students',COALESCE(i.supported_students,0),'resolved',COALESCE(i.resolved,0))
 FROM teachers t JOIN users u ON u.id=t.user_id LEFT JOIN course_counts c ON c.owner_id=t.user_id

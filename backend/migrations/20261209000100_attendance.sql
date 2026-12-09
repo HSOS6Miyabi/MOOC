@@ -39,3 +39,7 @@ CREATE TABLE attendance_records (
     CHECK (source IS DISTINCT FROM 'self' OR present)
 );
 CREATE INDEX attendance_records_user ON attendance_records(user_id, attendance_id);
+CREATE INDEX attendance_sessions_class_end ON attendance_sessions(class_id, ends_at);
+ALTER TABLE learning_alerts DROP CONSTRAINT learning_alerts_kind_check;
+ALTER TABLE learning_alerts ADD CONSTRAINT learning_alerts_kind_check
+    CHECK (kind IN ('inactivity','completion','activity','grade','missed','topic','attendance'));

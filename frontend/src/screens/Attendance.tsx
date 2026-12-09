@@ -173,7 +173,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   });
  }
  async function saveRecords(){
-  const rows=detail?.items.filter(s=>Object.hasOwn(changes,s.id)).map(s=>({user_id:s.id,present:changes[s.id],version:s.version}))??[];
+  const rows=detail?.items.filter(s=>Object.prototype.hasOwnProperty.call(changes,s.id)).map(s=>({user_id:s.id,present:changes[s.id],version:s.version}))??[];
   if(!rows.length)return;
   await run(async signal=>{
    await request(`${base}/${selected}/records`,'POST',{rows},signal);
@@ -203,6 +203,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
    <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setDraft(null);setEditing(false);}}>取消</button><button type="submit" disabled={busy||!draft.title.trim()}>保存考勤</button></div>
   </form></Panel>}
   {manage&&detail&&current&&!draft&&<>
+   {current.code_enabled&&<TeacherCode classId={classId} activity={current} serverTime={detail.server_time||serverTime}/>}
    <Panel title={current.title} actions={<div className="actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void run(signal=>fetchDetail(selected,signal))}>刷新名单</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>{setDraft(editDraft(current));setEditing(true);}}>编辑</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void remove()}>删除</button></div>}>
     <p className="muted">{methodLabel(current)} · {formatDate(current.starts_at)} 至 {formatDate(current.ends_at)}{current.location_enabled?` · 范围 ${current.radius_m} 米 · 最大定位误差 ${current.max_accuracy_m} 米`:''}</p>
     <div className="summary"><div><strong>{detail.items.filter(s=>changes[s.id]??s.present).length}</strong><span>出勤</span></div><div><strong>{detail.items.filter(s=>!(changes[s.id]??s.present)).length}</strong><span>缺勤</span></div><div><strong>{detail.items.length}</strong><span>应到</span></div></div>
@@ -211,7 +212,6 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
     {!roster.length&&<Empty>没有符合条件的学生。</Empty>}
     <div className="actions"><span className="muted">待保存 {Object.keys(changes).length} 项</span><button type="button" className="secondary" disabled={busy||!Object.keys(changes).length} onClick={()=>setChanges({})}>取消修改</button><button type="button" disabled={busy||!Object.keys(changes).length} onClick={()=>void saveRecords()}>批量保存出勤状态</button></div>
    </Panel>
-   {current.code_enabled&&<TeacherCode classId={classId} activity={current} serverTime={detail.server_time||serverTime}/>}
   </>}
   {!manage&&studentActivity&&(studentActivity.can_submit||studentActivity.present?<StudentCheckin key={studentActivity.id} classId={classId} activity={studentActivity} onSuccess={()=>void load()}/>:<Panel title={studentActivity.title}><p>{studentActivity.source==='manual'?'教师已设置为缺勤。':phase(studentActivity,now+offset)==='已结束'?'本项考勤已结束，未记录出勤。':'当前不可自主考勤。'}</p><p className="muted">如需更正，请联系教师。</p></Panel>)}
  </div>;
