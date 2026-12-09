@@ -1,6 +1,7 @@
 """Grade rules, model provider routing, concurrent quota enforcement and SMTP delivery."""
 import base64
 import email
+from email.policy import default as mail_policy
 import http.server
 import json
 import os
@@ -91,7 +92,14 @@ class MailHandler(socketserver.StreamRequestHandler):
                     if not data or data == b".\r\n":
                         break
                     lines.append(data)
-                self.deliveries.append((recipient, email.message_from_bytes(b"".join(lines))))
+                message = email.message_from_bytes(b"".join(lines), policy=mail_policy)
+                held_subject = getattr(self.server, "held_subject", None)
+                if held_subject and held_subject in message["Subject"]:
+                    self.server.delivery_started.set()
+                    if not self.server.finish_delivery.wait(15) or self.server.reject_delivery:
+                        self.send("451 4.3.0 Try again later")
+                        continue
+                self.deliveries.append((recipient, message))
                 self.send("250 2.0.0 Queued")
             elif upper == "QUIT":
                 self.send("221 Bye")
@@ -429,6 +437,29 @@ def main():
         check(row["emails_disabled"] == 1 and row["emails_pending"] == 0, "school opt-out prevents enqueue and is counted separately")
         api("admin", "PATCH", system_path, data={"announcement": True})
         check(api("student", "GET", personal_path)["effective"]["announcement"], "restoring school category restores personal subscription")
+        for reject in (True, False):
+            smtp.delivery_started = threading.Event()
+            smtp.finish_delivery = threading.Event()
+            smtp.reject_delivery = reject
+            smtp.held_subject = "In-flight subscription change " + suffix
+            try:
+                message = api("admin", "POST", "/admin/announcements", data={
+                    "title": smtp.held_subject, "body": "Course update",
+                    "audience": audience, "send_email": True,
+                })
+                check(smtp.delivery_started.wait(12), "SMTP started the queued delivery")
+                api("student", "PATCH", personal_path, data={"announcement": False})
+                api("student", "PATCH", personal_path, data={"announcement": True})
+            finally:
+                smtp.held_subject = None
+                smtp.finish_delivery.set()
+            for _ in range(60):
+                state = sql(f"SELECT email_status FROM user_notifications WHERE announcement_id='{message['id']}' AND email_lease IS NULL")
+                if state:
+                    break
+                time.sleep(0.1)
+            check(state == ("disabled" if reject else "sent"),
+                  "subscription changes preserve accepted mail and suppress retries of rejected mail")
         event = "preference-test:" + suffix
         sql(f"INSERT INTO user_notifications(user_id,event_key,kind,title,body,email_status,email_available_at) VALUES ('{student}','{event}','membership','Queued preference test','Inbox only','pending',now()+interval '1 hour')")
         api("student", "PATCH", personal_path, data={"membership": False})
