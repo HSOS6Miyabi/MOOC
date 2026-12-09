@@ -152,6 +152,40 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(opened, [source])
         self.assertEqual((m.ROOT / retry["storage"] / "lesson.txt").read_bytes(), b"original")
 
+    def test_database_restore_imports_verified_copy(self):
+        path = m.ROOT / "backups" / ("c" * 32)
+        path.mkdir()
+        source = path / "database.dump"
+        source.write_bytes(b"original")
+        manifest = {"format_version": 2, "id": path.name, "created_at": m.now(),
+                    "components": ["database"], "files": {"database.dump": {"bytes": 8, "sha256": m.digest(source)}},
+                    "file_count": 1, "bytes": 8}
+        m.atomic_json(path / "manifest.json", manifest)
+        job = m.new_job("restore", {"database"}, "independent", backup_id=path.name)
+        imported = []
+
+        def restore_command(command, *args, **kwargs):
+            if command == "createdb":
+                replacement = path / "next.dump"
+                replacement.write_bytes(b"modified")
+                replacement.replace(source)
+            elif command == "pg_restore":
+                imported.append(pathlib.Path(args[-1]).read_bytes())
+
+        with patch.object(m, "run", side_effect=restore_command), patch.object(m, "isolate_restored_database"):
+            m.execute(job)
+        self.assertEqual(imported, [b"original"])
+        self.assertEqual(job["status"], "completed")
+        result = m.ROOT / "restores" / job["id"]
+        self.assertEqual([file.name for file in result.iterdir()], ["restore.json"])
+
+        retry = m.new_job("restore", {"database"}, "independent", backup_id=path.name)
+        with patch.object(m, "run") as commands:
+            m.execute(retry)
+            commands.assert_not_called()
+        self.assertEqual(retry["status"], "failed")
+        self.assertEqual(list((m.ROOT / "restores").iterdir()), [result])
+
     def test_full_backup_plan_requires_independent_confirmation(self):
         job = m.request_full_backup("test")
         self.assertEqual(job["status"], "planned")

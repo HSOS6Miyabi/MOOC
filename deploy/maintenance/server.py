@@ -357,16 +357,14 @@ def restore(job):
     manifest = load_manifest(path)
     if not selected <= set(manifest["components"]):
         raise Problem("备份格式无效或不包含选定的数据。")
-    if "database" in selected:
-        dump = safe_path(path, "database.dump")
-        entry = manifest["files"]["database.dump"]
-        if not dump.is_file() or dump.stat().st_size != entry["bytes"] or digest(dump) != entry["sha256"]:
-            raise Problem("备份完整性校验失败。")
     target = "smartcourse_restore_" + job["id"]
     staging = ROOT / "restores" / (job["id"] + ".partial")
     staging.mkdir(mode=0o700)
     created = False
     try:
+        dump = staging / "database.dump"
+        if "database" in selected:
+            copy_file(safe_path(path, "database.dump"), dump, manifest["files"]["database.dump"])
         if selected & {"local", "objects"}:
             save_job(job, phase="files", progress=25)
             storage = staging / "storage"
@@ -386,7 +384,8 @@ def restore(job):
             created = True
             save_job(job, database=target)
             run("pg_restore", "--no-owner", "--no-privileges", "--exit-on-error",
-                "--single-transaction", "--dbname=" + target, str(path / "database.dump"), database=target)
+                "--single-transaction", "--dbname=" + target, str(dump), database=target)
+            dump.unlink()
             isolate_restored_database(target)
         atomic_json(staging / "restore.json", {"backup_id": job["backup_id"], "components": sorted(selected),
                                                "database": target if created else None, "created_at": now()})
