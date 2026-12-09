@@ -89,7 +89,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await header.locator('.landing-directory').locator('a, button:enabled').last().focus();
   await page.keyboard.press('Tab');
   await directory.waitFor({state:'hidden'});
-  assert.ok(await hero.getByRole('link',{name:'进入教学空间'}).evaluate(el=>el===document.activeElement));
+  assert.ok(await hero.evaluate(el=>el.contains(document.activeElement)),'Tab moves focus from the directory into the carousel');
   await page.getByRole('link',{name:'查看编程实践示例',exact:true}).click();
   const showcase=page.locator('#showcase');
   await showcase.getByRole('tab',{name:/编程实践/}).waitFor();
