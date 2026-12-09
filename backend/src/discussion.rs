@@ -8,6 +8,7 @@ use axum::{
     http::HeaderMap,
     routing::{get, patch},
 };
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -26,6 +27,11 @@ struct Context {
     item_id: Option<Uuid>,
     offset: Option<i64>,
     limit: Option<i64>,
+    #[serde(default)]
+    newest: bool,
+    before_time: Option<DateTime<Utc>>,
+    before_id: Option<Uuid>,
+    comment_id: Option<Uuid>,
 }
 fn default_kind() -> String {
     "class".into()
@@ -62,12 +68,51 @@ async fn list(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     check(&app, &user, class, &context.target_kind, context.item_id).await?;
-    let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id,'parent_id',c.parent_id,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'purged',c.purged_at IS NOT NULL,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata,'name',a.name,'media_type',a.media_type,'size',a.size,'state',a.state) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM comments c JOIN users u ON u.id=c.author_id WHERE c.class_id=$1 AND c.target_kind=$2 AND c.item_id IS NOT DISTINCT FROM $3 ORDER BY c.created_at,c.id LIMIT $4 OFFSET $5")
- .bind(class).bind(&context.target_kind).bind(context.item_id).bind(context.limit.unwrap_or(100).clamp(1,200)).bind(context.offset.unwrap_or(0).max(0)).fetch_all(&app.db).await?;
+    let offset = context.offset.unwrap_or(0).max(0);
+    if context.before_time.is_some() != context.before_id.is_some()
+        || (context.before_id.is_some()
+            && (!context.newest || offset != 0 || context.comment_id.is_some()))
+        || (context.comment_id.is_some() && offset != 0)
+    {
+        return Err(bad("讨论分页参数无效"));
+    }
+    let size = if context.comment_id.is_some() {
+        1
+    } else {
+        context.limit.unwrap_or(100).clamp(1, 200)
+    };
+    let direction = if context.newest { "DESC" } else { "ASC" };
+    let item_filter = if context.item_id.is_some() {
+        "c.item_id=$3"
+    } else {
+        "c.item_id IS NULL AND $3::uuid IS NULL"
+    };
+    let query = format!(
+        "SELECT jsonb_build_object('id',c.id,'author_id',c.author_id,'author_name',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id,'parent_id',c.parent_id,'parent',CASE WHEN p.id IS NOT NULL THEN jsonb_build_object('author_name',pu.display_name,'body',CASE WHEN p.deleted THEN '' ELSE left(p.body,100) END,'deleted',p.deleted) END,'body',CASE WHEN c.deleted THEN '' ELSE c.body END,'deleted',c.deleted,'purged',c.purged_at IS NOT NULL,'created_at',c.created_at,'images',CASE WHEN c.deleted THEN '[]'::jsonb ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'url','/api/v1/assets/'||a.id::text,'metadata',a.metadata,'name',a.name,'media_type',a.media_type,'size',a.size,'state',a.state) ORDER BY x.position) FROM comment_images x JOIN assets a ON a.id=x.asset_id WHERE x.comment_id=c.id),'[]'::jsonb) END) FROM (SELECT c.* FROM comments c WHERE c.class_id=$1 AND c.target_kind=$2 AND {item_filter} AND ($6::timestamptz IS NULL OR (c.created_at,c.id)<($6,$7)) AND ($8::uuid IS NULL OR c.id=$8) ORDER BY c.created_at {direction},c.id {direction} LIMIT $4 OFFSET $5) c JOIN users u ON u.id=c.author_id LEFT JOIN comments p ON p.id=c.parent_id AND p.class_id=c.class_id AND p.target_kind=c.target_kind AND p.item_id IS NOT DISTINCT FROM c.item_id LEFT JOIN users pu ON pu.id=p.author_id ORDER BY c.created_at {direction},c.id {direction}"
+    );
+    let mut rows: Vec<Value> = sqlx::query_scalar(&query)
+        .bind(class)
+        .bind(&context.target_kind)
+        .bind(context.item_id)
+        .bind(size + 1)
+        .bind(offset)
+        .bind(context.before_time)
+        .bind(context.before_id)
+        .bind(context.comment_id)
+        .fetch_all(&app.db)
+        .await?;
+    let more = rows.len() > size as usize;
+    rows.truncate(size as usize);
+    let next_before = if context.newest && more {
+        rows.last()
+            .map(|row| json!({"time":row["created_at"],"id":row["id"]}))
+    } else {
+        None
+    };
     let policy = crate::security::load(&app).await?;
     let limit = crate::security::class_attachment_limit(&app, class).await?;
     Ok(Json(
-        json!({"items":rows,"attachment_max_bytes":crate::security::effective_attachment_bytes(policy.upload_max_mib,limit,None)}),
+        json!({"items":rows,"more":more,"next_before":next_before,"attachment_max_bytes":crate::security::effective_attachment_bytes(policy.upload_max_mib,limit,None)}),
     ))
 }
 
