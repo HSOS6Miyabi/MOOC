@@ -325,6 +325,35 @@ def main():
         api("student", "PATCH", edit_path, data={"images": []})
         check(read_comment()["body"] == "Edit retained attachment" and read_comment()["images"] == [], "empty images clears attachments and preserves body")
         sql(f"DELETE FROM comments WHERE id='{comment}'; DELETE FROM assets WHERE id IN ('{previous_asset}','{new_asset}'); UPDATE classes SET attachment_max_mib=NULL WHERE id='{classroom}'")
+        comment_ids = sorted(str(uuid.uuid4()) for _ in range(6))
+        try:
+            values = ",".join(f"('{cid}','{classroom}','{student}','class','page-{i}','2026-01-01 00:00:00+00',"
+                              + (f"'{comment_ids[0]}')" if i == 5 else "NULL)")
+                              for i, cid in enumerate(comment_ids))
+            sql("INSERT INTO comments(id,class_id,author_id,target_kind,body,created_at,parent_id) VALUES " + values)
+            latest = api("student", "GET", comment_path+"?newest=true&limit=2")
+            check([m["id"] for m in latest["items"]] == comment_ids[-2:][::-1] and latest["more"], "discussion starts with newest comments")
+            check(latest["items"][0]["parent"]["body"] == "page-0", "reply includes the parent outside the current page")
+            legacy = api("student", "GET", comment_path+"?offset=2&limit=2")
+            check([m["id"] for m in legacy["items"]] == comment_ids[2:4], "legacy ascending offset pagination is preserved")
+            from urllib.parse import urlencode
+            cursor_query = lambda cursor: comment_path+"?newest=true&limit=2&"+urlencode({"before_time": cursor["time"], "before_id": cursor["id"]})
+            cursor = latest["next_before"]
+            sql(f"DELETE FROM comments WHERE id='{cursor['id']}'")
+            middle = api("student", "GET", cursor_query(cursor))
+            check([m["id"] for m in middle["items"]] == comment_ids[2:4][::-1] and middle["more"], "cursor survives deletion of the last loaded comment")
+            oldest = api("student", "GET", cursor_query(middle["next_before"]))
+            check([m["id"] for m in oldest["items"]] == comment_ids[:2][::-1] and not oldest["more"] and oldest["next_before"] is None, "exact final page has no additional cursor")
+            api("student", "GET", comment_path+"?newest=true&before_id="+comment_ids[1], 400)
+            api("student", "PATCH", comment_path+"/"+comment_ids[0], data={"deleted": True})
+            single = api("student", "GET", comment_path+"?comment_id="+comment_ids[0])
+            check(len(single["items"]) == 1 and single["items"][0]["deleted"] and single["items"][0]["body"] == "", "individual comment refresh includes deletion state")
+            latest = api("student", "GET", comment_path+"?newest=true&limit=2")
+            check(latest["items"][0]["parent"]["deleted"] and latest["items"][0]["parent"]["body"] == "", "deleted parent quote excludes its original content")
+            api("student", "PATCH", comment_path+"/"+comment_ids[0], data={"deleted": False})
+            check(api("student", "GET", comment_path+"?comment_id="+comment_ids[0])["items"][0]["body"] == "page-0", "restored comment refresh includes original body")
+        finally:
+            sql("DELETE FROM comments WHERE id IN (" + ",".join("'"+cid+"'" for cid in comment_ids) + ")")
         audience = {"roles": ["student"], "departments": [department], "classes": [classroom]}
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "No audience", "audience": {}})
         api("admin", "POST", "/admin/announcements", 400, data={"title": "Invalid", "body": "Ambiguous audience", "audience": audience, "all_users": True})
