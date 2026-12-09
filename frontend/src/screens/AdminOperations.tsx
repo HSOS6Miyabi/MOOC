@@ -5,6 +5,7 @@ import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
 import {csv} from '../lib/export';
 import {allAdminRows,useAdminColumns,AdminSort,AdminPagination,AdminSortHeader,AdminPageSelect} from '../components/AdminTableTools';
+import './admin-job-actions.css';
 import {LatestRequest} from '../lib/latestRequest';
 import {RefreshCw} from 'lucide-react';
 import Modal from '../components/Modal';

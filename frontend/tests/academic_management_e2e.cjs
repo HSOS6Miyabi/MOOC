@@ -186,9 +186,25 @@ async function teacherFlow(page){
  const heading=await page.locator('.page-heading h1').boundingBox(),actions=await page.locator('.class-directory-actions').boundingBox();
  assert.ok(heading&&actions&&heading.width>=280&&actions.y>=heading.y+heading.height,'mobile class heading and management actions occupy separate rows');
  await page.setViewportSize({width:1440,height:900});
- await page.locator('.class-card').filter({hasText:className}).click();
- await tab(page,'成员与入班').click();
- await page.getByLabel('账号',{exact:true}).fill(user('student')+'\n'+user('excel-inline'));
+ const featureUrl=origin+'/api/v1/classes/'+source+'/features';
+ let releaseFeatures;
+ const pendingFeatures=new Promise(resolve=>{releaseFeatures=resolve;});
+ await page.route(featureUrl,async route=>{await pendingFeatures;await route.continue();});
+ const membersTab=tab(page,'成员与入班'),accounts=page.getByLabel('账号',{exact:true});
+ const names=user('student')+'\n'+user('excel-inline');
+ try{
+  const requested=page.waitForRequest(featureUrl);
+  await page.locator('.class-card').filter({hasText:className}).click();
+  await requested;
+  assert.equal(await membersTab.getAttribute('aria-selected'),'false');
+  await membersTab.click();
+  await accounts.fill(names);
+ }finally{releaseFeatures();}
+ await tab(page,'课程与资料').waitFor();
+ await page.unroute(featureUrl);
+ assert.equal(await membersTab.getAttribute('aria-selected'),'true');
+ assert.equal(new URL(page.url()).searchParams.get('tab'),'members');
+ assert.equal(await accounts.inputValue(),names);
  await button(page,'添加').click();await row(page,'教务测试学生').waitFor();
  await row(page,'Excel 内联字符串学生').waitFor();
  await api('teacher','/classes/'+source+'/members/bulk','POST',{rows:[{username:user('pending'),status:'pending'},{username:user('excel-shared'),status:'pending'}]});

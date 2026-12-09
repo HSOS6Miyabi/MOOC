@@ -1,0 +1,9 @@
+.admin-job-batch-toolbar .actions{flex-wrap:wrap}
+
+@media(max-width:760px){
+ .admin-job-batch-toolbar .actions{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:8px}
+ .admin-job-batch-toolbar .actions>label{min-width:0;margin:0}
+ .admin-job-batch-toolbar .actions select{width:100%;min-height:44px}
+ .admin-job-batch-toolbar .actions>button{min-height:44px;min-width:0;padding:9px 6px;font-size:13px;white-space:normal}
+ .admin-job-batch-toolbar .actions>button:first-child,.admin-job-batch-toolbar .actions>button:last-child{grid-column:1/-1}
+}

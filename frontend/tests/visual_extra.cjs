@@ -200,7 +200,35 @@ async function main(){
   await teacher.getByRole('button',{name:'复制链接'}).first().click();
   check('invitation copied to clipboard',await teacher.evaluate(async()=> (await navigator.clipboard.readText()).includes('/join/')));
   await snap(teacher,'05-invitations',teacher.getByRole('button',{name:'复制链接'}).first());
-  await tab(teacher,'作业与考试');await teacher.getByRole('button',{name:'创建作业、实验或考试'}).click();
+  await tab(teacher,'作业与考试');
+  const bankUrl=config.origin+'/api/v1/classes/'+ids.classId+'/questions';
+  const longId='java.util.concurrent.ConcurrentHashMap';
+  const imported=await teacher.request.post(bankUrl,{headers:{origin:config.origin},data:{
+   type:'single',prompt:'哪种集合可以安全地供多个线程同时读写？',points:1,answer:longId,
+   options:[{id:longId,text:'并发散列表'},{id:'B',text:'动态数组'},{id:'C',text:'双向链表'}]
+  }});
+  assert.ok(imported.ok(),'Question bank accepts the imported choice identifiers');
+  const bankId=(await imported.json()).id;
+  try{
+   await teacher.getByRole('button',{name:'创建作业、实验或考试'}).click();
+   await teacher.getByLabel('从题库添加').selectOption(bankId);
+   const importedEditor=teacher.locator('.question-editor').last();
+   const option=importedEditor.getByLabel('选项 '+longId,{exact:true});
+   for(const width of [320,390]){
+    await teacher.setViewportSize({width,height:720});
+    await geometry(teacher,'Imported choice editor at '+width+'px');
+    const bounds=await option.boundingBox();
+    check('long choice identifier leaves room for editing at '+width+'px',bounds&&bounds.width>=100&&bounds.x+bounds.width<=width);
+   }
+   await importedEditor.getByText('B',{exact:true}).click();
+   check('tapping the option identifier selects its answer',await importedEditor.getByLabel('B 正确答案').isChecked());
+   await option.focus();await teacher.keyboard.press('Tab');
+   check('keyboard reaches the option removal button',await option.locator('..').getByRole('button',{name:'移除',exact:true}).evaluate(button=>button===document.activeElement));
+   await importedEditor.getByRole('button',{name:'移除题目'}).click();
+  }finally{
+   await teacher.request.delete(bankUrl+'/'+bankId,{headers:{origin:config.origin}});
+   await teacher.setViewportSize({width:1440,height:900});
+  }
   const question=teacher.locator('.question-editor').first();
   await question.getByLabel('题目',{exact:true}).fill('以下哪些属于 Java 基本类型？');
   await question.getByLabel('题型').selectOption('multiple');
@@ -269,6 +297,22 @@ async function main(){
   await waitSource(source);
   editorPerformance.addElevenFilesMs=Math.round(performance.now()-switches);
   check('twelve Java files share one editor instance',await junit.locator('.code-tabs>div').count()===12&&await question.locator('.monaco-editor').count()===1&&await question.locator('.shared-code-editor').count()===1);
+  for(const width of [360,1440]){
+   await teacher.setViewportSize({width,height:width===360?720:900});
+   await geometry(teacher,'Java file tabs at '+width+'px');
+   if(width===360){
+    const remove=junit.getByRole('button',{name:'移除MainTest12.java',exact:true});
+    teacher.once('dialog',dialog=>dialog.accept());
+    await remove.focus();await teacher.keyboard.press('Enter');
+    check('removing the active Java file selects its neighbor',await junit.getByLabel('测试文件名').inputValue()==='MainTest11.java');
+    await junit.getByRole('button',{name:'撤销移除'}).click();
+    check('undo restores the active Java file',await junit.getByLabel('测试文件名').inputValue()==='MainTest12.java');
+   }
+   check('the active Java file is visible at '+width+'px',await junit.locator('.code-tabs').evaluate(strip=>{
+    const selected=strip.querySelector('[aria-pressed=true]').getBoundingClientRect(),bounds=strip.getBoundingClientRect();
+    return selected.left>=bounds.left-1&&selected.right<=bounds.right+1;
+   }));
+  }
   const switchStart=performance.now();
   await junit.getByRole('button',{name:'MainTest.java',exact:true}).click();
   await waitSource(source);

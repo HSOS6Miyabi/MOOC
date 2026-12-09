@@ -122,6 +122,14 @@ async function checkDelegatedScheduling(){
     check(await selector.isVisible(),'delegated management has a compact mobile navigation');
     await selector.selectOption('jobs');
     await queue.getByRole('button',{name:'详情',exact:true}).first().waitFor();
+    if(canWrite){
+     const batch=page.locator('.admin-job-batch-toolbar');
+     const select=await batch.getByRole('button',{name:'选择本页'}).boundingBox();
+     const clear=await batch.getByRole('button',{name:'取消选择'}).boundingBox();
+     const priority=await batch.getByLabel('批量优先级',{exact:true}).boundingBox();
+     const apply=await batch.getByRole('button',{name:'批量修改优先级'}).boundingBox();
+     check(select&&clear&&priority&&apply&&Math.abs(select.x-clear.x)<=1&&Math.abs(select.width-clear.width)<=1&&Math.abs(priority.y+priority.height-apply.y-apply.height)<=1,'delegated mobile batch selection and priority controls align');
+    }
     await selector.selectOption('scheduler');
     await row.getByRole('button',{name:'执行历史'}).waitFor();
     await capture(page,'delegated-navigation-'+String(canWrite));
@@ -449,7 +457,14 @@ async function main(){
  await scheduledRow.getByRole('button',{name:'暂停',exact:true}).waitFor();
  check(await tasks.getByRole('row').filter({hasText:'考试到期自动交卷'}).getByRole('button',{name:'暂停',exact:true}).count()===0,'protected automatic submission cannot be paused');
  await scheduledRow.getByRole('button',{name:'执行历史',exact:true}).click();
- await p.getByRole('dialog',{name:'执行历史'}).getByRole('button',{name:'关闭',exact:true}).click();
+ const taskHistory=p.getByRole('dialog',{name:'执行历史'});
+ await taskHistory.getByText('列设置',{exact:true}).click();
+ const finishedColumn=taskHistory.getByRole('checkbox',{name:'结束时间',exact:true});
+ await finishedColumn.uncheck();
+ check(await taskHistory.getByRole('columnheader',{name:'结束时间',exact:true}).count()===0,'task history column can be hidden from the dialog');
+ await taskHistory.getByRole('button',{name:'恢复默认列',exact:true}).click();
+ check(await finishedColumn.isChecked(),'task history column can be restored from the dialog');
+ await taskHistory.getByRole('button',{name:'关闭',exact:true}).click();
  await snap(p,'admin-scheduled-tasks');
  await p.setViewportSize({width:390,height:844});
  check(await tasks.locator('thead button:visible').count()===0,'mobile keyboard navigation skips clipped sort buttons');

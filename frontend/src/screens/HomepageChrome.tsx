@@ -57,7 +57,8 @@ export function HomepageHeader({branding,motion,reduced,onToggle}:{branding:Bran
   document.addEventListener('pointerdown',outside);document.addEventListener('keydown',key);window.addEventListener('hashchange',hash);
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',key);window.removeEventListener('hashchange',hash);};
  },[open]);
- return <header ref={header} className="landing-header landing-fixed-header" data-scrolled={scrolled}>
+ return <header ref={header} className="landing-header landing-fixed-header" data-scrolled={scrolled}
+  onBlur={event=>{if(open&&event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))setOpen(false);}}>
   <div className="landing-header-inner">
    <a href="#home" className="landing-brand" aria-label={branding.name+'首页'} onClick={()=>setOpen(false)}><BrandMark branding={branding}/></a>
    <nav className="landing-desktop-nav" aria-label="首页导航">{sections.slice(0,6).map(([id,label])=><a key={id} href={'#'+id} aria-current={current===id?'location':undefined} onClick={()=>setOpen(false)}>{label}</a>)}</nav>
