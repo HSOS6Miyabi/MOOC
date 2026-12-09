@@ -40,12 +40,11 @@ async fn reports(
     let user = auth::current(&app, &headers).await?;
     access(&app, &user, id).await?;
     // Read reports and job states from the same PostgreSQL statement snapshot.
-    let (reports, jobs): (Value, Value) =
-        sqlx::query_as(include_str!("quality_history.sql"))
-            .bind(id)
-            .bind(query.question_id.as_deref())
-            .fetch_one(&app.db)
-            .await?;
+    let (reports, jobs): (Value, Value) = sqlx::query_as(include_str!("quality_history.sql"))
+        .bind(id)
+        .bind(query.question_id.as_deref())
+        .fetch_one(&app.db)
+        .await?;
     let max_calls_cap = crate::settings::ai_runtime(&app)
         .await?
         .quality_max_calls_per_job;
