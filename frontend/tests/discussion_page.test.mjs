@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discussionQuery,mergeDiscussionAttachments,mergeDiscussionComments} from '../src/lib/discussionPage.ts';
+import {compareDiscussionComments,discussionQuery,mergeDiscussionAttachments,mergeDiscussionComments} from '../src/lib/discussionPage.ts';
 
 const row=(id,created_at,body=id)=>({id,created_at,body});
 
@@ -39,4 +39,11 @@ test('discussion query preserves precise cursor values and discussion context',(
 test('deduplicated uploads update existing attachments without duplicate identifiers',()=>{
  const first={id:'a',name:'first'},second={id:'b',name:'second'};
  assert.deepEqual(mergeDiscussionAttachments([first,second],[{id:'a',name:'updated'}]),[{id:'a',name:'updated'},second]);
+});
+
+test('newest refresh compares precise boundaries even when the boundary record disappears',()=>{
+ const boundary=row('b','2026-12-09T12:30:05.123456+00:00');
+ assert.ok(compareDiscussionComments(row('a','2026-12-09T12:30:05.123456Z'),boundary)<0);
+ assert.ok(compareDiscussionComments(row('a','2026-12-09T12:30:05.123457Z'),boundary)>0);
+ assert.equal(compareDiscussionComments(row('b','2026-12-09T21:30:05.123456+09:00'),boundary),0);
 });

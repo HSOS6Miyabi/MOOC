@@ -6,10 +6,14 @@ function microseconds(value:string):number{
  return Number(fraction.padEnd(6,'0').slice(3,6));
 }
 
+export function compareDiscussionComments(a:DatedComment,b:DatedComment):number{
+ return Date.parse(a.created_at)-Date.parse(b.created_at)||microseconds(a.created_at)-microseconds(b.created_at)||(a.id<b.id?-1:a.id>b.id?1:0);
+}
+
 export function mergeDiscussionComments<T extends DatedComment>(previous:T[],incoming:T[]):T[]{
  const byId=new Map(previous.map(comment=>[comment.id,comment]));
  for(const comment of incoming)byId.set(comment.id,comment);
- return [...byId.values()].sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)||microseconds(a.created_at)-microseconds(b.created_at)||(a.id<b.id?-1:a.id>b.id?1:0));
+ return [...byId.values()].sort(compareDiscussionComments);
 }
 
 export function discussionQuery(kind:string,itemId?:string,before?:DiscussionCursor,commentId?:string):string{
