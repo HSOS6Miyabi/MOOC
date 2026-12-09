@@ -3,6 +3,31 @@ class_scope AS MATERIALIZED (
     SELECT c.id,c.name,c.owner_id,c.archived,c.created_at FROM classes c
     WHERE ($3::uuid IS NULL OR c.id=$3) AND c.created_at<$2 AND c.deleted_at IS NULL
 ),
+attendance_period AS MATERIALIZED (
+    SELECT a.id,a.class_id,a.title,a.starts_at,a.ends_at,a.created_by
+    FROM attendance_sessions a JOIN class_scope c ON c.id=a.class_id
+    WHERE a.ends_at>=$1 AND a.ends_at<$2 AND a.ends_at<=now()
+),
+attendance_period_records AS MATERIALIZED (
+    SELECT a.id AS attendance_id,a.class_id,a.ends_at,r.user_id,r.present
+    FROM attendance_period a JOIN attendance_records r ON r.attendance_id=a.id
+),
+attendance_by_class AS (
+    SELECT class_id,count(*) AS expected,count(*) FILTER(WHERE present) AS present
+    FROM attendance_period_records GROUP BY class_id
+),
+attendance_by_student AS (
+    SELECT user_id,count(*) AS expected,count(*) FILTER(WHERE present) AS present
+    FROM attendance_period_records GROUP BY user_id
+),
+attendance_rows AS (
+    SELECT a.id,a.class_id,a.title,a.starts_at,a.ends_at,count(r.user_id) AS attendance_expected,
+        count(r.user_id) FILTER(WHERE r.present) AS attendance_present,
+        count(r.user_id) FILTER(WHERE NOT r.present) AS attendance_absent,
+        round(100.0*count(r.user_id) FILTER(WHERE r.present)/NULLIF(count(r.user_id),0),2) AS attendance_pct
+    FROM attendance_period a LEFT JOIN attendance_period_records r ON r.attendance_id=a.id
+    GROUP BY a.id,a.class_id,a.title,a.starts_at,a.ends_at
+),
 roster AS MATERIALIZED (
     SELECT m.class_id,m.user_id,m.role,m.joined_at,u.display_name,u.department,u.student_no
     FROM members m JOIN class_scope c ON c.id=m.class_id JOIN users u ON u.id=m.user_id
@@ -156,7 +181,10 @@ class_rows AS (
         COALESCE(a.submissions,0) AS submissions,COALESCE(a.graded,0) AS graded,
         COALESCE(a.passed,0) AS passed,COALESCE(ai.questions,0) AS ai_questions,
         COALESCE(d.comments,0) AS comments,COALESCE(al.alerts,0) AS alerts,
-        COALESCE(al.resolved_alerts,0) AS resolved_alerts
+        COALESCE(al.resolved_alerts,0) AS resolved_alerts,
+        COALESCE(at.expected,0) AS attendance_expected,COALESCE(at.present,0) AS attendance_present,
+        COALESCE(at.expected,0)-COALESCE(at.present,0) AS attendance_absent,
+        round(100.0*at.present/NULLIF(at.expected,0),2) AS attendance_pct
     FROM class_scope c JOIN users u ON u.id=c.owner_id
     LEFT JOIN roster_by_class r ON r.class_id=c.id
     LEFT JOIN resources_by_class re ON re.class_id=c.id
@@ -165,6 +193,7 @@ class_rows AS (
     LEFT JOIN ai_by_class ai ON ai.class_id=c.id
     LEFT JOIN discussion_by_class d ON d.class_id=c.id
     LEFT JOIN alerts_by_class al ON al.class_id=c.id
+    LEFT JOIN attendance_by_class at ON at.class_id=c.id
 ),
 students AS (
     SELECT user_id,display_name,student_no,department,count(DISTINCT class_id) AS classes
@@ -185,10 +214,14 @@ student_rows AS (
         COALESCE(l.active_seconds,0) AS active_seconds,COALESCE(l.active_days,0) AS active_days,
         COALESCE(l.completed_items,0) AS completed_items,COALESCE(a.submissions,0) AS submissions,
         COALESCE(a.graded,0) AS graded,a.average_score_pct,COALESCE(ai.ai_questions,0) AS ai_questions,
-        COALESCE(al.alerts,0) AS alerts
+        COALESCE(al.alerts,0) AS alerts,
+        COALESCE(at.expected,0) AS attendance_expected,COALESCE(at.present,0) AS attendance_present,
+        COALESCE(at.expected,0)-COALESCE(at.present,0) AS attendance_absent,
+        round(100.0*at.present/NULLIF(at.expected,0),2) AS attendance_pct
     FROM students s LEFT JOIN student_learning l ON l.user_id=s.user_id
     LEFT JOIN student_assessments a ON a.user_id=s.user_id LEFT JOIN student_ai ai ON ai.user_id=s.user_id
     LEFT JOIN student_alerts al ON al.student_id=s.user_id
+    LEFT JOIN attendance_by_student at ON at.user_id=s.user_id
 ),
 teachers AS (
     SELECT user_id,count(DISTINCT class_id) AS classes FROM (
@@ -201,7 +234,8 @@ teacher_rows AS (
         (SELECT count(*) FROM discussion d WHERE d.author_id=u.id) AS comments,
         (SELECT count(*) FROM audit_log a JOIN class_scope c ON c.id=a.class_id WHERE a.actor_id=u.id AND a.action='manual_grade' AND a.created_at>=$1 AND a.created_at<$2) AS grading_actions,
         (SELECT count(*) FROM interventions i WHERE i.actor_id=u.id AND i.action IN ('start','record','resolve','dismiss')) AS interventions,
-        (SELECT count(*) FROM teaching_drafts d JOIN class_scope c ON c.id=d.class_id WHERE d.author_id=u.id AND d.created_at>=$1 AND d.created_at<$2) AS teaching_drafts
+        (SELECT count(*) FROM teaching_drafts d JOIN class_scope c ON c.id=d.class_id WHERE d.author_id=u.id AND d.created_at>=$1 AND d.created_at<$2) AS teaching_drafts,
+        (SELECT count(*) FROM attendance_period a WHERE a.created_by=u.id) AS attendance_sessions
     FROM teachers t JOIN users u ON u.id=t.user_id
 ),
 resource_learning AS (
@@ -235,10 +269,18 @@ daily_learning AS (SELECT (created_at AT TIME ZONE $4::text)::date AS day,count(
 daily_submissions AS (SELECT (submitted_at AT TIME ZONE $4::text)::date AS day,count(*) AS submissions FROM ranked GROUP BY 1),
 daily_ai AS (SELECT (created_at AT TIME ZONE $4::text)::date AS day,count(*) AS questions FROM ai GROUP BY 1),
 daily_alerts AS (SELECT (opened_at AT TIME ZONE $4::text)::date AS day,count(*) AS alerts FROM alerts GROUP BY 1),
+daily_attendance AS (
+    SELECT (ends_at AT TIME ZONE $4::text)::date AS day,
+        count(*) AS expected,count(*) FILTER(WHERE present) AS present
+    FROM attendance_period_records GROUP BY 1
+),
 daily_rows AS (
     SELECT d.day,COALESCE(l.active_students,0) AS active_students,COALESCE(l.active_seconds,0) AS active_seconds,
-        COALESCE(s.submissions,0) AS submissions,COALESCE(a.questions,0) AS ai_questions,COALESCE(al.alerts,0) AS alerts
-    FROM days d LEFT JOIN daily_learning l USING(day) LEFT JOIN daily_submissions s USING(day) LEFT JOIN daily_ai a USING(day) LEFT JOIN daily_alerts al USING(day)
+        COALESCE(s.submissions,0) AS submissions,COALESCE(a.questions,0) AS ai_questions,COALESCE(al.alerts,0) AS alerts,
+        COALESCE(at.expected,0) AS attendance_expected,COALESCE(at.present,0) AS attendance_present,
+        COALESCE(at.expected,0)-COALESCE(at.present,0) AS attendance_absent,
+        round(100.0*at.present/NULLIF(at.expected,0),2) AS attendance_pct
+    FROM days d LEFT JOIN daily_learning l USING(day) LEFT JOIN daily_submissions s USING(day) LEFT JOIN daily_ai a USING(day) LEFT JOIN daily_alerts al USING(day) LEFT JOIN daily_attendance at USING(day)
 )
 SELECT jsonb_build_object(
     'scope_name',CASE WHEN $3::uuid IS NULL THEN '全校' ELSE (SELECT name FROM classes WHERE id=$3) END,
@@ -247,6 +289,11 @@ SELECT jsonb_build_object(
         'students',(SELECT count(*) FROM students),'teachers',(SELECT count(*) FROM teachers),
         'new_enrollments',(SELECT count(*) FROM roster WHERE role='student' AND joined_at>=$1),
         'active_students',(SELECT count(DISTINCT user_id) FROM learning),
+        'attendance_sessions',(SELECT count(*) FROM attendance_period),
+        'attendance_expected',(SELECT count(*) FROM attendance_period_records),
+        'attendance_present',(SELECT count(*) FROM attendance_period_records WHERE present),
+        'attendance_absent',(SELECT count(*) FROM attendance_period_records WHERE NOT present),
+        'attendance_pct',(SELECT round(100.0*count(*) FILTER(WHERE present)/NULLIF(count(*),0),2) FROM attendance_period_records),
         'active_seconds',(SELECT COALESCE(sum(seconds),0) FROM learning),
         'learning_events',(SELECT count(*) FROM learning),
         'completed_items',(SELECT count(DISTINCT (class_id,user_id,item_id,revision)) FROM learning WHERE completed),
@@ -266,9 +313,18 @@ SELECT jsonb_build_object(
     'departments',COALESCE((SELECT jsonb_agg(to_jsonb(d) ORDER BY department) FROM (
         SELECT COALESCE(NULLIF(department,''),'未设置') AS department,count(*) AS students,
             count(*) FILTER(WHERE active_days>0) AS active_students,sum(active_seconds) AS active_seconds,
-            sum(submissions) AS submissions,round(avg(average_score_pct),2) AS average_student_score_pct,sum(alerts) AS alerts
+            sum(submissions) AS submissions,round(avg(average_score_pct),2) AS average_student_score_pct,sum(alerts) AS alerts,
+            sum(attendance_expected) AS attendance_expected,sum(attendance_present) AS attendance_present,
+            sum(attendance_absent) AS attendance_absent,
+            round(100.0*sum(attendance_present)/NULLIF(sum(attendance_expected),0),2) AS attendance_pct
         FROM student_rows GROUP BY COALESCE(NULLIF(department,''),'未设置')
     ) d),'[]'::jsonb),
+    'attendance',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.ends_at,a.id) FROM attendance_rows a),'[]'::jsonb),
+    'attendance_students',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+        'user_id',u.id,'display_name',u.display_name,'student_no',u.student_no,'department',u.department,
+        'attendance_expected',a.expected,'attendance_present',a.present,'attendance_absent',a.expected-a.present,
+        'attendance_pct',round(100.0*a.present/NULLIF(a.expected,0),2)) ORDER BY u.display_name,u.id)
+        FROM attendance_by_student a JOIN users u ON u.id=a.user_id),'[]'::jsonb),
     'resources',COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.collection_name,r.title,r.class_id,r.item_id) FROM resource_rows r),'[]'::jsonb),
     'assessments',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.mode,a.title,a.id) FROM assessment_rows a),'[]'::jsonb),
     'question_statistics',COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY q.title,q.question_id) FROM question_rows q),'[]'::jsonb),
@@ -338,6 +394,7 @@ SELECT jsonb_build_object(
         '学习时长来自已接受的学习事件；完成数按学生、内容及修订去重。当前完成率采用报表生成时的学习进度，仅统计已发布且已开放的资源。',
         '区间提交率以报表中的在册学生为分母；历史成员变化可能影响此比例。题目满分率依据已评分作答计算。',
         '成绩按考核的最高分或最近提交策略选取区间内有效提交，并按该次试卷满分换算百分制，60 分为统计及格标准。',
+        '考勤按结束时间归入报告区间，应到人数采用考勤创建时的学生名单；当前在册学生表与历史考勤名单可能不同，无应到记录时出勤率为空。',
         'AI 会话和实际模型请求分别统计。Token 用量采用模型实际返回值，单独列出用量未知的请求。'
     )
 );
