@@ -6,11 +6,11 @@ import {LatestRequest} from '../lib/latestRequest';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import Modal from './Modal';
 import {Paperclip,MessageCircle,Pencil,Reply,RotateCcw,Trash2,X} from 'lucide-react';
-import {request,upload,type Asset} from '../lib/api';
+import {ApiError,request,upload,type Asset} from '../lib/api';
 import {ErrorMessage,Empty} from './ui';
 
 type Comment={id:string;author_id:string;author_name:string;author_username?:string|null;author_avatar_asset_id?:string|null;parent_id:string|null;body:string;deleted:boolean;purged?:boolean;created_at:string;images:Asset[]};
-type PendingImage={id:string;file:File;progress:number;uploading:boolean;error:string;lossless:boolean;phase:'compressing'|'checking'|'uploading'|'processing'};
+type PendingImage={id:string;file:File;asset?:Asset;progress:number;uploading:boolean;error:string;lossless:boolean;phase:'compressing'|'checking'|'uploading'|'processing'};
 
 type DiscussionDraft={body:string;images:Asset[];reply:Comment|null;editing:Comment|null;editBody:string};
 function readDraft(key:string):DiscussionDraft{
@@ -101,22 +101,28 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   const controller=new AbortController();
   uploads.set(item.id,controller);
   const current=()=>active.current&&uploads.get(item.id)===controller&&!controller.signal.aborted;
-  updatePending(item.id,{progress:0,uploading:true,error:'',phase:'uploading'});
+  updatePending(item.id,{progress:0,uploading:true,error:'',phase:item.asset?'processing':'uploading'});
+  let asset=item.asset;
   try{
-   let asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,attachmentLimit??undefined,classId,phase=>{if(current())updatePending(item.id,{phase,progress:0});});
-   if(current()&&asset.state==='processing')updatePending(item.id,{phase:'processing',progress:100});
+   if(!asset)asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,attachmentLimit??undefined,classId,phase=>{if(current())updatePending(item.id,{phase,progress:0});});
+   if(!current())return;
+   if(asset.state==='processing')updatePending(item.id,{asset,phase:'processing',progress:100});
    for(let attempt=0;asset.state==='processing'&&attempt<120;attempt++){
     await new Promise(resolve=>setTimeout(resolve,1000));
     controller.signal.throwIfAborted();
     asset={...asset,...await request<Asset>(`/assets/${asset.id}/metadata`,'GET',undefined,controller.signal)};
    }
+   if(asset.state==='failed')throw new Error('附件处理失败，请检查文件后重试。');
    if(asset.state!=='ready')throw new Error('附件尚未处理完成，请稍后重试。');
-   asset={...asset,name:asset.name||item.file.name};
+   const attachment={...asset,name:asset.name||item.file.name};
    if(!current())return;
-   setImages(old=>[...old,asset]);
+   setImages(old=>[...old,attachment]);
    setPending(old=>old.filter(value=>value.id!==item.id));
   }catch(e){
-   if(current())updatePending(item.id,{uploading:false,error:(e as Error).message||'附件上传失败'});
+   if(current()){
+    const available=asset?.state==='processing'&&!(e instanceof ApiError&&[403,404,410].includes(e.status));
+    updatePending(item.id,{asset:available?asset:undefined,uploading:false,error:(e as Error).message||'附件上传失败'});
+   }
   }finally{if(uploads.get(item.id)===controller)uploads.delete(item.id);}
  }
  function removePending(id:string){

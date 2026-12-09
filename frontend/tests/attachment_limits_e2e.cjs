@@ -110,10 +110,27 @@ async function main(){
   await rejected.getByText('附件不能超过 2 MiB。',{exact:true}).waitFor();
   assert(await composer.getByRole('button',{name:'等待附件上传',exact:true}).isDisabled());
   await rejected.getByRole('button',{name:'移除'+large.name,exact:true}).click();
-  await picker.setInputFiles([png,{name:filename,mimeType:'text/plain',buffer:Buffer.alloc(512,65)},{name:'discussion-video.webm',mimeType:'video/webm',buffer:fs.readFileSync(video)}]);
+  const metadataRoute=/\/api\/v1\/assets\/[^/]+\/metadata$/;
+  let uploadedVideo;
+  const interruptStatus=async route=>{
+   const response=await route.fetch();
+   const asset=response.ok()?await response.json():null;
+   if(!uploadedVideo&&asset?.name==='discussion-video.webm'){
+    uploadedVideo=asset.id;
+    await route.fulfill({status:503,json:{error:'暂时无法读取附件状态。'}});
+   }else await route.fulfill({response});
+  };
+  await student.route(metadataRoute,interruptStatus);
+  try{
+   await picker.setInputFiles([png,{name:filename,mimeType:'text/plain',buffer:Buffer.alloc(512,65)},{name:'discussion-video.webm',mimeType:'video/webm',buffer:fs.readFileSync(video)}]);
+   const pendingVideo=composer.locator('.pending-image').filter({hasText:'discussion-video.webm'});
+   await pendingVideo.getByRole('button',{name:'重试',exact:true}).click({timeout:120000});
+   const attachedVideo=composer.locator('a').filter({hasText:'discussion-video.webm'});
+   await attachedVideo.waitFor({timeout:120000});
+   assert.equal(await attachedVideo.getAttribute('href'),'/api/v1/assets/'+uploadedVideo);
+  }finally{await student.unroute(metadataRoute,interruptStatus);}
   await composer.locator('img[alt="待发布图片"]').waitFor({timeout:120000});
   await composer.locator('a').filter({hasText:filename}).waitFor({timeout:120000});
-  await composer.locator('a').filter({hasText:'discussion-video.webm'}).waitFor({timeout:120000});
   await composer.locator('.pending-image').first().waitFor({state:'detached',timeout:120000});
   await composer.getByLabel('讨论内容').fill('附件格式和大小验证 '+suffix);
   await capture(student,composer,'attachment-discussion-compose-desktop');
