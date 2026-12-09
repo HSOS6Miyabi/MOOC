@@ -11,6 +11,7 @@ const db=process.env.DATABASE_URL;
 const ids=Object.fromEntries(['teacher','alpha','zulu','class'].map(k=>[k,randomUUID()]));
 const tokens=Object.fromEntries(['teacher','alpha','zulu'].map(k=>[k,randomUUID()]));
 const prefix='attendance-ui-'+randomUUID().slice(0,8);
+const extraStudents=Array.from({length:51},(_,i)=>({id:randomUUID(),name:'Page student '+String(i+1).padStart(3,'0'),no:'P'+String(i+1).padStart(3,'0')}));
 const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq','-c',statement],{encoding:'utf8'}).trim();
 const endpoint='/classes/'+ids.class+'/attendance';
 const errors=[];
@@ -50,14 +51,28 @@ async function api(role,path,method='GET',body){
  const res=await fetch(origin+'/api/v1'+path,{method,headers:{cookie:'smartcourse_session='+tokens[role],origin,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
  const result=await res.json();assert.ok(res.ok,method+' '+path+' '+JSON.stringify(result));return result;
 }
-async function pageFor(role,mobile=false){
+async function pageFor(role,mobile=false,slowList=false){
  const context=await browser.newContext(mobile?{viewport:{width:390,height:844},isMobile:true,hasTouch:true,geolocation:{latitude:35,longitude:139,accuracy:12},permissions:['geolocation']}:{viewport:{width:1440,height:900}});
  await context.addCookies([{name:'smartcourse_session',value:tokens[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
  const page=await context.newPage();page.setDefaultTimeout(25000);
  page.on('pageerror',error=>errors.push(error.message));
  page.on('dialog',dialog=>void dialog.accept());
+ let reads=0;
+ const listUrl=origin+'/api/v1'+endpoint;
+ if(slowList)await page.route(listUrl,async route=>{
+  if(++reads===1){
+   const response=await route.fetch();
+   await new Promise(resolve=>setTimeout(resolve,6200));
+   await route.fulfill({response});
+  }else await route.continue();
+ });
  await page.goto(origin+'/?class='+ids.class+'&tab=attendance');await page.locator('.shell').waitFor();
  await page.getByRole('heading',{name:'课程考勤',exact:true}).waitFor();
+ if(slowList){
+  await page.getByText('暂无考勤记录。',{exact:true}).waitFor();
+  assert.equal(reads,1,'initial read must not be aborted by the periodic refresh');
+  await page.unroute(listUrl);
+ }
  return {page,context};
 }
 function setup(){
@@ -71,7 +86,7 @@ function setup(){
       INSERT INTO members(class_id,user_id,role) VALUES('${ids.class}','${ids.teacher}','teacher'),('${ids.class}','${ids.alpha}','student'),('${ids.class}','${ids.zulu}','student');`);
 }
 function cleanup(){
- const users=['teacher','alpha','zulu'].map(k=>"'"+ids[k]+"'").join(',');
+ const users=[ids.teacher,ids.alpha,ids.zulu,...extraStudents.map(s=>s.id)].map(id=>"'"+id+"'").join(',');
  sql(`DELETE FROM audit_log WHERE class_id='${ids.class}' OR actor_id IN (${users});
       DELETE FROM attendance_sessions WHERE class_id='${ids.class}';
       DELETE FROM members WHERE class_id='${ids.class}';
@@ -82,7 +97,7 @@ function cleanup(){
 (async()=>{
  try{
   setup();const campusIp=await startCampus();browser=await chromium.launch({headless:true});
-  const teacher=await pageFor('teacher');
+  const teacher=await pageFor('teacher',false,true);
   const page=teacher.page;
   await page.getByRole('button',{name:'新建考勤',exact:true}).click();
   await page.getByLabel('考勤名称',{exact:true}).fill('课堂考勤 01');
@@ -102,8 +117,17 @@ function cleanup(){
   await roster.getByRole('button',{name:'将 Zulu 设置为缺勤',exact:true}).click();
   assert.match(await body.locator('tr').filter({hasText:'Zulu'}).innerText(),/缺勤/);
   await toggle.check();
+  const manualBefore=(await api('teacher',endpoint)).items.find(a=>a.title==='课堂考勤 01');
+  const manualUrl=origin+'/api/v1'+endpoint+'/'+manualBefore.id;
+  await page.route(manualUrl,route=>route.request().method()==='GET'?route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'暂时无法读取名单'})}):route.continue());
   await page.getByRole('button',{name:'批量保存出勤状态',exact:true}).click();
   await page.getByText('出勤状态已保存。',{exact:true}).waitFor();
+  await page.getByRole('alert').filter({hasText:'修改已保存，但未能刷新考勤名单'}).waitFor();
+  await page.unroute(manualUrl);
+  const manualRow=page.getByRole('row').filter({hasText:'课堂考勤 01'});
+  await manualRow.getByText('1 / 2',{exact:true}).waitFor();
+  await manualRow.getByRole('button',{name:'管理',exact:true}).click();
+  await roster.waitFor();
   const manual=(await api('teacher',endpoint)).items.find(a=>a.title==='课堂考勤 01');
   assert.equal(manual.present_count,1);
   const manualDetail=await api('teacher',endpoint+'/'+manual.id);
@@ -203,6 +227,60 @@ function cleanup(){
   await screenshot(page,'11-statistics-desktop',page.getByRole('heading',{name:'考勤统计',exact:true}));
   await page.setViewportSize({width:360,height:800});
   await screenshot(page,'12-statistics-mobile',page.getByRole('heading',{name:'考勤统计',exact:true}));
+  sql("INSERT INTO users(id,username,display_name,platform_role,student_no) VALUES "+extraStudents.map(s=>`('${s.id}','${prefix}-${s.no}','${s.name}','student','${s.no}')`).join(',')+
+      "; INSERT INTO members(class_id,user_id,role) VALUES "+extraStudents.map(s=>`('${ids.class}','${s.id}','student')`).join(','));
+  const start=new Date(Date.now()-60000).toISOString(),end=new Date(Date.now()+3600000).toISOString();
+  const large=await api('teacher',endpoint,'POST',{title:'大班考勤',starts_at:start,ends_at:end,code_enabled:false,location_enabled:false,network_enabled:false});
+  await page.getByRole('tab',{name:'考勤',exact:true}).click();
+  await page.getByRole('row').filter({hasText:'大班考勤'}).getByRole('button',{name:'管理',exact:true}).click();
+  const largeRoster=page.getByRole('region',{name:'学生考勤名单'});
+  const pagination=page.getByRole('navigation',{name:'学生考勤名单分页'});
+  const rows=largeRoster.locator('tbody tr');
+  await pagination.getByText('1 / 2 页 · 53 条',{exact:true}).waitFor();
+  assert.equal(await rows.count(),50);
+  await pagination.getByRole('button',{name:'下一页'}).click();
+  await pagination.getByText('2 / 2 页 · 53 条',{exact:true}).waitFor();
+  assert.equal(await rows.count(),3);
+  const search=page.getByRole('textbox',{name:'搜索学生',exact:true});
+  await search.fill('Page student 051');
+  await rows.filter({hasText:'Page student 051'}).waitFor();
+  assert.equal(await rows.count(),1);
+  await search.fill('');
+  await pagination.getByText('1 / 2 页 · 53 条',{exact:true}).waitFor();
+  await pagination.getByRole('button',{name:'下一页'}).click();
+  const pageLayout=await pagination.evaluate(el=>{
+   const [previous,next]=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
+   return {topDifference:Math.abs(previous.top-next.top),widthDifference:Math.abs(previous.width-next.width),overflow:el.scrollWidth>el.clientWidth+1};
+  });
+  assert.ok(pageLayout.topDifference<=1&&pageLayout.widthDifference<=1&&!pageLayout.overflow,'mobile pagination controls align');
+  await screenshot(page,'13-large-roster-pagination-mobile',pagination);
+  await page.getByRole('button',{name:'全部出勤',exact:true}).click();
+  await page.getByText('待保存 53 项修改',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'批量保存出勤状态',exact:true}).click();
+  await page.getByText('出勤状态已保存。',{exact:true}).waitFor();
+  const largeDetail=await api('teacher',endpoint+'/'+large.id);
+  assert.equal(largeDetail.items.length,53);
+  assert.ok(largeDetail.items.every(s=>s.present));
+  const lastStudent=extraStudents.at(-1);
+  const target=largeDetail.items.find(s=>s.id===lastStudent.id);
+  const largeUrl=origin+'/api/v1'+endpoint+'/'+large.id;
+  let detailReads=0,releaseRead;
+  const updated=new Promise(resolve=>{releaseRead=resolve;});
+  await page.route(largeUrl,async route=>{
+   if(++detailReads===1){
+    await updated;
+    const response=await route.fetch();
+    await new Promise(resolve=>setTimeout(resolve,6200));
+    await route.fulfill({response});
+   }else await route.continue();
+  });
+  try{
+   assert.equal(await largeRoster.getByRole('switch',{name:lastStudent.name+'出勤',exact:true}).isChecked(),true);
+   await api('teacher',endpoint+'/'+large.id+'/records','POST',{rows:[{user_id:target.id,present:false,version:target.version}]});
+  }finally{releaseRead();}
+  await page.waitForFunction(label=>[...document.querySelectorAll('input[role=switch]')].some(input=>input.getAttribute('aria-label')===label&&!input.checked),lastStudent.name+'出勤');
+  assert.equal(detailReads,1,'slow roster read must complete before another automatic request');
+  await page.unroute(largeUrl);
   await student.context.close();await teacher.context.close();
   assert.deepEqual(errors,[]);
   console.log('PASS attendance teacher switches, sorting, mobile automatic code submission, geolocation and statistics');

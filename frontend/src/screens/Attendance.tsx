@@ -29,30 +29,38 @@ const phaseOrder=(a:Activity,now:number)=>now<Date.parse(a.starts_at)?0:now>=Dat
 const percent=(p:number|null|undefined)=>p==null?'—':p.toFixed(1)+'%';
 const hasOwn=(o:object,k:string)=>Object.prototype.hasOwnProperty.call(o,k);
 
+const attendanceCollator=new Intl.Collator('zh-CN',{numeric:true});
+const attendancePageSize=50;
 function compare(x:SortValue,y:SortValue){
  if(x==null)return y==null?0:1;
  if(y==null)return -1;
  if(typeof x==='number'&&typeof y==='number')return x-y;
  if(typeof x==='boolean'&&typeof y==='boolean')return Number(x)-Number(y);
- return String(x).localeCompare(String(y),'zh-CN',{numeric:true});
+ return attendanceCollator.compare(String(x),String(y));
 }
 function Status({children,tone='neutral'}:{children:ReactNode;tone?:'neutral'|'active'|'present'|'absent'}){
  return <span className={'attendance-status attendance-status-'+tone}>{children}</span>;
 }
 function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label}:{rows:T[];columns:Column<T>[];sort:Sort;onSort:(s:Sort)=>void;label:string}){
+ const [page,setPage]=useState(1);
  const sortable=columns.filter(c=>c.value);
+ const changeSort=(value:Sort)=>{setPage(1);onSort(value);};
  const ordered=useMemo(()=>{
   const column=columns.find(c=>c.key===sort.key);
   if(!column?.value)return rows;
   const value=column.value;
-  return [...rows].sort((a,b)=>{const x=value(a),y=value(b),result=compare(x,y);return x==null||y==null?result:(sort.desc?-result:result);});
+  return rows.map(row=>({row,key:value(row)})).sort((a,b)=>{const result=compare(a.key,b.key);return a.key==null||b.key==null?result:(sort.desc?-result:result);}).map(entry=>entry.row);
  },[rows,columns,sort]);
+ const pages=Math.max(1,Math.ceil(ordered.length/attendancePageSize)),currentPage=Math.min(page,pages);
+ useEffect(()=>{if(page!==currentPage)setPage(currentPage);},[page,currentPage]);
+ const visible=ordered.slice((currentPage-1)*attendancePageSize,currentPage*attendancePageSize);
  return <>
-  <div className="attendance-mobile-sort"><label>排序方式<select aria-label={label+'排序方式'} value={sort.key} onChange={e=>onSort({key:e.target.value,desc:false})}>{sortable.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label><button type="button" className="secondary" aria-label={sort.desc?'改为升序':'改为降序'} onClick={()=>onSort({...sort,desc:!sort.desc})}>{sort.desc?'降序 ↓':'升序 ↑'}</button></div>
+  <div className="attendance-mobile-sort"><label>排序方式<select aria-label={label+'排序方式'} value={sort.key} onChange={e=>changeSort({key:e.target.value,desc:false})}>{sortable.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label><button type="button" className="secondary" aria-label={sort.desc?'改为升序':'改为降序'} onClick={()=>changeSort({...sort,desc:!sort.desc})}>{sort.desc?'降序 ↓':'升序 ↑'}</button></div>
   <div className="table-scroll attendance-table" tabIndex={0} role="region" aria-label={label}><table role="table">
-   <thead role="rowgroup"><tr role="row">{columns.map(c=><th key={c.key} role="columnheader" scope="col" aria-sort={c.value?(sort.key===c.key?(sort.desc?'descending':'ascending'):'none'):undefined}>{c.value?<button type="button" className="text-button attendance-sort" onClick={()=>onSort({key:c.key,desc:sort.key===c.key?!sort.desc:false})}>{c.label}{sort.key===c.key?(sort.desc?' ↓':' ↑'):''}</button>:c.label}</th>)}</tr></thead>
-   <tbody role="rowgroup">{ordered.map(row=><tr role="row" key={row.id}>{columns.map(c=><td role="cell" key={c.key} data-label={c.label} className={c.wide?'attendance-cell-wide':undefined}><span className="attendance-cell-label" aria-hidden="true">{c.label}</span>{c.render(row)}</td>)}</tr>)}</tbody>
+   <thead role="rowgroup"><tr role="row">{columns.map(c=><th key={c.key} role="columnheader" scope="col" aria-sort={c.value?(sort.key===c.key?(sort.desc?'descending':'ascending'):'none'):undefined}>{c.value?<button type="button" className="text-button attendance-sort" onClick={()=>changeSort({key:c.key,desc:sort.key===c.key?!sort.desc:false})}>{c.label}{sort.key===c.key?(sort.desc?' ↓':' ↑'):''}</button>:c.label}</th>)}</tr></thead>
+   <tbody role="rowgroup">{visible.map(row=><tr role="row" key={row.id}>{columns.map(c=><td role="cell" key={c.key} data-label={c.label} className={c.wide?'attendance-cell-wide':undefined}><span className="attendance-cell-label" aria-hidden="true">{c.label}</span>{c.render(row)}</td>)}</tr>)}</tbody>
   </table></div>
+  {pages>1&&<nav className="workspace-pagination attendance-pagination" aria-label={label+'分页'}><button type="button" className="secondary" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button><span aria-live="polite">{currentPage} / {pages} 页 · {ordered.length} 条</span><button type="button" className="secondary" disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></nav>}
  </>;
 }
 function position():Promise<Position>{
@@ -200,7 +208,7 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
 }
 
 export default function Attendance({classId,manage}:{classId:string;manage:boolean}){
- const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
+ const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[listError,setListError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
  const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),detailPoll=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null),networkRequest=useRef<AbortController|null>(null);
  const base=`/classes/${classId}/attendance` as const;
  const dirty=!!draft||Object.keys(changes).length>0;
@@ -208,31 +216,39 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  useNavigationProtection(dirty,'考勤页面有未保存的修改，是否放弃？',busy||studentBusy);
  const load=useCallback(async(initial=false)=>{
   listRequest.current?.abort();const c=new AbortController();listRequest.current=c;
-  if(initial){setLoading(true);setError('');}
+  if(initial){setLoading(true);setListError('');setError('');}
+  let timedOut=false;
+  const timeout=window.setTimeout(()=>{timedOut=true;c.abort();},30000);
   try{
    const result=await request<List>(base,'GET',undefined,c.signal);
-   if(!c.signal.aborted&&alive.current){setItems(result.items);setOffset(Date.parse(result.server_time)-Date.now());}
-  }catch(e){if(!c.signal.aborted&&alive.current&&initial)setError(manage?(e as Error).message:'暂时无法读取考勤，请重试。');}
-  finally{if(!c.signal.aborted&&alive.current)setLoading(false);}
+   if(!c.signal.aborted&&alive.current&&listRequest.current===c){setItems(result.items);setOffset(Date.parse(result.server_time)-Date.now());setListError('');}
+  }catch(e){
+   if(alive.current&&listRequest.current===c&&(!c.signal.aborted||timedOut))setListError(timedOut?'读取考勤超时，请重试。':manage?(e as Error).message:'暂时无法读取考勤，请重试。');
+  }finally{
+   window.clearTimeout(timeout);
+   if(listRequest.current===c){listRequest.current=null;if(alive.current)setLoading(false);}
+  }
  },[base,manage]);
  useEffect(()=>{
   alive.current=true;void load(true);
-  const timer=window.setInterval(()=>{if(!lock.current&&document.visibilityState==='visible')void load();},5000);
+  const timer=window.setInterval(()=>{if(!lock.current&&!listRequest.current&&document.visibilityState==='visible')void load();},5000);
   const ticker=window.setInterval(()=>setNow(Date.now()),1000);
-  return()=>{alive.current=false;listRequest.current?.abort();actionRequest.current?.abort();detailPoll.current?.abort();window.clearInterval(timer);window.clearInterval(ticker);};
+  return()=>{alive.current=false;listRequest.current?.abort();listRequest.current=null;actionRequest.current?.abort();detailPoll.current?.abort();detailPoll.current=null;window.clearInterval(timer);window.clearInterval(ticker);};
  },[load]);
  const hasDetail=!!detail,hasDraft=!!draft;
  useEffect(()=>{
   if(!manage||!selected||!hasDetail||hasDraft||dirty||busy)return;
   const timer=window.setInterval(async()=>{
-   if(lock.current||dirtyRef.current||document.visibilityState!=='visible')return;
-   detailPoll.current?.abort();const c=new AbortController();detailPoll.current=c;
+   if(lock.current||dirtyRef.current||detailPoll.current&&!detailPoll.current.signal.aborted||document.visibilityState!=='visible')return;
+   const c=new AbortController();detailPoll.current=c;
+   const timeout=window.setTimeout(()=>c.abort(),30000);
    try{
     const value=await request<Detail>(`${base}/${selected}`,'GET',undefined,c.signal);
-    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current){setDetail(previous=>previous?.attendance.id===selected?value:previous);setOffset(Date.parse(value.server_time)-Date.now());}
+    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current&&detailPoll.current===c){setDetail(previous=>previous?.attendance.id===selected?value:previous);setOffset(Date.parse(value.server_time)-Date.now());}
    }catch{/* The explicit refresh reports errors. */}
+   finally{window.clearTimeout(timeout);if(detailPoll.current===c)detailPoll.current=null;}
   },5000);
-  return()=>{window.clearInterval(timer);detailPoll.current?.abort();};
+  return()=>{window.clearInterval(timer);detailPoll.current?.abort();detailPoll.current=null;};
  },[base,manage,selected,hasDetail,hasDraft,dirty,busy]);
  const page=draft?(editing?'edit':'create'):selected?'detail':'list';
  const previousPage=useRef(page);
@@ -257,14 +273,14 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   if(manage)void run(signal=>fetchDetail(a.id,signal,true));else setSelected(a.id);
  }
  function create(){if(busy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setNotice('');setNetworkCheck({state:'checking'});}
- function setPresent(s:Student,present:boolean){
+ const setPresent=useCallback((s:Student,present:boolean)=>{
   detailPoll.current?.abort();
   setChanges(old=>{const next={...old};if(present===s.present)delete next[s.id];else next[s.id]=present;return next;});
- }
- function setAbsent(s:Student){
+ },[]);
+ const setAbsent=useCallback((s:Student)=>{
   detailPoll.current?.abort();
   setChanges(old=>({...old,[s.id]:false}));
- }
+ },[]);
  function setAll(present:boolean){
   detailPoll.current?.abort();
   setChanges(Object.fromEntries((detail?.items??[]).filter(s=>s.present!==present||!present&&s.source!=='manual').map(s=>[s.id,present])));
@@ -290,6 +306,15 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   void detectNetwork();
   return()=>networkRequest.current?.abort();
  },[manage,hasDraft,detectNetwork]);
+ async function refreshAfterMutation(id:string,signal:AbortSignal,notice:string,resetSearch=false){
+  try{await fetchDetail(id,signal,resetSearch);}
+  catch(e){
+   if(signal.aborted||!alive.current)return;
+   setSelected('');setDetail(null);setSearch('');
+   setError('修改已保存，但未能刷新考勤名单：'+(e as Error).message);
+  }
+  if(!signal.aborted&&alive.current){await load();if(!signal.aborted&&alive.current)setNotice(notice);}
+ }
  async function save(event:FormEvent){
   event.preventDefault();if(!draft)return;
   const value=draft;
@@ -303,7 +328,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
    const body={title:value.title.trim(),starts_at:starts.toISOString(),ends_at:ends.toISOString(),code_enabled:value.code_enabled,location_enabled:value.location_enabled,network_enabled:value.network_enabled,network_cidr:value.network_enabled?value.network_cidr.trim():null,latitude,longitude,version:editing?detail?.attendance.version:undefined};
    const result=editing?await request<{id:string}>(`${base}/${selected}`,'PATCH',body,signal):await request<{id:string}>(base,'POST',body,signal);
    if(signal.aborted||!alive.current)return;
-   setDraft(null);setEditing(false);await fetchDetail(result.id,signal,true);await load();setNotice('考勤已保存。');
+   setDraft(null);setEditing(false);await refreshAfterMutation(result.id,signal,'考勤已保存。',true);
   });
  }
  async function saveRecords(){
@@ -312,7 +337,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   await run(async signal=>{
    await request(`${base}/${selected}/records`,'POST',{rows},signal);
    if(signal.aborted||!alive.current)return;
-   setChanges({});await fetchDetail(selected,signal);await load();setNotice('出勤状态已保存。');
+   setChanges({});await refreshAfterMutation(selected,signal,'出勤状态已保存。');
   });
  }
  function refreshRoster(){if(discard())void run(signal=>fetchDetail(selected,signal));}
@@ -321,9 +346,15 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   await run(async signal=>{await request(`${base}/${selected}`,'DELETE',undefined,signal);if(signal.aborted||!alive.current)return;setDetail(null);setSelected('');setChanges({});setDraft(null);await load();setNotice('考勤已删除。');});
  }
  const studentActivity=items.find(a=>a.id===selected),current=detail?.attendance,serverNow=now+offset;
- const roster=(detail?.items??[]).filter(s=>[s.display_name,s.student_no,s.username].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
- const recordStatus=(s:Student)=>(changes[s.id]??s.present)?'出勤':hasOwn(changes,s.id)||s.source==='manual'||(current&&phase(current,serverNow)==='已结束')?'缺勤':'待考勤';
- const presentCount=(detail?.items??[]).filter(s=>recordStatus(s)==='出勤').length,absentCount=(detail?.items??[]).filter(s=>recordStatus(s)==='缺勤').length,unrecordedCount=(detail?.items.length??0)-presentCount-absentCount,pendingCount=Object.keys(changes).length;
+ const roster=useMemo(()=>{const keyword=search.trim().toLocaleLowerCase();return (detail?.items??[]).filter(s=>[s.display_name,s.student_no,s.username].join(' ').toLocaleLowerCase().includes(keyword));},[detail?.items,search]);
+ const closed=!!current&&phase(current,serverNow)==='已结束';
+ const recordStatus=useCallback((s:Student)=>(changes[s.id]??s.present)?'出勤':hasOwn(changes,s.id)||s.source==='manual'||closed?'缺勤':'待考勤',[changes,closed]);
+ const {presentCount,absentCount,unrecordedCount}=useMemo(()=>{
+  let presentCount=0,absentCount=0,unrecordedCount=0;
+  for(const student of detail?.items??[]){const status=recordStatus(student);if(status==='出勤')presentCount++;else if(status==='缺勤')absentCount++;else unrecordedCount++;}
+  return {presentCount,absentCount,unrecordedCount};
+ },[detail?.items,recordStatus]);
+ const pendingCount=Object.keys(changes).length;
  const studentResult=(a:Activity)=>a.present?'出勤':phase(a,serverNow)==='已结束'||a.source==='manual'?'缺勤':'待考勤';
  const listColumns:Column<Activity>[]=[
   {key:'title',label:'考勤名称',value:a=>a.title,wide:true,render:a=><strong>{a.title}</strong>},
@@ -334,17 +365,17 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   {key:'result',label:manage?'出勤人数':'我的结果',value:a=>manage?(a.present_count??0):a.present?2:studentResult(a)==='缺勤'?0:1,render:a=>manage?<strong>{a.present_count??0} / {a.expected??0}</strong>:<Status tone={a.present?'present':studentResult(a)==='缺勤'?'absent':'neutral'}>{studentResult(a)}</Status>},
   {key:'action',label:'操作',wide:true,render:a=><button type="button" className={manage||!a.can_submit?'secondary':'attendance-primary'} disabled={busy} onClick={()=>select(a)}>{manage?'管理':a.can_submit?'自主考勤':'查看'}</button>}
  ];
- const rosterColumns:Column<Student>[]=[
+ const rosterColumns=useMemo<Column<Student>[]>(()=>[
   {key:'display_name',label:'姓名',value:s=>s.display_name,wide:true,render:s=><strong>{s.display_name}</strong>},
   {key:'student_no',label:'学号',value:s=>s.student_no,render:s=>s.student_no||'—'},
   {key:'username',label:'账号',value:s=>s.username,render:s=>s.username},
   {key:'present',label:'出勤状态',value:s=>recordStatus(s)==='出勤'?2:recordStatus(s)==='待考勤'?1:0,render:s=><div className="attendance-record-state"><label className="attendance-switch"><input type="checkbox" role="switch" aria-label={s.display_name+'出勤'} disabled={busy} checked={changes[s.id]??s.present} onChange={e=>setPresent(s,e.target.checked)}/><span>{recordStatus(s)}</span></label>{recordStatus(s)==='待考勤'&&<button type="button" className="text-button attendance-state-action" aria-label={'将 '+s.display_name+' 设置为缺勤'} disabled={busy} onClick={()=>setAbsent(s)}>设为缺勤</button>}</div>},
   {key:'source',label:'来源',value:s=>hasOwn(changes,s.id)?'manual':s.source,render:s=>hasOwn(changes,s.id)?'教师设置（待保存）':sourceLabel(s.source)},
   {key:'updated_at',label:'更新时间',value:s=>s.updated_at?Date.parse(s.updated_at):null,wide:true,render:s=>formatDate(s.updated_at)}
- ];
+ ],[busy,changes,recordStatus,setPresent,setAbsent]);
  return <div className="attendance-screen" ref={screen}>
   {page!=='list'&&<div className="attendance-back"><button type="button" className="secondary" disabled={busy||studentBusy} onClick={back}><ArrowLeft size={16}/>返回考勤列表</button></div>}
-  <ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  <ErrorMessage message={error||listError}/>{notice&&<p className="notice" role="status">{notice}</p>}
   {page==='list'&&<Panel title="课程考勤" actions={<div className="actions"><button type="button" className="secondary" disabled={busy||loading} onClick={()=>void load(true)}><RefreshCw size={16}/>刷新</button>{manage&&<button type="button" disabled={busy} onClick={create}>新建考勤</button>}</div>}>
    {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>暂无考勤记录。</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表"/>}
   </Panel>}
@@ -372,8 +403,8 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
    {current.code_enabled&&<TeacherCode classId={classId} activity={current} offset={offset}/>}
    <Panel title="学生考勤名单">
     <div className="attendance-roster-tools"><label>搜索学生<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="姓名、学号或账号"/></label><div className="actions"><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(true)}>全部出勤</button><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(false)}>全部缺勤</button><button type="button" className="secondary" disabled={busy||dirty||!detail.items.length} onClick={()=>csv('考勤明细-'+current.title,['姓名','学号','账号','状态','来源','更新时间'],detail.items.map(s=>[s.display_name,s.student_no,s.username,recordStatus(s),sourceLabel(s.source),s.updated_at]))}>导出 CSV</button></div></div>
-    <p className="attendance-roster-hint muted">共 {detail.items.length} 名学生，当前显示 {roster.length} 名。批量设置适用于全部学生。</p>
-    {roster.length?<AttendanceTable rows={roster} columns={rosterColumns} sort={rosterSort} onSort={setRosterSort} label="学生考勤名单"/>:<Empty>没有符合条件的学生。</Empty>}
+    <p className="attendance-roster-hint muted">共 {detail.items.length} 名学生，符合搜索条件 {roster.length} 名。批量设置适用于全部学生。</p>
+    {roster.length?<AttendanceTable key={search.trim().toLocaleLowerCase()} rows={roster} columns={rosterColumns} sort={rosterSort} onSort={setRosterSort} label="学生考勤名单"/>:<Empty>没有符合条件的学生。</Empty>}
     <div className={'attendance-save-bar'+(pendingCount?' attendance-save-pending':'')}><span className="muted" role="status">{pendingCount?`待保存 ${pendingCount} 项修改`:'所有出勤状态已保存'}</span><div className="actions"><button type="button" className="secondary" disabled={busy||!pendingCount} onClick={()=>setChanges({})}>取消修改</button><button type="button" disabled={busy||!pendingCount} onClick={()=>void saveRecords()}>批量保存出勤状态</button></div></div>
    </Panel>
   </>}
