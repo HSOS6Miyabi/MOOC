@@ -1005,4 +1005,35 @@
     "help": "支持自定义；留空隐藏该项文字。",
     "max_length": 80
   }
+,
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_CODE_ROTATION_SECONDS",
+    "label": "动态码轮换周期（秒）",
+    "kind": "integer",
+    "default": 7,
+    "min": 5,
+    "max": 120,
+    "help": "新建考勤时采用此轮换周期，接受当前及上一周期的动态码。"
+  },
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_RADIUS_METERS",
+    "label": "考勤范围半径（米）",
+    "kind": "integer",
+    "default": 100,
+    "min": 10,
+    "max": 2000,
+    "help": "新建定位考勤时，学生位置与教师指定地点的距离不得超过此半径。"
+  },
+  {
+    "group": "attendance",
+    "key": "ATTENDANCE_MAX_ACCURACY_METERS",
+    "label": "允许的最大定位误差（米）",
+    "kind": "integer",
+    "default": 50,
+    "min": 5,
+    "max": 500,
+    "help": "新建定位考勤时，要求浏览器报告的位置精度满足此限制。"
+  }
 ]

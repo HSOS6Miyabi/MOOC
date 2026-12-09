@@ -31,6 +31,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/workspace/tasks", get(workspace_tasks))
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
+        .merge(crate::attendance::routes())
         .merge(crate::identity::routes())
         .merge(crate::teaching_reports::routes())
         .merge(crate::course_templates::routes())

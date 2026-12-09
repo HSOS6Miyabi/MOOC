@@ -18,6 +18,7 @@ const MODULES: &[(&str, &str, bool)] = &[
     ("knowledge", "课程知识库", true),
     ("discussion", "讨论", true),
     ("assessments", "作业、实验与考试", true),
+    ("attendance", "考勤", true),
     ("statistics", "学习与成绩统计", true),
     ("insights", "智慧学情", true),
     ("evaluation", "多主体评价", true),
@@ -175,6 +176,7 @@ fn classify(parts: &[&str]) -> Option<&'static str> {
         | ["admin", "collections", ..] => "content",
         ["classes", _, "knowledge" | "faq", ..] => "knowledge",
         ["classes", _, "comments", ..] => "discussion",
+        ["classes", _, "attendance", ..] => "attendance",
         ["assessments", _, "evaluation", ..] => "evaluation",
         ["classes", _, "assessments" | "questions" | "proctoring", ..]
         | ["assessments", ..]

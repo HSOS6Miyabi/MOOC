@@ -144,6 +144,13 @@ export type ApiPath =
   | "/classes/{class}/assistant"
   | "/classes/{class}/assistant-conversations"
   | "/classes/{class}/assistant-usage"
+  | "/classes/{class}/attendance"
+  | "/classes/{class}/attendance/{id}"
+  | "/classes/{class}/attendance/{id}/challenge"
+  | "/classes/{class}/attendance/{id}/code"
+  | "/classes/{class}/attendance/{id}/records"
+  | "/classes/{class}/attendance/{id}/submit"
+  | "/classes/{class}/attendance/summary"
   | "/classes/{class}/construction"
   | "/classes/{class}/dify"
   | "/classes/{class}/dify/test"
@@ -385,6 +392,13 @@ export interface ApiMethodMap {
   "/classes/{class}/assistant": "GET" | "PATCH";
   "/classes/{class}/assistant-conversations": "GET";
   "/classes/{class}/assistant-usage": "GET";
+  "/classes/{class}/attendance": "GET" | "POST";
+  "/classes/{class}/attendance/{id}": "GET" | "PATCH" | "DELETE";
+  "/classes/{class}/attendance/{id}/challenge": "POST";
+  "/classes/{class}/attendance/{id}/code": "GET";
+  "/classes/{class}/attendance/{id}/records": "POST";
+  "/classes/{class}/attendance/{id}/submit": "POST";
+  "/classes/{class}/attendance/summary": "GET";
   "/classes/{class}/construction": "GET" | "PATCH";
   "/classes/{class}/dify": "GET" | "PATCH";
   "/classes/{class}/dify/test": "POST";

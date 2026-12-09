@@ -3,6 +3,7 @@ mod ai_calls;
 mod ai_management;
 mod api;
 mod assessment;
+mod attendance;
 mod assets;
 mod assistant;
 mod assistant_management;

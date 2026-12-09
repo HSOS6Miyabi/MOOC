@@ -225,6 +225,7 @@ pub fn exposed(path: &str, role: &str) -> bool {
     matches!(role, "admin" | "teacher")
         && (!path.starts_with("/admin/") || role == "admin")
         && !path.starts_with("/auth/")
+        && !path.contains("/attendance")
         && !crate::mfa::route_is_mfa(path)
         && !path.starts_with("/admin/security/")
         && !path.starts_with("/avatars/")
