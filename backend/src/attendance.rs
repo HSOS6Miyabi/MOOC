@@ -610,7 +610,7 @@ async fn challenge(
     if attempt_count(&r, now) >= 5 {
         return Err(rate_limit());
     }
-    let session_id = live_session(&app, &headers, user.id).await?;
+    let session_id = live_session(&mut *tx, &headers, user.id).await?;
     let token = secret();
     let network_url = if a.network_enabled {
         let config = crate::runtime_settings::load_on(&mut *tx).await?;
@@ -664,11 +664,15 @@ fn location_valid(a: &Attendance, p: &Position, issued: DateTime<Utc>, now: Date
             if distance_m(lat, lon, p.latitude, p.longitude) <= f64::from(a.radius_m))
 }
 
-async fn live_session(app: &App, headers: &HeaderMap, user: Uuid) -> Result<Uuid> {
+async fn live_session<'e>(
+    executor: impl sqlx::Executor<'e, Database = Postgres>,
+    headers: &HeaderMap,
+    user: Uuid,
+) -> Result<Uuid> {
     sqlx::query_scalar("SELECT id FROM sessions WHERE token=$1 AND user_id=$2 AND expires_at>clock_timestamp()")
         .bind(auth::session_token(headers))
         .bind(user)
-        .fetch_optional(&app.db)
+        .fetch_optional(executor)
         .await?
         .ok_or_else(student_failure)
 }
@@ -680,7 +684,7 @@ async fn submit(
     Json(body): Json<Submission>,
 ) -> Result<Json<Value>> {
     let user = browser(&app, &headers, class, false).await?;
-    let session = live_session(&app, &headers, user.id).await?;
+    let session = live_session(&app.db, &headers, user.id).await?;
     Ok(Json(
         record_submission(&app, class, id, user.id, session, None, body).await?,
     ))

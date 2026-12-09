@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from 'react';
-import {ArrowLeft,CheckCircle2,RefreshCw,MapPin,Wifi} from 'lucide-react';
+import {ArrowLeft,CheckCircle2,RefreshCw,MapPin,Wifi,Maximize,Monitor,X} from 'lucide-react';
 import {request} from '../lib/api';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import {csv} from '../lib/export';
@@ -17,6 +17,7 @@ type Sort={key:string;desc:boolean};
 type SortValue=string|number|boolean|null|undefined;
 type Column<T>={key:string;label:string;value?:(row:T)=>SortValue;render:(row:T)=>ReactNode;wide?:boolean};
 const failure='考勤未通过，请重试或联系教师。';
+const networkFailure='无法连接考勤服务，请确认已连接校内网络后重试。';
 const formatDate=(s?:string|null)=>s?new Date(s).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';
 const sourceLabel=(s?:Activity['source'])=>s==='manual'?'教师设置':s==='self'?'自主考勤':'—';
 const localDate=(date:Date)=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19);
@@ -60,14 +61,30 @@ function position():Promise<Position>{
   navigator.geolocation.getCurrentPosition(p=>resolve({latitude:p.coords.latitude,longitude:p.coords.longitude,accuracy:p.coords.accuracy,observed_at:new Date(p.timestamp).toISOString()}),()=>reject(new Error('无法获取当前位置，请检查定位权限。')),{enableHighAccuracy:true,maximumAge:0,timeout:20000});
  });
 }
-async function networkProbe<T>(url:string,ticket:string,signal:AbortSignal):Promise<T>{
- const res=await fetch(url,{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket}),signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])});
- if(!res.ok)throw new Error('无法完成校内网络校验，请检查校内网络配置。');
- return res.json() as Promise<T>;
+class CampusUnavailable extends Error {}
+class CampusRejected extends Error {}
+async function campusRequest<T>(url:string,payload:object,signal:AbortSignal):Promise<T>{
+ const controller=new AbortController();
+ const abort=()=>controller.abort();
+ if(signal.aborted)abort();else signal.addEventListener('abort',abort,{once:true});
+ const timer=window.setTimeout(abort,3500);
+ try{
+  const res=await fetch(url,{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});
+  if(!res.ok)throw new CampusRejected('校内考勤接口未通过校验，请联系管理员检查配置。');
+  return await res.json() as T;
+ }catch(e){
+  if(!signal.aborted&&(controller.signal.aborted||e instanceof TypeError))throw new CampusUnavailable(networkFailure);
+  throw e;
+ }finally{window.clearTimeout(timer);signal.removeEventListener('abort',abort);}
 }
 function TeacherCode({classId,activity,offset}:{classId:string;activity:Activity;offset:number}){
  const [code,setCode]=useState(''),[error,setError]=useState(''),[expires,setExpires]=useState(0),[clock,setClock]=useState(Date.now());
  const clockOffset=useRef(offset);clockOffset.current=offset;
+ const [displayOpen,setDisplayOpen]=useState(false),display=useRef<HTMLDialogElement>(null),ownedFullscreen=useRef(false);
+ function closeFullscreen(){if(ownedFullscreen.current&&document.fullscreenElement===document.documentElement)void document.exitFullscreen().catch(()=>{});ownedFullscreen.current=false;}
+ useEffect(()=>()=>closeFullscreen(),[]);
+ function openDisplay(){setDisplayOpen(true);display.current?.showModal();}
+ function fullscreen(){if(document.fullscreenElement)return;void document.documentElement.requestFullscreen?.().then(()=>{if(display.current?.open)ownedFullscreen.current=true;else if(document.fullscreenElement===document.documentElement)void document.exitFullscreen().catch(()=>{});}).catch(()=>{});}
  const duration=(activity.rotation_seconds??7)*1000;
  useEffect(()=>{
   let timer:number|undefined,controller:AbortController|undefined,stopped=false;
@@ -94,16 +111,27 @@ function TeacherCode({classId,activity,offset}:{classId:string;activity:Activity
   setCode('');void refresh();
   return()=>{stopped=true;cancel();window.clearInterval(ticker);document.removeEventListener('visibilitychange',visibility);};
  },[classId,activity.id,activity.version,activity.starts_at,activity.ends_at]);
- const remaining=Math.max(0,expires-clock);
- return <Panel title="教师动态码"><div className="attendance-code-card">
+ const remaining=Math.max(0,expires-clock),status=phase(activity,clock+offset),shownCode=status==='进行中'&&remaining>0?code:'';
+ return <Panel title="教师动态码" actions={<button type="button" className="secondary" onClick={openDisplay}><Monitor size={16}/>大屏展示</button>}><div className="attendance-code-card">
   <p className="muted">请在课堂内展示动态码。</p>
-  <div className="attendance-code-display" aria-label="当前考勤动态码" aria-live="off">{(code||'····').split('').map((digit,i)=><span key={i}>{digit}</span>)}</div>
-  {code?<><progress className="attendance-code-progress" aria-label="动态码剩余时间" max={duration} value={Math.min(duration,remaining)}/><p className="attendance-countdown">{Math.ceil(remaining/1000)} 秒后轮换 <span className="muted">· 每 {activity.rotation_seconds} 秒更新</span></p></>:<p className="muted">考勤开放期间显示动态码。</p>}
+  <div className="attendance-code-display" aria-label="当前考勤动态码" aria-live="off">{(shownCode||'····').split('').map((digit,i)=><span key={i}>{digit}</span>)}</div>
+  {shownCode?<><progress className="attendance-code-progress" aria-label="动态码剩余时间" max={duration} value={Math.min(duration,remaining)}/><p className="attendance-countdown">{Math.ceil(remaining/1000)} 秒后轮换 <span className="muted">· 每 {activity.rotation_seconds} 秒更新</span></p></>:<p className="muted">考勤开放期间显示动态码。</p>}
   <ErrorMessage message={error}/>
- </div></Panel>;
+ </div>
+ <dialog ref={display} className="attendance-presentation" aria-labelledby="attendance-display-title" onClose={()=>{setDisplayOpen(false);closeFullscreen();}}>
+  {displayOpen&&<div className="attendance-presentation-inner">
+   <div className="attendance-presentation-toolbar"><span>课堂考勤</span><div><button type="button" className="secondary" onClick={fullscreen}><Maximize size={18}/>全屏显示</button><button type="button" className="secondary" onClick={()=>display.current?.close()}><X size={18}/>退出大屏</button></div></div>
+   <div className="attendance-presentation-content"><h2 id="attendance-display-title">{activity.title}</h2>
+    <p>{status==='未开始'?'考勤尚未开始':status==='已结束'?'考勤已结束':shownCode?'请打开课程考勤，输入下方四位数字。':'正在读取考勤码…'}</p>
+    <div className="attendance-presentation-code" aria-label="大屏考勤码">{(shownCode||'····').split('').map((digit,i)=><span key={i}>{digit}</span>)}</div>
+    {status==='进行中'&&<p className="attendance-presentation-footer">请在考勤截止前完成操作。</p>}
+   </div>
+  </div>}
+ </dialog>
+ </Panel>;
 }
 
-type Prepared={challenge:string;position?:Position};
+type Prepared={challenge:string;position?:Position;networkUrl?:string};
 function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:string;activity:Activity;onSuccess:()=>void;onBusyChange:(busy:boolean)=>void}){
  const [prepared,setPrepared]=useState<Prepared|null>(null),[digits,setDigits]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState(false);
  const lock=useRef(false),active=useRef(true),input=useRef<HTMLInputElement>(null),controller=useRef<AbortController|null>(null);
@@ -118,7 +146,14 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
  function success(){if(active.current){setDone(true);setPrepared(null);setDigits('');onSuccess();}}
  async function send(p:Prepared,code?:string,signal?:AbortSignal){
   if(document.visibilityState!=='visible')throw new Error(failure);
-  await request(`${endpoint}/submit`,'POST',{challenge:p.challenge,code,position:p.position},signal);
+  if(activity.network_enabled){
+   if(!p.networkUrl||!signal)throw new Error(failure);
+   const result=await campusRequest<{present:boolean}>(p.networkUrl,{ticket:p.challenge,code,position:p.position},signal);
+   if(!result.present)throw new Error(failure);
+  }else{
+   const result=await request<{present:boolean}>(`${endpoint}/submit`,'POST',{challenge:p.challenge,code,position:p.position},signal);
+   if(!result.present)throw new Error(failure);
+  }
   success();
  }
  async function prepare(){
@@ -129,14 +164,14 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
    if(c.signal.aborted||!active.current)return;
    if(value.present){success();return;}
    if(!value.challenge)throw new Error(failure);
-   if(activity.network_enabled){if(!value.network_url)throw new Error(failure);await networkProbe(value.network_url,value.challenge,c.signal);}
+   if(activity.network_enabled&&!value.network_url)throw new Error(failure);
    const p=activity.location_enabled?await position():undefined;
    if(c.signal.aborted||!active.current)return;
    if(document.visibilityState!=='visible')throw new Error(failure);
-   const next={challenge:value.challenge,position:p};
+   const next={challenge:value.challenge,position:p,networkUrl:value.network_url??undefined};
    if(activity.code_enabled){setPrepared(next);requestAnimationFrame(()=>input.current?.focus());}
    else await send(next,undefined,c.signal);
-  }catch{if(active.current&&!c.signal.aborted)setError(failure);}
+  }catch(e){if(active.current&&!c.signal.aborted)setError(e instanceof CampusUnavailable?networkFailure:failure);}
   finally{lock.current=false;if(active.current)setBusy(false);}
  }
  async function enter(value:string){
@@ -146,7 +181,7 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
   lock.current=true;setBusy(true);setError('');
   const c=new AbortController();controller.current=c;
   try{await send(prepared,next,c.signal);}
-  catch{if(active.current&&!c.signal.aborted){setError(failure);setPrepared(null);setDigits('');}}
+  catch(e){if(active.current&&!c.signal.aborted){setError(e instanceof CampusUnavailable?networkFailure:failure);setPrepared(null);setDigits('');}}
   finally{lock.current=false;if(active.current)setBusy(false);}
  }
  if(done||activity.present)return <Panel title={activity.title}><div className="attendance-success" role="status"><CheckCircle2 size={48} aria-hidden="true"/><h3>考勤成功，已记录出勤。</h3><p>考勤结果已保存。</p></div></Panel>;
@@ -165,8 +200,8 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
 }
 
 export default function Attendance({classId,manage}:{classId:string;manage:boolean}){
- const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[teacherIp,setTeacherIp]=useState(''),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
- const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),detailPoll=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null);
+ const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
+ const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),detailPoll=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null),networkRequest=useRef<AbortController|null>(null);
  const base=`/classes/${classId}/attendance` as const;
  const dirty=!!draft||Object.keys(changes).length>0;
  const dirtyRef=useRef(dirty);dirtyRef.current=dirty;
@@ -215,13 +250,13 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   setDetail(value);setSelected(id);setChanges({});setDraft(null);setEditing(false);setOffset(Date.parse(value.server_time)-Date.now());if(resetSearch)setSearch('');
  }
  function discard(){return !dirty||window.confirm('是否放弃当前未保存的考勤修改？');}
- function back(){if(busy||studentBusy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setDraft(null);setEditing(false);setSearch('');setError('');setNotice('');setTeacherIp('');void load();}
+ function back(){if(busy||studentBusy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setDraft(null);setEditing(false);setSearch('');setError('');setNotice('');setNetworkCheck({state:'checking'});void load();}
  function select(a:Activity){
   if(busy||!discard())return;
   setError('');setNotice('');
   if(manage)void run(signal=>fetchDetail(a.id,signal,true));else setSelected(a.id);
  }
- function create(){if(busy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setNotice('');setTeacherIp('');}
+ function create(){if(busy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setNotice('');setNetworkCheck({state:'checking'});}
  function setPresent(s:Student,present:boolean){
   detailPoll.current?.abort();
   setChanges(old=>{const next={...old};if(present===s.present)delete next[s.id];else next[s.id]=present;return next;});
@@ -230,16 +265,27 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   detailPoll.current?.abort();
   setChanges(Object.fromEntries((detail?.items??[]).filter(s=>s.present!==present||!present&&s.source!=='manual').map(s=>[s.id,present])));
  }
- function detectNetwork(overwrite=false){
-  void run(async signal=>{
-   const probe=await request<{url:string;ticket:string}>(`${base}/network-probe`,'POST',{},signal);
-   const result=await networkProbe<{ip:string;cidr:string}>(probe.url,probe.ticket,signal);
-   if(signal.aborted||!alive.current)return;
-   if(!result.ip||!result.cidr)throw new Error('未能读取教师当前 IP，请手动填写考勤网段。');
-   setTeacherIp(result.ip);
+ const detectNetwork=useCallback(async(overwrite=false)=>{
+  networkRequest.current?.abort();const c=new AbortController();networkRequest.current=c;
+  setNetworkCheck({state:'checking'});
+  try{
+   const probe=await request<{url:string;ticket:string}>(`${base}/network-probe`,'POST',{},c.signal);
+   const result=await campusRequest<{ip:string;cidr:string}>(probe.url,{ticket:probe.ticket},c.signal);
+   if(c.signal.aborted||!alive.current)return;
+   if(!result.ip||!result.cidr)throw new CampusRejected('校内考勤接口响应无效，请联系管理员。');
+   setNetworkCheck({state:'ready',ip:result.ip,cidr:result.cidr});
    setDraft(old=>old?.network_enabled?{...old,network_cidr:overwrite||!old.network_cidr.trim()?result.cidr:old.network_cidr}:old);
-  });
- }
+  }catch(e){
+   if(c.signal.aborted||!alive.current)return;
+   const reason=e instanceof CampusUnavailable?'无法连接校内考勤接口，请确认已连接校内网络，并联系管理员检查配置。':e instanceof SyntaxError?'校内考勤接口响应无效，请联系管理员。':(e as Error).message;
+   setNetworkCheck({state:'unavailable',reason:reason||'校内考勤接口不可用，请联系管理员。'});
+  }
+ },[base]);
+ useEffect(()=>{
+  if(!manage||!hasDraft)return;
+  void detectNetwork();
+  return()=>networkRequest.current?.abort();
+ },[manage,hasDraft,detectNetwork]);
  async function save(event:FormEvent){
   event.preventDefault();if(!draft)return;
   const value=draft;
@@ -248,6 +294,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
    if(!Number.isFinite(starts.getTime())||!Number.isFinite(ends.getTime())||ends<=starts)throw new Error('请选择有效的考勤时间。');
    const latitude=value.location_enabled?Number(value.latitude):null,longitude=value.location_enabled?Number(value.longitude):null;
    if(value.location_enabled&&(!value.latitude.trim()||!value.longitude.trim()||!Number.isFinite(latitude)||!Number.isFinite(longitude)))throw new Error('请设置考勤地点。');
+   if(value.network_enabled&&networkCheck.state!=='ready')throw new Error('校内考勤接口不可用，请重新检测或关闭该考勤方式。');
    if(value.network_enabled&&!value.network_cidr.trim())throw new Error('请填写考勤网段。');
    const body={title:value.title.trim(),starts_at:starts.toISOString(),ends_at:ends.toISOString(),code_enabled:value.code_enabled,location_enabled:value.location_enabled,network_enabled:value.network_enabled,network_cidr:value.network_enabled?value.network_cidr.trim():null,latitude,longitude,version:editing?detail?.attendance.version:undefined};
    const result=editing?await request<{id:string}>(`${base}/${selected}`,'PATCH',body,signal):await request<{id:string}>(base,'POST',body,signal);
@@ -303,14 +350,17 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
     <label className="attendance-method-option"><input type="checkbox" checked={draft.code_enabled} disabled={busy} onChange={e=>setDraft({...draft,code_enabled:e.target.checked})}/><span><strong>启用四位动态码</strong><small>学生输入教师显示的动态码。最长开放 12 小时。</small></span></label>
     <label className="attendance-method-option"><input type="checkbox" checked={draft.location_enabled} disabled={busy} onChange={e=>setDraft({...draft,location_enabled:e.target.checked})}/><span><strong>启用精确位置考勤</strong><small>学生需处于指定的考勤地点。</small></span></label>
     {draft.location_enabled&&<div className="attendance-location-settings"><p className="muted">获取教室位置或输入 WGS84 经纬度。</p><div className="form-grid"><label>纬度<input type="number" step="any" min={-90} max={90} required disabled={busy} value={draft.latitude} onChange={e=>setDraft({...draft,latitude:e.target.value})}/></label><label>经度<input type="number" step="any" min={-180} max={180} required disabled={busy} value={draft.longitude} onChange={e=>setDraft({...draft,longitude:e.target.value})}/></label></div><button type="button" className="secondary" disabled={busy} onClick={()=>void run(async signal=>{const p=await position();if(!signal.aborted&&alive.current)setDraft(old=>old?{...old,latitude:p.latitude.toFixed(6),longitude:p.longitude.toFixed(6)}:old);})}><MapPin size={16}/>使用当前位置</button></div>}
-    <label className="attendance-method-option"><input type="checkbox" checked={draft.network_enabled} disabled={busy} onChange={e=>{const enabled=e.target.checked;setDraft({...draft,network_enabled:enabled});setTeacherIp('');if(enabled&&!draft.network_cidr)detectNetwork();}}/><span><strong>启用校内网络考勤</strong><small>学生必须连接指定网段，同一 IP 在本项考勤中仅可使用一次。</small></span></label>
-    {draft.network_enabled&&<div className="attendance-location-settings"><label>考勤网段（CIDR）<input required disabled={busy} value={draft.network_cidr} placeholder="172.20.0.0/16" onChange={e=>setDraft({...draft,network_cidr:e.target.value})}/></label><div className="attendance-network-tools"><button type="button" className="secondary" disabled={busy} onClick={()=>detectNetwork(true)}><Wifi size={16}/>使用当前 IP</button>{teacherIp&&<span className="muted">当前 IP：<strong>{teacherIp}</strong></span>}</div></div>}
+    <div className={'attendance-network-option'+(networkCheck.state!=='ready'?' attendance-network-unavailable':'')}>
+     <label className="attendance-method-option"><input type="checkbox" aria-label="启用校内网络考勤" aria-describedby="attendance-network-status" checked={draft.network_enabled} disabled={busy||(!draft.network_enabled&&networkCheck.state!=='ready')} onChange={e=>{const enabled=e.target.checked;setDraft(old=>old?{...old,network_enabled:enabled,network_cidr:enabled?(old.network_cidr||networkCheck.cidr||''):old.network_cidr}:old);}}/><span><strong>启用校内网络考勤</strong><small>学生必须连接指定网段，同一 IP 在本项考勤中仅可使用一次。</small></span></label>
+     <div className="attendance-network-status" id="attendance-network-status" role="status"><span>{networkCheck.state==='checking'?'正在检测校内考勤接口…':networkCheck.state==='ready'?'校内考勤接口可用':networkCheck.reason}</span>{networkCheck.state!=='checking'&&<button type="button" className="text-button" disabled={busy} onClick={()=>void detectNetwork()}>重新检测</button>}</div>
+    </div>
+    {draft.network_enabled&&<div className="attendance-location-settings"><label>考勤网段（CIDR）<input required disabled={busy||networkCheck.state!=='ready'} value={draft.network_cidr} placeholder="172.20.0.0/16" onChange={e=>setDraft({...draft,network_cidr:e.target.value})}/></label><div className="attendance-network-tools"><button type="button" className="secondary" disabled={busy||networkCheck.state!=='ready'} onClick={()=>{if(networkCheck.cidr)setDraft(old=>old?{...old,network_cidr:networkCheck.cidr!}:old);}}><Wifi size={16}/>使用当前 IP</button>{networkCheck.ip&&<span className="muted">当前 IP：<strong>{networkCheck.ip}</strong></span>}</div></div>}
     {[draft.code_enabled,draft.location_enabled,draft.network_enabled].filter(Boolean).length>1&&<p className="attendance-method-note">学生须完成所有已启用的考勤方式。</p>}
    </div>
-   <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setDraft(null);setEditing(false);setError('');}}>取消</button><button type="submit" disabled={busy||!draft.title.trim()}>保存考勤</button></div>
+   <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setDraft(null);setEditing(false);setError('');}}>取消</button><button type="submit" disabled={busy||!draft.title.trim()||draft.network_enabled&&networkCheck.state!=='ready'}>保存考勤</button></div>
   </form></Panel>}
   {manage&&detail&&current&&!draft&&<>
-   <Panel title={current.title} actions={<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={refreshRoster}><RefreshCw size={15}/>刷新名单</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>{detailPoll.current?.abort();setDraft(editDraft(current));setEditing(true);setTeacherIp('');}}>编辑</button><button type="button" className="secondary attendance-delete" disabled={busy||dirty} onClick={()=>void remove()}>删除</button></div>}>
+   <Panel title={current.title} actions={<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={refreshRoster}><RefreshCw size={15}/>刷新名单</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>{detailPoll.current?.abort();setDraft(editDraft(current));setEditing(true);setNetworkCheck({state:'checking'});}}>编辑</button><button type="button" className="secondary attendance-delete" disabled={busy||dirty} onClick={()=>void remove()}>删除</button></div>}>
     <div className="attendance-detail-meta"><Status tone={phase(current,serverNow)==='进行中'?'active':'neutral'}>{phase(current,serverNow)}</Status><span>{methodLabel(current)}</span><span>{formatDate(current.starts_at)} 至 {formatDate(current.ends_at)}</span>{current.location_enabled&&<span>范围 {current.radius_m} 米 · 最大定位误差 {current.max_accuracy_m} 米</span>}{current.network_enabled&&<span>网段 {current.network_cidr}</span>}</div>
     <div className="attendance-summary"><div><span>应到</span><strong>{detail.items.length}</strong></div><div><span>出勤</span><strong className="attendance-green">{presentCount}</strong></div><div><span>缺勤</span><strong className="attendance-red">{detail.items.length-presentCount}</strong></div></div>
    </Panel>

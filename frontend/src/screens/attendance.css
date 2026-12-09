@@ -101,3 +101,23 @@
  .attendance-code-display{gap:8px;font-size:clamp(36px,12vw,60px)}.attendance-code-display>span{padding:10px 0}
  .attendance-checkin{max-width:100%}
 }
+.attendance-network-option{border:1px solid #dce5ef;border-radius:9px;background:#fff;overflow:hidden}
+.attendance-network-option>.attendance-method-option{border:0;border-radius:0}
+.attendance-network-unavailable{background:#f1f4f8}
+.attendance-network-unavailable>.attendance-method-option:has(input:disabled){background:transparent;color:#718096;cursor:not-allowed}
+.attendance-network-status{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:0 12px 10px 40px;font-size:12px;line-height:1.5;color:#526479}
+.attendance-network-status .text-button{min-height:32px;padding:4px 0}
+.attendance-network-unavailable .attendance-network-status{color:#7c4a12}
+dialog.attendance-presentation{position:fixed;inset:0;margin:0;padding:0;border:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:#102b51;color:#fff;overflow:auto}
+.attendance-presentation::backdrop{background:#102b51}
+.attendance-presentation-inner{display:flex;flex-direction:column;min-height:100%;width:100%;padding:clamp(16px,3vw,56px);gap:20px}
+.attendance-presentation-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:clamp(14px,2vw,24px);font-weight:650;color:#d6e5f7}
+.attendance-presentation-toolbar>div{display:flex;gap:8px;flex-wrap:wrap}
+.attendance-presentation-toolbar button{min-height:44px}
+.attendance-presentation-content{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:clamp(12px,3vh,36px);min-width:0}
+.attendance-presentation-content h2{font-size:clamp(24px,4vw,56px);line-height:1.25;margin:0;color:#fff;overflow-wrap:anywhere}
+.attendance-presentation-content p{margin:0;color:#d9e6f8;font-size:clamp(15px,2.2vw,28px);line-height:1.5}
+.attendance-presentation-code{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(8px,1.8vw,32px);width:min(100%,1400px);font-size:clamp(48px,min(17vw,28vh),260px);font-weight:750;line-height:1.18;font-variant-numeric:tabular-nums}
+.attendance-presentation-code>span{background:#fff;color:#102b51;border-radius:clamp(10px,2vw,30px);padding:clamp(10px,3vh,40px) 0;box-shadow:0 4px 18px #0c21476b}
+.attendance-presentation-footer{padding-bottom:12px}
+@media(max-width:760px){.attendance-network-status{padding-left:12px}.attendance-network-status .text-button{min-height:40px}.attendance-presentation-toolbar{justify-content:center}.attendance-presentation-toolbar>div{width:100%;justify-content:center}}
