@@ -5,6 +5,8 @@ import {Panel,ErrorMessage} from './ui';
 import Modal from './Modal';
 import {assetHtml,mediaRetryPosition,proxyAssetUrl,retryAssetMedia} from '../lib/assetMedia';
 import {LearningEvents} from '../lib/learningEvents';
+import {LearningResume} from '../lib/learningResume';
+import {withRequestTimeout} from '../lib/requestTimeout';
 const PdfViewer=lazy(()=>import('./PdfViewer'));
 type Progress={completed:boolean;active_seconds:number;watched_ratio:number;last_position:number};
 export default function LearningContent({course,classId,allowDownload=true,trackProgress=true}:{course:Course;classId:string;allowDownload?:boolean;trackProgress?:boolean}){
@@ -58,16 +60,18 @@ export default function LearningContent({course,classId,allowDownload=true,track
  useEffect(()=>{
   if(!trackProgress)return;
   let disposed=false,lastTick=Date.now(),lastInteraction=Date.now(),lastPosition=0,lastVideoWall=Date.now();
-  let resumePosition:number|null=null,restore:(()=>void)|null=null,initialized=false,loadingProgress=false;
+  let restore:(()=>void)|null=null,initialized=false,loadingProgress=false;
+  const resume=new LearningResume(),progressRead=new AbortController();
   const element=video.current;
   setLearningError('');setProgress({completed:false,active_seconds:0,watched_ratio:0,last_position:0});
   const path=`/classes/${classId}/items/${course.id}/learning` as const;
   const events=new LearningEvents(course.revision,async event=>{
-   const value=await request<Progress>(path,'POST',event);
+   const value=await withRequestTimeout(signal=>request<Progress>(path,'POST',event,signal),{message:'保存学习进度超时，将自动重试。'});
    if(!disposed){setProgress(value);setLearningError('');}
   });
   const interact=()=>{lastInteraction=Date.now();};
   const seek=()=>{if(element)lastPosition=element.currentTime;lastVideoWall=Date.now();};
+  const choosePosition=()=>{resume.beginPlayback();seek();};
   const visible=()=>document.visibilityState==='visible'&&document.hasFocus();
   const time=()=>{if(!element)return;const now=Date.now(),position=element.currentTime;const length=position-lastPosition;
    if(visible()&&!element.seeking&&!element.paused&&length>0&&length<=(now-lastVideoWall)/1000*element.playbackRate+1.5)events.addRange(lastPosition,position);
@@ -75,18 +79,17 @@ export default function LearningContent({course,classId,allowDownload=true,track
   };
   const flush=async(confirm=false,final=false)=>{
    if(!initialized)return;
-   try{await events.flush(resumePosition??element?.currentTime??0,confirm,final);}
+   try{await events.flush(resume.pending??element?.currentTime??0,confirm,final);}
    catch(e){if(!disposed)setLearningError((e as Error).message);}
   };
   const loadProgress=async()=>{
    if(loadingProgress||disposed)return;loadingProgress=true;
    try{
-    const data=await request(`/classes/${classId}/progress?item_id=${course.id}`);
+    const data=await withRequestTimeout(signal=>request(`/classes/${classId}/progress?item_id=${course.id}`,'GET',undefined,signal),{signal:progressRead.signal,message:'读取学习进度超时，将自动重试。'});
     if(disposed)return;
     const old=data.items.find((p:any)=>p.item_id===course.id&&p.revision===course.revision);
-    if(old){setProgress(p=>({...p,...old}));if(element&&old.last_position>0){
-     resumePosition=old.last_position;
-     restore=()=>{if(disposed)return;if(old.last_position<element.duration){videoRetryPosition.current=null;element.currentTime=old.last_position;}resumePosition=null;seek();};
+    if(old){setProgress(p=>({...p,...old}));if(element&&resume.prepare(old.last_position,element.currentTime)){
+     restore=()=>{if(disposed)return;const position=resume.restore(element.duration);if(position!==null){videoRetryPosition.current=null;element.currentTime=position;}seek();};
      if(element.readyState>0)restore();else element.addEventListener('loadedmetadata',restore,{once:true});
     }}
     initialized=true;await flush();
@@ -94,11 +97,11 @@ export default function LearningContent({course,classId,allowDownload=true,track
    finally{loadingProgress=false;}
   };
   submit.current=flush;void loadProgress();
-  element?.addEventListener('timeupdate',time);element?.addEventListener('seeking',seek);element?.addEventListener('seeked',seek);element?.addEventListener('play',seek);
+  element?.addEventListener('timeupdate',time);element?.addEventListener('seeking',choosePosition);element?.addEventListener('seeked',seek);element?.addEventListener('play',choosePosition);
   for(const event of ['pointerdown','keydown','touchstart','scroll'])window.addEventListener(event,interact,{passive:true});
   const ticking=setInterval(()=>{const now=Date.now(),delta=Math.min(3,(now-lastTick)/1000);lastTick=now;if(visible()&&(course.kind==='video'?!!element&&!element.paused&&!element.seeking:now-lastInteraction<120000))events.addSeconds(delta);},1000);
   const saving=setInterval(()=>{if(initialized)void flush();else void loadProgress();},15000);
-  return()=>{disposed=true;clearInterval(ticking);clearInterval(saving);element?.removeEventListener('timeupdate',time);element?.removeEventListener('seeking',seek);element?.removeEventListener('seeked',seek);element?.removeEventListener('play',seek);if(restore)element?.removeEventListener('loadedmetadata',restore);for(const event of ['pointerdown','keydown','touchstart','scroll'])window.removeEventListener(event,interact);void flush(false,true);element?.pause();};
+  return()=>{disposed=true;progressRead.abort();clearInterval(ticking);clearInterval(saving);element?.removeEventListener('timeupdate',time);element?.removeEventListener('seeking',choosePosition);element?.removeEventListener('seeked',seek);element?.removeEventListener('play',choosePosition);if(restore)element?.removeEventListener('loadedmetadata',restore);for(const event of ['pointerdown','keydown','touchstart','scroll'])window.removeEventListener(event,interact);void flush(false,true);element?.pause();};
  },[classId,course.id,course.revision,trackProgress]);
  async function requestCompatibility(){
   if(!course.asset_id||compatibilityRequest.current||compatibility==='processing')return;
