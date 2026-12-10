@@ -193,14 +193,42 @@ async fn list(
     } else {
         "DESC"
     };
-    let predicate = "($1='' OR r.period=$1) AND strpos(lower(concat_ws(' ',r.name,r.payload->>'scope_name',c.name)),lower($2))>0 AND ($3='' OR ($3='school' AND r.class_id IS NULL) OR ($3='class' AND r.class_id IS NOT NULL))";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate}"))
-        .bind(&period).bind(&search).bind(&scope).fetch_one(&app.db).await?;
-    let rows: Vec<Value> = sqlx::query_scalar(&format!("SELECT jsonb_build_object('id',r.id,'name',r.name,'schedule_id',r.schedule_id,'period',r.period,'class_id',r.class_id,'class_name',COALESCE(r.payload->>'scope_name',c.name),'starts_on',r.starts_on,'ends_on',r.ends_on,'time_zone',r.time_zone,'generated_at',r.generated_at,'overview',r.payload->'overview') FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate} ORDER BY {column} {direction},r.id LIMIT $5 OFFSET $4"))
-        .bind(period).bind(search).bind(scope).bind((page-1)*page_size).bind(page_size+1).fetch_all(&app.db).await?;
-    Ok(Json(
-        json!({"total":total,"has_more":rows.len()>page_size as usize,"items":rows.into_iter().take(page_size as usize).collect::<Vec<_>>()}),
+    let predicate = "($1='' OR r.period=$1)
+        AND ($2='' OR strpos(lower(concat_ws(' ',r.name,r.payload->>'scope_name',c.name)),lower($2))>0)
+        AND ($3='' OR $3=CASE
+            WHEN r.payload ? 'scope_class_id' THEN
+                CASE WHEN r.payload->>'scope_class_id' IS NULL THEN 'school' ELSE 'class' END
+            WHEN r.class_id IS NOT NULL OR COALESCE(r.payload->>'scope_name','全校')<>'全校' THEN 'class'
+            ELSE 'school' END)";
+    let result: Value = sqlx::query_scalar(&format!(
+        "WITH matching AS MATERIALIZED (
+            SELECT r.id,{column} AS sort_value FROM teaching_reports r LEFT JOIN classes c ON c.id=r.class_id WHERE {predicate}
+        ), page_rows AS (
+            SELECT id,sort_value FROM matching ORDER BY sort_value {direction},id LIMIT $5 OFFSET $4
+        ), totals AS (
+            SELECT count(*) AS total FROM matching
+        )
+        SELECT jsonb_build_object(
+            'total',total,'has_more',total>$4+$5,
+            'items',COALESCE((
+                SELECT jsonb_agg(jsonb_build_object(
+                    'id',r.id,'name',r.name,'schedule_id',r.schedule_id,'period',r.period,
+                    'class_id',r.class_id,'class_name',COALESCE(r.payload->>'scope_name',c.name),
+                    'starts_on',r.starts_on,'ends_on',r.ends_on,'time_zone',r.time_zone,
+                    'generated_at',r.generated_at,'overview',r.payload->'overview'
+                ) ORDER BY p.sort_value {direction},p.id)
+                FROM page_rows p JOIN teaching_reports r ON r.id=p.id LEFT JOIN classes c ON c.id=r.class_id
+            ),'[]'::jsonb)
+        ) FROM totals"
     ))
+    .bind(period)
+    .bind(search)
+    .bind(scope)
+    .bind((page - 1) * page_size)
+    .bind(page_size)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(result))
 }
 
 async fn detail(
@@ -215,6 +243,7 @@ async fn detail(
     let mut users = Vec::<Uuid>::new();
     for (section, key) in [
         ("students", "user_id"),
+        ("attendance_students", "user_id"),
         ("teachers", "id"),
         ("classes", "owner_id"),
     ] {

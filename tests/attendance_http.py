@@ -328,6 +328,18 @@ def run():
     assert len(payload["attendance"]) == 3
     assert sum(r["attendance_present"] for r in payload["daily"]) == 4
     assert next(r for r in payload["attendance_students"] if r["user_id"] == USERS["s2"])["attendance_present"] == 2
+    try:
+        sql(f"UPDATE members SET status='removed' WHERE class_id='{CLASS}' AND user_id='{USERS['s2']}'")
+        historical = call("/admin/reports", "admin", "POST", {
+            "name": PREFIX + " former student", "class_id": CLASS, "time_zone": "UTC",
+            "starts_on": (now - dt.timedelta(days=1)).isoformat(), "ends_on": now.isoformat(),
+        })
+        detail = call("/admin/reports/" + historical["id"], "admin")
+        assert not any(r["user_id"] == USERS["s2"] for r in detail["payload"]["students"])
+        assert any(r["user_id"] == USERS["s2"] for r in detail["payload"]["attendance_students"])
+        assert detail["usernames"][USERS["s2"]] == PREFIX + "-s2"
+    finally:
+        sql(f"UPDATE members SET status='active' WHERE class_id='{CLASS}' AND user_id='{USERS['s2']}'")
     print("PASS attendance CRUD, authorization, rotation, location, replay protection, rate limit and analytics", flush=True)
     verify_network()
 
