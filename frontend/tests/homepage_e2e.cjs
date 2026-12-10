@@ -56,6 +56,17 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.ok(await hero.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),'Hero fills the first viewport');
   await page.waitForFunction(()=>[...document.querySelectorAll('.landing-art img')].every(img=>img.complete&&img.naturalWidth===1920));
   assert.equal(await page.locator('.landing-art-layer.is-active').count(),1);
+  await page.mouse.move(12,12);
+  const firstSlide=hero.getByRole('heading',{name:'连接知识，开启无限可能。'});
+  const secondSlide=hero.getByRole('heading',{name:'让智慧相伴，让学习更深入。'});
+  await firstSlide.waitFor();
+  assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'on');
+  assert.ok(await hero.getByRole('button',{name:'暂停轮播'}).isEnabled(),'Autoplay is enabled on arrival');
+  await page.waitForFunction(()=>document.querySelector('.landing-progress')!==null);
+  assert.notEqual(await page.locator('.landing-art-layer.is-active img').evaluate(el=>getComputedStyle(el).animationName),'none');
+  await secondSlide.waitFor({timeout:11000});
+  await hero.getByRole('button',{name:'显示智慧课程'}).click();
+  await firstSlide.waitFor();
   const next=hero.getByRole('button',{name:'下一张'}),prev=hero.getByRole('button',{name:'上一张'});
   await next.click();
   await page.getByRole('heading',{name:'让智慧相伴，让学习更深入。'}).waitFor();
@@ -67,18 +78,19 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await hero.getByRole('heading',{name:'从理解到实践，见证每一次成长。'}).waitFor();
   await hero.getByRole('button',{name:'显示智慧课程'}).click();
   assert.equal(await hero.getByRole('button',{name:'显示智慧课程'}).getAttribute('aria-current'),'true');
-  if(reducedMotion==='reduce'){
-   assert.ok(await hero.getByRole('button',{name:'播放轮播'}).isVisible());
-   assert.equal(await page.locator('.landing-art-layer.is-active img').evaluate(el=>getComputedStyle(el).animationName),'none');
-  }else if(name==='chromium-desktop'){
-   // The focused carousel remains paused until the user explicitly resumes it.
-   const play=hero.getByRole('button',{name:'播放轮播'});await play.click();
-   await page.mouse.move(12,12);
-   await page.waitForFunction(()=>document.querySelector('.landing-progress')!==null);
-   await page.getByRole('heading',{name:'让智慧相伴，让学习更深入。'}).waitFor({timeout:11000});
-   await hero.getByRole('button',{name:'暂停轮播'}).click();
-   await hero.getByRole('button',{name:'显示智慧课程'}).click();
+  const play=hero.getByRole('button',{name:'播放轮播'});
+  assert.ok(await play.isEnabled(),'Playback control is available regardless of browser motion preferences');
+  await play.click();
+  await page.mouse.move(12,12);
+  await page.waitForFunction(()=>document.querySelector('.landing-progress')!==null);
+  await secondSlide.waitFor({timeout:11000});
+  await hero.getByRole('button',{name:'暂停轮播'}).click();
+  await page.mouse.move(12,12);
+  if(name==='chromium-desktop'){
+   await page.waitForTimeout(7800);
+   assert.ok(await secondSlide.isVisible(),'Pausing stops automatic slide changes');
   }
+  await hero.getByRole('button',{name:'显示智慧课程'}).click();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow');
   fs.mkdirSync(out,{recursive:true});
   await page.screenshot({path:path.join(out,'homepage-'+name+'.png'),animations:'disabled'});
@@ -86,15 +98,25 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await header.getByRole('button',{name:'打开首页目录'}).click();
   const directory=header.getByRole('navigation',{name:'页面章节'});
   await directory.getByRole('link',{name:/课程知识/}).waitFor();
-  if(reducedMotion==='reduce')assert.ok(await header.getByRole('button',{name:'开启动态效果'}).isDisabled());
-  else{
-   await header.getByRole('button',{name:'关闭动态效果'}).click();
+  await header.getByRole('button',{name:'关闭动态效果'}).click();
+  assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'off');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('smartcourse-home-motion')),'off');
+  assert.equal(await page.locator('.landing-dust i').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+  assert.ok(await hero.getByRole('button',{name:'播放轮播'}).isEnabled());
+  if(name==='chromium-desktop'){
+   await page.reload();
+   await hero.waitFor();
+   await page.mouse.move(12,12);
+   await firstSlide.waitFor();
    assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'off');
-   assert.equal(await page.evaluate(()=>localStorage.getItem('smartcourse-home-motion')),'off');
-   assert.equal(await page.locator('.landing-dust i').first().evaluate(el=>getComputedStyle(el).animationName),'none');
-   await header.getByRole('button',{name:'开启动态效果'}).click();
-   assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'on');
+   assert.ok(await hero.getByRole('button',{name:'暂停轮播'}).isEnabled(),'Autoplay remains available with saved visual effects disabled');
+   await secondSlide.waitFor({timeout:11000});
+   await hero.getByRole('button',{name:'暂停轮播'}).click();
+   await hero.getByRole('button',{name:'显示智慧课程'}).click();
+   await header.getByRole('button',{name:'打开首页目录'}).click();
   }
+  await header.getByRole('button',{name:'开启动态效果'}).click();
+  assert.equal(await page.locator('.landing-page').getAttribute('data-motion'),'on');
   await page.keyboard.press('Escape');
   assert.equal(await header.getByRole('button',{name:'打开首页目录'}).getAttribute('aria-expanded'),'false');
   await header.getByRole('button',{name:'打开首页目录'}).click();
@@ -155,7 +177,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   assert.ok(await knowledge.getByText(/检索课程视频的字幕内容/).isVisible());
   await knowledge.getByRole('button',{name:'知识关系示意'}).click();
   await knowledge.locator('.hs-network-map').waitFor();
-  if(reducedMotion==='reduce')assert.equal(await page.locator('.hs-network-pulse').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+  assert.notEqual(await page.locator('.hs-network-pulse').first().evaluate(el=>getComputedStyle(el).animationName),'none');
   await knowledge.getByRole('button',{name:'三维知识空间'}).click();
   await scene.waitFor();
   const journey=page.locator('#journey');

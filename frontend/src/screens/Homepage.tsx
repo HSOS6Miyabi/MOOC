@@ -18,20 +18,19 @@ function DisplayTitle({text,level=2,id}:{text:string;level?:1|2;id?:string}){
 const duration=7500;
 export default function Homepage({branding}:{branding:Branding}){
  const l=branding.landing;
- const {motion,reduced,toggle}=useHomepageMotion();
+ const {motion,toggle}=useHomepageMotion();
  const [showcaseSelection,setShowcaseSelection]=useState<{index:number;nonce:number}|undefined>(undefined);
  const slides=slideImages.map((image,i)=>{const n=(i+1) as 1|2|3;return {image,label:l[`slide_${n}_label`],short:l[`slide_${n}_short`],title:l[`slide_${n}_title`],description:l[`slide_${n}_description`]};});
  const features=featureIcons.map((icon,i)=>{const n=(i+1) as 1|2|3|4|5|6;return {icon,title:l[`feature_${n}_title`],description:l[`feature_${n}_description`],detail:featureDetails[i]};});
  const [active,setActive]=useState(0);
- const [playing,setPlaying]=useState(motion);
+ const [playing,setPlaying]=useState(true);
  const [hovered,setHovered]=useState(false);
  const [inView,setInView]=useState(true);
  const [visible,setVisible]=useState(!document.hidden);
  const hero=useRef<HTMLElement>(null);
  const touch=useRef<{x:number;y:number}|null>(null);
- const running=motion&&playing&&!hovered&&inView&&visible;
+ const running=playing&&!hovered&&inView&&visible;
  const slide=slides[active];
- useEffect(()=>{if(!motion)setPlaying(false);},[motion]);
  function select(index:number){setPlaying(false);setActive(index);}
  function move(delta:number){setPlaying(false);setActive(i=>(i+delta+slides.length)%slides.length);}
  useEffect(()=>{
@@ -47,7 +46,7 @@ export default function Homepage({branding}:{branding:Branding}){
   return()=>window.clearTimeout(timer);
  },[active,running]);
  return <main className="login landing-page" id="home" data-motion={motion?'on':'off'} data-document-visible={visible}>
-  <HomepageHeader branding={branding} motion={motion} reduced={reduced} onToggle={toggle}/>
+  <HomepageHeader branding={branding} motion={motion} onToggle={toggle}/>
   <section className="landing-hero" ref={hero} data-visible={inView&&visible} aria-label="平台介绍轮播" aria-roledescription="轮播"
    onFocusCapture={e=>{if(e.target.matches(':focus-visible')&&!e.currentTarget.contains(e.relatedTarget as Node|null))setPlaying(false);}}
    onTouchStart={e=>{if(e.touches.length===1)touch.current={x:e.touches[0].clientX,y:e.touches[0].clientY};}}
@@ -71,11 +70,11 @@ export default function Homepage({branding}:{branding:Branding}){
    <div className="landing-controls" role="group" aria-label="轮播控制" onPointerEnter={e=>{if(e.pointerType==='mouse')setHovered(true);}} onPointerLeave={()=>setHovered(false)} onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1);}}}>
     <div className="landing-slide-index" aria-hidden="true"><strong>{String(active+1).padStart(2,'0')}</strong><span>/ 03</span></div>
     <div className="landing-slide-list">
-     {slides.map((item,index)=><button key={item.image} type="button" className={'landing-slide-button'+(index===active?' is-active':'')} aria-label={'显示'+(item.short||`第${index+1}张`)} aria-current={index===active?'true':undefined} onClick={()=>select(index)}><span><small>{String(index+1).padStart(2,'0')}</small>{item.short||String(index+1).padStart(2,'0')}</span><span className="landing-track">{index===active&&(running?<i key={active} className="landing-progress"/>:<i className="landing-progress-static"/>)}</span></button>)}
+     {slides.map((item,index)=><button key={item.image} type="button" className={'landing-slide-button'+(index===active?' is-active':'')} aria-label={'显示'+(item.short||`第${index+1}张`)} aria-current={index===active?'true':undefined} onClick={()=>select(index)}><span><small>{String(index+1).padStart(2,'0')}</small>{item.short||String(index+1).padStart(2,'0')}</span><span className="landing-track">{index===active&&(running&&motion?<i key={active} className="landing-progress"/>:<i className="landing-progress-static"/>)}</span></button>)}
     </div>
     <div className="landing-arrow-group">
      <button type="button" aria-label="上一张" onClick={()=>move(-1)}><ChevronLeft size={22}/></button>
-     <button type="button" aria-label={playing?'暂停轮播':'播放轮播'} disabled={!motion} onClick={()=>{setHovered(false);setPlaying(v=>!v);}}>{playing?<Pause size={19}/>:<Play size={19}/>}</button>
+     <button type="button" aria-label={playing?'暂停轮播':'播放轮播'} onClick={()=>{setHovered(false);setPlaying(v=>!v);}}>{playing?<Pause size={19}/>:<Play size={19}/>}</button>
      <button type="button" aria-label="下一张" onClick={()=>move(1)}><ChevronRight size={22}/></button>
     </div>
    </div>

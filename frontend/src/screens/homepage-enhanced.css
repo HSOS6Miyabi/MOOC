@@ -144,7 +144,6 @@
 .landing-page[data-motion="off"] .landing-art{transform:none}
 .landing-page[data-motion="off"] .landing-feature:hover .landing-feature-art,.landing-page[data-motion="off"] .landing-feature:hover,.landing-page[data-motion="off"] .landing-link:hover{transform:none}
 .landing-page[data-document-visible="false"] .hs-network-pulse,.landing-page[data-document-visible="false"] .hs-core-orbit{animation-play-state:paused}
-@media(prefers-reduced-motion:reduce){.landing-page .landing-art,.landing-page .landing-feature:hover .landing-feature-art{transform:none}}
 
 .hu-node-label{position:absolute;left:50%;top:50%;transform:translate(-50%,calc(-100% - 12px));padding:5px 8px;white-space:nowrap;font-size:11px;color:#d8fff6;background:#0b2335e8;border:1px solid #82e6d570;border-radius:6px;box-shadow:0 4px 18px #07142180;pointer-events:none}
 .landing-page :is(button,input,select,textarea,a):focus{scroll-margin-top:calc(var(--home-header-height) + 18px)}

@@ -10,22 +10,18 @@ const motionKey='smartcourse-home-motion';
 function readMotion(){try{return localStorage.getItem(motionKey)!=='off';}catch{return true;}}
 export function useHomepageMotion(){
  const [allowed,setAllowed]=useState(readMotion);
- const [reduced,setReduced]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches);
  useEffect(()=>{
-  const query=window.matchMedia('(prefers-reduced-motion: reduce)');
-  const change=()=>setReduced(query.matches);
-  const sync=(event:StorageEvent)=>{if(event.key===motionKey)setAllowed(readMotion());};
-  query.addEventListener('change',change);window.addEventListener('storage',sync);
-  return()=>{query.removeEventListener('change',change);window.removeEventListener('storage',sync);};
+  const sync=(event:StorageEvent)=>{if(event.key===motionKey||event.key===null)setAllowed(readMotion());};
+  window.addEventListener('storage',sync);
+  return()=>{window.removeEventListener('storage',sync);};
  },[]);
  function toggle(){
-  if(reduced)return;
   const next=!allowed;
   setAllowed(next);try{localStorage.setItem(motionKey,next?'on':'off');}catch{}
  }
- return {motion:allowed&&!reduced,reduced,toggle};
+ return {motion:allowed,toggle};
 }
-export function HomepageHeader({branding,motion,reduced,onToggle}:{branding:Branding;motion:boolean;reduced:boolean;onToggle:()=>void}){
+export function HomepageHeader({branding,motion,onToggle}:{branding:Branding;motion:boolean;onToggle:()=>void}){
  const [open,setOpen]=useState(false),[current,setCurrent]=useState<SectionId>('home'),[scrolled,setScrolled]=useState(false);
  const header=useRef<HTMLElement>(null),menuButton=useRef<HTMLButtonElement>(null),bar=useRef<HTMLDivElement>(null);
  const menuId=useId();
@@ -67,7 +63,7 @@ export function HomepageHeader({branding,motion,reduced,onToggle}:{branding:Bran
    </div>
   </div>
   <div className="landing-reading-progress" aria-hidden="true"><div ref={bar}/></div>
-  {open&&<div className="landing-directory" id={menuId}><div className="landing-directory-title"><span>探索平台</span><small>EXPLORE</small></div><nav aria-label="页面章节">{sections.map(([id,label],index)=><a key={id} href={id==='login'?'/login':'#'+id} aria-current={current===id?'location':undefined} onClick={()=>setOpen(false)}><span><small>0{index+1}</small>{label}</span><ArrowRight size={15} aria-hidden="true"/></a>)}</nav><div className="landing-motion-setting"><div><strong>动态效果</strong><small>{reduced?'遵循系统减少动态效果设置':'控制背景、轮播及专题动画'}</small></div><button type="button" aria-label={motion?'关闭动态效果':'开启动态效果'} disabled={reduced} aria-pressed={motion} onClick={onToggle}>{motion?<Pause size={16}/>:<Play size={16}/>} {motion?'已开启':'已关闭'}</button></div></div>}
+  {open&&<div className="landing-directory" id={menuId}><div className="landing-directory-title"><span>探索平台</span><small>EXPLORE</small></div><nav aria-label="页面章节">{sections.map(([id,label],index)=><a key={id} href={id==='login'?'/login':'#'+id} aria-current={current===id?'location':undefined} onClick={()=>setOpen(false)}><span><small>0{index+1}</small>{label}</span><ArrowRight size={15} aria-hidden="true"/></a>)}</nav><div className="landing-motion-setting"><div><strong>动态效果</strong><small>控制背景、轮播过渡及专题动画</small></div><button type="button" aria-label={motion?'关闭动态效果':'开启动态效果'} aria-pressed={motion} onClick={onToggle}>{motion?<Pause size={16}/>:<Play size={16}/>} {motion?'已开启':'已关闭'}</button></div></div>}
  </header>;
 }
 export function HeroAtmosphere({hero,motion,inView}:{hero:RefObject<HTMLElement|null>;motion:boolean;inView:boolean}){
