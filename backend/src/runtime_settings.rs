@@ -136,7 +136,7 @@ pub async fn load_on<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
 ) -> Result<RuntimeSettings> {
     let values: Option<Value> = sqlx::query_scalar(
-        "SELECT value - 'SITE_LOGO' - 'SITE_FAVICON' FROM system_settings WHERE key='runtime'",
+        "SELECT value - 'SITE_LOGO' - 'SITE_FAVICON' - 'SITE_SSO_APPEARANCES_JSON' FROM system_settings WHERE key='runtime'",
     )
     .fetch_optional(executor)
     .await?;
@@ -223,6 +223,16 @@ fn validate(descriptor: &Value, raw: &Value) -> Result<Value> {
     if kind == "brand_image" {
         return crate::branding::normalize_image(raw, descriptor["key"] == "SITE_FAVICON")
             .map(|value| json!(value));
+    }
+    if kind == "brand_color" {
+        return crate::branding::normalize_login_color(
+            raw,
+            descriptor["key"] == "SITE_LOGIN_BACKGROUND_COLOR",
+        )
+        .map(|value| json!(value));
+    }
+    if kind == "sso_appearances" {
+        return crate::branding::normalize_sso_appearances(raw).map(|value| json!(value));
     }
     if matches!(kind, "brand_text" | "brand_multiline") {
         let value = raw.trim();
@@ -357,7 +367,10 @@ async fn update(
     let mut validated = Map::new();
     for (key, value) in changes {
         let descriptor = field(key).ok_or(bad("未知配置项"))?;
-        let value = if descriptor["kind"] == "brand_image" {
+        let value = if matches!(
+            descriptor["kind"].as_str(),
+            Some("brand_image" | "sso_appearances")
+        ) {
             let runtime = load(&app).await?;
             let permit =
                 crate::assets::image_permit(runtime.number("IMAGE_CONCURRENCY") as usize).await;
@@ -421,7 +434,12 @@ async fn update(
         let mut snapshot = Map::new();
         for key in &names {
             let value = values.get(key);
-            let safe = if field(key).is_some_and(|d| d["kind"] == "secret")
+            let safe = if field(key).is_some_and(|d| {
+                matches!(
+                    d["kind"].as_str(),
+                    Some("secret" | "brand_image" | "sso_appearances")
+                )
+            })
                 || key.contains("URL")
                 || key.contains("JSON")
             {

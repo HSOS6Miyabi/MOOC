@@ -14,7 +14,7 @@ const users=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const sessions=Object.fromEntries(roles.map(role=>[role,randomUUID()]));
 const config={
  SITE_NAME:'示范大学智慧教学与实践平台',SITE_SHORT_NAME:'示范大学',SITE_BROWSER_TITLE:'示范大学 · 在线教学门户',SITE_DESCRIPTION:'面向全校师生的数字化教学服务。',
- SITE_LOGIN_TITLE:'探索知识\n启迪未来',SITE_LOGIN_DESCRIPTION:'课程、实践和交流汇聚于此。',SITE_LOGIN_BADGE:'求知 · 实践 · 创新',SITE_LOGIN_FORM_TITLE:'登录示范大学教学平台',SITE_LOGIN_FORM_DESCRIPTION:'请使用学校统一账号登录。',SITE_LOGIN_BUTTON:'进入平台',
+ SITE_LOGIN_TITLE:'探索知识\n启迪未来',SITE_LOGIN_DESCRIPTION:'课程、实践和交流汇聚于此。',SITE_LOGIN_BADGE:'求知 · 实践 · 创新',SITE_LOGIN_FORM_TITLE:'登录示范大学教学平台',SITE_LOGIN_FORM_DESCRIPTION:'请使用学校统一账号登录。',SITE_LOGIN_BUTTON:'进入平台',SITE_LOGIN_ACCENT_COLOR:'#b5e0f5',SITE_LOGIN_BACKGROUND_COLOR:'#17283b',
  SITE_HOME_TITLE:'我的学习与教学',SITE_HOME_EYEBROW:'学习与实践',SITE_HOME_DESCRIPTION:'探索课程，开展教学与实践。',
  SITE_WORKSPACE_LABEL:'教学门户',SITE_WORKSPACE_TAGLINE:'教学相长',SITE_FOOTER:'© 示范大学 教学服务中心',
  SITE_LANDING_SLIDE_1_TITLE:'示范大学课程\n开启新旅程',SITE_LANDING_SLIDE_1_DESCRIPTION:'可配置的公开首页介绍。',SITE_LANDING_SLIDE_2_TITLE:'示范大学 AI\n智能学习',SITE_LANDING_FEATURES_TITLE:'平台教学能力\n覆盖教学过程',SITE_LANDING_FEATURE_1_TITLE:'示范大学课程资料',SITE_LANDING_EXPERIENCE_TITLE:'面向师生的教学场景',SITE_LANDING_EXPERIENCE_CHIP:'示范大学教学空间',SITE_LANDING_STUDENT_TITLE:'学生学习服务',SITE_API_TITLE:'示范大学教学 API',SITE_API_DESCRIPTION:'教学应用开放接口。',SITE_MCP_NAME:'Example University MCP',SITE_MCP_DESCRIPTION:'示范大学 AI 接入服务。'
@@ -46,16 +46,30 @@ async function context(browser,role){
 }
 async function main(){
  const before=sql("SELECT value::text FROM system_settings WHERE key='runtime'");
- let browser,tokenId;
+ let browser,tokenId;const appearanceProviders=[];
  sql('BEGIN; INSERT INTO users(id,username,display_name,platform_role) VALUES '+roles.map(r=>"('"+users[r]+"','branding-"+users[r]+"','品牌测试"+r+"','"+r+"')").join(',')+'; INSERT INTO sessions(token,user_id,expires_at) VALUES '+roles.map(r=>"('"+sessions[r]+"','"+users[r]+"',now()+interval '1 day')").join(',')+'; COMMIT;');
  try{
   const initial=await api(null,'/auth/branding');
-  check(Object.keys(initial).length===25&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
+  check(Object.keys(initial).length===27&&Object.keys(initial.landing).length===40&&!JSON.stringify(initial).includes('PASSWORD'),'public branding contains only presentation fields');
   await api(null,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},401);
   for(const role of ['teacher','student'])await api(role,'/admin/runtime-settings','PATCH',{values:{SITE_NAME:'No'}},403);
   for(const values of [{SITE_NAME:' '},{SITE_NAME:'a'.repeat(81)},{SITE_NAME:'bad\u0000value'},{SITE_LOGO:'https://example.invalid/logo.png'},{SITE_LOGO:'data:image/svg+xml;base64,PHN2Zz4='},{SITE_FAVICON:'data:image/png;base64,AAAA'}]){
    await api('admin','/admin/runtime-settings','PATCH',{values},400);
   }
+  for(const values of [
+   {SITE_LOGIN_ACCENT_COLOR:'invalid'},
+   {SITE_LOGIN_BACKGROUND_COLOR:'#ffffff'},
+   {SITE_SSO_APPEARANCES_JSON:JSON.stringify({'cas:default':{foreground:'#164844'}})},
+   {SITE_SSO_APPEARANCES_JSON:JSON.stringify({'cas:default':{logo:'data:image/svg+xml;base64,PHN2Zz4='}})}
+  ])await api('admin','/admin/runtime-settings','PATCH',{values},400);
+  const casFixtures=[{id:'brand-school',label:'校园 CAS',url:'https://cas.example.invalid',enabled:true},{id:'brand-disabled',label:'停用 CAS',url:'https://disabled.example.invalid',enabled:false}];
+  await api('admin','/admin/runtime-settings','PATCH',{values:{CAS_SOURCES_JSON:JSON.stringify(casFixtures),SITE_SSO_APPEARANCES_JSON:'{}'}});
+  for(const protocol of ['oidc','oauth2','saml']){
+   const settings=protocol==='oauth2'?{authorization_endpoint:'https://oauth.example.invalid/authorize',token_endpoint:'https://oauth.example.invalid/token',userinfo_endpoint:'https://oauth.example.invalid/userinfo',subject_field:'id',username_field:'name',client_id:'appearance-test',client_secret:'appearance-fixture-secret'}:{issuer:'https://issuer.example.invalid',client_id:'appearance-test',client_secret:'appearance-fixture-secret',...(protocol==='saml'?{idp_hint:'school'}:{})};
+   const provider=await api('admin','/admin/identity-providers','POST',{protocol,label:'Appearance '+protocol,settings});appearanceProviders.push(provider.id);
+   await api('admin','/admin/identity-providers/'+provider.id,'PATCH',{enabled:protocol!=='saml'});
+  }
+  const revision=sql("SELECT value->>'_identity_revision' FROM system_settings WHERE key='runtime'");
   browser=await chromium.launch({headless:true});
   const ctx=await context(browser,'admin'),page=await ctx.newPage();
   page.setDefaultTimeout(30000);
@@ -65,7 +79,7 @@ async function main(){
   await snap(page,'settings-default-desktop',1440,900);
   const sections=[
    ['站点标识',['SITE_NAME','SITE_SHORT_NAME','SITE_BROWSER_TITLE','SITE_DESCRIPTION']],
-   ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON']],
+   ['登录页面',['SITE_LOGIN_TITLE','SITE_LOGIN_DESCRIPTION','SITE_LOGIN_BADGE','SITE_LOGIN_FORM_TITLE','SITE_LOGIN_FORM_DESCRIPTION','SITE_LOGIN_BUTTON','SITE_LOGIN_ACCENT_COLOR','SITE_LOGIN_BACKGROUND_COLOR']],
    ['教学工作区',['SITE_HOME_TITLE','SITE_HOME_EYEBROW','SITE_HOME_DESCRIPTION','SITE_WORKSPACE_LABEL','SITE_WORKSPACE_TAGLINE','SITE_FOOTER']],
    ['外部接入',['SITE_API_TITLE','SITE_API_DESCRIPTION','SITE_MCP_NAME','SITE_MCP_DESCRIPTION']],
    ['公开首页轮播',['SITE_LANDING_SLIDE_1_TITLE','SITE_LANDING_SLIDE_1_DESCRIPTION','SITE_LANDING_SLIDE_2_TITLE']],
@@ -102,6 +116,38 @@ async function main(){
    const bytes=Buffer.from(await res.arrayBuffer());check(bytes.subarray(4,12).toString()==='ftypavif','public asset contains AVIF bytes');
   }
   await api(null,'/auth/branding/secret','GET',undefined,404);
+  await tab(page,'身份认证');
+  await page.getByRole('button',{name:'登录按钮外观',exact:true}).click();
+  const appearance=page.getByRole('region',{name:'单点登录按钮外观'});
+  await appearance.getByLabel('认证源',{exact:true}).selectOption('cas:brand-school');
+  await appearance.getByLabel('按钮显示名称',{exact:true}).fill('示范大学 CAS 登录');
+  await appearance.getByLabel('按钮背景颜色',{exact:true}).fill('#005539');
+  await appearance.getByLabel('按钮文字颜色',{exact:true}).fill('#ffffff');
+  await appearance.getByLabel('机构 Logo',{exact:true}).setInputFiles({name:'logo.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="90" viewBox="0 0 180 90"><rect width="180" height="90" fill="#ffffff"/><circle cx="90" cy="45" r="30" fill="#005539"/></svg>')});
+  await appearance.locator('.login-provider-mark img').waitFor({timeout:60000});
+  check(await appearance.locator('.login-provider-custom').evaluate(el=>getComputedStyle(el).backgroundColor)==='rgb(0, 85, 57)','CAS button preview uses configured color');
+  await appearance.getByLabel('认证源',{exact:true}).selectOption('cas:brand-disabled');
+  await appearance.getByLabel('按钮显示名称',{exact:true}).fill('停用源外观');
+  for(let i=0;i<appearanceProviders.length;i++){
+   await appearance.getByLabel('认证源',{exact:true}).selectOption('federation:'+appearanceProviders[i]);
+   await appearance.getByLabel('按钮显示名称',{exact:true}).fill('示范大学 '+['OIDC','OAuth 2.0','SAML'][i]);
+   await appearance.getByLabel('按钮背景颜色',{exact:true}).fill('#17365d');
+   await appearance.getByLabel('按钮文字颜色',{exact:true}).fill('#ffffff');
+  }
+  const appearanceResponse=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname==='/api/v1/admin/runtime-settings');
+  await page.getByRole('button',{name:'保存运行配置',exact:true}).click();
+  assert.equal((await appearanceResponse).status(),200,'Save SSO appearance');
+  await page.getByText('运行配置已保存。',{exact:true}).waitFor();
+  check(sql("SELECT value->>'_identity_revision' FROM system_settings WHERE key='runtime'")===revision,'appearance changes preserve CAS authentication revision');
+  const authOptions=await api(null,'/auth/options');
+  check(authOptions.appearances['cas:brand-school'].label==='示范大学 CAS 登录'&&authOptions.appearances['cas:brand-school'].logo.startsWith('data:image/avif;base64,'),'public CAS appearance contains validated raster logo');
+  check(authOptions.appearances['federation:'+appearanceProviders[0]].label==='示范大学 OIDC'&&authOptions.appearances['federation:'+appearanceProviders[1]].label==='示范大学 OAuth 2.0','federated appearances are independent');
+  check(!authOptions.appearances['cas:brand-disabled']&&!authOptions.appearances['federation:'+appearanceProviders[2]]&&!JSON.stringify(authOptions).includes('appearance-fixture-secret'),'disabled appearances and credentials remain private');
+  await appearance.getByLabel('认证源',{exact:true}).selectOption('cas:brand-school');
+  check(await appearance.getByLabel('按钮显示名称',{exact:true}).inputValue()==='示范大学 CAS 登录','saved appearance can be reopened');
+  await snap(page,'sso-appearance-desktop',1440,900);await snap(page,'sso-appearance-mobile',390,844);
+  await page.setViewportSize({width:1440,height:900});
+  await tab(page,'站点与品牌');
   await snap(page,'settings-saved-desktop',1440,900);
   await snap(page,'settings-mobile',390,844);
   await snap(page,'settings-narrow',320,720);
@@ -148,6 +194,19 @@ async function main(){
   check(await login.getByRole('heading',{name:'探索知识 启迪未来'}).isVisible(),'guest login title');
   check(await login.getByText(config.SITE_LOGIN_BADGE,{exact:true}).isVisible(),'guest tagline');
   await login.getByRole('button',{name:config.SITE_LOGIN_BUTTON,exact:true}).waitFor();
+  check(await login.locator('.login-panel').evaluate(el=>getComputedStyle(el).backgroundColor)==='rgb(23, 40, 59)','configured login background');
+  check(await login.getByRole('button',{name:config.SITE_LOGIN_BUTTON,exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor)==='rgb(181, 224, 245)','configured login primary color');
+  const cas=login.getByRole('link',{name:'示范大学 CAS 登录',exact:true});
+  await cas.waitFor();
+  await cas.locator('img').waitFor();
+  await cas.locator('img').evaluate(img=>img.decode());
+  check(await cas.evaluate(el=>getComputedStyle(el).backgroundColor)==='rgb(0, 85, 57)','public SSO button uses configured color');
+  check((await cas.getAttribute('href')).includes('source=brand-school'),'appearance does not change CAS provider destination');
+  for(let i=0;i<2;i++){
+   const link=login.getByRole('link',{name:'示范大学 '+['OIDC','OAuth 2.0'][i],exact:true});
+   await link.waitFor();check((await link.getAttribute('href')).includes(appearanceProviders[i]),'configured federation destination '+i);
+  }
+  check(await login.getByRole('link',{name:'停用源外观',exact:true}).count()===0&&await login.getByRole('link',{name:'示范大学 SAML',exact:true}).count()===0,'disabled providers have no sign-in buttons');
   check(await login.locator('.site-footer').innerText()===config.SITE_FOOTER,'sign-in footer');
   await login.locator('.login-brand .site-logo').waitFor();
   check(await login.locator('.login-brand .site-logo').getAttribute('src')===publicData.logo_url,'configured sign-in logo');
@@ -168,6 +227,17 @@ async function main(){
    await snap(p,role+'-navigation',320,720);
    await user.close();
   }
+  await page.setViewportSize({width:1440,height:900});await tab(page,'身份认证');await page.getByRole('button',{name:'登录按钮外观',exact:true}).click();
+  const resetAppearance=page.getByRole('region',{name:'单点登录按钮外观'});
+  await resetAppearance.getByLabel('认证源',{exact:true}).selectOption('cas:brand-school');
+  await resetAppearance.getByRole('button',{name:'恢复默认样式',exact:true}).click();
+  check(await resetAppearance.getByLabel('按钮显示名称',{exact:true}).inputValue()===''&&await resetAppearance.locator('.login-provider-mark img').count()===0,'reset clears logo and label');
+  const resetResponse=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname==='/api/v1/admin/runtime-settings');
+  await page.getByRole('button',{name:'保存运行配置',exact:true}).click();assert.equal((await resetResponse).status(),200);
+  await page.getByText('运行配置已保存。',{exact:true}).waitFor();
+  check(!(await api(null,'/auth/options')).appearances['cas:brand-school'],'reset persists default CAS appearance');
+  await login.reload();await login.getByRole('link',{name:'校园 CAS',exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:844});
   const key=await api('admin','/integrations/tokens','POST',{name:'branding verification',days:1},201);tokenId=key.id;
   const openapi=await api(null,'/openapi.json','GET',undefined,200,key.token);
   check(openapi.info.title===config.SITE_API_TITLE&&openapi.info.description.startsWith(config.SITE_API_DESCRIPTION),'OpenAPI title and description');
@@ -192,11 +262,12 @@ async function main(){
   await page.getByRole('heading',{name:config.SITE_HOME_TITLE,exact:true}).waitFor();
   check(new URL(page.url()).search===''&&await page.locator('.mobile-topbar .site-brand-name').innerText()==='教学服务'.repeat(10),'workspace navigation displays the updated branding');
   await snap(page,'workspace-long-narrow',320,720);
-  await api('admin','/admin/runtime-settings','PATCH',{reset:[...Object.keys(config),'SITE_LOGO','SITE_FAVICON']});
+  await api('admin','/admin/runtime-settings','PATCH',{reset:[...Object.keys(config),'SITE_LOGO','SITE_FAVICON','SITE_SSO_APPEARANCES_JSON','CAS_SOURCES_JSON']});
   const restored=await api(null,'/auth/branding');check(restored.name===initial.name&&restored.logo_url===initial.logo_url&&restored.favicon_url===initial.favicon_url,'restoration returns deployment defaults');
   check(errors.length===0,'no browser runtime errors');console.log('BRANDING_CHECKS:'+checks);
  }finally{
   if(browser)await browser.close();
+  if(appearanceProviders.length)sql('DELETE FROM identity_providers WHERE id IN ('+appearanceProviders.map(id=>"'"+id+"'").join(',')+')');
   if(tokenId)sql("DELETE FROM integration_tokens WHERE id='"+tokenId+"'");
   if(before)sql("UPDATE system_settings SET value='"+before.replaceAll("'","''")+"'::jsonb WHERE key='runtime'");else sql("DELETE FROM system_settings WHERE key='runtime'");
   sql("DELETE FROM sessions WHERE user_id IN ("+roles.map(r=>"'"+users[r]+"'").join(',')+")");

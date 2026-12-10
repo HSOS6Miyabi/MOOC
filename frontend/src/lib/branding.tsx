@@ -48,13 +48,13 @@ export const defaultLanding = {
 export type LandingBranding=typeof defaultLanding;
 export type Branding={
  landing:LandingBranding;name:string;short_name:string;browser_title:string;description:string;logo_url:string;favicon_url:string;logo_mime_type?:string;favicon_mime_type?:string;
- login_title:string;login_description:string;login_badge:string;login_form_title:string;login_form_description:string;login_button:string;
+ login_title:string;login_description:string;login_badge:string;login_form_title:string;login_form_description:string;login_button:string;login_accent_color:string;login_background_color:string;
  home_title:string;home_eyebrow:string;home_description:string;workspace_label:string;workspace_tagline:string;footer:string;api_title:string;api_description:string;mcp_name:string;mcp_description:string;
 };
 export const defaultBranding:Branding={
  landing:defaultLanding,name:'智慧课程平台',short_name:'智慧课程平台',browser_title:'智慧课程平台',description:'面向学校及培训机构的智慧教学平台。',
  logo_url:'',favicon_url:'/favicon.svg',login_title:'下一段探索，\n从这里开始。',login_description:'登录后进入你的专属教学空间。',
- login_badge:'YOUR LEARNING JOURNEY STARTS HERE',login_form_title:'登录教学空间',login_form_description:'使用机构账号，继续你的学习与教学。',login_button:'进入教学空间',
+ login_badge:'YOUR LEARNING JOURNEY STARTS HERE',login_form_title:'登录教学空间',login_form_description:'使用机构账号，继续你的学习与教学。',login_button:'进入教学空间',login_accent_color:'',login_background_color:'',
  home_title:'我的教学班',home_eyebrow:'YOUR CLASSROOMS',home_description:'管理教学计划，连接每一次学习与实践。',workspace_label:'教学空间',workspace_tagline:'学习始于好奇',footer:'',api_title:'智慧课程平台 API',api_description:'面向学校及培训机构的智慧教学平台。',
  mcp_name:'智慧课程平台',mcp_description:'面向学校及培训机构的智慧教学平台。'
 };

@@ -114,6 +114,130 @@ pub fn normalize_config_image(value: &str, favicon: bool) -> Result<String> {
     Ok(format!("{WEBP_PREFIX}{}", STANDARD.encode(bytes)))
 }
 
+pub(crate) const SSO_APPEARANCES_KEY: &str = "SITE_SSO_APPEARANCES_JSON";
+const SSO_BACKGROUND: &str = "#164844";
+const SSO_FOREGROUND: &str = "#e5faf5";
+
+fn luminance(color: &str) -> Option<f64> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    let linear = |byte: u32| {
+        let value = f64::from(byte) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(
+        0.2126 * linear((rgb >> 16) & 255)
+            + 0.7152 * linear((rgb >> 8) & 255)
+            + 0.0722 * linear(rgb & 255),
+    )
+}
+
+fn contrast(first: &str, second: &str) -> Option<f64> {
+    let first = luminance(first)?;
+    let second = luminance(second)?;
+    Some((first.max(second) + 0.05) / (first.min(second) + 0.05))
+}
+
+pub(crate) fn normalize_login_color(value: &str, dark_background: bool) -> Result<String> {
+    let color = value.trim().to_ascii_lowercase();
+    if color.is_empty() {
+        return Ok(color);
+    }
+    if luminance(&color).is_none() {
+        return Err(bad("请使用 #RRGGBB 格式的颜色"));
+    }
+    if dark_background && contrast(&color, "#a8bfd4").is_none_or(|ratio| ratio < 4.5) {
+        return Err(bad("登录背景须使用与浅色文字对比度至少为 4.5:1 的深色"));
+    }
+    Ok(color)
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct SsoAppearance {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    logo: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    background: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    foreground: String,
+}
+
+fn valid_appearance_key(key: &str) -> bool {
+    if let Some(id) = key.strip_prefix("cas:") {
+        return !id.is_empty()
+            && id.len() <= 40
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    }
+    key.strip_prefix("federation:")
+        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
+}
+
+pub(crate) fn normalize_sso_appearances(raw: &str) -> Result<String> {
+    let invalid = || bad("单点登录按钮外观配置无效或超出大小限制");
+    if raw.len() > 1024 * 1024 {
+        return Err(invalid());
+    }
+    if raw.trim().is_empty() {
+        return Ok("{}".into());
+    }
+    let entries: std::collections::BTreeMap<String, SsoAppearance> =
+        serde_json::from_str(raw).map_err(|_| invalid())?;
+    if entries.len() > 64 {
+        return Err(invalid());
+    }
+    let mut normalized = serde_json::Map::new();
+    for (key, mut appearance) in entries {
+        if !valid_appearance_key(&key) {
+            return Err(invalid());
+        }
+        appearance.label = appearance.label.trim().to_owned();
+        if appearance.label.chars().count() > 100 || appearance.label.chars().any(char::is_control) {
+            return Err(invalid());
+        }
+        appearance.background = normalize_login_color(&appearance.background, false)?;
+        appearance.foreground = normalize_login_color(&appearance.foreground, false)?;
+        let background = if appearance.background.is_empty() {
+            SSO_BACKGROUND
+        } else {
+            &appearance.background
+        };
+        let foreground = if appearance.foreground.is_empty() {
+            SSO_FOREGROUND
+        } else {
+            &appearance.foreground
+        };
+        if contrast(background, foreground).is_none_or(|ratio| ratio < 4.5) {
+            return Err(bad("单点登录按钮文字与背景的对比度须至少为 4.5:1"));
+        }
+        if appearance.logo.len() > PREFIX.len() + (64 * 1024_usize).div_ceil(3) * 4 {
+            return Err(invalid());
+        }
+        appearance.logo = normalize_image(&appearance.logo, false)?;
+        let value = serde_json::to_value(appearance).map_err(|_| invalid())?;
+        if value.as_object().is_some_and(|fields| !fields.is_empty()) {
+            normalized.insert(key, value);
+        }
+    }
+    serde_json::to_string(&normalized).map_err(|_| invalid())
+}
+
+pub(crate) async fn sso_appearances(app: &App) -> Result<serde_json::Map<String, Value>> {
+    let raw = runtime_settings::load_brand_image(app, SSO_APPEARANCES_KEY).await?;
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
+}
+
 pub async fn load(app: &App) -> Result<Value> {
     let config = runtime_settings::load_with_images(app).await?;
     let name = config.text("SITE_NAME");
@@ -181,6 +305,8 @@ pub async fn load(app: &App) -> Result<Value> {
         "login_form_title": config.text("SITE_LOGIN_FORM_TITLE"),
         "login_form_description": config.text("SITE_LOGIN_FORM_DESCRIPTION"),
         "login_button": config.text("SITE_LOGIN_BUTTON"),
+        "login_accent_color": config.text("SITE_LOGIN_ACCENT_COLOR"),
+        "login_background_color": config.text("SITE_LOGIN_BACKGROUND_COLOR"),
         "home_title": config.text("SITE_HOME_TITLE"),
         "home_eyebrow": config.text("SITE_HOME_EYEBROW"),
         "home_description": config.text("SITE_HOME_DESCRIPTION"),
@@ -236,6 +362,38 @@ async fn asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sso_appearance_validation() {
+        let key = "cas:school";
+        let values =
+            json!({"cas:school":{"label":"校园认证","background":"#005539","foreground":"#FFFFFF"}});
+        let result: Value =
+            serde_json::from_str(&normalize_sso_appearances(&values.to_string()).unwrap()).unwrap();
+        assert_eq!(result[key]["foreground"], "#ffffff");
+        assert_eq!(
+            normalize_sso_appearances(r#"{"cas:default":{}}"#).unwrap(),
+            "{}"
+        );
+        for raw in [
+            r#"{"cas:school":{"background":"red"}}"#,
+            r##"{"cas:school":{"foreground":"#164844"}}"##,
+            r#"{"cas:school":{"logo":"https://example.org/logo.png"}}"#,
+            r#"{"cas:school":{"logo":"data:image/svg+xml;base64,PHN2Zz4="}}"#,
+            r#"{"cas:school":{"logo":"data:image/avif;base64,AAAA"}}"#,
+            r#"{"ldap:school":{"label":"校园认证"}}"#,
+            r#"{"cas:school":{"unknown":"value"}}"#,
+        ] {
+            assert!(normalize_sso_appearances(raw).is_err(), "{raw}");
+        }
+        assert!(normalize_login_color("#ffffff", true).is_err());
+        assert_eq!(normalize_login_color("#102030", true).unwrap(), "#102030");
+        assert!(normalize_login_color("#AABBCC", false).is_ok());
+        assert!(normalize_login_color("url(example.org)", false).is_err());
+        let logo = format!("{PREFIX}{}", STANDARD.encode(crate::assets::avif_fixture()));
+        let values = json!({"cas:school":{"logo":logo}});
+        assert!(normalize_sso_appearances(&values.to_string()).is_ok());
+    }
 
     #[test]
     fn stored_brand_images_keep_their_media_type() {

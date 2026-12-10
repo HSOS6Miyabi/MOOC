@@ -545,6 +545,30 @@
   },
   {
     "group": "branding",
+    "key": "SITE_LOGIN_ACCENT_COLOR",
+    "label": "登录页主色",
+    "kind": "brand_color",
+    "default": "",
+    "help": "设置登录按钮、宣传标题及交互强调色，留空使用默认蓝绿色渐变。"
+  },
+  {
+    "group": "branding",
+    "key": "SITE_LOGIN_BACKGROUND_COLOR",
+    "label": "登录区域背景颜色",
+    "kind": "brand_color",
+    "default": "",
+    "help": "使用深色背景，须与浅色文字保持至少 4.5:1 的对比度。留空使用默认深蓝色。"
+  },
+  {
+    "group": "branding",
+    "key": "SITE_SSO_APPEARANCES_JSON",
+    "label": "单点登录按钮外观",
+    "kind": "sso_appearances",
+    "default": "{}",
+    "help": "为每个 CAS、OIDC、OAuth 2.0 或 SAML 认证源独立配置名称、Logo 和颜色。"
+  },
+  {
+    "group": "branding",
     "key": "SITE_LOGIN_BUTTON",
     "label": "登录按钮文字",
     "kind": "brand_text",

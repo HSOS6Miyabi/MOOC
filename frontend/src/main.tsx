@@ -17,6 +17,7 @@ import {parseWorkspaceRoute,workspaceSearch,workspaceHistoryInstance,type Worksp
 import ClassDirectory from './screens/ClassDirectory';
 import Homepage from './screens/Homepage';
 import LoginPage,{LoginPasswordField,LoginProviderButton} from './screens/LoginPage';
+import type {SsoAppearances} from './lib/loginAppearance';
 import {Button} from './components/ui/button';
 import Modal from './components/Modal';
 import EmailCompletion,{type ProfileCompletion} from './components/EmailCompletion';
@@ -86,7 +87,7 @@ function App(){
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
- const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[]}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
+ const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
  const options=optionsQuery.data??{cas:false,ldap:false};
  const ldapProviders=(options.providers??[]).filter(p=>p.protocol==='ldap');
  const ldapAvailable=options.ldap||ldapProviders.length>0;
@@ -286,8 +287,8 @@ function App(){
     {(options.cas||oidcProviders.length>0)&&<>
      <div className="login-sso-divider">或使用统一身份认证</div>
      <div className="cas-source-list login-provider-list" aria-label="单点登录">
-      {options.cas&&(options.cas_sources??[{id:'',label:'统一身份认证登录'}]).map(source=><LoginProviderButton key={'cas:'+source.id} protocol="cas" label={source.label} href={casLoginHref(source.id||undefined)} disabled={loginBusy||logoutBusy}/>)}
-      {oidcProviders.map(p=><LoginProviderButton key={p.protocol+':'+p.id} protocol={p.protocol as 'oidc'|'saml'|'oauth2'} label={p.label} href={federationHref(p.id,p.protocol)} disabled={loginBusy||logoutBusy}/>)}
+      {options.cas&&(options.cas_sources??[{id:'',label:'统一身份认证登录'}]).map(source=><LoginProviderButton key={'cas:'+source.id} protocol="cas" label={source.label} appearance={options.appearances?.['cas:'+(source.id||'default')]} href={casLoginHref(source.id||undefined)} disabled={loginBusy||logoutBusy}/>)}
+      {oidcProviders.map(p=><LoginProviderButton key={p.protocol+':'+p.id} protocol={p.protocol as 'oidc'|'saml'|'oauth2'} label={p.label} appearance={options.appearances?.['federation:'+p.id]} href={federationHref(p.id,p.protocol)} disabled={loginBusy||logoutBusy}/>)}
      </div>
     </>}
    </>}

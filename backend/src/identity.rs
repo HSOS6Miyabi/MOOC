@@ -220,19 +220,33 @@ async fn options(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let local: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM local_credentials)")
         .fetch_one(&app.db)
         .await?;
+    let mut options = json!({"cas":cas,"ldap":ldap,"local":local,"providers":providers});
     if enabled.iter().any(|source| source.id != "default") {
         let entries: Vec<_> = enabled
             .iter()
             .map(|source| json!({"id":source.id,"label":source.label}))
             .collect();
-        Ok(Json(
-            json!({"cas":cas,"ldap":ldap,"cas_sources":entries,"local":local,"providers":providers}),
-        ))
-    } else {
-        Ok(Json(
-            json!({"cas":cas,"ldap":ldap,"local":local,"providers":providers}),
-        ))
+        options["cas_sources"] = json!(entries);
     }
+    let mut appearances = crate::branding::sso_appearances(&app).await?;
+    let mut allowed = HashSet::new();
+    for source in enabled {
+        allowed.insert(format!("cas:{}", source.id));
+    }
+    if let Some(providers) = options["providers"].as_array() {
+        for provider in providers {
+            if provider["protocol"] != "ldap"
+                && let Some(id) = provider["id"].as_str()
+            {
+                allowed.insert(format!("federation:{id}"));
+            }
+        }
+    }
+    appearances.retain(|key, _| allowed.contains(key));
+    if !appearances.is_empty() {
+        options["appearances"] = Value::Object(appearances);
+    }
+    Ok(Json(options))
 }
 
 pub async fn session(
