@@ -704,9 +704,14 @@ async fn cas_start(
     request_headers: HeaderMap,
     Query(query): Query<CasStart>,
 ) -> Result<(HeaderMap, Redirect)> {
-    app.allowed_origins
-        .request_origin(&request_headers)
-        .ok_or_else(forbidden)?;
+    if request_headers.contains_key("origin")
+        && app
+            .allowed_origins
+            .browser_origin(&request_headers)
+            .is_none()
+    {
+        return Err(forbidden());
+    }
     if let Some(target) = app.allowed_origins.canonical_redirect(
         &request_headers,
         uri.path_and_query()

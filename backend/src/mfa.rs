@@ -63,10 +63,11 @@ pub fn admin_required(app: &App) -> bool {
 }
 
 fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
-    let selected = app
-        .allowed_origins
-        .request_origin(headers)
-        .ok_or_else(forbidden)?;
+    let selected = match app.allowed_origins.request_origin(headers) {
+        Some(origin) => origin,
+        None if !headers.contains_key("origin") => app.public_url.as_str(),
+        None => return Err(forbidden()),
+    };
     let url = Url::parse(selected).map_err(|_| bad("请检查站点来源配置"))?;
     if !(url.scheme() == "https" || (url.scheme() == "http" && loopback(&url)))
         || url.path() != "/"

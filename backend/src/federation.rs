@@ -449,9 +449,9 @@ async fn start(
     Query(query): Query<Start>,
     headers: HeaderMap,
 ) -> Result<(HeaderMap, Redirect)> {
-    app.allowed_origins
-        .request_origin(&headers)
-        .ok_or_else(forbidden)?;
+    if headers.contains_key("origin") && app.allowed_origins.browser_origin(&headers).is_none() {
+        return Err(forbidden());
+    }
     if let Some(target) = app.allowed_origins.canonical_redirect(
         &headers,
         uri.path_and_query()

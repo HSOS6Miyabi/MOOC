@@ -26,10 +26,7 @@ async function ready(url,seconds=180){
 }
 async function stopServer(child,label,timeoutMs=25000){
  if(!child)return {exitCode:null,signal:null};
- if(child.exitCode!==null){
-  if(child.exitCode!==0)throw Error(label+' exited with code '+child.exitCode+' before SIGTERM validation');
-  return {exitCode:child.exitCode,signal:child.signalCode};
- }
+ if(child.exitCode!==null||child.signalCode!==null)throw Error(label+' was already exited before SIGTERM validation (code '+child.exitCode+', signal '+child.signalCode+')');
  return new Promise((resolve,reject)=>{
   let settled=false;
   const timer=setTimeout(()=>{

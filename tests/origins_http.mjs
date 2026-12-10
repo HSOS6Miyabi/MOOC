@@ -15,6 +15,7 @@ const configuredOrigins = (process.env.SMARTCOURSE_ALLOWED_ORIGINS || [
 ].join(',')).split(',').map(value => value.trim()).filter(Boolean);
 if (!configuredOrigins.includes(primaryOrigin)) configuredOrigins.unshift(primaryOrigin);
 const adminToken = process.env.SMARTCOURSE_ADMIN_TOKEN;
+const unknownInternalHost = process.env.SMARTCOURSE_UNKNOWN_INTERNAL_HOST || 'mooc-api-1:18300';
 const reportPath = path.resolve(process.env.SMARTCOURSE_ORIGIN_REPORT || path.join(fileDirectory, '.local', 'origins-http-report.json'));
 const timeoutMs = Number(process.env.SMARTCOURSE_ORIGIN_TIMEOUT_MS || 10000);
 const results = [];
@@ -146,6 +147,18 @@ async function main() {
     if (noOrigin.cookie) activeSessions.push(noOrigin);
     record('admin login remains compatible without Origin', noOrigin.response.status === 200 && !!noOrigin.cookie,
       { status: noOrigin.response.status, cookie_secure: noOrigin.secure });
+    if (noOrigin.cookie) {
+      const internalMfa = await request('GET', '/api/v1/me/mfa', { host: unknownInternalHost, cookie: noOrigin.cookie });
+      const internalMfaBody = jsonBody(internalMfa);
+      record('MFA without Origin falls back to PUBLIC_URL for unknown internal Host',
+        internalMfa.status === 200 && internalMfaBody?.passkey_available === false,
+        { status: internalMfa.status, passkey_available: internalMfaBody?.passkey_available ?? null });
+
+      const internalSso = await request('GET', '/api/v1/auth/cas?source=origin-test', { host: unknownInternalHost });
+      record('CAS without Origin accepts unknown internal Host and uses primary behavior',
+        internalSso.status !== 403,
+        { status: internalSso.status });
+    }
 
     const httpsAlias = configuredOrigins.find(origin => origin.startsWith('https://'));
     if (httpsAlias) {
