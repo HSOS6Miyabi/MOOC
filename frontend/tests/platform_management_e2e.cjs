@@ -261,6 +261,29 @@ async function checkDelegatedConfiguration(){
      check(await page.getByRole('button',{name:'导出完整报表 JSON',exact:true}).isVisible(),'delegated reader can inspect and export report');
      await capture(page,'delegated-report-detail');
      await page.getByRole('button',{name:'返回报表列表',exact:true}).click();
+     const history=page.locator('.panel').filter({has:page.getByRole('heading',{name:'历史报表',exact:true})});
+     const schedules=page.locator('.panel').filter({has:page.getByRole('heading',{name:'定期报表计划',exact:true})});
+     const historyEndpoint=/\/api\/v1\/admin\/reports\?/;
+     const scheduleEndpoint='**/api/v1/admin/report-schedules';
+     let scheduleReads=0;
+     const countSchedules=route=>{scheduleReads++;return route.continue();};
+     const failHistory=route=>route.fulfill({status:503,json:{error:'历史报表暂不可用'}});
+     await page.route(scheduleEndpoint,countSchedules);
+     await page.route(historyEndpoint,failHistory);
+     try{
+      await history.getByRole('button',{name:'刷新',exact:true}).click();
+      await history.getByRole('alert').filter({hasText:'历史报表暂不可用'}).waitFor();
+      check(scheduleReads===0,'refreshing history does not query report schedules');
+      await schedules.getByRole('button',{name:'刷新计划',exact:true}).click();
+      await schedules.getByRole('button',{name:'刷新计划',exact:true}).waitFor({state:'visible'});
+      await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('刷新计划'))?.disabled);
+      check(scheduleReads===1,'schedule refresh succeeds independently of history failure');
+     }finally{
+      await page.unroute(historyEndpoint,failHistory);
+      await page.unroute(scheduleEndpoint,countSchedules);
+     }
+     await history.getByRole('button',{name:'刷新',exact:true}).click();
+     await history.getByRole('row').filter({hasText:'授权报表 '+suffix}).waitFor();
     }
     if(id==='runtime'){
      await page.getByRole('tab',{name:'站点与品牌',exact:true}).click();

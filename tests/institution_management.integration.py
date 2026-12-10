@@ -8,6 +8,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -392,8 +393,47 @@ def main():
         finally:
             worker.terminate()
             worker.wait(timeout=15)
+    verify_report_history_scope(admin, teacher, start, end, when)
     scoped_authorization(admin)
     print(f"PASS {checks} institution management checks", flush=True)
+
+
+
+def verify_report_history_scope(admin, teacher, start, end, when):
+    classroom = str(uuid.uuid4())
+    legacy_class, legacy_school = [str(uuid.uuid4()) for _ in range(2)]
+    label = "Report scope " + SUFFIX
+    sql(f"INSERT INTO classes(id,owner_id,name,created_at) VALUES('{classroom}','{teacher}','全校','{when}')")
+    try:
+        report = call("POST", "/admin/reports", admin, {
+            "name": label + " A", "class_id": classroom, "time_zone": "UTC",
+            "starts_on": start.isoformat(), "ends_on": end.isoformat(),
+        })["id"]
+        detail = call("GET", f"/admin/reports/{report}", admin)
+        check(detail["payload"]["scope_class_id"] == classroom, "report stores its original teaching class identifier")
+        sql(f"""
+          INSERT INTO teaching_reports(id,name,period,time_zone,starts_on,ends_on,payload) VALUES
+          ('{legacy_class}','{label} B','custom','UTC','{start}','{end}',jsonb_build_object('scope_name','Legacy teaching class')),
+          ('{legacy_school}','{label} C','custom','UTC','{start}','{end}',jsonb_build_object('scope_name','全校'));
+          DELETE FROM classes WHERE id='{classroom}';
+        """)
+        base = "/admin/reports?" + urllib.parse.urlencode({"search": label, "sort": "name", "direction": "asc", "page_size": 1})
+        first = call("GET", base + "&scope=class&page=1", admin)
+        second = call("GET", base + "&scope=class&page=2", admin)
+        empty = call("GET", base + "&scope=class&page=3", admin)
+        school = call("GET", base + "&scope=school", admin)
+        check(first["total"] == 2 and first["has_more"] and [r["id"] for r in first["items"]] == [report],
+              "deleted teaching class report remains in class scope even with a school-like name")
+        check(second["total"] == 2 and not second["has_more"] and [r["id"] for r in second["items"]] == [legacy_class],
+              "legacy class report remains discoverable")
+        check(empty["total"] == 2 and not empty["has_more"] and empty["items"] == [],
+              "empty history page retains the correct total")
+        check(school["total"] == 1 and not school["has_more"] and [r["id"] for r in school["items"]] == [legacy_school],
+              "school history contains only school reports")
+        check(call("GET", f"/admin/reports/{report}", admin)["payload"] == detail["payload"],
+              "class deletion does not alter a report snapshot")
+    finally:
+        sql(f"DELETE FROM teaching_reports WHERE name IN ('{label} A','{label} B','{label} C'); DELETE FROM classes WHERE id='{classroom}'")
 
 
 if __name__ == "__main__":

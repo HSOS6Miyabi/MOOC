@@ -283,6 +283,7 @@ daily_rows AS (
     FROM days d LEFT JOIN daily_learning l USING(day) LEFT JOIN daily_submissions s USING(day) LEFT JOIN daily_ai a USING(day) LEFT JOIN daily_alerts al USING(day) LEFT JOIN daily_attendance at USING(day)
 )
 SELECT jsonb_build_object(
+    'scope_class_id',$3::uuid,
     'scope_name',CASE WHEN $3::uuid IS NULL THEN '全校' ELSE (SELECT name FROM classes WHERE id=$3) END,
     'overview',jsonb_build_object(
         'classes',(SELECT count(*) FROM class_scope),'active_classes',(SELECT count(*) FROM class_scope WHERE NOT archived),
