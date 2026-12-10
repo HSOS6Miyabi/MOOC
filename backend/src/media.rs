@@ -66,6 +66,13 @@ impl Default for H264Options {
     }
 }
 impl H264Options {
+    pub fn hevc_arguments(&self) -> anyhow::Result<Vec<String>> {
+        let mut arguments = self.arguments()?;
+        arguments[1] = "libx265".to_string();
+        arguments.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+        Ok(arguments)
+    }
+
     pub fn arguments(&self) -> anyhow::Result<Vec<String>> {
         anyhow::ensure!(
             self.crf <= 51 && valid_x264_preset(&self.preset),
@@ -112,6 +119,15 @@ mod tests {
         assert!(!arguments.iter().any(|arg| arg == "-r"));
         assert!(!arguments.iter().any(|arg| arg == "-vf"));
         assert!(!arguments.iter().any(|arg| arg.contains("scale")));
+    }
+
+    #[test]
+    fn hevc_cpu_uses_hvc1_and_aac() {
+        let arguments = H264Options::default().hevc_arguments().unwrap();
+        assert!(arguments.windows(2).any(|pair| pair == ["-c:v", "libx265"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["-tag:v", "hvc1"]));
+        assert!(arguments.windows(2).any(|pair| pair == ["-c:a", "aac"]));
+        assert!(!arguments.iter().any(|arg| arg == "-r" || arg == "-vf"));
     }
 
     #[test]

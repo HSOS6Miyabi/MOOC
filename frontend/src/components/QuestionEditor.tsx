@@ -97,7 +97,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    <label>单个附件大小限制（MiB，留空继承上级设置）<input type="number" min={1} max={8192} step={1} disabled={disabled||uploading} value={q.attachment_max_mib??''} onChange={e=>change('attachment_max_mib',e.target.value===''?null:Number(e.target.value))}/></label>
-   <p className="attachment-limit-hint muted">{effectiveLimit===null?'正在读取上级限制…':`当前每个附件最多 ${effectiveLimit} MiB。图片和超限视频将自动压缩。`}</p>
+   <p className="attachment-limit-hint muted">{effectiveLimit===null?'正在读取上级限制…':`当前每个附件最多 ${effectiveLimit} MiB。图片和视频将自动压缩。`}</p>
    {policy.error&&<div className="actions"><small className="error" role="alert">无法读取附件限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
    {attachments.some(a=>effectiveLimit!==null&&a.size!==undefined&&a.size>effectiveLimit*1024*1024)&&<small className="error" role="alert">现有附件超过当前限制，请移除并重新上传。</small>}
    {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>

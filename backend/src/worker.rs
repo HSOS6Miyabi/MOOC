@@ -361,6 +361,9 @@ async fn capabilities() -> Value {
         if list.contains("libx264") {
             encoders.push("libx264");
         }
+        if list.contains("libx265") {
+            encoders.push("libx265");
+        }
         if Command::new("nvidia-smi")
             .args(["--query-gpu=name", "--format=csv,noheader"])
             .output()
@@ -679,13 +682,16 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
         }
         .arguments()?;
         command.args(arguments);
-    } else if encoder == "libx264" {
-        let arguments = crate::media::H264Options {
+    } else if ["libx264", "libx265"].contains(&encoder) {
+        let cpu = crate::media::H264Options {
             crf: options["crf"].as_u64().unwrap_or(23) as u8,
             preset: options["preset"].as_str().unwrap_or("medium").to_string(),
-        }
-        .arguments()?;
-        command.args(arguments);
+        };
+        command.args(if encoder == "libx265" {
+            cpu.hevc_arguments()?
+        } else {
+            cpu.arguments()?
+        });
     } else {
         anyhow::ensure!(
             ["h264_nvenc", "hevc_nvenc"].contains(&encoder),
@@ -714,6 +720,9 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
             "-movflags",
             "+faststart",
         ]);
+        if encoder == "hevc_nvenc" {
+            command.args(["-tag:v", "hvc1", "-pix_fmt", "yuv420p"]);
+        }
     }
     if let Some(seconds) = sample_seconds {
         command.arg("-t").arg(seconds.to_string());

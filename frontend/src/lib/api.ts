@@ -239,11 +239,22 @@ async function uploadDirect(file:File,lossless:boolean,key:string|null,onProgres
   throw error;
  }
 }
-export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
+import {isVideoFile} from './videoEncodingPreferences';
+
+export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void,optimizeVideo=true):Promise<Asset>{
+ const source=await uploadRaw(file,lossless,onProgress,signal,attachmentLimit,discussionClassId,onPhase);
+ if(!optimizeVideo||!isVideoFile(file)||!source.media_type?.startsWith('video/'))return source;
+ const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,signal);
+ const maximum=Math.min(attachmentLimit??Infinity,policy.upload_max_mib*1024*1024);
+ const {optimizeUploadedVideo}=await import('./videoUploadOptimization');
+ return optimizeUploadedVideo(source,maximum,onProgress,signal,onPhase);
+}
+
+async function uploadRaw(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
  checkUploadCancelled(signal);
  if(file.size===0)throw new Error('文件不能为空。');
  const image=/^image\//i.test(file.type)||/\.(avif|jpe?g|png|webp|gif|bmp|tiff?|heic|heif|ico|svg)$/i.test(file.name);
- const video=/^video\//i.test(file.type)||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(file.name);
+ const video=isVideoFile(file);
  if(attachmentLimit!==undefined||image||video){
   const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,signal);
   const maximum=Math.min(attachmentLimit??Infinity,policy.upload_max_mib*1024*1024);
