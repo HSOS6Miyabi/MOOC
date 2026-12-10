@@ -1207,6 +1207,7 @@ jobs:
             tests/.local/compose-deploy-validation/*/*.log
             tests/.local/compose-deploy-validation/*/upload.headers
             tests/.local/media-*/*.log
+            tests/.local/media-*/worker-startup-signal-validation.json
             tests/.local/media-*/fixtures/manifest.json
             tests/.local/media-*/downloads/*.pdf
             tests/.local/media-*/downloads/*.avif

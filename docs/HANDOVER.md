@@ -4,6 +4,14 @@
 
 所有命令和脚本均以仓库根目录为基准。JavaExpLLM 仅作为只读参考，代码质量审阅、相似度与模型调用均由当前 Rust 服务实现。
 
+## 站点部署（2026-12-11）
+
+访问地址为 `http://192.168.234.198:18300`，主地址 `http://172.25.23.198:18300` 同时可用。来源白名单还包含 `https://sc.nwafu.edu.cn` 和 `https://sc.moenet.top`，供正式域名配置 HTTPS 后使用。`PUBLIC_URL` 继续作为生成链接及 SSO 回调的主地址。
+
+主站目录为 `/home/services/mooc`。API 使用 Compose 项目 `mooc-site`，容器为 `mooc-site-api-1`，配置位于 `.local/site-update/compose.json`，权限为 600。该配置保留环境变量、健康检查、host 网络与 `/home/services/mooc/storage:/data` 绑定，仅增加 `ALLOWED_ORIGINS`；旧容器 `mooc-api-1` 保留并停止。API 镜像为 `kenvix/mooc:sha-9edbb388039c8e179bd1f07095afcbe626f4ce2e`，重启策略为 `unless-stopped`。数据库与独立媒体 Worker 继续使用既有部署。
+
+首屏 HTML、应用加载提示和实际页面采用统一背景变量；颜色缓存可在新标签页中使用。知识问答标题按完整词组换行。部署检查及专项结果见 [站点验证记录](validation/site-startup-origins-2026-12-11.json)。
+
 ## 当前状态
 
 远程编码支持 HTTP 二进制传输与可选共享存储两种模式。默认由主站 Worker 上传原视频，节点使用本地磁盘编码，再下载并发布结果。HTTP 节点运行 `smartcourse encoder`，无需数据库连接。部署与接口见 [远程编码节点](REMOTE_MEDIA_NODE.md) 和 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。HTTP 节点与主站 Worker 已运行，协议 63 项及队列编码 115 项检查通过；8 个并行任务全部完成，4 张 A40 均实际参与 NVENC 编码。节点资源更新与重启后能力稳定，Docker 开机启用。

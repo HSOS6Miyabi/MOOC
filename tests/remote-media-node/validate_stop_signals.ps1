@@ -7,7 +7,9 @@ param(
     [string]$BaseComposePath = 'tests/.local/remote-media-20261210/compose.worker.validation.v3.yaml',
     [string]$ReportPath = '',
     [int]$GraceSeconds = 30,
-    [ValidateRange(1024, 65535)][int]$LocalSsePort = 28312
+    [ValidateRange(1024, 65535)][int]$LocalSsePort = 28312,
+    [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$PreserveServiceName = 'sglang-qwen38',
+    [switch]$ApiOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -105,6 +107,9 @@ $startup = [ordered]@{}
 $cleanup = [ordered]@{}
 $testError = $null
 $sglangStatus = $null
+$sglangStatusAfter = $null
+$preservedServiceBefore = $null
+$preservedServiceAfter = $null
 
 function Get-ContainerState {
     param([Parameter(Mandatory)][string]$ContainerName)
@@ -160,9 +165,10 @@ function Start-SseProbe {
     $stem = "api-sse-$RunId-$Signal"
     $readyPath = Join-Path $artifactDirectory "$stem.ready.json"
     $clientReportPath = Join-Path $artifactDirectory "$stem.json"
+    $stopSignalPath = Join-Path $artifactDirectory "$stem.stop-signal.txt"
     $stdoutPath = Join-Path $artifactDirectory "$stem.stdout.txt"
     $stderrPath = Join-Path $artifactDirectory "$stem.stderr.txt"
-    foreach ($path in @($readyPath, $clientReportPath, $stdoutPath, $stderrPath)) {
+    foreach ($path in @($readyPath, $clientReportPath, $stopSignalPath, $stdoutPath, $stderrPath)) {
         if (Test-Path -LiteralPath $path) {
             throw "Refusing to overwrite existing SSE test artifact: $path"
         }
@@ -202,11 +208,15 @@ function Start-SseProbe {
     $oldToken = [Environment]::GetEnvironmentVariable('SMARTCOURSE_SSE_ADMIN_TOKEN', 'Process')
     $oldReady = [Environment]::GetEnvironmentVariable('SMARTCOURSE_SSE_READY_FILE', 'Process')
     $oldReport = [Environment]::GetEnvironmentVariable('SMARTCOURSE_SSE_REPORT_FILE', 'Process')
+    $oldStopSignal = [Environment]::GetEnvironmentVariable('SMARTCOURSE_SSE_STOP_SIGNAL_FILE', 'Process')
+    $oldExpectedSignal = [Environment]::GetEnvironmentVariable('SMARTCOURSE_SSE_EXPECTED_SIGNAL', 'Process')
     try {
         $env:SMARTCOURSE_SSE_API_URL = "http://127.0.0.1:$LocalSsePort"
         $env:SMARTCOURSE_SSE_ADMIN_TOKEN = $token.Output
         $env:SMARTCOURSE_SSE_READY_FILE = $readyPath
         $env:SMARTCOURSE_SSE_REPORT_FILE = $clientReportPath
+        $env:SMARTCOURSE_SSE_STOP_SIGNAL_FILE = $stopSignalPath
+        $env:SMARTCOURSE_SSE_EXPECTED_SIGNAL = $Signal
         $process = Start-Process -FilePath $node -ArgumentList @($clientScript) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     }
     finally {
@@ -214,6 +224,8 @@ function Start-SseProbe {
         [Environment]::SetEnvironmentVariable('SMARTCOURSE_SSE_ADMIN_TOKEN', $oldToken, 'Process')
         [Environment]::SetEnvironmentVariable('SMARTCOURSE_SSE_READY_FILE', $oldReady, 'Process')
         [Environment]::SetEnvironmentVariable('SMARTCOURSE_SSE_REPORT_FILE', $oldReport, 'Process')
+        [Environment]::SetEnvironmentVariable('SMARTCOURSE_SSE_STOP_SIGNAL_FILE', $oldStopSignal, 'Process')
+        [Environment]::SetEnvironmentVariable('SMARTCOURSE_SSE_EXPECTED_SIGNAL', $oldExpectedSignal, 'Process')
     }
 
     $script:ActiveSseProbe = [pscustomobject]@{
@@ -221,6 +233,7 @@ function Start-SseProbe {
         Process = $process
         ReadyPath = $readyPath
         ReportPath = $clientReportPath
+        StopSignalPath = $stopSignalPath
         StdoutPath = $stdoutPath
         StderrPath = $stderrPath
     }
@@ -268,6 +281,8 @@ function Wait-SseProbe {
         FirstEventReceived = [bool]$clientReport.first_event_received
         FirstKeepaliveReceived = [bool]$clientReport.first_keepalive_received
         StreamClosed = [bool]$clientReport.stream_closed
+        ExpectedStopMarkerSeen = [bool]$clientReport.expected_stop_marker_seen
+        TransportError = $clientReport.transport_error
         TimedOut = [bool]$clientReport.timeout
         CloseReason = $clientReport.close_reason
         ReceivedBytes = $clientReport.received_bytes
@@ -275,7 +290,7 @@ function Wait-SseProbe {
     }
     $sseStopChecks.Add($check)
     if ($clientExitCode -ne 0 -or $check.StreamStatus -ne 200 -or -not $check.FirstEventReceived -or
-        -not $check.FirstKeepaliveReceived -or -not $check.StreamClosed -or $check.TimedOut) {
+        -not $check.FirstKeepaliveReceived -or -not $check.StreamClosed -or -not $check.ExpectedStopMarkerSeen -or $check.TimedOut) {
         throw 'The active SSE client did not close successfully after the API stop signal.'
     }
     return $check
@@ -297,6 +312,25 @@ function Stop-TestContainer {
         [Parameter(Mandatory)][string]$ContainerName,
         [Parameter(Mandatory)][ValidateSet('SIGTERM', 'SIGINT')][string]$Signal
     )
+    if ($ContainerName -eq $apiContainer) {
+        $probe = $script:ActiveSseProbe
+        if ($null -eq $probe -or $probe.Signal -ne $Signal -or $probe.Process.HasExited) {
+            throw 'The API SSE client is no longer active before the stop signal.'
+        }
+        $apiBeforeStop = Get-ContainerState -ContainerName $apiContainer
+        if ($apiBeforeStop.Result.ExitCode -ne 0 -or $apiBeforeStop.Parts.Count -lt 1 -or $apiBeforeStop.Parts[0] -ne 'running') {
+            throw 'The API container is not running immediately before the stop signal.'
+        }
+        if (-not (Test-Path -LiteralPath $probe.ReadyPath) -or (Test-Path -LiteralPath $probe.StopSignalPath)) {
+            throw 'The active SSE ready state is missing or a stop marker already exists.'
+        }
+        $probeReady = Get-Content -LiteralPath $probe.ReadyPath -Raw | ConvertFrom-Json
+        if ($probeReady.stream_status -ne 200 -or -not $probeReady.first_event_received -or
+            -not $probeReady.first_keepalive_received -or -not $probeReady.active) {
+            throw 'The active SSE request was not receiving keep-alive immediately before the stop signal.'
+        }
+        Set-Content -LiteralPath $probe.StopSignalPath -Value $Signal -NoNewline -Encoding ascii
+    }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     if ($Signal -eq 'SIGTERM') {
         $stop = Invoke-RemoteCommand -Command "docker stop --time $GraceSeconds $ContainerName"
@@ -357,9 +391,13 @@ try {
     if ($existing.ExitCode -ne 0 -or -not [string]::IsNullOrWhiteSpace($existing.Output)) {
         throw "Refusing to reuse existing test containers for run $RunId."
     }
+    $preservedServiceBefore = Invoke-RemoteCommand -Command "docker inspect --format `"{{.Id}}|{{.State.Pid}}|{{.State.Status}}`" $PreserveServiceName"
+    if ($preservedServiceBefore.ExitCode -ne 0 -or $preservedServiceBefore.Output -notmatch '^[^|]+\|\d+\|running$') {
+        throw "Preserved service $PreserveServiceName is not running or could not be inspected."
+    }
     $sglangStatus = Invoke-RemoteCommand -Command 'docker ps --filter name=sglang-qwen38 --format "{{.Status}}"'
-    if ($sglangStatus.ExitCode -ne 0 -or $sglangStatus.Output -notmatch '^Up') {
-        throw 'SGLang status check failed or SGLang is not running.'
+    if ($sglangStatus.ExitCode -ne 0 -or -not [string]::IsNullOrWhiteSpace($sglangStatus.Output)) {
+        throw 'SGLang is expected to remain stopped during this test.'
     }
     $portCheck = Invoke-RemoteCommand -Command "ss -Hltn 'sport = :18312'"
     if ($portCheck.ExitCode -ne 0 -or -not [string]::IsNullOrWhiteSpace($portCheck.Output)) {
@@ -383,18 +421,29 @@ try {
         throw "Local SSE forwarding port $LocalSsePort is already in use."
     }
 
-    $workerStart = Invoke-RemoteCommand -Command "$composePrefix run --detach --no-deps --name $workerContainer media-worker"
-    if ($workerStart.ExitCode -ne 0 -or -not (Wait-ForRunning -ContainerName $workerContainer)) {
-        throw 'Isolated media-worker startup failed or it did not remain running.'
+    if (-not $ApiOnly) {
+        $workerStart = Invoke-RemoteCommand -Command "$composePrefix run --detach --no-deps --name $workerContainer media-worker"
+        if ($workerStart.ExitCode -ne 0 -or -not (Wait-ForRunning -ContainerName $workerContainer)) {
+            throw 'Isolated media-worker startup failed or it did not remain running.'
+        }
+        $startup.WorkerRunning = $true
     }
-    $startup.WorkerRunning = $true
 
-    foreach ($item in @(
-        [pscustomobject]@{ Container = $workerContainer; Signal = 'SIGTERM' },
-        [pscustomobject]@{ Container = $workerContainer; Signal = 'SIGINT' },
-        [pscustomobject]@{ Container = $apiContainer; Signal = 'SIGTERM' },
-        [pscustomobject]@{ Container = $apiContainer; Signal = 'SIGINT' }
-    )) {
+    $stopItems = if ($ApiOnly) {
+        @(
+            [pscustomobject]@{ Container = $apiContainer; Signal = 'SIGTERM' },
+            [pscustomobject]@{ Container = $apiContainer; Signal = 'SIGINT' }
+        )
+    }
+    else {
+        @(
+            [pscustomobject]@{ Container = $workerContainer; Signal = 'SIGTERM' },
+            [pscustomobject]@{ Container = $workerContainer; Signal = 'SIGINT' },
+            [pscustomobject]@{ Container = $apiContainer; Signal = 'SIGTERM' },
+            [pscustomobject]@{ Container = $apiContainer; Signal = 'SIGINT' }
+        )
+    }
+    foreach ($item in $stopItems) {
         if ($item.Container -eq $apiContainer) {
             Start-SseProbe -Signal $item.Signal
         }
@@ -423,12 +472,18 @@ finally {
         }
     }
     $allContainers = Invoke-RemoteCommand -Command "docker ps --filter name=$containerFilter --format `"{{.Names}}`""
-    $sglangAfter = Invoke-RemoteCommand -Command 'docker ps --filter name=sglang-qwen38 --format "{{.Status}}"'
+    $preservedServiceAfter = Invoke-RemoteCommand -Command "docker inspect --format `"{{.Id}}|{{.State.Pid}}|{{.State.Status}}`" $PreserveServiceName"
+    $sglangStatusAfter = Invoke-RemoteCommand -Command 'docker ps --filter name=sglang-qwen38 --format "{{.Status}}"'
     $allStopped = $allContainers.ExitCode -eq 0 -and [string]::IsNullOrWhiteSpace($allContainers.Output)
-    $sglangStatusAfter = $sglangAfter.Output
+    $preservedServiceUnchanged = $preservedServiceAfter.ExitCode -eq 0 -and
+        $preservedServiceAfter.Output -eq $preservedServiceBefore.Output
+    $sglangRemainsStopped = $sglangStatusAfter.ExitCode -eq 0 -and
+        [string]::IsNullOrWhiteSpace($sglangStatusAfter.Output) -and
+        $sglangStatusAfter.Output -eq $sglangStatus.Output
     $report = [ordered]@{
-        passed = [bool]($null -eq $testError -and $results.Count -eq 4 -and @($results | Where-Object { -not $_.Passed }).Count -eq 0 -and $sseStopChecks.Count -eq 2 -and $allStopped -and $sglangStatusAfter -match '^Up')
+        passed = [bool]($null -eq $testError -and $results.Count -eq $(if ($ApiOnly) { 2 } else { 4 }) -and @($results | Where-Object { -not $_.Passed }).Count -eq 0 -and $sseStopChecks.Count -eq 2 -and $allStopped -and $preservedServiceUnchanged -and $sglangRemainsStopped)
         image = $ImageTag
+        api_only = [bool]$ApiOnly
         expected_signals = @('SIGTERM', 'SIGINT')
         stop_grace_seconds = $GraceSeconds
         api_elapsed_limit_seconds = $apiElapsedLimitSeconds
@@ -439,8 +494,13 @@ finally {
         startup = $startup
         cleanup = $cleanup
         all_test_containers_stopped = [bool]$allStopped
+        preserved_service_name = $PreserveServiceName
+        preserved_service_before = $preservedServiceBefore.Output
+        preserved_service_after = $preservedServiceAfter.Output
+        preserved_service_unchanged = [bool]$preservedServiceUnchanged
         sglang_status_before = $sglangStatus.Output
-        sglang_status_after = $sglangStatusAfter
+        sglang_status_after = $sglangStatusAfter.Output
+        sglang_remains_stopped = [bool]$sglangRemainsStopped
         remote_directory = $RemoteDirectory
         compose_project = $composeProject
         test_error = $testError
@@ -454,7 +514,9 @@ finally {
 }
 
 $summary = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
-$summary | Select-Object passed, image, all_test_containers_stopped, sglang_status_after, test_error,
+$summary | Select-Object passed, image, all_test_containers_stopped, preserved_service_name,
+    preserved_service_before, preserved_service_after, preserved_service_unchanged,
+    sglang_status_before, sglang_status_after, sglang_remains_stopped, test_error,
     @{Name='SignalRuns';Expression={$_.runs.Count}}, @{Name='ReportPath';Expression={$ReportPath}} |
     ConvertTo-Json -Depth 4
 if (-not $summary.passed) {

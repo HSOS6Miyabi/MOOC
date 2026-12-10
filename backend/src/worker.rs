@@ -9,6 +9,29 @@ use tokio::{
 use uuid::Uuid;
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut maintenance = tokio::task::JoinSet::new();
+    let result = {
+        let work = run_worker(app, &mut tasks, &mut maintenance);
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            _ = crate::process::shutdown_signal() => Ok(()),
+            result = &mut work => result,
+        }
+    };
+    tasks.abort_all();
+    maintenance.abort_all();
+    while tasks.join_next().await.is_some() {}
+    while maintenance.join_next().await.is_some() {}
+    result
+}
+
+async fn run_worker(
+    app: Arc<App>,
+    tasks: &mut tokio::task::JoinSet<()>,
+    maintenance: &mut tokio::task::JoinSet<()>,
+) -> anyhow::Result<()> {
     let worker = Uuid::new_v4().to_string();
     let role = std::env::var("WORKER_ROLE").unwrap_or("all".into());
     anyhow::ensure!(
@@ -30,8 +53,6 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     capabilities["java"] = json!(java && crate::judging::available(&app).await);
     let mut capability_checked = std::time::Instant::now();
     let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut maintenance = tokio::task::JoinSet::new();
     if media {
         let task_app = app.clone();
         maintenance.spawn(async move {
@@ -99,8 +120,6 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         });
     }
     tracing::info!(%role, "worker started");
-    let shutdown = crate::process::shutdown_signal();
-    tokio::pin!(shutdown);
     loop {
         let runtime = crate::runtime_settings::load(&app)
             .await
@@ -174,11 +193,6 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
             });
         }
         tokio::select! {
-            _=&mut shutdown=>{
-                tasks.abort_all();
-                while tasks.join_next().await.is_some() {}
-                return Ok(());
-            },
             _=tokio::time::sleep(Duration::from_secs(2))=>{},
             _=tasks.join_next(),if !tasks.is_empty()=>{}
         }
@@ -387,6 +401,7 @@ async fn execution_capabilities(app: &App, remote: Option<&crate::encoder::Remot
 pub(crate) async fn capabilities() -> Value {
     let output = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()))
         .arg("-encoders")
+        .kill_on_drop(true)
         .output()
         .await;
     let mut encoders = Vec::new();
@@ -400,6 +415,7 @@ pub(crate) async fn capabilities() -> Value {
         }
         if Command::new("nvidia-smi")
             .args(["--query-gpu=name", "--format=csv,noheader"])
+            .kill_on_drop(true)
             .output()
             .await
             .is_ok_and(|v| v.status.success())
@@ -413,11 +429,13 @@ pub(crate) async fn capabilities() -> Value {
     }
     let documents = Command::new(std::env::var("LIBREOFFICE_PATH").unwrap_or("libreoffice".into()))
         .arg("--version")
+        .kill_on_drop(true)
         .output()
         .await
         .is_ok_and(|v| v.status.success());
     let probe = Command::new(std::env::var("FFPROBE_PATH").unwrap_or("ffprobe".into()))
         .arg("-version")
+        .kill_on_drop(true)
         .output()
         .await
         .is_ok_and(|v| v.status.success());

@@ -465,4 +465,4 @@ R38 运行配置专项：[CI #453](https://github.com/HSOS6Miyabi/MOOC/actions/r
 
 通过 `ALLOWED_ORIGINS` 配置额外可信来源，保留 `PUBLIC_URL` 作为主地址。管理员登录、普通写入请求、考勤网络凭据及多因素认证统一检查明确配置的来源。会话 Cookie 根据当前请求地址设置 `Secure`，Passkey 使用当前可信域名。外部单点登录在主地址建立认证流程。
 
-HTTP 服务收到 SIGTERM 或 SIGINT 后停止接收新连接，最多等待 20 秒处理现有连接，然后结束服务；Docker 停止宽限为 30 秒。
+HTTP 服务收到 SIGTERM 或 SIGINT 后停止接收新连接，最多等待 20 秒处理现有连接，然后结束服务；Docker 停止宽限为 30 秒。 Worker 在初始化与任务循环期间持续监听停止信号，停止时取消执行任务和后台维护任务，并等待退出；能力检测子进程在取消时一并结束。

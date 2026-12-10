@@ -20,8 +20,15 @@ async function discoverStartupAssets(context) {
   const stylesheet = Array.from(html.matchAll(/<link\b(?=[^>]*\brel=["']stylesheet["'])(?=[^>]*\bhref=["']([^"']+)["'])[^>]*>/gi), match => match[1])[0];
   if (!appModule) throw new Error('Could not identify the application module script in index.html');
   const isViteDev = new URL(appModule, origin).pathname === '/src/bootstrap.ts';
-  const cssSource = stylesheet || (isViteDev ? '/src/style.css' : null);
-  if (!cssSource) throw new Error('Could not identify the application stylesheet in index.html');
+  let cssSource = stylesheet || (isViteDev ? '/src/style.css' : null);
+  if (!cssSource) {
+    const moduleResponse = await context.request.get(new URL(appModule, origin).href, { timeout: 15000 });
+    if (!moduleResponse.ok()) throw new Error(`Application module returned HTTP ${moduleResponse.status()}`);
+    const moduleText = await moduleResponse.text();
+    const cssAsset = moduleText.match(/["']((?:\.\.\/|\.\/)?assets\/[^"']+\.css)["']/)?.[1];
+    if (cssAsset) cssSource = new URL(cssAsset.replace(/^(?:\.\.\/|\.\/)+/, ''), origin).pathname;
+  }
+  if (!cssSource) throw new Error('Could not identify the application stylesheet from index.html or its entry module');
   return {
     mode: isViteDev ? 'vite-dev' : 'static-release',
     bootstrapPath: new URL(appModule, origin).pathname,

@@ -6,6 +6,8 @@ const base = new URL(process.env.SMARTCOURSE_SSE_API_URL || 'http://127.0.0.1:28
 const token = process.env.SMARTCOURSE_SSE_ADMIN_TOKEN;
 const readyPath = process.env.SMARTCOURSE_SSE_READY_FILE;
 const reportPath = process.env.SMARTCOURSE_SSE_REPORT_FILE;
+const stopSignalPath = process.env.SMARTCOURSE_SSE_STOP_SIGNAL_FILE;
+const expectedSignal = process.env.SMARTCOURSE_SSE_EXPECTED_SIGNAL;
 const timeoutMs = Number(process.env.SMARTCOURSE_SSE_TIMEOUT_MS || 35000);
 
 function writeJson(filePath, value) {
@@ -35,11 +37,11 @@ function postLogin() {
 }
 
 async function main() {
-  if (!token || !readyPath || !reportPath) throw new Error('SSE test environment is incomplete.');
+  if (!token || !readyPath || !reportPath || !stopSignalPath || !expectedSignal) throw new Error('SSE test environment is incomplete.');
   const login = await postLogin();
   if (login.status !== 200 || !login.cookie) throw new Error('admin_login_status_' + login.status);
 
-const result = { login_status: login.status, stream_status: null, first_event_received: false, first_keepalive_received: false, stream_closed: false, timeout: false, received_bytes: 0, close_reason: null };
+  const result = { login_status: login.status, stream_status: null, first_event_received: false, first_keepalive_received: false, stream_closed: false, expected_stop_marker_seen: false, timeout: false, received_bytes: 0, close_reason: null, transport_error: null };
   await new Promise(resolve => {
     let completed = false;
     let timer;
@@ -51,6 +53,19 @@ const result = { login_status: login.status, stream_status: null, first_event_re
       result.close_reason = reason;
       writeJson(reportPath, result);
       resolve();
+    };
+    const stopMarkerMatches = () => {
+      try { return fs.readFileSync(stopSignalPath, 'utf8').trim() === expectedSignal; }
+      catch { return false; }
+    };
+    const finishForConnectionClose = (reason, transportError = null) => {
+      const stopMarkerSeen = stopMarkerMatches();
+      result.expected_stop_marker_seen = stopMarkerSeen;
+      result.transport_error = transportError;
+      const readyBeforeStop = result.first_event_received && result.first_keepalive_received;
+      const expectedShutdownClose = ['end', 'close', 'aborted'].includes(reason) ||
+        ['ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE'].includes(transportError);
+      finish(stopMarkerSeen && readyBeforeStop && expectedShutdownClose, reason);
     };
     const req = http.get(new URL('/api/v1/access-events', base), { headers: { Cookie: login.cookie } }, response => {
       result.stream_status = response.statusCode ?? null;
@@ -83,8 +98,10 @@ const result = { login_status: login.status, stream_status: null, first_event_re
           });
         }
       });
-      response.once('end', () => finish(true, 'end'));
-      response.once('close', () => finish(true, 'close'));
+      response.once('end', () => finishForConnectionClose('end'));
+      response.once('aborted', () => finishForConnectionClose('aborted', 'aborted'));
+      response.once('error', error => finishForConnectionClose('response_error', error.code || 'response_error'));
+      response.once('close', () => finishForConnectionClose('close'));
     });
     req.setTimeout(timeoutMs, () => {
       result.timeout = true;
@@ -92,10 +109,13 @@ const result = { login_status: login.status, stream_status: null, first_event_re
       finish(false, 'timeout');
     });
     req.on('error', error => {
-      if (!completed) finish(false, error.code || 'request_error');
+      if (completed) return;
+      if (result.stream_status === 200) finishForConnectionClose('request_error', error.code || 'request_error');
+      else finish(false, error.code || 'request_error');
     });
   });
-  process.exitCode = result.stream_closed && result.first_event_received && result.first_keepalive_received && !result.timeout ? 0 : 1;
+  process.exitCode = result.stream_closed && result.expected_stop_marker_seen && result.first_event_received &&
+    result.first_keepalive_received && !result.timeout ? 0 : 1;
 }
 
 main().catch(error => {
