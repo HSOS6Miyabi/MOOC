@@ -8,7 +8,8 @@
 - 编码节点位于 `172.29.32.17:30600`，配置 4 张 NVIDIA A40，Docker 和 Compose 可用。主站 Worker 与编码节点使用同一版本的 CI 镜像。
 - 默认使用 HTTP 二进制上传与下载，节点在本地磁盘编码；主站队列继续处理进度、取消、租约和重试。独立 Worker 与共享存储保留为可选模式。
 - HTTP 编码进程独立于数据库，使用节点全部 CPU、内存和 GPU，不设置 CPU、内存或进程数配额；节点默认编码并发为 8，NVENC 任务分配到全部可见 GPU。主站 Worker 默认任务并发为 16，视频编码并发为 8。
-- 共享存储模式的专用账号、数据库隧道和目录访问检查已通过；HTTP 实现及真实 GPU 编码等待 CI 镜像发布后测试。接口见 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)，维护说明见 [远程编码节点](REMOTE_MEDIA_NODE.md)。
+- [CI run 1040](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48567981153) 全部通过并发布镜像，124 项 Rust 单元测试通过，其中新增 HTTP 编码测试 8 项。4 张 A40 的 H.264/HEVC 实际编码及解码均通过；HTTP 接口与正式部署测试正在执行。
+- 共享存储模式的专用账号、数据库隧道和目录访问检查已通过。接口见 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)，维护说明见 [远程编码节点](REMOTE_MEDIA_NODE.md)。
 
 ## 考核编辑与课程知识库交互（2026-12-07）
 

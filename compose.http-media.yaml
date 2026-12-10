@@ -1,5 +1,7 @@
 services:
   worker:
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     environment:
       REMOTE_ENCODER_URL: ${REMOTE_ENCODER_URL:?Set REMOTE_ENCODER_URL}
       REMOTE_ENCODER_TOKEN: ${REMOTE_ENCODER_TOKEN:?Set REMOTE_ENCODER_TOKEN}

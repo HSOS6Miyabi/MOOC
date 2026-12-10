@@ -1,5 +1,7 @@
 services:
   media-worker:
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     command: ["worker"]
     environment:

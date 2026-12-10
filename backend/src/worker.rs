@@ -99,6 +99,8 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         });
     }
     tracing::info!(%role, "worker started");
+    let shutdown = crate::process::shutdown_signal();
+    tokio::pin!(shutdown);
     loop {
         let runtime = crate::runtime_settings::load(&app)
             .await
@@ -171,7 +173,15 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                 }
             });
         }
-        tokio::select! {_=tokio::signal::ctrl_c()=>{tasks.abort_all();return Ok(());},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>{},_=tasks.join_next(),if !tasks.is_empty()=>{}}
+        tokio::select! {
+            _=&mut shutdown=>{
+                tasks.abort_all();
+                while tasks.join_next().await.is_some() {}
+                return Ok(());
+            },
+            _=tokio::time::sleep(Duration::from_secs(2))=>{},
+            _=tasks.join_next(),if !tasks.is_empty()=>{}
+        }
     }
 }
 

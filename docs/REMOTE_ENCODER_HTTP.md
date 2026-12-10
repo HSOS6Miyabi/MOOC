@@ -51,7 +51,7 @@ VP9 输出 WebM/Opus，x264 和 NVENC 输出 MP4/AAC。编码保持原分辨率�
 
 使用 CI 发布的应用镜像，设置 `SMARTCOURSE_IMAGE`、`REMOTE_ENCODER_TOKEN` 和节点本地目录 `REMOTE_ENCODER_STORAGE_PATH`，合并 `deploy/compose.remote-encoder.yaml` 与 `deploy/compose.remote-encoder.gpu.yaml`。GPU 节点使用 NVIDIA runtime，并开放 `compute,video,utility` 能力。
 
-宿主机以文件挂载方式提供 NVIDIA 驱动库时，可再合并 `deploy/compose.remote-encoder.host-libs.yaml`。设置 `NVIDIA_DRIVER_VERSION` 和 `NVIDIA_DRIVER_LIBRARY_PATH`，以只读方式向容器提供对应版本的 NVML、CUDA 及 NVENC 库。共享存储模式使用对应的 `deploy/compose.remote-media.host-libs.yaml`。
+宿主机以文件挂载方式提供 NVIDIA 驱动库时，可再合并 `deploy/compose.remote-encoder.host-libs.yaml`。设置 `NVIDIA_DRIVER_VERSION`、`NVIDIA_DRIVER_LIBRARY_PATH` 和 `NVIDIA_DECODE_LIBRARY_PATH`，以只读方式向容器提供对应版本的 NVML、CUDA、NVENC 及 NVCUVID 库。共享存储模式使用对应的 `deploy/compose.remote-media.host-libs.yaml`。
 
 主站应用配置中合并 `compose.http-media.yaml`，设置节点地址 `REMOTE_ENCODER_URL` 和同一令牌。未配置 `REMOTE_ENCODER_URL` 时，媒体 Worker 使用本机 FFmpeg；独立 Worker 也可继续使用原有共享存储模式。
 

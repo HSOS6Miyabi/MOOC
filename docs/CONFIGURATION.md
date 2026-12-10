@@ -20,6 +20,8 @@
 | ENCODER_MAX_UPLOAD_MIB | 上传上限 8192 MiB |
 | ENCODER_IDLE_TIMEOUT_SECONDS | 调用方停止传输或查询 120 秒后取消任务 |
 | ENCODER_JOB_TTL_SECONDS | 任务最长保留 10800 秒 |
+| NVIDIA_DRIVER_LIBRARY_PATH / NVIDIA_DRIVER_VERSION | 显式驱动库挂载模式的宿主机目录和驱动版本 |
+| NVIDIA_DECODE_LIBRARY_PATH | 显式驱动库挂载模式的 NVCUVID 完整文件路径 |
 
 
 ## Web 配置入口

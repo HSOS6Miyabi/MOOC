@@ -8,6 +8,8 @@ services:
       - ./storage:/data
     restart: "no"
   api:
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     build: .
     image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     environment:
@@ -75,6 +77,8 @@ services:
       retries: 10
     restart: unless-stopped
   worker:
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     command: ["worker"]
     environment:

@@ -1,5 +1,24 @@
 use tokio::process::Command;
 
+pub async fn shutdown_signal() {
+    let interrupt = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            signal.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! { _=interrupt=>{}, _=terminate=>{} }
+}
+
 pub fn isolate(command: &mut Command) {
     #[cfg(unix)]
     command.process_group(0);
