@@ -275,7 +275,7 @@ async function main() {
     const hevcPlayback = await page.evaluate(async payload => {
       const {attachAdaptivePlayback}=await import('/src/lib/adaptiveVideoPlayback.ts');
       const video=document.createElement('video');
-      video.muted=true;video.playsInline=true;document.body.append(video);
+      video.muted=true;video.playsInline=true;video.dataset.adaptiveVideo='true';document.body.append(video);
       const source=URL.createObjectURL(new Blob([Uint8Array.from(atob(payload),char=>char.charCodeAt(0))],{type:'video/mp4'}));
       const logs=[],originalInfo=console.info;
       console.info=(...args)=>{if(args[0]==='[video playback]')logs.push(args[1]);originalInfo.apply(console,args);};

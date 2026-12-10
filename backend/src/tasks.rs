@@ -520,7 +520,9 @@ async fn encode(
         .ok_or_else(|| bad("目前没有可用的服务器视频编码服务"))?;
         options["encoder"] = json!(encoder);
     }
-    let encoder = options["encoder"].as_str().ok_or_else(|| bad("编码器无效"))?;
+    let encoder = options["encoder"]
+        .as_str()
+        .ok_or_else(|| bad("编码器无效"))?;
     if encoder == "libvpx-vp9" {
         let crf = options["crf"].as_i64().unwrap_or(24);
         let effort = options["cpu_used"].as_i64().unwrap_or(2);
