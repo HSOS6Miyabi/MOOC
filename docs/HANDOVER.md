@@ -8,9 +8,9 @@
 
 访问地址为 `http://192.168.234.198:18300`，主地址 `http://172.25.23.198:18300` 同时可用。来源白名单还包含 `https://sc.nwafu.edu.cn` 和 `https://sc.moenet.top`，供正式域名配置 HTTPS 后使用。`PUBLIC_URL` 继续作为生成链接及 SSO 回调的主地址。
 
-主站目录为 `/home/services/mooc`。API 使用 Compose 项目 `mooc-site`，容器为 `mooc-site-api-1`，配置位于 `.local/site-update/compose.json`，权限为 600。该配置保留环境变量、健康检查、host 网络与 `/home/services/mooc/storage:/data` 绑定，仅增加 `ALLOWED_ORIGINS`；旧容器 `mooc-api-1` 保留并停止。API 镜像为 `kenvix/mooc:sha-9edbb388039c8e179bd1f07095afcbe626f4ce2e`，重启策略为 `unless-stopped`。数据库与独立媒体 Worker 继续使用既有部署。
+主站目录为 `/home/services/mooc`。API 使用 Compose 项目 `mooc-site`，容器为 `mooc-site-api-1`，配置位于 `.local/site-update/compose.json`，权限为 600。该配置保留环境变量、健康检查、host 网络与 `/home/services/mooc/storage:/data` 绑定，仅增加 `ALLOWED_ORIGINS`；旧容器 `mooc-api-1` 保留并停止。API 镜像为 `kenvix/mooc:sha-9edbb388039c8e179bd1f07095afcbe626f4ce2e`，重启策略为 `unless-stopped`。数据库继续使用既有部署。媒体 Worker 为 `mooc-http-media-worker-1`，镜像为 `kenvix/mooc:sha-2d2e2f027d8d0ef275f0ae24b7db42417a91c763`；配置位于 `.local/remote-media-http/compose.override.json`，权限为 600。Worker 通过 HTTP 访问现有编码节点，并发为总任务 16、视频 8、文档 4、元数据 8，不设置 CPU、内存、进程数或 CPU 亲和性配额。停止信号为 SIGINT，重启策略为 `unless-stopped`。
 
-首屏 HTML、应用加载提示和实际页面采用统一背景变量；颜色缓存可在新标签页中使用。知识问答标题按完整词组换行。部署检查及专项结果见 [站点验证记录](validation/site-startup-origins-2026-12-11.json)。
+首屏 HTML、应用加载提示和实际页面采用统一背景变量；颜色缓存可在新标签页中使用。知识问答标题按完整词组换行。部署检查及专项结果见 [站点验证记录](validation/site-startup-origins-2026-12-11.json)。 Worker 的初始化、停止、HTTP 队列及部署结果见 [Worker 验证记录](validation/worker-lifecycle-2026-12-11.json)。
 
 ## 当前状态
 

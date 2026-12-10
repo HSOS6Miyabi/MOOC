@@ -299,3 +299,15 @@ Playwright 页面专项通过 20 项检查。对品牌信息、登录选项与�
 [CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48606745568) 的完整验证、Docker 镜像发布及 Release 均通过。部署版本使用的后端已在 [原始单元测试任务](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48600702487) 中通过 135 项测试，包含 11 项来源检查；后续仅调整前端或工作流的任务复用该已验证后端缓存。
 
 已发布 Docker 镜像通过多来源 HTTP 专项 53 项及页面启动专项 20 项检查。保持实际 access SSE 与 keep-alive 时，API 在 SIGTERM 和 SIGINT 后分别约 20.860、20.770 秒退出，退出码均为 0，连接关闭且现有编码容器保持运行。主站部署后，192 地址的登录、读取用户信息、退出和退出后访问分别返回 200、200、204、401。结果见 [站点验证记录](validation/site-startup-origins-2026-12-11.json)。
+
+
+## Worker 初始化、停止与 HTTP 队列（2026-12-11）
+
+[Worker 修复 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48616575862) 全部通过，并实际执行 135 项 Rust 单元测试。生命周期专项在远端能力响应保持等待时分别发送 SIGTERM、SIGINT；确认请求已认证、Worker 尚未就绪且响应未返回后，两次均约 0.09 秒以退出码 0 结束。
+
+已发布镜像在独立 Docker 环境通过四项停止检查：Worker 两种信号分别约 0.660、0.700 秒退出；API 带活跃 access SSE 时分别约 20.760、20.790 秒退出。全部退出码为 0，SSE 按预期关闭。
+
+HTTP 队列回归完成 12 项视频任务，115 项断言全部通过；8 个并行任务全部完成，最多观察到 8 项同时运行。四种编码的输出均已下载并通过 ffprobe 检查与完整解码，保持 320×180、24 fps、约 2 秒，VP9 配 Opus 音轨，其余配 AAC。现有编码服务的容器、进程与健康状态不变，测试容器停止并保留。报告见 [Worker 验证记录](validation/worker-lifecycle-2026-12-11.json)。
+
+
+主站媒体 Worker 已更新为上述已验证版本。只读数据库检查确认 HTTP 传输、4 种编码器、文档及媒体探测能力和新鲜心跳；部署后 API 与 PostgreSQL 保持健康，Worker 并发为 16/8/4/8，CPU、内存、swap、进程数和 CPU 亲和性均未设置配额。

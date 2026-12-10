@@ -1,0 +1,115 @@
+{
+  "date": "2026-12-11",
+  "image": "kenvix/mooc:sha-2d2e2f027d8d0ef275f0ae24b7db42417a91c763",
+  "ci": {
+    "url": "https://github.com/HSOS6Miyabi/MOOC/actions/runs/48616575862",
+    "result": "success",
+    "unit_tests_passed": 135,
+    "unit_tests_failed": 0,
+    "docker_hub_published": true
+  },
+  "pending_capabilities_shutdown": {
+    "request_authenticated": true,
+    "capabilities_response_pending": true,
+    "worker_not_ready_before_signal": true,
+    "SIGTERM": {
+      "exit_code": 0,
+      "elapsed_seconds": 0.085
+    },
+    "SIGINT": {
+      "exit_code": 0,
+      "elapsed_seconds": 0.088
+    }
+  },
+  "isolated_stop_checks": {
+    "passed": 4,
+    "failed": 0,
+    "report": "tests/.local/remote-media-20261210/stop-signal-ci1052.json",
+    "worker_SIGTERM": {
+      "exit_code": 0,
+      "elapsed_seconds": 0.66
+    },
+    "worker_SIGINT": {
+      "exit_code": 0,
+      "elapsed_seconds": 0.7
+    },
+    "api_SIGTERM": {
+      "exit_code": 0,
+      "elapsed_seconds": 20.76
+    },
+    "api_SIGINT": {
+      "exit_code": 0,
+      "elapsed_seconds": 20.79
+    },
+    "api_sse_access_and_keepalive_received": true,
+    "api_sse_closed": true
+  },
+  "http_queue": {
+    "passed": 115,
+    "failed": 0,
+    "report": "tests/.local/remote-media-20261210/worker-http-ci1052.json",
+    "tasks_completed": 12,
+    "parallel_tasks_completed": 8,
+    "parallel_tasks_total": 8,
+    "observed_peak_running": 8,
+    "encoders": [
+      "libvpx-vp9",
+      "libx264",
+      "h264_nvenc",
+      "hevc_nvenc"
+    ],
+    "all_outputs_downloaded_and_decoded": true,
+    "width": 320,
+    "height": 180,
+    "fps": 24,
+    "duration_seconds_approximately": 2,
+    "vp9_audio": "opus",
+    "other_audio": "aac"
+  },
+  "preserved_services": {
+    "encoder_container": "smartcourse-http-encoder-encoder-1",
+    "encoder_identity_process_and_health_unchanged": true,
+    "sglang_remains_stopped": true,
+    "test_containers_stopped_and_retained": true
+  },
+  "deployment": {
+    "host": "192.168.234.198",
+    "container": "mooc-http-media-worker-1",
+    "image": "kenvix/mooc:sha-2d2e2f027d8d0ef275f0ae24b7db42417a91c763",
+    "state": "running",
+    "role": "media",
+    "restart_policy": "unless-stopped",
+    "stop_signal": "SIGINT",
+    "network_mode": "host",
+    "storage": "/home/services/mooc/storage:/data",
+    "encoder_url": "http://192.168.234.117:18330",
+    "transport": "http",
+    "database_url_matches_api": true,
+    "concurrency": {
+      "total": 16,
+      "video": 8,
+      "document": 4,
+      "metadata": 8
+    },
+    "cpu_limit": 0,
+    "memory_limit": 0,
+    "swap_limit": 0,
+    "pids_limit": 0,
+    "cpuset": "",
+    "fresh_capability_rows_last_60_seconds": 1,
+    "encoders": [
+      "libvpx-vp9",
+      "libx264",
+      "h264_nvenc",
+      "hevc_nvenc"
+    ],
+    "documents_available": true,
+    "probe_available": true,
+    "api_image_retained": "kenvix/mooc:sha-9edbb388039c8e179bd1f07095afcbe626f4ce2e",
+    "api_health": "healthy",
+    "postgres_health": "healthy",
+    "encoder_modified": false,
+    "model_modified": false,
+    "report": "tests/.local/remote-media-deployment/worker-update-2d2e2f.json"
+  }
+}
