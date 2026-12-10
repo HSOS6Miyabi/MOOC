@@ -1,3 +1,4 @@
+import {isVideoFile} from './videoEncodingPreferences.ts';
 import type {ApiRequestPath} from './openapi.generated';
 export type {ApiPath,ApiMethodMap,ApiMethod,ApiRuntimePath,ApiRequestPath,OpenApiSchemaName,ErrorResponse} from './openapi.generated';
 export type User={id:string;username:string;display_name:string;email?:string;avatar_asset_id?:string|null;platform_role:string;permission_codes?:string[]};
@@ -239,8 +240,6 @@ async function uploadDirect(file:File,lossless:boolean,key:string|null,onProgres
   throw error;
  }
 }
-import {isVideoFile} from './videoEncodingPreferences';
-
 export async function upload(file:File,lossless=false,onProgress?:(percent:number)=>void,signal?:AbortSignal,attachmentLimit?:number,discussionClassId?:string,onPhase?:(phase:UploadPhase)=>void,optimizeVideo=true):Promise<Asset>{
  const source=await uploadRaw(file,lossless,onProgress,signal,attachmentLimit,discussionClassId,onPhase);
  if(!optimizeVideo||!isVideoFile(file)||!source.media_type?.startsWith('video/'))return source;

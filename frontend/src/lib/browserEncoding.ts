@@ -18,10 +18,18 @@ export function vp9Arguments(crf:number,effort:number,hardwareConcurrency:number
   ];
 }
 
-export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal,onLog?:(message:string)=>void,sampleSeconds?:number):Promise<File>{
+export function hevcPlaybackArguments(hardwareConcurrency:number):string[]{
+ const args=vp9Arguments(24,5,hardwareConcurrency);
+ args.splice(args.indexOf('-i'),0,'-c:v','hevc','-threads','2');
+ args[args.indexOf('-cpu-used')+1]='8';
+ args.splice(args.indexOf('-c:a'),0,'-deadline','realtime');
+ return args;
+}
+
+export async function encodeVideo(file:File,crf:number,effort:number,onProgress:(value:number)=>void,signal:AbortSignal,onLog?:(message:string)=>void,sampleSeconds?:number,purpose?:'hevc-playback'):Promise<File>{
   if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined')throw new Error('当前浏览器环境无法使用多线程编码，请使用服务器编码。');
   if(file.size>500*1024*1024)throw new Error('浏览器编码仅处理 500 MB 以内的视频，请对较大视频使用服务器编码。');
-  const args=vp9Arguments(crf,effort,navigator.hardwareConcurrency||2);
+  const args=purpose==='hevc-playback'?hevcPlaybackArguments(navigator.hardwareConcurrency||2):vp9Arguments(crf,effort,navigator.hardwareConcurrency||2);
   if(sampleSeconds!==undefined){
     if(!Number.isFinite(sampleSeconds)||sampleSeconds<1||sampleSeconds>60)throw new Error('试编码时长应在 1 至 60 秒之间。');
     args.splice(args.length-1,0,'-t',String(sampleSeconds));

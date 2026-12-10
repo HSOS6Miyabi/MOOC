@@ -1,5 +1,5 @@
-import {request,type Asset,type UploadPhase} from './api';
-import {preferredServerEncoder,serverEncoderOptions} from './videoEncodingPreferences';
+import {request,type Asset,type UploadPhase} from './api.ts';
+import {preferredServerEncoder,serverEncoderOptions} from './videoEncodingPreferences.ts';
 
 function wait(signal:AbortSignal):Promise<void>{
  signal.throwIfAborted();
