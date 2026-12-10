@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {codecFromMovieBox,readVideoCodec,normalizeVideoCodec,shouldTrySoftwareDecode} from '../src/lib/videoCodec.ts';
-import {chooseOptimizedAsset} from '../src/lib/videoEncodingPreferences.ts';
+import {chooseOptimizedAsset,preferredServerEncoder,validEncodingParameters} from '../src/lib/videoEncodingPreferences.ts';
 import {hevcPlaybackArguments} from '../src/lib/browserEncoding.ts';
 
 function box(name,...payload){
@@ -46,4 +46,13 @@ test('attachment optimization keeps the source unless a smaller ready result fit
  assert.equal(chooseOptimizedAsset(source,{...output,size:100},100),source);
  assert.equal(chooseOptimizedAsset(source,{...output,state:'failed'},100),source);
  assert.equal(chooseOptimizedAsset(source,output,80),source);
+});
+
+test('server encoder selection prefers HEVC on GPU and CPU',()=>{
+ assert.equal(preferredServerEncoder(['libvpx-vp9','libx264','libx265']),'libx265');
+ assert.equal(preferredServerEncoder(['libx265','hevc_nvenc']),'hevc_nvenc');
+ assert.equal(preferredServerEncoder(['libx264','libvpx-vp9']),'libvpx-vp9');
+ assert.equal(preferredServerEncoder([]),undefined);
+ assert.equal(validEncodingParameters({method:'server',encoder:'libx265',crf:24,x264Preset:'medium'}),true);
+ assert.equal(validEncodingParameters({method:'server',encoder:'libx265',crf:52,x264Preset:'medium'}),false);
 });

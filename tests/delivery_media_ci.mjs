@@ -145,6 +145,13 @@ async function main() {
       Math.abs(frameRate(metadata?.r_frame_rate) - 15) < 0.01,
       metadata);
 
+    check('media worker advertises HEVC CPU encoding',mediaWorker.capabilities.encoders.includes('libx265'),mediaWorker.capabilities);
+    const defaultJob=await request('/assets/'+sourceId+'/encode',{method:'POST',cookie,body:{}});
+    check('delivery API accepts default encoding options',defaultJob.status===200&&Boolean(defaultJob.json?.job_id),defaultJob.json);
+    const defaultResult=await waitFor('default HEVC media job',()=>request('/jobs/'+defaultJob.json.job_id,{cookie}),response=>response.status===200&&['completed','failed','cancelled'].includes(response.json?.status),120000);
+    check('default server encoding completes with HEVC',defaultResult.json?.status==='completed'&&['hevc_nvenc','libx265'].includes(defaultResult.json?.result?.encoding?.encoder),defaultResult.json);
+    const hevcAsset=await request('/assets/'+defaultJob.json.asset_id+'/metadata',{cookie});
+    check('default encoded asset is HEVC MP4 at the source dimensions',hevcAsset.status===200&&hevcAsset.json?.state==='ready'&&hevcAsset.json?.media_type==='video/mp4'&&hevcAsset.json?.metadata?.codec==='hevc'&&hevcAsset.json?.metadata?.width===160&&hevcAsset.json?.metadata?.height===90,hevcAsset.json);
     result.passed = result.assertions.every(item => item.passed);
     fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
     console.log(JSON.stringify({ passed: result.passed, resultPath, assertions: result.assertions.length }, null, 2));
