@@ -133,19 +133,14 @@ async fn reindex(
     ids.sort_unstable();
     ids.dedup();
     let mut tx = app.db.begin().await?;
-    let mut queued = Vec::new();
-    for id in ids {
-        let valid: Option<Uuid> = sqlx::query_scalar("SELECT a.id FROM assets a WHERE a.id=$1 AND a.recycle_at IS NULL AND a.state='ready' AND (a.media_type='text/vtt' OR a.media_type IN ('application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND NOT c.deleted AND (i.asset_id=a.id OR i.subtitle_asset_id=a.id)) FOR SHARE")
-            .bind(id).fetch_optional(&mut *tx).await?;
-        if valid.is_none() {
-            return Err(bad("存在不可重建索引的文件"));
-        }
-        let job: Option<Uuid> = sqlx::query_scalar("INSERT INTO jobs(id,kind,payload,owner_id) VALUES($1,'knowledge_index',$2,$3) ON CONFLICT DO NOTHING RETURNING id")
-            .bind(Uuid::new_v4()).bind(json!({"asset_id":id})).bind(user.id).fetch_optional(&mut *tx).await?;
-        if let Some(job) = job {
-            queued.push(job);
-        }
+    let valid: Vec<Uuid> = sqlx::query_scalar("SELECT a.id FROM assets a WHERE a.id=ANY($1) AND a.recycle_at IS NULL AND a.state='ready' AND (a.media_type='text/vtt' OR a.media_type IN ('application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) AND EXISTS(SELECT 1 FROM items i JOIN collections c ON c.id=i.collection_id WHERE NOT i.deleted AND NOT c.deleted AND (i.asset_id=a.id OR i.subtitle_asset_id=a.id)) ORDER BY a.id FOR SHARE")
+        .bind(&ids).fetch_all(&mut *tx).await?;
+    if valid.len() != ids.len() {
+        return Err(bad("存在不可重建索引的文件"));
     }
+    let job_ids: Vec<Uuid> = ids.iter().map(|_| Uuid::new_v4()).collect();
+    let queued: Vec<Uuid> = sqlx::query_scalar("INSERT INTO jobs(id,kind,payload,owner_id) SELECT job_id,'knowledge_index',jsonb_build_object('asset_id',asset_id),$3 FROM unnest($1::uuid[],$2::uuid[]) AS requested(asset_id,job_id) ORDER BY asset_id ON CONFLICT DO NOTHING RETURNING id")
+        .bind(&ids).bind(&job_ids).bind(user.id).fetch_all(&mut *tx).await?;
     sqlx::query("INSERT INTO audit_log(id,actor_id,action,details) VALUES($1,$2,'management_knowledge_reindex',$3)")
         .bind(Uuid::new_v4()).bind(user.id).bind(json!({"jobs":queued})).execute(&mut *tx).await?;
     tx.commit().await?;
