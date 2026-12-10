@@ -1384,7 +1384,7 @@ jobs:
       - name: Install media tools
         run: |
           chmod +x target/debug/smartcourse
-          scripts/ci-install-packages.sh ffmpeg
+          bash scripts/ci-install-packages.sh ffmpeg
       - name: Install frontend dependencies when shared cache is unavailable
         if: steps.delivery-frontend-deps-cache.outputs.cache-hit != 'true'
         run: |
