@@ -796,7 +796,7 @@ def verify_file_reference_pages(api, teacher, classroom, suffix):
 
 
 def verify_knowledge_index_listing(api, teacher, course, suffix):
-    indexed, unsupported, first, second, third = [str(uuid.uuid4()) for _ in range(5)]
+    indexed, unsupported, first, second, third, other, fourth = [str(uuid.uuid4()) for _ in range(7)]
     label = "knowledge-list-" + suffix
     sql(f"""
       INSERT INTO assets(id,owner_id,name,path,media_type,size,metadata,created_at) VALUES
@@ -824,11 +824,30 @@ def verify_knowledge_index_listing(api, teacher, course, suffix):
         empty = api("admin", "GET", path + "&page=2")
         check(empty["total"] == 2 and empty["items"] == [],
               "out-of-range knowledge page retains the filtered count and returns an empty array")
+        sql(f"""
+          INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
+          ('{other}','{teacher}','{label}.vtt','fixture/{other}','text/vtt',1);
+          INSERT INTO items(id,collection_id,title,kind,asset_id) VALUES
+          ('{fourth}','{course}','{label} fourth','file','{other}');
+        """)
+        api("admin", "POST", "/admin/knowledge/reindex", 400,
+            data={"asset_ids": [indexed, other, unsupported]})
+        check(sql(f"SELECT count(*) FROM jobs WHERE kind='knowledge_index' AND payload->>'asset_id' IN ('{indexed}','{other}')") == "0",
+              "an invalid file prevents the entire reindex batch")
+        batch = api("admin", "POST", "/admin/knowledge/reindex",
+                    data={"asset_ids": [indexed, other, indexed]})
+        check(batch["queued"] == 2 and len(set(batch["job_ids"])) == 2,
+              "batch reindex creates one job for each distinct file")
+        repeated = api("admin", "POST", "/admin/knowledge/reindex",
+                       data={"asset_ids": [other, indexed]})
+        check(repeated["queued"] == 0 and repeated["job_ids"] == [],
+              "already queued jobs are not duplicated")
     finally:
         sql(f"""
-          DELETE FROM item_revisions WHERE item_id IN ('{first}','{second}','{third}');
-          DELETE FROM items WHERE id IN ('{first}','{second}','{third}');
-          DELETE FROM assets WHERE id IN ('{indexed}','{unsupported}');
+          DELETE FROM jobs WHERE kind='knowledge_index' AND payload->>'asset_id' IN ('{indexed}','{other}');
+          DELETE FROM item_revisions WHERE item_id IN ('{first}','{second}','{third}','{fourth}');
+          DELETE FROM items WHERE id IN ('{first}','{second}','{third}','{fourth}');
+          DELETE FROM assets WHERE id IN ('{indexed}','{unsupported}','{other}');
         """)
 
 
