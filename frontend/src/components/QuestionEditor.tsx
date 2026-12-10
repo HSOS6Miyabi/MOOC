@@ -1,3 +1,4 @@
+import AdaptiveVideo from './AdaptiveVideo';
 import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
 import {memo,useEffect,useRef,useState} from 'react';
@@ -6,7 +7,7 @@ import JavaFileWorkspace,{uniqueJavaFile,type JavaFile} from './JavaFileWorkspac
 import {Paperclip,Plus,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
 
-type QuestionAttachment={id:string;name:string;media_type:string;size?:number;preview_ready?:boolean};
+type QuestionAttachment={id:string;name:string;media_type:string;size?:number;preview_ready?:boolean;codec?:string};
 
 export function newQuestion(type='single'):any{
  return {
@@ -65,7 +66,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,value=>{phase=value;if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
     if(asset.state==='processing')setAttachmentStatus(`正在处理 ${file.name}`);
     asset=await waitReady(asset,controller.signal);controller.signal.throwIfAborted();
-    next=[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready}];
+    next=[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready,codec:typeof asset.metadata?.codec==='string'?asset.metadata.codec:undefined}];
     onChange({...latest.current,attachments:next});
    }
    setAttachmentStatus('附件已上传。');
@@ -101,7 +102,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    {policy.error&&<div className="actions"><small className="error" role="alert">无法读取附件限制</small><button type="button" className="text-button" onClick={()=>void policy.refetch()}>重试</button></div>}
    {attachments.some(a=>effectiveLimit!==null&&a.size!==undefined&&a.size>effectiveLimit*1024*1024)&&<small className="error" role="alert">现有附件超过当前限制，请移除并重新上传。</small>}
    {attachments.length>0&&<div className="image-list">{attachments.map(attachment=><div key={attachment.id}>
-    {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:<Paperclip size={22}/>}
+    {attachment.media_type.startsWith('image/')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={`/api/v1/assets/${attachment.id}`} alt={attachment.name}/>:attachment.media_type.startsWith('video/')?<AdaptiveVideo className="discussion-video" controls playsInline crossOrigin="anonymous" preload="metadata" src={'/api/v1/assets/'+attachment.id} codec={attachment.codec}/>:<Paperclip size={22}/>}
     <span title={attachment.name}>{attachment.name}</span>
     <button type="button" className="icon" aria-label={`移除附件 ${attachment.name}`} disabled={disabled||uploading} onClick={()=>change('attachments',attachments.filter(value=>value.id!==attachment.id))}><X size={14}/></button>
    </div>)}</div>}

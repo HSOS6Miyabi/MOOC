@@ -1,4 +1,4 @@
-import {retryAssetMedia} from '../lib/assetMedia';
+import AdaptiveVideo from './AdaptiveVideo';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,request,upload,type Asset} from '../lib/api';
 import {readyVideoSource,TrialPositionSync} from '../lib/videoSource';
@@ -176,7 +176,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,controller.signal);
    if(!optimize&&file.size<=policy.upload_max_mib*1024*1024&&sourceAsset.current){
     asset=await readySource(controller.signal);
-   }else if(!optimize||file.size>policy.upload_max_mib*1024*1024){
+   }else if(!optimize||(method==='browser'&&file.size>policy.upload_max_mib*1024*1024)){
     setStatus(file.size>policy.upload_max_mib*1024*1024?'正在压缩视频以满足上传限制':'正在上传视频');
     asset=await upload(file,false,setProgress,controller.signal,undefined,undefined,phase=>setStatus(phase==='checking'?'正在校验视频':phase==='compressing'?'正在压缩视频以满足上传限制':'正在上传视频'),false);
    }else if(method==='browser'){
@@ -202,7 +202,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    check(controller.signal);
    const outputSize=Number(asset.size||file.size);
    setFinalSize({source:file.size,output:outputSize});
-   if(optimize&&original&&needsTeacherVersionChoice(file.size,outputSize)){
+   if(optimize&&original&&needsTeacherVersionChoice(original.size,outputSize)){
     setPendingChoice({source:original,output:asset});
     setStatus('编码结果不小于原文件，请选择最终版本');
    }else{
@@ -296,7 +296,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    {encoderAvailable&&!encodingValid&&<p className="error" role="alert">请检查编码参数的取值范围。</p>}
    <p className="muted">默认保留原始分辨率、帧率和宽高比。CRF / CQ 越低，通常保留更多细节且文件更大。服务器优先使用 H.265；CPU 的 H.264 模式使用 AAC 音频，可作为兼容版本。</p>
   </>}
-  {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><video crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} ref={trialSourceVideo} className="course-video" controls playsInline preload="metadata" src={sourcePreview} onTimeUpdate={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)} onSeeked={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}/></figure><figure><figcaption>试编码结果</figcaption><video crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} ref={trialOutputVideo} className="course-video" controls playsInline preload="metadata" src={trial.url} onTimeUpdate={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)} onSeeked={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)}/></figure></div><div className="actions"><button type="button" className="secondary" onClick={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current,true)}>同步到源视频位置</button></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒 · 实际参数：{trial.parameters}。在两段视频共有的时长范围内，播放或拖动任一预览会同步另一段视频的播放位置。</p></div>}
+  {trial&&<div className="upload-box"><strong>试编码画面对照</strong><div className="trial-comparison"><figure><figcaption>源视频</figcaption><AdaptiveVideo crossOrigin="anonymous" ref={trialSourceVideo} className="course-video" controls playsInline preload="metadata" src={sourcePreview} onTimeUpdate={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)} onSeeked={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current)}/></figure><figure><figcaption>试编码结果</figcaption><AdaptiveVideo crossOrigin="anonymous" ref={trialOutputVideo} className="course-video" controls playsInline preload="metadata" src={trial.url} onTimeUpdate={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)} onSeeked={()=>syncTrialPosition(trialOutputVideo.current,trialSourceVideo.current)}/></figure></div><div className="actions"><button type="button" className="secondary" onClick={()=>syncTrialPosition(trialSourceVideo.current,trialOutputVideo.current,true)}>同步到源视频位置</button></div><p className="muted">试编码结果 {sizeLabel(trial.size)} · 原文件 {sizeLabel(trial.sourceSize)} · 处理耗时 {trial.seconds.toFixed(1)} 秒 · 实际参数：{trial.parameters}。在两段视频共有的时长范围内，播放或拖动任一预览会同步另一段视频的播放位置。</p></div>}
   {finalSize&&<p className="notice" role="status">编码前 {sizeLabel(finalSize.source)} · 编码后 {sizeLabel(finalSize.output)}{finalSize.output<finalSize.source?` · 减少 ${((1-finalSize.output/finalSize.source)*100).toFixed(1)}%`:finalSize.output>finalSize.source?` · 增加 ${((finalSize.output/finalSize.source-1)*100).toFixed(1)}%`:' · 大小相同'}</p>}
   {pendingChoice&&<div className="upload-box" role="group" aria-label="编码结果版本选择"><strong>编码结果没有减小文件体积</strong><p className="muted">原视频会继续保留。请选择课程内容实际使用的版本。</p><div className="actions"><button type="button" className="secondary" onClick={()=>{onAsset(pendingChoice.source);setPendingChoice(null);setStatus('已保留原视频');}}>保留原视频</button><button type="button" onClick={()=>{onAsset(pendingChoice.output);setPendingChoice(null);setStatus('已采用优化版本');}}>采用优化版本</button></div></div>}
   <div className="actions"><button disabled={busy||!file||!!pendingChoice||(optimize&&(!encoderAvailable||!encodingValid))} onClick={()=>void start()} type="button">{busy?'处理中…':error?'重试视频处理':'上传视频'}</button>{busy&&<button className="secondary" type="button" onClick={cancel}>取消</button>}</div>
