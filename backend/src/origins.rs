@@ -55,6 +55,10 @@ impl AllowedOrigins {
                 .get(self.browser_origin(headers)?)
                 .map(String::as_str);
         }
+        self.host_origin(headers)
+    }
+
+    fn host_origin(&self, headers: &HeaderMap) -> Option<&str> {
         let host = match headers.get("host") {
             Some(value) => Some(value.to_str().ok()?),
             None => None,
@@ -99,8 +103,10 @@ impl AllowedOrigins {
     }
 
     pub fn secure_request(&self, headers: &HeaderMap) -> bool {
-        self.request_origin(headers)
-            .is_some_and(|origin| origin.starts_with("https://"))
+        self.browser_origin(headers)
+            .or_else(|| self.host_origin(headers))
+            .unwrap_or(&self.primary)
+            .starts_with("https://")
     }
 }
 

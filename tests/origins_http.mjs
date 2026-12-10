@@ -106,6 +106,7 @@ async function main() {
   record('API health endpoint responds', health.status === 200, { status: health.status, error: health.error });
 
   const activeSessions = [];
+  let primaryMfaFlags = null;
   try {
     for (const origin of configuredOrigins) {
       const session = await login(origin);
@@ -126,9 +127,15 @@ async function main() {
         const mfa = await request('GET', '/api/v1/me/mfa', { origin, cookie: session.cookie });
         const mfaBody = jsonBody(mfa);
         const secureOrigin = origin.startsWith('https://');
+        const mfaFlags = {
+          required: mfaBody?.required ?? null,
+          totp_available: mfaBody?.totp_available ?? null,
+          passkey_available: mfaBody?.passkey_available ?? null
+        };
+        if (origin === primaryOrigin) primaryMfaFlags = mfaFlags;
         record('MFA endpoints select configured origin ' + origin,
           mfa.status === 200 && mfaBody?.passkey_available === secureOrigin,
-          { status: mfa.status, passkey_available: mfaBody?.passkey_available ?? null, expected_passkey_available: secureOrigin });
+          { status: mfa.status, ...mfaFlags, expected_passkey_available: secureOrigin });
       }
       const preflight = await request('OPTIONS', '/api/v1/attendance/network-proof', {
         origin,
@@ -150,9 +157,17 @@ async function main() {
     if (noOrigin.cookie) {
       const internalMfa = await request('GET', '/api/v1/me/mfa', { host: unknownInternalHost, cookie: noOrigin.cookie });
       const internalMfaBody = jsonBody(internalMfa);
+      const internalMfaFlags = {
+        required: internalMfaBody?.required ?? null,
+        totp_available: internalMfaBody?.totp_available ?? null,
+        passkey_available: internalMfaBody?.passkey_available ?? null
+      };
+      const expectedPrimaryPasskey = primaryOrigin.startsWith('https://');
       record('MFA without Origin falls back to PUBLIC_URL for unknown internal Host',
-        internalMfa.status === 200 && internalMfaBody?.passkey_available === false,
-        { status: internalMfa.status, passkey_available: internalMfaBody?.passkey_available ?? null });
+        internalMfa.status === 200 && JSON.stringify(internalMfaFlags) === JSON.stringify(primaryMfaFlags) &&
+          internalMfaFlags.passkey_available === expectedPrimaryPasskey,
+        { status: internalMfa.status, ...internalMfaFlags, expected_primary_passkey: expectedPrimaryPasskey,
+          matches_primary_features: JSON.stringify(internalMfaFlags) === JSON.stringify(primaryMfaFlags) });
 
       const internalSso = await request('GET', '/api/v1/auth/cas?source=origin-test', { host: unknownInternalHost });
       record('CAS without Origin accepts unknown internal Host and uses primary behavior',
@@ -160,7 +175,8 @@ async function main() {
         { status: internalSso.status });
     }
 
-    const httpsAlias = configuredOrigins.find(origin => origin.startsWith('https://'));
+    const httpsAlias = configuredOrigins.find(origin => origin.startsWith('https://') && origin !== primaryOrigin) ||
+      configuredOrigins.find(origin => origin.startsWith('https://'));
     if (httpsAlias) {
       const aliasHost = new URL(httpsAlias).host;
       const hostSession = await login(undefined, aliasHost);

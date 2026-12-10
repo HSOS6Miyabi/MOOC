@@ -186,6 +186,34 @@ fn secure_request_is_true_only_for_a_trusted_https_origin() {
 }
 
 #[test]
+fn secure_request_uses_trusted_host_or_primary_when_browser_origin_is_untrusted() {
+    let https_primary =
+        AllowedOrigins::parse("https://primary.example", "http://http-alias.example")
+            .expect("valid origins");
+
+    assert!(https_primary.secure_request(&headers(
+        Some("https://identity-provider.example"),
+        Some("primary.example"),
+    )));
+    assert!(!https_primary.secure_request(&headers(
+        Some("http://http-alias.example"),
+        Some("primary.example"),
+    )));
+    assert!(https_primary.secure_request(&headers(
+        Some("https://identity-provider.example"),
+        Some("unknown.example"),
+    )));
+
+    let http_primary =
+        AllowedOrigins::parse("http://primary.example", "https://secure-alias.example")
+            .expect("valid origins");
+    assert!(http_primary.secure_request(&headers(
+        Some("https://identity-provider.example"),
+        Some("secure-alias.example"),
+    )));
+}
+
+#[test]
 fn canonical_redirect_uses_primary_origin_and_preserves_path_and_query() {
     let origins = AllowedOrigins::parse("https://primary.example", "https://alias.example")
         .expect("valid origins");
