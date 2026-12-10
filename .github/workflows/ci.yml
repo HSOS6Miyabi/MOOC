@@ -1626,3 +1626,37 @@ jobs:
           docker push "$latest"
           docker pull "$latest"
           test "$(docker image inspect --format '{{.Id}}' "$latest")" = "$expected_id"
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: publish-docker
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Publish application version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("backend/Cargo.toml", "rb"))["package"]["version"])')
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "Tag $tag already exists; refusing to publish an unverified revision." >&2
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 2
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "SmartCourse $tag" --generate-notes \
+            --notes "All CI validation jobs and Docker Hub publication succeeded for commit $GITHUB_SHA. The production Linux amd64 image is available with tag sha-$GITHUB_SHA; see README.md for deployment instructions." --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,url,isDraft,isPrerelease

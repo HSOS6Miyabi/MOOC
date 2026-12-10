@@ -39,6 +39,16 @@ async function snap(page,name,width,height){
   chunks.forEach((chunk,i)=>console.log(`MOOC_VISUAL branding-${name} ${i+1}/${chunks.length} ${chunk}`));
  }
 }
+async function checkColorControls(page){
+ const rows=await page.locator('.branding-grid .sso-color-field').evaluateAll(fields=>fields.map(field=>{
+  const bounds=field.getBoundingClientRect();
+  const picker=field.querySelector('input[type="color"]').getBoundingClientRect();
+  const text=field.querySelector('input[type="text"]').getBoundingClientRect();
+  const button=field.querySelector('button').getBoundingClientRect();
+  return Math.abs(picker.width-42)<=1&&text.width>0&&[text,picker,button].every(rect=>rect.left>=bounds.left-1&&rect.right<=bounds.right+1);
+ }));
+ check(rows.length===2&&rows.every(Boolean),'login color controls fit '+page.viewportSize().width);
+}
 async function context(browser,role){
  const ctx=await browser.newContext({viewport:{width:1440,height:900}});
  if(role)await ctx.addCookies([{name:'smartcourse_session',value:sessions[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
@@ -155,7 +165,13 @@ async function main(){
    await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
    const suffix=sections.findIndex(s=>s[0]===section);
    await snap(page,'settings-section-'+suffix+'-desktop',1440,900);
+   if(section==='登录页面')await checkColorControls(page);
    await snap(page,'settings-section-'+suffix+'-mobile',390,844);
+   if(section==='登录页面'){
+    await checkColorControls(page);
+    await snap(page,'settings-section-'+suffix+'-narrow',320,720);
+    await checkColorControls(page);
+   }
   }
   const guest=await context(browser),login=await guest.newPage();await login.emulateMedia({reducedMotion:'reduce'});
   await login.goto(origin);await login.locator('.landing-hero').waitFor();
