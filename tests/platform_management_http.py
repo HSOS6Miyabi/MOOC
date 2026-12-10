@@ -412,7 +412,8 @@ def main():
         api("outsider", "POST", f"/notifications/{message['id']}/read", 404, data={})
         api("student", "POST", f"/notifications/{message['id']}/read", data={})
         api("student", "POST", "/notifications/read-all", data={})
-        check(api("student", "GET", "/notifications?unread=true")["unread"] == 0, "all notifications marked read")
+        empty_unread = api("student", "GET", "/notifications?unread=true")
+        check(empty_unread == {"items": [], "more": False, "unread": 0}, "all notifications marked read and empty page is returned")
         pagination_prefix = "pagination:" + suffix + ":"
         try:
             sql(f"""INSERT INTO user_notifications(user_id,event_key,kind,title,body,read_at)
@@ -428,6 +429,14 @@ def main():
                   unread_ids == sorted(set(unread_ids), reverse=True) and
                   all(m["read_at"] is None for m in first_page["items"] + next_page["items"]),
                   "unread cursor returns distinct unread messages in descending order")
+            empty_page = api("student", "GET", f"/notifications?unread=true&before={unread_ids[-1]}")
+            check(empty_page == {"items": [], "more": False, "unread": 55},
+                  "empty cursor page preserves the global unread count")
+            for item_id in unread_ids[:5]:
+                api("student", "POST", f"/notifications/{item_id}/read", data={})
+            exact_page = api("student", "GET", "/notifications?unread=true")
+            check(len(exact_page["items"]) == 50 and not exact_page["more"] and exact_page["unread"] == 50,
+                  "exactly fifty unread messages form a single page")
             all_first = api("student", "GET", "/notifications")
             all_next = api("student", "GET", f"/notifications?before={all_first['items'][-1]['id']}")
             check(len(all_next["items"]) == 50 and

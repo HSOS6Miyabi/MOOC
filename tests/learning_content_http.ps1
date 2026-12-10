@@ -633,6 +633,25 @@ FROM items WHERE id='$videoItemId';
         Assert-Status $historical 200 'teacher reads historical daily learning activity'
         Assert-True (@($historical.Json.daily).Count -eq 1 -and $historical.Json.daily[0].date -eq '2000-01-02' -and $historical.Json.daily[0].active_seconds -eq 12) 'end date includes older activity on the selected local day'
     }
+    $lastMicrosecondEvent = [Guid]::NewGuid()
+    $nextDayEvent = [Guid]::NewGuid()
+    try {
+        Invoke-DbSql -Sql @"
+INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload,created_at)
+SELECT '$lastMicrosecondEvent','$classId','$studentAId',id,revision,'{"active_seconds":7}','2000-01-02T15:59:59.999999Z'
+FROM items WHERE id='$videoItemId';
+INSERT INTO learning_events(id,class_id,user_id,item_id,revision,payload,created_at)
+SELECT '$nextDayEvent','$classId','$studentAId',id,revision,'{"active_seconds":13}','2000-01-02T16:00:00Z'
+FROM items WHERE id='$videoItemId';
+"@ | Out-Null
+        foreach ($summary in @('true', 'false')) {
+            $dayStats = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?summary=$summary&student_id=$studentAId&item_id=$videoItemId&from=2000-01-01T16:00:00.000Z&until=2000-01-02T15:59:59.999999Z&timezone=Asia%2FShanghai" -Cookie $teacherCookie
+            Assert-Status $dayStats 200 'teacher reads a complete local calendar day'
+            Assert-True (@($dayStats.Json.daily).Count -eq 1 -and $dayStats.Json.daily[0].date -eq '2000-01-02' -and $dayStats.Json.daily[0].active_seconds -eq 19) 'daily statistics include the last microsecond and exclude the next midnight'
+        }
+    } finally {
+        Invoke-DbSql -Sql "DELETE FROM learning_events WHERE id IN ('$lastMicrosecondEvent','$nextDayEvent');" | Out-Null
+    }
     $unknownZone = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics?timezone=Unknown%2FZone" -Cookie $teacherCookie
     Assert-Status $unknownZone 400 'learning statistics reject an unknown time zone'
     $outsiderLearningStatistics = Invoke-Api -Method GET -Path "/api/v1/classes/$classId/statistics" -Cookie $outsiderCookie
