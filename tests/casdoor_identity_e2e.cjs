@@ -62,7 +62,7 @@ async function main(){
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   const page=await context.newPage();page.setDefaultTimeout(30000);
   async function signIn(ctx,p,source,invite){
-   await p.goto(app+(invite||'/'));
+   await p.goto(app+(invite||'/login'));
    await p.getByRole('link',{name:source.label,exact:true}).waitFor();
    if(source.id==='alpha'&&!invite)await snap(p,'01-cas-sources');
    await p.getByRole('link',{name:source.label,exact:true}).click();

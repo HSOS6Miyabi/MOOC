@@ -16,6 +16,7 @@ import {defaultWorkspacePreferences,type ClassSummary as Class} from './lib/task
 import {parseWorkspaceRoute,workspaceSearch,workspaceHistoryInstance,type WorkspaceRoute,type WorkspaceView,type WorkspaceDestination} from './lib/workspaceRoute';
 import ClassDirectory from './screens/ClassDirectory';
 import Homepage from './screens/Homepage';
+import LoginPage,{LoginPasswordField,LoginProviderButton} from './screens/LoginPage';
 import {Button} from './components/ui/button';
 import Modal from './components/Modal';
 import EmailCompletion,{type ProfileCompletion} from './components/EmailCompletion';
@@ -51,7 +52,7 @@ function App(){
   void navigate({pathname:'/',search},{replace,flushSync});
  }
  const {branding,loading:brandingLoading}=useBranding();useDocumentBranding(branding);
- const [user,setUser]=useState<User|null>(null),[classes,setClasses]=useState<Class[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[token,setToken]=useState(''),[creating,setCreating]=useState(false),[name,setName]=useState(''),[description,setDescription]=useState(''),[exam,setExam]=useState<string|null>(null),[selectedData,setSelected]=useState<Class|null>(null),[notice,setNotice]=useState(''),[navOpen,setNavOpen]=useState(false);
+ const [user,setUser]=useState<User|null>(null),[classes,setClasses]=useState<Class[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[creating,setCreating]=useState(false),[name,setName]=useState(''),[description,setDescription]=useState(''),[exam,setExam]=useState<string|null>(null),[selectedData,setSelected]=useState<Class|null>(null),[notice,setNotice]=useState(''),[navOpen,setNavOpen]=useState(false);
  const navToggleRef=useRef<HTMLButtonElement>(null),navPanelRef=useRef<HTMLElement>(null);
  const selected=selectedData?.id===route.classId?selectedData:null;
  const [classError,setClassError]=useState(''),[classRetry,setClassRetry]=useState(0);
@@ -81,7 +82,7 @@ function App(){
   return()=>{setMfaChallengeHandler(null);challenge.current?.reject(new Error('已取消身份验证。'));challenge.current=null;};
  },[]);
  const [workspacePreferences,setWorkspacePreferences]=useState(defaultWorkspacePreferences);
- const [loginMode,setLoginMode]=useState<'auto'|'admin'|'ldap'|'local'>('auto'),[ldapSource,setLdapSource]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('');
+ const [loginMode,setLoginMode]=useState<'auto'|'ldap'|'local'>('auto'),[ldapSource,setLdapSource]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('');
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
@@ -91,8 +92,14 @@ function App(){
  const ldapAvailable=options.ldap||ldapProviders.length>0;
  const activeLdapSource=ldapSource&&ldapProviders.some(p=>p.id===ldapSource)?ldapSource:options.ldap?'':ldapProviders[0]?.id??'';
  const oidcProviders=(options.providers??[]).filter(p=>p.protocol!=='ldap');
- const currentLoginMode=loginMode==='auto'?(ldapAvailable?'ldap':options.local?'local':'admin'):loginMode==='ldap'&&!ldapAvailable?(options.local?'local':'admin'):loginMode;
- const accountLogin=currentLoginMode==='local'||currentLoginMode==='ldap';
+ const currentLoginMode=loginMode==='local'?'local':ldapAvailable?'ldap':'local';
+ const protectedWorkspace=location.pathname==='/'&&(route.view!=='classes'||!!route.classId);
+ const loginPage=location.pathname==='/login'||location.pathname==='/login/'||!!casReturnTo||location.hash==='#login'||protectedWorkspace;
+ useEffect(()=>{
+  if(loading)return;
+  if(user&&(location.pathname==='/login'||location.pathname==='/login/'))void navigate({pathname:'/',search:location.search},{replace:true});
+  else if(!user&&location.pathname==='/'&&(location.hash==='#login'||protectedWorkspace))void navigate({pathname:'/login',search:location.search},{replace:true});
+ },[loading,user,location.pathname,location.search,location.hash,protectedWorkspace,navigate]);
  const [loginBusy,setLoginBusy]=useState(false),loginLock=useRef(false);
  const authOptionsPending=!optionsQuery.data&&(optionsQuery.isPending||optionsQuery.isFetching)&&loginMode==='auto';
  const authOptionsFailed=!optionsQuery.data&&optionsQuery.isError&&loginMode==='auto';
@@ -244,7 +251,7 @@ function App(){
  
  useEffect(()=>{if(!user&&!loading)void optionsQuery.refetch();},[user,loading]);
  useEffect(()=>{if(!user||exam||mfaPending||completionBlocked||maintenance.mode==='blocked')return;const match=location.pathname.match(/^\/join\/([a-zA-Z0-9-]+)$/);if(!match)return;void request(`/join/${match[1]}`,'POST',{}).then(data=>{setNotice(data.status==='pending'?'入班申请已提交，请等待教师审核。':'已成功加入教学班。');navigate('/',{replace:true});return refresh();}).catch(e=>setError(e.message));},[user?.id,exam,mfaPending,completionBlocked,maintenance.mode,location.pathname,navigate]);
- async function login(e:React.FormEvent){e.preventDefault();if(loginLock.current||logoutBusy||authOptionsPending||authOptionsFailed)return;loginLock.current=true;setLoginBusy(true);setError('');try{if(currentLoginMode==='local'){await request('/auth/local','POST',{username,password});setPassword('');}else if(currentLoginMode==='ldap'&&ldapAvailable){await request(activeLdapSource?`/auth/ldap/${activeLdapSource}`:'/auth/ldap','POST',{username,password});setPassword('');}else{await request('/auth/admin','POST',{token});setToken('');}await refresh(true);}catch(e){setError((e as Error).message);}finally{loginLock.current=false;setLoginBusy(false);}}
+ async function login(e:React.FormEvent){e.preventDefault();if(loginLock.current||logoutBusy||authOptionsPending||authOptionsFailed)return;loginLock.current=true;setLoginBusy(true);setError('');try{if(currentLoginMode==='local'){if(username.trim().toLowerCase()==='admin')await request('/auth/admin','POST',{token:password});else await request('/auth/local','POST',{username,password});}else if(ldapAvailable){await request(activeLdapSource?`/auth/ldap/${activeLdapSource}`:'/auth/ldap','POST',{username,password});}setPassword('');await refresh(true);}catch(e){setError((e as Error).message);}finally{loginLock.current=false;setLoginBusy(false);}}
  function cancelCreate(){if(canDismissCreate())dismissCreate();}
  function dismissCreate(){if(createLock.current)return;setCreating(false);setCreateError('');setName('');setDescription('');}
  async function create(e:React.FormEvent){
@@ -261,7 +268,31 @@ function App(){
  }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
  if(loading||brandingLoading)return <div className="center">正在加载…</div>;
- if(!user)return <Homepage branding={branding} invited={!!casReturnTo}><form onSubmit={login}><ShieldCheck size={32}/><h2>{branding.login_form_title}</h2>{branding.login_form_description&&<p className="muted site-description">{branding.login_form_description}</p>}{authOptionsPending?<p role="status" className="muted">正在读取登录方式…</p>:authOptionsFailed?<><ErrorMessage message="暂时无法读取登录方式，请重试。"/><button type="button" className="secondary" onClick={()=>void optionsQuery.refetch()}>重新读取登录方式</button><button type="button" className="secondary" onClick={()=>{setLoginMode('admin');setError('');}}>管理员入口</button></>:<>{options.cas&&<div className="cas-source-list" aria-label="统一身份认证">{(options.cas_sources??[{id:'',label:'统一身份认证登录'}]).map(source=><a key={source.id} className="sso-link" aria-disabled={loginBusy||logoutBusy} onClick={e=>{if(loginBusy||logoutBusy)e.preventDefault();}} href={casLoginHref(source.id||undefined)}>{source.label}<ArrowRight size={16}/></a>)}</div>}{oidcProviders.length>0&&<div className="cas-source-list" aria-label="联合身份认证">{oidcProviders.map(p=><a key={p.id} className="sso-link" aria-disabled={loginBusy||logoutBusy} onClick={e=>{if(loginBusy||logoutBusy)e.preventDefault();}} href={federationHref(p.id,p.protocol)}>{p.label}<ArrowRight size={16}/></a>)}</div>}{accountLogin?<>{currentLoginMode==='ldap'&&ldapProviders.length>0&&<label>认证源<select disabled={loginBusy||logoutBusy} value={activeLdapSource} onChange={e=>setLdapSource(e.target.value)}>{options.ldap&&<option value="">默认 LDAP 目录</option>}{ldapProviders.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}<label>{currentLoginMode==='local'?'本地账号':'机构账号'}<input required disabled={loginBusy||logoutBusy} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)}/></label><label>密码<input type="password" required disabled={loginBusy||logoutBusy} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label></>:<label>管理员密钥<input type="password" required disabled={loginBusy||logoutBusy} autoComplete="current-password" value={token} onChange={e=>setToken(e.target.value)}/></label>}<ErrorMessage message={error}/>{refreshIssue}<Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button} <ArrowRight size={16}/></Button>{ldapAvailable&&currentLoginMode!=='ldap'&&<button className="secondary" type="button" disabled={loginBusy} style={{marginTop:8}} onClick={()=>{setPassword('');setToken('');setError('');setLoginMode('ldap');}}>使用机构账号登录</button>}{options.local&&currentLoginMode!=='local'&&<button className="secondary" type="button" disabled={loginBusy} style={{marginTop:8}} onClick={()=>{setPassword('');setToken('');setError('');setLoginMode('local');}}>使用本地账号登录</button>}{currentLoginMode!=='admin'&&<button className="secondary" type="button" disabled={loginBusy} style={{marginTop:8}} onClick={()=>{setPassword('');setToken('');setError('');setLoginMode('admin');}}>管理员入口</button>}</>}</form></Homepage>;
+ if(!user&&!loginPage)return <Homepage branding={branding}/>;
+ if(!user)return <LoginPage branding={branding} invited={!!casReturnTo}>
+  <form onSubmit={login}>
+   <h2>{branding.login_form_title}</h2>
+   {branding.login_form_description&&<p className="muted site-description">{branding.login_form_description}</p>}
+   {authOptionsPending?<p role="status" className="muted">正在读取登录方式…</p>:authOptionsFailed?<><ErrorMessage message="暂时无法读取登录方式，请重试。"/><button type="button" className="secondary" onClick={()=>void optionsQuery.refetch()}>重新读取登录方式</button><button type="button" className="secondary" onClick={()=>{setLoginMode('local');setError('');}}>使用本地账号登录</button></>:<>
+    <div className="login-methods" role="group" aria-label="登录方式">
+     {ldapAvailable&&<button type="button" aria-pressed={currentLoginMode==='ldap'} disabled={loginBusy||logoutBusy} onClick={()=>{if(currentLoginMode!=='ldap'){setPassword('');setError('');setLoginMode('ldap');}}}>使用机构账号登录</button>}
+     <button type="button" aria-pressed={currentLoginMode==='local'} disabled={loginBusy||logoutBusy} onClick={()=>{if(currentLoginMode!=='local'){setPassword('');setError('');setLoginMode('local');}}}>{ldapAvailable?'使用本地账号登录':'账号密码'}</button>
+    </div>
+    {currentLoginMode==='ldap'&&ldapProviders.length>0&&<label>认证源<select disabled={loginBusy||logoutBusy} value={activeLdapSource} onChange={e=>{setLdapSource(e.target.value);setPassword('');setError('');}}>{options.ldap&&<option value="">默认 LDAP 目录</option>}{ldapProviders.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
+    <label>{currentLoginMode==='local'?'本地账号':'机构账号'}<input name="username" required disabled={loginBusy||logoutBusy} autoComplete="username" placeholder="请输入用户名" value={username} onChange={e=>setUsername(e.target.value)}/></label>
+    <LoginPasswordField key={currentLoginMode+':'+activeLdapSource} value={password} onChange={setPassword} disabled={loginBusy||logoutBusy}/>
+    <ErrorMessage message={error}/>{refreshIssue}
+    <Button type="submit" disabled={loginBusy||logoutBusy}>{loginBusy?'正在登录…':branding.login_button}<ArrowRight size={16} aria-hidden="true"/></Button>
+    {(options.cas||oidcProviders.length>0)&&<>
+     <div className="login-sso-divider">或使用统一身份认证</div>
+     <div className="cas-source-list login-provider-list" aria-label="单点登录">
+      {options.cas&&(options.cas_sources??[{id:'',label:'统一身份认证登录'}]).map(source=><LoginProviderButton key={'cas:'+source.id} protocol="cas" label={source.label} href={casLoginHref(source.id||undefined)} disabled={loginBusy||logoutBusy}/>)}
+      {oidcProviders.map(p=><LoginProviderButton key={p.protocol+':'+p.id} protocol={p.protocol as 'oidc'|'saml'|'oauth2'} label={p.label} href={federationHref(p.id,p.protocol)} disabled={loginBusy||logoutBusy}/>)}
+     </div>
+    </>}
+   </>}
+  </form>
+ </LoginPage>;
  if(maintenance.mode==='blocked')return <div className="center"><div className="dialog"><ShieldCheck size={32}/><h2>系统维护中</h2><p>{maintenance.message}</p><ErrorMessage message={error}/>{refreshIssue}<div className="row-actions"><button type="button" disabled={logoutBusy} onClick={()=>void refresh(true)}>重新检查</button><button type="button" className="secondary" disabled={logoutBusy} onClick={()=>void logout()}>{logoutBusy?'正在退出…':'退出登录'}</button></div></div></div>;
  if(mfaPending)return <main className="mfa-entry"><div className="mfa-entry-brand"><BrandMark branding={branding}/></div><div className="mfa-entry-card"><ErrorMessage message={error}/>{refreshIssue}<MfaSecurity mode="login" onVerified={()=>void refresh(true)} onLogout={()=>void logout()}/></div><BrandFooter text={branding.footer}/></main>;
  const stepupDialog=stepup?<Modal title="确认身份" className="mfa-dialog" onDismiss={()=>finishStepup(false)}><div className="dialog"><MfaSecurity mode="stepup" onVerified={()=>finishStepup(true)}/><button type="button" className="secondary mfa-cancel" onClick={()=>finishStepup(false)}>取消操作</button></div></Modal>:null;

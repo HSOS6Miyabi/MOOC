@@ -25,7 +25,7 @@ async function open(role){
  if(role)await context.addCookies([{name:'smartcourse_session',value:cookies[role],url:origin,httpOnly:true,sameSite:'Lax'}]);
  const page=await context.newPage(),errors=[];
  page.setDefaultTimeout(25000);page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>void d.accept());
- await page.goto(origin);
+ await page.goto(role?origin:origin+'/login');
  if(role)await page.locator('.shell').waitFor();
  return {page,context,errors};
 }

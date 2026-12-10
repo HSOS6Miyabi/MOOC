@@ -112,13 +112,12 @@ async function main(){
    await snap(page,'settings-section-'+suffix+'-mobile',390,844);
   }
   const guest=await context(browser),login=await guest.newPage();await login.emulateMedia({reducedMotion:'reduce'});
-  await login.goto(origin);await login.getByRole('heading',{name:config.SITE_LOGIN_FORM_TITLE,exact:true}).waitFor();
+  await login.goto(origin);await login.locator('.landing-hero').waitFor();
   check(await login.title()===config.SITE_BROWSER_TITLE,'guest browser title');
   check(await login.locator('meta[name="description"]').getAttribute('content')===config.SITE_DESCRIPTION,'guest page description');
   check((await login.locator('link[rel="icon"]').getAttribute('href')).includes(publicData.favicon_url),'guest favicon');
   await login.waitForFunction(()=>{const img=document.querySelector('.site-logo');return img?.complete&&img.naturalWidth>0;});
   check(await login.locator('.landing-header .site-logo').evaluate(img=>img.complete&&img.naturalWidth>0),'guest logo renders');
-  check(await login.getByRole('heading',{name:'探索知识 启迪未来'}).count()===1,'guest login title');
   check(await login.locator('.landing-header .site-brand-name').innerText()===config.SITE_NAME,'public homepage brand name');
   check(await login.locator('.hs-window-name').innerText()===config.SITE_NAME,'product showcase uses configured site name');
   check(await login.locator('.hs-role-hub').innerText()===config.SITE_LANDING_EXPERIENCE_CHIP,'role artwork uses configured tagline');
@@ -132,10 +131,7 @@ async function main(){
   check(await login.getByRole('heading',{name:'示范大学课程资料'}).count()===1,'public feature configurable name');
   check(await login.getByRole('heading',{name:'面向师生的教学场景'}).count()===1,'public experience configurable title');
   check(await login.getByRole('heading',{name:'学生学习服务'}).count()===1,'public role configurable title');
-  check(await login.getByText(config.SITE_LOGIN_BADGE,{exact:true}).isVisible(),'guest tagline');
-  check(await login.getByRole('button',{name:config.SITE_LOGIN_BUTTON,exact:true}).isVisible(),'guest login button');
   check(await login.locator('.site-footer').innerText()===config.SITE_FOOTER,'guest footer');
-  await snap(login,'login-desktop',1440,900);await snap(login,'login-mobile',390,844);await snap(login,'login-narrow',320,720);
   for(const width of [1440,390,320]){
    await login.setViewportSize({width,height:900});
    await login.locator('#showcase').scrollIntoViewIfNeeded();
@@ -145,6 +141,18 @@ async function main(){
    check(await login.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'branded experience fits '+width);
    await capture(login,'experience-'+width);
   }
+  await login.locator('.landing-header-login').click();
+  await login.waitForURL(origin+'/login');
+  await login.getByRole('heading',{name:config.SITE_LOGIN_FORM_TITLE,exact:true}).waitFor();
+  await login.setViewportSize({width:1440,height:900});
+  check(await login.getByRole('heading',{name:'探索知识 启迪未来'}).isVisible(),'guest login title');
+  check(await login.getByText(config.SITE_LOGIN_BADGE,{exact:true}).isVisible(),'guest tagline');
+  await login.getByRole('button',{name:config.SITE_LOGIN_BUTTON,exact:true}).waitFor();
+  check(await login.locator('.site-footer').innerText()===config.SITE_FOOTER,'sign-in footer');
+  await login.locator('.login-brand .site-logo').waitFor();
+  check(await login.locator('.login-brand .site-logo').getAttribute('src')===publicData.logo_url,'configured sign-in logo');
+  await snap(login,'login-desktop',1440,900);await snap(login,'login-mobile',390,844);await snap(login,'login-narrow',320,720);
+  check(!await login.locator('.login-promo').isVisible(),'promotional panel is hidden on narrow screens');
   await login.locator('#login').scrollIntoViewIfNeeded();await capture(login,'login-form-narrow');
   for(const role of ['teacher','student']){
    const user=await context(browser,role),p=await user.newPage();await p.goto(origin);
@@ -169,6 +177,7 @@ async function main(){
   check(mcp.result.instructions.includes(config.SITE_MCP_DESCRIPTION)&&mcp.result.serverInfo.icons[0].src.endsWith(publicData.logo_url)&&mcp.result.serverInfo.icons[0].mimeType==='image/avif','MCP instructions and logo');
   // Verify long names and untrusted text are rendered as text, without changing navigation geometry.
   await api('admin','/admin/runtime-settings','PATCH',{values:{SITE_NAME:'大学'.repeat(40),SITE_SHORT_NAME:'教学服务'.repeat(10),SITE_LOGIN_TITLE:'<script>alert(1)</script>',SITE_LOGIN_DESCRIPTION:'介绍'.repeat(300)}});
+  await login.setViewportSize({width:1440,height:900});
   await login.reload();await login.getByRole('heading',{name:'<script>alert(1)</script>',exact:true}).waitFor();
   check(await login.locator('.site-login-title script').count()===0,'branding content is rendered as text');await snap(login,'login-long-narrow',320,720);
   check(await login.getByText('查看站点介绍',{exact:true}).isVisible(),'long mobile description can be expanded');

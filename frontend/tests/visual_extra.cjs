@@ -164,10 +164,11 @@ async function main(){
   });
   await section('login',async()=>{
    const login=await rolePage(null);
+   await login.goto(config.origin+'/login');
    await login.getByLabel('机构账号').waitFor();
    await snap(login,'01-login');
-   await login.getByRole('button',{name:'管理员入口'}).click();
-   await snap(login,'01b-local-administrator');
+   await login.getByRole('button',{name:'使用本地账号登录'}).click();
+   await snap(login,'01b-local-account');
    await login.getByRole('button',{name:'使用机构账号登录'}).click();
    await login.getByLabel('机构账号').fill('ci-ui-ldap-user');
    await login.getByLabel('密码',{exact:true}).fill('invalid-password');

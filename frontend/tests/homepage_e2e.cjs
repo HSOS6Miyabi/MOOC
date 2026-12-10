@@ -13,7 +13,7 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   const page=await context.newPage();
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  let loginBody=null,authenticated=false,joinPosted=false;
+  let loginBody=null,localBody=null,adminBody=null,authenticated=false,joinPosted=false;
   let releaseOptions;
   const optionsGate=new Promise(resolve=>{releaseOptions=resolve;});
   await page.route('**/api/v1/**',async route=>{
@@ -25,6 +25,8 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
     case '/api/v1/me':return authenticated?reply(200,{user:{id:'student-test',username:'student',display_name:'测试学生',platform_role:'student'}}):reply(401,{error:'未登录'});
     case '/api/v1/classes':return reply(200,{items:[]});
     case '/api/v1/features':return reply(200,{modules:['content','knowledge','discussion','assessments','statistics','insights','evaluation','assistant','teaching','construction','workspace','notifications','integrations','recycle','templates','reports'].map(id=>({id,enabled:true,site_enabled:true,class_enabled:true}))});
+    case '/api/v1/auth/local':localBody=req.postDataJSON();return reply(401,{error:'账号或密码错误'});
+    case '/api/v1/auth/admin':adminBody=req.postDataJSON();return reply(401,{error:'账号或密码错误'});
     case '/api/v1/auth/ldap':loginBody=req.postDataJSON();if(loginBody.password!=='valid-password')return reply(401,{error:'账号或密码错误'});authenticated=true;return reply(200,{});
     case '/api/v1/join/test-invitation':joinPosted=true;return reply(200,{status:'pending'});
     case '/api/v1/auth/logout':authenticated=false;return reply(200,{});
@@ -32,13 +34,23 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
     default:return reply(200,{items:[],configured:false,enabled:false});
    }
   });
-  await page.goto(origin);
-  const hero=page.locator('.landing-hero');
-  await hero.waitFor();
+  await page.goto(origin+'/login');
   await page.getByText('正在读取登录方式…',{exact:true}).waitFor();
-  assert.equal(await page.getByLabel('管理员密钥').count(),0,'No credential field until authentication options arrive');
+  assert.equal(await page.getByLabel('密码',{exact:true}).count(),0,'No credential field until authentication options arrive');
   releaseOptions();
   await page.getByLabel('机构账号').waitFor({state:'attached'});
+  assert.equal(await page.locator('.landing-hero').count(),0,'Sign-in is independent of the public homepage');
+  assert.ok(await page.locator('.login-panel').evaluate(el=>{const fg=getComputedStyle(el).color.match(/\d+/g).map(Number),bg=getComputedStyle(el).backgroundColor.match(/\d+/g).map(Number);return fg.slice(0,3).every(v=>v>180)&&bg.slice(0,3).every(v=>v<65); }),'Sign-in panel uses the dark theme');
+  assert.equal(await page.locator('.login-promo').isVisible(),viewport.width>1050,'Promotional panel is limited to large screens');
+  await page.waitForFunction(()=>{const img=document.querySelector('.login-brand-image');return img?.complete&&img.naturalWidth>0;});
+  assert.equal(await page.locator('.login-brand-image').getAttribute('src'),'/smart-course-logo-dark.svg');
+  assert.ok(await page.locator('.login-panel').evaluate(el=>el.getBoundingClientRect().top===0),'Login panel begins at the top of the viewport');
+  assert.ok(await page.getByRole('link',{name:'校园统一认证'}).evaluate(el=>el.getBoundingClientRect().top>document.querySelector('.landing-login-card button[type=submit]').getBoundingClientRect().bottom&&!!el.querySelector('.login-provider-mark svg')),'SSO follows the password form and displays a provider mark');
+  await page.getByRole('link',{name:'返回首页'}).click();
+  await page.waitForURL(origin+'/');
+  const hero=page.locator('.landing-hero');
+  await hero.waitFor();
+  assert.equal(await page.locator('.landing-login-card').count(),0,'Public homepage does not embed sign-in credentials');
   assert.equal(await page.title(),'智慧课程平台');
   assert.ok(await hero.getByRole('heading',{level:1}).isVisible());
   assert.ok(await hero.evaluate(el=>el.getBoundingClientRect().height>=innerHeight-1),'Hero fills the first viewport');
@@ -150,27 +162,67 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
   await journey.scrollIntoViewIfNeeded();
   await journey.getByRole('button',{name:'预览实践与评价'}).click();
   await page.waitForFunction(()=>document.querySelector('#journey')?.getAttribute('data-stage')==='2');
-  if(name==='chromium-desktop'){
-   await page.waitForFunction(()=>{const rect=document.querySelectorAll('.hs-story-step')[2]?.getBoundingClientRect();return rect&&Math.abs(rect.top+rect.height/2-innerHeight/2)<20;});
-   await journey.locator('.hs-story-step').nth(3).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
-   await page.waitForFunction(()=>document.querySelector('#journey')?.getAttribute('data-stage')==='3');
+  await journey.getByRole('button',{name:'预览分析与改进'}).click();
+  await page.waitForFunction(()=>document.querySelector('#journey')?.getAttribute('data-stage')==='3');
+  if(viewport.width>=1200){
+   assert.ok(await journey.evaluate(el=>{
+    const visual=el.querySelector('.hs-story-visual').getBoundingClientRect(),steps=el.querySelector('.hs-story-steps').getBoundingClientRect(),cards=[...el.querySelectorAll('.hs-story-step')].map(card=>card.getBoundingClientRect());
+    return Math.abs(visual.height-steps.height)<180&&Math.abs(cards[0].top-cards[1].top)<2&&Math.abs(cards[2].top-cards[3].top)<2;
+   }),'Desktop teaching journey has two rows of cards and no large blank column');
   }
-  if(reducedMotion==='reduce')assert.equal(await journey.getAttribute('data-scroll-driven'),'false');
   for(const section of ['#showcase','#knowledge','#journey','#experience']){
    await page.locator(section).scrollIntoViewIfNeeded();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No horizontal overflow in '+section);
    await page.screenshot({path:path.join(out,'homepage-'+name+'-'+section.slice(1)+'.png'),animations:'disabled'});
   }
+  await header.getByRole('link',{name:'登录平台',exact:true}).click();
+  await page.waitForURL(origin+'/login');
+  await page.getByRole('heading',{name:'登录教学空间'}).waitFor();
+  assert.equal(await page.locator('.landing-hero').count(),0);
+  await page.getByRole('link',{name:'返回首页'}).click();
+  await hero.waitFor();
   await hero.getByRole('link',{name:'进入教学空间'}).click();
-  await page.getByRole('heading',{name:'登录教学空间'}).scrollIntoViewIfNeeded();
+  await page.waitForURL(origin+'/login');
+  await page.getByRole('heading',{name:'登录教学空间'}).waitFor();
+  await page.getByLabel('机构账号').waitFor();
+  assert.equal(await page.locator('input[autocomplete="username"]').count(),1);
+  assert.equal(await page.locator('input[autocomplete="current-password"]').count(),1);
+  assert.ok(await page.getByRole('link',{name:'校园统一认证'}).isVisible());
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No sign-in page horizontal overflow');
+  await page.screenshot({path:path.join(out,'login-'+name+'.png'),animations:'disabled'});
   await page.getByLabel('机构账号').fill('student');
   await page.getByLabel('密码',{exact:true}).fill('invalid');
+  await page.getByRole('button',{name:'显示密码'}).click();
+  assert.equal(await page.getByLabel('密码',{exact:true}).getAttribute('type'),'text');
+  await page.getByRole('button',{name:'隐藏密码'}).click();
+  assert.equal(await page.getByLabel('密码',{exact:true}).getAttribute('type'),'password');
   await page.getByRole('button',{name:'进入教学空间'}).click();
   await page.getByText('账号或密码错误',{exact:true}).waitFor();
   assert.deepEqual(loginBody,{username:'student',password:'invalid'});
-  await page.getByRole('button',{name:'管理员入口'}).click();
-  assert.ok(await page.getByLabel('管理员密钥').isVisible());
+  await page.getByRole('button',{name:'使用本地账号登录'}).click();
+  assert.equal(await page.getByRole('button',{name:'使用本地账号登录'}).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'');
+  await page.getByLabel('本地账号',{exact:true}).fill('student');
+  await page.getByLabel('密码',{exact:true}).fill('invalid-local-password');
+  const localResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/local')&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'进入教学空间'}).click();
+  await localResponse;
+  await page.getByText('账号或密码错误',{exact:true}).waitFor();
+  assert.deepEqual(localBody,{username:'student',password:'invalid-local-password'});
+  await page.getByLabel('本地账号',{exact:true}).fill('admin');
+  await page.getByLabel('密码',{exact:true}).fill('invalid-admin-password');
+  const adminResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/admin')&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'进入教学空间'}).click();
+  await adminResponse;
+  await page.getByText('账号或密码错误',{exact:true}).waitFor();
+  assert.deepEqual(adminBody,{token:'invalid-admin-password'});
   await page.getByRole('button',{name:'使用机构账号登录'}).click();
+  await page.goto(origin+'/#login');
+  await page.waitForURL(origin+'/login');
+  await page.getByLabel('机构账号').waitFor();
+  await page.goto(origin+'/?view=profile');
+  await page.waitForURL(origin+'/login?view=profile');
+  await page.getByLabel('机构账号').waitFor();
   await page.goto(origin+'/join/test-invitation');
   await page.getByRole('link',{name:'校园统一认证'}).waitFor();
   const href=new URL(await page.getByRole('link',{name:'校园统一认证'}).getAttribute('href'),origin);

@@ -1,5 +1,5 @@
-import {useEffect,useId,useRef,useState} from 'react';
-import {Activity,ArrowRight,BookOpen,ClipboardCheck,Layers3} from 'lucide-react';
+import {useId,useState} from 'react';
+import {Activity,BookOpen,ClipboardCheck,Layers3} from 'lucide-react';
 
 const stages=[
  {icon:Layers3,name:'课程建设',en:'DESIGN',text:'组织教学资源与课程内容，规划课堂学习和考核安排。',detail:'课程目录、图文内容、视频资料与教学草稿共同构成课程资源。教师可按照教学计划逐步开放内容。',tags:['课程内容','资源管理','教学设计']},
@@ -55,43 +55,14 @@ function StoryScene({step}:{step:number}){
   <g stroke={palette[0]} strokeOpacity=".42" fill="none"><path d="M34 36v-12h22M604 24h22v12M34 409v12h22m548 0h22v-12"/></g>
  </svg>;
 }
-export default function LearningStory({motion}:{motion:boolean}){
+export default function LearningStory(){
  const [active,setActive]=useState(0);
- const root=useRef<HTMLElement>(null);
- const items=useRef<Array<HTMLElement|null>>([]);
- const [wide,setWide]=useState(()=>window.matchMedia('(min-width: 901px) and (min-height: 660px)').matches);
- const scrollDriven=motion&&wide;
- useEffect(()=>{
-  const query=window.matchMedia('(min-width: 901px) and (min-height: 660px)');
-  const change=()=>setWide(query.matches);
-  query.addEventListener('change',change);return()=>query.removeEventListener('change',change);
- },[]);
- useEffect(()=>{
-  if(!scrollDriven)return;
-  let frame=0,visible=false;
-  function update(){
-   frame=0;if(!visible)return;
-   const target=window.innerHeight*.55;
-   let nearest=0,distance=Infinity;
-   items.current.forEach((el,i)=>{if(!el)return;const rect=el.getBoundingClientRect();const d=Math.abs(rect.top+rect.height/2-target);if(d<distance){distance=d;nearest=i;}});
-   setActive(nearest);
-  }
-  const schedule=()=>{if(visible&&!frame)frame=requestAnimationFrame(update);};
-  const observer=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;if(visible)schedule();});
-  if(observer&&root.current)observer.observe(root.current);else visible=true;
-  window.addEventListener('scroll',schedule,{passive:true});window.addEventListener('resize',schedule,{passive:true});schedule();
-  return()=>{observer?.disconnect();if(frame)cancelAnimationFrame(frame);window.removeEventListener('scroll',schedule);window.removeEventListener('resize',schedule);};
- },[scrollDriven]);
- function select(index:number){
-  setActive(index);
-  if(scrollDriven)items.current[index]?.scrollIntoView({block:'center',behavior:'smooth'});
- }
  const stage=stages[active];
- return <section ref={root} id="journey" className="hs-journey hs-story landing-section" aria-labelledby="hs-journey-title" data-scroll-driven={scrollDriven} data-stage={active}>
+ return <section id="journey" className="hs-journey hs-story landing-section" aria-labelledby="hs-journey-title" data-stage={active}>
   <div className="landing-section-heading"><span className="landing-eyebrow"><i/> THE LEARNING JOURNEY</span><h2 id="hs-journey-title">从课程建设到持续改进，<span>完整的教学过程。</span></h2><p>教师与学生在同一空间中完成相互关联的教学任务，让学习与反馈持续发生。</p></div>
   <div className="hs-story-layout">
-   <div className="hs-story-visual"><div className="hs-story-window"><div className="hs-story-window-top"><span><i/> SMART LEARNING</span><span>教学场景示意</span></div><div className="hs-story-art" key={active}><StoryScene step={active}/></div><div className="hs-story-caption"><span className="hs-story-count">0{active+1}<small>/ 04</small></span><div><small>{stage.en}</small><strong>{stage.name}</strong></div></div><div className="hs-story-controls" role="group" aria-label="教学过程预览">{stages.map((item,index)=><button key={item.name} type="button" aria-label={'预览'+item.name} aria-pressed={active===index} onClick={()=>select(index)}><span>0{index+1}</span><small>{item.name}</small></button>)}</div></div><p className="hs-story-hint">{scrollDriven?'继续滚动，探索各个教学阶段':'选择阶段，切换教学场景示例'}</p></div>
-   <div className="hs-story-steps">{stages.map(({icon:Icon,name,en,text,detail,tags},i)=><article key={name} ref={el=>{items.current[i]=el;}} className="hs-stage hs-story-step" data-current={i===active}>
+   <div className="hs-story-visual"><div className="hs-story-window"><div className="hs-story-window-top"><span><i/> SMART LEARNING</span><span>教学场景示意</span></div><div className="hs-story-art" key={active}><StoryScene step={active}/></div><div className="hs-story-caption"><span className="hs-story-count">0{active+1}<small>/ 04</small></span><div><small>{stage.en}</small><strong>{stage.name}</strong></div></div><div className="hs-story-controls" role="group" aria-label="教学过程预览">{stages.map((item,index)=><button key={item.name} type="button" aria-label={'预览'+item.name} aria-pressed={active===index} onClick={()=>setActive(index)}><span>0{index+1}</span><small>{item.name}</small></button>)}</div></div><p className="hs-story-hint">选择阶段，切换教学场景示例</p></div>
+   <div className="hs-story-steps">{stages.map(({icon:Icon,name,en,text,detail,tags},i)=><article key={name} className="hs-stage hs-story-step" data-current={i===active}>
     <div className="hs-stage-node"><Icon size={27}/><span>0{i+1}</span></div><div className="hs-story-step-text"><small>{en}</small><h3>{name}</h3><p>{text}</p><p className="hs-story-detail">{detail}</p><div className="hs-story-tags">{tags.map(t=><span key={t}>{t}</span>)}</div></div>
    </article>)}</div>
   </div>

@@ -39,7 +39,6 @@ export function HomepageHeader({branding,motion,reduced,onToggle}:{branding:Bran
    const line=Math.min(230,window.innerHeight*.35);
    let active:SectionId='home';
    for(const [id] of sections){const target=document.getElementById(id);if(target&&target.getBoundingClientRect().top<=line)active=id;}
-   if(top>0&&max-top<5)active='login';
    setCurrent(active);
   }
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
@@ -63,12 +62,12 @@ export function HomepageHeader({branding,motion,reduced,onToggle}:{branding:Bran
    <a href="#home" className="landing-brand" aria-label={branding.name+'首页'} onClick={()=>setOpen(false)}><BrandMark branding={branding}/></a>
    <nav className="landing-desktop-nav" aria-label="首页导航">{sections.slice(0,6).map(([id,label])=><a key={id} href={'#'+id} aria-current={current===id?'location':undefined} onClick={()=>setOpen(false)}>{label}</a>)}</nav>
    <div className="landing-header-actions">
-    <a className="landing-link landing-header-login" href="#login" onClick={()=>setOpen(false)}>登录平台 <ArrowRight size={16} aria-hidden="true"/></a>
+    <a className="landing-link landing-header-login" href="/login" onClick={()=>setOpen(false)}>登录平台 <ArrowRight size={16} aria-hidden="true"/></a>
     <button ref={menuButton} type="button" className="landing-menu-trigger" aria-label={open?'关闭首页目录':'打开首页目录'} aria-controls={menuId} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?<X size={21}/>:<Menu size={21}/>}</button>
    </div>
   </div>
   <div className="landing-reading-progress" aria-hidden="true"><div ref={bar}/></div>
-  {open&&<div className="landing-directory" id={menuId}><div className="landing-directory-title"><span>探索平台</span><small>EXPLORE</small></div><nav aria-label="页面章节">{sections.map(([id,label],index)=><a key={id} href={'#'+id} aria-current={current===id?'location':undefined} onClick={()=>setOpen(false)}><span><small>0{index+1}</small>{label}</span><ArrowRight size={15} aria-hidden="true"/></a>)}</nav><div className="landing-motion-setting"><div><strong>动态效果</strong><small>{reduced?'遵循系统减少动态效果设置':'控制背景、轮播及专题动画'}</small></div><button type="button" aria-label={motion?'关闭动态效果':'开启动态效果'} disabled={reduced} aria-pressed={motion} onClick={onToggle}>{motion?<Pause size={16}/>:<Play size={16}/>} {motion?'已开启':'已关闭'}</button></div></div>}
+  {open&&<div className="landing-directory" id={menuId}><div className="landing-directory-title"><span>探索平台</span><small>EXPLORE</small></div><nav aria-label="页面章节">{sections.map(([id,label],index)=><a key={id} href={id==='login'?'/login':'#'+id} aria-current={current===id?'location':undefined} onClick={()=>setOpen(false)}><span><small>0{index+1}</small>{label}</span><ArrowRight size={15} aria-hidden="true"/></a>)}</nav><div className="landing-motion-setting"><div><strong>动态效果</strong><small>{reduced?'遵循系统减少动态效果设置':'控制背景、轮播及专题动画'}</small></div><button type="button" aria-label={motion?'关闭动态效果':'开启动态效果'} disabled={reduced} aria-pressed={motion} onClick={onToggle}>{motion?<Pause size={16}/>:<Play size={16}/>} {motion?'已开启':'已关闭'}</button></div></div>}
  </header>;
 }
 export function HeroAtmosphere({hero,motion,inView}:{hero:RefObject<HTMLElement|null>;motion:boolean;inView:boolean}){

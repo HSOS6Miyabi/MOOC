@@ -1,0 +1,64 @@
+/* Independent authentication page */
+.login.landing-page.login-page{display:grid;grid-template-columns:minmax(0,1fr) clamp(440px,37vw,620px);min-height:100vh;min-height:100dvh;overflow:visible;background:#0a1523;color:#edf5ff;color-scheme:dark}
+.login-promo{position:relative;isolation:isolate;display:flex;min-width:0;flex-direction:column;justify-content:space-between;gap:36px;overflow:hidden;padding:clamp(35px,5vw,92px);background:radial-gradient(ellipse at 15% 20%,#264f66 0%,transparent 55%),linear-gradient(140deg,#10283c,#071522 72%)}
+.login-promo-art{position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(90deg,#0a1b2beb 0%,#0a1b2b9c 45%,#0a1b2b26 100%),linear-gradient(0deg,#081724cf,transparent 45%),url('/home/knowledge.svg') 65% center/cover no-repeat;opacity:.72}
+.login-promo-brand,.login-promo-eyebrow{color:#a2e5da;font-size:11px;font-weight:700;letter-spacing:.19em;line-height:1.7;overflow-wrap:anywhere}
+.login-promo-brand{display:flex;align-items:center;gap:9px}
+.login-promo-signal{width:8px;height:8px;flex:none;border-radius:50%;background:#7ee8d5;box-shadow:0 0 18px #77ebd79c}
+.login-promo-copy{max-width:680px;margin-block:auto;min-width:0}
+.login-promo-copy h2{font-size:clamp(36px,4.2vw,70px);line-height:1.28;letter-spacing:-.045em;font-weight:730;margin:20px 0;overflow-wrap:anywhere}
+.login-promo-copy h2 span{color:#8de5d5;background:linear-gradient(105deg,#a1f0df,#8abfff);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.login-promo-copy .site-description{max-width:470px;line-height:1.9;font-size:15px;color:#c3d5e5;margin:0}
+.login-promo-note{display:flex;align-items:center;gap:9px;color:#9bb9cc;font-size:12px;line-height:1.7;margin:0}
+.login-promo-note svg{color:#87d8cd;flex:none}
+.login-panel{display:flex;flex-direction:column;min-width:0;min-height:100vh;min-height:100dvh;padding:28px clamp(28px,3.5vw,54px) 24px;background:#101e2f;border-left:1px solid #9bc3df24}
+.login-panel-navigation{display:flex;align-items:center;justify-content:flex-end;min-height:34px}
+.login-back{display:inline-flex;align-items:center;gap:7px;color:#b9cadc;font-size:13px;padding:8px 0}
+.login-back:hover{color:#a6f2e6}
+.login-panel-content{width:100%;max-width:430px;margin:auto;min-width:0;padding:34px 0 42px}
+.login-brand{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin:0 auto 32px;color:#e7f5f0;text-align:center;max-width:100%;font-size:clamp(20px,2vw,28px);font-weight:700;overflow-wrap:anywhere}
+.login-brand-image{width:min(100%,350px);height:auto;display:block}
+.login-brand .site-logo{width:auto;height:auto;max-width:100%;max-height:72px;object-fit:contain}
+.login-brand>.site-brand-name{min-width:0;overflow-wrap:anywhere}
+.login-brand>svg{width:44px;height:44px;color:#88e5d6;flex:none}
+.login-page .landing-login-card{display:block;width:100%;max-width:none;min-width:0;padding:0;margin:0;background:transparent;color:#e8f1fc;border:0;box-shadow:none;border-radius:0}
+.login-page .landing-login-card form{width:100%;max-width:none;margin:0}
+.login-page .landing-login-card h2{font-size:24px;line-height:1.4;font-weight:650;margin:0 0 7px;letter-spacing:-.025em;color:#f0f6ff;overflow-wrap:anywhere}
+.login-page .landing-login-card .muted{font-size:13px;line-height:1.7;color:#a8bfd4;margin-bottom:20px}
+.login-methods{display:flex;gap:4px;margin:0 0 24px;padding:4px;background:#0a1625;border:1px solid #344b60;border-radius:10px}
+.login-page .landing-login-card .login-methods button{flex:1;min-width:0;width:auto;min-height:42px;padding:9px 6px;border:1px solid transparent;background:transparent;color:#a6bed3;border-radius:7px;font-size:13px;line-height:1.5;font-weight:500;white-space:normal;overflow-wrap:anywhere}
+.login-page .landing-login-card .login-methods button[aria-pressed="true"]{background:#233b50;color:#e1faf5;border-color:#46716e;font-weight:650;box-shadow:0 3px 10px #0003}
+.login-page .landing-login-card label{display:block;color:#d9e6f3;font-size:14px;font-weight:500;margin:0 0 20px}
+.login-page .landing-login-card :is(input,select){width:100%;max-width:100%;min-height:48px;margin-top:9px;padding:12px 13px;border:1px solid #40566b;background:#0b1726;color:#f1f7ff;border-radius:9px;outline-color:#8be5d7;color-scheme:dark}
+.login-page .landing-login-card input::placeholder{color:#8ca3b9}
+.login-page .landing-login-card :is(input,select):focus{border-color:#88ddce}
+.login-password-field{margin:0 0 24px}
+.login-page .landing-login-card .login-password-field label{margin:0 0 9px}
+.login-password-input{position:relative}
+.login-page .login-password-input input{margin:0;padding-right:48px}
+.login-page .landing-login-card .login-password-toggle{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:38px;height:38px;padding:0;border-radius:7px;background:transparent;color:#a9c0d4}
+.login-page .login-password-toggle:hover{color:#baf6e8;background:#20354a}
+.login-page .login-password-toggle svg{color:inherit;margin:0}
+.login-page .landing-login-card button[type="submit"]{width:100%;min-height:48px;height:auto;padding:12px 16px;border-radius:9px;background:linear-gradient(115deg,#78e6d3,#92c6fa);color:#0c2435;font-size:15px;font-weight:700;white-space:normal}
+.login-page .landing-login-card button[type="submit"] svg{color:inherit;margin:0;flex:none}
+.login-page .landing-login-card .secondary{width:100%;min-height:44px;padding:10px;margin:8px 0 0;background:#20354b;color:#e3eef9;border:1px solid #46627a;white-space:normal}
+.login-page .landing-login-card .error{color:#ffb9c1;margin:12px 0;overflow-wrap:anywhere}
+.login-page .landing-login-card .notice,.login-invite-notice{background:#173b3d;color:#c4f1e7;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.login-sso-divider{display:flex;align-items:center;gap:14px;color:#9ab2c9;font-size:12px;margin:26px 0 17px}
+.login-sso-divider:before,.login-sso-divider:after{content:'';height:1px;flex:1;background:#3c5063}
+.login-page .login-provider-list{display:grid;gap:10px;margin:0}
+.login-page .landing-login-card .login-provider-button{display:grid;grid-template-columns:44px minmax(0,1fr) 18px;align-items:center;gap:12px;min-height:72px;margin:0;padding:13px 15px;text-align:left;border:1px solid #4d847f;border-radius:10px;background:linear-gradient(135deg,#164844,#153448);color:#e5faf5;transition:background .18s,border-color .18s}
+.login-page .landing-login-card .login-provider-button:hover{background:linear-gradient(135deg,#205d55,#21475a);border-color:#83d9cd}
+.login-provider-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:11px;background:#0f302f;border:1px solid #7ccebf66;color:#a2f1de}
+.login-page .login-provider-button svg{margin:0;color:inherit;flex:none}
+.login-provider-name{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.login-provider-name strong{font-size:14px;line-height:1.45;font-weight:650}
+.login-provider-name small{font-size:11px;line-height:1.45;color:#b3d7d4;font-weight:400}
+.login-provider-arrow{justify-self:end}
+.login-page :is(a,button,input,select,summary):focus-visible{outline:2px solid #9de9dd;outline-offset:3px}
+.login-page .landing-login-card button:disabled,.login-page .login-provider-button[aria-disabled="true"]{opacity:.55;cursor:default}
+.login-page .login-footer{margin:0;padding:12px 0 0;border-top:1px solid #40556b;background:transparent;color:#a6bdd1;text-align:center}
+.login-page .login-mobile-description{display:none}
+@media(max-width:1050px){.login.landing-page.login-page{display:block;background:#101e2f}.login-promo{display:none}.login-panel{border:0;padding:18px clamp(20px,5vw,48px) 20px}.login-panel-content{max-width:450px;padding:24px 0 32px}.login-page .login-mobile-description{display:block;margin-top:20px}.login-page .login-mobile-description summary{color:#b0c9dc}.login-page .login-mobile-description p{color:#a8bfd4;font-size:13px;line-height:1.8}}
+@media(max-width:420px){.login-panel{padding:14px 20px 18px}.login-brand{margin-bottom:24px}.login-brand-image{width:min(100%,310px)}.login-panel-content{padding:20px 0 30px}.login-page .landing-login-card h2{font-size:22px}.login-page .landing-login-card .login-provider-button{padding:12px 10px;gap:9px}.login-page .landing-login-card .login-provider-name strong{font-size:13px}}
+@media(prefers-reduced-motion:reduce){.login-page *{transition:none!important}}
