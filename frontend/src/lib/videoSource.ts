@@ -1,14 +1,20 @@
 export async function readyVideoSource<T extends {state:string}>(
- cache:{current:T|null},uploadSource:()=>Promise<T>,refresh:(asset:T)=>Promise<T>
+ cache:{current:T|null},uploadSource:()=>Promise<T>,refresh:(asset:T)=>Promise<T|null>
 ):Promise<T>{
  let asset=cache.current;
+ if(asset){
+  asset=await refresh(asset);
+  cache.current=asset;
+ }
  if(!asset){
   asset=await uploadSource();
   cache.current=asset;
  }
  while(asset.state==='processing'){
-  asset=await refresh(asset);
-  cache.current=asset;
+  const next=await refresh(asset);
+  cache.current=next;
+  if(!next)throw new Error('原视频已不可用，请重新上传。');
+  asset=next;
  }
  if(asset.state!=='ready'){
   cache.current=null;

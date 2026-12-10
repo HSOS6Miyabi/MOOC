@@ -324,6 +324,19 @@ def main():
 
     template_asset = str(uuid.uuid4())
     sql(f"INSERT INTO assets(id,owner_id,name,path,media_type,size,state) VALUES('{template_asset}','{teacher}','template.webp','template-fixture/{template_asset}','image/webp',1,'ready'); INSERT INTO item_images(item_id,asset_id) VALUES('{item}','{template_asset}')")
+    batch_collection, empty_collection = [str(uuid.uuid4()) for _ in range(2)]
+    sql(f"""
+        INSERT INTO collections(id,owner_id,kind,name,published) VALUES
+          ('{batch_collection}','{teacher}','course','Batch content',true),
+          ('{empty_collection}','{teacher}','course','Empty content',true);
+        INSERT INTO class_collections(class_id,collection_id) VALUES
+          ('{classroom}','{batch_collection}'),('{classroom}','{empty_collection}');
+        INSERT INTO items(id,collection_id,title,kind,body_markdown,position)
+          SELECT gen_random_uuid(),'{batch_collection}','Batch '||n,'content','Body '||n,n
+          FROM generate_series(1,49) n;
+        INSERT INTO item_images(item_id,asset_id)
+          SELECT id,'{template_asset}' FROM items WHERE collection_id='{batch_collection}';
+    """)
     template = call("POST", "/course-templates", admin,
                     {"class_id": classroom, "name": "Institution template " + SUFFIX,
                      "description": "Reusable snapshot", "shared": True})["id"]
@@ -333,7 +346,15 @@ def main():
     new_class = call("POST", f"/course-templates/{template}/instantiate", tc,
                      {"name": "Next class " + SUFFIX})["id"]
     check(sql(f"SELECT count(*) FROM members WHERE class_id='{new_class}' AND role='student'") == "0", "template excludes student roster")
-    check(sql(f"SELECT i.title FROM items i JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}'") == "Original content", "template contains independent snapshot")
+    check(sql(f"SELECT count(*) FROM items i JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}' AND i.title='Original content'") == "1", "template contains independent snapshot")
+    check(sql(f"SELECT count(*) FROM class_collections WHERE class_id='{new_class}'") == "3", "template retains all collections including empty collections")
+    check(sql(f"SELECT count(*) FROM items i JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}'") == "50", "template copies every item in the batch")
+    check(sql(f"""SELECT count(*) FROM items i JOIN class_collections c ON c.collection_id=i.collection_id
+      JOIN item_revisions r ON r.item_id=i.id AND r.revision=i.content_revision
+      WHERE c.class_id='{new_class}' AND r.body_markdown=i.body_markdown AND r.snapshot->>'title'=i.title""") == "50", "every copied item has an initial revision matching its contents")
+    check(sql(f"""SELECT count(*) FROM items i JOIN class_collections c ON c.collection_id=i.collection_id
+      JOIN item_revision_images im ON im.item_id=i.id AND im.revision=i.content_revision
+      WHERE c.class_id='{new_class}' AND im.asset_id='{template_asset}'""") == "50", "copied revisions retain their image references")
     check(sql(f"SELECT count(*) FROM assessments WHERE class_id='{new_class}' AND NOT published AND NOT (config?'closes_at')") == "1", "copied assessment is a draft without old dates")
     check(sql(f"SELECT count(*) FROM question_bank WHERE class_id='{new_class}' AND id<>'{question}'") == "1", "copied question receives a new identifier")
     check(sql(f"SELECT (a.rules=b.rules)::text FROM class_grade_rules a JOIN class_grade_rules b ON b.class_id='{classroom}' WHERE a.class_id='{new_class}'") == "true", "template retains grade calculation configuration")
@@ -349,7 +370,8 @@ def main():
     check(sql(f"SELECT count(*) FROM course_templates WHERE id='{template}'") == "0", "archived template removed")
     check(sql(f"SELECT count(*) FROM course_template_assets WHERE template_id='{template}'") == "0", "deleted template releases attachment references")
     check(sql(f"SELECT count(*) FROM classes WHERE id='{new_class}'") == "1", "instantiated class retained")
-    check(sql(f"SELECT count(*) FROM item_images im JOIN items i ON i.id=im.item_id JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}' AND im.asset_id='{template_asset}'") == "1", "instantiated class retains its attachment")
+    check(sql(f"SELECT count(*) FROM item_images im JOIN items i ON i.id=im.item_id JOIN class_collections c ON c.collection_id=i.collection_id WHERE c.class_id='{new_class}' AND im.asset_id='{template_asset}'") == "50", "instantiated class retains all attachment references")
+    sql(f"DELETE FROM class_collections WHERE class_id='{classroom}' AND collection_id IN ('{batch_collection}','{empty_collection}')")
 
     period = {"name": "Institution report " + SUFFIX, "starts_on": start.isoformat(),
               "ends_on": end.isoformat(), "time_zone": "UTC", "class_id": classroom}
