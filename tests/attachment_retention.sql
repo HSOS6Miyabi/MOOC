@@ -1,5 +1,12 @@
 -- Run against a freshly migrated PostgreSQL database. All fixtures are rolled back.
 BEGIN;
+-- Acquire the maintenance locks before inserting fixtures so PostgreSQL background
+-- maintenance cannot interrupt the NOWAIT operation during the test.
+SET LOCAL lock_timeout = '30s';
+LOCK TABLE collections, items, item_revisions, item_images, item_revision_images,
+    comments, comment_images, question_bank, assessments, attempts, uploads,
+    storage_uploads, jobs, assets, teaching_drafts, class_faq,
+    ai_conversations, ai_messages, system_settings IN EXCLUSIVE MODE;
 DO $$
 DECLARE
     v_avatar uuid := gen_random_uuid();
@@ -274,6 +281,13 @@ $$;
 ROLLBACK;
 
 BEGIN;
+-- Acquire the maintenance locks before inserting fixtures so PostgreSQL background
+-- maintenance cannot interrupt the NOWAIT operation during the test.
+SET LOCAL lock_timeout = '30s';
+LOCK TABLE collections, items, item_revisions, item_images, item_revision_images,
+    comments, comment_images, question_bank, assessments, attempts, uploads,
+    storage_uploads, jobs, assets, teaching_drafts, class_faq,
+    ai_conversations, ai_messages, system_settings IN EXCLUSIVE MODE;
 DO $$
 DECLARE
     v_admin uuid := gen_random_uuid();
@@ -359,6 +373,13 @@ ROLLBACK;
 
 -- Advanced administration uses the same transactional retention rules.
 BEGIN;
+-- Acquire the maintenance locks before inserting fixtures so PostgreSQL background
+-- maintenance cannot interrupt the NOWAIT operation during the test.
+SET LOCAL lock_timeout = '30s';
+LOCK TABLE collections, items, item_revisions, item_images, item_revision_images,
+    comments, comment_images, question_bank, assessments, attempts, uploads,
+    storage_uploads, jobs, assets, teaching_drafts, class_faq,
+    ai_conversations, ai_messages, system_settings IN EXCLUSIVE MODE;
 DO $$
 DECLARE
     v_admin uuid := gen_random_uuid();
