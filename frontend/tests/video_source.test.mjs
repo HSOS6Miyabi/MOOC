@@ -12,7 +12,7 @@ test('a failed metadata request retains the uploaded video for retry',async()=>{
  assert.deepEqual(cache.current,processing);
  assert.deepEqual(await readyVideoSource(cache,upload,async asset=>{assert.equal(asset.id,processing.id);return ready;}),ready);
  assert.equal(uploads,1);
- assert.deepEqual(await readyVideoSource(cache,upload,async()=>assert.fail('unexpected metadata request')),ready);
+ assert.deepEqual(await readyVideoSource(cache,upload,async asset=>{assert.equal(asset.id,ready.id);return ready;}),ready);
  assert.equal(uploads,1);
 });
 
@@ -30,6 +30,26 @@ test('a terminal metadata failure clears the source so it can be uploaded again'
  assert.equal(cache.current,null);
  const replacement={id:'replacement',state:'ready'};
  assert.deepEqual(await readyVideoSource(cache,async()=>replacement,async()=>assert.fail('unexpected metadata request')),replacement);
+});
+
+test('a missing or recycled cached source is uploaded again on the same operation',async()=>{
+ const cache={current:ready};
+ const replacement={id:'replacement',state:'ready'};
+ let reads=0,uploads=0;
+ assert.deepEqual(await readyVideoSource(cache,async()=>{uploads++;return replacement;},async asset=>{reads++;assert.equal(asset.id,ready.id);return null;}),replacement);
+ assert.equal(reads,1);assert.equal(uploads,1);assert.deepEqual(cache.current,replacement);
+});
+
+test('a transient metadata error for a ready source never causes a duplicate upload',async()=>{
+ const cache={current:ready};
+ await assert.rejects(readyVideoSource(cache,async()=>assert.fail('unexpected upload'),async()=>{throw new Error('network unavailable');}),/network unavailable/);
+ assert.deepEqual(cache.current,ready);
+});
+
+test('a source that disappears while processing clears the cache for retry',async()=>{
+ const cache={current:null};
+ await assert.rejects(readyVideoSource(cache,async()=>processing,async()=>null),/原视频已不可用/);
+ assert.equal(cache.current,null);
 });
 
 test('trial synchronization only uses positions within the shared duration',()=>{

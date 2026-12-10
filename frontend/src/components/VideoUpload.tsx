@@ -144,11 +144,12 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
    return upload(selected,false,setProgress,signal,undefined,undefined,phase=>setStatus(phase==='checking'?'正在校验原视频':phase==='compressing'?'正在压缩原视频':'正在上传并保留原视频'));
   },async asset=>{
    setStatus('正在读取原视频信息');
-   await wait(signal);
+   if(asset.state==='processing')await wait(signal);
    try{
-    return {...asset,...await request<Asset>(`/assets/${asset.id}/metadata`,'GET',undefined,signal)};
+    const value=await request<Asset&{recycle_at?:string|null}>(`/assets/${asset.id}/metadata`,'GET',undefined,signal);
+    return value.recycle_at?null:{...asset,...value};
    }catch(error){
-    if(error instanceof ApiError&&[404,410].includes(error.status))sourceAsset.current=null;
+    if(error instanceof ApiError&&[404,410].includes(error.status))return null;
     throw error;
    }
   });

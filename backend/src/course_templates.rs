@@ -262,16 +262,22 @@ async fn instantiate(
                 .bind(collection_id).bind(user.id).bind(collection).execute(&mut *tx).await?;
             sqlx::query("INSERT INTO class_collections(class_id,collection_id,position,allow_download) SELECT $1,$2,x.position,x.allow_download FROM jsonb_to_record($3) AS x(position integer,allow_download boolean)")
                 .bind(class).bind(collection_id).bind(collection).execute(&mut *tx).await?;
-            for item in entries(collection, "items")? {
-                let item_id = Uuid::new_v4();
-                sqlx::query("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) SELECT $1,$2,x.title,x.description,x.kind,x.asset_id,x.subtitle_asset_id,x.body_markdown,x.chapter,x.position,x.reading_seconds,x.completion_ratio FROM jsonb_to_record($3) AS x(title text,description text,kind text,asset_id uuid,subtitle_asset_id uuid,body_markdown text,chapter text,position integer,reading_seconds integer,completion_ratio real)")
-                    .bind(item_id).bind(collection_id).bind(item).execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(item_id).execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO item_images(item_id,asset_id) SELECT $1,x::uuid FROM jsonb_array_elements_text($2::jsonb) x")
-                    .bind(item_id).bind(&item["images"]).execute(&mut *tx).await?;
-                sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT item_id,1,asset_id FROM item_images WHERE item_id=$1")
-                    .bind(item_id).execute(&mut *tx).await?;
+            let items: Vec<Value> = entries(collection, "items")?
+                .iter()
+                .map(|item| json!({"id":Uuid::new_v4(),"item":item}))
+                .collect();
+            if items.is_empty() {
+                continue;
             }
+            let items = json!(items);
+            sqlx::query("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) SELECT r.id,$1,x.title,x.description,x.kind,x.asset_id,x.subtitle_asset_id,x.body_markdown,x.chapter,x.position,x.reading_seconds,x.completion_ratio FROM jsonb_to_recordset($2) AS r(id uuid,item jsonb) CROSS JOIN LATERAL jsonb_to_record(r.item) AS x(title text,description text,kind text,asset_id uuid,subtitle_asset_id uuid,body_markdown text,chapter text,position integer,reading_seconds integer,completion_ratio real)")
+                .bind(collection_id).bind(&items).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE collection_id=$1")
+                .bind(collection_id).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO item_images(item_id,asset_id) SELECT r.id,image.asset_id::uuid FROM jsonb_to_recordset($1) AS r(id uuid,item jsonb) CROSS JOIN LATERAL jsonb_array_elements_text(r.item->'images') AS image(asset_id)")
+                .bind(&items).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO item_revision_images(item_id,revision,asset_id) SELECT im.item_id,i.content_revision,im.asset_id FROM item_images im JOIN items i ON i.id=im.item_id WHERE i.collection_id=$1")
+                .bind(collection_id).execute(&mut *tx).await?;
         }
     }
     if include_questions {
