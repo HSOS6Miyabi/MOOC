@@ -215,6 +215,9 @@ async fn browser(app: &App, headers: &HeaderMap, write: bool) -> Result<auth::Us
     if headers.contains_key("authorization") {
         return Err(forbidden());
     }
+    if headers.contains_key("origin") && app.allowed_origins.browser_origin(headers).is_none() {
+        return Err(forbidden());
+    }
     if write {
         app.allowed_origins
             .browser_origin(headers)
