@@ -87,7 +87,7 @@ export default function SsoAppearanceEditor({raw,casSources,defaultCasEnabled,di
  }
  return <section className="sso-appearance-editor" aria-label="单点登录按钮外观">
   <p className="muted">每个认证源可独立设置按钮名称、机构 Logo、背景颜色和文字颜色。修改后点击“保存运行配置”。</p>
-  <label>认证源<select value={source.key} disabled={disabled||reading} onChange={e=>{setSelected(e.target.value);setError('');}}>{sources.map(s=><option key={s.key} value={s.key}>{s.label}（{s.protocol.toUpperCase()} · {s.enabled?'已启用':'未启用'}）</option>)}</select></label>
+  <label>认证源<select aria-label="认证源" value={source.key} disabled={disabled||reading} onChange={e=>{setSelected(e.target.value);setError('');}}>{sources.map(s=><option key={s.key} value={s.key}>{s.label}（{s.protocol.toUpperCase()} · {s.enabled?'已启用':'未启用'}）</option>)}</select></label>
   {loading&&<p role="status" className="muted">正在读取其他认证源…</p>}
   <ErrorMessage message={loadError}/>{loadError&&<button type="button" className="secondary" disabled={disabled} onClick={()=>setReload(v=>v+1)}>重新读取认证源</button>}
   <label>按钮显示名称<input maxLength={100} value={value.label??''} placeholder={source.label} disabled={disabled||reading} onChange={e=>update(source.key,{label:e.target.value})}/></label>
