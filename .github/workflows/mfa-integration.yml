@@ -73,8 +73,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Install browser and database client
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client fonts-noto-cjk
+          bash scripts/ci-install-packages.sh postgresql-client fonts-noto-cjk
           if [ ! -x .local/playwright/node_modules/.bin/playwright ]; then
             npm install --prefix .local/playwright playwright@$PLAYWRIGHT_VERSION
           fi
