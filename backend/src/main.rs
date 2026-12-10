@@ -19,6 +19,7 @@ mod direct_uploads;
 mod discussion;
 mod domain;
 mod email_preferences;
+mod encoder;
 mod evaluation;
 mod features;
 mod federation;
@@ -88,6 +89,9 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
+    if std::env::args().nth(1).as_deref() == Some("encoder") {
+        return encoder::serve().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("openapi") {
         println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
         return Ok(());

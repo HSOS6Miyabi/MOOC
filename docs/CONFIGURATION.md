@@ -2,6 +2,26 @@
 
 首次部署通过环境变量设置基础设施参数。部署完成后，系统管理员在“系统管理”中的“AI 服务”、“运行配置”和“文件存储”页面维护日常业务设置。不得将实际密钥提交到版本控制。
 
+## HTTP 远程编码
+
+主站 Worker 配置 `REMOTE_ENCODER_URL` 和 `REMOTE_ENCODER_TOKEN` 后，通过 HTTP 二进制流传输视频。未配置节点地址时保留本机或共享存储处理方式。详细接口见 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。
+
+| 变量 | 默认值与用途 |
+| --- | --- |
+| REMOTE_ENCODER_URL | 编码服务地址，仅主站 Worker 使用 |
+| REMOTE_ENCODER_TOKEN | 与节点 ENCODER_TOKEN 相同，至少 32 字符 |
+| REMOTE_ENCODER_STORAGE_PATH | Docker 宿主机上的节点本地临时目录 |
+| ENCODER_TOKEN | 独立编码进程的 Bearer 令牌 |
+| ENCODER_STORAGE_PATH | 编码进程临时目录，Compose 中为 /data |
+| ENCODER_BIND_ADDRESS | 0.0.0.0:18330 |
+| ENCODER_LISTEN_IP / ENCODER_PORT | Docker 绑定地址与端口，默认 0.0.0.0 / 18330 |
+| ENCODER_CONCURRENCY | 同时编码 8 项 |
+| ENCODER_QUEUE_CAPACITY | 最多接收 64 项，包含尚未释放的结果 |
+| ENCODER_MAX_UPLOAD_MIB | 上传上限 8192 MiB |
+| ENCODER_IDLE_TIMEOUT_SECONDS | 调用方停止传输或查询 120 秒后取消任务 |
+| ENCODER_JOB_TTL_SECONDS | 任务最长保留 10800 秒 |
+
+
 ## Web 配置入口
 
 | 分类 | 可配置内容 |
