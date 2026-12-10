@@ -2,6 +2,7 @@ import {UserIdentity} from '../components/UserAvatar';
 import {useCallback,useContext,useEffect,useMemo,useRef,useState} from 'react';
 import {request} from '../lib/api';
 import {csv} from '../lib/export';
+import {localDateStart,localDateEnd} from '../lib/reportDate';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import Chart from '../components/Chart';
 import GradeCalculation from './GradeCalculation';
@@ -42,8 +43,8 @@ export default function Statistics({classId,manage,onDirtyChange,permissions}:{c
   if(assessment)params.set('assessment_id',assessment);
   if(student)params.set('student_id',student);
   if(filterSearch.trim())params.set('search',filterSearch.trim());
-  if(from)params.set('from',new Date(from+'T00:00:00').toISOString());
-  if(until)params.set('until',new Date(until+'T23:59:59.999').toISOString());
+  if(from)params.set('from',localDateStart(from));
+  if(until)params.set('until',localDateEnd(until));
   return params;
  }
  function cancelDetails(){pageLoad.current?.abort();pageLoad.current=null;exportLoad.current?.abort();exportLoad.current=null;}
@@ -81,8 +82,8 @@ export default function Statistics({classId,manage,onDirtyChange,permissions}:{c
     if(filterSearch.trim())params.set('search',filterSearch.trim());
     if(course)params.set('item_id',course);
     if(student)params.set('student_id',student);
-    if(from)params.set('from',new Date(from+'T00:00:00').toISOString());
-    if(until)params.set('until',new Date(until+'T23:59:59.999').toISOString());
+    if(from)params.set('from',localDateStart(from));
+    if(until)params.set('until',localDateEnd(until));
     const value=await request(`/classes/${classId}/statistics?${params}`,'GET',undefined,controller.signal);
     if(!controller.signal.aborted)setLearning(value);
    }else{

@@ -69,23 +69,19 @@ async fn inbox(
         ""
     };
     let sql = format!(
-        "SELECT jsonb_build_object('id',n.id,'kind',n.kind,'title',n.title,'body',n.body,'class_id',n.class_id,'assessment_id',target.id,'attempt_id',CASE WHEN target.id IS NOT NULL THEN t.id END,'created_at',n.created_at,'read_at',n.read_at,'author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id) FROM user_notifications n LEFT JOIN site_announcements a ON a.id=n.announcement_id LEFT JOIN comments c ON n.kind='discussion' AND n.event_key LIKE 'reply:%' AND c.id=retention_uuid(substr(n.event_key,7)) AND NOT c.deleted LEFT JOIN users u ON u.id=COALESCE(a.author_id,c.author_id) LEFT JOIN attempts t ON n.kind='grade' AND n.event_key LIKE 'grade:%' AND t.id=retention_uuid(split_part(n.event_key,':',2)) AND t.user_id=n.user_id LEFT JOIN assessments target ON target.id=CASE WHEN n.kind='assessment' AND n.event_key LIKE 'assessment:%' THEN retention_uuid(split_part(n.event_key,':',2)) WHEN n.kind='grade' THEN t.assessment_id END AND target.class_id=n.class_id AND target.published AND NOT target.deleted WHERE n.user_id=$1{cursor_filter}{unread_filter} ORDER BY n.id DESC LIMIT 51"
+        "WITH page_rows AS (SELECT n.id,jsonb_build_object('id',n.id,'kind',n.kind,'title',n.title,'body',n.body,'class_id',n.class_id,'assessment_id',target.id,'attempt_id',CASE WHEN target.id IS NOT NULL THEN t.id END,'created_at',n.created_at,'read_at',n.read_at,'author',u.display_name,'author_username',u.username,'author_avatar_asset_id',u.avatar_asset_id) AS item FROM user_notifications n LEFT JOIN site_announcements a ON a.id=n.announcement_id LEFT JOIN comments c ON n.kind='discussion' AND n.event_key LIKE 'reply:%' AND c.id=retention_uuid(substr(n.event_key,7)) AND NOT c.deleted LEFT JOIN users u ON u.id=COALESCE(a.author_id,c.author_id) LEFT JOIN attempts t ON n.kind='grade' AND n.event_key LIKE 'grade:%' AND t.id=retention_uuid(split_part(n.event_key,':',2)) AND t.user_id=n.user_id LEFT JOIN assessments target ON target.id=CASE WHEN n.kind='assessment' AND n.event_key LIKE 'assessment:%' THEN retention_uuid(split_part(n.event_key,':',2)) WHEN n.kind='grade' THEN t.assessment_id END AND target.class_id=n.class_id AND target.published AND NOT target.deleted WHERE n.user_id=$1{cursor_filter}{unread_filter} ORDER BY n.id DESC LIMIT 51)
+         SELECT jsonb_build_object(
+             'items',COALESCE((SELECT jsonb_agg(item ORDER BY id DESC) FROM (SELECT id,item FROM page_rows ORDER BY id DESC LIMIT 50) visible_rows),'[]'::jsonb),
+             'more',(SELECT count(*)>50 FROM page_rows),
+             'unread',(SELECT count(*) FROM user_notifications WHERE user_id=$1 AND read_at IS NULL))"
     );
     let query = sqlx::query_scalar(&sql).bind(user.id);
-    let mut rows: Vec<Value> = if let Some(before) = page.before {
-        query.bind(before).fetch_all(&app.db).await?
+    let result: Value = if let Some(before) = page.before {
+        query.bind(before).fetch_one(&app.db).await?
     } else {
-        query.fetch_all(&app.db).await?
+        query.fetch_one(&app.db).await?
     };
-    let more = rows.len() > 50;
-    rows.truncate(50);
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM user_notifications WHERE user_id=$1 AND read_at IS NULL",
-    )
-    .bind(user.id)
-    .fetch_one(&app.db)
-    .await?;
-    Ok(Json(json!({"items":rows,"more":more,"unread":unread})))
+    Ok(Json(result))
 }
 
 async fn read_one(
