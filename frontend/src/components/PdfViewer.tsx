@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
 import {PdfTextCache} from '../lib/pdfTextCache';
+import {pdfCanvasSize} from '../lib/pdfCanvas';
 import workerURL from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {ErrorMessage} from './ui';
 import './pdf-viewer.css';
@@ -52,11 +53,12 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
   setLoading(true);setError('');setText('');setTextError(false);
   void pdf.getPage(page).then(async document=>{
    if(disposed||!canvas.current)return;
-   const original=document.getViewport({scale:1}),scale=width/original.width*zoom,viewport=document.getViewport({scale}),ratio=Math.min(2,devicePixelRatio||1),element=canvas.current;
+   const original=document.getViewport({scale:1}),scale=width/original.width*zoom,viewport=document.getViewport({scale}),element=canvas.current;
+   const backing=pdfCanvasSize(viewport.width,viewport.height,devicePixelRatio||1);
    const context=element.getContext('2d');
    if(!context)throw new Error('Canvas unavailable');
-   element.width=Math.ceil(viewport.width*ratio);element.height=Math.ceil(viewport.height*ratio);element.style.width=viewport.width+'px';element.style.height=viewport.height+'px';
-   render=document.render({canvasContext:context,viewport,transform:ratio===1?undefined:[ratio,0,0,ratio,0,0]});
+   element.width=backing.width;element.height=backing.height;element.style.width=viewport.width+'px';element.style.height=viewport.height+'px';
+   render=document.render({canvasContext:context,viewport,transform:backing.transform});
    await render.promise;
    if(disposed)return;
    setLoading(false);
@@ -94,7 +96,7 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
  return <section className="pdf-viewer" ref={container} aria-label={`${title}文档预览`}>
   <div className="pdf-toolbar"><div className="pdf-pagination">
    <button className="secondary" disabled={!pdf||page<=1} onClick={()=>navigatePage(page-1)}>上一页</button>
-   <label>第 <input aria-label="文档页码" type="number" min={1} max={pdf?.numPages||1} step={1} style={{width:`calc(${Math.max(4,String(pdf?.numPages||1).length)}ch + 1.25rem)`}} disabled={!pdf} value={pageField} onChange={e=>{const raw=e.target.value;setPageField(raw);const n=Number(raw);if(pdf&&Number.isInteger(n)&&n>=1&&n<=pdf.numPages)setPage(n);}} onBlur={()=>{const n=Number(pageField);const next=pdf&&pageField.trim()&&Number.isInteger(n)?Math.max(1,Math.min(pdf.numPages,n)):page;navigatePage(next);}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/> / {pdf?.numPages||'—'} 页</label>
+   <label>第 <input aria-label="文档页码" type="number" min={1} max={pdf?.numPages||1} step={1} style={{width:`calc(${Math.max(4,String(pdf?.numPages||1).length)}ch + 2rem)`}} disabled={!pdf} value={pageField} onChange={e=>{const raw=e.target.value;setPageField(raw);const n=Number(raw);if(pdf&&Number.isInteger(n)&&n>=1&&n<=pdf.numPages)setPage(n);}} onBlur={()=>{const n=Number(pageField);const next=pdf&&pageField.trim()&&Number.isInteger(n)?Math.max(1,Math.min(pdf.numPages,n)):page;navigatePage(next);}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/> / {pdf?.numPages||'—'} 页</label>
    <button className="secondary" disabled={!pdf||page>=pdf.numPages} onClick={()=>navigatePage(page+1)}>下一页</button></div>
    <select aria-label="文档缩放" value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={0.75}>75%</option><option value={1}>适应宽度</option><option value={1.25}>125%</option><option value={1.5}>150%</option></select>
   </div>

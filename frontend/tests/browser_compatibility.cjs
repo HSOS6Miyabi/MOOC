@@ -186,6 +186,7 @@ async function main() {
           });
           for (const width of [320, 360, 390, 412]) {
             await student.setViewportSize({ width, height: 720 });
+            await student.evaluate(async()=>{await document.fonts.ready;});
             await student.waitForFunction(() => {
               const input = document.querySelector('.pdf-pagination input');
               const pagination = document.querySelector('.pdf-pagination');
@@ -198,6 +199,14 @@ async function main() {
               return available >= context.measureText('9999').width &&
                 pagination.scrollWidth <= pagination.clientWidth + 1 &&
                 Math.abs(buttons[0].getBoundingClientRect().top - buttons[1].getBoundingClientRect().top) <= 1;
+            }).catch(async error=>{
+              const geometry=await student.evaluate(()=>{
+                const input=document.querySelector('.pdf-pagination input'),pagination=document.querySelector('.pdf-pagination');
+                const style=getComputedStyle(input),context=document.createElement('canvas').getContext('2d');
+                context.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+                return {inputWidth:input.clientWidth,paddingLeft:style.paddingLeft,paddingRight:style.paddingRight,digitWidth:context.measureText('9999').width,paginationWidth:pagination.clientWidth,scrollWidth:pagination.scrollWidth,buttons:[...pagination.querySelectorAll('button')].map(b=>({top:b.getBoundingClientRect().top,width:b.getBoundingClientRect().width}))};
+              });
+              throw new Error(width+'px PDF pagination geometry: '+JSON.stringify(geometry),{cause:error});
             });
             checks.push({ name: width + 'px PDF page field fits four digits and navigation buttons align', passed: true });
           }
