@@ -1,6 +1,6 @@
 # 接口说明
 
-API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可读取 /api/v1/openapi.json，获取按当前角色筛选的操作目录、参数、认证及错误响应。外部客户端通过个人接入令牌认证，详见 [外部接入](INTEGRATIONS.md)。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 一致。
+API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可读取 /api/v1/openapi.json，获取按当前角色筛选的操作目录、参数、认证及错误响应。外部客户端通过个人接入令牌认证，详见 [外部接入](INTEGRATIONS.md)。后端可通过 `smartcourse openapi` 在不连接数据库的情况下输出同一份规范；前端使用 `frontend/scripts/generate-api-types.mjs` 生成路径和方法类型，CI 检查生成文件与规范一致。后台使用 HttpOnly 的 smartcourse_session Cookie。浏览器写请求的 Origin 必须与 PUBLIC_URL 或 ALLOWED_ORIGINS 中的来源一致。
 
 ## 权限与访问状态
 
@@ -182,7 +182,7 @@ AI 代码质量审阅请求包含 question_id、rounds、dimensions、guidelines
 
 ## 多因素认证
 
-GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护会话仅能读取本人认证状态并完成认证。GET /me/mfa 返回当前账号的认证方式元数据、恢复码剩余数量及登记条件。POST /me/mfa/totp/start 与 /finish 用于登记动态验证码；POST /me/mfa/passkey/start 与 /finish 执行 WebAuthn 登记。验证入口为 POST /me/mfa/verify/totp、/verify/passkey/start、/verify/passkey/finish 和 /verify/recovery。挑战绑定当前会话，5 分钟内仅可使用一次。POST /me/mfa/recovery 重新生成一次性恢复码，DELETE /me/mfa/factors/{id} 移除指定认证方式；两者要求近期验证。受保护会话的管理操作缺少近期验证时返回 HTTP 428，客户端可完成验证后重试。认证接口仅使用浏览器会话，写操作要求与 PUBLIC_URL 一致的 Origin。
+GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护会话仅能读取本人认证状态并完成认证。GET /me/mfa 返回当前账号的认证方式元数据、恢复码剩余数量及登记条件。POST /me/mfa/totp/start 与 /finish 用于登记动态验证码；POST /me/mfa/passkey/start 与 /finish 执行 WebAuthn 登记。验证入口为 POST /me/mfa/verify/totp、/verify/passkey/start、/verify/passkey/finish 和 /verify/recovery。挑战绑定当前会话，5 分钟内仅可使用一次。POST /me/mfa/recovery 重新生成一次性恢复码，DELETE /me/mfa/factors/{id} 移除指定认证方式；两者要求近期验证。受保护会话的管理操作缺少近期验证时返回 HTTP 428，客户端可完成验证后重试。认证接口仅使用浏览器会话，写操作要求来自 PUBLIC_URL 或 ALLOWED_ORIGINS 中的来源，并满足多因素认证的 HTTPS 要求。
 
 正式部署中的教师执行重要管理操作时同样需要近期多因素认证。未登记认证方式的教师可在浏览器确认窗口完成登记；外部接入令牌无法替代该验证。已经完成身份验证的考试会话继续遵守安全考试访问限制，不因近期认证有效期届满而中断答题或交卷。
 

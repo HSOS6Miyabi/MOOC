@@ -408,7 +408,7 @@ fn build() -> Value {
         }
         paths.insert(path.into(), Value::Object(operations));
     }
-    let mut spec = json!({"openapi":"3.0.3","info":{"title":"智慧课程平台 API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
+    let mut spec = json!({"openapi":"3.0.3","info":{"title":"智慧课程平台 API","version":env!("CARGO_PKG_VERSION"),"description":"JSON requests use UTF-8. State-changing browser requests require an Origin matching PUBLIC_URL or ALLOWED_ORIGINS. See docs/API.md for request examples and permissions."},"servers":[{"url":"/api/v1"}],"security":[{"session":[]}],"paths":paths,"components":{"securitySchemes":{"session":{"type":"apiKey","in":"cookie","name":"smartcourse_session"}},"schemas":{"Error":{"type":"object","required":["error"],"properties":{"error":{"type":"string"}}}}}});
     crate::integration_schema::enrich(&mut spec);
     spec
 }

@@ -55,6 +55,7 @@ API 在处理新请求时读取最新设置；Worker 在下一轮调度与清理
 | STORAGE_PATH | 本地文件存储和媒体处理临时目录 |
 | PUBLIC_URL | 浏览器访问地址，包含协议和端口 |
 | BIND_ADDRESS | 后端监听地址，开发使用 127.0.0.1:18300 |
+| ALLOWED_ORIGINS | 额外可信站点来源，多个 HTTP/HTTPS 地址以逗号分隔；自动包含 PUBLIC_URL，仅接受不含路径、查询、片段、用户信息或通配符的站点地址 |
 | ADMIN_TOKEN | 至少 32 个字符的应急管理员密钥 |
 | RUST_LOG | Rust 日志级别 |
 
@@ -189,3 +190,16 @@ CAS、LDAP 或管理员密钥完成首次身份验证后，已登记认证方式
 ## 考勤配置
 
 管理员可在运行配置中设置动态码轮换周期、地理范围及定位精度限制。各配置项的默认值、允许范围和作用详见 [教学班考勤](ATTENDANCE.md)。
+
+
+### 多个站点地址
+
+`PUBLIC_URL` 指定对外生成链接与 SSO 回调的主地址。`ALLOWED_ORIGINS` 增加其他可访问本站的来源，例如：
+
+```dotenv
+ALLOWED_ORIGINS=http://192.168.234.198:18300,https://sc.nwafu.edu.cn,https://sc.moenet.top
+```
+
+来源检查严格区分协议、主机和端口。请求中的 `Origin` 必须与配置中的某个来源完全相同；来源白名单在服务启动时解析。DNS、反向代理和 HTTPS 证书另行配置。会话 Cookie 根据当前可信请求地址设置 `Secure`。多因素认证继续要求 HTTPS 或本机开发地址，Passkey 在当前访问域名下登记和验证；不同域名需要分别登记。
+
+从其他站点地址发起 CAS、OIDC、SAML 或 OAuth 2.0 登录时，先跳转到 `PUBLIC_URL`，再建立登录状态和回调，以保持认证服务登记的回调地址一致。

@@ -247,10 +247,8 @@ async fn login(
 }
 
 fn check_origin(app: &App, headers: &HeaderMap) -> Result<()> {
-    if let Some(origin) = headers.get("origin") {
-        if origin.to_str().ok() != Some(app.public_url.trim_end_matches('/')) {
-            return Err(forbidden());
-        }
+    if headers.contains_key("origin") && app.allowed_origins.browser_origin(headers).is_none() {
+        return Err(forbidden());
     }
     Ok(())
 }

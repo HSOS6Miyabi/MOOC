@@ -24,6 +24,30 @@ async function ready(url,seconds=180){
  while(Date.now()<until){try{if((await fetch(url,{signal:AbortSignal.timeout(2000)})).ok)return;}catch{}await sleep(1000);}
  throw Error('Service did not become ready: '+url);
 }
+async function stopServer(child,label,timeoutMs=25000){
+ if(!child)return {exitCode:null,signal:null};
+ if(child.exitCode!==null){
+  if(child.exitCode!==0)throw Error(label+' exited with code '+child.exitCode+' before SIGTERM validation');
+  return {exitCode:child.exitCode,signal:child.signalCode};
+ }
+ return new Promise((resolve,reject)=>{
+  let settled=false;
+  const timer=setTimeout(()=>{
+   if(settled)return;
+   settled=true;child.removeListener('exit',onExit);
+   try{child.kill('SIGKILL');}catch{}
+   reject(Error(label+' did not exit within '+timeoutMs+' ms after SIGTERM'));
+  },timeoutMs);
+  const onExit=(code,signal)=>{
+   if(settled)return;
+   settled=true;clearTimeout(timer);
+   if(code===0)resolve({exitCode:code,signal});
+   else reject(Error(label+' exited with code '+code+' and signal '+signal+' after SIGTERM'));
+  };
+  child.once('exit',onExit);
+  child.kill('SIGTERM');
+ });
+}
 async function api(context,route,method='GET',body,expected=200){
  const response=await context.request.fetch(app+'/api/v1'+route,{method,headers:{Origin:app},...(body===undefined?{}:{data:body})});
  assert.equal(response.status(),expected,route+' '+(await response.text()).slice(0,500));
@@ -160,7 +184,9 @@ async function main(){
   await api(ldapContext,'/admin/runtime-settings','PATCH',{values:{IDENTITY_SYNC_MODE:'preserve'}},403);
   const opts=await api(context,'/auth/options');
   check('All three CAS sources and one LDAP login are exposed',opts.cas_sources.length===3&&opts.ldap===true&&!JSON.stringify(opts).includes('local-test-directory-reader'));
-  await new Promise(resolve=>{server.once('exit',resolve);server.kill('SIGTERM');});
+  const previousServer=server;server=null;
+  const previousStop=await stopServer(previousServer,'API restart for saved identity settings');
+  check('API exits with code 0 after SIGTERM before identity settings restart',previousStop.exitCode===0);
   server=spawn(path.join(root,'target/debug/smartcourse'),[],{cwd:root,env:{...env,CAS_SOURCES_JSON:'',LDAP_URL:''},stdio:['ignore',log,log]});
   await ready(app+'/api/v1/auth/options');
   check('Database authentication configuration survives restart without environment providers',(await api(context,'/auth/options')).cas_sources.length===3&&(await api(context,'/auth/options')).ldap===true);
@@ -265,12 +291,18 @@ async function main(){
   check('Callback source cannot be switched after starting authentication',invalidCallback.status()===403);
   const invalid=await context.request.get(app+'/api/v1/auth/cas?source=not-configured',{maxRedirects:0});
   check('Unknown CAS source rejected',invalid.status()===400);
+  const finalServer=server;server=null;
+  const finalStop=await stopServer(finalServer,'Casdoor identity E2E server final shutdown');
+  check('API exits with code 0 after SIGTERM at end of identity E2E',finalStop.exitCode===0);
   fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:checks.length,checks},null,2));
  }finally{
-  if(browser)await browser.close();if(server)server.kill('SIGTERM');
+  if(browser)await browser.close();
+  let serverStopError=null;
+  if(server){const finalServer=server;server=null;try{await stopServer(finalServer,'Casdoor identity E2E server cleanup');}catch(error){serverStopError=error;}}
   try{fs.writeFileSync(path.join(out,'casdoor.log'),execFileSync('docker',['logs',container],{maxBuffer:10*1024*1024,stdio:['ignore','pipe','pipe']}));}catch{}
   try{execFileSync('docker',['rm','-f',container],{stdio:'inherit'});}catch{}
   try{execFileSync('docker',['rm','-f','smartcourse-ldap-'+(process.env.GITHUB_RUN_ID||'local')],{stdio:'inherit'});}catch{}
+  if(serverStopError)throw serverStopError;
  }
 }
 main().catch(error=>{fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({passed:checks.length,checks,error:String(error.stack||error)},null,2));console.error(error);process.exitCode=1;});

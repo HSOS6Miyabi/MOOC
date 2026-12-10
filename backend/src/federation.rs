@@ -447,7 +447,19 @@ async fn start(
     OriginalUri(uri): OriginalUri,
     Path(id): Path<Uuid>,
     Query(query): Query<Start>,
+    headers: HeaderMap,
 ) -> Result<(HeaderMap, Redirect)> {
+    app.allowed_origins
+        .request_origin(&headers)
+        .ok_or_else(forbidden)?;
+    if let Some(target) = app.allowed_origins.canonical_redirect(
+        &headers,
+        uri.path_and_query()
+            .map(|path| path.as_str())
+            .unwrap_or("/"),
+    ) {
+        return Ok((HeaderMap::new(), Redirect::to(&target)));
+    }
     let source = provider(&app, id).await?;
     if !source.enabled
         || !matches!(source.protocol.as_str(), "oidc" | "saml" | "oauth2")
