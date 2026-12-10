@@ -107,7 +107,7 @@ function App(){
   root.style.setProperty('--page-foreground',foreground);
   root.style.colorScheme=scheme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',background);
-  try{sessionStorage.setItem('smartcourse.surface.'+(loginPage&&!workspace?'login':'home'),JSON.stringify({background,foreground,scheme}));}catch{}
+  for(const storage of ['localStorage','sessionStorage'] as const){try{window[storage].setItem('smartcourse.surface.'+(loginPage&&!workspace?'login':'home'),JSON.stringify({background,foreground,scheme}));}catch{}}
  },[loading,brandingLoading,user,loginPage,branding.login_accent_color,branding.login_background_color]);
  useEffect(()=>{
   if(loading)return;

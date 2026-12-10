@@ -243,7 +243,7 @@ function Start-SseProbe {
     if (-not $ready) {
         throw 'The SSE client did not receive its initial event and keep-alive within 25 seconds.'
     }
-    $script:SseRequestCount++
+    $script:SseRequestCount = $script:SseRequestCount + 1
 }
 
 function Wait-SseProbe {

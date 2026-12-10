@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE || 'playwright');
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const origin = process.env.SMARTCOURSE_UI_ORIGIN || 'http://127.0.0.1:5174';
 const outputDirectory = path.resolve(process.env.SMARTCOURSE_VISUAL_DIR || path.join(__dirname, '..', '..', 'tests', '.local', 'ui-startup-qa-20261211'));
@@ -213,13 +215,43 @@ async function run(page, startupAssets) {
   report.scenarios.login_complete.panel_background = await login.locator('.login-panel').evaluate(el => getComputedStyle(el).backgroundColor);
   await saveScreenshot(login, 'login-complete');
 
+  const loginNewTab = await home.context().newPage();
+  const loginNewTabState = { authenticated: false, gates: createApiGates() };
+  await loginNewTab.setViewportSize({ width: 1440, height: 1000 });
+  await loginNewTab.addInitScript(() => {
+    Object.defineProperty(window, '__initialLoginSessionHint', {
+      configurable: false,
+      value: sessionStorage.getItem('smartcourse.surface.login')
+    });
+  });
+  await installStartupGates(loginNewTab, loginNewTabState);
+  installApiRoutes(loginNewTab, loginNewTabState);
+  await loginNewTab.goto(`${origin}/login`, { waitUntil: 'commit' });
+  await loginNewTab.locator('#startup-title').waitFor();
+  report.scenarios.login_new_tab_html = await surface(loginNewTab);
+  report.scenarios.login_new_tab_html.session_hint = await loginNewTab.evaluate(() => window.__initialLoginSessionHint);
+  await saveScreenshot(loginNewTab, 'login-new-tab-html');
+  loginNewTabState.bootstrap.release();
+  await loginNewTabState.css.reached;
+  report.scenarios.login_new_tab_css_loading = await surface(loginNewTab);
+  loginNewTabState.css.release();
+  await waitForAll(loginNewTabState.gates);
+  report.scenarios.login_new_tab_auth_loading = await surface(loginNewTab);
+  for (const gate of Object.values(loginNewTabState.gates)) gate.release();
+  await loginNewTab.locator('.login-panel').waitFor({ timeout: 20000 });
+  report.scenarios.login_new_tab_complete = await surface(loginNewTab);
+  report.scenarios.login_new_tab_complete.panel_background = await loginNewTab.locator('.login-panel').evaluate(el => getComputedStyle(el).backgroundColor);
+  await saveScreenshot(loginNewTab, 'login-new-tab-complete');
+
   const authenticated = await home.context().newPage();
   const authenticatedState = { authenticated: true, gates: createApiGates() };
   await authenticated.setViewportSize({ width: 1440, height: 1000 });
   await authenticated.addInitScript(() => {
-    sessionStorage.setItem('smartcourse.surface.home', JSON.stringify({
+    const hint = JSON.stringify({
       background: '#f6f8fc', foreground: '#182b43', scheme: 'light'
-    }));
+    });
+    localStorage.setItem('smartcourse.surface.home', hint);
+    sessionStorage.setItem('smartcourse.surface.home', hint);
   });
   await installStartupGates(authenticated, authenticatedState);
   installApiRoutes(authenticated, authenticatedState);
@@ -238,6 +270,33 @@ async function run(page, startupAssets) {
   report.scenarios.authenticated_complete = await surface(authenticated);
   await saveScreenshot(authenticated, 'authenticated-complete');
 
+  const authenticatedNewTab = await home.context().newPage();
+  const authenticatedNewTabState = { authenticated: true, gates: createApiGates() };
+  await authenticatedNewTab.setViewportSize({ width: 1440, height: 1000 });
+  await authenticatedNewTab.addInitScript(() => {
+    Object.defineProperty(window, '__initialHomeSessionHint', {
+      configurable: false,
+      value: sessionStorage.getItem('smartcourse.surface.home')
+    });
+  });
+  await installStartupGates(authenticatedNewTab, authenticatedNewTabState);
+  installApiRoutes(authenticatedNewTab, authenticatedNewTabState);
+  await authenticatedNewTab.goto(`${origin}/`, { waitUntil: 'commit' });
+  await authenticatedNewTab.locator('#startup-title').waitFor();
+  report.scenarios.authenticated_new_tab_html = await surface(authenticatedNewTab);
+  report.scenarios.authenticated_new_tab_html.session_hint = await authenticatedNewTab.evaluate(() => window.__initialHomeSessionHint);
+  await saveScreenshot(authenticatedNewTab, 'authenticated-new-tab-html');
+  authenticatedNewTabState.bootstrap.release();
+  await authenticatedNewTabState.css.reached;
+  report.scenarios.authenticated_new_tab_css_loading = await surface(authenticatedNewTab);
+  authenticatedNewTabState.css.release();
+  await waitForAll(authenticatedNewTabState.gates);
+  report.scenarios.authenticated_new_tab_auth_loading = await surface(authenticatedNewTab);
+  for (const gate of Object.values(authenticatedNewTabState.gates)) gate.release();
+  await authenticatedNewTab.locator('.shell').waitFor({ timeout: 20000 });
+  report.scenarios.authenticated_new_tab_complete = await surface(authenticatedNewTab);
+  await saveScreenshot(authenticatedNewTab, 'authenticated-new-tab-complete');
+
   authenticatedState.gates = createApiGates();
   await authenticated.reload({ waitUntil: 'commit' });
   await authenticated.locator('#startup-title').waitFor();
@@ -249,6 +308,92 @@ async function run(page, startupAssets) {
   await authenticated.locator('.shell').waitFor({ timeout: 20000 });
   report.scenarios.authenticated_reload_complete = await surface(authenticated);
   await saveScreenshot(authenticated, 'authenticated-reload-complete');
+
+  const localStorageUnavailable = await home.context().newPage();
+  const localStorageUnavailableState = { authenticated: false, gates: createApiGates() };
+  await localStorageUnavailable.setViewportSize({ width: 390, height: 844 });
+  await localStorageUnavailable.addInitScript(() => {
+    sessionStorage.setItem('smartcourse.surface.home', JSON.stringify({
+      background: '#f6f8fc', foreground: '#182b43', scheme: 'light'
+    }));
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() { throw new DOMException('localStorage is unavailable', 'SecurityError'); }
+    });
+  });
+  await installStartupGates(localStorageUnavailable, localStorageUnavailableState);
+  installApiRoutes(localStorageUnavailable, localStorageUnavailableState);
+  await localStorageUnavailable.goto(`${origin}/`, { waitUntil: 'commit' });
+  await localStorageUnavailable.locator('#startup-title').waitFor();
+  report.scenarios.local_storage_unavailable_html = await surface(localStorageUnavailable);
+  await saveScreenshot(localStorageUnavailable, 'local-storage-unavailable-html');
+  localStorageUnavailableState.bootstrap.release();
+  await localStorageUnavailableState.css.reached;
+  report.scenarios.local_storage_unavailable_css_loading = await surface(localStorageUnavailable);
+  localStorageUnavailableState.css.release();
+  await waitForAll(localStorageUnavailableState.gates);
+  report.scenarios.local_storage_unavailable_auth_loading = await surface(localStorageUnavailable);
+  for (const gate of Object.values(localStorageUnavailableState.gates)) gate.release();
+  await localStorageUnavailable.locator('.landing-hero').waitFor({ timeout: 20000 });
+  report.scenarios.local_storage_unavailable_complete = await surface(localStorageUnavailable);
+  report.scenarios.local_storage_unavailable_complete.hero_visible = await localStorageUnavailable.locator('.landing-hero').isVisible();
+  await saveScreenshot(localStorageUnavailable, 'local-storage-unavailable-complete');
+
+  const noStorageAvailable = await home.context().newPage();
+  const noStorageAvailableState = { authenticated: false, gates: createApiGates() };
+  await noStorageAvailable.setViewportSize({ width: 390, height: 844 });
+  await noStorageAvailable.addInitScript(() => {
+    for (const storage of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, storage, {
+        configurable: true,
+        get() { throw new DOMException(storage + ' is unavailable', 'SecurityError'); }
+      });
+    }
+  });
+  await installStartupGates(noStorageAvailable, noStorageAvailableState);
+  installApiRoutes(noStorageAvailable, noStorageAvailableState);
+  await noStorageAvailable.goto(`${origin}/`, { waitUntil: 'commit' });
+  await noStorageAvailable.locator('#startup-title').waitFor();
+  report.scenarios.both_storages_unavailable_html = await surface(noStorageAvailable);
+  await saveScreenshot(noStorageAvailable, 'both-storages-unavailable-html');
+  noStorageAvailableState.bootstrap.release();
+  await noStorageAvailableState.css.reached;
+  report.scenarios.both_storages_unavailable_css_loading = await surface(noStorageAvailable);
+  noStorageAvailableState.css.release();
+  await waitForAll(noStorageAvailableState.gates);
+  report.scenarios.both_storages_unavailable_auth_loading = await surface(noStorageAvailable);
+  for (const gate of Object.values(noStorageAvailableState.gates)) gate.release();
+  await noStorageAvailable.locator('.landing-hero').waitFor({ timeout: 20000 });
+  report.scenarios.both_storages_unavailable_complete = await surface(noStorageAvailable);
+  report.scenarios.both_storages_unavailable_complete.hero_visible = await noStorageAvailable.locator('.landing-hero').isVisible();
+  await saveScreenshot(noStorageAvailable, 'both-storages-unavailable-complete');
+
+  const corruptStorage = await home.context().newPage();
+  const corruptStorageState = { authenticated: false, gates: createApiGates() };
+  await corruptStorage.setViewportSize({ width: 390, height: 844 });
+  await corruptStorage.addInitScript(() => {
+    localStorage.setItem('smartcourse.surface.home', JSON.stringify({
+      background: 'url(javascript:alert(1))', foreground: '#000000', scheme: 'light'
+    }));
+    sessionStorage.setItem('smartcourse.surface.home', '{malformed');
+  });
+  await installStartupGates(corruptStorage, corruptStorageState);
+  installApiRoutes(corruptStorage, corruptStorageState);
+  await corruptStorage.goto(`${origin}/`, { waitUntil: 'commit' });
+  await corruptStorage.locator('#startup-title').waitFor();
+  report.scenarios.corrupt_surface_cache_html = await surface(corruptStorage);
+  await saveScreenshot(corruptStorage, 'corrupt-surface-cache-html');
+  corruptStorageState.bootstrap.release();
+  await corruptStorageState.css.reached;
+  report.scenarios.corrupt_surface_cache_css_loading = await surface(corruptStorage);
+  corruptStorageState.css.release();
+  await waitForAll(corruptStorageState.gates);
+  report.scenarios.corrupt_surface_cache_auth_loading = await surface(corruptStorage);
+  for (const gate of Object.values(corruptStorageState.gates)) gate.release();
+  await corruptStorage.locator('.landing-hero').waitFor({ timeout: 20000 });
+  report.scenarios.corrupt_surface_cache_complete = await surface(corruptStorage);
+  report.scenarios.corrupt_surface_cache_complete.hero_visible = await corruptStorage.locator('.landing-hero').isVisible();
+  await saveScreenshot(corruptStorage, 'corrupt-surface-cache-complete');
 
   const noStorage = await home.context().newPage();
   const noStorageState = { authenticated: false, gates: null };
@@ -327,6 +472,16 @@ async function run(page, startupAssets) {
     login_complete_uses_brand_color: report.scenarios.login_complete.rootBackground === 'rgb(17, 45, 67)',
     authenticated_refresh_remains_light: report.scenarios.authenticated_refresh_html.rootBackground === 'rgb(246, 248, 252)',
     authenticated_reload_remains_light: report.scenarios.authenticated_reload_html.rootBackground === 'rgb(246, 248, 252)',
+    authenticated_new_tab_uses_local_storage_hint: report.scenarios.authenticated_new_tab_html.rootBackground === 'rgb(246, 248, 252)' &&
+      report.scenarios.authenticated_new_tab_html.session_hint === null,
+    login_new_tab_uses_branded_local_storage_hint: report.scenarios.login_new_tab_html.rootBackground === 'rgb(17, 45, 67)' &&
+      report.scenarios.login_new_tab_html.session_hint === null,
+    local_storage_unavailable_uses_session_fallback: report.scenarios.local_storage_unavailable_html.rootBackground === 'rgb(246, 248, 252)' &&
+      report.scenarios.local_storage_unavailable_complete.hero_visible,
+    both_storages_unavailable_defaults_to_dark: report.scenarios.both_storages_unavailable_html.rootBackground === 'rgb(7, 17, 31)' &&
+      report.scenarios.both_storages_unavailable_complete.hero_visible,
+    corrupt_or_malicious_surface_cache_does_not_block_loading: report.scenarios.corrupt_surface_cache_html.rootBackground === 'rgb(7, 17, 31)' &&
+      report.scenarios.corrupt_surface_cache_complete.hero_visible,
     session_storage_unavailable_loads: report.scenarios.session_storage_unavailable.hero_visible,
     no_page_errors: pageErrors.length === 0,
     no_unexpected_http_errors: httpErrors.every(item => item.status === 401 && item.path === '/api/v1/me'),

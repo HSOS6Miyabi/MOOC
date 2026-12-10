@@ -282,13 +282,13 @@ CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v
 
 ## 页面启动与响应式标题（2026-12-11）
 
-Playwright 页面专项通过 15 项检查。对品牌信息、登录选项与当前用户请求分别延迟后，首页在 HTML、全局样式、认证等待及完成阶段均保持 `#07111f`；登录页初始背景为 `#101e2f`，获取品牌信息后使用配置颜色。已登录工作区刷新时保持 `#f6f8fc`，禁用会话存储后首页正常显示。
+Playwright 页面专项通过 20 项检查。对品牌信息、登录选项与当前用户请求分别延迟后，首页在 HTML、全局样式、认证等待及完成阶段均保持 `#07111f`；登录页初始背景为 `#101e2f`，获取品牌信息后使用配置颜色。已登录工作区刷新或打开新标签页时保持 `#f6f8fc`，定制登录背景也可在新标签页延续。本地存储不可用时使用当前标签页缓存，两种存储均不可用时首页正常显示；损坏或无效的缓存不影响加载。
 
-在 320、390、539、768、1024、1440 像素宽度下，页面没有横向溢出，知识问答标题的渐变正常，末尾词组完整换行。测试入口为 `node frontend/tests/startup_surface_qa.js`，使用 `SMARTCOURSE_UI_ORIGIN` 指定现有前端服务地址，使用 `SMARTCOURSE_VISUAL_DIR` 指定产物目录。脚本自动识别开发版与静态发布版的入口；本地报告和截图位于 `tests/.local/ui-startup-qa-20261211-direct-v2/`。
+在 320、390、539、768、1024、1440 像素宽度下，页面没有横向溢出，知识问答标题的渐变正常，末尾词组完整换行。测试入口为 `node frontend/tests/startup_surface_qa.js`，使用 `SMARTCOURSE_UI_ORIGIN` 指定现有前端服务地址，使用 `SMARTCOURSE_VISUAL_DIR` 指定产物目录。脚本自动识别开发版与静态发布版的入口；本地报告和截图位于 `tests/.local/ui-startup-qa-20261211-storage-cases-v2/`。
 
 
 ## 多站点来源
 
-`backend/src/origins_tests.rs` 的 10 项单元测试随 CI 执行，检查配置解析、精确来源匹配、Host 选择、HTTPS 判断、重复请求头与 SSO 主地址跳转。
+`backend/src/origins_tests.rs` 的 11 项单元测试随 CI 执行，检查配置解析、精确来源匹配、Host 选择、HTTPS 判断、重复请求头与 SSO 主地址跳转。
 
 独立 HTTP 专项入口为 `node tests/origins_http.mjs`，针对已启动的 Docker 服务运行。使用 `SMARTCOURSE_API_BASE_URL` 指定接口地址，`SMARTCOURSE_PRIMARY_ORIGIN` 指定主来源，`SMARTCOURSE_ALLOWED_ORIGINS` 指定以逗号分隔的来源列表，`SMARTCOURSE_ADMIN_TOKEN` 提供管理员测试凭据，`SMARTCOURSE_ORIGIN_REPORT` 指定报告路径。脚本检查各来源的登录和退出、会话 Cookie、MFA 地址选择、单点登录主地址跳转、考勤 CORS 及不可信来源拒绝；报告不包含会话 Cookie 或管理员密钥。
