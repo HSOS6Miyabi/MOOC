@@ -108,16 +108,36 @@ impl Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        let owned = self
-            .directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_prefix("encoder-job-"))
-            .is_some_and(|id| Uuid::parse_str(id).is_ok());
-        if self.directory.is_absolute() && owned {
-            let _ = std::fs::remove_dir_all(&self.directory);
+        if let Err(error) = recycle_directory(&self.directory) {
+            tracing::warn!(%error, "encoder task files could not be recycled");
         }
     }
+}
+
+fn recycle_directory(directory: &std::path::Path) -> std::io::Result<()> {
+    let name = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let owned = name
+        .strip_prefix("encoder-job-")
+        .is_some_and(|id| Uuid::parse_str(id).is_ok());
+    if !directory.is_absolute() || !owned || !directory.exists() {
+        return Ok(());
+    }
+    let root = directory
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing encoder storage root"))?;
+    let trash = root.join(".trash");
+    std::fs::create_dir_all(&trash)?;
+    let entry = format!("{name}-{}", Uuid::new_v4());
+    std::fs::rename(directory, trash.join(&entry))?;
+    let metadata = json!({"original_path":directory,"recycled_at":chrono::Utc::now()});
+    std::fs::write(
+        trash.join(format!("{entry}.json")),
+        serde_json::to_vec(&metadata).map_err(std::io::Error::other)?,
+    )?;
+    Ok(())
 }
 
 struct Encoder {
@@ -164,7 +184,8 @@ pub async fn serve() -> anyhow::Result<()> {
             .is_some_and(|id| Uuid::parse_str(id).is_ok())
             && entry.file_type().await?.is_dir()
         {
-            tokio::fs::remove_dir_all(entry.path()).await?;
+            let path = entry.path();
+            tokio::task::spawn_blocking(move || recycle_directory(&path)).await??;
         }
     }
     let gpu_count = Command::new("nvidia-smi")
@@ -304,6 +325,13 @@ async fn upload(
         return Err(failure(StatusCode::CONFLICT, "编码任务编号已存在"));
     }
     tokio::fs::create_dir(&directory).await.map_err(internal)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+            .await
+            .map_err(internal)?;
+    }
     let job = Arc::new(Job {
         view: Mutex::new(JobView {
             id,
