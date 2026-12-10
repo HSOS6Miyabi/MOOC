@@ -140,6 +140,24 @@ async function main(){
  await student.getByRole('button',{name:'返回事务中心',exact:true}).click();
  await student.getByLabel('搜索事务').waitFor();
  check(await student.getByLabel('搜索事务').inputValue()==='未完成作业','filters preserved after returning from task');
+ const waiting=await pageFor('student');
+ const pendingTask={...item(ids.working),working_deadline:new Date(Date.now()-60000).toISOString()};
+ let reads=0,release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ await waiting.route('**/api/v1/workspace/tasks',async route=>{
+  const current=++reads;
+  if(current>1)await gate;
+  await route.fulfill({json:{...data,server_time:new Date().toISOString(),items:[current===1?pendingTask:{...pendingTask,working_count:0,working_deadline:null,submitted_count:1,pending_grading:1,submitted_students:1}]}});
+ });
+ try{
+  await workspace(waiting);
+  await row(waiting,'未完成作业').getByText('等待系统提交',{exact:true}).waitFor();
+  await waiting.waitForRequest(req=>new URL(req.url()).pathname==='/api/v1/workspace/tasks');
+  check(await row(waiting,'未完成作业').isVisible(),'automatic submission refresh preserves the current list');
+  release();
+  await row(waiting,'未完成作业').getByText('已提交',{exact:true}).waitFor();
+  check(reads>=2,'automatic submission status is refreshed without manual action');
+ }finally{release();await waiting.context().close();}
  const teacher=await pageFor('teacher');
  await workspace(teacher);
  await row(teacher,'教师私有草稿').getByText('待发布',{exact:true}).waitFor();

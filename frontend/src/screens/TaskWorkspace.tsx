@@ -2,6 +2,8 @@ import {useEffect,useMemo,useState,type Dispatch,type SetStateAction} from 'reac
 import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'lucide-react';
 import {request} from '../lib/api';
 import {useBranding} from '../lib/branding';
+import {withRequestTimeout} from '../lib/requestTimeout';
+import {scheduleWorkspaceRefresh} from '../lib/workspaceRefresh';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
 import {actionable,calendarCount,calendarFile,sortTasks,displayDate,taskSchedule,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
@@ -9,21 +11,23 @@ import type {WorkspaceDestination} from '../lib/workspaceRoute';
 export type {WorkspaceDestination} from '../lib/workspaceRoute';
 export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpen:(classroom:WorkspaceClass,destination:WorkspaceDestination)=>void;preferences:WorkspacePreferences;setPreferences:Dispatch<SetStateAction<WorkspacePreferences>>}){
  const {branding}=useBranding();
- const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0);
+ const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[refresh,setRefresh]=useState({sequence:0,quiet:false});
  const {search,classId,role,mode,status,page,advanced,section}=preferences;
  function update(change:Partial<WorkspacePreferences>,resetPage=true){setPreferences(current=>({...current,...(resetPage?{page:1}:{}),...change}));}
  const [clock,setClock]=useState(Date.now),[offset,setOffset]=useState(0);
  useEffect(()=>{
   const controller=new AbortController();
-  setLoading(true);setError('');setData(null);
-  void request<WorkspaceData>('/workspace/tasks','GET',undefined,controller.signal).then(value=>{
+  setRefreshing(true);setError('');
+  if(!refresh.quiet){setLoading(true);setData(null);}
+  void withRequestTimeout(signal=>request<WorkspaceData>('/workspace/tasks','GET',undefined,signal),{signal:controller.signal,message:'读取教学事务超时，请重试。'}).then(value=>{
    if(controller.signal.aborted)return;
    const current=Date.now();setOffset((time(value.server_time)??current)-current);setClock(current);setData(value);setPreferences(previous=>previous.classId&&!value.classes.some(c=>c.id===previous.classId)?{...previous,classId:'',page:1}:previous);
-  }).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+  }).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted){setLoading(false);setRefreshing(false);}});
   return ()=>controller.abort();
- },[revision,setPreferences]);
+ },[refresh,setPreferences]);
  useEffect(()=>{const timer=window.setInterval(()=>setClock(Date.now()),15000);return ()=>window.clearInterval(timer);},[]);
  const now=clock+offset;
+ useEffect(()=>scheduleWorkspaceRefresh(data?.items,now,loading||refreshing,()=>setRefresh(value=>({sequence:value.sequence+1,quiet:true}))),[data,now,loading,refreshing]);
  const classes=useMemo(()=>new Map((data?.classes??[]).map(c=>[c.id,c])),[data]);
  const classMatches=(c:WorkspaceClass)=> (!classId||c.id===classId)&&(!role||(role==='student'?c.my_role==='student':c.my_role!=='student'));
  const needle=search.trim().toLocaleLowerCase();
@@ -44,7 +48,7 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  }
  const dueSoon=scopedTasks.filter(t=>{const {start,close,end}=taskSchedule(t);const deadlines=[close!==null&&(start===null||close>start)?close:null,end,t.my_role==='student'?time(t.working_deadline):null];return t.published&&t.roster_eligible!==false&&!['submitted','graded','closed','missed','finalizing'].includes(taskStatus(t,now))&&deadlines.some(deadline=>deadline!==null&&deadline>now&&deadline-now<=7*86400000);}).length;
  return <div className="task-workspace">
-  <PageHeading eyebrow="WORKSPACE" title="事务中心" description="查看学习进度、教学待办及截止时间。"><button type="button" className="secondary" disabled={loading} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={16}/>刷新</button></PageHeading>
+  <PageHeading eyebrow="WORKSPACE" title="事务中心" description="查看学习进度、教学待办及截止时间。"><button type="button" className="secondary" disabled={loading} onClick={()=>setRefresh(value=>({sequence:value.sequence+1,quiet:false}))}><RefreshCw size={16}/>刷新</button></PageHeading>
   <ErrorMessage message={error}/>
   {loading?<Panel><p role="status">正在加载教学事务…</p></Panel>:!data?<Panel><Empty>暂时无法读取教学事务，请刷新重试。</Empty></Panel>:<>
    <div className="course-metric-grid">
