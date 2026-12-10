@@ -203,7 +203,8 @@ pub(crate) fn normalize_sso_appearances(raw: &str) -> Result<String> {
             return Err(invalid());
         }
         appearance.label = appearance.label.trim().to_owned();
-        if appearance.label.chars().count() > 100 || appearance.label.chars().any(char::is_control) {
+        if appearance.label.chars().count() > 100 || appearance.label.chars().any(char::is_control)
+        {
             return Err(invalid());
         }
         appearance.background = normalize_login_color(&appearance.background, false)?;
@@ -366,8 +367,7 @@ mod tests {
     #[test]
     fn sso_appearance_validation() {
         let key = "cas:school";
-        let values =
-            json!({"cas:school":{"label":"校园认证","background":"#005539","foreground":"#FFFFFF"}});
+        let values = json!({"cas:school":{"label":"校园认证","background":"#005539","foreground":"#FFFFFF"}});
         let result: Value =
             serde_json::from_str(&normalize_sso_appearances(&values.to_string()).unwrap()).unwrap();
         assert_eq!(result[key]["foreground"], "#ffffff");

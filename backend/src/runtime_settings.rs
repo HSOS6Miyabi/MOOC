@@ -439,8 +439,7 @@ async fn update(
                     d["kind"].as_str(),
                     Some("secret" | "brand_image" | "sso_appearances")
                 )
-            })
-                || key.contains("URL")
+            }) || key.contains("URL")
                 || key.contains("JSON")
             {
                 json!({"configured":value.is_some_and(|v| !v.is_null() && v.as_str()!=Some(""))})
