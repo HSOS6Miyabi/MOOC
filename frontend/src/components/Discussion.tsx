@@ -209,7 +209,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   updatePending(item.id,{progress:0,uploading:true,error:'',phase:item.asset?'processing':'uploading'});
   let asset=item.asset;
   try{
-   if(!asset)asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,attachmentLimit??undefined,classId,phase=>{if(current())updatePending(item.id,{phase,progress:0});});
+   if(!asset)asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,attachmentLimit??undefined,classId,phase=>{if(current())updatePending(item.id,{phase,progress:0});},false);
    if(!current())return;
    if(asset.state==='processing')updatePending(item.id,{asset,phase:'processing',progress:100});
    for(let attempt=0;asset.state==='processing'&&attempt<120;attempt++){
@@ -219,13 +219,19 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
    }
    if(asset.state==='failed')throw new Error('附件处理失败，请检查文件后重试。');
    if(asset.state!=='ready')throw new Error('附件尚未处理完成，请稍后重试。');
+   if(asset.media_type.startsWith('video/')){
+    if(attachmentLimit===null)throw new Error('附件大小限制尚未加载。');
+    updatePending(item.id,{asset,phase:'compressing',progress:0});
+    const {optimizeUploadedVideo}=await import('../lib/videoUploadOptimization');
+    asset=await optimizeUploadedVideo(asset,attachmentLimit,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,phase=>{if(current())updatePending(item.id,{phase,progress:0});});
+   }
    const attachment={...asset,name:asset.name||item.file.name};
    if(!current())return;
    setImages(old=>mergeDiscussionAttachments(old,[attachment]));
    setPending(old=>old.filter(value=>value.id!==item.id));
   }catch(e){
    if(current()){
-    const available=asset?.state==='processing'&&!(e instanceof ApiError&&[403,404,410].includes(e.status));
+    const available=!!asset&&['processing','ready'].includes(asset.state)&&!(e instanceof ApiError&&[403,404,410].includes(e.status));
     updatePending(item.id,{asset:available?asset:undefined,uploading:false,error:(e as Error).message||'附件上传失败'});
    }
   }finally{if(uploads.get(item.id)===controller)uploads.delete(item.id);}
@@ -254,7 +260,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
   {compose&&<div className="comment-compose">
    {reply&&<div className="reply-target"><UserIdentity name={reply.author_name} username={reply.author_username} assetId={reply.author_avatar_asset_id} size={24} prefix="回复 "/><button className="icon" aria-label="取消回复" disabled={busy} onClick={()=>setReply(null)}><X size={15}/></button></div>}
    <textarea ref={composerRef} aria-label="讨论内容" placeholder="有什么想和同学们讨论的？" rows={4} disabled={busy} value={body} onChange={e=>setBody(e.target.value)}/>
-   {images.length>0&&<div className="image-list discussion-attachments">{images.map(image=><div className={(image.media_type==='image/avif'||image.media_type==='image/webp')?'discussion-image':'discussion-file'} key={image.id}>{(image.media_type==='image/avif'||image.media_type==='image/webp')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt="待发布图片"/>:image.media_type?.startsWith('video/')?<AdaptiveVideo className="discussion-video" controls playsInline crossOrigin="anonymous" preload="metadata" src={image.url} codec={image.metadata?.codec}/>:<a href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>}<button className="icon" aria-label="移除附件" disabled={busy} onClick={()=>setImages(old=>old.filter(i=>i.id!==image.id))}><X size={14}/></button></div>)}</div>}
+   {images.length>0&&<div className="image-list discussion-attachments">{images.map(image=><div className={(image.media_type==='image/avif'||image.media_type==='image/webp')?'discussion-image':image.media_type?.startsWith('video/')?'discussion-video-attachment':'discussion-file'} key={image.id}>{(image.media_type==='image/avif'||image.media_type==='image/webp')?<img crossOrigin="anonymous" onError={event=>retryAssetMedia(event.currentTarget)} src={image.url} alt="待发布图片"/>:image.media_type?.startsWith('video/')?<><AdaptiveVideo className="discussion-video" controls playsInline crossOrigin="anonymous" preload="metadata" src={image.url} codec={image.metadata?.codec}/><a href={image.url} title={image.name||'视频附件'} target="_blank" rel="noreferrer">{image.name||'视频附件'}</a></>:<a href={image.url} title={image.name||'附件'} target="_blank" rel="noreferrer"><Paperclip size={16}/><span>{image.name||'附件'}</span></a>}<button className="icon" aria-label="移除附件" disabled={busy} onClick={()=>setImages(old=>old.filter(i=>i.id!==image.id))}><X size={14}/></button></div>)}</div>}
    {pending.length>0&&<div className="pending-images" aria-live="polite">{pending.map(item=><div className="pending-image" key={item.id}><div><strong>{item.file.name}</strong><small>{item.error||(item.phase==='compressing'?(item.progress>0?`正在压缩媒体文件 · ${Math.round(item.progress)}%`:'正在压缩媒体文件…'):item.phase==='checking'?`正在校验文件 · ${Math.round(item.progress)}%`:item.phase==='processing'?'正在处理附件…':`上传中 · ${Math.round(item.progress)}%`)}</small></div>{item.uploading?<progress aria-label={item.phase==='compressing'?'媒体压缩':item.phase==='checking'?'文件校验':item.phase==='processing'?'附件处理':'附件上传'} max={100} value={item.phase==='uploading'||item.phase==='checking'||(item.phase==='compressing'&&item.progress>0)?item.progress:undefined}/>:<button type="button" className="text-button" onClick={()=>void uploadPending(item)}>重试</button>}<button type="button" className="icon" aria-label={`移除${item.file.name}`} onClick={()=>removePending(item.id)}><X size={14}/></button></div>)}</div>}
    <p className="attachment-limit-hint muted">{attachmentLimit===null?(loading?'正在读取附件限制…':'暂时无法读取附件限制，请重新加载讨论。'):`每个附件最多 ${attachmentLimit/1024/1024} MiB，每条讨论最多 8 个附件。图片和视频将自动压缩。`}</p>
    <div className="section-actions"><div className="actions"><label className="file-button" aria-disabled={busy||uploading||attachmentLimit===null}><Paperclip size={17}/>添加附件<input type="file" accept="image/*,video/*,.pdf,.docx,.pptx,.xlsx,.txt,.java,.zip,.vtt" multiple disabled={busy||uploading||attachmentLimit===null} onChange={e=>{attach(e.target.files);e.currentTarget.value='';}}/></label><label className="checkbox"><input type="checkbox" checked={lossless} disabled={busy||uploading} onChange={e=>setLossless(e.target.checked)}/>优先无损 AVIF</label></div><button disabled={busy||loading||!initialReady||pending.length>0||(!body.trim()&&!images.length)} onClick={()=>void send()}>{busy?'正在处理…':pending.length?'等待附件上传':'发布讨论'}</button></div>

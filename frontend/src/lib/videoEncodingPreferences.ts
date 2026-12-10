@@ -49,3 +49,7 @@ export function parseEncodingTemplates(raw:string|null):EncodingTemplate[]{
  }
  return [...templates.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
 }
+
+export function chooseOptimizedAsset<T extends {state:string;size:number}>(source:T,output:T,maximum:number):T{
+ return output.state==='ready'&&output.size>0&&output.size<source.size&&output.size<=maximum?output:source;
+}

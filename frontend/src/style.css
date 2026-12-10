@@ -1099,3 +1099,5 @@ select:not([multiple]):not([size]){
 .runtime-attendance-guide{margin-top:14px;min-width:0}.runtime-attendance-guide summary{cursor:pointer;font-weight:600}.runtime-attendance-guide pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:8px;background:#eef3f8;color:#243d5a;font-size:12px}
 
 .adaptive-video{min-width:0;max-width:100%}.adaptive-video video{max-width:100%}.adaptive-video>p[role=status]{margin:.4rem 0;overflow-wrap:anywhere}
+
+.discussion-video-attachment{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:100%;min-width:0}.discussion-video-attachment>a{overflow-wrap:anywhere}.discussion-video-attachment>.icon{position:absolute;right:4px;top:4px}

@@ -514,7 +514,10 @@ async fn encode(
     if options["encoder"].is_null() {
         let encoder: String = sqlx::query_scalar(
             "SELECT candidate.encoder FROM unnest(ARRAY['hevc_nvenc','libx265','libvpx-vp9','libx264','h264_nvenc']::text[]) WITH ORDINALITY AS candidate(encoder,priority) WHERE EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities->'encoders' ? candidate.encoder) ORDER BY candidate.priority LIMIT 1",
-        ).fetch_optional(&app.db).await?.ok_or_else(|| bad("目前没有可用的服务器视频编码服务"))?;
+        )
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(|| bad("目前没有可用的服务器视频编码服务"))?;
         options["encoder"] = json!(encoder);
     }
     let encoder = options["encoder"].as_str().ok_or_else(|| bad("编码器无效"))?;
@@ -572,7 +575,10 @@ async fn encode(
         return Err(bad("只能对视频文件编码"));
     }
     let source_name: String = row.get("name");
-    let stem = source_name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(&source_name);
+    let stem = source_name
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(&source_name);
     let output_name = format!("{stem}.{}", if webm { "webm" } else { "mp4" });
     sqlx::query("INSERT INTO assets(id,owner_id,name,path,media_type,state,metadata) VALUES($1,$2,$3,$4,$5,'processing',$6)")
  .bind(asset).bind(user.id).bind(output_name).bind(path).bind(mime).bind(json!({"source_asset_id":id,"encoding":options})).execute(&mut *tx).await?;

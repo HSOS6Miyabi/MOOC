@@ -1,5 +1,5 @@
 import {request,type Asset,type UploadPhase} from './api.ts';
-import {preferredServerEncoder,serverEncoderOptions} from './videoEncodingPreferences.ts';
+import {preferredServerEncoder,serverEncoderOptions,chooseOptimizedAsset} from './videoEncodingPreferences.ts';
 
 function wait(signal:AbortSignal):Promise<void>{
  signal.throwIfAborted();
@@ -9,10 +9,6 @@ function wait(signal:AbortSignal):Promise<void>{
   function cancel(){clearTimeout(timer);signal.removeEventListener('abort',cancel);reject(new DOMException('操作已取消','AbortError'));}
   signal.addEventListener('abort',cancel,{once:true});
  });
-}
-
-export function chooseOptimizedAsset(source:Asset,output:Asset,maximum:number):Asset{
- return output.state==='ready'&&output.size>0&&output.size<source.size&&output.size<=maximum?output:source;
 }
 
 export async function optimizeUploadedVideo(source:Asset,maximum:number,onProgress?:(percent:number)=>void,signal?:AbortSignal,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
@@ -36,6 +32,7 @@ export async function optimizeUploadedVideo(source:Asset,maximum:number,onProgre
    return source;
   }
   const options=encoder==='libvpx-vp9'?{encoder,crf:24,cpu_used:2}:encoder==='libx264'||encoder==='libx265'?{encoder,crf:24,preset:'medium'}:{encoder,cq:20,preset:'p6'};
+  console.info('[video encoding]',{method:'server',codec:source.metadata?.codec,encoder});
   const task=await request<{job_id:string;asset_id:string}>(`/assets/${source.id}/encode`,'POST',options,active);
   job=task.job_id;
   for(;;){
@@ -52,6 +49,6 @@ export async function optimizeUploadedVideo(source:Asset,maximum:number,onProgre
   onProgress?.(100);
   return chooseOptimizedAsset(source,output,maximum);
  }finally{
-  if(job)void request(`/jobs/${job}/cancel`,'POST',{}).catch(()=>{});
+  if(job)await request(`/jobs/${job}/cancel`,'POST',{}).catch(()=>{});
  }
 }

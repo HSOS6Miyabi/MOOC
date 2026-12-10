@@ -245,7 +245,7 @@ export async function upload(file:File,lossless=false,onProgress?:(percent:numbe
  if(!optimizeVideo||!isVideoFile(file)||!source.media_type?.startsWith('video/'))return source;
  const policy=await request<{upload_max_mib:number}>('/me','GET',undefined,signal);
  const maximum=Math.min(attachmentLimit??Infinity,policy.upload_max_mib*1024*1024);
- const {optimizeUploadedVideo}=await import('./videoUploadOptimization');
+ const {optimizeUploadedVideo}=await import('./videoUploadOptimization.ts');
  return optimizeUploadedVideo(source,maximum,onProgress,signal,onPhase);
 }
 

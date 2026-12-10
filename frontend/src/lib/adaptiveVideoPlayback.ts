@@ -4,7 +4,7 @@ import {normalizeVideoCodec,readVideoCodec,shouldTrySoftwareDecode} from './vide
 
 const maximumSoftwareInput=500*1024*1024;
 const assetPath=/^\/api\/v1\/assets\/([0-9a-f-]{36})$/i;
-type PlaybackOptions={codec?:unknown;onStatus?:(message:string)=>void;onFailure?:()=>void;};
+type PlaybackOptions={codec?:unknown;onStatus?:(message:string)=>void;onFailure?:(position:number|null)=>void;};
 let softwareQueue:Promise<unknown>=Promise.resolve();
 
 function enqueueSoftware<T>(signal:AbortSignal,work:()=>Promise<T>):Promise<T>{
@@ -109,7 +109,7 @@ export function attachAdaptivePlayback(video:HTMLVideoElement,source:string,opti
   stage='failed';
   const message=error instanceof Error?error.message:String(error);
   void codecPromise.then(codec=>log(codec,'unavailable',{message}));
-  status(message);options.onFailure?.();
+  status(message);options.onFailure?.(mediaRetryPosition(position,video));
  }
  function loaded(){
   if(stage!=='native'||loggedNative)return;
@@ -135,7 +135,7 @@ export function attachAdaptivePlayback(video:HTMLVideoElement,source:string,opti
   if(signal.aborted)return;
   const software=shouldTrySoftwareDecode(codec,errorCode);
   const proxy=proxyAssetUrl(actualSource);
-  if(proxy&&!software){
+  if(proxy){
    stage='native';loggedNative=false;replaceSource(proxy);return;
   }
   if(!software){fail(new Error('当前设备无法播放此视频。'));return;}
@@ -144,6 +144,7 @@ export function attachAdaptivePlayback(video:HTMLVideoElement,source:string,opti
   log(codec,'wasm-ffmpeg-software',{state:'preparing',playbackCodec:'vp9'});
   status('正在等待 H.265 客户端软件解码…');
   try{
+   if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined')throw new Error('当前浏览器环境无法启用 H.265 软件解码：需要跨源隔离和 SharedArrayBuffer。');
    const output=await enqueueSoftware(signal,async()=>{
     status('正在读取 H.265 视频…');
     const file=await downloadForSoftware(actualSource,signal);
@@ -170,7 +171,7 @@ export function attachAdaptivePlayback(video:HTMLVideoElement,source:string,opti
   controller.abort();
   video.removeEventListener('loadeddata',loaded);video.removeEventListener('loadedmetadata',metadata);
   video.removeEventListener('play',play);video.removeEventListener('pause',pause);video.removeEventListener('error',error);
-  video.pause();video.removeAttribute('src');video.load();
+  video.pause();
   if(objectUrl)URL.revokeObjectURL(objectUrl);
  };
 }

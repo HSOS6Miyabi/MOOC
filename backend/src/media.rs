@@ -67,20 +67,21 @@ impl Default for H264Options {
 }
 impl H264Options {
     pub fn hevc_arguments(&self) -> anyhow::Result<Vec<String>> {
-        let mut arguments = self.arguments()?;
-        arguments[1] = "libx265".to_string();
-        arguments.extend(["-tag:v".to_string(), "hvc1".to_string()]);
-        Ok(arguments)
+        self.arguments_for("libx265")
     }
 
     pub fn arguments(&self) -> anyhow::Result<Vec<String>> {
+        self.arguments_for("libx264")
+    }
+
+    fn arguments_for(&self, encoder: &str) -> anyhow::Result<Vec<String>> {
         anyhow::ensure!(
             self.crf <= 51 && valid_x264_preset(&self.preset),
-            "invalid H.264 settings"
+            "invalid CPU video encoding settings"
         );
-        Ok(vec![
+        let mut arguments = vec![
             "-c:v".to_string(),
-            "libx264".to_string(),
+            encoder.to_string(),
             "-preset".to_string(),
             self.preset.clone(),
             "-crf".to_string(),
@@ -91,7 +92,11 @@ impl H264Options {
             "aac".to_string(),
             "-movflags".to_string(),
             "+faststart".to_string(),
-        ])
+        ];
+        if encoder == "libx265" {
+            arguments.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+        }
+        Ok(arguments)
     }
 }
 
@@ -124,9 +129,21 @@ mod tests {
     #[test]
     fn hevc_cpu_uses_hvc1_and_aac() {
         let arguments = H264Options::default().hevc_arguments().unwrap();
-        assert!(arguments.windows(2).any(|pair| pair == ["-c:v", "libx265"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["-tag:v", "hvc1"]));
-        assert!(arguments.windows(2).any(|pair| pair == ["-c:a", "aac"]));
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-c:v" && pair[1] == "libx265")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-tag:v" && pair[1] == "hvc1")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-c:a" && pair[1] == "aac")
+        );
         assert!(!arguments.iter().any(|arg| arg == "-r" || arg == "-vf"));
     }
 

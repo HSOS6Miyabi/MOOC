@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {codecFromMovieBox,readVideoCodec,normalizeVideoCodec,shouldTrySoftwareDecode} from '../src/lib/videoCodec.ts';
-import {chooseOptimizedAsset} from '../src/lib/videoUploadOptimization.ts';
+import {chooseOptimizedAsset} from '../src/lib/videoEncodingPreferences.ts';
 import {hevcPlaybackArguments} from '../src/lib/browserEncoding.ts';
 
 function box(name,...payload){
