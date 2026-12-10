@@ -6,7 +6,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 47 项需求，其中 44 项已记录为通过专项测试。R09 的 HTTP 远程编码与真实 NVIDIA NVENC、R19 的附件完整流程及 R22 的 WSL2 Ubuntu2 仍待验证。CAS/LDAP 已通过独立实际认证服务测试，移动端已通过对应尺寸的浏览器测试。
+当前登记 47 项需求，其中 45 项已记录为通过专项测试。R19 的附件完整流程及 R22 的 WSL2 Ubuntu2 仍待验证。CAS/LDAP 已通过独立实际认证服务测试，移动端已通过对应尺寸的浏览器测试。
 
 | 编号 | 功能 | 当前状态 | 当前验证入口 |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ CI run #372 已验证统一文件存储接口、独立浏览器编码工作页�
 | R06 | Markdown 正文与可选视频/文档、纯正文课程 | 已验证（CI run #398） | 动态 UI、内容 HTTP |
 | R07 | 资料在线查看、目录组织、搜索与管理 | 已验证（CI run #398） | 内容 HTTP、PDF.js/Office 浏览器流程 |
 | R08 | 班级、课程和资料讨论，楼层回复、引用、编辑、图片、恢复及共享课程跨班讨论隔离 | 已验证（CI run #398） | tests/learning_content_http.ps1、动态 UI |
-| R09 | 独立浏览器编码工作页、浏览器/服务器编码、HTTP 二进制远程编码、可选共享存储、编码参数、试编码对照、任务日志、结果版本选择、兼容文件 | 待测试（HTTP 远程编码与真实 NVIDIA H.264/HEVC NVENC；既有 CPU 和浏览器编码已通过 CI run #398） | 浏览器媒体、媒体 Worker；真实 NVIDIA H.264/HEVC NVENC 仍需硬件流程 |
+| R09 | 独立浏览器编码工作页、浏览器/服务器编码、HTTP 二进制远程编码、可选共享存储、编码参数、试编码对照、任务日志、结果版本选择、兼容文件 | 已验证（CI run 1040；4 张 A40；HTTP 63 项及 Worker 115 项检查通过） | tests/remote-media-node/、[节点测试记录](validation/remote-encoder-2026-12-10.json) |
 | R10 | 学习事件串行提交、相同编号重试、断点位置保护、学习进度、有效时长、完成条件、参与人数、完成率、近期活跃度、未完成名单，以及按集合/课程/学生/时间筛选和导出 | 已验证（CI run #398） | frontend/tests/learning_events.test.mjs、tests/learning_content_http.ps1、动态统计 UI |
 | R11 | 多班成员、邀请链接、登录后直接入班、有效期、人数限制与审批 | 已验证（CI run #398） | tests/classroom_identity_http.ps1、动态 UI |
 | R12 | 作业考试、五题型、提交策略、Java 公开样例、初始源码、教师隐藏依赖源码、JUnit 源码、多文件公共编辑器、测试权重、输出比较规则、提交/重新判分任务编号、Java 异步判题、SSE | 已验证（CI run #398） | tests/assessment_http.ps1、tests/java-judge/、动态 UI |

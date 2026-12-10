@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-远程编码支持 HTTP 二进制传输与可选共享存储两种模式。默认由主站 Worker 上传原视频，节点使用本地磁盘编码，再下载并发布结果。HTTP 节点运行 `smartcourse encoder`，无需数据库连接。部署与接口见 [远程编码节点](REMOTE_MEDIA_NODE.md) 和 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。当前正在等待 CI 镜像发布后的实际编码测试。
+远程编码支持 HTTP 二进制传输与可选共享存储两种模式。默认由主站 Worker 上传原视频，节点使用本地磁盘编码，再下载并发布结果。HTTP 节点运行 `smartcourse encoder`，无需数据库连接。部署与接口见 [远程编码节点](REMOTE_MEDIA_NODE.md) 和 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。HTTP 节点与主站 Worker 已运行，协议 63 项及队列编码 115 项检查通过；8 个并行任务全部完成，4 张 A40 均实际参与 NVENC 编码。节点资源更新与重启后能力稳定，Docker 开机启用。
 
 学习记录串行提交与重试、断点位置保护及安全考试访问状态 SSE 已通过 CI run #361 的单元、HTTP、浏览器和容量测试。200 个实时连接均收到启用与解除通知，200 名学生成功完成考试。
 
@@ -18,7 +18,7 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 47 项需求，其中 44 项已记录为通过专项测试。R09 的 HTTP 远程编码与真实 NVIDIA NVENC、R19 的附件完整流程及 R22 的 WSL2 Ubuntu2 仍待验证。CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+当前登记 47 项需求，其中 45 项已记录为通过专项测试。R19 的附件完整流程及 R22 的 WSL2 Ubuntu2 仍待验证。CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
 
 R27 已通过实际 Dify 服务及实际模型联合测试；R28 已通过实际模型与学情指标一致性专项测试。验证记录见 REQUIREMENTS.md 和 TESTING.md。
 
@@ -47,7 +47,7 @@ R27 已通过实际 Dify 服务及实际模型联合测试；R28 已通过实际
 当前仍有以下独立待测试工作：
 
 
-- 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
+- 附件完整流程：依据 R19 的测试入口完成三级大小限制、AVIF、上传进度和回收的专项验证。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
 
 ## 构建缓存

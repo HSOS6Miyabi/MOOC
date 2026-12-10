@@ -53,6 +53,8 @@ VP9 输出 WebM/Opus，x264 和 NVENC 输出 MP4/AAC。编码保持原分辨率�
 
 宿主机以文件挂载方式提供 NVIDIA 驱动库时，可再合并 `deploy/compose.remote-encoder.host-libs.yaml`。设置 `NVIDIA_DRIVER_VERSION`、`NVIDIA_DRIVER_LIBRARY_PATH` 和 `NVIDIA_DECODE_LIBRARY_PATH`，以只读方式向容器提供对应版本的 NVML、CUDA、NVENC 及 NVCUVID 库。共享存储模式使用对应的 `deploy/compose.remote-media.host-libs.yaml`。
 
+需要显式设备登记的节点可使用 `deploy/encoder/Configure-GpuDevices.py` 生成 Compose 设备映射，并合并到节点配置中。默认服务名为 `encoder`，共享存储 Worker 使用 `--service media-worker`。`--create-device-links` 用于创建所需 `/dev/char` 链接；输出同时包含实际 NVIDIA 设备和对应的 cgroup 规则。
+
 主站应用配置中合并 `compose.http-media.yaml`，设置节点地址 `REMOTE_ENCODER_URL` 和同一令牌。未配置 `REMOTE_ENCODER_URL` 时，媒体 Worker 使用本机 FFmpeg；独立 Worker 也可继续使用原有共享存储模式。
 
 节点不会设置 CPU、内存或进程数配额。默认编码并发为 8，可通过 `ENCODER_CONCURRENCY` 调整。其他配置见 `.env.example`，已登记机器的维护说明见 [远程编码节点](REMOTE_MEDIA_NODE.md)。

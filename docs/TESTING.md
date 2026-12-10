@@ -8,7 +8,9 @@
 - 可选共享存储模式的数据库隧道、SFTP 根目录及课程目录访问检查通过，访问范围限制在专用目录。
 - [CI run 1040](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48567981153) 全部通过并发布 Docker 镜像。Rust 单元测试通过 124 项，其中 HTTP 编码新增测试 8 项；生产 Compose、媒体 Worker、任务生命周期和浏览器完整流程均通过。
 - 应用镜像已在 4 张 A40 上完成 H.264 NVENC 和 HEVC NVENC 实测：640×360、30 FPS、2 秒、60 帧，编码及解码退出码均为 0，输出分别为 355395 和 336626 字节。容器 CPU、内存和 CPU 亲和性未设置配额，7 个驱动库以只读方式挂载。
-- HTTP 二进制接口、四种编码及音轨、八任务并发和正式部署验证正在执行。
+- HTTP 接口 63 项、主站 Worker 经 HTTP 编码 115 项检查全部通过。4 个单编码任务和 8 个并行任务全部完成，观察到 8 个任务同时运行；NVENC 实际 GPU 顺序为 0、1、2、3、0、1。四种输出均通过尺寸、帧率、时长、音轨及完整解码检查。
+- 正式服务已运行，节点和主站 Docker 均开机启用，容器使用 `unless-stopped`。节点在资源配置更新和单独重启后保持 4 GPU、4 编码器，连续 30 次检查通过；主站 Worker 默认 SIGINT 停止用时 0.7 秒、退出码 0，重新启动后心跳及能力恢复。
+- 任务文件回收检查通过：协议测试保留 15 组目录、元数据和输入及 14 个完成输出，Worker 测试保留 12 组完整输入输出。可复用源码位于 `tests/remote-media-node/`，汇总见 [节点测试记录](validation/remote-encoder-2026-12-10.json)。
 
 ## 后端审查 PR #106 验证（2026-12-07 UTC）
 
@@ -209,7 +211,6 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 以下事项在通过相应完整流程前保持“待测试”：
 
 
-- 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
 
 ## 构建缓存

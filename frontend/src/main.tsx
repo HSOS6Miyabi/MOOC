@@ -17,7 +17,7 @@ import {parseWorkspaceRoute,workspaceSearch,workspaceHistoryInstance,type Worksp
 import ClassDirectory from './screens/ClassDirectory';
 import Homepage from './screens/Homepage';
 import LoginPage,{LoginPasswordField,LoginProviderButton} from './screens/LoginPage';
-import type {SsoAppearances} from './lib/loginAppearance';
+import {loginColors,type SsoAppearances} from './lib/loginAppearance';
 import {Button} from './components/ui/button';
 import Modal from './components/Modal';
 import EmailCompletion,{type ProfileCompletion} from './components/EmailCompletion';
@@ -96,6 +96,19 @@ function App(){
  const currentLoginMode=loginMode==='local'?'local':ldapAvailable?'ldap':'local';
  const protectedWorkspace=location.pathname==='/'&&(route.view!=='classes'||!!route.classId);
  const loginPage=location.pathname==='/login'||location.pathname==='/login/'||!!casReturnTo||location.hash==='#login'||protectedWorkspace;
+ useLayoutEffect(()=>{
+  if(loading||brandingLoading)return;
+  const workspace=!!user;
+  const background=workspace?'#f6f8fc':loginPage?loginColors(branding.login_accent_color,branding.login_background_color).panel:'#07111f';
+  const foreground=workspace?'#182b43':'#edf5ff';
+  const scheme=workspace?'light':'dark';
+  const root=document.documentElement;
+  root.style.setProperty('--page-background',background);
+  root.style.setProperty('--page-foreground',foreground);
+  root.style.colorScheme=scheme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',background);
+  try{sessionStorage.setItem('smartcourse.surface.'+(loginPage&&!workspace?'login':'home'),JSON.stringify({background,foreground,scheme}));}catch{}
+ },[loading,brandingLoading,user,loginPage,branding.login_accent_color,branding.login_background_color]);
  useEffect(()=>{
   if(loading)return;
   if(user&&(location.pathname==='/login'||location.pathname==='/login/'))void navigate({pathname:'/',search:location.search},{replace:true});
@@ -268,7 +281,7 @@ function App(){
   catch(e){setError((e as Error).message||'退出登录失败，请重试。');if(propagateError)throw e;}finally{logoutLock.current=false;setLogoutBusy(false);}
  }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
- if(loading||brandingLoading)return <div className="center">正在加载…</div>;
+ if(loading||brandingLoading)return <main className="browser-startup" aria-live="polite"><h1>正在加载智慧课程平台</h1><p>正在加载…</p></main>;
  if(!user&&!loginPage)return <Homepage branding={branding}/>;
  if(!user)return <LoginPage branding={branding} invited={!!casReturnTo}>
   <form onSubmit={login}>
