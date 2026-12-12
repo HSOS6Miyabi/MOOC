@@ -213,14 +213,30 @@ async function teacherFlow(page){
  await staffRole.selectOption('representative');
  await button(page,'分配角色').click();
  await button(page,'撤销 教务测试学生 的课代表角色').waitFor();
- await button(page,'撤销 教务测试学生 的课代表角色').click();
- await button(page,'撤销 教务测试学生 的课代表角色').waitFor({state:'detached'});
  await staffAccount.fill(user('pending'));
  await staffRole.selectOption('assistant');
  await button(page,'分配角色').click();
- await button(page,'撤销 教务待审学生 的助教角色').waitFor();
- await button(page,'撤销 教务待审学生 的助教角色').click();
- await button(page,'撤销 教务待审学生 的助教角色').waitFor({state:'detached'});
+ const revokeRepresentative=button(page,'撤销 教务测试学生 的课代表角色');
+ const revokeAssistant=button(page,'撤销 教务待审学生 的助教角色');
+ await revokeAssistant.waitFor();
+ await revokeRepresentative.waitFor();
+ const staffPanel=page.locator('.panel').filter({has:page.getByText('助教与课代表',{exact:true})});
+ await staffPanel.waitFor();
+ for(const [width,height,device] of [[1440,900,'desktop'],[390,844,'mobile']]){
+  await page.setViewportSize({width,height});
+  await staffPanel.scrollIntoViewIfNeeded();
+  for(const control of [staffAccount,staffRole,button(page,'分配角色'),revokeRepresentative,revokeAssistant]){
+   const bounds=await control.boundingBox();
+   assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=width+1&&bounds.width>0&&bounds.height>0,'staff management controls fit '+device);
+  }
+  await capture(page,'09-staff-roles-'+device);
+ }
+ await page.setViewportSize({width:1440,height:900});
+ await revokeRepresentative.click();
+ await revokeRepresentative.waitFor({state:'detached'});
+ await revokeAssistant.waitFor();
+ await revokeAssistant.click();
+ await revokeAssistant.waitFor({state:'detached'});
  await api('teacher','/classes/'+source+'/members/bulk','POST',{rows:[{username:user('pending'),status:'pending'},{username:user('excel-shared'),status:'pending'}]});
  await tab(page,'课程与资料').click();await tab(page,'成员与入班').click();
  await row(page,'教务待审学生').waitFor();
