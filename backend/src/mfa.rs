@@ -65,8 +65,7 @@ fn admin_mfa_policy(public_url: &str, setting: &str) -> bool {
     if setting.eq_ignore_ascii_case("false") {
         return false;
     }
-    setting.eq_ignore_ascii_case("true")
-        || !Url::parse(public_url).is_ok_and(|url| loopback(&url))
+    setting.eq_ignore_ascii_case("true") || !Url::parse(public_url).is_ok_and(|url| loopback(&url))
 }
 
 fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
@@ -976,7 +975,7 @@ mod tests {
 
     #[test]
     fn admin_mfa_policy_defaults_by_public_url_and_honors_explicit_overrides() {
-        for setting in ["", "unset", "invalid"] {
+        for setting in ["", "auto", "invalid"] {
             assert!(
                 !admin_mfa_policy("http://localhost:3000", setting),
                 "loopback with setting {setting:?}"
