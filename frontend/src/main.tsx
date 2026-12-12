@@ -281,7 +281,12 @@ function App(){
   catch(e){setError((e as Error).message||'退出登录失败，请重试。');if(propagateError)throw e;}finally{logoutLock.current=false;setLogoutBusy(false);}
  }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
- if(loading||brandingLoading)return <main className="browser-startup" aria-live="polite"><h1>正在加载智慧课程平台</h1><p>正在加载…</p></main>;
+ if(loading||brandingLoading)return <main className="browser-startup" data-stage="workspace" aria-live="polite">
+  <img src="/favicon.svg" width="56" height="56" alt=""/>
+  <h1>正在加载智慧课程平台</h1>
+  <p>正在准备教学空间…</p>
+  <div className="startup-track" aria-hidden="true"/>
+ </main>;
  if(!user&&!loginPage)return <Homepage branding={branding}/>;
  if(!user)return <LoginPage branding={branding} invited={!!casReturnTo}>
   <form onSubmit={login}>
