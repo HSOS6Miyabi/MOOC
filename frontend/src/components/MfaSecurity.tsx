@@ -60,7 +60,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
  }
  async function startTotp(){
   await run(async signal=>{
-   const value=await request<Setup>('/me/mfa/totp/start','POST',{name:name.trim()||'动态验证码',enrollment_token:bootstrap},signal);
+   const value=await request<Setup>('/me/mfa/totp/start','POST',{name:name.trim()||'动态验证码',enrollment_token:bootstrap.trim()},signal);
    setSetup(value);setBootstrap('');setCode('');
   },false);
  }
@@ -74,7 +74,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
   },mode==='manage');
  }
  async function addPasskey(){
-  await run(async signal=>{await registerPasskey({name:name.trim()||'Passkey',enrollment_token:bootstrap},signal);complete();},mode==='manage');
+  await run(async signal=>{await registerPasskey({name:name.trim()||'Passkey',enrollment_token:bootstrap.trim()},signal);complete();},mode==='manage');
  }
  async function generateRecovery(){
   if(codes.length||operation.current)return;
@@ -126,7 +126,7 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
     {!availablePasskey&&<p className="muted">当前浏览器或站点地址不支持 Passkey。请使用支持 Passkey 的浏览器和站点域名。</p>}
     {!hasTotp&&!status.totp_available&&<p className="muted">动态验证码暂不可用。请联系部署管理员检查站点地址和动态验证码配置。</p>}
     {(availablePasskey||(!hasTotp&&status.totp_available))&&<>
-    {status.admin_enrollment_token_required&&<><p className="muted">首次登记需要部署管理员提供的独立密钥。请勿填写登录密码。</p><label>管理员 MFA 登记密钥（必填）<input type="password" required autoComplete="off" value={bootstrap} onChange={e=>setBootstrap(e.target.value)} placeholder="由部署管理员提供"/></label></>}
+    {status.admin_enrollment_token_required&&<><p className="muted">请填写部署管理员提供的独立登记密钥。使用本地配置文件时，只复制 MFA_ADMIN_ENROLLMENT_TOKEN 等号右侧的值。</p><label>管理员 MFA 登记密钥（必填）<input type="password" required autoComplete="off" value={bootstrap} onChange={e=>{setBootstrap(e.target.value);setError('');}} placeholder="请勿填写登录密码"/></label></>}
     <label>{nameLabel}<input value={name} maxLength={100} onChange={e=>setName(e.target.value)} placeholder="例如：工作电脑或手机"/></label>
     {status.admin_enrollment_token_required&&<p role="status" className="muted">{missingKey?'请先填写上方的 MFA 登记密钥，才能点击下方按钮。':'请选择一种认证方式继续。'}</p>}
     <div className="mfa-methods"><button disabled={busy||!availablePasskey||missingKey} onClick={()=>void addPasskey()}><Fingerprint size={18}/>添加 Passkey</button>

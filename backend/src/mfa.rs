@@ -57,9 +57,16 @@ fn loopback(url: &Url) -> bool {
 }
 
 pub fn admin_required(app: &App) -> bool {
-    // A deployment outside the local development environment always requires MFA.
-    !Url::parse(&app.public_url).is_ok_and(|url| loopback(&url))
-        || std::env::var("ADMIN_MFA_REQUIRED").is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+    let setting = std::env::var("ADMIN_MFA_REQUIRED").unwrap_or_default();
+    admin_mfa_policy(&app.public_url, setting.trim())
+}
+
+fn admin_mfa_policy(public_url: &str, setting: &str) -> bool {
+    if setting.eq_ignore_ascii_case("false") {
+        return false;
+    }
+    setting.eq_ignore_ascii_case("true")
+        || !Url::parse(public_url).is_ok_and(|url| loopback(&url))
 }
 
 fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
@@ -283,7 +290,10 @@ fn enrollment_allowed(role: &str, ctx: &Context, bootstrap: bool) -> Result<()> 
             return Err(bad("请重新登录后登记认证方式"));
         }
         if role == "admin" && !bootstrap {
-            return Err(forbidden());
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "管理员 MFA 登记密钥不正确，请核对当前站点的登记密钥。".into(),
+            ));
         }
     } else if !ctx.fresh {
         return Err(needed());
@@ -962,5 +972,30 @@ mod tests {
         assert!(unseal(&key, Uuid::new_v4(), &sealed).is_err());
         sealed[13] ^= 1;
         assert!(unseal(&key, user, &sealed).is_err());
+    }
+
+    #[test]
+    fn admin_mfa_policy_defaults_by_public_url_and_honors_explicit_overrides() {
+        for setting in ["", "unset", "invalid"] {
+            assert!(
+                !admin_mfa_policy("http://localhost:3000", setting),
+                "loopback with setting {setting:?}"
+            );
+            assert!(
+                admin_mfa_policy("https://courses.example.com", setting),
+                "remote with setting {setting:?}"
+            );
+        }
+
+        for public_url in ["http://localhost:3000", "https://courses.example.com"] {
+            assert!(
+                admin_mfa_policy(public_url, "true"),
+                "explicit true for {public_url}"
+            );
+            assert!(
+                !admin_mfa_policy(public_url, "false"),
+                "explicit false for {public_url}"
+            );
+        }
     }
 }
