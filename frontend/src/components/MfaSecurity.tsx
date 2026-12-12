@@ -96,6 +96,8 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
  const hasPasskey=status.factors.some(f=>f.kind==='passkey');
  const hasTotp=status.factors.some(f=>f.kind==='totp');
  const availablePasskey=status.passkey_available&&supportsPasskey();
+ const insecure=location.protocol==='http:'&&!/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(location.hostname);
+ const missingKey=status.admin_enrollment_token_required&&!bootstrap.trim();
  const canRegister=status.enrollment_configured&&(enrolled?status.fresh:status.primary_recent);
  const nameLabel='认证方式名称（可选）';
  return <section className="mfa-content" aria-label="多因素认证">
@@ -120,11 +122,17 @@ export default function MfaSecurity({mode,onVerified,onChanged,onLogout}:Props){
     <label>6 位动态验证码<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6}/></label>
     <div className="mfa-methods"><button type="submit" disabled={busy}>{busy?'正在验证…':'确认登记'}</button><button type="button" className="secondary" disabled={busy} onClick={()=>{setSetup(null);setCode('');}}>取消</button></div>
    </form>:<>
-    {status.admin_enrollment_token_required&&<><p className="muted">首次登记管理员认证方式时，请使用部署管理员提供的独立登记密钥。</p><label>管理员 MFA 登记密钥<input type="password" autoComplete="off" value={bootstrap} onChange={e=>setBootstrap(e.target.value)} placeholder="由部署管理员提供"/></label></>}
+    {insecure?<p role="alert" className="error">当前使用 HTTP，无法登记认证方式。请通过平台的 HTTPS 地址重新登录。若没有 HTTPS 地址，请联系部署管理员开通。</p>:<>
+    {!availablePasskey&&<p className="muted">当前浏览器或站点地址不支持 Passkey。请使用支持 Passkey 的浏览器和站点域名。</p>}
+    {!hasTotp&&!status.totp_available&&<p className="muted">动态验证码暂不可用。请联系部署管理员检查站点地址和动态验证码配置。</p>}
+    {(availablePasskey||(!hasTotp&&status.totp_available))&&<>
+    {status.admin_enrollment_token_required&&<><p className="muted">首次登记需要部署管理员提供的独立密钥。请勿填写登录密码。</p><label>管理员 MFA 登记密钥（必填）<input type="password" required autoComplete="off" value={bootstrap} onChange={e=>setBootstrap(e.target.value)} placeholder="由部署管理员提供"/></label></>}
     <label>{nameLabel}<input value={name} maxLength={100} onChange={e=>setName(e.target.value)} placeholder="例如：工作电脑或手机"/></label>
-    <div className="mfa-methods"><button disabled={busy||!availablePasskey||(status.admin_enrollment_token_required&&!bootstrap)} onClick={()=>void addPasskey()}><Fingerprint size={18}/>添加 Passkey</button>
-    {!hasTotp&&<button className="secondary" disabled={busy||!status.totp_available||(status.admin_enrollment_token_required&&!bootstrap)} onClick={()=>void startTotp()}><Smartphone size={18}/>添加动态验证码</button>}</div>
-    {!availablePasskey&&<p className="muted">当前浏览器或站点地址不支持 Passkey。</p>}{!status.totp_available&&<p className="muted">动态验证码服务尚未配置。</p>}
+    {status.admin_enrollment_token_required&&<p role="status" className="muted">{missingKey?'请先填写上方的 MFA 登记密钥，才能点击下方按钮。':'请选择一种认证方式继续。'}</p>}
+    <div className="mfa-methods"><button disabled={busy||!availablePasskey||missingKey} onClick={()=>void addPasskey()}><Fingerprint size={18}/>添加 Passkey</button>
+    {!hasTotp&&<button className="secondary" disabled={busy||!status.totp_available||missingKey} onClick={()=>void startTotp()}><Smartphone size={18}/>添加动态验证码</button>}</div>
+    </>}
+    </>}
     {busy&&<p role="status" className="muted">正在处理认证请求…</p>}
    </>}
   </div>}
