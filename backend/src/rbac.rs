@@ -157,6 +157,14 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/admin/role-assignments", post(assign))
         .route("/admin/role-assignments/{id}", delete(revoke))
         .route("/classes/{class}/proctoring", get(proctoring))
+        .route(
+            "/classes/{class}/staff-roles",
+            get(class_staff).post(assign_class_staff),
+        )
+        .route(
+            "/classes/{class}/staff-roles/{assignment}",
+            delete(revoke_class_staff),
+        )
 }
 
 async fn root(app: &App, headers: &HeaderMap) -> Result<auth::User> {
@@ -384,6 +392,166 @@ async fn revoke(
         details,
     )
     .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+async fn class_staff_actor(app: &App, headers: &HeaderMap, class: Uuid) -> Result<auth::User> {
+    let user = auth::current(app, headers).await?;
+    if headers.contains_key("authorization") {
+        return Err(forbidden());
+    }
+    auth::class_access(app, &user, class, true).await?;
+    if !legacy_manager(app, user.id, class).await? {
+        return Err(forbidden());
+    }
+    Ok(user)
+}
+
+async fn class_staff(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+) -> Result<Json<Value>> {
+    class_staff_actor(&app, &headers, class).await?;
+    let data: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+            'roles',(SELECT COALESCE(jsonb_agg(jsonb_build_object('kind',r.class_staff_kind,'name',r.name) ORDER BY r.class_staff_kind),'[]')
+                FROM authorization_roles r WHERE r.class_staff_kind IS NOT NULL),
+            'items',(SELECT COALESCE(jsonb_agg(jsonb_build_object('id',a.id,'kind',r.class_staff_kind,'role_name',r.name,
+                'username',u.username,'display_name',u.display_name,'avatar_asset_id',u.avatar_asset_id,'enabled',u.enabled)
+                ORDER BY r.class_staff_kind,u.display_name,u.username),'[]')
+                FROM authorization_assignments a JOIN authorization_roles r ON r.id=a.role_id
+                JOIN users u ON u.id=a.user_id
+                WHERE a.scope_kind='class' AND a.class_id=$1 AND r.class_staff_kind IS NOT NULL))",
+    )
+    .bind(class)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(data))
+}
+
+async fn lock_class_staff(tx: &mut sqlx::PgConnection, actor: Uuid, class: Uuid) -> Result<()> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM classes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(class)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(forbidden)?;
+    let allowed: bool = sqlx::query_scalar("SELECT authorization_legacy_manager($1,$2)")
+        .bind(actor)
+        .bind(class)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !allowed {
+        return Err(forbidden());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClassStaffInput {
+    username: String,
+    kind: String,
+}
+
+async fn assign_class_staff(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Json(body): Json<ClassStaffInput>,
+) -> Result<Json<Value>> {
+    let user = class_staff_actor(&app, &headers, class).await?;
+    if !matches!(body.kind.as_str(), "assistant" | "representative") {
+        return Err(bad("教学辅助角色无效"));
+    }
+    let mut tx = app.db.begin().await?;
+    lock_class_staff(&mut tx, user.id, class).await?;
+    let role: Uuid = sqlx::query_scalar(
+        "SELECT id FROM authorization_roles WHERE class_staff_kind=$1 FOR SHARE",
+    )
+    .bind(&body.kind)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(bad("该教学辅助角色尚未配置"))?;
+    let effective: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM authorization_role_permissions WHERE role_id=$1 AND authorization_scope_accepts('class',permission_code))",
+    )
+    .bind(role)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !effective {
+        return Err(bad("该角色没有教学班权限"));
+    }
+    let target: Uuid = sqlx::query_scalar(
+        "SELECT id FROM users WHERE username=$1 AND enabled AND platform_role<>'admin' FOR NO KEY UPDATE",
+    )
+    .bind(body.username.trim())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(bad("请选择有效的非系统管理员账号"))?;
+    if body.kind == "representative" {
+        let member: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM members WHERE class_id=$1 AND user_id=$2 AND role='student' AND status='active')",
+        )
+        .bind(class)
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !member {
+            return Err(bad("课代表须为本教学班已加入的学生"));
+        }
+    }
+    let restricted: bool = sqlx::query_scalar("SELECT active_restricted_exam($1) IS NOT NULL")
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await?;
+    if restricted {
+        return Err(bad("不能为正在参加安全考试的账号分配教学辅助角色"));
+    }
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO authorization_assignments(user_id,role_id,scope_kind,class_id,created_by)
+         VALUES($1,$2,'class',$3,$4) ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(target)
+    .bind(role)
+    .bind(class)
+    .bind(user.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(bad("该账号已获得此教学班角色"))?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'authorization_assignment_created',$4)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(class)
+        .bind(json!({"id":id,"user_id":target,"role_id":role,"scope_kind":"class","class_id":class,"kind":body.kind}))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id":id})))
+}
+
+async fn revoke_class_staff(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((class, assignment)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>> {
+    let user = class_staff_actor(&app, &headers, class).await?;
+    let mut tx = app.db.begin().await?;
+    lock_class_staff(&mut tx, user.id, class).await?;
+    let details: Value = sqlx::query_scalar(
+        "DELETE FROM authorization_assignments a USING authorization_roles r
+         WHERE a.id=$1 AND a.class_id=$2 AND a.scope_kind='class'
+           AND a.role_id=r.id AND r.class_staff_kind IS NOT NULL
+         RETURNING to_jsonb(a)",
+    )
+    .bind(assignment)
+    .bind(class)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    sqlx::query("INSERT INTO audit_log(id,actor_id,class_id,action,details) VALUES($1,$2,$3,'authorization_assignment_revoked',$4)")
+        .bind(Uuid::new_v4()).bind(user.id).bind(class).bind(details)
+        .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }

@@ -269,6 +269,41 @@ COMMIT;
     $studentCreate = Invoke-Api -Method POST -Path '/api/v1/classes' -Cookie $studentCookie -Origin $script:AllowedOrigin -Body @{ name = "it-denied-$suffix" }
     Assert-Status $studentCreate 403 'student cannot create a class'
 
+    $staffPath = "/api/v1/classes/$classAId/staff-roles"
+    Assert-Status (Invoke-Api -Method GET -Path $staffPath -Cookie $otherTeacherCookie) 403 'teacher of another class cannot list staff'
+    Assert-Status (Invoke-Api -Method GET -Path $staffPath -Cookie $studentCookie) 403 'student cannot list teaching staff assignments'
+    $staff = Invoke-Api -Method GET -Path $staffPath -Cookie $teacherCookie
+    Assert-Status $staff 200 'class teacher can list teaching staff'
+    Assert-True (@($staff.Json.roles | Where-Object kind -eq 'assistant').Count -eq 1) 'assistant role is available'
+    Assert-True (@($staff.Json.roles | Where-Object kind -eq 'representative').Count -eq 1) 'representative role is available'
+    $staffMember = Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $otherTeacherName; role = 'teacher'; status = 'active' }
+    Assert-Status $staffMember 200 'owner adds a collaborating teacher'
+    Assert-Status (Invoke-Api -Method GET -Path $staffPath -Cookie $otherTeacherCookie) 200 'collaborating teacher can list staff'
+    $grantAssistant = Invoke-Api -Method POST -Path $staffPath -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; kind = 'assistant' }
+    Assert-Status $grantAssistant 200 'collaborating teacher can appoint an assistant'
+    $grantRepresentative = Invoke-Api -Method POST -Path $staffPath -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; kind = 'representative' }
+    Assert-Status $grantRepresentative 200 'collaborating teacher can appoint a representative'
+    $staffDetail = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentCookie
+    Assert-Status $staffDetail 200 'student retains class access'
+    Assert-True ($staffDetail.Json.my_role -eq 'student' -and $staffDetail.Json.permissions -contains 'class.grade.write') 'assistant authorization preserves student identity'
+    Assert-Status (Invoke-Api -Method POST -Path $staffPath -Cookie $studentCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; kind = 'assistant' }) 403 'assistant cannot assign staff'
+    Assert-Status (Invoke-Api -Method POST -Path $staffPath -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; kind = 'admin' }) 400 'teacher cannot assign arbitrary roles'
+    Assert-Status (Invoke-Api -Method POST -Path $staffPath -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin -Body @{ username = $otherStudentName; kind = 'representative' }) 400 'representative must belong to this class'
+    Assert-Status (Invoke-Api -Method DELETE -Path "/api/v1/classes/$classBId/staff-roles/$($grantAssistant.Json.id)" -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin) 404 'teacher cannot revoke staff in a different class'
+    Assert-Status (Invoke-Api -Method DELETE -Path "$staffPath/$($grantAssistant.Json.id)" -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin) 200 'collaborating teacher can revoke assistant'
+    $representativeDetail = Invoke-Api -Method GET -Path "/api/v1/classes/$classAId" -Cookie $studentCookie
+    Assert-Status $representativeDetail 200 'representative retains student class access'
+    Assert-True ($representativeDetail.Json.permissions -contains 'class.discussion.moderate' -and $representativeDetail.Json.permissions -notcontains 'class.grade.write') 'representative can moderate discussion without grading permission'
+    Assert-Status (Invoke-Api -Method DELETE -Path "$staffPath/$($grantRepresentative.Json.id)" -Cookie $otherTeacherCookie -Origin $script:AllowedOrigin) 200 'collaborating teacher can revoke representative'
+    $ownerGrant = Invoke-Api -Method POST -Path $staffPath -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; kind = 'representative' }
+    Assert-Status $ownerGrant 200 'class owner can appoint representative'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; role = 'student'; status = 'removed' }) 200 'teacher removes representative from student roster'
+    $staffAfterRemoval = Invoke-Api -Method GET -Path $staffPath -Cookie $teacherCookie
+    Assert-Status $staffAfterRemoval 200 'teacher can read updated staff roster'
+    Assert-True (@($staffAfterRemoval.Json.items | Where-Object id -eq $ownerGrant.Json.id).Count -eq 0) 'departing student loses representative authorization'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $studentName; role = 'student'; status = 'active' }) 200 'teacher restores student membership'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/classes/$classAId/members" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ username = $otherTeacherName; role = 'teacher'; status = 'removed' }) 200 'owner removes collaborating teacher'
+    Assert-Status (Invoke-Api -Method GET -Path $staffPath -Cookie $otherTeacherCookie) 403 'removed teacher loses staff management'
     $createdClass = Invoke-Api -Method POST -Path '/api/v1/classes' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ name = "it-created-$suffix"; description = 'Temporary integration class' }
     Assert-Status $createdClass 201 'teacher can create a class'
     $createdClassId = [string]$createdClass.Json.id
