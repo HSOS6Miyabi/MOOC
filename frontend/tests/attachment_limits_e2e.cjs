@@ -128,11 +128,12 @@ async function main(){
    const attachedVideo=composer.locator('.discussion-video-attachment a');
    await attachedVideo.waitFor({timeout:120000});
    const attachedUrl=await attachedVideo.getAttribute('href');
-   const attached=await student.request.get(attachedUrl+'/metadata');
+   assert(attachedUrl,'video attachment must have a source URL');
+    const attached=await student.request.get(new URL(attachedUrl+'/metadata',student.url()).href);
    assert.equal(attached.status(),200);
    const optimized=await attached.json();
    if(optimized.id!==uploadedVideo){
-    const original=await student.request.get('/api/v1/assets/'+uploadedVideo+'/metadata');
+    const original=await student.request.get(new URL('/api/v1/assets/'+uploadedVideo+'/metadata',student.url()).href);
     assert.equal(original.status(),200);
     assert.equal(optimized.metadata.source_asset_id,uploadedVideo);
     assert(optimized.size<(await original.json()).size,'compressed video must be smaller than the source');
