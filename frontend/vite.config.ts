@@ -55,7 +55,14 @@ function mediaRuntime(){
 export default defineConfig(({mode})=>{
   const env=loadEnv(mode,'.','SMARTCOURSE_');
   return {
-    plugins:[react(),tailwindcss(),mediaRuntime()],
+    plugins:[react(),tailwindcss(),mediaRuntime(),{
+      name:'dev-html-utf8',
+      apply:'serve',
+      transformIndexHtml:{order:'post',handler(html){
+        // Signal UTF-8 before the browser parses Vite's injected scripts.
+        return html.startsWith('\uFEFF')?html:'\uFEFF'+html;
+      }}
+    }],
     optimizeDeps:{exclude:['@ffmpeg/ffmpeg','@jsquash/avif']},
     worker:{format:'es'},
     build:{rollupOptions:{input:{main:fileURLToPath(new URL('./index.html',import.meta.url)),encoding:fileURLToPath(new URL('./encoding.html',import.meta.url))}}},
