@@ -125,9 +125,19 @@ async function main(){
    await picker.setInputFiles([png,{name:filename,mimeType:'text/plain',buffer:Buffer.alloc(512,65)},{name:'discussion-video.webm',mimeType:'video/webm',buffer:fs.readFileSync(video)}]);
    const pendingVideo=composer.locator('.pending-image').filter({hasText:'discussion-video.webm'});
    await pendingVideo.getByRole('button',{name:'重试',exact:true}).click({timeout:120000});
-   const attachedVideo=composer.locator('a').filter({hasText:'discussion-video.webm'});
+   const attachedVideo=composer.locator('.discussion-video-attachment a');
    await attachedVideo.waitFor({timeout:120000});
-   assert.equal(await attachedVideo.getAttribute('href'),'/api/v1/assets/'+uploadedVideo);
+   const attachedUrl=await attachedVideo.getAttribute('href');
+   assert(attachedUrl,'video attachment must have a source URL');
+    const attached=await student.request.get(new URL(attachedUrl+'/metadata',student.url()).href);
+   assert.equal(attached.status(),200);
+   const optimized=await attached.json();
+   if(optimized.id!==uploadedVideo){
+    const original=await student.request.get(new URL('/api/v1/assets/'+uploadedVideo+'/metadata',student.url()).href);
+    assert.equal(original.status(),200);
+    assert.equal(optimized.metadata.source_asset_id,uploadedVideo);
+    assert(optimized.size<(await original.json()).size,'compressed video must be smaller than the source');
+   }else assert.equal(attachedUrl,'/api/v1/assets/'+uploadedVideo);
   }finally{await student.unroute(metadataRoute,interruptStatus);}
   await composer.locator('img[alt="待发布图片"]').waitFor({timeout:120000});
   await composer.locator('a').filter({hasText:filename}).waitFor({timeout:120000});

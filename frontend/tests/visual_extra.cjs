@@ -412,6 +412,10 @@ async function main(){
   await videoInput.setInputFiles(video);
   check('selecting a supported video clears the previous error',await upload.getByText('请选择 MP4、WebM 或 MOV 格式的视频文件。',{exact:true}).count()===0);
   await upload.locator('select[aria-label="编码器"] option[value="libvpx-vp9"]').waitFor({state:'attached',timeout:60000});
+  const availableEncoders=await upload.getByLabel('编码器').locator('option').evaluateAll(options=>options.map(option=>option.value));
+  const defaultEncoder=['hevc_nvenc','libx265','libvpx-vp9','libx264','h264_nvenc'].find(encoder=>availableEncoders.includes(encoder));
+  check('server encoding defaults to the preferred available encoder',await upload.getByLabel('编码器').inputValue()===defaultEncoder);
+  await upload.getByLabel('编码器').selectOption('libvpx-vp9');
   const crfInput=upload.getByLabel('CRF 质量参数');
   await crfInput.fill('64');
   check('invalid encoding parameters disable trial and upload',await upload.getByRole('button',{name:'试编码前 10 秒'}).isDisabled()&&await upload.getByRole('button',{name:'上传视频',exact:true}).isDisabled());

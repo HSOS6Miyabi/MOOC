@@ -1,3 +1,4 @@
+import AdaptiveVideo from '../components/AdaptiveVideo';
 import {UserIdentity} from '../components/UserAvatar';
 import {useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {NavigationGuardContext} from '../lib/navigationGuard';
@@ -22,7 +23,7 @@ function QuestionAttachments({attemptId,attachments}:{attemptId:string;attachmen
   return <div className="question-attachment" key={attachment.id}>
    {String(attachment.media_type||'').startsWith('image/')
     ?<img src={url} alt={attachment.name||'题目图片'} loading="lazy"/>
-    :<span className="attachment-icon" aria-hidden="true">📎</span>}
+    :String(attachment.media_type||'').startsWith('video/')?<AdaptiveVideo className="discussion-video" controls playsInline preload="metadata" crossOrigin="anonymous" src={url} codec={attachment.codec}/>:<span className="attachment-icon" aria-hidden="true">📎</span>}
    <div><strong>{attachment.name||'题目附件'}</strong><small>{attachment.media_type||'文件'}</small></div>
    <a className="text-button" href={attachment.preview_ready?preview:url} target="_blank" rel="noreferrer">{attachment.preview_ready?'预览':'打开'}</a>
   </div>;

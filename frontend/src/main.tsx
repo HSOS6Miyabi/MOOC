@@ -1,3 +1,4 @@
+import {installEmbeddedVideoPlayback} from './lib/adaptiveVideoPlayback';
 import {allows,useModuleFeatures} from './lib/features';
 import {UserIdentity,CurrentAvatarContext} from './components/UserAvatar';
 import type {Profile} from './components/ProfileForm';
@@ -328,5 +329,7 @@ function App(){
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }
 globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
+const stopEmbeddedVideoPlayback=installEmbeddedVideoPlayback(document.getElementById('root')!);
+import.meta.hot?.dispose(stopEmbeddedVideoPlayback);
 const router=createBrowserRouter([{path:'*',element:<App/>}]);
 globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router}/></QueryClientProvider></React.StrictMode>);

@@ -12,7 +12,7 @@ window.addEventListener('message',event=>{
     return;
   }
   started=true;
-  const {file,crf,effort,sampleSeconds}=event.data;
+  const {file,crf,effort,sampleSeconds,purpose}=event.data;
   if(!(file instanceof File)){
     port.postMessage({type:'error',message:'视频文件无效'});
     port.close();
@@ -28,7 +28,7 @@ window.addEventListener('message',event=>{
   if(status)status.textContent='正在编码视频…';
   void encodeVideo(file,crf,effort,
     value=>port.postMessage({type:'progress',value}),controller.signal,
-    message=>port.postMessage({type:'log',message}),sampleSeconds
+    message=>port.postMessage({type:'log',message}),sampleSeconds,purpose==='hevc-playback'?'hevc-playback':undefined
   ).then(output=>{
     if(status)status.textContent='编码完成。';
     port.postMessage({type:'complete',file:output});

@@ -413,6 +413,9 @@ pub(crate) async fn capabilities() -> Value {
         if list.contains("libx264") {
             encoders.push("libx264");
         }
+        if list.contains("libx265") {
+            encoders.push("libx265");
+        }
         if Command::new("nvidia-smi")
             .args(["--query-gpu=name", "--format=csv,noheader"])
             .kill_on_drop(true)

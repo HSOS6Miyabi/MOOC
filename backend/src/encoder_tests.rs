@@ -90,6 +90,20 @@ fn video_arguments_provide_expected_defaults_for_each_format() {
     assert!(contains_pair(&x264, "-c:a", "aac"));
     assert!(contains_pair(&x264, "-movflags", "+faststart"));
 
+    let x265 = video_arguments(&json!({"encoder":"libx265"})).expect("x265 defaults are valid");
+    assert!(contains_pair(&x265, "-c:v", "libx265"));
+    assert!(contains_pair(&x265, "-crf", "23"));
+    assert!(contains_pair(&x265, "-preset", "medium"));
+    assert!(contains_pair(&x265, "-pix_fmt", "yuv420p"));
+    assert!(contains_pair(&x265, "-tag:v", "hvc1"));
+    assert!(contains_pair(&x265, "-c:a", "aac"));
+
+    let hevc_nvenc =
+        video_arguments(&json!({"encoder":"hevc_nvenc"})).expect("HEVC NVENC defaults are valid");
+    assert!(contains_pair(&hevc_nvenc, "-c:v", "hevc_nvenc"));
+    assert!(contains_pair(&hevc_nvenc, "-tag:v", "hvc1"));
+    assert!(contains_pair(&hevc_nvenc, "-pix_fmt", "yuv420p"));
+
     let nvenc =
         video_arguments(&json!({"encoder":"h264_nvenc"})).expect("NVENC defaults are valid");
     assert!(contains_pair(&nvenc, "-c:v", "h264_nvenc"));
@@ -129,6 +143,9 @@ fn video_arguments_accept_encoder_boundaries_and_reject_out_of_range_values() {
     }
     assert!(video_arguments(&json!({"encoder":"libx264","crf":52})).is_err());
     assert!(video_arguments(&json!({"encoder":"libx264","preset":"p6"})).is_err());
+    assert!(video_arguments(&json!({"encoder":"libx265","crf":51})).is_ok());
+    assert!(video_arguments(&json!({"encoder":"libx265","crf":52})).is_err());
+    assert!(video_arguments(&json!({"encoder":"libx265","preset":"p6"})).is_err());
 
     for (cq, preset) in [(0, "p1"), (51, "p7")] {
         assert!(video_arguments(&json!({"encoder":"hevc_nvenc","cq":cq,"preset":preset})).is_ok());

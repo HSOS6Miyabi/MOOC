@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {fitAvif,compressImage} from '../src/lib/mediaCompression.ts';
-import {parseEncodingTemplates,supportedVideoFilename,validEncodingParameters} from '../src/lib/videoEncodingPreferences.ts';
+import {parseEncodingTemplates,supportedVideoFilename,validEncodingParameters,preferredServerEncoder} from '../src/lib/videoEncodingPreferences.ts';
 
 function encoder(){
  let width=1000,height=1000;
@@ -107,4 +107,14 @@ test('compliant AVIF files reuse the input without creating a canvas',async t=>{
  assert.equal(await compressImage(file,1024),file);
  assert.equal(closed,1);
  assert.equal(allocated,0);
+});
+
+test('server encoding defaults to HEVC with CPU fallback',()=>{
+ assert.equal(preferredServerEncoder(['libvpx-vp9','libx264','libx265']),'libx265');
+ assert.equal(preferredServerEncoder(['libx265','hevc_nvenc']),'hevc_nvenc');
+ assert.equal(preferredServerEncoder(['libx264']),'libx264');
+ assert.equal(preferredServerEncoder([]),undefined);
+ const cpu={method:'server',encoder:'libx265',crf:24,effort:2,cq:20,x264Preset:'medium',nvencPreset:'p6'};
+ assert.equal(validEncodingParameters(cpu),true);
+ assert.equal(validEncodingParameters({...cpu,crf:52}),false);
 });

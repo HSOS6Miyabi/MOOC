@@ -47,6 +47,11 @@ pub fn video_arguments(options: &serde_json::Value) -> anyhow::Result<Vec<String
             preset: options["preset"].as_str().unwrap_or("medium").into(),
         }
         .arguments()?,
+        "libx265" => H264Options {
+            crf: number("crf", 23, 51)?,
+            preset: options["preset"].as_str().unwrap_or("medium").into(),
+        }
+        .hevc_arguments()?,
         "h264_nvenc" | "hevc_nvenc" => {
             let preset = options["preset"].as_str().unwrap_or("p6");
             anyhow::ensure!(
@@ -72,6 +77,14 @@ pub fn video_arguments(options: &serde_json::Value) -> anyhow::Result<Vec<String
         }
         _ => anyhow::bail!("invalid encoder"),
     };
+    if encoder == "hevc_nvenc" {
+        arguments.extend([
+            "-tag:v".into(),
+            "hvc1".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ]);
+    }
     if !options["sample_seconds"].is_null() {
         let seconds = number("sample_seconds", 10, 60)?;
         anyhow::ensure!(seconds > 0, "invalid sample duration");
@@ -130,14 +143,22 @@ impl Default for H264Options {
     }
 }
 impl H264Options {
+    pub fn hevc_arguments(&self) -> anyhow::Result<Vec<String>> {
+        self.arguments_for("libx265")
+    }
+
     pub fn arguments(&self) -> anyhow::Result<Vec<String>> {
+        self.arguments_for("libx264")
+    }
+
+    fn arguments_for(&self, encoder: &str) -> anyhow::Result<Vec<String>> {
         anyhow::ensure!(
             self.crf <= 51 && valid_x264_preset(&self.preset),
-            "invalid H.264 settings"
+            "invalid CPU video encoding settings"
         );
-        Ok(vec![
+        let mut arguments = vec![
             "-c:v".to_string(),
-            "libx264".to_string(),
+            encoder.to_string(),
             "-preset".to_string(),
             self.preset.clone(),
             "-crf".to_string(),
@@ -148,7 +169,11 @@ impl H264Options {
             "aac".to_string(),
             "-movflags".to_string(),
             "+faststart".to_string(),
-        ])
+        ];
+        if encoder == "libx265" {
+            arguments.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+        }
+        Ok(arguments)
     }
 }
 
@@ -176,6 +201,27 @@ mod tests {
         assert!(!arguments.iter().any(|arg| arg == "-r"));
         assert!(!arguments.iter().any(|arg| arg == "-vf"));
         assert!(!arguments.iter().any(|arg| arg.contains("scale")));
+    }
+
+    #[test]
+    fn hevc_cpu_uses_hvc1_and_aac() {
+        let arguments = H264Options::default().hevc_arguments().unwrap();
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-c:v" && pair[1] == "libx265")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-tag:v" && pair[1] == "hvc1")
+        );
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair[0] == "-c:a" && pair[1] == "aac")
+        );
+        assert!(!arguments.iter().any(|arg| arg == "-r" || arg == "-vf"));
     }
 
     #[test]

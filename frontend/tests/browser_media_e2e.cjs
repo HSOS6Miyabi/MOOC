@@ -90,6 +90,7 @@ async function main() {
     path.resolve(__dirname, '..', '..', '.local', 'browser-media-e2e.json');
   const inputPath = path.join(os.tmpdir(), 'smartcourse-browser-media-' + process.pid + '.mp4');
   const outputPath = path.join(os.tmpdir(), 'smartcourse-browser-media-' + process.pid + '.webm');
+  const hevcPath = path.join(os.tmpdir(), 'smartcourse-browser-hevc-' + process.pid + '.mp4');
   const result = { origin, assertions: [], browser: {}, upload: {}, encoding: {} };
   const check = (name, condition, details) => {
     result.assertions.push({ name, passed: Boolean(condition), details: details ?? null });
@@ -270,6 +271,34 @@ async function main() {
       encoded.playback.width === 96 && encoded.playback.height === 54 && encoded.playback.playSucceeded,
       encoded.playback);
 
+    execFileSync('ffmpeg', ['-hide_banner','-loglevel','error','-y','-i',inputPath,'-c:v','libx265','-preset','ultrafast','-pix_fmt','yuv420p','-tag:v','hvc1','-c:a','aac','-movflags','+faststart',hevcPath], {stdio:'pipe'});
+    const hevcPlayback = await page.evaluate(async payload => {
+      const {attachAdaptivePlayback}=await import('/src/lib/adaptiveVideoPlayback.ts');
+      const video=document.createElement('video');
+      video.muted=true;video.playsInline=true;video.dataset.adaptiveVideo='true';document.body.append(video);
+      const source=URL.createObjectURL(new Blob([Uint8Array.from(atob(payload),char=>char.charCodeAt(0))],{type:'video/mp4'}));
+      const logs=[],originalInfo=console.info;
+      console.info=(...args)=>{if(args[0]==='[video playback]')logs.push(args[1]);originalInfo.apply(console,args);};
+      let dispose,timeout;
+      try {
+        const ready=new Promise((resolve,reject)=>{
+          timeout=setTimeout(()=>reject(new Error('HEVC software playback timed out')),180000);
+          video.addEventListener('loadeddata',()=>{if(video.src!==source&&logs.some(log=>log.decoder==='wasm-ffmpeg-software'&&log.state==='ready'))resolve();});
+          dispose=attachAdaptivePlayback(video,source,{onFailure:()=>reject(new Error('HEVC software playback failed'))});
+          Object.defineProperty(video,'error',{configurable:true,get:()=>({code:4})});
+          video.dispatchEvent(new Event('error'));
+          delete video.error;
+        });
+        await ready;
+        await video.play();
+        await new Promise(resolve=>setTimeout(resolve,250));
+        return {width:video.videoWidth,height:video.videoHeight,time:video.currentTime,logs};
+      } finally {
+        clearTimeout(timeout);dispose?.();video.remove();URL.revokeObjectURL(source);console.info=originalInfo;
+      }
+    }, fs.readFileSync(hevcPath).toString('base64'));
+    check('unsupported HEVC is software decoded in the browser and played locally',hevcPlayback.width===96&&hevcPlayback.height===54&&hevcPlayback.time>0&&hevcPlayback.logs.some(log=>log.codec==='hevc'&&log.decoder==='wasm-ffmpeg-software'&&log.state==='ready'&&log.playbackCodec==='vp9')&&await page.locator('iframe[data-smartcourse-encoding]').count()===0,hevcPlayback);
+
     const cancelledEncoding = await page.evaluate(async payload => {
       const { encodeVideoInWorkspace } = await import('/src/lib/browserEncodingClient.ts');
       const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));
@@ -328,7 +357,7 @@ async function main() {
       };
       let firstCancelled = false;
       try {
-        await upload(chunkedFile, false, () => {}, firstController.signal);
+        await upload(chunkedFile, false, () => {}, firstController.signal, undefined, undefined, undefined, false);
       } catch {
         firstCancelled = firstController.signal.aborted;
       } finally {
@@ -343,7 +372,7 @@ async function main() {
       };
       let completed;
       try {
-        completed = await upload(chunkedFile, false, () => {}, new AbortController().signal);
+        completed = await upload(chunkedFile, false, () => {}, new AbortController().signal, undefined, undefined, undefined, false);
       } finally {
         globalThis.fetch = originalFetch;
       }
@@ -399,7 +428,7 @@ async function main() {
     await context.close();
   } finally {
     await browser.close();
-    for (const file of [inputPath, outputPath]) {
+    for (const file of [inputPath, outputPath, hevcPath]) {
       try { fs.unlinkSync(file); } catch {}
     }
   }

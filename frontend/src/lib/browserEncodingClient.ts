@@ -4,7 +4,7 @@
  */
 export async function encodeVideoInWorkspace(
   file:File,crf:number,effort:number,onProgress:(value:number)=>void,
-  signal:AbortSignal,onLog?:(message:string)=>void,sampleSeconds?:number
+  signal:AbortSignal,onLog?:(message:string)=>void,sampleSeconds?:number,purpose?:'hevc-playback'
 ):Promise<File>{
   if(signal.aborted)throw new Error('编码已取消');
   if(!globalThis.crossOriginIsolated||typeof SharedArrayBuffer==='undefined'){
@@ -66,7 +66,7 @@ export async function encodeVideoInWorkspace(
       try{
         if(!frame.contentWindow)throw new Error('编码工作页不可用');
         frame.contentWindow.postMessage({
-          type:'smartcourse-encoding-start',file,crf,effort,sampleSeconds
+          type:'smartcourse-encoding-start',file,crf,effort,sampleSeconds,purpose
         },location.origin,[channel.port2]);
       }catch(error){
         finish(error instanceof Error?error:new Error('无法启动编码工作页'));

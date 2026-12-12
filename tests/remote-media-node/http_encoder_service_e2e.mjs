@@ -188,8 +188,8 @@ async function main() {
 
   const capabilities = await request('/v1/capabilities');
   const encoders = capabilities.json?.encoders || [];
-  check('authenticated capability endpoint reports four encoders',
-    capabilities.status === 200 && ['libvpx-vp9', 'libx264', 'h264_nvenc', 'hevc_nvenc'].every(encoder => encoders.includes(encoder)),
+  check('authenticated capability endpoint reports supported encoders',
+    capabilities.status === 200 && ['libvpx-vp9', 'libx264', 'libx265', 'h264_nvenc', 'hevc_nvenc'].every(encoder => encoders.includes(encoder)),
     { status: capabilities.status, encoders });
   check('HTTP encoder can see all four GPUs', capabilities.status === 200 && capabilities.json?.gpu_count === 4,
     { status: capabilities.status, gpuCount: capabilities.json?.gpu_count });
@@ -253,6 +253,7 @@ async function main() {
   check('downloaded HTTP result fully decodes', true, { outputPath });
   result.jobs.primary = { id, status: completed.json.status, bytes: download.bytes.length, outputPath, probe, decoded: true, expectedRecycleDirectory: `encoder-job-${id}` };
 
+  await encodeCodec('libx265', { encoder: 'libx265', crf: 23, preset: 'medium' }, 'hevc', 'aac', 'video/mp4', 'mp4');
   await encodeCodec('h264_nvenc', { encoder: 'h264_nvenc', cq: 22, preset: 'p6' }, 'h264', 'aac', 'video/mp4', 'mp4');
   await encodeCodec('hevc_nvenc', { encoder: 'hevc_nvenc', cq: 22, preset: 'p6' }, 'hevc', 'aac', 'video/mp4', 'mp4');
   await encodeCodec('libvpx-vp9', { encoder: 'libvpx-vp9', crf: 24, cpu_used: 2 }, 'vp9', 'opus', 'video/webm', 'webm');

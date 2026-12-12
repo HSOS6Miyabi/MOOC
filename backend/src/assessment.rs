@@ -447,7 +447,7 @@ async fn normalize_attachments(
         return Ok(());
     }
     let ids: Vec<Uuid> = ids.into_iter().collect();
-    let rows = sqlx::query("SELECT id,owner_id,name,media_type,size,state,recycle_at,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
+    let rows = sqlx::query("SELECT id,owner_id,name,media_type,size,state,recycle_at,metadata->>'codec' AS codec,(preview_path IS NOT NULL OR media_type='application/pdf') AS preview_ready FROM assets WHERE id=ANY($1)")
         .bind(&ids).fetch_all(&app.db).await?;
     let rows: BTreeMap<Uuid, _> = rows.into_iter().map(|row| (row.get("id"), row)).collect();
     let foreign: Vec<String> = if user.platform_role == "admin" {
@@ -521,6 +521,9 @@ async fn normalize_attachments(
                 "size": row.get::<i64, _>("size"),
                 "preview_ready": row.get::<bool, _>("preview_ready")
             });
+            if row.get::<String, _>("media_type").starts_with("video/") {
+                attachment["codec"] = json!(row.get::<Option<String>, _>("codec"));
+            }
         }
     }
     Ok(())
