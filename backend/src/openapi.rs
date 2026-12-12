@@ -76,6 +76,12 @@ fn build() -> Value {
         ("/classes/{id}", "get", "Classrooms"),
         ("/classes/{id}/settings", "patch", "Classrooms"),
         ("/classes/{id}/members", "get post", "Classrooms"),
+        ("/classes/{class}/staff-roles", "get post", "Classrooms"),
+        (
+            "/classes/{class}/staff-roles/{assignment}",
+            "delete",
+            "Classrooms",
+        ),
         ("/classes/{class}/attendance", "get post", "Attendance"),
         ("/classes/{class}/attendance/summary", "get", "Attendance"),
         (

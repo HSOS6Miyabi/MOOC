@@ -233,6 +233,7 @@ pub fn exposed(path: &str, role: &str) -> bool {
         && path != "/me/profile/email"
         && !path.starts_with("/admin/roles")
         && !path.starts_with("/admin/role-assignments")
+        && !path.contains("/staff-roles")
         && !path.starts_with("/admin/local-accounts")
         && !path.starts_with("/admin/identity-providers")
         && path != "/admin/identity-merge"
