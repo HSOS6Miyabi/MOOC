@@ -1,13 +1,38 @@
-import {effectiveEffort,ReasoningEffortControl,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
+import {effectiveEffort,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
 import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
 import {useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {MessageCircle,Send,X,History} from 'lucide-react';
+import {MessageCircle,ArrowUp,X,History,SquarePen,Sparkles,Quote,Paperclip,Brain,ChevronDown,GraduationCap} from 'lucide-react';
 import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import CodeEditor from './CodeEditor';
 import ConversationHistory from './ConversationHistory';
+
+import './ask-ai.css';
+
+const levels={off:'关闭',low:'低',high:'高',xhigh:'极高'};
+function EffortPicker({options,value,onChange,disabled}:{options:ReasoningEffort[];value:ReasoningEffort;onChange:(v:ReasoningEffort)=>void;disabled:boolean}){
+ const [expanded,setExpanded]=useState(false);
+ const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
+ const index=options.indexOf(value);
+ useEffect(()=>{
+  if(!expanded)return;
+  const dismiss=(event:PointerEvent)=>{if(!root.current?.contains(event.target as Node))setExpanded(false);};
+  document.addEventListener('pointerdown',dismiss);
+  return()=>document.removeEventListener('pointerdown',dismiss);
+ },[expanded]);
+ return <div ref={root} className="ai-level" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setExpanded(false);}} onKeyDown={e=>{
+  if(e.key==='Escape'&&expanded){e.preventDefault();e.stopPropagation();setExpanded(false);trigger.current?.focus();}
+ }}>
+  <button type="button" ref={trigger} aria-label="思考强度" aria-expanded={expanded} disabled={disabled} onClick={()=>setExpanded(!expanded)}><Brain size={16}/>思考 <b>{levels[value]}</b><ChevronDown size={13}/></button>
+  {expanded&&<div className="ai-level-menu">
+   <div><strong>思考强度</strong><button type="button" disabled={index===0} onClick={()=>onChange(options[0])}>恢复默认</button></div>
+   <input type="range" aria-label="调节思考强度" min={0} max={options.length-1} value={index} aria-valuetext={levels[value]} onChange={e=>onChange(options[Number(e.target.value)])}/>
+   <div>{options.map(option=><button key={option} type="button" aria-pressed={option===value} onClick={()=>{onChange(option);setExpanded(false);trigger.current?.focus();}}>{levels[option]}</button>)}</div>
+  </div>}
+ </div>;
+}
 
 type ClassOption={id:string;name:string};
 export default function AskAI({classId:fixedClassId,classOptions,itemId,assessmentId,userId}:{classId?:string;classOptions?:ClassOption[];itemId?:string;assessmentId?:string;userId:string}){
@@ -33,14 +58,14 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    else if(!event.shiftKey&&(document.activeElement===last||!panel.contains(document.activeElement))){event.preventDefault();first.focus();}
   };document.addEventListener('keydown',keydown);return()=>{document.removeEventListener('keydown',keydown);if(mobile)document.body.style.overflow=overflow;};
  },[open,mobile]);
- const [available,setAvailable]=useState(false);
+ const [available,setAvailable]=useState<boolean|null>(null);
  const [configured,setConfigured]=useState(false);
  const [enabled,setEnabled]=useState(true),[assistantName,setAssistantName]=useState('课程 AI 助教'),[welcome,setWelcome]=useState('');
  const [historyAvailable,setHistoryAvailable]=useState(false),[showHistory,setShowHistory]=useState(false),[conversationTitle,setConversationTitle]=useState(''),[conversationContext,setConversationContext]=useState(''),[hasMore,setHasMore]=useState(false),[historyLoading,setHistoryLoading]=useState(false),[olderLoading,setOlderLoading]=useState(false);
  const storageKey=`smartcourse-ai:${userId}:${classId}:${itemId||assessmentId||'class'}`;
  const [conversation,setConversation]=useState<string|null>(null);
  const [messages,setMessages]=useState<any[]>([]);
- const [effort,setEffort]=useState<ReasoningEffort>('off'),[effortOptions,setEffortOptions]=useState<ReasoningEffort[]|undefined>(),[difyMode,setDifyMode]=useState<string|null>(null);
+ const [effort,setEffort]=useState<ReasoningEffort>('off'),[effortOptions,setEffortOptions]=useState<ReasoningEffort[]|undefined>();
  const selectedEffort=effectiveEffort(effort,effortOptions);
  const [text,setText]=useState('');
  const [selectedText,setSelectedText]=useState('');
@@ -49,7 +74,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [showContext,setShowContext]=useState(false);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
- const canAsk=available&&Boolean(classId)&&!historyLoading&&!olderLoading&&!historyBusy;
+ const canAsk=available===true&&Boolean(classId)&&!historyLoading&&!olderLoading&&!historyBusy;
  const hasDraft=!!(text.trim()||selectedText.trim()||errorText.trim()||codeText.trim());
  const draftMessage='尚有未发送的提问或附加内容，是否放弃？';
  const canDiscard=()=>!hasDraft||window.confirm(draftMessage);
@@ -58,12 +83,12 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
 
  useEffect(()=>{
   let active=true;let checkController:AbortController|null=null;
-  setAvailable(false);setHistoryAvailable(false);setEffortOptions(undefined);setDifyMode(null);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');setAvailabilityError('');
+  setAvailable(null);setHistoryAvailable(false);setEffortOptions(undefined);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');setAvailabilityError('');
   const check=()=>{
    checkController?.abort();const controller=new AbortController();checkController=controller;
    void request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,controller.signal).then(value=>{
    if(!active||controller.signal.aborted)return;
-   setAvailabilityError('');setEffortOptions(value.reasoning_efforts);setDifyMode(value.dify_mode??null);setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
+   setAvailabilityError('');setEffortOptions(value.reasoning_efforts);setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
    if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
   }).catch(e=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);setAvailabilityError((e as Error).message||'暂时无法读取助教状态。');}});
   };
@@ -187,21 +212,37 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   }
  }
 
+ const question=useRef<HTMLTextAreaElement>(null);
+ const attachmentCount=[selectedText,errorText,codeText].filter(v=>v.trim()).length;
+ const ready=!!classId&&available&&!availabilityError;
  const docked=mobile&&!!mobileEntry;
  const launch=<button ref={launchRef} type="button" className="ai-toggle" onPointerDown={()=>{capturedSelection.current=window.getSelection()?.toString().trim()||'';}} onClick={()=>{const value=window.getSelection()?.toString().trim();if(value)capturedSelection.current=value;setOpen(true);}} aria-expanded={false} aria-label="问 AI" title="问 AI" aria-haspopup={mobile?'dialog':undefined}><MessageCircle size={20}/><span>问 AI</span></button>;
  return <div className={`ai-widget${open?' ai-open':''}${docked?' ai-docked':''}`}>
-  {open&&<section ref={windowRef} className="ai-window" role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="问 AI">
+  {open&&<section ref={windowRef} className="ai-window ai-chat" role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="问 AI">
    <div className="ai-heading">
-    <div className="ai-heading-title"><strong>{assistantName}</strong><small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>{conversationTitle&&<small className="ai-current-title" title={conversationTitle}>{conversationTitle}</small>}</div>
-    <div className="ai-heading-actions"><button className="icon" aria-label="历史会话" title="历史会话" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading||historyBusy} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button><button ref={closeRef} type="button" className="icon" aria-label="关闭 AI" disabled={historyBusy} onClick={()=>{if(!historyBusyRef.current)setOpen(false);}}><X size={18}/></button></div>
+    <Sparkles size={19} aria-hidden="true"/>
+    <div className="ai-heading-title"><strong>{assistantName}</strong>
+     {classOptions?.length?<select aria-label="辅导教学班" value={classId} disabled={busy||historyLoading||olderLoading||historyBusy} onChange={event=>{if(!historyBusyRef.current&&event.target.value!==classId&&canDiscard())setChosenClass(event.target.value);}}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select>:classId&&<small>{conversationContext||(itemId?'当前课程辅导':assessmentId?'当前作业或实验辅导':'教学班学习辅导')}</small>}
+    </div>
+    <div className="ai-heading-actions">
+     {historyAvailable&&classId&&<>{!showHistory&&<button type="button" className="icon" title="开始新对话" aria-label="开始新对话" disabled={busy||historyLoading||olderLoading||historyBusy} onClick={newConversation}><SquarePen size={18}/></button>}
+     <button className="icon" aria-label="历史会话" title="历史会话" disabled={busy||historyLoading||olderLoading||historyBusy} aria-pressed={showHistory} onClick={()=>setShowHistory(v=>!v)}><History size={19}/></button></>}
+     <button ref={closeRef} type="button" className="icon" title="关闭 AI" aria-label="关闭 AI" disabled={historyBusy} onClick={()=>{if(!historyBusyRef.current)setOpen(false);}}><X size={19}/></button>
+    </div>
    </div>
-   {classOptions&&<div className="ai-class-picker"><label>辅导教学班<select aria-label="辅导教学班" value={classId} disabled={busy||historyLoading||olderLoading||historyBusy} onChange={event=>{if(!historyBusyRef.current&&event.target.value!==classId&&canDiscard())setChosenClass(event.target.value);}}><option value="">请选择教学班</option>{classOptions.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}</select></label></div>}
    {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onBusyChange={onHistoryBusyChange} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){resetConversation(true);setShowHistory(true);}}}/>:<>
    <div className="ai-messages" ref={messageList} aria-live="polite">
     {historyLoading&&<p className="muted" role="status">正在恢复会话…</p>}
     {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
-    {welcome&&<p className="ai-welcome">{welcome}</p>}
-    <p className="ai-intro">可以提问知识点、学习思路或调试方法，也可以附带选中的文本、报错和自己的代码。请独立完成作业，助教会给出提示。</p>
+    {conversationTitle&&<div className="ai-current-title" title={conversationTitle}>{conversationTitle}</div>}
+    {!historyLoading&&!messages.length&&<div className="ai-greeting">
+     <span>{classId?<Sparkles size={26}/>:<GraduationCap size={28}/>}</span>
+     <strong>{!classId?(classOptions?.length?'想聊哪门课？':'还没有加入教学班'):ready?'今天想学什么？':'课程 AI 助教'}</strong>
+     {!classId?<p>{classOptions?.length?'在上方选择教学班，开始提问。':'通过教师分享的邀请链接加入教学班，即可提问。'}</p>:ready&&<>
+      <p>{welcome||'一起梳理知识点、分析报错。遇到作业，我会给你提示，留出独立思考的空间。'}</p>
+      {['举例解释一个知识点','帮我分析报错','给我一点解题提示'].map((label,i)=><button type="button" key={label} onClick={()=>{setText(old=>old||['请举例解释：','我遇到了这个报错：','请只给我思路提示：'][i]);question.current?.focus();}}>{label}</button>)}
+     </>}
+    </div>}
     {messages.map((message,index)=><div key={message.client_id||message.id||index} className={'ai-message '+message.role}>
      <small className="ai-message-identity">{message.role==='user'?<UserIdentity name={identity.name} username={identity.username} assetId={identity.assetId} size={24}/>:<>AI 助教</>}</small>
      {message.role==='assistant'&&<ReasoningDisclosure reasoning={message.reasoning}/>}
@@ -212,27 +253,32 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     <ThinkingStatus active={busy}/>
     <div ref={bottom}/>
    </div>
-   <div className="ai-compose">
+   {classId&&<div className="ai-compose">
     <ErrorMessage message={error}/>
-    {!classId&&<p className="muted">{classOptions?.length?'请选择需要辅导的教学班。':'加入教学班后即可使用课程辅导。'}</p>}
     {classId&&availabilityError&&<div className="ai-availability-error"><ErrorMessage message={availabilityError}/><button type="button" className="secondary" onClick={()=>setCheckRevision(n=>n+1)}>重新连接助教</button></div>}
-    {classId&&!available&&!availabilityError&&<p className="muted">{!enabled?'教师已暂停本教学班的 AI 助教。':configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
-    <div className="section-actions">
-     <button type="button" className="text-button" disabled={!canAsk||busy} onPointerDown={()=>{const selection=window.getSelection();if(selection?.anchorNode&&!windowRef.current?.contains(selection.anchorNode)){const value=selection.toString().trim();if(value)capturedSelection.current=value;}}} onClick={captureSelection}>附带选中文本</button>
-     <button type="button" className="text-button" disabled={!canAsk||busy} onClick={()=>setShowContext(value=>!value)}>{showContext?'收起附加内容':'附加报错或代码'}</button>
-    </div>
-    {(showContext||selectedText)&&<div className="ai-context" aria-label="附加内容">
+    {classId&&!available&&!availabilityError&&<p className="muted">{available===null?'正在连接助教…':!enabled?'教师已暂停本教学班的 AI 助教。':configured?'考试作答期间暂停 AI 辅导。':'机构尚未配置 AI 服务。'}</p>}
+    {ready&&<>
+    {showContext&&<div className="ai-context" aria-label="附加内容">
      <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!canAsk||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
      <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!canAsk||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
      <div className="ai-code-context"><div className="section-actions"><strong>我的代码</strong><small className={codeText.length>30000?'error':'muted'}>{codeText.length} / 30000</small></div><CodeEditor label="我的代码" value={codeText} onChange={setCodeText} height={160} readOnly={!canAsk||busy}/></div>
     </div>}
-    <ReasoningEffortControl value={selectedEffort} options={effortOptions} note={difyMode==='chat'&&effortOptions?.length===1?'思考模式由 Dify 应用配置决定。':undefined} onChange={setEffort} disabled={!canAsk||busy}/>
-    <form onSubmit={e=>{e.preventDefault();void send();}}>
-     <textarea aria-label="向 AI 提问" rows={3} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="你遇到了什么具体问题？"/>
-     <button type="submit" aria-label="发送问题" disabled={!canAsk||busy||!text.trim()||codeText.length>30000}><Send size={17}/></button>
+    <form className="ai-prompt" onSubmit={e=>{e.preventDefault();void send();}}>
+     <textarea ref={question} aria-label="向 AI 提问" rows={2} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="有什么想问的？" onKeyDown={e=>{
+      if(e.key==='Enter'&&!mobile&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();e.currentTarget.form?.requestSubmit();}
+     }}/>
+     <div className="ai-toolbar">
+
+     <button type="button" className="ai-tool" aria-label="附带选中文本" title="附带选中文本" disabled={!canAsk||busy} onPointerDown={()=>{const selection=window.getSelection();if(selection?.anchorNode&&!windowRef.current?.contains(selection.anchorNode)){const value=selection.toString().trim();if(value)capturedSelection.current=value;}}} onClick={captureSelection}><Quote size={17}/></button>
+     <button type="button" className="ai-tool" aria-expanded={showContext} aria-label={showContext?'收起附加内容':'附加报错或代码'} title="附加选文、报错或代码" disabled={!canAsk||busy} onClick={()=>setShowContext(value=>!value)}><Paperclip size={18}/>{attachmentCount>0&&<b>{attachmentCount}</b>}</button>
+
+      {effortOptions&&effortOptions.length>1&&<EffortPicker value={selectedEffort} options={effortOptions} onChange={setEffort} disabled={!canAsk||busy}/>}
+      <button type="submit" aria-label="发送问题" title="发送问题" disabled={!canAsk||busy||!text.trim()||codeText.length>30000}><ArrowUp size={20}/></button>
+     </div>
     </form>
-    <button className="text-button" disabled={!historyAvailable||!classId||busy||historyLoading||olderLoading||historyBusy} onClick={newConversation}>开始新对话</button>
-   </div>
+    {!mobile&&<small className="ai-hint">Enter 发送 · Shift + Enter 换行</small>}
+    </>}
+   </div>}
    </>}
   </section>}
   {!open&&(docked?createPortal(launch,mobileEntry!):launch)}

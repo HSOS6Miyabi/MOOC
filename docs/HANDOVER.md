@@ -1,5 +1,13 @@
 # 交接说明
 
+## 2026-12-12 课程 AI 助教
+
+桌面和手机界面共通过 19 项独立检查。另用独立 PostgreSQL 数据库完成了教师建班、发布答疑和考试、学生通过邀请链接入班、查看答疑、恢复考试、提交答案和查看成绩的浏览器测试。单会话考试中，切换登录会话后需由教师重置作答会话。教师和学生看到的成绩均为 10 分。
+
+在对话顶部切换教学班、查看历史记录或开始新对话。输入框下方可引用所选文字、附加报错和代码。服务提供多个思考强度时，可用滑块或档位按钮选择。桌面端按 Enter 发送，按 Shift + Enter 换行。手机端按回车换行，点击箭头发送。
+
+启动 Vite 后运行 `node frontend/tests/ask_ai_redesign_e2e.cjs`，使用模拟回复检查桌面和手机界面。通过 `SMARTCOURSE_UI_ORIGIN` 指定测试站地址，默认使用 http://localhost:5173。真实课程对话测试位于 `frontend/tests/course_assistant_evaluation.cjs`。
+
 ## 2026-12-12 本地开发站
 
 登录入口为 http://localhost:5173/login 和 http://127.0.0.1:5173/login。请在同一地址完成 Passkey 登记和后续登录。Vite 对启动模块的条件请求返回完整 JavaScript 内容。进入 `frontend` 目录后执行 `node --test tests/dev_entry_responses.test.mjs`，可检查模块响应类型和登录页字符编码。
