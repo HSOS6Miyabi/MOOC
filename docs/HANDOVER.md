@@ -2,6 +2,8 @@
 
 ## 2026-12-12 本地开发站
 
+登录入口为 http://localhost:5173/login 和 http://127.0.0.1:5173/login。请在同一地址完成 Passkey 登记和后续登录。Vite 对启动模块的条件请求返回完整 JavaScript 内容。进入 `frontend` 目录后执行 `node --test tests/dev_entry_responses.test.mjs`，可检查模块响应类型和登录页字符编码。
+
 Vite 开发服务器在 HTML 开头写入 UTF-8 字节顺序标记。Playwright 已验证首页和登录页在应用启动前能正确显示中文，启动后可打开登录表单。本机测试地址为 http://localhost:5173/login，API 监听 127.0.0.1:18300，独立 PostgreSQL 实例监听 127.0.0.1:25432。
 
 ## 2026-12-12 管理员首次登记 MFA

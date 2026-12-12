@@ -56,8 +56,20 @@ export default defineConfig(({mode})=>{
   const env=loadEnv(mode,'.','SMARTCOURSE_');
   return {
     plugins:[react(),tailwindcss(),mediaRuntime(),{
-      name:'dev-html-utf8',
+      name:'dev-entry-responses',
       apply:'serve',
+      configureServer(server){
+        server.middlewares.use((req,res,next)=>{
+          const path=req.url?.split('?')[0]||'';
+          if(path.startsWith('/@')||path.startsWith('/src/')||path==='/browser-capability.js'||req.headers.accept?.includes('text/html')){
+            // A different app may have occupied the same loopback origin.
+            delete req.headers['if-none-match'];
+            delete req.headers['if-modified-since'];
+            res.setHeader('Cache-Control','no-store');
+          }
+          next();
+        });
+      },
       transformIndexHtml:{order:'post',handler(html){
         // Signal UTF-8 before the browser parses Vite's injected scripts.
         return html.startsWith('\uFEFF')?html:'\uFEFF'+html;
