@@ -6,12 +6,15 @@ function start(){
  if(!title||!message)return;
  if(browser.__smartcourseAvifSupport==='unsupported')return;
  if(browser.__smartcourseAvifSupport!=='supported'){
+  title.parentElement?.setAttribute('data-stage','error');
   title.textContent='应用加载失败';
   message.textContent='请检查网络连接并刷新页面。';
   return;
  }
+ title.parentElement?.setAttribute('data-stage','app');
  message.textContent='正在加载应用…';
  void import('./main').catch(()=>{
+  title.parentElement?.setAttribute('data-stage','error');
   title.textContent='应用加载失败';
   message.textContent='请检查网络连接并刷新页面。';
  });

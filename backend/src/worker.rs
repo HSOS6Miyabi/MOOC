@@ -9,6 +9,29 @@ use tokio::{
 use uuid::Uuid;
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut maintenance = tokio::task::JoinSet::new();
+    let result = {
+        let work = run_worker(app, &mut tasks, &mut maintenance);
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            _ = crate::process::shutdown_signal() => Ok(()),
+            result = &mut work => result,
+        }
+    };
+    tasks.abort_all();
+    maintenance.abort_all();
+    while tasks.join_next().await.is_some() {}
+    while maintenance.join_next().await.is_some() {}
+    result
+}
+
+async fn run_worker(
+    app: Arc<App>,
+    tasks: &mut tokio::task::JoinSet<()>,
+    maintenance: &mut tokio::task::JoinSet<()>,
+) -> anyhow::Result<()> {
     let worker = Uuid::new_v4().to_string();
     let role = std::env::var("WORKER_ROLE").unwrap_or("all".into());
     anyhow::ensure!(
@@ -17,16 +40,19 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     );
     let media = role == "media" || role == "all";
     let java = role == "judge" || role == "all";
+    let remote = if media {
+        crate::encoder::Remote::from_env()?
+    } else {
+        None
+    };
     let mut capabilities = if media {
-        capabilities().await
+        execution_capabilities(&app, remote.as_ref()).await
     } else {
         json!({"encoders":[],"documents":false,"probe":false})
     };
     capabilities["java"] = json!(java && crate::judging::available(&app).await);
     let mut capability_checked = std::time::Instant::now();
     let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut maintenance = tokio::task::JoinSet::new();
     if media {
         let task_app = app.clone();
         maintenance.spawn(async move {
@@ -106,6 +132,9 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
         let quality_limit = runtime.number("QUALITY_CONCURRENCY");
         let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
         if capability_checked.elapsed().as_secs() >= 15 {
+            if media {
+                capabilities = execution_capabilities(&app, remote.as_ref()).await;
+            }
             capabilities["java"] = json!(java && crate::judging::available(&app).await);
             capability_checked = std::time::Instant::now();
         }
@@ -163,7 +192,10 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
                 }
             });
         }
-        tokio::select! {_=tokio::signal::ctrl_c()=>{tasks.abort_all();return Ok(());},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>{},_=tasks.join_next(),if !tasks.is_empty()=>{}}
+        tokio::select! {
+            _=tokio::time::sleep(Duration::from_secs(2))=>{},
+            _=tasks.join_next(),if !tasks.is_empty()=>{}
+        }
     }
 }
 
@@ -347,9 +379,29 @@ impl Drop for TemporaryOutput {
     }
 }
 
-async fn capabilities() -> Value {
+async fn execution_capabilities(app: &App, remote: Option<&crate::encoder::Remote>) -> Value {
+    let mut value = capabilities().await;
+    if let Some(remote) = remote {
+        value["transport"] = json!("http");
+        value["encoders"] = match remote.capabilities(&app.http).await {
+            Ok(remote) => remote["encoders"]
+                .as_array()
+                .cloned()
+                .map(Value::Array)
+                .unwrap_or_else(|| json!([])),
+            Err(error) => {
+                tracing::warn!(%error, "HTTP encoder is unavailable");
+                json!([])
+            }
+        };
+    }
+    value
+}
+
+pub(crate) async fn capabilities() -> Value {
     let output = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()))
         .arg("-encoders")
+        .kill_on_drop(true)
         .output()
         .await;
     let mut encoders = Vec::new();
@@ -366,6 +418,7 @@ async fn capabilities() -> Value {
         }
         if Command::new("nvidia-smi")
             .args(["--query-gpu=name", "--format=csv,noheader"])
+            .kill_on_drop(true)
             .output()
             .await
             .is_ok_and(|v| v.status.success())
@@ -379,11 +432,13 @@ async fn capabilities() -> Value {
     }
     let documents = Command::new(std::env::var("LIBREOFFICE_PATH").unwrap_or("libreoffice".into()))
         .arg("--version")
+        .kill_on_drop(true)
         .output()
         .await
         .is_ok_and(|v| v.status.success());
     let probe = Command::new(std::env::var("FFPROBE_PATH").unwrap_or("ffprobe".into()))
         .arg("-version")
+        .kill_on_drop(true)
         .output()
         .await
         .is_ok_and(|v| v.status.success());
@@ -503,11 +558,13 @@ pub(crate) async fn complete_job(
     Ok(())
 }
 
-async fn video_metadata(path: &std::path::Path) -> anyhow::Result<Value> {
+pub(crate) async fn video_metadata(path: &std::path::Path) -> anyhow::Result<Value> {
     let output = Command::new(std::env::var("FFPROBE_PATH").unwrap_or("ffprobe".into()))
         .args([
             "-v",
             "error",
+            "-protocol_whitelist",
+            "file,pipe",
             "-select_streams",
             "v:0",
             "-show_entries",
@@ -670,113 +727,83 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     let webm = encoder == "libvpx-vp9";
     let output = format!("{asset}-{lease}.{}", if webm { "webm" } else { "mp4" });
     let mut temporary = TemporaryOutput::new(app.storage.local_path(&output)?, false);
-    let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
-    command
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(input.path())
-        .args(["-map", "0:v:0", "-map", "0:a:0?"]);
-    if webm {
-        let arguments = crate::media::Vp9Options {
-            crf: options["crf"].as_u64().unwrap_or(24) as u8,
-            cpu_used: options["cpu_used"].as_u64().unwrap_or(2) as u8,
-        }
-        .arguments()?;
-        command.args(arguments);
-    } else if ["libx264", "libx265"].contains(&encoder) {
-        let cpu = crate::media::H264Options {
-            crf: options["crf"].as_u64().unwrap_or(23) as u8,
-            preset: options["preset"].as_str().unwrap_or("medium").to_string(),
-        };
-        command.args(if encoder == "libx265" {
-            cpu.hevc_arguments()?
-        } else {
-            cpu.arguments()?
-        });
+    if let Some(remote) = crate::encoder::Remote::from_env()? {
+        remote
+            .encode(
+                app,
+                id,
+                lease,
+                options,
+                input.path(),
+                &app.storage.local_path(&output)?,
+            )
+            .await?;
     } else {
-        anyhow::ensure!(
-            ["h264_nvenc", "hevc_nvenc"].contains(&encoder),
-            "invalid encoder"
-        );
-        let preset = options["preset"].as_str().unwrap_or("p6");
-        anyhow::ensure!(
-            ["p1", "p2", "p3", "p4", "p5", "p6", "p7"].contains(&preset),
-            "invalid preset"
-        );
-        let quality = options["cq"].as_u64().unwrap_or(20);
-        anyhow::ensure!(quality <= 51, "invalid quality");
-        command.args([
-            "-c:v",
-            encoder,
-            "-preset",
-            preset,
-            "-rc",
-            "vbr",
-            "-cq",
-            &quality.to_string(),
-            "-b:v",
-            "0",
-            "-c:a",
-            "aac",
-            "-movflags",
-            "+faststart",
-        ]);
-        if encoder == "hevc_nvenc" {
-            command.args(["-tag:v", "hvc1", "-pix_fmt", "yuv420p"]);
-        }
-    }
-    if let Some(seconds) = sample_seconds {
-        command.arg("-t").arg(seconds.to_string());
-    }
-    command
-        .args(["-progress", "pipe:1", "-nostats"])
-        .arg(app.storage.local_path(&output)?)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    crate::process::isolate(&mut command);
-    let mut child = command.spawn()?;
-    let mut group = crate::process::ProcessGroup::new(child.id());
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("missing stderr"))?;
-    let error_task = tokio::spawn(async move {
-        let mut reader = BufReader::new(stderr).lines();
-        let mut last = String::new();
-        while let Ok(Some(line)) = reader.next_line().await {
-            last = line.chars().take(2000).collect();
-        }
-        last
-    });
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
-    let mut lines = BufReader::new(stdout).lines();
-    let mut last_check = std::time::Instant::now();
-    while let Some(line) = lines.next_line().await? {
-        if duration > 0.0 {
-            if let Some(time) = line
-                .strip_prefix("out_time_us=")
-                .and_then(|s| s.parse::<f64>().ok())
-            {
-                let progress = (time / 1_000_000.0 / progress_duration).clamp(0.0, 0.99) as f32;
-                sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(progress).execute(&app.db).await?;
+        let mut command = Command::new(std::env::var("FFMPEG_PATH").unwrap_or("ffmpeg".into()));
+        command
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-i",
+            ])
+            .arg(input.path())
+            .args(["-map", "0:v:0", "-map", "0:a:0?"]);
+        command.args(crate::media::video_arguments(options)?);
+        command
+            .args(["-progress", "pipe:1", "-nostats"])
+            .arg(app.storage.local_path(&output)?)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        crate::process::isolate(&mut command);
+        let mut child = command.spawn()?;
+        let mut group = crate::process::ProcessGroup::new(child.id());
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("missing stderr"))?;
+        let error_task = tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            let mut last = String::new();
+            while let Ok(Some(line)) = reader.next_line().await {
+                last = line.chars().take(2000).collect();
+            }
+            last
+        });
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
+        let mut lines = BufReader::new(stdout).lines();
+        let mut last_check = std::time::Instant::now();
+        while let Some(line) = lines.next_line().await? {
+            if duration > 0.0 {
+                if let Some(time) = line
+                    .strip_prefix("out_time_us=")
+                    .and_then(|s| s.parse::<f64>().ok())
+                {
+                    let progress = (time / 1_000_000.0 / progress_duration).clamp(0.0, 0.99) as f32;
+                    sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(progress).execute(&app.db).await?;
+                }
+            }
+            if last_check.elapsed().as_secs() >= 2 {
+                last_check = std::time::Instant::now();
+                let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')").bind(id).bind(lease).fetch_one(&app.db).await?;
+                if !active {
+                    child.kill().await?;
+                    anyhow::bail!("任务已取消");
+                }
             }
         }
-        if last_check.elapsed().as_secs() >= 2 {
-            last_check = std::time::Instant::now();
-            let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')").bind(id).bind(lease).fetch_one(&app.db).await?;
-            if !active {
-                child.kill().await?;
-                anyhow::bail!("任务已取消");
-            }
-        }
+        let status = child.wait().await?;
+        group.disarm();
+        let errors = error_task.await.unwrap_or_default();
+        anyhow::ensure!(status.success(), "视频编码失败：{errors}");
     }
-    let status = child.wait().await?;
-    group.disarm();
-    let errors = error_task.await.unwrap_or_default();
-    anyhow::ensure!(status.success(), "视频编码失败：{errors}");
     let size = app.storage.metadata(&output).await?.len();
     anyhow::ensure!(size > 0, "编码结果为空");
     let metadata = video_metadata(&app.storage.local_path(&output)?).await?;

@@ -183,10 +183,10 @@ fn mask128(prefix: u8) -> u128 {
 }
 
 fn cors(app: &App, headers: &HeaderMap) -> Result<HeaderMap> {
-    let origin = app.public_url.trim_end_matches('/');
-    if headers.get("origin").and_then(|v| v.to_str().ok()) != Some(origin) {
-        return Err(forbidden());
-    }
+    let origin = app
+        .allowed_origins
+        .browser_origin(headers)
+        .ok_or_else(forbidden)?;
     let mut response = HeaderMap::new();
     response.insert(
         "access-control-allow-origin",

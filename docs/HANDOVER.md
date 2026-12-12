@@ -1,10 +1,52 @@
 # 交接说明
 
+## 2026-12-12 工作区与头像交互
+
+头像裁剪支持滚轮缩放、双指捏合和单指拖动。侧栏账号与手机顶部账号可进入个人中心。工作区随视口宽度伸展，图表网格中的面板保持顶部对齐。Playwright 的 26 项检查及 TypeScript 检查通过，覆盖 1920、2560 像素桌面视口和手机视口。
+
+## 2026-12-12 账号信息排版
+
+侧栏账号区与个人资料摘要的姓名行高为 1.4，账号说明行高为 1.5，两行间距为 4 像素。桌面与手机共通过 34 项检查，覆盖不同头像尺寸、长文本省略和容器溢出。
+
+## 2026-12-12 启动页
+
+启动页使用 `/favicon.svg` 和阶段进度条。浏览器兼容性检查、加载应用和准备教学空间分别对应三个进度位置。加载失败时显示错误说明并隐藏进度条。启动 Vite 后运行 `node frontend/tests/browser_startup_flow_e2e.cjs`，可检查桌面浅色、手机深色和加载失败三种状态。
+
+## 2026-12-12 课程 AI 助教
+
+桌面和手机界面共通过 19 项独立检查。另用独立 PostgreSQL 数据库完成了教师建班、发布答疑和考试、学生通过邀请链接入班、查看答疑、恢复考试、提交答案和查看成绩的浏览器测试。单会话考试中，切换登录会话后需由教师重置作答会话。教师和学生看到的成绩均为 10 分。
+
+在对话顶部切换教学班、查看历史记录或开始新对话。输入框下方可引用所选文字、附加报错和代码。服务提供多个思考强度时，可用滑块或档位按钮选择。桌面端按 Enter 发送，按 Shift + Enter 换行。手机端按回车换行，点击箭头发送。
+
+启动 Vite 后运行 `node frontend/tests/ask_ai_redesign_e2e.cjs`，使用模拟回复检查桌面和手机界面。通过 `SMARTCOURSE_UI_ORIGIN` 指定测试站地址，默认使用 http://localhost:5173。真实课程对话测试位于 `frontend/tests/course_assistant_evaluation.cjs`。
+
+## 2026-12-12 本地开发站
+
+登录入口为 http://localhost:5173/login 和 http://127.0.0.1:5173/login。请在同一地址完成 Passkey 登记和后续登录。Vite 对启动模块的条件请求返回完整 JavaScript 内容。进入 `frontend` 目录后执行 `node --test tests/dev_entry_responses.test.mjs`，可检查模块响应类型和登录页字符编码。
+
+Vite 开发服务器在 HTML 开头写入 UTF-8 字节顺序标记。Playwright 已验证首页和登录页在应用启动前能正确显示中文，启动后可打开登录表单。本机测试地址为 http://localhost:5173/login，API 监听 127.0.0.1:18300，独立 PostgreSQL 实例监听 127.0.0.1:25432。
+
+## 2026-12-12 管理员首次登记 MFA
+
+本地测试站和主站的部署配置均采用 `ADMIN_MFA_REQUIRED=false`。未登记认证方式的管理员可以直接登录。已登记的账号仍须验证。要恢复按站点地址自动选择的策略，请设为 `auto` 并重新启动本地进程或重新创建 API 容器。
+
+管理员应通过 HTTPS 域名登录。内网 IP 的 HTTP 页面会提示切换到 HTTPS，并隐藏登记表单。本机开发可使用回环地址。部署管理员需通过安全渠道单独提供 `MFA_ADMIN_ENROLLMENT_TOKEN`，该密钥至少为 32 字节，且须与 `ADMIN_TOKEN` 不同。首次登记时，填写密钥后即可选择当前可用的认证方式，设备名称可留空。
+
 ## 工作目录
 
 所有命令和脚本均以仓库根目录为基准。JavaExpLLM 仅作为只读参考，代码质量审阅、相似度与模型调用均由当前 Rust 服务实现。
 
+## 站点部署（2026-12-11）
+
+访问地址为 `http://192.168.234.198:18300`，主地址 `http://172.25.23.198:18300` 同时可用。来源白名单还包含 `https://sc.nwafu.edu.cn` 和 `https://sc.moenet.top`，供正式域名配置 HTTPS 后使用。`PUBLIC_URL` 继续作为生成链接及 SSO 回调的主地址。
+
+主站目录为 `/home/services/mooc`。API 使用 Compose 项目 `mooc-site`，容器为 `mooc-site-api-1`，配置位于 `.local/site-update/compose.json`，权限为 600。该配置保留环境变量、健康检查、host 网络与 `/home/services/mooc/storage:/data` 绑定，仅增加 `ALLOWED_ORIGINS`；旧容器 `mooc-api-1` 保留并停止。API 镜像为 `kenvix/mooc:sha-9edbb388039c8e179bd1f07095afcbe626f4ce2e`，重启策略为 `unless-stopped`。数据库继续使用既有部署。媒体 Worker 为 `mooc-http-media-worker-1`，镜像为 `kenvix/mooc:sha-2d2e2f027d8d0ef275f0ae24b7db42417a91c763`；配置位于 `.local/remote-media-http/compose.override.json`，权限为 600。Worker 通过 HTTP 访问现有编码节点，并发为总任务 16、视频 8、文档 4、元数据 8，不设置 CPU、内存、进程数或 CPU 亲和性配额。停止信号为 SIGINT，重启策略为 `unless-stopped`。
+
+首屏 HTML、应用加载提示和实际页面采用统一背景变量；颜色缓存可在新标签页中使用。知识问答标题按完整词组换行。部署检查及专项结果见 [站点验证记录](validation/site-startup-origins-2026-12-11.json)。 Worker 的初始化、停止、HTTP 队列及部署结果见 [Worker 验证记录](validation/worker-lifecycle-2026-12-11.json)。
+
 ## 当前状态
+
+远程编码支持 HTTP 二进制传输与可选共享存储两种模式。默认由主站 Worker 上传原视频，节点使用本地磁盘编码，再下载并发布结果。HTTP 节点运行 `smartcourse encoder`，无需数据库连接。部署与接口见 [远程编码节点](REMOTE_MEDIA_NODE.md) 和 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。HTTP 节点与主站 Worker 已运行，协议 63 项及队列编码 115 项检查通过；8 个并行任务全部完成，4 张 A40 均实际参与 NVENC 编码。节点资源更新与重启后能力稳定，Docker 开机启用。
 
 学习记录串行提交与重试、断点位置保护及安全考试访问状态 SSE 已通过 CI run #361 的单元、HTTP、浏览器和容量测试。200 个实时连接均收到启用与解除通知，200 名学生成功完成考试。
 
@@ -16,7 +58,7 @@ CI run #361 已验证统一文件存储接口、独立浏览器编码工作页�
 
 [真实模型专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380) 使用 Ollama 和实际下载的 Qwen 2.5 7B Instruct Q4_K_M 模型，11 项应用集成检查通过，覆盖课程概念解释与引用、完整作业解答拒绝、代码审阅分值范围与调用次数、教师主动应用评分、教师教案生成及学情建议生成。模型报告仅供教师审核。[模型测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47372437380/artifacts/15861965579)。
 
-当前登记 44 项需求，其中 42 项已通过相应专项测试，R09、R22 共 2 项仍需专项验证，分别需要实际 NVIDIA NVENC 和 WSL2 Ubuntu2 环境。 CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
+当前登记 47 项需求，其中 45 项已记录为通过专项测试。R19 的附件完整流程及 R22 的 WSL2 Ubuntu2 仍待验证。CAS/LDAP 已通过独立实际服务器测试，移动端已通过对应尺寸浏览器测试。
 
 R27 已通过实际 Dify 服务及实际模型联合测试；R28 已通过实际模型与学情指标一致性专项测试。验证记录见 REQUIREMENTS.md 和 TESTING.md。
 
@@ -45,7 +87,7 @@ R27 已通过实际 Dify 服务及实际模型联合测试；R28 已通过实际
 当前仍有以下独立待测试工作：
 
 
-- 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，完成 H.264/HEVC NVENC 实际编码。
+- 附件完整流程：依据 R19 的测试入口完成三级大小限制、AVIF、上传进度和回收的专项验证。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上运行 `.github/workflows/wsl2-integration.yml`，完成 cgroup v2、生产 Compose/Nginx、媒体 Worker 和备份恢复检查。
 
 ## 构建缓存

@@ -1,0 +1,42 @@
+services:
+  encoder-storage-init:
+    image: ${SMARTCOURSE_IMAGE:?Set SMARTCOURSE_IMAGE to the CI-published image}
+    user: "0:0"
+    entrypoint: ["chown"]
+    command: ["10001:10001", "/data"]
+    volumes:
+      - ${REMOTE_ENCODER_STORAGE_PATH:?Set REMOTE_ENCODER_STORAGE_PATH}:/data
+    restart: "no"
+  encoder:
+    image: ${SMARTCOURSE_IMAGE:?Set SMARTCOURSE_IMAGE to the CI-published image}
+    command: ["encoder"]
+    environment:
+      ENCODER_TOKEN: ${REMOTE_ENCODER_TOKEN:?Set REMOTE_ENCODER_TOKEN}
+      ENCODER_STORAGE_PATH: /data
+      ENCODER_BIND_ADDRESS: 0.0.0.0:18330
+      ENCODER_CONCURRENCY: ${ENCODER_CONCURRENCY:-8}
+      ENCODER_QUEUE_CAPACITY: ${ENCODER_QUEUE_CAPACITY:-64}
+      ENCODER_MAX_UPLOAD_MIB: ${ENCODER_MAX_UPLOAD_MIB:-8192}
+      ENCODER_IDLE_TIMEOUT_SECONDS: ${ENCODER_IDLE_TIMEOUT_SECONDS:-120}
+      ENCODER_JOB_TTL_SECONDS: ${ENCODER_JOB_TTL_SECONDS:-10800}
+      RUST_LOG: ${RUST_LOG:-smartcourse=info}
+    ports:
+      - "${ENCODER_LISTEN_IP:-0.0.0.0}:${ENCODER_PORT:-18330}:18330"
+    volumes:
+      - ${REMOTE_ENCODER_STORAGE_PATH:?Set REMOTE_ENCODER_STORAGE_PATH}:/data
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      encoder-storage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18330/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    restart: unless-stopped

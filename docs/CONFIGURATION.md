@@ -2,6 +2,28 @@
 
 首次部署通过环境变量设置基础设施参数。部署完成后，系统管理员在“系统管理”中的“AI 服务”、“运行配置”和“文件存储”页面维护日常业务设置。不得将实际密钥提交到版本控制。
 
+## HTTP 远程编码
+
+主站 Worker 配置 `REMOTE_ENCODER_URL` 和 `REMOTE_ENCODER_TOKEN` 后，通过 HTTP 二进制流传输视频。未配置节点地址时保留本机或共享存储处理方式。详细接口见 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。
+
+| 变量 | 默认值与用途 |
+| --- | --- |
+| REMOTE_ENCODER_URL | 编码服务地址，仅主站 Worker 使用 |
+| REMOTE_ENCODER_TOKEN | 与节点 ENCODER_TOKEN 相同，至少 32 字符 |
+| REMOTE_ENCODER_STORAGE_PATH | Docker 宿主机上的节点本地临时目录 |
+| ENCODER_TOKEN | 独立编码进程的 Bearer 令牌 |
+| ENCODER_STORAGE_PATH | 编码进程临时目录，Compose 中为 /data |
+| ENCODER_BIND_ADDRESS | 0.0.0.0:18330 |
+| ENCODER_LISTEN_IP / ENCODER_PORT | Docker 绑定地址与端口，默认 0.0.0.0 / 18330 |
+| ENCODER_CONCURRENCY | 同时编码 8 项 |
+| ENCODER_QUEUE_CAPACITY | 最多接收 64 项，包含尚未释放的结果 |
+| ENCODER_MAX_UPLOAD_MIB | 上传上限 8192 MiB |
+| ENCODER_IDLE_TIMEOUT_SECONDS | 调用方停止传输或查询 120 秒后取消任务 |
+| ENCODER_JOB_TTL_SECONDS | 任务最长保留 10800 秒 |
+| NVIDIA_DRIVER_LIBRARY_PATH / NVIDIA_DRIVER_VERSION | 显式驱动库挂载模式的宿主机目录和驱动版本 |
+| NVIDIA_DECODE_LIBRARY_PATH | 显式驱动库挂载模式的 NVCUVID 完整文件路径 |
+
+
 ## Web 配置入口
 
 | 分类 | 可配置内容 |
@@ -33,6 +55,7 @@ API 在处理新请求时读取最新设置；Worker 在下一轮调度与清理
 | STORAGE_PATH | 本地文件存储和媒体处理临时目录 |
 | PUBLIC_URL | 浏览器访问地址，包含协议和端口 |
 | BIND_ADDRESS | 后端监听地址，开发使用 127.0.0.1:18300 |
+| ALLOWED_ORIGINS | 额外可信站点来源，多个 HTTP/HTTPS 地址以逗号分隔；自动包含 PUBLIC_URL，仅接受不含路径、查询、片段、用户信息或通配符的站点地址 |
 | ADMIN_TOKEN | 至少 32 个字符的应急管理员密钥 |
 | RUST_LOG | Rust 日志级别 |
 
@@ -148,7 +171,9 @@ AI 教学建议供教师参考，实际学习时长、完成率、得分率及�
 
 ## 多因素认证与 Passkey
 
-非回环地址的部署强制管理员完成多因素认证。使用 HTTPS 的实际公开域名设置 PUBLIC_URL；本地开发可将 ADMIN_MFA_REQUIRED 设为 true 进行强制认证测试。首次登记管理员认证方式时需要独立的 MFA_ADMIN_ENROLLMENT_TOKEN（至少 32 个字符，且不同于 ADMIN_TOKEN），由部署管理员通过安全渠道提供。MFA_TOTP_KEY 是用于加密动态验证码密钥的 32 字节 Base64 密钥，可使用 openssl rand -base64 32 生成；应纳入加密备份，保持跨重启和节点一致。未配置时仍可登记 Passkey。
+`ADMIN_MFA_REQUIRED` 默认为 `auto`，使用非回环地址时强制管理员和受委托的管理人员完成多因素认证。设为 `true` 时所有部署均强制认证，设为 `false` 时取消强制登记，教师执行敏感管理操作时也不再需要首次登记。已登记认证方式的账号仍须完成验证。修改后需重新创建 API 容器。
+
+请将 `PUBLIC_URL` 设为实际使用的 HTTPS 地址。管理员首次登记时需填写部署管理员单独提供的 `MFA_ADMIN_ENROLLMENT_TOKEN`，长度至少为 32 字节，且须与 `ADMIN_TOKEN` 不同。`MFA_TOTP_KEY` 是经 Base64 编码的 32 字节密钥，用于加密动态验证码密钥。请加密备份，并确保各节点和重启前后的配置一致。未配置时仍可登记 Passkey。
 
 CAS、LDAP 或管理员密钥完成首次身份验证后，已登记认证方式的账号须通过 Passkey（WebAuthn 用户验证）、TOTP 动态验证码或一次性恢复码。完成验证后进入教学空间。管理员的所有写操作要求最近 10 分钟内完成多因素认证。正式部署环境中的教师在创建教学班、管理成员与邀请、转让或共享资源、修改考试安全设置及成绩等重要操作时，同样需要近期认证；首次执行此类操作时可以登记认证方式。未登记认证方式的教师可使用外部接入令牌执行普通授权操作，但不能通过令牌执行需要多因素认证的管理操作；已启用多因素认证的账号不签发或使用外部接入令牌。个人资料的账号安全区域可登记备用认证方式和生成恢复码。恢复码仅展示一次，不可重复使用；至少保留一种认证方式。
 
@@ -167,3 +192,16 @@ CAS、LDAP 或管理员密钥完成首次身份验证后，已登记认证方式
 ## 考勤配置
 
 管理员可在运行配置中设置动态码轮换周期、地理范围及定位精度限制。各配置项的默认值、允许范围和作用详见 [教学班考勤](ATTENDANCE.md)。
+
+
+### 多个站点地址
+
+`PUBLIC_URL` 指定对外生成链接与 SSO 回调的主地址。`ALLOWED_ORIGINS` 增加其他可访问本站的来源，例如：
+
+```dotenv
+ALLOWED_ORIGINS=http://192.168.234.198:18300,https://sc.nwafu.edu.cn,https://sc.moenet.top
+```
+
+来源检查严格区分协议、主机和端口。请求中的 `Origin` 必须与配置中的某个来源完全相同；来源白名单在服务启动时解析。DNS、反向代理和 HTTPS 证书另行配置。反向代理应保留浏览器使用的 `Host`，以便为不含 `Origin` 的读取请求选择站点地址。通过内部代理读取 MFA 状态时，如果无法从 `Host` 识别站点，使用主地址；写入请求仍须提供可信 `Origin`。会话 Cookie 根据当前可信请求地址设置 `Secure`。多因素认证继续要求 HTTPS 或本机开发地址，Passkey 在当前访问域名下登记和验证；不同域名需要分别登记。
+
+从其他站点地址发起 CAS、OIDC、SAML 或 OAuth 2.0 登录时，先跳转到 `PUBLIC_URL`，再建立登录状态和回调，以保持认证服务登记的回调地址一致。

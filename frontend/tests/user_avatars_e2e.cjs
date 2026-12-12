@@ -83,10 +83,19 @@ async function assertIdentity(page,selector,role){
   const avatar=node.querySelector('.user-avatar')||node.closest('.comment')?.querySelector('.user-avatar');
   const text=node.querySelector('.identity-text'),name=node.querySelector('.identity-name'),account=node.querySelector('.identity-account');
   const a=avatar.getBoundingClientRect(),t=text.getBoundingClientRect(),n=name.getBoundingClientRect(),u=account.getBoundingClientRect();
-  return {avatarHeight:a.height,textHeight:t.height,groupHeight:node.getBoundingClientRect().height,nameBottom:n.bottom,accountTop:u.top,nameFont:parseFloat(getComputedStyle(name).fontSize),accountFont:parseFloat(getComputedStyle(account).fontSize),nameLine:getComputedStyle(name).whiteSpace,accountLine:getComputedStyle(account).whiteSpace,textLeft:t.left,avatarRight:a.right};
+  const group=node.getBoundingClientRect(),style=getComputedStyle(text),nameStyle=getComputedStyle(name),accountStyle=getComputedStyle(account);
+  return {avatarHeight:a.height,textHeight:t.height,groupHeight:group.height,nameBottom:n.bottom,accountTop:u.top,nameFont:parseFloat(nameStyle.fontSize),accountFont:parseFloat(accountStyle.fontSize),nameLine:nameStyle.whiteSpace,accountLine:accountStyle.whiteSpace,textLeft:t.left,avatarRight:a.right,spaced:!!node.closest('.shell>aside .profile,.profile-summary'),nameHeight:n.height,accountHeight:u.height,gap:parseFloat(style.rowGap),padding:parseFloat(style.paddingTop)+parseFloat(style.paddingBottom),nameLineHeight:parseFloat(nameStyle.lineHeight),accountLineHeight:parseFloat(accountStyle.lineHeight),textTop:t.top,textBottom:t.bottom,groupTop:group.top,groupBottom:group.bottom,avatarTop:a.top,avatarBottom:a.bottom};
  });
- assert(geometry.textHeight<=geometry.avatarHeight+1,'identity text fits avatar: '+JSON.stringify(geometry));
- assert(geometry.groupHeight<=geometry.avatarHeight+1,'identity row fits avatar: '+JSON.stringify(geometry));
+ if(geometry.spaced){
+  assert(geometry.nameLineHeight+0.1>=geometry.nameFont*1.4&&geometry.accountLineHeight+0.1>=geometry.accountFont*1.5,'profile identity has readable line heights: '+JSON.stringify(geometry));
+  assert.equal(geometry.gap,4,'profile identity has the configured name-to-account gap');
+  assert(Math.abs(geometry.textHeight-(geometry.nameHeight+geometry.accountHeight+geometry.gap+geometry.padding))<=1,'profile identity contains both text lines and spacing: '+JSON.stringify(geometry));
+  assert(geometry.groupHeight<=Math.max(geometry.avatarHeight,geometry.textHeight)+1,'profile identity row fits its contents: '+JSON.stringify(geometry));
+  assert(geometry.textTop>=geometry.groupTop-1&&geometry.textBottom<=geometry.groupBottom+1&&geometry.avatarTop>=geometry.groupTop-1&&geometry.avatarBottom<=geometry.groupBottom+1,'profile identity keeps text and avatar inside the row');
+ }else{
+  assert(geometry.textHeight<=geometry.avatarHeight+1,'identity text fits avatar: '+JSON.stringify(geometry));
+  assert(geometry.groupHeight<=geometry.avatarHeight+1,'identity row fits avatar: '+JSON.stringify(geometry));
+ }
  assert(geometry.nameBottom<=geometry.accountTop+1&&geometry.accountFont<geometry.nameFont,'account is smaller and below name');
  assert(geometry.textLeft>=geometry.avatarRight-1,'identity text stays beside avatar');
  assert.equal(geometry.nameLine,'nowrap');assert.equal(geometry.accountLine,'nowrap');

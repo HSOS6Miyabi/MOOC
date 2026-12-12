@@ -19,6 +19,7 @@ mod direct_uploads;
 mod discussion;
 mod domain;
 mod email_preferences;
+mod encoder;
 mod evaluation;
 mod features;
 mod federation;
@@ -43,6 +44,7 @@ mod media;
 mod mfa;
 mod notifications;
 mod openapi;
+mod origins;
 mod process;
 mod profile;
 mod profile_completion;
@@ -80,6 +82,7 @@ pub struct App {
     pub storage: storage::FileStorage,
     pub http: reqwest::Client,
     pub public_url: String,
+    pub allowed_origins: origins::AllowedOrigins,
 }
 
 #[tokio::main]
@@ -88,6 +91,9 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
+    if std::env::args().nth(1).as_deref() == Some("encoder") {
+        return encoder::serve().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("openapi") {
         println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
         return Ok(());
@@ -102,13 +108,19 @@ async fn main() -> anyhow::Result<()> {
     let storage = storage::FileStorage::new(storage)
         .await?
         .with_db(db.clone());
+    let public_url = std::env::var("PUBLIC_URL").unwrap_or("http://localhost:5173".into());
+    let allowed_origins = origins::AllowedOrigins::parse(
+        &public_url,
+        &std::env::var("ALLOWED_ORIGINS").unwrap_or_default(),
+    )?;
     let app = Arc::new(App {
         db,
         storage,
         http: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()?,
-        public_url: std::env::var("PUBLIC_URL").unwrap_or("http://localhost:5173".into()),
+        public_url,
+        allowed_origins,
     });
     auth::bootstrap(&app).await?;
     if std::env::args().nth(1).as_deref() == Some("mfa-reset") {
@@ -154,11 +166,28 @@ async fn main() -> anyhow::Result<()> {
     let address = std::env::var("BIND_ADDRESS").unwrap_or("127.0.0.1:18300".into());
     tracing::info!(%address, "SmartCourse is ready");
     let listener = tokio::net::TcpListener::bind(address).await?;
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = async {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopped.await;
+        })
+        .await
+    };
+    tokio::pin!(server);
+    tokio::select! {
+        result = &mut server => result?,
+        _ = process::shutdown_signal() => {
+            let _ = stop.send(());
+            match tokio::time::timeout(std::time::Duration::from_secs(20), &mut server).await {
+                Ok(result) => result?,
+                Err(_) => tracing::info!("HTTP shutdown grace period completed"),
+            }
+        }
+    }
     Ok(())
 }
 

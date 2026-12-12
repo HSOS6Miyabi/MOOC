@@ -1,6 +1,16 @@
 # 测试记录
 
-更新时间：2026-12-07（UTC）。
+更新时间：2026-12-10。
+
+## 远程编码节点（2026-12-10）
+
+- 已确认主站数据库凭据、媒体本地存储位置和 62 项已应用迁移；主站与编码节点网络可达。
+- 可选共享存储模式的数据库隧道、SFTP 根目录及课程目录访问检查通过，访问范围限制在专用目录。
+- [CI run 1040](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48567981153) 全部通过并发布 Docker 镜像。Rust 单元测试通过 124 项，其中 HTTP 编码新增测试 8 项；生产 Compose、媒体 Worker、任务生命周期和浏览器完整流程均通过。
+- 应用镜像已在 4 张 A40 上完成 H.264 NVENC 和 HEVC NVENC 实测：640×360、30 FPS、2 秒、60 帧，编码及解码退出码均为 0，输出分别为 355395 和 336626 字节。容器 CPU、内存和 CPU 亲和性未设置配额，7 个驱动库以只读方式挂载。
+- HTTP 接口 63 项、主站 Worker 经 HTTP 编码 115 项检查全部通过。4 个单编码任务和 8 个并行任务全部完成，观察到 8 个任务同时运行；NVENC 实际 GPU 顺序为 0、1、2、3、0、1。四种输出均通过尺寸、帧率、时长、音轨及完整解码检查。
+- 正式服务已运行，节点和主站 Docker 均开机启用，容器使用 `unless-stopped`。节点在资源配置更新和单独重启后保持 4 GPU、4 编码器，连续 30 次检查通过；主站 Worker 默认 SIGINT 停止用时 0.7 秒、退出码 0，重新启动后心跳及能力恢复。
+- 任务文件回收检查通过：协议测试保留 15 组目录、元数据和输入及 14 个完成输出，Worker 测试保留 12 组完整输入输出。可复用源码位于 `tests/remote-media-node/`，汇总见 [节点测试记录](validation/remote-encoder-2026-12-10.json)。
 
 ## 后端审查 PR #106 验证（2026-12-07 UTC）
 
@@ -201,7 +211,6 @@ CI 还必须验证 PowerShell/Python/Node 测试脚本语法、部署 Compose �
 以下事项在通过相应完整流程前保持“待测试”：
 
 
-- 真实 NVIDIA GPU：运行 `.github/workflows/nvenc-hardware.yml`，实际完成 H.264 NVENC 和 HEVC NVENC 编码并检查能力上报、CQ、preset、尺寸、帧率和下载结果。
 - WSL2 Ubuntu2：在带 `self-hosted, Windows, X64, wsl2` 标签的 Runner 上手动运行 `.github/workflows/wsl2-integration.yml`。流程必须确认 Ubuntu2 使用 WSL2、系统与 Docker 均使用 cgroup v2，并通过生产 Compose/Nginx、完整媒体 Worker、Worker 生命周期和备份恢复。
 
 ## 构建缓存
@@ -269,3 +278,36 @@ CI 的 Casdoor authentication, user profiles and administration 使用 Casdoor v
 `mfa-integration.yml` 在独立 PostgreSQL 环境中启用管理员多因素认证，使用 Chromium WebAuthn 虚拟认证器进行实际密钥登记和签名验证，并检查动态验证码、恢复码、会话轮换、挑战重复使用、管理员操作的再次验证及不同屏幕宽度的界面布局。报告归档为 `mfa-verification`；界面截图遮盖登记密钥、验证码和恢复码。
 
 [多因素认证专项](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/job/145745822985)通过 3 项 Rust 单元测试和 65 项浏览器与 HTTP 检查，验证管理员初次认证限制、独立登记密钥、跨来源请求拒绝、真实 WebAuthn 登记和签名验证、篡改来源与重复挑战拒绝、会话轮换、TOTP 重复使用限制、一次性恢复码、尝试次数限制、恢复操作、教师首次登记与重要操作保护，以及 1440、390、320 像素宽度的响应式布局。[截图与测试报告](https://github.com/HSOS6Miyabi/MOOC/actions/runs/47543182278/artifacts/15942072565)。该专项纳入主 CI 的 Full validation，验证通过后方可发布 Docker 镜像。R47 已验证。
+
+
+## 页面启动与响应式标题（2026-12-11）
+
+Playwright 页面专项通过 20 项检查。对品牌信息、登录选项与当前用户请求分别延迟后，首页在 HTML、全局样式、认证等待及完成阶段均保持 `#07111f`；登录页初始背景为 `#101e2f`，获取品牌信息后使用配置颜色。已登录工作区刷新或打开新标签页时保持 `#f6f8fc`，定制登录背景也可在新标签页延续。本地存储不可用时使用当前标签页缓存，两种存储均不可用时首页正常显示；损坏或无效的缓存不影响加载。
+
+在 320、390、539、768、1024、1440 像素宽度下，页面没有横向溢出，知识问答标题的渐变正常，末尾词组完整换行。测试入口为 `node frontend/tests/startup_surface_qa.js`，使用 `SMARTCOURSE_UI_ORIGIN` 指定现有前端服务地址，使用 `SMARTCOURSE_VISUAL_DIR` 指定产物目录。脚本自动识别开发版与静态发布版的入口；本地报告和截图位于 `tests/.local/ui-startup-qa-20261211-storage-cases-v3/`。
+
+
+## 多站点来源
+
+`backend/src/origins_tests.rs` 的 11 项单元测试随 CI 执行，检查配置解析、精确来源匹配、Host 选择、HTTPS 判断、重复请求头与 SSO 主地址跳转。
+
+独立 HTTP 专项入口为 `node tests/origins_http.mjs`，针对已启动的 Docker 服务运行。使用 `SMARTCOURSE_API_BASE_URL` 指定接口地址，`SMARTCOURSE_PRIMARY_ORIGIN` 指定主来源，`SMARTCOURSE_ALLOWED_ORIGINS` 指定以逗号分隔的来源列表，`SMARTCOURSE_ADMIN_TOKEN` 提供管理员测试凭据，`SMARTCOURSE_ORIGIN_REPORT` 指定报告路径。脚本检查各来源的登录和退出、会话 Cookie、MFA 地址选择、单点登录主地址跳转、考勤 CORS 及不可信来源拒绝；报告不包含会话 Cookie 或管理员密钥。
+
+
+### 已部署版本验证（2026-12-11）
+
+[CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48606745568) 的完整验证、Docker 镜像发布及 Release 均通过。部署版本使用的后端已在 [原始单元测试任务](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48600702487) 中通过 135 项测试，包含 11 项来源检查；后续仅调整前端或工作流的任务复用该已验证后端缓存。
+
+已发布 Docker 镜像通过多来源 HTTP 专项 53 项及页面启动专项 20 项检查。保持实际 access SSE 与 keep-alive 时，API 在 SIGTERM 和 SIGINT 后分别约 20.860、20.770 秒退出，退出码均为 0，连接关闭且现有编码容器保持运行。主站部署后，192 地址的登录、读取用户信息、退出和退出后访问分别返回 200、200、204、401。结果见 [站点验证记录](validation/site-startup-origins-2026-12-11.json)。
+
+
+## Worker 初始化、停止与 HTTP 队列（2026-12-11）
+
+[Worker 修复 CI](https://github.com/HSOS6Miyabi/MOOC/actions/runs/48616575862) 全部通过，并实际执行 135 项 Rust 单元测试。生命周期专项在远端能力响应保持等待时分别发送 SIGTERM、SIGINT；确认请求已认证、Worker 尚未就绪且响应未返回后，两次均约 0.09 秒以退出码 0 结束。
+
+已发布镜像在独立 Docker 环境通过四项停止检查：Worker 两种信号分别约 0.660、0.700 秒退出；API 带活跃 access SSE 时分别约 20.760、20.790 秒退出。全部退出码为 0，SSE 按预期关闭。
+
+HTTP 队列回归完成 12 项视频任务，115 项断言全部通过；8 个并行任务全部完成，最多观察到 8 项同时运行。四种编码的输出均已下载并通过 ffprobe 检查与完整解码，保持 320×180、24 fps、约 2 秒，VP9 配 Opus 音轨，其余配 AAC。现有编码服务的容器、进程与健康状态不变，测试容器停止并保留。报告见 [Worker 验证记录](validation/worker-lifecycle-2026-12-11.json)。
+
+
+主站媒体 Worker 已更新为上述已验证版本。只读数据库检查确认 HTTP 传输、4 种编码器、文档及媒体探测能力和新鲜心跳；部署后 API 与 PostgreSQL 保持健康，Worker 并发为 16/8/4/8，CPU、内存、swap、进程数和 CPU 亲和性均未设置配额。

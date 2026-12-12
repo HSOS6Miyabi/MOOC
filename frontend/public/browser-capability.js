@@ -10,6 +10,7 @@
     window.__smartcourseAvifSupport = state;
     window.clearTimeout(timer);
     if (!supported && title && message) {
+      title.parentElement.setAttribute('data-stage', 'error');
       title.textContent = '请升级浏览器';
       message.textContent = '智慧课程平台需要支持 AVIF 图片的现代浏览器。请升级 Chrome、Edge、Firefox 或 Safari 后重新访问。';
     }

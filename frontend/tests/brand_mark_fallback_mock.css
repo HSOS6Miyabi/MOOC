@@ -1,0 +1,7 @@
+.branding-qa-page{min-height:100vh;padding:32px;background:#f6f8fc;color:#182b43}
+.branding-qa-page>h1,.branding-qa-card{width:min(100%,720px);margin-inline:auto}
+.branding-qa-page>h1{margin-top:0;margin-bottom:20px;font-size:24px}
+.branding-qa-card{box-sizing:border-box;margin-bottom:14px;padding:18px;background:white;border:1px solid #e2e8f0;border-radius:12px}
+.branding-qa-card h2{margin:0 0 12px;font-size:13px;color:#526479}
+.branding-qa-card .brand{min-width:0;padding:12px;border:1px solid #dce3ee;border-radius:8px}
+@media(max-width:640px){.branding-qa-page{padding:18px 12px}.branding-qa-card{padding:14px}}

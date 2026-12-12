@@ -16,6 +16,83 @@ pub fn valid_x264_preset(value: &str) -> bool {
     X264_PRESETS.contains(&value)
 }
 
+pub fn video_arguments(options: &serde_json::Value) -> anyhow::Result<Vec<String>> {
+    anyhow::ensure!(options.is_object(), "video options must be an object");
+    for key in ["encoder", "preset"] {
+        anyhow::ensure!(
+            options[key].is_null() || options[key].is_string(),
+            "invalid {key}"
+        );
+    }
+    let encoder = options["encoder"].as_str().unwrap_or("libvpx-vp9");
+    let number = |key: &str, default: u64, maximum: u64| -> anyhow::Result<u8> {
+        let value = if options[key].is_null() {
+            default
+        } else {
+            options[key]
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("invalid {key}"))?
+        };
+        anyhow::ensure!(value <= maximum, "invalid {key}");
+        Ok(value as u8)
+    };
+    let mut arguments = match encoder {
+        "libvpx-vp9" => Vp9Options {
+            crf: number("crf", 24, 63)?,
+            cpu_used: number("cpu_used", 2, 5)?,
+        }
+        .arguments()?,
+        "libx264" => H264Options {
+            crf: number("crf", 23, 51)?,
+            preset: options["preset"].as_str().unwrap_or("medium").into(),
+        }
+        .arguments()?,
+        "libx265" => H264Options {
+            crf: number("crf", 23, 51)?,
+            preset: options["preset"].as_str().unwrap_or("medium").into(),
+        }
+        .hevc_arguments()?,
+        "h264_nvenc" | "hevc_nvenc" => {
+            let preset = options["preset"].as_str().unwrap_or("p6");
+            anyhow::ensure!(
+                ["p1", "p2", "p3", "p4", "p5", "p6", "p7"].contains(&preset),
+                "invalid preset"
+            );
+            vec![
+                "-c:v".into(),
+                encoder.into(),
+                "-preset".into(),
+                preset.into(),
+                "-rc".into(),
+                "vbr".into(),
+                "-cq".into(),
+                number("cq", 20, 51)?.to_string(),
+                "-b:v".into(),
+                "0".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-movflags".into(),
+                "+faststart".into(),
+            ]
+        }
+        _ => anyhow::bail!("invalid encoder"),
+    };
+    if encoder == "hevc_nvenc" {
+        arguments.extend([
+            "-tag:v".into(),
+            "hvc1".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+        ]);
+    }
+    if !options["sample_seconds"].is_null() {
+        let seconds = number("sample_seconds", 10, 60)?;
+        anyhow::ensure!(seconds > 0, "invalid sample duration");
+        arguments.extend(["-t".into(), seconds.to_string()]);
+    }
+    Ok(arguments)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Vp9Options {
     pub crf: u8,

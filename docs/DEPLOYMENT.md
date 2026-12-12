@@ -56,6 +56,16 @@ GitHub Actions 还复用 Cargo/Rust 编译缓存、pnpm 下载缓存、Playwrigh
 
 ## 远程媒体节点
 
+已登记节点的地址、服务配置和维护命令见 [远程编码节点](REMOTE_MEDIA_NODE.md)。
+
+### HTTP 二进制编码
+
+HTTP 模式适用于编码节点使用本地磁盘处理视频的部署。节点运行 `smartcourse encoder`，使用 `deploy/compose.remote-encoder.yaml`；NVIDIA 节点叠加 `deploy/compose.remote-encoder.gpu.yaml`。设置 CI 发布的 `SMARTCOURSE_IMAGE`、节点本地 `REMOTE_ENCODER_STORAGE_PATH` 和至少 32 字符的 `REMOTE_ENCODER_TOKEN`。节点无需数据库连接。
+
+主站合并 `compose.http-media.yaml`，设置 `REMOTE_ENCODER_URL` 和同一令牌。主站 Worker 上传原视频，定期查询远程进度，下载结果并发布到原文件存储。节点发现调用方超过默认 120 秒未继续查询时取消任务，主站也会在取消或租约失效时主动发送取消请求。接口、参数及超时见 [HTTP 编码接口](REMOTE_ENCODER_HTTP.md)。
+
+### 共享存储模式
+
 需要把 FFmpeg 或 Office 转换放到独立服务器时，使用 `deploy/compose.remote-media.yaml`。远程节点连接与应用相同的 PostgreSQL，并把应用使用的媒体文件系统挂载到本机；`REMOTE_STORAGE_PATH` 指向该宿主机挂载点，容器内统一使用 `/data`。NFS、SMB/CIFS 或机构提供的共享文件系统均可使用，但应用节点与远程媒体节点必须看到相同的本地相对文件路径和文件内容。对于 S3 对象，媒体节点使用数据库中的提供商配置直接读取，处理期间仍需为临时文件预留本地磁盘空间。
 
 CPU/Office 节点启动示例：

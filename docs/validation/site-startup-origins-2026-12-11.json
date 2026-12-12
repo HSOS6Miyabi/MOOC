@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-11",
+  "image": "kenvix/mooc:sha-9edbb388039c8e179bd1f07095afcbe626f4ce2e",
+  "ci": {
+    "url": "https://github.com/HSOS6Miyabi/MOOC/actions/runs/48606745568",
+    "result": "success",
+    "docker_hub_published": true
+  },
+  "backend_tests": {
+    "url": "https://github.com/HSOS6Miyabi/MOOC/actions/runs/48600702487",
+    "passed": 135,
+    "failed": 0,
+    "origins_tests": 11,
+    "subsequent_runs_reuse_tested_backend_cache": true
+  },
+  "startup_ui": {
+    "passed": 20,
+    "failed": 0,
+    "viewports": [
+      320,
+      390,
+      539,
+      768,
+      1024,
+      1440
+    ],
+    "development_report": "tests/.local/ui-startup-qa-20261211-storage-cases-v3/report.json",
+    "release_report": "tests/.local/ui-startup-release-ci1050-v2/report.json"
+  },
+  "origins_http": {
+    "passed": 53,
+    "failed": 0,
+    "report": "tests/.local/remote-media-20261210/origins-http-ci1050.json"
+  },
+  "api_active_sse_shutdown": {
+    "report": "tests/.local/remote-media-20261210/stop-signal-api-ci1051.json",
+    "SIGTERM": {
+      "exit_code": 0,
+      "elapsed_seconds": 20.86
+    },
+    "SIGINT": {
+      "exit_code": 0,
+      "elapsed_seconds": 20.77
+    },
+    "access_event_and_keepalive_received": true,
+    "encoder_unchanged": true
+  },
+  "deployment": {
+    "host": "192.168.234.198",
+    "container": "mooc-site-api-1",
+    "health": "healthy",
+    "restart_policy": "unless-stopped",
+    "network_mode": "host",
+    "storage": "/home/services/mooc/storage:/data",
+    "retained_container": "mooc-api-1",
+    "retained_container_state": "stopped",
+    "primary_url": "http://172.25.23.198:18300",
+    "additional_origins": [
+      "http://192.168.234.198:18300",
+      "https://sc.nwafu.edu.cn",
+      "https://sc.moenet.top"
+    ],
+    "health_status": 200,
+    "home_status": 200,
+    "startup_surface_marker_present": true,
+    "environment_preserved_except_added_origins": true,
+    "healthcheck_preserved": true
+  },
+  "login_192": {
+    "login": 200,
+    "me": 200,
+    "logout": 204,
+    "me_after_logout": 401
+  }
+}

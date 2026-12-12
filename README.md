@@ -13,6 +13,8 @@
 - [测试记录](docs/TESTING.md)
 - [交接说明](docs/HANDOVER.md)
 - [部署与恢复](docs/DEPLOYMENT.md)
+- [HTTP 远程编码接口](docs/REMOTE_ENCODER_HTTP.md)
+- [远程编码节点](docs/REMOTE_MEDIA_NODE.md)
 - [接口说明](docs/API.md)
 - [机构账号、课程模板与教学报表](docs/INSTITUTION_MANAGEMENT.md)
 

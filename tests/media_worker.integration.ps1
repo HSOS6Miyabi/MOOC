@@ -147,6 +147,190 @@ function Assert-True {
     Write-Host "PASS $Label"
 }
 
+function Test-RemoteCapabilitiesStartupStop {
+    param(
+        [Parameter(Mandatory)][ValidateSet('SIGTERM', 'SIGINT')][string]$Signal,
+        [Parameter(Mandatory)][string]$ImageName,
+        [Parameter(Mandatory)][string]$NetworkName,
+        [Parameter(Mandatory)][string]$DatabaseUrl,
+        [Parameter(Mandatory)][string]$FixtureDockerPath,
+        [Parameter(Mandatory)][string]$StorageDockerPath,
+        [Parameter(Mandatory)][string]$FixtureDirectory,
+        [Parameter(Mandatory)][string]$StorageDirectory,
+        [Parameter(Mandatory)][string]$RunId
+    )
+
+    $signalName = $Signal.ToLowerInvariant()
+    $serverName = "sc-media-encoder-hang-$RunId-$signalName"
+    $workerName = "sc-media-worker-startup-$RunId-$signalName"
+    $script:StartupSignalContainers.Add($serverName)
+    $script:StartupSignalContainers.Add($workerName)
+    $readyMarkerName = "encoder-$signalName-listening"
+    $requestMarkerName = "encoder-$signalName-capabilities-requested"
+    $responseMarkerName = "encoder-$signalName-response-sent"
+    $readyMarkerPath = Join-Path $StorageDirectory $readyMarkerName
+    $requestMarkerPath = Join-Path $StorageDirectory $requestMarkerName
+    $responseMarkerPath = Join-Path $StorageDirectory $responseMarkerName
+    $serverSourcePath = Join-Path $FixtureDirectory 'hang_encoder_capabilities.py'
+    $token = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    $pythonImage = 'python:3.13-alpine'
+    $result = [ordered]@{
+        signal = $Signal
+        request_seen = $false
+        request_path = $null
+        response_sent_before_signal = $null
+        worker_ready_log_seen = $null
+        remote_request_pending_at_signal = $false
+        stop_timeout_seconds = 15
+        elapsed_seconds = $null
+        container_state = $null
+        exit_code = $null
+        passed = $false
+        error = $null
+    }
+
+    $serverSource = @'
+import hmac
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        expected = "Bearer " + os.environ["ENCODER_TOKEN"]
+        if self.path != "/v1/capabilities" or not hmac.compare_digest(self.headers.get("Authorization", ""), expected):
+            self.send_error(403)
+            return
+        Path(os.environ["REQUEST_MARKER"]).write_text(self.path, encoding="utf-8")
+        Event().wait(60)
+        try:
+            Path(os.environ["RESPONSE_MARKER"]).write_text("response", encoding="ascii")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+        except OSError:
+            pass
+
+    def log_message(self, format, *args):
+        return
+
+server = ThreadingHTTPServer(("0.0.0.0", 18330), Handler)
+Path(os.environ["READY_MARKER"]).write_text("ready", encoding="ascii")
+server.serve_forever()
+'@
+
+    [System.IO.File]::WriteAllText($serverSourcePath, $serverSource, [System.Text.UTF8Encoding]::new($false))
+    if (-not (Test-DockerImage -Name $pythonImage)) {
+        $null = Invoke-Docker -DockerArgs @('pull', $pythonImage)
+    }
+
+    try {
+        $serverCommand = @(
+            'run', '-d', '--name', $serverName, '--network', $NetworkName, '--network-alias', 'encoder',
+            '--volume', "${FixtureDockerPath}:/fixtures:ro",
+            '--volume', "${StorageDockerPath}:/data",
+            '--env', "ENCODER_TOKEN=$token",
+            '--env', "READY_MARKER=/data/$readyMarkerName",
+            '--env', "REQUEST_MARKER=/data/$requestMarkerName",
+            '--env', "RESPONSE_MARKER=/data/$responseMarkerName",
+            '--entrypoint', 'python3', $pythonImage, '/fixtures/hang_encoder_capabilities.py'
+        )
+        $null = Invoke-Docker -DockerArgs $serverCommand
+
+        $serverReady = $false
+        $serverDeadline = [DateTimeOffset]::UtcNow.AddSeconds(10)
+        do {
+            $serverState = (Invoke-Docker -DockerArgs @('inspect', '--format', '{{.State.Status}}', $serverName) -IgnoreFailure) -join ''
+            if ($serverState.Trim() -ne 'running') {
+                throw 'The hanging encoder test server exited before it became ready.'
+            }
+            if (Test-Path -LiteralPath $readyMarkerPath) {
+                $serverReady = $true
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTimeOffset]::UtcNow -lt $serverDeadline)
+        Assert-True $serverReady "hanging encoder server is ready for $Signal startup check"
+
+        $workerCommand = @(
+            'run', '-d', '--name', $workerName, '--network', $NetworkName,
+            '--volume', "${StorageDockerPath}:/data",
+            '--env', "DATABASE_URL=$DatabaseUrl",
+            '--env', 'STORAGE_PATH=/data',
+            '--env', 'WORKER_ROLE=media',
+            '--env', 'WORKER_CONCURRENCY=1',
+            '--env', 'RUST_LOG=smartcourse=info',
+            '--env', 'REMOTE_ENCODER_URL=http://encoder:18330',
+            '--env', "REMOTE_ENCODER_TOKEN=$token",
+            $ImageName, 'worker'
+        )
+        $null = Invoke-Docker -DockerArgs $workerCommand
+
+        $requestSeen = $false
+        $requestDeadline = [DateTimeOffset]::UtcNow.AddSeconds(8)
+        do {
+            $workerState = (Invoke-Docker -DockerArgs @('inspect', '--format', '{{.State.Status}}', $workerName) -IgnoreFailure) -join ''
+            if ($workerState.Trim() -ne 'running') {
+                throw 'The worker exited before issuing its remote capabilities request.'
+            }
+            if (Test-Path -LiteralPath $requestMarkerPath) {
+                $requestSeen = $true
+                break
+            }
+            Start-Sleep -Milliseconds 50
+        } while ([DateTimeOffset]::UtcNow -lt $requestDeadline)
+        Assert-True $requestSeen "worker issued authenticated /v1/capabilities request before $Signal"
+        $result.request_seen = $true
+        $result.request_path = (Get-Content -LiteralPath $requestMarkerPath -Raw).Trim()
+        if ($result.request_path -ne '/v1/capabilities') {
+            throw 'The hanging encoder received an unexpected request path.'
+        }
+
+        $workerLogs = Invoke-Docker -DockerArgs @('logs', $workerName) -IgnoreFailure
+        $result.worker_ready_log_seen = ($workerLogs -join [Environment]::NewLine) -match 'worker started'
+        Assert-True (-not $result.worker_ready_log_seen) "worker has not reached its ready log before $Signal"
+        $result.response_sent_before_signal = Test-Path -LiteralPath $responseMarkerPath
+        $result.remote_request_pending_at_signal = (Test-Path -LiteralPath $requestMarkerPath) -and
+            (-not $result.response_sent_before_signal) -and
+            ((Invoke-Docker -DockerArgs @('inspect', '--format', '{{.State.Status}}', $serverName) -IgnoreFailure) -join '').Trim() -eq 'running'
+        Assert-True $result.remote_request_pending_at_signal "remote capabilities response is still pending before $Signal"
+
+        $stopWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        if ($Signal -eq 'SIGTERM') {
+            $null = Invoke-Docker -DockerArgs @('stop', '--time', '15', $workerName)
+        }
+        else {
+            $null = Invoke-Docker -DockerArgs @('stop', '--signal', $Signal, '--time', '15', $workerName)
+        }
+        $stopWatch.Stop()
+        $result.elapsed_seconds = [Math]::Round($stopWatch.Elapsed.TotalSeconds, 3)
+        $finalState = ((Invoke-Docker -DockerArgs @('inspect', '--format', '{{.State.Status}}|{{.State.ExitCode}}', $workerName)) -join '').Trim().Split('|')
+        $result.container_state = $finalState[0]
+        $result.exit_code = [int]$finalState[1]
+        $result.passed = $result.request_seen -and $result.remote_request_pending_at_signal -and
+            (-not $result.worker_ready_log_seen) -and $result.container_state -eq 'exited' -and
+            $result.exit_code -eq 0 -and $result.elapsed_seconds -lt 15
+        if (-not $result.passed) {
+            throw "Worker did not exit successfully during its pending remote capabilities request after $Signal."
+        }
+        Write-Host "PASS worker startup exits with code 0 after $Signal during pending /v1/capabilities ($($result.elapsed_seconds)s)"
+    }
+    catch {
+        $result.error = $_.Exception.Message
+        throw
+    }
+    finally {
+        $script:StartupSignalResults.Add([pscustomobject]$result)
+        $serverState = (Invoke-Docker -DockerArgs @('inspect', '--format', '{{.State.Status}}', $serverName) -IgnoreFailure) -join ''
+        if ($serverState.Trim() -eq 'running') {
+            $null = Invoke-Docker -DockerArgs @('stop', '--time', '3', $serverName) -IgnoreFailure
+        }
+        $null = Invoke-Docker -DockerArgs @('rm', '--force', $serverName, $workerName) -IgnoreFailure
+    }
+}
+
 function Upload-Asset {
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -361,6 +545,8 @@ $fixtureDirectory = Join-Path $runRoot 'fixtures'
 $storageDirectory = Join-Path $runRoot 'storage'
 $downloadDirectory = Join-Path $runRoot 'downloads'
 $venvDirectory = Join-Path $runRoot 'python-env'
+$script:StartupSignalResults = [System.Collections.Generic.List[object]]::new()
+$script:StartupSignalContainers = [System.Collections.Generic.List[string]]::new()
 $null = New-Item -ItemType Directory -Force -Path $fixtureDirectory, $storageDirectory, $downloadDirectory
 if (-not $IsWindows) {
     $chmod = Get-Command chmod -ErrorAction Stop
@@ -572,6 +758,22 @@ try {
         )
     }
     $workerCommand += @($Image, 'worker')
+
+    if ($WorkerLifecycleOnly) {
+        foreach ($signal in @('SIGTERM', 'SIGINT')) {
+            Test-RemoteCapabilitiesStartupStop `
+                -Signal $signal `
+                -ImageName $Image `
+                -NetworkName $script:NetworkName `
+                -DatabaseUrl $script:DbUrl `
+                -FixtureDockerPath $fixtureDockerPath `
+                -StorageDockerPath $storageDockerPath `
+                -FixtureDirectory $fixtureDirectory `
+                -StorageDirectory $storageDirectory `
+                -RunId $runId
+        }
+    }
+
     $null = Invoke-Docker -DockerArgs $workerCommand
 
     if (-not $WorkerLifecycleOnly) {
@@ -1024,6 +1226,17 @@ WEBVTT
     Write-Host "PASS media Worker integration suite finished. Test data: $runRoot"
 }
 finally {
+    if ($WorkerLifecycleOnly) {
+        $startupReportPath = Join-Path $runRoot 'worker-startup-signal-validation.json'
+        $startupPassed = $script:StartupSignalResults.Count -eq 2 -and
+            @($script:StartupSignalResults | Where-Object { -not $_.passed }).Count -eq 0
+        [ordered]@{
+            passed = [bool]$startupPassed
+            checks = @($script:StartupSignalResults)
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $startupReportPath -Encoding utf8
+        Write-Host "INFO worker startup signal report: $startupReportPath"
+    }
+
     foreach ($entry in @(
         @{ Name = $script:WorkerContainer; Path = (Join-Path $runRoot 'worker.log') },
         @{ Name = $script:ApiContainer; Path = (Join-Path $runRoot 'api.log') },
@@ -1036,7 +1249,15 @@ finally {
             }
         }
     }
-    foreach ($containerName in @($script:WorkerContainer, $script:ApiContainer, $script:DbContainer)) {
+    foreach ($containerName in $script:StartupSignalContainers) {
+        if (-not [string]::IsNullOrWhiteSpace($containerName)) {
+            $logOutput = Invoke-Docker -DockerArgs @('logs', $containerName) -IgnoreFailure
+            if ($logOutput.Count -gt 0) {
+                $logOutput | Set-Content -LiteralPath (Join-Path $runRoot "$containerName.log") -Encoding utf8
+            }
+        }
+    }
+    foreach ($containerName in @($script:StartupSignalContainers) + @($script:WorkerContainer, $script:ApiContainer, $script:DbContainer)) {
         if (-not [string]::IsNullOrWhiteSpace($containerName)) {
             $null = Invoke-Docker -DockerArgs @('rm','--force', $containerName) -IgnoreFailure
         }

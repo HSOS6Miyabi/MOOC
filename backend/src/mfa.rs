@@ -57,13 +57,24 @@ fn loopback(url: &Url) -> bool {
 }
 
 pub fn admin_required(app: &App) -> bool {
-    // A deployment outside the local development environment always requires MFA.
-    !Url::parse(&app.public_url).is_ok_and(|url| loopback(&url))
-        || std::env::var("ADMIN_MFA_REQUIRED").is_ok_and(|v| v.eq_ignore_ascii_case("true"))
+    let setting = std::env::var("ADMIN_MFA_REQUIRED").unwrap_or_default();
+    admin_mfa_policy(&app.public_url, setting.trim())
 }
 
-fn origin(app: &App) -> Result<Url> {
-    let url = Url::parse(&app.public_url).map_err(|_| bad("请检查 PUBLIC_URL 配置"))?;
+fn admin_mfa_policy(public_url: &str, setting: &str) -> bool {
+    if setting.eq_ignore_ascii_case("false") {
+        return false;
+    }
+    setting.eq_ignore_ascii_case("true") || !Url::parse(public_url).is_ok_and(|url| loopback(&url))
+}
+
+fn origin(app: &App, headers: &HeaderMap) -> Result<Url> {
+    let selected = match app.allowed_origins.request_origin(headers) {
+        Some(origin) => origin,
+        None if !headers.contains_key("origin") => app.public_url.as_str(),
+        None => return Err(forbidden()),
+    };
+    let url = Url::parse(selected).map_err(|_| bad("请检查站点来源配置"))?;
     if !(url.scheme() == "https" || (url.scheme() == "http" && loopback(&url)))
         || url.path() != "/"
         || url.query().is_some()
@@ -76,8 +87,8 @@ fn origin(app: &App) -> Result<Url> {
     Ok(url)
 }
 
-fn webauthn(app: &App) -> Result<Webauthn> {
-    let url = origin(app)?;
+fn webauthn(app: &App, headers: &HeaderMap) -> Result<Webauthn> {
+    let url = origin(app, headers)?;
     let rp_id = url.host_str().ok_or_else(|| bad("站点域名无效"))?;
     WebauthnBuilder::new(rp_id, &url)
         .and_then(|builder| {
@@ -211,11 +222,14 @@ async fn browser(app: &App, headers: &HeaderMap, write: bool) -> Result<auth::Us
     if headers.contains_key("authorization") {
         return Err(forbidden());
     }
+    if headers.contains_key("origin") && app.allowed_origins.browser_origin(headers).is_none() {
+        return Err(forbidden());
+    }
     if write {
-        let expected = origin(app)?.origin().ascii_serialization();
-        if headers.get("origin").and_then(|v| v.to_str().ok()) != Some(expected.as_str()) {
-            return Err(forbidden());
-        }
+        app.allowed_origins
+            .browser_origin(headers)
+            .ok_or_else(forbidden)?;
+        origin(app, headers)?;
     }
     auth::current(app, headers).await
 }
@@ -275,7 +289,10 @@ fn enrollment_allowed(role: &str, ctx: &Context, bootstrap: bool) -> Result<()> 
             return Err(bad("请重新登录后登记认证方式"));
         }
         if role == "admin" && !bootstrap {
-            return Err(forbidden());
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "管理员 MFA 登记密钥不正确，请核对当前站点的登记密钥。".into(),
+            ));
         }
     } else if !ctx.fresh {
         return Err(needed());
@@ -458,6 +475,7 @@ async fn promote(
     rotate: bool,
     revoke_others: bool,
     app: &App,
+    request_headers: &HeaderMap,
 ) -> Result<HeaderMap> {
     if revoke_others {
         sqlx::query("DELETE FROM sessions WHERE user_id=$1 AND token<>$2")
@@ -483,7 +501,7 @@ async fn promote(
         .bind(user)
         .fetch_one(&mut *connection)
         .await?;
-        let secure = if app.public_url.starts_with("https://") {
+        let secure = if app.allowed_origins.secure_request(request_headers) {
             "; Secure"
         } else {
             ""
@@ -521,7 +539,7 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<
         "verified":ctx.verified,"fresh":ctx.fresh,"primary_recent":ctx.primary_recent,
         "factors":factors,"recovery_remaining":recovery,"admin_enrollment_token_required":role=="admin"&&ctx.factors==0,
         "enrollment_configured":role!="admin"||ctx.factors>0||enrollment_secret().is_some(),
-        "totp_available":origin(&app).is_ok()&&encryption_key().is_ok(),"passkey_available":webauthn(&app).is_ok()}),
+        "totp_available":origin(&app, &headers).is_ok()&&encryption_key().is_ok(),"passkey_available":webauthn(&app, &headers).is_ok()}),
     ))
 }
 
@@ -588,6 +606,7 @@ async fn totp_finish(
         !ctx.verified || ctx.factors == 0,
         ctx.factors == 0,
         &app,
+        &headers,
     )
     .await?;
     audit(&mut tx, user.id, "mfa_factor_registered").await?;
@@ -617,7 +636,7 @@ async fn passkey_start(
     let (role, ctx) = context(&mut tx, user.id, token).await?;
     check_bootstrap(&role, &ctx, &body)?;
     let keys = passkeys(&mut tx, user.id).await?;
-    let (options, state) = webauthn(&app)?
+    let (options, state) = webauthn(&app, &headers)?
         .start_passkey_registration(
             user.id,
             &user.username,
@@ -641,7 +660,7 @@ async fn passkey_finish(
     let value = take_challenge(&app, token, "register", &body).await?;
     let state: PasskeyRegistration = from_json(value["state"].clone())?;
     let response: RegisterPublicKeyCredential = from_json(body["credential"].clone())?;
-    let key = webauthn(&app)?
+    let key = webauthn(&app, &headers)?
         .finish_passkey_registration(&response, &state)
         .map_err(|_| bad("Passkey 登记验证失败"))?;
     let credential_id: &[u8] = key.cred_id().as_ref();
@@ -661,6 +680,7 @@ async fn passkey_finish(
         !ctx.verified || ctx.factors == 0,
         ctx.factors == 0,
         &app,
+        &headers,
     )
     .await?;
     audit(&mut tx, user.id, "mfa_factor_registered").await?;
@@ -682,7 +702,7 @@ async fn authenticate_start(
     if keys.is_empty() {
         return Err(bad("尚未登记 Passkey"));
     }
-    let (options, state) = webauthn(&app)?
+    let (options, state) = webauthn(&app, &headers)?
         .start_passkey_authentication(&keys)
         .map_err(|_| bad("无法创建 Passkey 验证请求"))?;
     let id = challenge(&mut tx, token, "authenticate", as_json(state)?).await?;
@@ -707,7 +727,7 @@ async fn authenticate_finish(
     {
         return Err(forbidden());
     }
-    let result = webauthn(&app)?
+    let result = webauthn(&app, &headers)?
         .finish_passkey_authentication(&response, &state)
         .map_err(|_| bad("Passkey 验证失败"))?;
     if !result.user_verified() {
@@ -729,7 +749,7 @@ async fn authenticate_finish(
     }
     sqlx::query("UPDATE mfa_factors SET credential=$3,last_counter=$4,last_used_at=now() WHERE user_id=$1 AND credential_id=$2")
         .bind(user.id).bind(id).bind(as_json(key)?).bind(counter).execute(&mut *tx).await?;
-    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app).await?;
+    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app, &headers).await?;
     audit(&mut tx, user.id, "mfa_passkey_verified").await?;
     tx.commit().await?;
     Ok((out, Json(json!({"ok":true}))))
@@ -761,7 +781,7 @@ async fn verify_totp(
         .bind(counter)
         .execute(&mut *tx)
         .await?;
-    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app).await?;
+    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app, &headers).await?;
     audit(&mut tx, user.id, "mfa_totp_verified").await?;
     tx.commit().await?;
     Ok((out, Json(json!({"ok":true}))))
@@ -817,7 +837,7 @@ async fn verify_recovery(
     if result.rows_affected() != 1 {
         return Err(bad("恢复码无效或已使用"));
     }
-    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app).await?;
+    let out = promote(&mut tx, user.id, token, !ctx.fresh, false, &app, &headers).await?;
     audit(&mut tx, user.id, "mfa_recovery_verified").await?;
     tx.commit().await?;
     Ok((out, Json(json!({"ok":true}))))
@@ -951,5 +971,30 @@ mod tests {
         assert!(unseal(&key, Uuid::new_v4(), &sealed).is_err());
         sealed[13] ^= 1;
         assert!(unseal(&key, user, &sealed).is_err());
+    }
+
+    #[test]
+    fn admin_mfa_policy_defaults_by_public_url_and_honors_explicit_overrides() {
+        for setting in ["", "auto", "invalid"] {
+            assert!(
+                !admin_mfa_policy("http://localhost:3000", setting),
+                "loopback with setting {setting:?}"
+            );
+            assert!(
+                admin_mfa_policy("https://courses.example.com", setting),
+                "remote with setting {setting:?}"
+            );
+        }
+
+        for public_url in ["http://localhost:3000", "https://courses.example.com"] {
+            assert!(
+                admin_mfa_policy(public_url, "true"),
+                "explicit true for {public_url}"
+            );
+            assert!(
+                !admin_mfa_policy(public_url, "false"),
+                "explicit false for {public_url}"
+            );
+        }
     }
 }

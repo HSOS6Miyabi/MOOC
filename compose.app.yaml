@@ -8,6 +8,8 @@ services:
       - ./storage:/data
     restart: "no"
   api:
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     build: .
     image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     environment:
@@ -15,6 +17,7 @@ services:
       STORAGE_PATH: /data
       BIND_ADDRESS: 0.0.0.0:18300
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:18300}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       MAINTENANCE_URL: ${MAINTENANCE_URL:-}
       MAINTENANCE_INTERNAL_URL: ${MAINTENANCE_INTERNAL_URL:-http://maintenance:18310}
       MAINTENANCE_API_TOKEN: ${MAINTENANCE_API_TOKEN:-}
@@ -75,6 +78,8 @@ services:
       retries: 10
     restart: unless-stopped
   worker:
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     image: ${SMARTCOURSE_IMAGE:-smartcourse:local}
     command: ["worker"]
     environment:

@@ -66,7 +66,7 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange,onDirt
  if(!draft)return <><ErrorMessage message={error}/>{error?<button type="button" className="secondary" onClick={()=>setGeneration(value=>value+1)}>重新加载</button>:<p role="status">正在加载个人资料…</p>}{onCancel&&<button type="button" className="secondary" onClick={onCancel}>关闭</button>}</>;
  return <form onSubmit={save} className="profile-form" aria-busy={busy}>
   <div className="profile-summary"><UserIdentity name={draft.display_name} username={draft.username} assetId={draft.avatar_asset_id} size={72} eager detail={[roles[draft.platform_role]||draft.platform_role,draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source].join(" · ")}/></div>
-  <div className="avatar-profile-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setEditingAvatar(true)}>更换头像</button>{draft.avatar_asset_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>{if(window.confirm('确定恢复默认头像？'))void saveAvatar().catch(e=>setError(e.message));}}>恢复默认头像</button>}<small className="muted">支持 JPEG、PNG、WebP、AVIF，裁剪后自动转换为 AVIF。</small></div>
+  <div className="avatar-profile-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setEditingAvatar(true)}>更换头像</button>{draft.avatar_asset_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>{if(window.confirm('确定恢复默认头像？'))void saveAvatar().catch(e=>setError(e.message));}}>恢复默认头像</button>}</div>
   {editingAvatar&&<AvatarEditor onClose={()=>setEditingAvatar(false)} onSave={saveAvatar}/>}
   <h3>账号信息</h3>
   <div className="form-grid">

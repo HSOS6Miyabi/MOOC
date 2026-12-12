@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{OriginalUri, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Redirect,
     routing::{get, post},
@@ -299,7 +299,7 @@ pub(crate) async fn session_on(
     .execute(&mut *connection)
     .await?;
     tracing::debug!(user_id=%user.id, stage="session_cookie", "issuing authentication cookie");
-    let secure = if app.public_url.starts_with("https://") {
+    let secure = if app.allowed_origins.secure_request(request_headers) {
         "; Secure"
     } else {
         ""
@@ -700,8 +700,26 @@ pub(crate) fn cas_return_to(value: Option<&str>) -> String {
 
 async fn cas_start(
     State(app): State<Arc<App>>,
+    OriginalUri(uri): OriginalUri,
+    request_headers: HeaderMap,
     Query(query): Query<CasStart>,
 ) -> Result<(HeaderMap, Redirect)> {
+    if request_headers.contains_key("origin")
+        && app
+            .allowed_origins
+            .browser_origin(&request_headers)
+            .is_none()
+    {
+        return Err(forbidden());
+    }
+    if let Some(target) = app.allowed_origins.canonical_redirect(
+        &request_headers,
+        uri.path_and_query()
+            .map(|path| path.as_str())
+            .unwrap_or("/"),
+    ) {
+        return Ok((HeaderMap::new(), Redirect::to(&target)));
+    }
     let config = runtime_settings::load(&app).await?;
     let all_sources = cas_sources(&config);
     let sources: Vec<_> = all_sources.iter().filter(|s| s.enabled).collect();
