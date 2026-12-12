@@ -1,6 +1,5 @@
 import {useEffect,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {GraduationCap} from 'lucide-react';
 import {request} from './api';
 
 export const defaultLanding = {
@@ -76,7 +75,7 @@ export function BrandMark({branding,short=false}:{branding:Branding;short?:boole
  const [failed,setFailed]=useState(false);
  useEffect(()=>setFailed(false),[branding.logo_url]);
  const name=short?branding.short_name:branding.name;
- return <>{branding.logo_url&&!failed?<img className="site-logo" src={branding.logo_url} alt="" onError={()=>setFailed(true)}/>:<GraduationCap aria-hidden="true"/>}<span className="site-brand-name" title={name}>{name}</span></>;
+ return <><img className="site-logo" src={branding.logo_url&&!failed?branding.logo_url:'/favicon.svg'} alt="" onError={()=>{if(!failed)setFailed(true);}}/><span className="site-brand-name" title={name}>{name}</span></>;
 }
 export function BrandFooter({text}:{text:string}){
  return text?<footer className="site-footer">{text}</footer>:null;
