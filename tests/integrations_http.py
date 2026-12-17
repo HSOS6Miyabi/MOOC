@@ -475,11 +475,17 @@ def main():
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"admin","confirm_username":"int-teacher-"+suffix})
         request("GET", "/admin/users", 401, token=teacher_token)
         rpc(teacher_token, "tools/list", expected=401)
+        request("GET", "/me", 401, cookie=teacher_cookie)
+        teacher_cookie = uuid.uuid4().hex
+        sql(f"INSERT INTO sessions(token,user_id,expires_at) VALUES ('{teacher_cookie}','{teacher}',now()+interval '1 hour')")
         promoted_token = issue(teacher_cookie, "administrator credential")["token"]
         request("GET", "/admin/users", 200, token=promoted_token)
         request("POST", "/admin/users", 200, token=admin_token, data={"user_id":teacher,"role":"teacher"})
         request("GET", "/admin/users", 401, token=promoted_token)
         request("GET", "/admin/users", 401, token=teacher_token)
+        request("GET", "/me", 401, cookie=teacher_cookie)
+        teacher_cookie = uuid.uuid4().hex
+        sql(f"INSERT INTO sessions(token,user_id,expires_at) VALUES ('{teacher_cookie}','{teacher}',now()+interval '1 hour')")
         teacher_token = issue(teacher_cookie, "teacher credential")["token"]
         request("GET", "/admin/users", 403, token=teacher_token)
         # Each personal credential has a distinct assessment session identity.

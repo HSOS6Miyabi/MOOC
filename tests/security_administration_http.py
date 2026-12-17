@@ -44,6 +44,11 @@ def main():
         return admin("PATCH", "accounts/" + ids["teacher"], expected,
                      {"enabled": enabled, "confirm_username": username or names["teacher"]})
 
+    def teacher_sessions(*tokens):
+        sql("INSERT INTO sessions(token,user_id,expires_at) VALUES " + ",".join(
+            f"('{token}','{ids['teacher']}',now()+interval '1 day')" for token in tokens
+        ) + ";")
+
     try:
         initial = admin("GET", "policy")
         for r in ("teacher", "student"):
@@ -68,12 +73,19 @@ def main():
         request("GET", "/classes", 200, token=role_token)
         role("admin", confirm_username=names["teacher"], expected_role="teacher")
         request("GET", "/classes", 401, token=role_token)
+        request("GET", "/me", 401, cookie=cookies["teacher"])
+        request("GET", "/me", 401, cookie=second)
+        cookies["teacher"] = uuid.uuid4().hex
+        teacher_sessions(cookies["teacher"])
         role("teacher", 409, confirm_username=names["teacher"], expected_role="student")
         admin_role_token = issue(cookies["teacher"], "admin-role-change-" + suffix)["token"]
         request("GET", "/classes", 200, token=admin_role_token)
         role("teacher", confirm_username=names["teacher"], expected_role="admin")
         request("GET", "/classes", 401, token=role_token)
         request("GET", "/classes", 401, token=admin_role_token)
+        request("GET", "/me", 401, cookie=cookies["teacher"])
+        cookies["teacher"], second = uuid.uuid4().hex, uuid.uuid4().hex
+        teacher_sessions(cookies["teacher"], second)
         account(False, 400, "wrong")
         admin("PATCH", "accounts/" + ids["admin"], 400,
               {"enabled": False, "confirm_username": names["admin"]})

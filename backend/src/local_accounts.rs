@@ -155,7 +155,15 @@ async fn create(
     let name = login_name(required(&body, "username")?)?;
     let display_name = required(&body, "display_name")?;
     let role = required(&body, "role")?;
-    if !matches!(role, "teacher" | "student") || display_name.chars().count() > 200 {
+    if role == "admin" {
+        if actor.platform_role != "admin" || headers.contains_key("authorization") {
+            return Err(forbidden());
+        }
+        if required(&body, "confirm_username")? != required(&body, "username")? {
+            return Err(bad("请再次输入新管理员的登录账号"));
+        }
+    }
+    if !matches!(role, "teacher" | "student" | "admin") || display_name.chars().count() > 200 {
         return Err(bad("姓名或角色无效"));
     }
     let (_, hash) = password_work(new_password(&body)?, None).await?;
@@ -179,7 +187,7 @@ async fn create(
         &mut tx,
         actor.id,
         "local_account_created",
-        json!({"user_id":user_id}),
+        json!({"user_id":user_id,"username":account,"platform_role":role}),
     )
     .await?;
     tx.commit().await?;
@@ -246,7 +254,7 @@ async fn login(
     Ok(response)
 }
 
-async fn revoke_access(
+pub(crate) async fn revoke_access(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
 ) -> Result<()> {

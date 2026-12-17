@@ -350,7 +350,9 @@ async fn update_role(
     if result.rows_affected() == 0 {
         return Err(crate::domain::missing());
     }
-    if old_role != role {
+    if old_role != role && (old_role == "admin" || role == "admin") {
+        crate::local_accounts::revoke_access(&mut tx, target).await?;
+    } else if old_role != role {
         sqlx::query("UPDATE integration_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
             .bind(target)
             .execute(&mut *tx)
