@@ -1907,11 +1907,14 @@ async (sourcePage, capture = async () => {}) => {
   await selfRole.waitFor();
   const teacherRole = admin.getByLabel(`${config.users.teacher.displayName}的角色`);
   const selfRoleDisabled = await selfRole.isDisabled();
+  await teacher.close();
   const promotePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
   await teacherRole.selectOption('admin');
   await admin.getByLabel('输入目标账号以确认',{exact:true}).fill(config.users.teacher.username);
   await admin.getByRole('button',{name:'确认角色变更',exact:true}).click();
   const promoteResponse = await promotePromise;
+  const teacherSessionResponse = await contexts.teacher.request.get(new URL('/api/v1/me', origin).href);
+  check('promoting the teacher invalidates the previous session', teacherSessionResponse.status() === 401, { status: teacherSessionResponse.status() });
   const restorePromise = admin.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/admin/users');
   await teacherRole.selectOption('teacher');
   await admin.getByLabel('输入目标账号以确认',{exact:true}).fill(config.users.teacher.username);
