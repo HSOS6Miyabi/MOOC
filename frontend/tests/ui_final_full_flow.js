@@ -968,14 +968,14 @@ async (sourcePage, capture = async () => {}) => {
   const firstQuestionEditor = questionEditors.nth(0);
   await firstQuestionEditor.getByLabel('题型').selectOption('open');
   await firstQuestionEditor.getByText('学生提交后，由教师评分。').waitFor({ state: 'visible' });
-  await firstQuestionEditor.locator('textarea').first().fill('Explain why explicit types help code review.');
+  await firstQuestionEditor.locator('input[aria-label="题目"]').fill('Explain why explicit types help code review.');
   await firstQuestionEditor.getByLabel('分值').fill('2');
   await teacher.getByRole('button', { name: '添加题目' }).click();
   await questionEditors.nth(1).waitFor({ state: 'visible' });
   const javaQuestionEditor = questionEditors.nth(1);
   await javaQuestionEditor.getByLabel('题型').selectOption('java');
   await javaQuestionEditor.getByLabel('入口类').waitFor({ state: 'visible' });
-  await javaQuestionEditor.locator('textarea').first().fill('Read an integer and print twice its value.');
+  await javaQuestionEditor.locator('input[aria-label="题目"]').fill('Read an integer and print twice its value.');
   await javaQuestionEditor.getByLabel('分值').fill('5');
   await javaQuestionEditor.getByLabel('知识点（逗号分隔）').fill('Java, standard input');
   await javaQuestionEditor.getByLabel('入口类').fill('Main');
@@ -1356,7 +1356,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByLabel('类型').selectOption('lab');
   const labQuestionEditor = teacher.locator('.question-editor').first();
   await labQuestionEditor.getByLabel('题型').selectOption('open');
-  await labQuestionEditor.locator('textarea').first().fill('Describe one debugging observation from this laboratory exercise.');
+  await labQuestionEditor.locator('input[aria-label="题目"]').fill('Describe one debugging observation from this laboratory exercise.');
   await labQuestionEditor.getByLabel('分值').fill('1');
   await teacher.getByLabel('发布给学生').check();
   const labForm = teacher.locator('form').filter({ hasText: '创建作业、实验或考试' }).first();

@@ -164,7 +164,7 @@ async function main(){
   await teacher.getByLabel('标题',{exact:true}).fill('附件测试作业 '+suffix);
   const editor=teacher.locator('.question-editor').first();
   await editor.getByLabel('题型',{exact:true}).selectOption('open');
-  await editor.locator('textarea').first().fill('说明附件验证过程。');
+  await editor.locator('input[aria-label="题目"]').fill('说明附件验证过程。');
   const limit=editor.getByRole('spinbutton',{name:/单个附件大小限制/});
   await editor.getByText(/当前每个附件最多 2 MiB/).waitFor();
   await limit.fill('1');
