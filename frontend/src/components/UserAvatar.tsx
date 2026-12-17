@@ -16,8 +16,9 @@ function AvatarImage({name,assetId,size=32,eager=false}:AvatarIdentity){
 }
 
 export type UserIdentityProps=AvatarIdentity&{username?:string|null;detail?:string|null;className?:string;prefix?:string};
+export function loginName(username:string){return username.replace(/^local:/,"");}
 export function UserIdentityText({name,username,detail,size=32,prefix}:UserIdentityProps){
- const account=username?.trim()||'',realName=name?.trim()||'',primary=realName||account||'未知用户';
+ const account=loginName(username?.trim()||''),realName=name?.trim()||'',primary=realName||account||'未知用户';
  const secondary=[realName?account:'',detail?.trim()].filter(Boolean).join(' · ');
  const nameSize=size<=24?12:size<32?13:size<48?14:16;
  const accountSize=size<=26?10:size<48?11:12;

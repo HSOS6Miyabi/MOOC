@@ -1,6 +1,6 @@
 import AvatarEditor from './AvatarEditor';
 import EmailCompletion from './EmailCompletion';
-import {UserIdentity} from './UserAvatar';
+import {UserIdentity,loginName} from './UserAvatar';
 import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -65,12 +65,12 @@ export default function ProfileForm({userId,onSaved,onCancel,onBusyChange,onDirt
  }
  if(!draft)return <><ErrorMessage message={error}/>{error?<button type="button" className="secondary" onClick={()=>setGeneration(value=>value+1)}>重新加载</button>:<p role="status">正在加载个人资料…</p>}{onCancel&&<button type="button" className="secondary" onClick={onCancel}>关闭</button>}</>;
  return <form onSubmit={save} className="profile-form" aria-busy={busy}>
-  <div className="profile-summary"><UserIdentity name={draft.display_name} username={draft.username} assetId={draft.avatar_asset_id} size={72} eager detail={[roles[draft.platform_role]||draft.platform_role,draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source].join(" · ")}/></div>
+  <div className="profile-summary"><UserIdentity name={draft.display_name} username={draft.username} assetId={draft.avatar_asset_id} size={72} eager detail={[roles[draft.platform_role]||draft.platform_role,draft.identity_source==='local'?'本地账号':draft.identity_source==='legacy'?'机构或本地账号':draft.identity_source].join(" · ")}/></div>
   <div className="avatar-profile-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setEditingAvatar(true)}>更换头像</button>{draft.avatar_asset_id&&<button type="button" className="text-button" disabled={busy} onClick={()=>{if(window.confirm('确定恢复默认头像？'))void saveAvatar().catch(e=>setError(e.message));}}>恢复默认头像</button>}</div>
   {editingAvatar&&<AvatarEditor onClose={()=>setEditingAvatar(false)} onSave={saveAvatar}/>}
   <h3>账号信息</h3>
   <div className="form-grid">
-   <label>登录账号<input readOnly value={draft.username}/></label>
+   <label>登录账号<input readOnly value={loginName(draft.username)}/></label>
    <label>系统角色<input readOnly value={roles[draft.platform_role]||draft.platform_role}/></label>
    {institutionalFields.map(field=><label key={field.key}>{field.label}<input readOnly={!userId} disabled={busy} maxLength={field.max} value={draft[field.key]} onChange={e=>change(field.key,e.target.value)}/></label>)}
   </div>
