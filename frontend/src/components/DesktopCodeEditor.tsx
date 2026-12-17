@@ -5,6 +5,7 @@ import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController';
 import 'monaco-editor/esm/vs/editor/contrib/folding/browser/folding';
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching';
 import 'monaco-editor/esm/vs/editor/contrib/comment/browser/comment';
+import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import type {EngineProps} from './CodeEditor';
 
@@ -13,7 +14,7 @@ import type {EngineProps} from './CodeEditor';
 const MODEL_LIMIT=8;
 type ModelRecord={model:monaco.editor.ITextModel;view:monaco.editor.ICodeEditorViewState|null};
 
-export default memo(function DesktopCodeEditor({value,onChange,readOnly=false,height=360,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
+export default memo(function DesktopCodeEditor({value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
  const host=useRef<HTMLDivElement>(null);
  const editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
  const models=useRef(new Map<string,ModelRecord>());

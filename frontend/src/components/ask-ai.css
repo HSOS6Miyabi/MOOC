@@ -20,7 +20,7 @@
 .ai-chat .ai-message.user .ai-message-identity{display:none}
 .ai-chat .ai-message.assistant .ai-message-identity{color:var(--accent);font-weight:650}
 .ai-chat .ai-compose{border:none;overflow:visible;max-height:none;padding:6px 14px max(12px,env(safe-area-inset-bottom))}
-.ai-chat .ai-compose .ai-context{max-height:min(26dvh,200px)}
+.ai-chat .ai-compose .ai-context{max-height:min(48dvh,370px)}
 .ai-chat .ai-compose .ai-prompt{display:block;position:relative;background:white;border:1px solid #cddbd8;box-shadow:0 3px 12px #24463f08;border-radius:20px;padding:12px 10px 9px}
 .ai-chat .ai-prompt:focus-within{border-color:#61a18a;box-shadow:0 0 0 3px #2773520e}
 .ai-chat .ai-compose .ai-prompt textarea{display:block;width:100%;min-height:52px;max-height:min(18dvh,140px);field-sizing:content;font-size:15px;line-height:1.6;border:none;box-shadow:none;background:transparent;outline:none;resize:none;padding:0 5px;margin:0 0 6px;color:var(--ink)}

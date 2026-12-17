@@ -175,8 +175,14 @@ def main():
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             judge_requests.append((self.path, request))
+            if request["args"][0] == "junit":
+                passed = {"FirstTest": 2, "SecondTest": 1}.get(request["args"][-1], 0)
+                receipt = {"protocol": 2, "found": 2, "started": 2, "passed": passed, "failed": 2 - passed}
+                stdout = "SMARTCOURSE_JUNIT_RESULT " + json.dumps(receipt, separators=(",", ":"))
+            else:
+                stdout = request["stdin"]
             response = json.dumps({"compile": {"code": 0}, "run": {
-                "code": 0, "stdout": request["stdin"], "stderr": ""}}).encode()
+                "code": 0, "stdout": stdout, "stderr": ""}}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(response)))
@@ -225,6 +231,41 @@ def main():
                  body=dict(java_payload, run_question="java", answers={"java": {"files": []}}))
             check(sql(f"SELECT count(*) FROM attempts WHERE assessment_id='{java_id}'") == "0",
                   "program run and grading create no attempts")
+
+            junit = {"id": "junit", "type": "java", "prompt": "Implement Main", "points": 8,
+                     "judge_mode": "junit", "memory_limit_mb": 256,
+                     "junit": [{"name": "FirstTest.java", "content": "class FirstTest {}"},
+                               {"name": "SecondTest.java", "content": "class SecondTest {}"}],
+                     "junit_classes": ["FirstTest", "SecondTest"],
+                     "junit_weights": {"FirstTest": 1, "SecondTest": 3}}
+            created_junit, _ = call("POST", exams, session=teacher,
+                                    body=dict(exam_body, questions=[junit]))
+            junit_id = str(uuid.UUID(created_junit["id"]))
+            junit_detail, _ = call("GET", "/assessments/" + junit_id, session=teacher)
+            junit_trial = "/assessments/" + junit_id + "/trial"
+            junit_payload = {"revision": junit_detail["revision"], "question_ids": ["junit"],
+                             "answers": {"junit": code}}
+            request_start = len(judge_requests)
+            junit_run, _ = call("POST", junit_trial, session=teacher,
+                                body=dict(junit_payload, run_question="junit", stdin="unused input"))
+            calls = judge_requests[request_start:]
+            check(junit_run["status"] == "graded" and junit_run["score"] == 5
+                  and junit_run["max_score"] == 8 and junit_run["verdict"] == "wrong_answer",
+                  "JUnit trial run returns the weighted grade")
+            check([path for path, _ in calls] == ["/api/v2/execute", "/api/v2/execute"]
+                  and [request["args"] for _, request in calls] == [
+                      ["junit", "128", "FirstTest"], ["junit", "128", "SecondTest"]]
+                  and all(request["stdin"] == "" for _, request in calls),
+                  "JUnit trial runs each class with JUnit arguments")
+            check(all({file["name"] for file in request["files"]} ==
+                      {"student/Main.java", "tests/FirstTest.java", "tests/SecondTest.java"}
+                      for _, request in calls), "JUnit trial forwards student and test files")
+            check(junit_run["details"]["classes"] == [
+                {"index": 1, "weight": 1, "started": 2, "passed": 2},
+                {"index": 2, "weight": 3, "started": 2, "passed": 1}],
+                "JUnit trial reports per-class results")
+            check(sql(f"SELECT count(*) FROM attempts WHERE assessment_id='{junit_id}'") == "0",
+                  "JUnit trial creates no attempts")
         finally:
             judge.shutdown()
             thread.join(timeout=5)

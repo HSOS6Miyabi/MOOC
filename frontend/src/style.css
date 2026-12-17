@@ -239,6 +239,13 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 
 /* Shared source editor and file workspace */
 .shared-code-editor{min-width:0;width:100%;border:1px solid #dce3ee;border-radius:8px;overflow:hidden;background:#fff;box-sizing:border-box;position:relative}
+.shared-code-editor .code-resizer{display:grid;place-items:center;height:22px;touch-action:none;cursor:ns-resize;user-select:none;background:#f6f8fc;border-top:1px solid #e3e9f2}
+.shared-code-editor .code-resizer::before{content:"";width:46px;height:4px;border-radius:4px;background:#a8b6ca}
+.shared-code-editor .code-resizer:is(:hover,:focus-visible,:active)::before{background:#2563eb}
+.shared-code-editor .code-resizer:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+@media(pointer:coarse){.shared-code-editor .code-resizer{height:32px}}
+.shared-code-editor .monaco-editor .margin-view-overlays .codicon[class*="codicon-folding-"]::before{content:"";display:inline-block;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);vertical-align:3px}
+.shared-code-editor .monaco-editor .margin-view-overlays .codicon:is(.codicon-folding-collapsed,.codicon-folding-manual-collapsed)::before{transform:rotate(-45deg);vertical-align:2px}
 .shared-code-editor .code-loading{display:grid;place-items:center;min-width:0;color:#64748b;background:#f8fafc;font-size:13px}
 .shared-code-editor .cm-editor{max-width:100%;font-size:14px}
 .shared-code-editor .cm-scroller{overflow:auto;overscroll-behavior:contain}

@@ -1038,6 +1038,22 @@ mod session_tests {
     }
 }
 
+fn trial_error(error: anyhow::Error) -> Error {
+    if let Some(request) = error.downcast_ref::<reqwest::Error>() {
+        if request.is_timeout() {
+            return bad("判题服务响应超时，请稍后重试");
+        }
+        if request.is_connect() {
+            return bad("无法连接判题服务，请检查服务地址和网络");
+        }
+    }
+    let message = error.to_string();
+    if message == "尚未配置判题服务" || message.starts_with("判题服务响应错误") {
+        return bad(&message);
+    }
+    bad("判题服务未返回有效结果，请检查 Java 运行时和测试配置")
+}
+
 async fn trial(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -1087,12 +1103,18 @@ async fn trial(
         }
         let mut payload = by_id[key].clone();
         validate_files(&answers[key]["files"])?;
+        if payload["judge_mode"] == "junit" {
+            return crate::judging::grade_java(&app, &payload, &answers[key])
+                .await
+                .map(Json)
+                .map_err(trial_error);
+        }
         payload["files"] = answers[key]["files"].clone();
         payload["stdin"] = json!(input);
         return crate::judging::run(&app, &payload)
             .await
             .map(Json)
-            .map_err(|_| bad("无法运行程序，请检查判题服务"));
+            .map_err(trial_error);
     }
     let mut grading = json!({});
     let mut score = 0.0;
@@ -1102,7 +1124,7 @@ async fn trial(
         let grade = if question["type"] == "java" && !answer.is_null() {
             crate::judging::grade_java(&app, question, answer)
                 .await
-                .map_err(|_| bad("编程题判题失败，请检查判题服务和测试配置"))?
+                .map_err(trial_error)?
         } else if question["type"] == "open" {
             json!({"status":"manual"})
         } else {

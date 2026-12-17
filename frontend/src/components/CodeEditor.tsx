@@ -26,7 +26,10 @@ export default memo(function CodeEditor({value,onChange,readOnly=false,height,la
  const change=useRef(onChange);
  change.current=onChange;
  const emit=useCallback((next:string)=>change.current(next),[]);
- const editorHeight=height??(mobile?320:360);
+ const drag=useRef<{id:number;y:number;start:number}|null>(null);
+ const [customHeight,setCustomHeight]=useState<number|null>(null);
+ const editorHeight=customHeight??height??(mobile?400:560);
+ const resize=(next:number)=>setCustomHeight(Math.max(180,Math.min(1800,Math.round(next))));
  useEffect(()=>{
   if(visible)return;
   if(!host.current||typeof IntersectionObserver==='undefined'){setVisible(true);return;}
@@ -37,9 +40,32 @@ export default memo(function CodeEditor({value,onChange,readOnly=false,height,la
   return()=>observer.disconnect();
  },[visible]);
  const Engine=mobile?Mobile:Desktop;
- return <div ref={host} className="shared-code-editor" role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey} style={{minHeight:editorHeight}}>
+ return <div ref={host} className="shared-code-editor" role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>
    <Engine documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/>
   </Suspense>:<div className="code-loading" style={{height:editorHeight}}><button type="button" className="secondary" onClick={()=>setVisible(true)}>加载代码编辑器</button></div>}
+  <div className="code-resizer" role="separator" aria-label="调整代码编辑器高度" aria-orientation="horizontal"
+   aria-valuemin={180} aria-valuemax={1800} aria-valuenow={editorHeight} aria-valuetext={editorHeight+' 像素'} tabIndex={0}
+   title="上下拖动调整高度，双击恢复默认高度"
+   onPointerDown={event=>{
+    if(event.button!==0||drag.current)return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current={id:event.pointerId,y:event.clientY,start:editorHeight};
+   }}
+   onPointerMove={event=>{
+    const point=drag.current;
+    if(point?.id===event.pointerId)resize(point.start+event.clientY-point.y);
+   }}
+   onLostPointerCapture={()=>{drag.current=null;}}
+   onDoubleClick={()=>setCustomHeight(null)}
+   onKeyDown={event=>{
+    if(event.key==='ArrowDown')resize(editorHeight+32);
+    else if(event.key==='ArrowUp')resize(editorHeight-32);
+    else if(event.key==='Home')resize(180);
+    else if(event.key==='End')resize(1800);
+    else if(event.key==='Enter')setCustomHeight(null);
+    else return;
+    event.preventDefault();
+   }}/>
  </div>;
 });

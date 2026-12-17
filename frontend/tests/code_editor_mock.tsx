@@ -1,0 +1,30 @@
+import {useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import CodeEditor from '../src/components/CodeEditor';
+import JavaFileWorkspace,{type JavaFile} from '../src/components/JavaFileWorkspace';
+import '../src/style.css';
+
+const initial='public class Main {\n    public static void main(String[] args) {\n        System.out.println(42);\n    }\n}\n';
+
+function EditorTest(){
+ const [value,setValue]=useState(initial);
+ return <main style={{maxWidth:1000,margin:'16px auto',padding:'0 12px'}}>
+  <CodeEditor value={value} onChange={setValue}/>
+  <pre data-testid="document-value" style={{whiteSpace:'pre-wrap'}}>{value}</pre>
+ </main>;
+}
+
+function WorkspaceTest(){
+ const [files,setFiles]=useState<JavaFile[]>([
+  {name:'src/pkg/Wrong.java',content:'package pkg;\npublic final class Main {\n}\n'},
+  {name:'src/pkg/Conflict.java',content:'package pkg;\npublic class Main {\n}\n'}
+ ]);
+ return <main style={{maxWidth:1000,margin:'16px auto'}}>
+  <JavaFileWorkspace files={files} onChange={setFiles}/>
+  <pre data-testid="workspace-files">{JSON.stringify(files)}</pre>
+ </main>;
+}
+
+createRoot(document.getElementById('root')!).render(
+ new URLSearchParams(location.search).has('workspace')?<WorkspaceTest/>:<EditorTest/>
+);

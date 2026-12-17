@@ -30,7 +30,7 @@ API 前缀为 /api/v1，JSON 使用 UTF-8。教师和系统管理员登录后可
 | 统计 | /classes/{class}/statistics、/classes/{class}/assessment-statistics |
 | 题库和考试 | /classes/{class}/questions、/classes/{class}/assessments、/assessments/{id} |
 | 作答 | /assessments/{id}/start、/attempts/{id}/answers、/attempts/{id}/submit |
-| 教师试答 | POST /assessments/{id}/trial，需 class.assessment.write。提交 revision、question_ids 和 answers，返回 grading 与自动评分合计 score。 |
+| 教师试答 | POST /assessments/{id}/trial，需 class.assessment.write。提交 revision、question_ids 和 answers，返回 grading 与自动评分合计 score。传入 run_question 时仅试运行指定编程题，JUnit 题返回该题的评分详情，标准输入输出题读取 stdin 并返回执行结果。 |
 | 评分 | /attempts/{id}/grade、/attempts/{id}/regrade |
 | 安全考试 | /assessments/{id}/secure |
 | Java | /attempts/{id}/run、/attempts/{id}/import-code、/attempts/{id}/jobs/{job}、/attempts/{id}/jobs/{job}/events |

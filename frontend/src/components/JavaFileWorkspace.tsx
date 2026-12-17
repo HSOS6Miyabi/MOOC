@@ -32,6 +32,8 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
 export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=false,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='添加文件',createFile,extraActions}:Props){
  const [selected,setSelected]=useState(0),[newName,setNewName]=useState(''),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
+ const publicType=file?.content.match(/^\s*public\s+(?:(?:abstract|final|sealed|strictfp|non-sealed)\s+)*(?:class|interface|enum|record)\s+([\p{L}_$][\p{L}\p{N}_$]*)/mu)?.[1];
+ const suggestedName=publicType&&file.name.slice(0,file.name.lastIndexOf('/')+1)+publicType+'.java';
  const tabStrip=useRef<HTMLDivElement>(null);
  const selectedTab=useRef<HTMLDivElement>(null);
  useLayoutEffect(()=>{
@@ -78,6 +80,10 @@ export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,al
     </div>)}
    </div>
    {allowRename&&!readOnly&&<label className="java-filename">{filenameLabel}<input value={file.name} required onChange={event=>onChange(files.map((item,i)=>i===index?{...item,name:event.target.value}:item))}/></label>}
+   {!readOnly&&suggestedName&&suggestedName!==file.name&&validName(suggestedName)&&<div className="notice">
+    公开类型 {publicType} 应保存在 {suggestedName} 中。
+    {!files.some(item=>item.name===suggestedName)&&<button type="button" className="text-button" onClick={()=>onChange(files.map((item,i)=>i===index?{...item,name:suggestedName}:item))}>修正文件名</button>}
+   </div>}
    <CodeEditor documentKey={index+':'+file.name} value={file.content} onChange={updateContent} readOnly={readOnly} label={editorLabel}/>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}

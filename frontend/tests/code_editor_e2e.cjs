@@ -1,0 +1,91 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+
+async function main(){
+ const {createServer}=await import('vite');
+ const {default:react}=await import('@vitejs/plugin-react');
+ const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-code-editor-'));
+ const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,
+  plugins:[react()],optimizeDeps:{entries:['tests/code_editor_mock.html']},
+  server:{host:'127.0.0.1',port:5202,strictPort:true,hmr:false}});
+ let browser;
+ try{
+  await vite.listen();browser=await chromium.launch({headless:true});
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(30000);
+  await page.goto('http://127.0.0.1:5202/tests/code_editor_mock.html');
+  const host=page.locator('.shared-code-editor');
+  const desktop=host.locator('.desktop-code-editor');
+  await desktop.waitFor();
+  const height=async locator=>(await locator.boundingBox()).height;
+  assert((await height(desktop))>=480,'Desktop editor should be at least 480px high');
+  const fold=desktop.locator('.codicon-folding-expanded').first();
+  await fold.waitFor({state:'attached'});
+  await fold.hover();
+  const icon=await fold.evaluate(element=>{
+   const style=getComputedStyle(element,'::before');
+   return {content:style.content,border:style.borderRightWidth,transform:style.transform,text:element.textContent};
+  });
+  assert(!/[\uFFFD]/u.test(icon.content+icon.text),'Fold icon should not contain replacement characters');
+  assert(parseFloat(icon.border)>0&&icon.transform!=='none','Fold icon should be drawn with CSS');
+  await fold.click();
+  await desktop.locator('.codicon-folding-collapsed,.codicon-folding-manual-collapsed').first().waitFor();
+  assert(await desktop.locator('.inline-folded').count()>0,'Code should be folded');
+  await desktop.locator('.codicon-folding-collapsed,.codicon-folding-manual-collapsed').first().click();
+  const original=await page.getByTestId('document-value').textContent();
+  await desktop.locator('textarea.inputarea').focus();
+  await page.keyboard.press('Control+End');await page.keyboard.type('// desktop edit');
+  await page.waitForFunction(()=>document.querySelector('[data-testid="document-value"]')?.textContent?.includes('// desktop edit'));
+  const desktopValue=await page.getByTestId('document-value').textContent();
+  assert(desktopValue.startsWith(original),'Desktop edit should preserve the original code');
+  const resize=host.getByRole('separator');
+  await resize.waitFor();
+  const beforeDrag=await height(desktop),handle=await resize.boundingBox();
+  await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+  await page.mouse.down();await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2+80,{steps:8});await page.mouse.up();
+  await page.waitForFunction(previous=>Number(document.querySelector('.code-resizer')?.getAttribute('aria-valuenow'))>previous,beforeDrag+30);
+  const afterDrag=await height(desktop);
+  assert(afterDrag>beforeDrag+30,'Dragging the separator should increase editor height');
+  const draggedValue=Number(await resize.getAttribute('aria-valuenow'));
+  await resize.focus();await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(previous=>Number(document.querySelector('.code-resizer')?.getAttribute('aria-valuenow'))>previous,draggedValue);
+  const afterKey=await height(desktop);
+  assert(afterKey>afterDrag,'ArrowDown should increase editor height');
+  const increasedValue=Number(await resize.getAttribute('aria-valuenow'));
+  await page.keyboard.press('ArrowUp');
+  await page.waitForFunction(previous=>Number(document.querySelector('.code-resizer')?.getAttribute('aria-valuenow'))<previous,increasedValue);
+  assert((await height(desktop))<afterKey,'ArrowUp should decrease editor height');
+  assert.equal(await page.getByTestId('document-value').textContent(),desktopValue,'Resizing should preserve code');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>document.querySelector('.code-resizer')?.getAttribute('aria-valuenow')==='560');
+  await page.setViewportSize({width:390,height:800});
+  const mobile=host.locator('.cm-editor');await mobile.waitFor();
+  assert((await height(mobile))>=360,'Mobile editor should be at least 360px high');
+  const content=mobile.locator('.cm-content');await content.click();
+  await page.keyboard.press('Control+End');await page.keyboard.type('// mobile edit');
+  await page.waitForFunction(()=>document.querySelector('[data-testid="document-value"]')?.textContent?.includes('// mobile edit'));
+  const mobileValue=await page.getByTestId('document-value').textContent();
+  assert(mobileValue.includes('// desktop edit'),'Switching to CodeMirror should preserve desktop edits');
+  await page.setViewportSize({width:1440,height:900});await desktop.waitFor();
+  assert.equal(await page.getByTestId('document-value').textContent(),mobileValue,'Switching back should preserve mobile edits');
+  await page.goto('http://127.0.0.1:5202/tests/code_editor_mock.html?workspace=1');
+  await page.getByText(/公开类型 Main 应保存在 src\/pkg\/Main.java 中/).waitFor();
+  const files=page.getByTestId('workspace-files');
+  const beforeFiles=JSON.parse(await files.textContent());
+  await page.getByRole('button',{name:'修正文件名',exact:true}).click();
+  const afterFiles=JSON.parse(await files.textContent());
+  assert.equal(afterFiles[0].name,'src/pkg/Main.java','The corrected filename should preserve its directory');
+  assert.equal(afterFiles[0].content,beforeFiles[0].content,'Renaming should preserve the source');
+  await page.getByRole('button',{name:'src/pkg/Conflict.java',exact:true}).click();
+  await page.getByText(/公开类型 Main 应保存在 src\/pkg\/Main.java 中/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'修正文件名',exact:true}).count(),0,'A conflicting filename must not be offered');
+  assert.deepEqual(errors,[]);
+  console.log('PASS editor folding, resizing, mobile editing, content preservation, and Java filename correction');
+ }finally{if(browser)await browser.close();await vite.close();}
+}
+main().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
