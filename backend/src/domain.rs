@@ -46,6 +46,10 @@ impl From<std::io::Error> for Error {
 pub fn bad(message: &str) -> Error {
     Error(StatusCode::BAD_REQUEST, message.into())
 }
+pub fn invalid_login() -> Error {
+    Error(StatusCode::FORBIDDEN, "账号或密码错误".into())
+}
+
 pub fn forbidden() -> Error {
     Error(StatusCode::FORBIDDEN, "没有访问权限".into())
 }

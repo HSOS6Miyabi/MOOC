@@ -1,3 +1,4 @@
+import FileDrop from './FileDrop';
 import AdaptiveVideo from './AdaptiveVideo';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,request,upload,type Asset} from '../lib/api';
@@ -270,7 +271,7 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
 
  return <div className="video-upload">
   <ErrorMessage message={error}/>
-  <label>视频文件<input type="file" accept={videoUploadAccept} disabled={busy} onChange={e=>{const selected=e.currentTarget.files?.[0]||null;if(selected){chooseFile(selected);if(!supportedVideoFilename(selected.name)||selected.size===0)e.currentTarget.value='';}}}/></label>
+  <FileDrop disabled={busy} onFile={chooseFile}><label>视频文件<input type="file" accept={videoUploadAccept} disabled={busy} onChange={e=>{const selected=e.currentTarget.files?.[0]||null;if(selected){chooseFile(selected);if(!supportedVideoFilename(selected.name)||selected.size===0)e.currentTarget.value='';}}}/></label></FileDrop>
   <p className="muted">支持 MP4、WebM 和 MOV 格式。</p>
   <label className="checkbox"><input type="checkbox" checked={optimize} disabled={busy} onChange={e=>setOptimize(e.target.checked)}/>优化视频编码</label>
   {optimize&&<>

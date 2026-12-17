@@ -162,7 +162,7 @@ async function main() {
       await student.locator('.class-card').filter({ hasText: names.resourceName }).click();
       await student.getByRole('button', { name: names.pdfTitle, exact: true }).click();
       await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.getAttribute('max') === '2', null, { timeout: 20000 });
-      await student.locator('.pdf-viewer canvas').waitFor({ state: 'visible' });
+      await student.locator('.pdf-viewer canvas[aria-label="第 1 页"]').waitFor({ state: 'visible' });
       await student.getByRole('button', { name: '下一页' }).click();
       assert.equal(await student.getByLabel('文档页码').inputValue(), '2');
       await student.waitForFunction(() => document.querySelector('.pdf-text p')?.textContent?.includes('SmartCourse PDF.js Second Page Check'), null, { timeout: 15000 });

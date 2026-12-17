@@ -199,10 +199,11 @@ async fn login(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Result<(HeaderMap, Json<Value>)> {
-    let name = login_name(body["username"].as_str().unwrap_or("")).map_err(|_| forbidden())?;
+    let name = login_name(body["username"].as_str().unwrap_or(""))
+        .map_err(|_| crate::domain::invalid_login())?;
     let password = body["password"].as_str().unwrap_or("");
     if password.is_empty() || password.len() > 1024 {
-        return Err(forbidden());
+        return Err(crate::domain::invalid_login());
     }
     let permit = password_permit()?;
     let policy = crate::security::load(&app).await?;
@@ -219,7 +220,7 @@ async fn login(
                 .fetch_optional(&mut *tx)
                 .await?;
         if enabled != Some(true) {
-            return Err(forbidden());
+            return Err(crate::domain::invalid_login());
         }
     }
     let row: Option<(Uuid, String, bool)> = sqlx::query_as("SELECT user_id,password_hash,COALESCE(locked_until>now(),false) FROM local_credentials WHERE login_name=$1 FOR UPDATE")
@@ -227,10 +228,10 @@ async fn login(
     let Some((user_id, hash, locked)) = row else {
         tx.rollback().await?;
         let _ = password_work_reserved(password.to_owned(), None, permit).await?;
-        return Err(forbidden());
+        return Err(crate::domain::invalid_login());
     };
     if locked || candidate != Some(user_id) {
-        return Err(forbidden());
+        return Err(crate::domain::invalid_login());
     }
     let (valid, _) =
         password_work_reserved(password.to_owned(), Some(hash), permit.clone()).await?;
@@ -238,7 +239,7 @@ async fn login(
         sqlx::query("UPDATE local_credentials SET failed_attempts=CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END, locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=8 THEN now()+interval '10 minutes' ELSE NULL END WHERE login_name=$1")
             .bind(&name).execute(&mut *tx).await?;
         tx.commit().await?;
-        return Err(forbidden());
+        return Err(crate::domain::invalid_login());
     }
     sqlx::query(
         "UPDATE local_credentials SET failed_attempts=0,locked_until=NULL WHERE login_name=$1",

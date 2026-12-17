@@ -240,7 +240,7 @@ async fn login(
             .verify_slice(&expected_mac.finalize().into_bytes())
             .is_err()
     {
-        return Err(forbidden());
+        return Err(crate::domain::invalid_login());
     }
     let user: auth::User=sqlx::query_as("SELECT id,username,display_name,email,student_no,department,platform_role,avatar_asset_id FROM users WHERE username='admin'").fetch_one(&app.db).await?;
     crate::identity::session(&app, user, &headers).await

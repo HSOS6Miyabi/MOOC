@@ -341,13 +341,16 @@ fn request_body(
     check_effort(config, requested)?;
     let model = config.model.to_ascii_lowercase();
     let style = resolved_style(&model, &config.base_url, &config.reasoning_style);
+    let moenet = model == "moenet-best" && style == "compatible";
     let deepseek = style == "deepseek";
     let openai = style == "openai";
     let dashscope = style == "dashscope";
     if style == "invalid" {
         return Err(bad("模型推理参数格式无效"));
     }
-    let effort = requested.or_else(|| (deepseek || openai || dashscope).then_some(Effort::Low));
+    let effort = requested
+        .or(if moenet { Some(Effort::Off) } else { None })
+        .or_else(|| (deepseek || openai || dashscope).then_some(Effort::Low));
     let enabled = effort.is_some_and(|e| e != Effort::Off);
     let budget = tokens.saturating_add(effort.map_or(0, Effort::extra_tokens));
     let effort_value = |effort: Effort| {
@@ -397,7 +400,14 @@ fn request_body(
             body["temperature"] = json!(0.2);
         }
         if let Some(effort) = effort.filter(|_| send_effort) {
-            if deepseek {
+            if moenet {
+                body["chat_template_kwargs"] = json!({"enable_thinking": enabled});
+                body["reasoning_effort"] = json!(match effort {
+                    Effort::Off => "none",
+                    Effort::ExtraHigh => "max",
+                    other => other.as_str(),
+                });
+            } else if deepseek {
                 body["thinking"] = json!({"type":if enabled {"enabled"} else {"disabled"}});
                 body["reasoning_effort"] = json!(effort_value(effort));
             } else if dashscope {

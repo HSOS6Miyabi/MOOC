@@ -470,6 +470,38 @@ async fn update_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
+    if body.get("ordered_ids").is_some() {
+        let parse = |key: &str| {
+            serde_json::from_value::<Vec<Uuid>>(body[key].clone()).map_err(|_| bad("内容顺序无效"))
+        };
+        let ordered = parse("ordered_ids")?;
+        let expected = parse("expected_ids")?;
+        let ids: std::collections::HashSet<_> = ordered.iter().copied().collect();
+        if ids.len() != ordered.len() || !ids.contains(&item) {
+            return Err(bad("内容顺序无效"));
+        }
+        let mut tx = app.db.begin().await?;
+        sqlx::query("SELECT id FROM collections WHERE id=$1 FOR UPDATE")
+            .bind(collection)
+            .execute(&mut *tx)
+            .await?;
+        let current: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM items WHERE collection_id=$1 AND NOT deleted AND purged_at IS NULL ORDER BY position,id FOR UPDATE",
+        ).bind(collection).fetch_all(&mut *tx).await?;
+        if current != expected {
+            return Err(crate::domain::Error(
+                axum::http::StatusCode::CONFLICT,
+                "内容顺序已变化，请刷新后重试".into(),
+            ));
+        }
+        if current.len() != ordered.len() || current.iter().any(|id| !ids.contains(id)) {
+            return Err(bad("请仅排列当前集合中的有效内容"));
+        }
+        sqlx::query("UPDATE items i SET position=(o.n-1)::int FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id,n) WHERE i.collection_id=$1 AND i.id=o.id AND i.position IS DISTINCT FROM (o.n-1)::int")
+            .bind(collection).bind(&ordered).execute(&mut *tx).await?;
+        tx.commit().await?;
+        return Ok(Json(json!({"ok":true})));
+    }
     if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| body.get("title").is_none())
     {
         let count = sqlx::query("UPDATE items SET deleted=$3 WHERE id=$1 AND collection_id=$2")

@@ -646,7 +646,7 @@ async (sourcePage, capture = async () => {}) => {
 
   await student.getByRole('button', { name: pdfTitle }).click();
   await student.waitForFunction(() => document.querySelector('input[aria-label="文档页码"]')?.getAttribute('max') === '2', null, { timeout: 15000 });
-  await student.locator('.pdf-viewer canvas').waitFor({ state: 'visible', timeout: 15000 });
+  await student.locator('.pdf-viewer canvas[aria-label="第 1 页"]').waitFor({ state: 'visible', timeout: 15000 });
   await student.setViewportSize({ width: 1440, height: 900 });
   await student.waitForTimeout(300);
   result.viewports.pdfDesktop = await student.evaluate(() => ({
@@ -661,7 +661,7 @@ async (sourcePage, capture = async () => {}) => {
   check('PDF.js renders the uploaded PDF on desktop without horizontal page overflow',
     result.viewports.pdfDesktop.canvases.length > 0 && result.viewports.pdfDesktop.documentWidth <= result.viewports.pdfDesktop.viewport,
     result.viewports.pdfDesktop);
-  const pdfCanvas = student.locator('.pdf-viewer canvas');
+  const pdfCanvas = student.locator('.pdf-viewer canvas[aria-label="第 1 页"]');
   const pdfPageInput = student.getByLabel('文档页码');
   check('PDF.js reports the two-page fixture to the page navigation controls',
     await pdfPageInput.getAttribute('max') === '2' && await pdfPageInput.inputValue() === '1',
@@ -669,7 +669,7 @@ async (sourcePage, capture = async () => {}) => {
   const fitWidthCanvas = await pdfCanvas.evaluate(canvas => canvas.getBoundingClientRect().width);
   await student.getByLabel('文档缩放').selectOption('1.5');
   await student.waitForFunction(width => {
-    const canvas = document.querySelector('.pdf-viewer canvas');
+    const canvas = document.querySelector('.pdf-viewer canvas[aria-label="第 1 页"]');
     return !!canvas && canvas.getBoundingClientRect().width > width * 1.4;
   }, fitWidthCanvas);
   const zoomedCanvas = await pdfCanvas.evaluate(canvas => canvas.getBoundingClientRect().width);

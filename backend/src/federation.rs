@@ -412,8 +412,8 @@ async fn ldap_login(
         crate::identity::directory(&config, username, Some(password)),
     )
     .await
-    .map_err(|_| forbidden())?
-    .map_err(|_| forbidden())?;
+    .map_err(|_| crate::domain::bad("认证服务响应超时"))?
+    .map_err(|_| crate::domain::invalid_login())?;
     let canonical = attrs
         .get("_username")
         .and_then(|v| v.first())
