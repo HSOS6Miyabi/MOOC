@@ -66,7 +66,11 @@ export async function request<T=any>(path:ApiRequestPath,method='GET',body?:unkn
  if(!response.ok)throw await readApiError(response);
  if(response.status===204)return null as T;
  try{return await response.json() as T;}
- catch(error){if(error instanceof SyntaxError)throw new ApiError(`服务器响应格式无效 (${response.status})`,response.status);throw error;}
+ catch(error){
+  if(error instanceof TypeError)throw new ApiError('读取服务器响应时连接中断。',0);
+  if(error instanceof SyntaxError)throw new ApiError(`服务器响应格式无效 (${response.status})`,response.status);
+  throw error;
+ }
 }
 export async function streamAssistant(
  path:ApiRequestPath,

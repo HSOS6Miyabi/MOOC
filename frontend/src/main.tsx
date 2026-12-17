@@ -85,6 +85,7 @@ function App(){
  },[]);
  const [workspacePreferences,setWorkspacePreferences]=useState(defaultWorkspacePreferences);
  const [loginMode,setLoginMode]=useState<'auto'|'ldap'|'local'>('auto'),[ldapSource,setLdapSource]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('');
+ const reconnectTimer=useRef<number|undefined>(undefined),reconnectAttempts=useRef(0);
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
@@ -98,7 +99,7 @@ function App(){
  const protectedWorkspace=location.pathname==='/'&&(route.view!=='classes'||!!route.classId);
  const loginPage=location.pathname==='/login'||location.pathname==='/login/'||!!casReturnTo||location.hash==='#login'||protectedWorkspace;
  useLayoutEffect(()=>{
-  if(loading||brandingLoading)return;
+  if(loading||brandingLoading||(!user&&refreshError))return;
   const workspace=!!user;
   const background=workspace?'#f6f8fc':loginPage?loginColors(branding.login_accent_color,branding.login_background_color).panel:'#07111f';
   const foreground=workspace?'#182b43':'#edf5ff';
@@ -109,12 +110,12 @@ function App(){
   root.style.colorScheme=scheme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',background);
   for(const storage of ['localStorage','sessionStorage'] as const){try{window[storage].setItem('smartcourse.surface.'+(loginPage&&!workspace?'login':'home'),JSON.stringify({background,foreground,scheme}));}catch{}}
- },[loading,brandingLoading,user,loginPage,branding.login_accent_color,branding.login_background_color]);
+ },[loading,brandingLoading,user,refreshError,loginPage,branding.login_accent_color,branding.login_background_color]);
  useEffect(()=>{
-  if(loading)return;
+  if(loading||(!user&&refreshError))return;
   if(user&&(location.pathname==='/login'||location.pathname==='/login/'))void navigate({pathname:'/',search:location.search},{replace:true});
   else if(!user&&location.pathname==='/'&&(location.hash==='#login'||protectedWorkspace))void navigate({pathname:'/login',search:location.search},{replace:true});
- },[loading,user,location.pathname,location.search,location.hash,protectedWorkspace,navigate]);
+ },[loading,user,refreshError,location.pathname,location.search,location.hash,protectedWorkspace,navigate]);
  const [loginBusy,setLoginBusy]=useState(false),loginLock=useRef(false);
  const authOptionsPending=!optionsQuery.data&&(optionsQuery.isPending||optionsQuery.isFetching)&&loginMode==='auto';
  const authOptionsFailed=!optionsQuery.data&&optionsQuery.isError&&loginMode==='auto';
@@ -159,6 +160,7 @@ function App(){
  }
  function enterRestrictedMode(id:string){setWorkspacePreferences(defaultWorkspacePreferences());setExam(id);setSelected(null);go({view:'classes'},true);setCreating(false);setClasses([]);setNotice('');setClassroomDirty(false);setAdminDirty(false);setAdminBusy(false);}
  async function refresh(initial=false){
+  window.clearTimeout(reconnectTimer.current);
   const generation=++refreshGeneration.current;if(initial)setLoading(true);
   let authenticated:User|null=null;
   try{
@@ -187,11 +189,26 @@ function App(){
    }
   }catch(error){
    if(generation!==refreshGeneration.current)return;
-   if(error instanceof ApiError&&error.status===401){finishStepup(false);activeUserId.current=null;resetPrivateState();setMfa(null);setMaintenance({mode:'off',message:''});setUser(null);setExam(null);setRefreshError('');}
-   else {if(authenticated)setUser(authenticated);setRefreshError((error as Error).message||'暂时无法连接服务，请稍后重试。');}
+   if(!authenticated&&error instanceof ApiError&&error.status===401){reconnectAttempts.current=0;finishStepup(false);activeUserId.current=null;resetPrivateState();setMfa(null);setMaintenance({mode:'off',message:''});setUser(null);setExam(null);setRefreshError('');}
+   else {
+    if(authenticated)setUser(authenticated);
+    const transient=error instanceof ApiError&&(error.status>=500||[0,200,401,408].includes(error.status));
+    setRefreshError(transient?'正在重新连接教学平台…':(error as Error).message||'暂时无法连接服务，请稍后重试。');
+    if(transient){
+     const delay=Math.min(1000*2**reconnectAttempts.current++,10000);
+     reconnectTimer.current=window.setTimeout(()=>{if(generation===refreshGeneration.current)void refresh();},delay);
+    }
+   }
+   return;
   }finally{if(generation===refreshGeneration.current)setLoading(false);}
+  reconnectAttempts.current=0;
  }
- useEffect(()=>{void refresh(true);},[]);
+ useEffect(()=>{
+  void refresh(true);
+  const online=()=>void refresh();
+  window.addEventListener('online',online);
+  return()=>{++refreshGeneration.current;window.clearTimeout(reconnectTimer.current);window.removeEventListener('online',online);};
+ },[]);
  useEffect(()=>{
   if(!user||mfaPending)return;const change=()=>void refresh();
   const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
@@ -288,6 +305,7 @@ function App(){
   <p>正在准备教学空间…</p>
   <div className="startup-track" aria-hidden="true"/>
  </main>;
+ if(!user&&refreshError)return <main className="center"><div className="dialog">{refreshIssue}</div></main>;
  if(!user&&!loginPage)return <Homepage branding={branding}/>;
  if(!user)return <LoginPage branding={branding} invited={!!casReturnTo}>
   <form onSubmit={login}>
