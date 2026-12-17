@@ -72,6 +72,12 @@ async function main() {
     const source = fs.readFileSync(path.join(__dirname, 'ui_final_full_flow.js'), 'utf8');
     const runFlow = new Function('return (' + source + ')')();
     result = await runFlow(page, createCapture('workflow'));
+    if (result && result.passed) {
+      execFileSync('pwsh', [
+        '-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'setup_ui_final_e2e.ps1'),
+        '-ConfigPath', path.resolve(configPath), '-RefreshTeacherSession'
+      ], { stdio: 'inherit' });
+    }
   } catch (error) {
     failure = error;
   } finally {

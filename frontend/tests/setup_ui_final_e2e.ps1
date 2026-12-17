@@ -6,7 +6,8 @@ param(
     [string]$DatabaseUrl = $env:DATABASE_URL,
     [string]$Origin = 'http://localhost:5174',
     [string]$StoragePath = $env:SMARTCOURSE_TEST_STORAGE_PATH,
-    [switch]$Cleanup
+    [switch]$Cleanup,
+    [switch]$RefreshTeacherSession
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +58,33 @@ function ConvertTo-SqlLiteral {
 
 function New-SessionToken {
     return [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+}
+
+if ($RefreshTeacherSession) {
+    if ($Cleanup) { throw 'Session refresh and cleanup cannot run together.' }
+    $ConfigPath = [System.IO.Path]::GetFullPath($ConfigPath)
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        throw "Fixture configuration was not found: $ConfigPath"
+    }
+    $fixture = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    $username = [string]$fixture.users.teacher.username
+    $displayName = [string]$fixture.users.teacher.displayName
+    if ($username -notmatch '^it-ui-e2e-teacher-[0-9a-f]{8}$' -or [string]::IsNullOrWhiteSpace($displayName)) {
+        throw 'Session refresh requires a synthetic UI teacher.'
+    }
+    $teacher = ConvertTo-SqlLiteral $username
+    $teacherName = ConvertTo-SqlLiteral $displayName
+    $session = New-SessionToken
+    $sessionSql = ConvertTo-SqlLiteral $session
+    $teacherId = Invoke-TestSql -Sql "INSERT INTO sessions(token,user_id,expires_at) SELECT $sessionSql,id,now()+interval '8 hours' FROM users WHERE username=$teacher AND display_name=$teacherName AND platform_role='teacher' RETURNING user_id::text;"
+    if ($teacherId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
+        throw 'The synthetic UI teacher was not found in the configured database.'
+    }
+    $fixture.users.teacher.session = $session
+    $json = $fixture | ConvertTo-Json -Depth 6
+    [System.IO.File]::WriteAllText($ConfigPath, $json, [System.Text.UTF8Encoding]::new($false))
+    Write-Output 'Refreshed the synthetic UI teacher session.'
+    exit 0
 }
 
 if ($Cleanup) {
