@@ -263,7 +263,7 @@ async function main(){
   await teacher.getByLabel('从题库添加').locator('option').filter({hasText:'Java 基本类型'}).waitFor({state:'attached'});
   await snap(teacher,'07-question-bank',teacher.getByLabel('从题库添加'));
   await question.getByLabel('题型').selectOption('fill');
-  await question.locator('textarea[aria-label="题目"]').fill('填写循环语句的关键字。');
+  await question.getByLabel('题目',{exact:true}).fill('填写循环语句的关键字。');
   await question.getByLabel('可接受答案（每行一个）').fill('for\nwhile');
   await snap(teacher,'08-fill-question',question.getByLabel('可接受答案（每行一个）'));
   check('ordinary teacher screens do not request either dedicated code editor module',(await sourceResources(teacher)).length===0);

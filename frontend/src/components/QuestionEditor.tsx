@@ -1,3 +1,4 @@
+import {DescriptionEditor} from './AssessmentMarkdown';
 import AdaptiveVideo from './AdaptiveVideo';
 import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
@@ -24,6 +25,8 @@ export function newQuestion(type='single'):any{
 
 export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode=false,disabled=false,onUploadStateChange,classId}:{value:any;classId?:string;onChange:(q:any)=>void;onRemove:(id:string)=>void;draftMode?:boolean;disabled?:boolean;onUploadStateChange?:(id:string,active:boolean)=>void}){
  const [sourceGroup,setSourceGroup]=useState<'starter_files'|'dependencies'|'junit'|null>(null);
+ const [title,...lines]=String(q.prompt||'').trimStart().split(/\r?\n/);
+ const description=[lines.join('\n'),q.description].filter(Boolean).join('\n\n');
  const latest=useRef(q);latest.current=q;
  const [topicText,setTopicText]=useState(()=> (q.topics||[]).join(', '));
  const [junitText,setJunitText]=useState(()=> (q.junit_classes||[]).join('\n'));
@@ -84,12 +87,13 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[])=>JavaFile,limit:number)=> <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p><JavaFileWorkspace readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)} allowRename allowEmpty limit={limit} active={sourceGroup===kind} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)} addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'Java 文件名'} createFile={createFile}/></fieldset>;
  return <section className="question-editor">
   <div className="section-actions">
-   <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachment_max_mib:q.attachment_max_mib??null,attachments:q.attachments||[]})}>
+   <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,description:q.description,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachment_max_mib:q.attachment_max_mib??null,attachments:q.attachments||[]})}>
     <option value="single">单项选择</option><option value="multiple">多项选择</option><option value="fill">填空</option><option value="open">开放性答题</option>{!draftMode&&<option value="java">Java 编程</option>}
    </select>
    <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>onRemove(q.id)}><Trash2 size={15}/>移除题目</button>
   </div>
-  <label>题目<textarea aria-label="题目" required rows={4} value={q.prompt} onChange={e=>change('prompt',e.target.value)}/></label>
+  <label>题目<input aria-label="题目" required value={lines.length?title:q.prompt} onChange={e=>onChange({...latest.current,prompt:e.target.value,description})}/></label>
+  <DescriptionEditor label="题目说明" disabled={disabled} value={description} onChange={value=>onChange({...latest.current,prompt:lines.length?title:latest.current.prompt,description:value})}/>
   <div className="form-grid">
    <label>分值<input type="number" required min={0.1} max={1000} step="any" value={q.points} onChange={e=>change('points',Number(e.target.value))}/></label>
    <label>难度<select value={q.difficulty||'medium'} onChange={e=>change('difficulty',e.target.value)}><option value="easy">简单</option><option value="medium">中等</option><option value="hard">困难</option></select></label>

@@ -285,6 +285,7 @@ fn build() -> Value {
         ("/classes/{class}/assessments", "get post", "Assessments"),
         ("/assessments/{id}", "get patch", "Assessments"),
         ("/assessments/{id}/start", "post", "Assessments"),
+        ("/assessments/{id}/trial", "post", "Assessments"),
         ("/assessments/{id}/attempts", "get", "Assessments"),
         ("/assessments/{id}/secure", "get post", "Assessments"),
         ("/attempts/{id}", "get", "Assessments"),

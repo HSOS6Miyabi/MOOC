@@ -137,3 +137,4 @@ GET	/admin/knowledge/dify	system.ai.read	global
 GET	/admin/knowledge/dify/{id}	system.ai.read	global
 POST	/admin/knowledge/reindex	system.ai.write	global
 GET	/classes/{class}/attendance/summary	class.statistics.read	class
+POST	/assessments/{id}/trial	class.assessment.write	class

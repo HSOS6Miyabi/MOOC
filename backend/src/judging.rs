@@ -209,33 +209,8 @@ fn current_judge_entry(grading: &Value, key: &str, job: Uuid) -> bool {
         && matches!(grading[key]["status"].as_str(), Some("queued" | "error"))
 }
 
-pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
-    let attempt = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
-    let key = payload["question_id"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("missing question"))?;
-    let generation = i32::try_from(payload["generation"].as_i64().unwrap_or(1))?;
-    let job = crate::domain::id(payload, "_job_id").map_err(|e| anyhow::anyhow!(e.1))?;
-    let lease = crate::domain::id(payload, "_lease_id").map_err(|e| anyhow::anyhow!(e.1))?;
-    let row =
-        sqlx::query("SELECT questions,answers,grading,grading_revision FROM attempts WHERE id=$1")
-            .bind(attempt)
-            .fetch_one(&app.db)
-            .await?;
-    if row.get::<i32, _>("grading_revision") != generation {
-        return Ok(json!({"superseded":true}));
-    }
-    let grading: Value = row.get("grading");
-    if !current_judge_entry(&grading, key, job) {
-        return Ok(json!({"superseded":true}));
-    }
-    let questions: Value = row.get("questions");
-    let answers: Value = row.get("answers");
-    let question = questions
-        .as_array()
-        .and_then(|values| values.iter().find(|q| q["id"] == key))
-        .ok_or_else(|| anyhow::anyhow!("question not found"))?;
-    let mut sources = files(&answers[key]["files"], "student")?;
+pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::Result<Value> {
+    let mut sources = files(&answer["files"], "student")?;
     sources.extend(optional_files(
         &question["dependencies"],
         "student/__smartcourse_dependencies",
@@ -374,6 +349,39 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
         anyhow::ensure!(total > 0.0, "no tests");
         (max * passed / total, status, json!({"cases":results}))
     };
+    let grade = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details});
+    Ok(grade)
+}
+
+pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    let attempt = crate::domain::id(payload, "attempt_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let key = payload["question_id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing question"))?;
+    let generation = i32::try_from(payload["generation"].as_i64().unwrap_or(1))?;
+    let job = crate::domain::id(payload, "_job_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let lease = crate::domain::id(payload, "_lease_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let row =
+        sqlx::query("SELECT questions,answers,grading,grading_revision FROM attempts WHERE id=$1")
+            .bind(attempt)
+            .fetch_one(&app.db)
+            .await?;
+    if row.get::<i32, _>("grading_revision") != generation {
+        return Ok(json!({"superseded":true}));
+    }
+    let grading: Value = row.get("grading");
+    if !current_judge_entry(&grading, key, job) {
+        return Ok(json!({"superseded":true}));
+    }
+    let questions: Value = row.get("questions");
+    let answers: Value = row.get("answers");
+    let question = questions
+        .as_array()
+        .and_then(|values| values.iter().find(|q| q["id"] == key))
+        .ok_or_else(|| anyhow::anyhow!("question not found"))?;
+    let mut grade = grade_java(app, question, &answers[key]).await?;
+    let earned = grade["score"].clone();
+    let status = grade["verdict"].clone();
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
         .bind(attempt)
@@ -397,7 +405,8 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     if !active {
         return Ok(json!({"cancelled":true}));
     }
-    grading[key] = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details,"job_id":job});
+    grade["job_id"] = json!(job);
+    grading[key] = grade;
     assessment::update_grade(&mut tx, attempt, &grading)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;

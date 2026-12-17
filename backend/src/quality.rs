@@ -313,7 +313,9 @@ async fn execute_scoped(
         dimensions,
         payload["guidelines"].as_str().unwrap_or("")
     );
-    let input = json!({"question":question["prompt"],"files":source}).to_string();
+    let input =
+        json!({"question":question["prompt"],"description":question["description"],"files":source})
+            .to_string();
     let max_calls = payload["max_calls"].as_u64().unwrap_or(20).clamp(1, 40);
     let model_priority = runtime.number("QUALITY_MODEL_PRIORITY") as i32;
     let mut call_count = 0u64;

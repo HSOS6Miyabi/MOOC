@@ -168,18 +168,24 @@ pub(crate) fn source_citation(source: &Value, query: &str) -> Value {
         let selected = questions
             .iter()
             .enumerate()
-            .find(|(_, question)| matches(question["prompt"].as_str().unwrap_or("")))
+            .find(|(_, question)| {
+                matches(question["prompt"].as_str().unwrap_or(""))
+                    || matches(question["description"].as_str().unwrap_or(""))
+            })
             .or_else(|| questions.iter().enumerate().next());
         let (location, excerpt) = selected
             .map(|(index, question)| {
                 (
                     format!("作业或实验 · 第 {} 题", index + 1),
-                    question["prompt"]
-                        .as_str()
-                        .unwrap_or("")
-                        .chars()
-                        .take(180)
-                        .collect::<String>(),
+                    format!(
+                        "{} {}",
+                        question["prompt"].as_str().unwrap_or(""),
+                        question["description"].as_str().unwrap_or("")
+                    )
+                    .trim()
+                    .chars()
+                    .take(180)
+                    .collect::<String>(),
                 )
             })
             .unwrap_or_else(|| ("作业或实验".into(), String::new()));

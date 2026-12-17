@@ -197,6 +197,7 @@ pub fn public_questions(questions: &Value, reveal: bool) -> Value {
                             "id",
                             "type",
                             "prompt",
+                            "description",
                             "points",
                             "options",
                             "samples",

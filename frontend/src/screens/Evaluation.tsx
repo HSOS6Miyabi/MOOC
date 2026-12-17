@@ -1,3 +1,4 @@
+import AssessmentMarkdown from '../components/AssessmentMarkdown';
 import {UserIdentity} from '../components/UserAvatar';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Download,RefreshCw} from 'lucide-react';
@@ -30,7 +31,7 @@ function Submission({detail}:{detail:Detail}){
   else if(Array.isArray(answer))value=answer.map(a=>q.options?.find((o:any)=>o.id===a)?.text||String(a)).join('、');
   else if(answer==null)value='未填写';
   else value=JSON.stringify(answer,null,2);
-  return <details key={q.id} open={index===0}><summary>第 {index+1} 题 · {questionTypes[q.type]||'题目'}</summary><p className="evaluation-prompt">{q.prompt}</p><div className="evaluation-answer"><small>提交内容</small><pre>{value||'未填写'}</pre></div></details>;
+  return <details key={q.id} open={index===0}><summary>第 {index+1} 题 · {questionTypes[q.type]||'题目'}</summary><p className="evaluation-prompt">{q.prompt}</p><AssessmentMarkdown text={q.description}/><div className="evaluation-answer"><small>提交内容</small><pre>{value||'未填写'}</pre></div></details>;
  })}</div>;
 }
 function ReviewDialog({assessmentId,target,title,onClose,onSaved,readOnly=false}:{assessmentId:string;target:Target;title:string;onClose:()=>void;onSaved:()=>void;readOnly?:boolean}){

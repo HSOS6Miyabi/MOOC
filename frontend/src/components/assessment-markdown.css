@@ -1,0 +1,8 @@
+.assessment-description { display:grid; gap:.6rem; min-width:0; grid-template-columns:minmax(0,1fr); }
+.assessment-description .markdown-editor [contenteditable=true] { min-height:8rem; }
+.assessment-markdown { overflow-wrap:anywhere; line-height:1.75; margin-block:1rem; min-width:0; overflow-x:auto; }
+.assessment-markdown p { white-space:pre-line; }
+.assessment-markdown pre { padding:1rem; background:#f4f7fb; overflow:auto; border-radius:.6rem; white-space:pre; }
+.assessment-markdown :not(pre)>code { background:#edf3fa; padding:.1em .3em; border-radius:.25em; }
+.assessment-markdown :is(th,td) { border:1px solid #dce3ed; padding:.4rem .75rem; }
+.assessment-markdown :is(ul,ol) { padding-inline-start:1.6rem; }

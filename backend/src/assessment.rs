@@ -33,6 +33,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/classes/{class}/assessments", get(list).post(create))
         .route("/assessments/{id}", get(detail).patch(update))
         .route("/assessments/{id}/start", post(start))
+        .route("/assessments/{id}/trial", post(trial))
         .route("/assessments/{id}/attempts", get(attempts))
         .route("/assessments/{id}/regrade", post(batch_regrade))
         .route("/assessments/{id}/secure", get(secure_get).post(secure_set))
@@ -119,6 +120,9 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
         return Err(bad("题目编号过长"));
     }
     crate::domain::required(question, "prompt")?;
+    if !question["description"].is_null() && !question["description"].is_string() {
+        return Err(bad("题目说明须为文本"));
+    }
     let points = match &question["points"] {
         Value::Null => 1.0,
         value => value.as_f64().ok_or_else(|| bad("题目分值必须为数字"))?,
@@ -540,6 +544,9 @@ async fn normalize_question_list_attachments(
 }
 
 fn validate_config(config: &Value, mode: &str) -> Result<()> {
+    if !config["instructions"].is_null() && !config["instructions"].is_string() {
+        return Err(bad("说明须为文本"));
+    }
     if !config.is_object() {
         return Err(bad("考试配置无效"));
     }
@@ -1029,6 +1036,76 @@ mod session_tests {
             )
         );
     }
+}
+
+async fn trial(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let user = auth::current(&app, &headers).await?;
+    let row = exam_access(&app, &user, id, true).await?;
+    if row.get::<bool, _>("deleted") || row.get::<Option<DateTime<Utc>>, _>("purged_at").is_some() {
+        return Err(missing());
+    }
+    if body["revision"] != row.get::<i32, _>("revision") {
+        return Err(bad("题目已更新，请重新进入试答"));
+    }
+    let questions: Value = row.get("questions");
+    let answers = &body["answers"];
+    validate_answers(&questions, answers)?;
+    let selected = body["question_ids"].as_array().ok_or(bad("请选择试题"))?;
+    let by_id = questions_by_id(&questions);
+    let mut ids = BTreeSet::new();
+    for value in selected {
+        let key = value.as_str().ok_or(bad("题目编号无效"))?;
+        if !by_id.contains_key(key) || !ids.insert(key) {
+            return Err(bad("题目编号不存在或重复"));
+        }
+    }
+    if ids.is_empty()
+        || answers
+            .as_object()
+            .is_some_and(|a| a.keys().any(|key| !ids.contains(key.as_str())))
+    {
+        return Err(bad("试答题目与答案不匹配"));
+    }
+    if let Some(key) = body["run_question"].as_str() {
+        if !ids.contains(key) || by_id[key]["type"] != "java" {
+            return Err(bad("请选择编程题"));
+        }
+        let input = body["stdin"].as_str().unwrap_or("");
+        if input.len() > 65536 {
+            return Err(bad("输入过长"));
+        }
+        let mut payload = by_id[key].clone();
+        validate_files(&answers[key]["files"])?;
+        payload["files"] = answers[key]["files"].clone();
+        payload["stdin"] = json!(input);
+        return crate::judging::run(&app, &payload)
+            .await
+            .map(Json)
+            .map_err(|_| bad("无法运行程序，请检查判题服务"));
+    }
+    let mut grading = json!({});
+    let mut score = 0.0;
+    for key in ids {
+        let question = by_id[key];
+        let answer = &answers[key];
+        let grade = if question["type"] == "java" && !answer.is_null() {
+            crate::judging::grade_java(&app, question, answer)
+                .await
+                .map_err(|_| bad("编程题判题失败，请检查判题服务和测试配置"))?
+        } else if question["type"] == "open" {
+            json!({"status":"manual"})
+        } else {
+            json!({"status":"graded","score":crate::domain::objective_grade(question, answer).unwrap_or(0.0)})
+        };
+        score += grade["score"].as_f64().unwrap_or(0.0);
+        grading[key] = grade;
+    }
+    Ok(Json(json!({"grading":grading,"score":score})))
 }
 
 async fn start(

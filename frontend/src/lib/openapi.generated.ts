@@ -93,6 +93,7 @@ export type ApiPath =
   | "/assessments/{id}/secure"
   | "/assessments/{id}/similarity"
   | "/assessments/{id}/start"
+  | "/assessments/{id}/trial"
   | "/assets"
   | "/assets/{id}"
   | "/assets/{id}/compatibility"
@@ -344,6 +345,7 @@ export interface ApiMethodMap {
   "/assessments/{id}/secure": "GET" | "POST";
   "/assessments/{id}/similarity": "GET" | "POST";
   "/assessments/{id}/start": "POST";
+  "/assessments/{id}/trial": "POST";
   "/assets": "POST";
   "/assets/{id}": "GET";
   "/assets/{id}/compatibility": "GET" | "POST";

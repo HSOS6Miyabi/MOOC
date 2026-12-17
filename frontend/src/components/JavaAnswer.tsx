@@ -4,7 +4,7 @@ import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
 import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
 import {connectJobEvents,terminalJob,watchJobStatus} from '../lib/jobStatus';
-export default memo(function JavaAnswer({attemptId,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{attemptId:string;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
+export default memo(function JavaAnswer({attemptId,trialRevision,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{attemptId:string;trialRevision?:number;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
  const parts=String(question.entrypoint||'Main').split('.'),className=parts.pop()||'Main';
  const fallback:JavaFile[]=[{name:[...parts,className+'.java'].join('/'),content:(parts.length?'package '+parts.join('.')+';\n\n':'')+'public class '+className+' {\n    public static void main(String[] args) {\n        \n    }\n}\n'}];
  const files:JavaFile[]=value?.files?.length?value.files:readOnly?[]:question.starter_files?.length?question.starter_files:fallback;
@@ -30,7 +30,12 @@ export default memo(function JavaAnswer({attemptId,question,value,onChange,readO
    permanentError,pollMs:1000
   });
  },[job,attemptId,jobRetry]);
- async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly||busy||importing||job)return;setError('');setStatusUnavailable(false);setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly||busy||importing||job)return;setError('');setStatusUnavailable(false);setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{
+   if(trialRevision!==undefined){
+    setResult(await request(`/assessments/${attemptId}/trial`,'POST',{revision:trialRevision,run_question:question.id,question_ids:[question.id],answers:{[question.id]:{files}},stdin:input}));
+    return;
+   }
+   const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function importFiles(input:File[]){
   if(!allowImport||readOnly||busy||importRequest.current||!input.length)return;
   const original=latest.current.value;
