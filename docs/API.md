@@ -110,7 +110,7 @@ POST /assets 使用 multipart/form-data 的 file，可选 lossless。较大媒�
 
 GET /admin/ai-settings 仅系统管理员可访问，返回当前有效的模型地址、模型名、超时和额度，以及 api_key_configured 布尔值，不返回密钥内容。PATCH /admin/ai-settings 可更新 base_url、model、api_key、protocol、reasoning_style、timeout_seconds、assistant_rate_limit_per_minute 和 quality_max_calls_per_job；clear_api_key=true 用于清除当前密钥（包括覆盖部署密钥）；reset_to_environment=true 恢复部署环境及程序默认值。管理员配置立即作用于 API 与代码审阅 Worker，未设置项继续使用部署环境变量。
 
-创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；服务端先完成请求分类、权限过滤、生成和输出审核，审核通过后以 text/event-stream 返回 meta、delta、done 事件。meta 包含消息编号和带位置的 sources，delta 包含已审核回答的分段文本。对话只属于创建者。
+创建对话时提供 class_id，可选 item_id 或作业 assessment_id。普通消息接口接收 content，回复包含 content 和 sources；每个资料来源包含标题、集合/章节/正文或文档/字幕位置，以及与问题匹配的短片段。作业或实验来源标明对应题目位置。流式接口 /assistant/conversations/{id}/messages/stream 接收相同 JSON；接口以 text/event-stream 返回事件。启用提示词模式后，服务端在生成过程中转发模型的增量输出。独立审查模式在审核完成后发送回答。meta 包含消息编号和初始引用，最终引用以 done 事件为准。对话只属于创建者。
 
 GET /attempts/{id}/quality 可通过 question_id 查询指定编程题的审阅报告与任务，省略该参数时返回整份作答的审阅信息。指定编程题时优先返回排队和执行中的任务。
 
@@ -273,7 +273,7 @@ GET /me 返回 mfa.required、mfa.verified、mfa.fresh；未验证的受保护�
 
 ### AI 思考强度与推理内容
 
-模型生成接口接受可选的 `reasoning_effort`（`off`、`low`、`high`、`xhigh`）。助教消息和学情建议响应中的 `reasoning`、教学草稿 `context.reasoning`、代码质量报告各轮的 `reasoning` 均为独立文本字段。助教 SSE 在 `delta` 正文事件之前发送已审查的 `reasoning_delta` 事件，两类事件的 data 均为含有 `content` 字段的 JSON 对象；模型未返回推理文本或推理审查未通过时不发送推理事件。
+模型生成接口接受可选的 `reasoning_effort`（`off`、`low`、`high`、`xhigh`）。助教消息和学情建议响应中的 `reasoning`、教学草稿 `context.reasoning`、代码质量报告各轮的 `reasoning` 均为独立文本字段。助教 SSE 以 `meta` 开始，`delta` 和 `reasoning_delta` 分别追加正文和推理文本，载荷为含 `content` 的 JSON 对象。`reset` 清空当前回复的临时内容，`done` 返回已保存的消息 ID 和引用，`error` 表示生成中断。客户端应按事件类型分别累积文本。
 
 各业务的配置读取接口返回 `reasoning_efforts` 数组，列出当前模型的可用档位。已识别且不接受所选档位的模型会在调用前返回 HTTP 400。Dify 对话应用由已配置的输入变量控制思考强度；没有该变量时沿用应用配置。
 

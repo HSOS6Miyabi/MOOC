@@ -857,6 +857,92 @@ pub async fn complete_output(
     retry_of: Option<uuid::Uuid>,
     effort: Option<Effort>,
 ) -> Result<(ModelOutput, uuid::Uuid)> {
+    complete_output_stream(
+        app, messages, json_mode, tokens, priority, retry_of, effort, None,
+    )
+    .await
+}
+
+// Decode complete SSE records only. Keep partial UTF-8 sequences until the next chunk.
+#[derive(Default)]
+struct Preview {
+    offset: usize,
+    data: Vec<u8>,
+    in_band: bool,
+}
+
+impl Preview {
+    async fn update(
+        &mut self,
+        bytes: &[u8],
+        protocol: &str,
+        sender: &tokio::sync::mpsc::Sender<ModelOutput>,
+    ) {
+        while let Some(end) = bytes[self.offset..].iter().position(|b| *b == b'\n') {
+            let line = &bytes[self.offset..self.offset + end];
+            self.offset += end + 1;
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if let Some(data) = line.strip_prefix(b"data:") {
+                self.data.extend_from_slice(data);
+                self.data.push(b'\n');
+            }
+            if !line.is_empty() || self.data.is_empty() {
+                continue;
+            }
+            let parsed = serde_json::from_slice::<Value>(&self.data);
+            self.data.clear();
+            let Ok(event) = parsed else { continue };
+            let mut part = ModelOutput::default();
+            if protocol == "responses" {
+                let Some(text) = event["delta"].as_str() else {
+                    continue;
+                };
+                match event["type"].as_str() {
+                    Some("response.output_text.delta") => part.content = text.to_owned(),
+                    Some("response.reasoning_summary_text.delta") => {
+                        part.reasoning = text.to_owned()
+                    }
+                    _ => continue,
+                }
+            } else {
+                let choice = &event["choices"][0];
+                if choice["index"].as_u64().unwrap_or(0) != 0 {
+                    continue;
+                }
+                let delta = &choice["delta"];
+                part.content = delta["content"].as_str().unwrap_or_default().to_owned();
+                for field in ["reasoning_content", "reasoning", "thinking"] {
+                    if let Some(text) = delta[field].as_str().filter(|v| !v.is_empty()) {
+                        part.reasoning = text.to_owned();
+                        break;
+                    }
+                }
+                if part.content.contains("<think") || part.content.contains("</think") {
+                    self.in_band = true;
+                }
+                if self.in_band {
+                    part.content.clear();
+                }
+            }
+            if (!part.content.is_empty() || !part.reasoning.is_empty())
+                && sender.send(part).await.is_err()
+            {
+                return;
+            }
+        }
+    }
+}
+
+pub async fn complete_output_stream(
+    app: &App,
+    messages: Vec<Value>,
+    json_mode: bool,
+    tokens: u32,
+    priority: i32,
+    retry_of: Option<uuid::Uuid>,
+    effort: Option<Effort>,
+    previews: Option<tokio::sync::mpsc::Sender<ModelOutput>>,
+) -> Result<(ModelOutput, uuid::Uuid)> {
     let runtime = crate::runtime_settings::load(app).await?;
     let _permit = model_permit(priority, runtime.number("AI_MODEL_CONCURRENCY") as usize).await?;
     let selected = crate::ai_management::selected(app).await?;
@@ -867,7 +953,16 @@ pub async fn complete_output(
     if config.model.trim().is_empty() {
         return Err(bad("尚未配置 AI 模型"));
     }
-    let (endpoint, body, budget) = request_body(&config, messages, json_mode, tokens, effort)?;
+    let (endpoint, mut body, budget) = request_body(&config, messages, json_mode, tokens, effort)?;
+    if previews.is_some()
+        && config.reasoning_style != "legacy"
+        && config.reasoning_style != "deepseek"
+    {
+        body["stream"] = json!(true);
+        if config.protocol == "chat_completions" {
+            body["stream_options"] = json!({"include_usage":true});
+        }
+    }
     let reservation = (body.to_string().len() as i64)
         .saturating_add(i64::from(budget))
         .saturating_add(128);
@@ -923,6 +1018,7 @@ pub async fn complete_output(
             return Err(unavailable());
         }
         let mut bytes = Vec::new();
+        let mut preview = Preview::default();
         while let Some(chunk) = response.chunk().await.map_err(|error| {
             error_code = Some(if error.is_timeout() {
                 "timeout"
@@ -936,6 +1032,9 @@ pub async fn complete_output(
                 return Err(unavailable());
             }
             bytes.extend_from_slice(&chunk);
+            if is_sse && let Some(sender) = &previews {
+                preview.update(&bytes, &config.protocol, sender).await;
+            }
         }
         if is_sse {
             return parse_sse(&config.protocol, &bytes).map_err(|code| {

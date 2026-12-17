@@ -1,6 +1,8 @@
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {effectiveEffort,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
 import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
-import {useCallback,useContext,useEffect,useRef,useState} from 'react';
+import {memo,useCallback,useDeferredValue,useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {MessageCircle,ArrowUp,X,History,SquarePen,Sparkles,Quote,Paperclip,Brain,ChevronDown,GraduationCap} from 'lucide-react';
 import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
@@ -8,8 +10,21 @@ import {ErrorMessage} from './ui';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import CodeEditor from './CodeEditor';
 import ConversationHistory from './ConversationHistory';
-
 import './ask-ai.css';
+
+const AssistantMarkdown=memo(function AssistantMarkdown({content}:{content:string}){
+ const markdown=useDeferredValue(content);
+ return <div className="ai-markdown">
+      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+       img:({alt})=><span>{alt}</span>,
+       a:({href,children})=>href&&/^https?:\/\//i.test(href)?<a href={href} target="_blank" rel="noopener noreferrer">{children}</a>:<span>{children}</span>,
+       table:({children})=><div className="ai-table"><table>{children}</table></div>
+      }}>{markdown}</Markdown>
+     </div>;
+});
+
+
+
 
 const levels={off:'关闭',low:'低',high:'高',xhigh:'极高'};
 function EffortPicker({options,value,onChange,disabled}:{options:ReasoningEffort[];value:ReasoningEffort;onChange:(v:ReasoningEffort)=>void;disabled:boolean}){
@@ -79,7 +94,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const draftMessage='尚有未发送的提问或附加内容，是否放弃？';
  const canDiscard=()=>!hasDraft||window.confirm(draftMessage);
  useNavigationProtection(!busy&&hasDraft,draftMessage);
- const generation=useRef(0),messageSequence=useRef(0),bottom=useRef<HTMLDivElement>(null),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
+ const generation=useRef(0),messageSequence=useRef(0),messageList=useRef<HTMLDivElement>(null),keepScroll=useRef<number|null>(null),streamController=useRef<AbortController|null>(null);
 
  useEffect(()=>{
   let active=true;let checkController:AbortController|null=null;
@@ -115,13 +130,19 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    return()=>controller.abort();
   }
  },[classId,itemId,assessmentId,userId]);
+ const followAnswer=useRef(true);
  useEffect(()=>{
   if(keepScroll.current!==null&&messageList.current){messageList.current.scrollTop=messageList.current.scrollHeight-keepScroll.current;keepScroll.current=null;}
-  else bottom.current?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
+  else if(followAnswer.current&&messageList.current){
+   const box=messageList.current;
+   const frame=requestAnimationFrame(()=>{if(followAnswer.current)box.scrollTop=box.scrollHeight;});
+   return()=>cancelAnimationFrame(frame);
+  }
  },[messages,open,showHistory]);
 
  function newConversation(){if(!canDiscard())return;resetConversation();}
  function resetConversation(preserveDraft=false){
+  followAnswer.current=true;
   generation.current++;streamController.current?.abort();streamController.current=null;
   setConversation(null);setMessages([]);setConversationTitle('');setConversationContext('');setHasMore(false);setError('');setBusy(false);setOlderLoading(false);setHistoryLoading(false);
   if(!preserveDraft){setText('');setSelectedText('');setErrorText('');setCodeText('');setShowContext(false);}setShowHistory(false);
@@ -159,7 +180,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  async function send(){
   if(!text.trim()||busy||!canAsk||historyBusyRef.current)return;
   if(codeText.length>30000){setError('附带的代码最多 30000 个字符，请缩短后发送。');return;}
-  setBusy(true);setError('');
+  followAnswer.current=true;setBusy(true);setError('');
   const current=generation.current,content=text.trim();
   const controller=new AbortController();
   streamController.current?.abort();
@@ -181,7 +202,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    setMessages(previous=>[...previous,{role:'user',content,context_count:contextCount,context},{id:pendingId,client_id:pendingId,role:'assistant',content:'',sources:[]}]);
    await streamAssistant(`/assistant/conversations/${id}/messages/stream`,{content,context,reasoning_effort:selectedEffort},(event,data)=>{
     if(current!==generation.current)return;
-    if(event==='meta'){
+    if(event==='error')throw new Error(data.message||'回复中断，请重试。');
+    if(event==='reset'){
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,content:'',reasoning:'',sources:[]}:message));
+    }else if(event==='meta'){
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,server_id:data.id||null,sources:data.sources||[]}:message));
     }else if(event==='reasoning_delta'){
      const delta=String(data?.content||'');
@@ -191,7 +215,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
      setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,content:(message.content||'')+delta}:message));
     }else if(event==='done'){
      completed=true;
-     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:message.server_id||data?.id||pendingId,server_id:undefined}:message));
+     setMessages(previous=>previous.map(message=>message.id===pendingId?{...message,id:data?.id||message.server_id||pendingId,sources:data?.sources??message.sources,server_id:undefined}:message));
     }
    },controller.signal);
    if(!completed&&current===generation.current)throw new Error('回复连接已中断，请重新打开历史会话查看处理结果。');
@@ -231,7 +255,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     </div>
    </div>
    {showHistory&&historyAvailable&&classId?<ConversationHistory key={classId} classId={classId} selected={conversation} onBusyChange={onHistoryBusyChange} onSelect={openConversation} onNew={newConversation} onBack={()=>setShowHistory(false)} onRename={(id,title)=>{if(id===conversation)setConversationTitle(title);}} onDelete={id=>{if(id===conversation){resetConversation(true);setShowHistory(true);}}}/>:<>
-   <div className="ai-messages" ref={messageList} aria-live="polite">
+   <div className="ai-messages" ref={messageList} aria-live="polite" onScroll={event=>{
+    const box=event.currentTarget;
+    followAnswer.current=box.scrollHeight-box.scrollTop-box.clientHeight<64;
+   }}>
     {historyLoading&&<p className="muted" role="status">正在恢复会话…</p>}
     {hasMore&&<button type="button" className="secondary ai-older" disabled={olderLoading||busy||!historyAvailable} onClick={()=>void loadOlder()}>{olderLoading?'正在加载…':'加载更早的消息'}</button>}
     {conversationTitle&&<div className="ai-current-title" title={conversationTitle}>{conversationTitle}</div>}
@@ -246,12 +273,14 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     {messages.map((message,index)=><div key={message.client_id||message.id||index} className={'ai-message '+message.role}>
      <small className="ai-message-identity">{message.role==='user'?<UserIdentity name={identity.name} username={identity.username} assetId={identity.assetId} size={24}/>:<>AI 助教</>}</small>
      {message.role==='assistant'&&<ReasoningDisclosure reasoning={message.reasoning}/>}
-     <p>{message.content}</p>
+     {message.role==='assistant'?<AssistantMarkdown content={message.content}/>:<p>{message.content}</p>}
      {message.context_count>0&&<><small className="muted">已附带 {message.context_count} 项上下文</small>{message.context&&[message.context.selected_text,message.context.error,message.context.code].some(Boolean)&&<details className="ai-history-context"><summary>查看附加内容</summary>{([["selected_text","选中文本"],["error","报错"],["code","代码"]] as const).map(([key,label])=>message.context[key]&&<div key={key}><small>{label}</small><pre>{message.context[key]}</pre></div>)}</details>}</>}
      {message.sources?.length>0&&<div className="ai-sources">参考：{message.sources.map((source:any,sourceIndex:number)=><span key={(source.source_id||source.faq_id||source.item_id||source.assessment_id||'source')+'-'+sourceIndex}><strong>{source.title}</strong>{source.location&&<> · {source.location}</>}{source.excerpt&&<small className="muted">{source.excerpt}</small>}</span>)}</div>}
     </div>)}
-    <ThinkingStatus active={busy}/>
-    <div ref={bottom}/>
+    {busy&&messages.at(-1)?.role==='assistant'&&messages.at(-1)?.content
+     ?<p className="ai-thinking-status muted" role="status">正在回答…</p>
+     :<ThinkingStatus active={busy}/>}
+
    </div>
    {classId&&<div className="ai-compose">
     <ErrorMessage message={error}/>

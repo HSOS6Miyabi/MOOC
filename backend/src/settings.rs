@@ -54,6 +54,10 @@ async fn stored(app: &App) -> Result<Value> {
     )
 }
 
+pub async fn prompt_only_assistant(app: &App) -> Result<bool> {
+    Ok(stored(app).await?["assistant_integrity_mode"] == "prompt")
+}
+
 pub async fn ai_runtime(app: &App) -> Result<AiRuntimeConfig> {
     let value = stored(app).await?;
     let string = |key: &str, env: &str| {
