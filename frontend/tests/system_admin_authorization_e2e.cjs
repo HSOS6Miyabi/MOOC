@@ -71,7 +71,7 @@ async function main(){
   const roleDialog=page.getByRole('dialog',{name:'确认角色变更',exact:true});
   await roleDialog.waitFor();
   const save=roleDialog.getByRole('button',{name:'确认角色变更',exact:true});
-  const input=roleDialog.getByLabel(/输入目标账号以确认/);
+  const input=roleDialog.getByLabel('输入目标账号以确认',{exact:true});
   assert(await save.isDisabled());await input.fill('other.account');assert(await save.isDisabled());
   await roleDialog.getByRole('button',{name:'取消',exact:true}).click();assert.equal(writes.length,1);
   await teacher.getByRole('button',{name:'设为系统管理员',exact:true}).click();
