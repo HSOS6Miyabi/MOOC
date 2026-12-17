@@ -1071,6 +1071,12 @@ async fn trial(
     {
         return Err(bad("试答题目与答案不匹配"));
     }
+    if ["run_question", "stdin"]
+        .iter()
+        .any(|key| body.get(*key).is_some_and(|value| !value.is_string()))
+    {
+        return Err(bad("运行题目编号和标准输入须为文本"));
+    }
     if let Some(key) = body["run_question"].as_str() {
         if !ids.contains(key) || by_id[key]["type"] != "java" {
             return Err(bad("请选择编程题"));
