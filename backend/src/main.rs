@@ -149,9 +149,7 @@ async fn main() -> anyhow::Result<()> {
                 .with_state(app.clone()),
         )
         .nest("/api/v1", api::routes(app.clone()))
-        .fallback_service(
-            ServeDir::new("frontend/dist").fallback(ServeFile::new("frontend/dist/index.html")),
-        )
+        .fallback(frontend)
         .layer(axum::middleware::from_fn(browser_isolation))
         .layer(
             TraceLayer::new_for_http().make_span_with(|request: &axum::extract::Request| {
@@ -189,6 +187,45 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn frontend(mut request: axum::extract::Request) -> axum::response::Response {
+    use axum::{http::header, response::IntoResponse};
+    use tower::ServiceExt;
+
+    let path = request.uri().path();
+    let navigation = !path.starts_with("/assets/")
+        && !path.starts_with("/@")
+        && !path.starts_with("/src/")
+        && !path.starts_with("/api/")
+        && !path.rsplit('/').next().unwrap_or_default().contains('.')
+        && request
+            .headers()
+            .get("sec-fetch-dest")
+            .is_none_or(|dest| dest == "document" || dest == "iframe" || dest == "frame");
+    let entry = navigation || path.ends_with(".html") || path == "/browser-capability.js";
+    if entry {
+        request.headers_mut().remove(header::IF_MODIFIED_SINCE);
+        request.headers_mut().remove(header::IF_NONE_MATCH);
+    }
+    let files = ServeDir::new("frontend/dist");
+    let mut response = if navigation {
+        files
+            .fallback(ServeFile::new("frontend/dist/index.html"))
+            .oneshot(request)
+            .await
+    } else {
+        files.oneshot(request).await
+    }
+    .unwrap_or_else(|never| match never {})
+    .into_response();
+    if entry || !response.status().is_success() {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 async fn browser_isolation(

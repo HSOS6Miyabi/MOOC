@@ -1,6 +1,25 @@
 (function () {
   var title = document.getElementById('startup-title');
   var message = document.getElementById('startup-message');
+  function recoverModule(event) {
+    var script = event.target;
+    if (!message || !message.isConnected) return;
+    if (event.type === 'error' && !(script instanceof HTMLScriptElement &&
+        script.type === 'module' && script.src.indexOf(location.origin + '/assets/') === 0)) return;
+    var key = 'smartcourse:startup-retry';
+    try {
+      var now = Date.now();
+      if (now - Number(sessionStorage.getItem(key) || 0) > 60000) {
+        sessionStorage.setItem(key, String(now));
+        location.reload();
+        return;
+      }
+    } catch (_) {}
+    message.textContent = '应用资源加载失败，请刷新页面重试。';
+    message.parentElement.setAttribute('data-stage', 'error');
+  }
+  window.addEventListener('error', recoverModule, true);
+  window.addEventListener('vite:preloadError', recoverModule);
   var image = new Image();
   var state = 'checking';
   window.__smartcourseAvifSupport = state;
