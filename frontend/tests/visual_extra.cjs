@@ -307,9 +307,9 @@ async function main(){
     const remove=junit.getByRole('button',{name:'移除MainTest12.java',exact:true});
     teacher.once('dialog',dialog=>dialog.accept());
     await remove.focus();await teacher.keyboard.press('Enter');
-    check('removing the active Java file selects its neighbor',await junit.getByLabel('测试文件名').inputValue()==='MainTest11.java');
+    check('removing the active Java file selects its neighbor',await junit.locator('.code-tabs button[aria-pressed=true] span').textContent()==='MainTest11.java');
     await junit.getByRole('button',{name:'撤销移除'}).click();
-    check('undo restores the active Java file',await junit.getByLabel('测试文件名').inputValue()==='MainTest12.java');
+    check('undo restores the active Java file',await junit.locator('.code-tabs button[aria-pressed=true] span').textContent()==='MainTest12.java');
    }
    check('the active Java file is visible at '+width+'px',await junit.locator('.code-tabs').evaluate(strip=>{
     const selected=strip.querySelector('[aria-pressed=true]').getBoundingClientRect(),bounds=strip.getBoundingClientRect();

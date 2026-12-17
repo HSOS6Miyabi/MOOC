@@ -990,7 +990,9 @@ async (sourcePage, capture = async () => {}) => {
   await publicSampleEditor.getByLabel('预期输出').fill('16');
   await javaQuestionEditor.getByRole('button', { name: '添加依赖源码' }).click();
   const dependencyEditor = javaQuestionEditor.locator('[data-source-kind="dependencies"]');
+  await dependencyEditor.getByRole('button',{name:/^重命名 /}).click();
   await dependencyEditor.getByLabel('Java 文件名').fill('TeacherMultiplier.java');
+  await dependencyEditor.getByRole('button',{name:'保存',exact:true}).click();
   const teacherCode = dependencyEditor.locator('.shared-code-editor');
   await teacherCode.scrollIntoViewIfNeeded();
   await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});
@@ -1051,8 +1053,9 @@ async (sourcePage, capture = async () => {}) => {
   await student.waitForTimeout(300);
   await student.locator('.cm-content').fill(javaSource);
   const studentWorkspace=student.locator('.java-answer .java-file-workspace');
+  await studentWorkspace.getByRole('button',{name:'新建',exact:true}).click();
   await studentWorkspace.getByLabel('新文件名').fill('Helper.java');
-  await studentWorkspace.getByRole('button',{name:'添加文件',exact:true}).click();
+  await studentWorkspace.getByRole('button',{name:'创建',exact:true}).click();
   await studentWorkspace.locator('.cm-content').fill('class Helper { static int value() { return 2; } }');
   check('student multi-file workspace initializes only the selected editor',await studentWorkspace.locator('.shared-code-editor').count()===1&&await studentWorkspace.locator('.cm-content').count()===1);
   await studentWorkspace.getByRole('button',{name:'Main.java',exact:true}).click();

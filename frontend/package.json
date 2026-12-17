@@ -9,9 +9,11 @@
   },
   "dependencies": {
     "@codemirror/lang-java": "^6.0.1",
+    "@codemirror/language-data": "6.5.2",
     "@ffmpeg/core-mt": "0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@jsquash/avif": "2.1.1",
+    "@lezer/highlight": "1.2.5",
     "@mdxeditor/editor": "^3.20.0",
     "@monaco-editor/react": "^4.7.0",
     "@radix-ui/react-slot": "^1.5.0",

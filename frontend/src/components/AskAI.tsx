@@ -1,4 +1,5 @@
 import Markdown from 'react-markdown';
+import {AssistantCode} from './AssistantCode';
 import remarkGfm from 'remark-gfm';
 import {effectiveEffort,ReasoningDisclosure,ThinkingStatus,type ReasoningEffort} from './AiReasoning';
 import {UserIdentity,CurrentAvatarContext} from './UserAvatar';
@@ -16,6 +17,7 @@ const AssistantMarkdown=memo(function AssistantMarkdown({content}:{content:strin
  const markdown=useDeferredValue(content);
  return <div className="ai-markdown">
       <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+       code:AssistantCode,
        img:({alt})=><span>{alt}</span>,
        a:({href,children})=>href&&/^https?:\/\//i.test(href)?<a href={href} target="_blank" rel="noopener noreferrer">{children}</a>:<span>{children}</span>,
        table:({children})=><div className="ai-table"><table>{children}</table></div>

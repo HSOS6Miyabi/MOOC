@@ -1116,3 +1116,20 @@ select:not([multiple]):not([size]){
 .upload-box.file-hover,.content-row.drop-target{outline:2px solid #3974ef;outline-offset:-2px;background:rgba(57,116,239,.08)}
 .content-row[draggable=true],.order-grip{cursor:grab}
 .order-grip{vertical-align:middle;margin-right:6px;color:#7085a2}
+
+.java-files-toolbar{display:flex;align-items:center;min-width:0;max-width:100%;gap:3px;padding:3px 5px;background:#f1f5f9;border-radius:8px 8px 0 0}
+.java-files-toolbar .code-tabs{min-width:0;padding:2px;flex:0 1 auto}
+.java-files-toolbar .java-new-file{display:inline-flex;align-items:center;gap:.25rem;flex:none;padding:7px 9px;background:transparent;border:0;color:#244c70;font-size:.85rem}
+.java-files-toolbar .java-new-file:hover:not(:disabled){background:white}
+.java-name-prompt{display:grid;grid-template-columns:minmax(0,15rem) auto auto;justify-content:start;align-items:center;gap:6px;padding:8px 4px}
+.java-name-prompt input{width:100%;min-width:0}
+.java-name-prompt button{padding:6px 10px}
+
+.code-command-surface{position:relative;min-width:0}
+.editor-action-menu{position:fixed;z-index:1001;display:grid;width:138px;gap:2px;padding:4px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;box-shadow:0 4px 16px #172a4629}
+.editor-action-menu button,.editor-more{background:#fff;color:#233950;border:0;font-size:13px;padding:7px 10px;text-align:left}
+.editor-action-menu button:hover:not(:disabled),.editor-action-menu button:focus-visible{background:#eef4ff}
+.editor-action-menu button:disabled{color:#64748b;opacity:.65}
+.editor-more{position:absolute;bottom:4px;right:12px;opacity:0;pointer-events:none}
+.editor-more:focus-visible{opacity:1;pointer-events:auto}
+@media(pointer:coarse),(max-width:767px){.editor-more{position:static;opacity:1;pointer-events:auto;padding:6px 12px}}

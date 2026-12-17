@@ -26,7 +26,7 @@ const Evaluation=lazy(()=>import('./Evaluation'));
 const Attendance=lazy(()=>import('./Attendance'));
 type Member={id:string;username:string;display_name:string;avatar_asset_id?:string|null;role:string;status:string;student_no:string};
 type Invite={token:string;enabled:boolean;expires_at:string|null;approval:boolean;uses:number;max_uses:number|null};
-import DelegatedClassroom from './DelegatedClassroom';
+const DelegatedClassroom=lazy(()=>import('./DelegatedClassroom'));
 
 type SettingsDraft=Pick<ClassroomInfo,'name'|'description'|'archived'|'attachment_max_mib'>;
 type ClassroomInfo={id:string;name:string;description:string;archived:boolean;attachment_max_mib?:number|null;upload_max_mib?:number;owner_id:string;owner_name?:string;owner_username?:string|null;owner_avatar_asset_id?:string|null;my_role?:string;permissions?:string[];organization_id?:string|null;period_id?:string|null};

@@ -5,16 +5,30 @@ import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController';
 import 'monaco-editor/esm/vs/editor/contrib/folding/browser/folding';
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching';
 import 'monaco-editor/esm/vs/editor/contrib/comment/browser/comment';
+import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController';
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import type {EngineProps} from './CodeEditor';
+import {javaCompletions} from './javaCompletions';
+
+const kinds=monaco.languages.CompletionItemKind;
+const javaKinds={keyword:kinds.Keyword,class:kinds.Class,method:kinds.Method,property:kinds.Property,constant:kinds.Constant};
+monaco.languages.registerCompletionItemProvider('java',{
+ triggerCharacters:['.'],
+ provideCompletionItems(model,{lineNumber,column}){
+  const result=javaCompletions(model.getLineContent(lineNumber),column-1,true);
+  if(!result)return {suggestions:[]};
+  const range={startLineNumber:lineNumber,endLineNumber:lineNumber,startColumn:result.from+1,endColumn:result.to+1};
+  return {suggestions:result.options.map(({label,kind})=>({label,insertText:label,kind:javaKinds[kind],range}))};
+ }
+});
 
 (globalThis as typeof globalThis&{MonacoEnvironment?:{getWorker:()=>Worker}}).MonacoEnvironment={getWorker:()=>new EditorWorker()};
 
 const MODEL_LIMIT=8;
 type ModelRecord={model:monaco.editor.ITextModel;view:monaco.editor.ICodeEditorViewState|null};
 
-export default memo(function DesktopCodeEditor({value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
+export default memo(function DesktopCodeEditor({commands,value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
  const host=useRef<HTMLDivElement>(null);
  const editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
  const models=useRef(new Map<string,ModelRecord>());
@@ -29,10 +43,17 @@ export default memo(function DesktopCodeEditor({value,onChange,readOnly=false,he
    model:null,theme:'vs',automaticLayout:true,minimap:{enabled:false},fontSize:14,
    scrollBeyondLastLine:false,tabSize:4,insertSpaces:true,wordWrap:'on',
    padding:{top:12,bottom:12},bracketPairColorization:{enabled:true},
-   folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:true,
-   readOnly:latest.current.readOnly
+   folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:false,
+   wordBasedSuggestions:'off',readOnly:latest.current.readOnly
   });
   editor.current=instance;
+  commands.current={
+   focus:()=>instance.focus(),
+   selection:()=>{const range=instance.getSelection();return range?instance.getModel()?.getValueInRange(range)??'':'';},
+   location:()=>[instance.getModel()?.id,instance.getModel()?.getVersionId(),instance.getSelection()?.toString()].join(':'),
+   selectAll:()=>{const range=instance.getModel()?.getFullModelRange();if(range)instance.setSelection(range);},
+   replace:text=>{const range=instance.getSelection();if(!range||latest.current.readOnly)return;instance.pushUndoStop();instance.executeEdits('paste',[{range,text,forceMoveMarkers:true}]);instance.pushUndoStop();}
+  };
   const listener=instance.onDidChangeModelContent(()=>{
    if(!syncing.current&&!latest.current.readOnly&&active.current===latest.current.documentKey){
     const model=instance.getModel();
@@ -40,7 +61,7 @@ export default memo(function DesktopCodeEditor({value,onChange,readOnly=false,he
    }
   });
   return()=>{
-   listener.dispose();
+   commands.current=null;listener.dispose();
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
    models.current.clear();

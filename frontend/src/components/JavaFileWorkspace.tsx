@@ -1,5 +1,5 @@
 import {memo,useCallback,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {FileCode,Plus,X} from 'lucide-react';
+import {FileCode,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
 import {ErrorMessage} from './ui';
 
@@ -29,11 +29,41 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=false,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='添加文件',createFile,extraActions}:Props){
- const [selected,setSelected]=useState(0),[newName,setNewName]=useState(''),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
+export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel='Java 源代码编辑器',filenameLabel='Java 文件名',addLabel='新建',createFile,extraActions}:Props){
+ const [selected,setSelected]=useState(0),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const publicType=file?.content.match(/^\s*public\s+(?:(?:abstract|final|sealed|strictfp|non-sealed)\s+)*(?:class|interface|enum|record)\s+([\p{L}_$][\p{L}\p{N}_$]*)/mu)?.[1];
  const suggestedName=publicType&&file.name.slice(0,file.name.lastIndexOf('/')+1)+publicType+'.java';
+ // Paths are editable; don't use a tab index or filename as the editor model identity.
+ const ids=useRef(new Map<string,string>()),nextId=useRef(0);
+ function docId(name:string){let key=ids.current.get(name);if(!key){key='java-'+(++nextId.current);ids.current.set(name,key);}return key;}
+ const input=useRef<HTMLInputElement>(null),addButton=useRef<HTMLButtonElement>(null);
+ const opener=useRef<HTMLButtonElement|null>(null);
+ useLayoutEffect(()=>{if(prompt){input.current?.focus();input.current?.select();}},[prompt?.kind,prompt?.original]);
+ useLayoutEffect(()=>{if(readOnly||!active){setPrompt(null);setError('');}},[readOnly,active]);
+ function dismiss(){setPrompt(null);setError('');opener.current?.focus();}
+ function rename(original:string,name:string){
+  ids.current.set(name,docId(original));if(name!==original)ids.current.delete(original);
+  onChange(files.map(item=>item.name===original?{...item,name}:item));
+ }
+ function startRename(original:string,button:HTMLButtonElement){
+  if(readOnly||!allowRename)return;
+  opener.current=button;setError('');setPrompt({kind:'rename',original,name:original});
+ }
+ function confirmName(){
+  if(!prompt||readOnly)return;
+  const name=prompt.name.trim();
+  if(!validName(name)){setError('请输入有效的 .java 文件路径，例如 src/Helper.java。');input.current?.focus();return;}
+  if(files.some(f=>f.name===name&&(prompt.kind==='new'||f.name!==prompt.original))){setError('同名文件已存在，请换一个名称。');input.current?.focus();return;}
+  if(prompt.kind==='rename'){
+   if(!allowRename||!files.some(f=>f.name===prompt.original)){dismiss();return;}
+   if(name!==prompt.original)rename(prompt.original,name);
+  }else{
+   if(files.length>=limit)return;
+   onChange([...files,{name,content:''}]);setSelected(files.length);onActivate?.();
+  }
+  dismiss();
+ }
  const tabStrip=useRef<HTMLDivElement>(null);
  const selectedTab=useRef<HTMLDivElement>(null);
  useLayoutEffect(()=>{
@@ -59,40 +89,55 @@ export default memo(function JavaFileWorkspace({files,onChange,readOnly=false,al
  },[]);
  function add(){
   if(readOnly||files.length>=limit)return;
-  const next=createFile?createFile(files):{name:newName.trim(),content:''};
-  if(!validName(next.name)||files.some(file=>file.name===next.name)){setError('请输入有效且未使用的 .java 文件路径。');return;}
-  setError('');onChange([...files,next]);setSelected(files.length);setNewName('');onActivate?.();
+  setError('');
+  if(!createFile){onActivate?.();opener.current=addButton.current;setPrompt({kind:'new',original:'',name:''});return;}
+  // The teacher's preset already has a collision-free filename and matching public class.
+  const next=createFile(files);
+  if(!validName(next.name)||files.some(file=>file.name===next.name)){setError('无法添加此文件，请检查文件名。');return;}
+  setPrompt(null);onChange([...files,next]);setSelected(files.length);onActivate?.();
  }
  function remove(i:number){
   if(readOnly||(!allowEmpty&&files.length<=1)||!files[i])return;
   if(files[i].content.trim()&&!window.confirm('确定移除源码文件“'+files[i].name+'”？其中的代码将被删除。'))return;
+  setPrompt(null);ids.current.delete(files[i].name);
   setRemoved(previous=>[...previous,{file:files[i],index:i}]);onChange(files.filter((_,n)=>n!==i));
   setSelected(index>i?index-1:Math.min(index,Math.max(0,files.length-2)));
   setError('');
  }
  return <div className="java-file-workspace" data-file-count={files.length}>
   <ErrorMessage message={error}/>{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
-  {active&&file&&<>
-   <div className="code-tabs" ref={tabStrip} role="group" aria-label="Java 文件">
-    {files.map((item,i)=><div key={i} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
-     <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>setSelected(i)}><FileCode size={14}/><span>{item.name||'未命名.java'}</span></button>
+  {(active||!readOnly)&&<div className="java-files-toolbar">
+   {active&&files.length>0&&<div className="code-tabs" ref={tabStrip} role="group" aria-label="Java 文件">
+    {files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
+     <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
+      onContextMenu={e=>{if(!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
+      onKeyDown={e=>{if(e.key==='F2'&&!readOnly&&allowRename){e.preventDefault();startRename(item.name,e.currentTarget);}}}>
+      <FileCode size={14}/><span>{item.name||'未命名.java'}</span></button>
+     {!readOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" onClick={e=>startRename(item.name,e.currentTarget)}><MoreHorizontal size={15}/></button>}
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
-   </div>
-   {allowRename&&!readOnly&&<label className="java-filename">{filenameLabel}<input value={file.name} required onChange={event=>onChange(files.map((item,i)=>i===index?{...item,name:event.target.value}:item))}/></label>}
+   </div>}
+   {!readOnly&&<button ref={addButton} type="button" className="java-new-file" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>}
+  </div>}
+  {!readOnly&&active&&prompt&&<div className="java-name-prompt" role="group" aria-label={prompt.kind==='new'?'创建 Java 文件':'重命名 Java 文件'}>
+   <input ref={input} aria-label={prompt.kind==='new'?'新文件名':filenameLabel} aria-invalid={!!error} placeholder="例如 Helper.java" value={prompt.name}
+    onChange={e=>{setError('');setPrompt({...prompt,name:e.target.value});}} onKeyDown={e=>{
+     if(e.nativeEvent.isComposing)return;
+     if(e.key==='Enter'){e.preventDefault();e.stopPropagation();confirmName();}
+     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
+    }}/>
+   <button type="button" onClick={confirmName}>{prompt.kind==='new'?'创建':'保存'}</button><button type="button" className="secondary" onClick={dismiss}>取消</button>
+  </div>}
+  {active&&file&&<>
    {!readOnly&&suggestedName&&suggestedName!==file.name&&validName(suggestedName)&&<div className="notice">
     公开类型 {publicType} 应保存在 {suggestedName} 中。
-    {!files.some(item=>item.name===suggestedName)&&<button type="button" className="text-button" onClick={()=>onChange(files.map((item,i)=>i===index?{...item,name:suggestedName}:item))}>修正文件名</button>}
+    {!files.some(item=>item.name===suggestedName)&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
-   <CodeEditor documentKey={index+':'+file.name} value={file.content} onChange={updateContent} readOnly={readOnly} label={editorLabel}/>
+   <CodeEditor documentKey={docId(file.name)} value={file.content} onChange={updateContent} readOnly={readOnly} label={editorLabel}/>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}
   {!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
   {active&&!file&&<p className="muted">{readOnly?'未提交代码。':'尚未添加源码文件。'}</p>}
-  {!readOnly&&<div className="inline-form code-file-form">
-   {!createFile&&<input aria-label="新文件名" placeholder="新文件名，例如 Helper.java" value={newName} onChange={event=>setNewName(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();add();}}}/>}
-   <button type="button" className="secondary" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>
-   {extraActions}
-  </div>}
+  {!readOnly&&extraActions&&<div className="code-file-form">{extraActions}</div>}
  </div>;
 });

@@ -1,3 +1,5 @@
+import {EditorActions,type EditorCommands} from './EditorActions';
+import type {RefObject} from 'react';
 import {lazy,memo,Suspense,useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 
 const Desktop=lazy(()=>import('./DesktopCodeEditor'));
@@ -17,11 +19,12 @@ export type CodeEditorProps={
  documentKey?:string;
  language?:'java'|'plaintext';
 };
-export type EngineProps=CodeEditorProps;
+export type EngineProps=CodeEditorProps&{commands:RefObject<EditorCommands|null>};
 
 export default memo(function CodeEditor({value,onChange,readOnly=false,height,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
  const mobile=useSyncExternalStore(subscribe,snapshot,()=>false);
  const [visible,setVisible]=useState(false);
+ const commands=useRef<EditorCommands|null>(null);
  const host=useRef<HTMLDivElement>(null);
  const change=useRef(onChange);
  change.current=onChange;
@@ -42,7 +45,7 @@ export default memo(function CodeEditor({value,onChange,readOnly=false,height,la
  const Engine=mobile?Mobile:Desktop;
  return <div ref={host} className="shared-code-editor" role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>
-   <Engine documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/>
+   <EditorActions commands={commands} readOnly={readOnly} documentKey={documentKey}><Engine commands={commands} documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/></EditorActions>
   </Suspense>:<div className="code-loading" style={{height:editorHeight}}><button type="button" className="secondary" onClick={()=>setVisible(true)}>加载代码编辑器</button></div>}
   <div className="code-resizer" role="separator" aria-label="调整代码编辑器高度" aria-orientation="horizontal"
    aria-valuemin={180} aria-valuemax={1800} aria-valuenow={editorHeight} aria-valuetext={editorHeight+' 像素'} tabIndex={0}

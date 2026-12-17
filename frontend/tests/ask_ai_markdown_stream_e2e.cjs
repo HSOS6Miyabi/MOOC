@@ -6,8 +6,14 @@ const os=require('node:os');
 const path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 
-const first='第一段包含 `inline code`。';
-const rest='\n\n1. 第一项\n2. 第二项\n\n```java\npublic class Example {\n    int value = 1;\n}\n```\n\n| 项目 | 数值 |\n| --- | ---: |\n| A | 42 |\n\n<script>window.__markdownExecuted=true</script>\n\n![远程图片](https://example.invalid/remote.png)\n';
+const javaStart='public class Example {\n';
+const java=javaStart+'\tString value = "<tag> & 茶"; // comment\n\n\tint n = 42;\n}\n';
+const js='const value = 7;\n';
+const unknown='<widget> & not a tag\n';
+const plain='1 < 2\n';
+const fence=(lang,source)=>'\n\n```'+lang+'\n'+source+'```';
+const first='第一段包含 `inline code`。\n\n1. 第一项\n2. 第二项\n\n```java\n'+javaStart.trimEnd();
+const rest='\n'+java.slice(javaStart.length)+'```'+fence('js',js)+fence('no-such-lang',unknown)+fence('',plain)+'\n\n| 项目 | 数值 |\n| --- | ---: |\n| A | 42 |\n\n<script>window.__markdownExecuted=true</script>\n\n![远程图片](https://example.invalid/remote.png)\n';
 const content=first+rest;
 const event=(name,data)=>'event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -63,10 +69,14 @@ async function main(){
   browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   const remote=[],errors=[];
-  page.on('request',req=>{if(new URL(req.url()).hostname==='example.invalid')remote.push(req.url());});
+
   page.on('pageerror',error=>errors.push(error.message));
-  await page.route('https://example.invalid/**',route=>route.abort());
   const origin='http://127.0.0.1:'+server.address().port;
+  await page.route('**/*',route=>{
+   const url=new URL(route.request().url());
+   if(url.origin===origin)return route.continue();
+   remote.push(url.href);return route.abort();
+  });
   await page.goto(origin+'/tests/ask_ai_mock.html');
   await page.getByRole('button',{name:'问 AI',exact:true}).click();
   const chat=page.locator('.ai-window[aria-label="问 AI"]');
@@ -74,13 +84,33 @@ async function main(){
   await prompt.fill('测试问题');await prompt.press('Enter');
   const answer=chat.locator('.ai-message.assistant');
   await answer.getByText('第一段包含',{exact:false}).waitFor();
+  const javaBlock=answer.locator('pre code.language-java');
+  await javaBlock.locator('.ai-code-keyword').first().waitFor();
+  assert.equal(await javaBlock.textContent(),javaStart,'Incomplete streamed fence preserves code');
   assert.equal(doneSent,false,'First delta is visible while the stream is open');
   release();
   async function checkMarkdown(){
    await answer.locator('table').waitFor();
    assert.equal(await answer.locator('p').first().locator('code').textContent(),'inline code');
    assert.deepEqual(await answer.locator('ol li').allTextContents(),['第一项','第二项']);
-   assert.equal(await answer.locator('pre code').textContent(),'public class Example {\n    int value = 1;\n}\n');
+   const keyword=javaBlock.locator('.ai-code-keyword').first();
+   await keyword.waitFor();
+   assert.equal(await keyword.textContent(),'public');
+   await answer.locator('code.language-js .ai-code-keyword').first().waitFor();
+   assert.equal(await javaBlock.textContent(),java);
+   assert.equal(await javaBlock.evaluate(el=>{
+    const range=document.createRange();range.selectNodeContents(el);return range.toString();
+   }),java,'Selection contains the original text, including tabs and blank lines');
+   assert.equal(await javaBlock.evaluate(el=>getComputedStyle(el).whiteSpace),'pre');
+   assert.notEqual(await keyword.evaluate(el=>getComputedStyle(el).color),await javaBlock.evaluate(el=>getComputedStyle(el).color));
+   assert((await javaBlock.locator('.ai-code-string').allTextContents()).join('').includes('<tag> & 茶'));
+   assert((await javaBlock.locator('.ai-code-comment').allTextContents()).join('').includes('// comment'));
+   assert.equal(await javaBlock.locator('.ai-code-number').textContent(),'42');
+   assert.equal(await answer.locator('pre code.language-js').textContent(),js);
+   for(const [selector,expected] of [['pre code.language-no-such-lang',unknown],['pre code:not([class])',plain],['p code','inline code']]){
+    const block=answer.locator(selector);
+    assert.equal(await block.textContent(),expected);assert.equal(await block.locator('*').count(),0);
+   }
    assert.deepEqual(await answer.locator('table th').allTextContents(),['项目','数值']);
    assert.deepEqual(await answer.locator('table td').allTextContents(),['A','42']);
    assert.equal(await answer.locator('script').count(),0);
@@ -94,8 +124,9 @@ async function main(){
   await chat.getByRole('button',{name:'历史会话',exact:true}).click();
   await chat.locator('.ai-history-select').filter({hasText:'测试问题'}).click();
   await checkMarkdown();
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(r=>/monaco-editor|editor_api/.test(r.name))),false,'Chat highlighting does not load Monaco');
   assert.deepEqual(remote,[]);assert.deepEqual(errors,[]);
-  console.log('PASS streamed and historical Markdown, incremental rendering and inert raw HTML and remote images');
+  console.log('PASS streamed partial fence and historical Markdown: Java/JS highlighting, exact text and whitespace, plain fallbacks and inert content');
  }finally{
   release();if(browser)await browser.close();
   await new Promise(resolve=>server.close(resolve));await vite.close();

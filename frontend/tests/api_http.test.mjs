@@ -9,7 +9,9 @@ const plain=(value,status)=>new Response(value,{status,headers:{'Content-Type':'
 function accessEvents(t){
  const target=new EventTarget();let changes=0;
  target.addEventListener('access-mode-changed',()=>changes++);
- t.mock.method(globalThis,'BroadcastChannel',function(){return {postMessage(){},close(){}};});
+ const channel=Object.getOwnPropertyDescriptor(globalThis,'BroadcastChannel');
+ Object.defineProperty(globalThis,'BroadcastChannel',{configurable:true,value:class {postMessage(){}close(){}}});
+ t.after(()=>{if(channel)Object.defineProperty(globalThis,'BroadcastChannel',channel);else delete globalThis.BroadcastChannel;});
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'window');
  Object.defineProperty(globalThis,'window',{configurable:true,value:target});
  t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'window',descriptor);else delete globalThis.window;setMfaChallengeHandler(null);});
