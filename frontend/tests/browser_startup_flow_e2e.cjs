@@ -52,6 +52,8 @@ async function inspectSplash(page,expectedPercent,expectedMessage,expectedStage)
   check(clipping,'startup heading is visually clipped');
   const image=page.locator('.browser-startup img');
   check((await image.getAttribute('src'))?.endsWith('.svg')===true,'startup image uses an SVG asset');
+  // The splash can paint before the favicon has finished decoding on cold starts.
+  await image.evaluate(element=>element.decode());
   check(await image.evaluate(element=>element.complete&&element.naturalWidth>0),'startup SVG image loaded');
 }
 

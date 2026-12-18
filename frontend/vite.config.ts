@@ -56,6 +56,18 @@ export default defineConfig(({mode})=>{
   const env=loadEnv(mode,'.','SMARTCOURSE_');
   return {
     plugins:[react(),tailwindcss(),mediaRuntime(),{
+      name:'inline-production-capability-probe',
+      apply:'build',
+      transformIndexHtml:{order:'pre',async handler(html){
+        // Keep the AVIF gate and one-reload recovery listener ahead of the app
+        // without another blocking network request. Dev still serves the probe
+        // separately so the startup-state tests can pause each stage.
+        const tag='<script src="/browser-capability.js"></script>';
+        if(!html.includes(tag))return html; // The encoding tool has its own entry.
+        const probe=await readFile(new URL('./public/browser-capability.js',import.meta.url),'utf8');
+        return html.replace(tag,()=>'<script>'+probe+'</script>');
+      }}
+    },{
       name:'dev-entry-responses',
       apply:'serve',
       configureServer(server){

@@ -17,8 +17,9 @@ import MfaSecurity from './components/MfaSecurity';
 import {ErrorMessage} from './components/ui';
 import {defaultWorkspacePreferences,type ClassSummary as Class} from './lib/taskWorkspace';
 import {parseWorkspaceRoute,workspaceSearch,workspaceHistoryInstance,type WorkspaceRoute,type WorkspaceView,type WorkspaceDestination} from './lib/workspaceRoute';
-import ClassDirectory from './screens/ClassDirectory';
-import Homepage from './screens/Homepage';
+const ClassDirectory=lazy(()=>import('./screens/ClassDirectory'));
+import {loadHomepage,readyHomepage} from './lib/homepageEntry';
+const LazyHomepage=lazy(loadHomepage);
 import LoginPage,{LoginPasswordField,LoginProviderButton} from './screens/LoginPage';
 import {loginColors,type SsoAppearances} from './lib/loginAppearance';
 import {Button} from './components/ui/button';
@@ -38,6 +39,12 @@ const SecureExam=lazy(()=>import('./screens/SecureExam'));
 const AskAI=lazy(()=>import('./components/AskAI'));
 const TaskWorkspace=lazy(()=>import('./screens/TaskWorkspace'));
 const Notifications=lazy(()=>import('./screens/Notifications'));
+function WorkspaceStartup(){return <main className="browser-startup" data-stage="workspace" aria-live="polite">
+  <img src="/favicon.svg" width="56" height="56" alt=""/>
+  <h1>正在加载智慧课程平台</h1>
+  <p>正在准备教学空间…</p>
+  <div className="startup-track" aria-hidden="true"/>
+ </main>;}
 function App(){
  const navigationGuards=useMemo(createNavigationGuards,[]);
  const location=useLocation(),navigate=useNavigate(),navigationType=useNavigationType();
@@ -91,7 +98,7 @@ function App(){
  const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
- const optionsQuery=useQuery({queryKey:['auth-options'],queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
+ const optionsQuery=useQuery({queryKey:['auth-options'],enabled:!user,queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
  const options=optionsQuery.data??{cas:false,ldap:false};
  const ldapProviders=(options.providers??[]).filter(p=>p.protocol==='ldap');
  const ldapAvailable=options.ldap||ldapProviders.length>0;
@@ -283,7 +290,6 @@ function App(){
   };
  },[navOpen]);
  
- useEffect(()=>{if(!user&&!loading)void optionsQuery.refetch();},[user,loading]);
  useEffect(()=>{if(!user||exam||mfaPending||completionBlocked||maintenance.mode==='blocked')return;const match=location.pathname.match(/^\/join\/([a-zA-Z0-9-]+)$/);if(!match)return;void request(`/join/${match[1]}`,'POST',{}).then(data=>{setNotice(data.status==='pending'?'入班申请已提交，请等待教师审核。':'已成功加入教学班。');navigate('/',{replace:true});return refresh();}).catch(e=>setError(e.message));},[user?.id,exam,mfaPending,completionBlocked,maintenance.mode,location.pathname,navigate]);
  async function login(e:React.FormEvent){e.preventDefault();if(loginLock.current||logoutBusy||authOptionsPending||authOptionsFailed)return;loginLock.current=true;setLoginBusy(true);setError('');try{if(currentLoginMode==='local'){if(username.trim().toLowerCase()==='admin')await request('/auth/admin','POST',{token:password});else await request('/auth/local','POST',{username,password});}else if(ldapAvailable){await request(activeLdapSource?`/auth/ldap/${activeLdapSource}`:'/auth/ldap','POST',{username,password});}setPassword('');await refresh(true);}catch(e){setError((e as Error).message);}finally{loginLock.current=false;setLoginBusy(false);}}
  function cancelCreate(){if(canDismissCreate())dismissCreate();}
@@ -301,14 +307,12 @@ function App(){
   catch(e){setError((e as Error).message||'退出登录失败，请重试。');if(propagateError)throw e;}finally{logoutLock.current=false;setLogoutBusy(false);}
  }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
- if(loading||brandingLoading)return <main className="browser-startup" data-stage="workspace" aria-live="polite">
-  <img src="/favicon.svg" width="56" height="56" alt=""/>
-  <h1>正在加载智慧课程平台</h1>
-  <p>正在准备教学空间…</p>
-  <div className="startup-track" aria-hidden="true"/>
- </main>;
+ if(loading||brandingLoading)return <WorkspaceStartup/>;
  if(!user&&refreshError)return <main className="center"><div className="dialog">{refreshIssue}</div></main>;
- if(!user&&!loginPage)return <Homepage branding={branding}/>;
+ if(!user&&!loginPage){
+  const Homepage=readyHomepage();
+  return Homepage?<Homepage branding={branding}/>:<Suspense fallback={<WorkspaceStartup/>}><LazyHomepage branding={branding}/></Suspense>;
+ }
  if(!user)return <LoginPage branding={branding} invited={!!casReturnTo}>
   <form onSubmit={login}>
    <h2>{branding.login_form_title}</h2>
