@@ -5,7 +5,7 @@ x-editor-limits: &limits
   security_opt: [no-new-privileges:true]
   restart: unless-stopped
   init: true
-  tmpfs: [/tmp:size=192m,mode=1777,nosuid,nodev,noexec]
+  tmpfs: ["/tmp:size=192m,mode=1777,nosuid,nodev,noexec"]
 x-editor-worker: &worker
   <<: *limits
   image: ${SC_LSP_WORKER_IMAGE:?Set the verified immutable worker image}

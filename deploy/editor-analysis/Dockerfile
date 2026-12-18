@@ -23,6 +23,11 @@ COPY --from=j25 /opt/java/openjdk /opt/jdk25
 COPY --from=runtime /runtime-lock.json ./
 COPY analysis-artifacts.json fetch_kotlin.py KotlinHints.kt ./
 RUN python fetch_kotlin.py /opt/kt /srv/editor && CP="$(find /opt/kt/analysis -name '*.jar' | sort | paste -sd : -)" && /opt/jdk25/bin/java -cp '/opt/kt/compiler/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp "$CP" -d /opt/kt/hints.jar KotlinHints.kt
+FROM base AS javasources
+COPY --from=runtime /runtime-lock.json ./
+COPY fetch_jdk_sources.py ./
+RUN python fetch_jdk_sources.py runtime-lock.json /opt/jdk-src
+
 FROM base AS worker
 COPY --from=ktbuild /opt/kt/analysis /opt/kt/analysis
 COPY --from=ktbuild /opt/kt/hints.jar /opt/kt/hints.jar
@@ -31,6 +36,8 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /opt/lsp/node_modules /opt/lsp/node_modules
 COPY --from=j21 /opt/java/openjdk /opt/jdk21
 COPY --from=j25 /opt/java/openjdk /opt/jdk25
+COPY --from=javasources /opt/jdk-src/jdk21.zip /opt/jdk21/lib/src.zip
+COPY --from=javasources /opt/jdk-src/jdk25.zip /opt/jdk25/lib/src.zip
 COPY --from=statictypes /opt/sc-types /opt/sc-types
 COPY JdkHints.java worker.py pyright_protocol.py ./
 RUN mkdir /opt/editor-classes && /opt/jdk21/bin/javac -d /opt/editor-classes JdkHints.java && /opt/jdk21/bin/java --add-modules ALL-SYSTEM -cp /opt/editor-classes JdkHints --index /opt/editor-classes/jdk21-symbols.tsv && /opt/jdk25/bin/java --add-modules ALL-SYSTEM -cp /opt/editor-classes JdkHints --index /opt/editor-classes/jdk25-symbols.tsv

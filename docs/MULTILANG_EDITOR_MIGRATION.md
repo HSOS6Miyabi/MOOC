@@ -1,8 +1,8 @@
 # 迁移 / 二次部署：隔离多语言判题与编辑网关
-状态：**候选，禁止仅凭本手册上线**。先核实 [实测与未测台账](validation/multilang-lab/RECEIPTS.md)。本次未执行生产备份或生产变更。保留当前可用镜像、基盘与回退参数，不把历史生产状态当当前状态。
+状态：**候选，禁止仅凭本手册上线**。先核实 [实测与未测台账](validation/multilang-lab/RECEIPTS.md) 与 [正式 Nginx Compose 隔离验收](validation/multilang-lab/COMPOSE.md)。本次未执行生产备份或生产变更。保留当前可用镜像、基盘与回退参数，不把历史生产状态当当前状态。
 
 ## 1. 可复现输入
-- 固定源提交及代码审查；锁 Cargo.lock、frontend/pnpm-lock.yaml 和各 Docker FROM digest。使用同一 commit 生成网站/异步 worker。不要把依赖版本写成 latest。迁移时登记构建日期、平台、最终 OCI 索引/平台 manifest digest。
+- 固定源提交及代码审查；锁 Cargo.lock、frontend/pnpm-lock.yaml 和分析器 Docker FROM digest；站点现有 FROM 解析摘要及实际归档见验收台账，不能把未锁的 apt 源重建当位级复现。使用同一 commit 生成网站/异步 worker。不要把依赖版本写成 latest。迁移时登记构建日期、平台、最终 OCI 索引/平台 manifest digest。
 - Python.org 发布 [3.15.3](https://www.python.org/downloads/release/python-3153/)，JetBrains 发布 [Kotlin 2.5.0](https://kotlinlang.org/docs/releases.html)，Temurin stdio 25.0.5.1+2。归档全 SHA256/来源在 deploy/windows-judge/runtime-lock.json；Windows CP315 win_amd64 全包与传递依赖的具体版本/哈希在 requirements-cp315-win64.lock。Windows 候选并排固定 Temurin 21.0.13.1+2-LTS 和 JUnit Platform 1.12.2 launcher；归档 SHA 同在 runtime-lock.json。历史运行时协议仍接受 Java 21.0.0，实际 patch 由候选镜像/就绪探测登记。不能将未锁定的 Windows 模板记成可重建发布物。
 - Analyzer 不是判题机。服务端固定 Pyright/npm integrity、两套 JDK 镜像 digest、Kotlin 2.5.0 Apache 开源 Analysis API 及 38 个 Maven 产物路径和 SHA、官方 stdlib；不依赖须另行接受许可的 Kotlin LSP 二进制。均见 deploy/editor-analysis/。静态类型层取允许的 .py/.pyi，不加载学生项目配置、安装包、执行导入或注解处理器。
 - 可联网制备机按 [VM 制备手册](../deploy/windows-judge/README.md) 准备归档/wheels。独立候选 Windows 模板内离线 Prepare-Runtime.ps1、真实导入 smoke-* 与 AppContainer 启动验收，关机冻结/记录基盘 SHA+模板版本、主机签名；不可从生产活动系统磁盘拷贝作测试。学生无安装权。
@@ -30,7 +30,7 @@ docker buildx build --platform linux/amd64 --target worker --build-context runti
 4. 按管理员已有排空机制暂停相关领取并确认自动判题、Java 运行、质量评估和相似度四类运行中均为 0。先更新独立判题 worker/VM服务，再更新应用和反代；先禁用新题及语义，验证旧 Java21，再预热/验证多语言，最后开启 SMARTCOURSE_EDITOR_ENABLED 和教师语言选择。永不重启宿主/无关服务。不得只查 runtimes 列表就宣布完成。
 
 ## 5. 回退及待补
-停发新任务，已领任务排空，保留新增语言题/答卷数据；旧 worker 不应误领 Kotlin/Python，必要时仅将相应队列保持暂停。关闭语义开关及路由，恢复上一组实测应用/worker 摘要、只读基盘及并发设置，验证旧 Java21 普通题和 JUnit。单独网关故障时编辑器回退到明确标识的本地提示；草稿优先保护，绝不降级到无授权 LSP。逐项记录负责人、时间、digest、队列恢复、真实 canary 和未决问题。当前缺独立 Windows 基盘、完整候选容器链与获准部署入口；不可把脚本或早期镜像当上线许可证。
+停发新任务，已领任务排空，保留新增语言题/答卷数据；旧 worker 不应误领 Kotlin/Python，必要时仅将相应队列保持暂停。关闭语义开关及路由，恢复上一组实测应用/worker 摘要、只读基盘及并发设置，验证旧 Java21 普通题和 JUnit。单独网关故障时编辑器回退到明确标识的本地提示；草稿优先保护，绝不降级到无授权 LSP。逐项记录负责人、时间、digest、队列恢复、真实 canary 和未决问题。当前 Nginx 编辑容器链的专门验收已完成；仍缺独立 Windows 基盘/真实快照并发评测与获准部署入口。不可把此结果、脚本或早期镜像当上线许可证。
 
 ## 6. 公开程序输入（不可变，不是隐藏测试）
 - 迁移必须包含 PostgreSQL 新表 question_runtime_data（migrations/20261218000100_question_runtime_data.sql，BYTEA 原件），以及题库、评测、作答快照、job payload 中 runtime_files 的 UUID/UTF-8 名/长度/SHA256 清单。表唯一(class_id,name,sha256)，不可原地替换。改资料是新增引用，历史作答保留旧引用；不得单独清理仍被快照引用的数据。与普通“题目图片/视频预览”资产链分开：不压缩、不转码。按班限量、授权下载、不对匿名/其他题公开。

@@ -31,3 +31,6 @@
 
 - 本地 Linux/amd64 工程候选（非发布注册表、不是整站生产镜像）：基于早期 OCI 根补入当前锁定的分析依赖、Java/Kotlin 编译产物和 JDK 公共索引，再用 umoci 封装。网关 manifest sha256:e72c5febe9259259e45db531ec226203372522f81d7e906849c8271a5cd88357；分析器 sha256:60ab344d9651783129b80b26517f6b4e635d3e1a7e9dcbccd9ea7ddad03d241c。未上传；可发布镜像仍须从本仓 Dockerfile 完整构建、对正式 Compose 复验并记录其独立摘要。
 - 候选 Windows 新节点用开机核验的运行时和 JDK 返回版本字段（旧节点未返回时不伪造）；同次评分的多个版本不同则拒绝混合结果。
+## 后续正式 Compose 隔离实测
+
+站点、网关与两分析工位已用正式 Nginx Compose、实建 Docker 镜像、临时 PostgreSQL 和合成认证实测通过。具体运行、两处修正、归档与仍未通过的 Windows/生产门禁见 [COMPOSE.md](COMPOSE.md)。早期磁盘/命名空间记录属于当时验证，不替代这个更新。
