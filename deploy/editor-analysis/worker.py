@@ -1,0 +1,165 @@
+"""Private one-tenant static-analysis container. No API cookies, student command lines or project files."""
+import asyncio,contextlib,hmac,json,os,re,secrets,tempfile,time
+from pathlib import Path
+from aiohttp import web
+from pyright_protocol import Analyzer
+
+class Slot:
+ def __init__(self):
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.docs={};self.cache={};self.last=0
+ async def reset(self):
+    if self.a is not None:await self.a.close()
+    if self.root is not None:self.root.cleanup()
+    self.a=None;self.root=None;self.id=None;self.docs.clear();self.cache.clear()
+ async def start(self,id,language,target):
+    if self.id is not None:raise web.HTTPConflict()
+    if language not in ("python","java","kotlin"):raise web.HTTPNotImplemented()
+    self.root=tempfile.TemporaryDirectory(prefix="sc-lsp-");root=Path(self.root.name).resolve()
+    self.id=id;self.lang=language;self.target=target;self.last=time.monotonic()
+    try:
+        if language=="python":
+            extra=os.environ["LSP_PY_TYPES"].split(os.pathsep)
+            cfg={"python":{"analysis":{"extraPaths":extra,"autoSearchPaths":False,"autoImportCompletions":False,"useLibraryCodeForTypes":True}}}
+            (root/"pyrightconfig.json").write_text(json.dumps({"pythonVersion":"3.15","pythonPlatform":"Windows","extraPaths":extra,"useLibraryCodeForTypes":True}))
+            self.a=await Analyzer.start(["node",os.environ["PYRIGHT_CLI"],"--stdio"],root,cfg)
+    except BaseException:await self.reset();raise
+ def filename(self,name):
+    ext={"python":".py","java":".java","kotlin":".kt"}[self.lang]
+    if not isinstance(name,str) or not re.fullmatch(r"[\w.$-]+(?:/[\w.$-]+)*",name) or len(name)>220 or not name.endswith(ext) or any(s in (".","..") for s in name.split("/")):raise web.HTTPBadRequest()
+    return name
+ async def analyze(self,p):
+    name=self.filename(p.get("name"));text=p.get("text")
+    if not isinstance(text,str) or len(text)>80000 or (name not in self.docs and len(self.docs)>=20):raise web.HTTPBadRequest()
+    offset=p.get("offset");op=p.get("op")
+    if type(offset)!=int or offset<0 or offset>len(text.encode("utf-16-le"))//2:raise web.HTTPBadRequest()
+    root=Path(self.root.name).resolve()
+    if self.lang=="kotlin":
+        if op=="resolve":
+            item=self.cache.get(p.get("token"));return None if not item else dict(detail=item["detail"],documentation=item.get("documentation",""))
+        if op not in ("completion","hover","signature"):return None
+        before=text.encode("utf-16-le")[:2*offset].decode("utf-16-le")
+        if op=="completion":
+            pref=re.search(r"[\w]*$",before).group(0);start=len(before)-len(pref);suffix=text[len(before):];end=len(before)+len(re.match(r"[\w]*",suffix).group(0))
+        elif op=="signature":
+            call=re.search(r"([\w]+)\([^()]*$",before)
+            if not call:return None
+            pref=call.group(1);start=call.start(1);end=start+len(pref)
+        else:
+            lef=re.search(r"[\w]*$",before).group(0);start=len(before)-len(lef);pref=lef+re.match(r"[\w]*",text[len(before):]).group(0);end=start+len(pref)
+            if not pref:return None
+        original=self.docs.get(name);self.docs[name]=(0,text)
+        source=root/name;source.parent.mkdir(parents=True,exist_ok=True)
+        source.write_text(text[:start]+"__ScName"+text[end:],encoding="utf8")
+        runtime=os.environ["ANALYSIS_JAVA"];target=os.environ["JDK"+str(self.target)+"_HOME"]
+        args=[runtime,"-Xmx768m","-cp",os.environ["KOTLIN_ANALYSIS_CP"],"KotlinHintsKt",str(root),source.name,str(len(text[:start].encode("utf-16-le"))//2),pref,target,os.environ["KOTLIN_STDLIB"]]
+        proc=await asyncio.create_subprocess_exec(*args,cwd=root,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        try:raw,_=await asyncio.wait_for(proc.communicate(),12)
+        finally:
+            if proc.returncode is None:proc.kill();await proc.wait()
+            source.write_text(text,encoding="utf8")
+        if proc.returncode:raise web.HTTPServiceUnavailable()
+        items=[]
+        for line in raw.decode().splitlines():
+            parts=line.split("\t",2)
+            if len(parts)<2:continue
+            key=secrets.token_urlsafe(12)
+            items.append(dict(label=parts[0],kind=2,detail=parts[1],documentation=parts[2] if len(parts)>2 else "",token=key))
+        if op=="completion":
+            self.cache={i["token"]:i for i in items};return items
+        exact=[i for i in items if i["label"]==pref]
+        if op=="signature":return {"activeSignature":0,"activeParameter":before[call.end(1):].count(","),"signatures":[dict(label=i["detail"],documentation=i["documentation"],parameters=[]) for i in exact]}
+        return "\n".join(i["detail"]+("\n"+i["documentation"] if i["documentation"] else "") for i in exact[:4])
+    if self.lang=="java":
+        if op not in ("completion","resolve","hover","signature"):return None
+        utf=text.encode("utf-16-le");before=utf[:2*offset].decode("utf-16-le");full=text
+        lookup=None;active=0;mode="completion"
+        if op=="resolve":
+            stored=self.cache.get(p.get("token"))
+            if not stored or stored[0]!=name:return None
+            _,start,end,lookup,wanted=stored;full=text[:start]+lookup+text[end:];pos=start+len(lookup);mode="detail"
+        elif op=="hover":
+            part=re.search(r"[\w$]*$",before).group(0)+re.match(r"[\w$]*",text[len(before):]).group(0)
+            if not part:return None
+            pos=len(before)+len(re.match(r"[\w$]*",text[len(before):]).group(0));lookup=part;mode="detail"
+        elif op=="signature":
+            call=re.search(r"([\w$]+)\(([^()]*)$",before)
+            if not call:return None
+            lookup=call.group(1);pos=call.end(1);active=call.group(2).count(",");mode="signature"
+        else:pos=len(before)
+        java=os.environ["JDK"+str(self.target)+"_JAVA"]
+        proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m","-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        try:raw,_=await asyncio.wait_for(proc.communicate(full.encode("utf8")),12)
+        finally:
+            if proc.returncode is None:proc.kill();await proc.wait()
+        if proc.returncode:raise web.HTTPServiceUnavailable()
+        found=[]
+        for line in raw.decode().splitlines():
+            parts=line.split("\t");parts+=[""]*(5-len(parts))
+            if len(parts)!=5 or not parts[0] or (lookup and lookup!=parts[0]):continue
+            label,kind,sig,doc,params=parts
+            found.append(dict(label=label,kind={"method":2,"constructor":4,"type":7,"field":5}.get(kind,1),detail=sig,documentation=doc,parameters=[dict(label=v) for v in params.split("|") if v]))
+        if op=="completion":
+            self.cache.clear();end=pos+len(re.match(r"[\w$]*",text[pos:]).group(0));start=pos-len(re.search(r"[\w$]*$",text[:pos]).group(0))
+            for i in found:
+                t=secrets.token_urlsafe(12);self.cache[t]=(name,start,end,i["label"],i["detail"]);i["token"]=t
+            return found
+        if op=="resolve":return next((i for i in found if i["detail"]==wanted),None)
+        if op=="hover":return "\n".join(i["detail"]+("\n"+i["documentation"] if i["documentation"] else "") for i in found[:4])
+        if not found:return None
+        sigs=[dict(label=i["detail"],documentation=i["documentation"],parameters=i["parameters"]) for i in found]
+        return dict(activeSignature=next((k for k,v in enumerate(sigs) if len(v["parameters"])>active),0),activeParameter=active,signatures=sigs)
+    ident={"uri":(root/name).as_uri()};previous=self.docs.get(name)
+    version=1 if previous is None else previous[0]+1
+    if previous is None:await self.a.send(dict(method="textDocument/didOpen",params=dict(textDocument=dict(**ident,languageId="python",version=version,text=text))))
+    elif previous[1]!=text:await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(**ident,version=version),contentChanges=[dict(text=text)])))
+    self.docs[name]=(version,text)
+    before=text.encode("utf-16-le")[:2*offset].decode("utf-16-le");line=before.count("\n");col=len(before.rsplit("\n",1)[-1].encode("utf-16-le"))//2
+    methods={"completion":"textDocument/completion","signature":"textDocument/signatureHelp","hover":"textDocument/hover"}
+    if op=="resolve":
+        item=self.cache.get(p.get("token"))
+        if not item:return None
+        r=await self.a.req("completionItem/resolve",item)
+        return dict(detail=clean(r.get("detail")),documentation=clean(r.get("documentation")))
+    if op not in methods:raise web.HTTPBadRequest()
+    res=await self.a.req(methods[op],dict(textDocument=ident,position=dict(line=line,character=col)),timeout=12)
+    if op=="completion":
+        items=(res if isinstance(res,list) else (res or {}).get("items",[]))[:180]
+        self.cache.clear();ret=[]
+        for i in items:
+            key=secrets.token_urlsafe(12);self.cache[key]=i
+            label=i.get("label","");ret.append({"label":label[:300],"kind":i.get("kind",1),"detail":clean(i.get("detail")),"token":key})
+        return ret
+    if op=="hover":return clean((res or {}).get("contents"))
+    if not res:return None
+    return {"activeSignature":res.get("activeSignature",0),"activeParameter":res.get("activeParameter",0),
+        "signatures":[{"label":clean(s.get("label")),"documentation":clean(s.get("documentation")),"parameters":[{"label":a.get("label","")} for a in s.get("parameters",[])[:50]]} for s in res.get("signatures",[])[:15]]}
+def clean(x):
+ if isinstance(x,dict):x=x.get("value","")
+ if isinstance(x,list):x="\n".join(clean(v) for v in x)
+ return x[:4000] if isinstance(x,str) else ""
+slot=Slot()
+async def handler(req):
+ if not hmac.compare_digest(req.headers.get("Authorization",""),"Bearer "+os.environ["LSP_WORKER_SECRET"]):raise web.HTTPForbidden()
+ data=await req.json();op=req.match_info["op"];id=data.get("lease")
+ if not isinstance(id,str) or not re.fullmatch("[A-Za-z0-9_-]{20,90}",id):raise web.HTTPBadRequest()
+ async with slot.lock:
+    if op=="start":await slot.start(id,data["language"],int(data["jdk"]));return web.json_response({})
+    if id!=slot.id:raise web.HTTPConflict()
+    slot.last=time.monotonic()
+    if op=="close":await slot.reset();return web.json_response({})
+    if op=="touch":return web.json_response({})
+    if op=="ask":return web.json_response(await slot.analyze(data))
+    raise web.HTTPNotFound()
+async def watchdog(app):
+ async def expire():
+    while True:
+        await asyncio.sleep(5)
+        async with slot.lock:
+            if slot.id and time.monotonic()-slot.last>65:await slot.reset()
+ t=asyncio.create_task(expire())
+ try:yield
+ finally:t.cancel();await slot.reset()
+def app():
+ if len(os.environ.get("LSP_WORKER_SECRET",""))<32:raise ValueError("missing worker credential")
+ a=web.Application(client_max_size=400000);a.cleanup_ctx.append(watchdog);a.router.add_post("/{op}",handler);return a
+if __name__=="__main__":web.run_app(app(),port=int(os.getenv("PORT","8082")),host=os.getenv("BIND","127.0.0.1"),access_log=None)

@@ -9,29 +9,58 @@ import 'monaco-editor/esm/vs/editor/contrib/folding/browser/folding';
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching';
 import 'monaco-editor/esm/vs/editor/contrib/comment/browser/comment';
 import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController';
+import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution';
+import 'monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints';
+import type {EditorSession} from '../lib/editorSession';
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import type {EngineProps} from './CodeEditor';
 import {sourceCompletions} from './javaCompletions';
 
+const sessions=new WeakMap<monaco.editor.ITextModel,{s:EditorSession;name:string}>();
+const resolves=new WeakMap<monaco.languages.CompletionItem,()=>Promise<any>>();
+const safeText=(s:string)=>({value:'```text\n'+s.replaceAll('`','′')+'\n```',isTrusted:false,supportHtml:false});
 const kinds=monaco.languages.CompletionItemKind;
 const javaKinds={keyword:kinds.Keyword,class:kinds.Class,method:kinds.Method,property:kinds.Property,constant:kinds.Constant};
 for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerCompletionItemProvider(lang,{
  triggerCharacters:['.'],
- provideCompletionItems(model,{lineNumber,column}){
+ async provideCompletionItems(model,{lineNumber,column},_,cancel){
+  const x=sessions.get(model),pos={lineNumber,column};
+  if(x){
+    const offset=model.getOffsetAt(pos),version=model.getVersionId(),raw=model.getValue(),control=new AbortController();
+    const sub=cancel.onCancellationRequested(()=>control.abort());let items;
+    try{items=await x.s.ask(x.name,raw,offset,'completion',undefined,control.signal)}finally{sub.dispose()}
+    if(cancel.isCancellationRequested||version!==model.getVersionId())return {suggestions:[]};
+    if(Array.isArray(items)){
+      const word=model.getWordUntilPosition(pos),range=new monaco.Range(lineNumber,word.startColumn,lineNumber,column);
+      return {suggestions:items.map(i=>{const c:monaco.languages.CompletionItem={label:i.label,detail:i.detail||'',kind:i.kind===2?kinds.Method:i.kind===7?kinds.Class:kinds.Text,range,insertText:i.label};
+        if(i.token)resolves.set(c,()=>x.s.ask(x.name,raw,offset,'resolve',i.token));return c})};
+    }
+  }
   const result=sourceCompletions(lang,model.getLineContent(lineNumber),column-1,true);
   if(!result)return {suggestions:[]};
   const range={startLineNumber:lineNumber,endLineNumber:lineNumber,startColumn:result.from+1,endColumn:result.to+1};
   return {suggestions:result.options.map(({label,kind})=>({label,insertText:label,kind:javaKinds[kind],range}))};
- }
+ },
+ async resolveCompletionItem(item){const r=await resolves.get(item)?.();if(r){item.detail=r.detail||item.detail;item.documentation=safeText(r.documentation||'')}return item;}
 });
-
+for(const lang of ['python','java','kotlin']){
+ monaco.languages.registerHoverProvider(lang,{async provideHover(model,pos){
+  const x=sessions.get(model);if(!x)return null;const v=model.getVersionId(),hover=await x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'hover');
+  return hover&&v===model.getVersionId()?{contents:[safeText(hover)]}:null;
+ }});
+ monaco.languages.registerSignatureHelpProvider(lang,{signatureHelpTriggerCharacters:['(',','],async provideSignatureHelp(model,pos){
+  const x=sessions.get(model);if(!x)return null;const v=model.getVersionId(),sig=await x.s.ask(x.name,model.getValue(),model.getOffsetAt(pos),'signature');
+  if(!sig||v!==model.getVersionId())return null;return {value:{...sig,signatures:sig.signatures.map((i:any)=>({...i,documentation:safeText(i.documentation||'')}))},dispose(){}};
+ }});
+}
 (globalThis as typeof globalThis&{MonacoEnvironment?:{getWorker:()=>Worker}}).MonacoEnvironment={getWorker:()=>new EditorWorker()};
 
 const MODEL_LIMIT=8;
 type ModelRecord={model:monaco.editor.ITextModel;view:monaco.editor.ICodeEditorViewState|null};
 
-export default memo(function DesktopCodeEditor({commands,value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
+export default memo(function DesktopCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
+ const nav=useRef({positions,filename});nav.current={positions,filename};
  const host=useRef<HTMLDivElement>(null);
  const editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
  const models=useRef(new Map<string,ModelRecord>());
@@ -57,6 +86,7 @@ export default memo(function DesktopCodeEditor({commands,value,onChange,readOnly
    selectAll:()=>{const range=instance.getModel()?.getFullModelRange();if(range)instance.setSelection(range);},
    replace:text=>{const range=instance.getSelection();if(!range||latest.current.readOnly)return;instance.pushUndoStop();instance.executeEdits('paste',[{range,text,forceMoveMarkers:true}]);instance.pushUndoStop();}
   };
+  const caret=instance.onDidChangeCursorPosition(e=>{const {positions,filename}=nav.current;const model=instance.getModel();if(!syncing.current&&positions&&filename&&model)positions.set(filename,model.getOffsetAt(e.position))});
   const listener=instance.onDidChangeModelContent(()=>{
    if(!syncing.current&&!latest.current.readOnly&&active.current===latest.current.documentKey){
     const model=instance.getModel();
@@ -64,7 +94,7 @@ export default memo(function DesktopCodeEditor({commands,value,onChange,readOnly
    }
   });
   return()=>{
-   commands.current=null;listener.dispose();
+   commands.current=null;listener.dispose();caret.dispose();
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
    models.current.clear();
@@ -87,7 +117,7 @@ export default memo(function DesktopCodeEditor({commands,value,onChange,readOnly
     models.current.set(documentKey,record);
     active.current=documentKey;
     instance.setModel(record.model);
-    if(record.view)instance.restoreViewState(record.view);
+    if(record.view)instance.restoreViewState(record.view);else if(positions&&filename&&positions.has(filename))instance.setPosition(record.model.getPositionAt(Math.min(record.model.getValueLength(),positions.get(filename)!)));
     while(models.current.size>MODEL_LIMIT){
      const oldest=models.current.keys().next().value;
      if(oldest===undefined||oldest===documentKey)break;
@@ -96,10 +126,11 @@ export default memo(function DesktopCodeEditor({commands,value,onChange,readOnly
     }
    }
    const model=instance.getModel();
+   if(model){if(semantic&&filename)sessions.set(model,{s:semantic,name:filename});else sessions.delete(model)}
    if(model&&model.getLanguageId()!==language)monaco.editor.setModelLanguage(model,language);
    if(model&&model.getValue()!==value)model.setValue(value);
   }finally{syncing.current=false;}
- },[documentKey,value,language]);
+ },[documentKey,value,language,semantic,filename]);
  useLayoutEffect(()=>editor.current?.updateOptions({readOnly,ariaLabel:label}),[readOnly,label]);
 
  return <div ref={host} className="desktop-code-editor" style={{width:'100%',height}}/>;

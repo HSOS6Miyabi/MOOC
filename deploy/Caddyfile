@@ -1,5 +1,6 @@
 {$SMARTCOURSE_DOMAIN} {
     encode zstd gzip
+    reverse_proxy /editor-ws/* editor-gateway:8081
     reverse_proxy api:18300 {
         header_up -X-Smartcourse-Attendance-Proxy
         header_up -X-Smartcourse-Attendance-IP

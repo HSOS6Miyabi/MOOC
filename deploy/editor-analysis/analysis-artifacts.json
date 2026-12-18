@@ -1,0 +1,192 @@
+[
+  {
+    "file": "aalto-xml-1.3.0.jar",
+    "sha256": "aa7cf475448404b1f48a5667454edf83b60b9671191415cef9baa89ead5b0b1e",
+    "url": "https://repo.maven.apache.org/maven2/com/fasterxml/aalto-xml/1.3.0/aalto-xml-1.3.0.jar"
+  },
+  {
+    "file": "annotations-26.0.2.jar",
+    "sha256": "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/26.0.2/annotations-26.0.2.jar"
+  },
+  {
+    "file": "antlr4-runtime-4.13.2.jar",
+    "sha256": "dd3e8a13a2d669bf84fb8d834de35ce4875f27157698d206241ec8488aadcaf7",
+    "url": "https://repo.maven.apache.org/maven2/org/antlr/antlr4-runtime/4.13.2/antlr4-runtime-4.13.2.jar"
+  },
+  {
+    "file": "auto-value-annotations-1.11.0.jar",
+    "sha256": "5a055ce4255333b3346e1a8703da5bf8ff049532286fdcd31712d624abe111dd",
+    "url": "https://repo.maven.apache.org/maven2/com/google/auto/value/auto-value-annotations/1.11.0/auto-value-annotations-1.11.0.jar"
+  },
+  {
+    "file": "caffeine-2.9.3.jar",
+    "sha256": "1e0a7bbef1dd791653143f3f05d0e489934bf5481e58a87c9e619cd46b68729b",
+    "url": "https://repo.maven.apache.org/maven2/com/github/ben-manes/caffeine/caffeine/2.9.3/caffeine-2.9.3.jar"
+  },
+  {
+    "file": "checker-qual-3.19.0.jar",
+    "sha256": "a827c49183f3a632277d27a0a4673686cb341507447b9d570261094bd748aa68",
+    "url": "https://repo.maven.apache.org/maven2/org/checkerframework/checker-qual/3.19.0/checker-qual-3.19.0.jar"
+  },
+  {
+    "file": "error_prone_annotations-2.10.0.jar",
+    "sha256": "a249d4d25dfb86d41e6c82fc335df580189f0c9feeabdc53233fc1e5060724a1",
+    "url": "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.10.0/error_prone_annotations-2.10.0.jar"
+  },
+  {
+    "file": "failureaccess-1.0.2.jar",
+    "sha256": "8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064",
+    "url": "https://repo.maven.apache.org/maven2/com/google/guava/failureaccess/1.0.2/failureaccess-1.0.2.jar"
+  },
+  {
+    "file": "guava-33.3.1-jre.jar",
+    "sha256": "4bf0e2c5af8e4525c96e8fde17a4f7307f97f8478f11c4c8e35a0e3298ae4e90",
+    "url": "https://repo.maven.apache.org/maven2/com/google/guava/guava/33.3.1-jre/guava-33.3.1-jre.jar"
+  },
+  {
+    "file": "j2objc-annotations-3.0.0.jar",
+    "sha256": "88241573467ddca44ffd4d74aa04c2bbfd11bf7c17e0c342c94c9de7a70a7c64",
+    "url": "https://repo.maven.apache.org/maven2/com/google/j2objc/j2objc-annotations/3.0.0/j2objc-annotations-3.0.0.jar"
+  },
+  {
+    "file": "jansi-2.4.0.jar",
+    "sha256": "6cd91991323dd7b2fb28ca93d7ac12af5a86a2f53279e2b35827b30313fd0b9f",
+    "url": "https://repo.maven.apache.org/maven2/org/fusesource/jansi/jansi/2.4.0/jansi-2.4.0.jar"
+  },
+  {
+    "file": "javax.inject-1.jar",
+    "sha256": "91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff",
+    "url": "https://repo.maven.apache.org/maven2/javax/inject/javax.inject/1/javax.inject-1.jar"
+  },
+  {
+    "file": "jsr305-1.3.9.jar",
+    "sha256": "905721a0eea90a81534abb7ee6ef4ea2e5e645fa1def0a5cd88402df1b46c9ed",
+    "url": "https://repo.maven.apache.org/maven2/com/google/code/findbugs/jsr305/1.3.9/jsr305-1.3.9.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-2.5.0.jar",
+    "sha256": "ab1f476acb597c5f8ad3ed71294ab063aadea087ff6c49d3cc48e90b3df94930",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api/2.5.0/kotlin-analysis-api-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-fir-diagnostics-2.5.0.jar",
+    "sha256": "d6a5c325b5f8d4b499bae344efd1369f90d8e27d748e413f3dbd9598dce7e290",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-fir-diagnostics/2.5.0/kotlin-analysis-api-fir-diagnostics-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-implementation-2.5.0.jar",
+    "sha256": "d59c1b37e453d0af0e03a368c2dc7270556d6ac84b30e5d98f7ce6b814254c36",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-implementation/2.5.0/kotlin-analysis-api-implementation-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-intellij-api-surface-components-2.5.0.jar",
+    "sha256": "69950288f3f210a62822a60725ba232f862969de31a5c6baa87151d495cc91e8",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-intellij-api-surface-components/2.5.0/kotlin-analysis-api-intellij-api-surface-components-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-intellij-implementation-components-2.5.0.jar",
+    "sha256": "dfd5f80781ca38acab93bf5a69a6d551e3e490ee5855cdd2e5cb6d7b1b0031d1",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-intellij-implementation-components/2.5.0/kotlin-analysis-api-intellij-implementation-components-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-platform-interface-2.5.0.jar",
+    "sha256": "fc38b9308879eb1a27b2670f5d510db8a2338e13a196207342dba21c0fdbfefa",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.0/kotlin-analysis-api-platform-interface-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-standalone-implementation-2.5.0.jar",
+    "sha256": "cc522610245bfd90525b5a17ec3cbee55dbce7b0bf915215c88bee859ad5416f",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-standalone-implementation/2.5.0/kotlin-analysis-api-standalone-implementation-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-standalone-surface-2.5.0.jar",
+    "sha256": "9dff373a6804d5facc17d17cb29645d7e0f48e7a5da0ccaafc3ff3316e276083",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-standalone-surface/2.5.0/kotlin-analysis-api-standalone-surface-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-analysis-api-surface-2.5.0.jar",
+    "sha256": "963ea0f6bedd15bb8f0df964d9b4c53e62319293dade076768ee3518e662ef64",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-analysis-api-surface/2.5.0/kotlin-analysis-api-surface-2.5.0.jar"
+  },
+  {
+    "file": "kotlin-reflect-2.3.21.jar",
+    "sha256": "33e37d9dfa86c7a29ab34e975b5f4a1287b458878611051f3485652220c1a2cb",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-reflect/2.3.21/kotlin-reflect-2.3.21.jar"
+  },
+  {
+    "file": "kotlin-stdlib-2.3.21.jar",
+    "sha256": "6f64eac736db9434dd6925b4a518b9d1d17177652320c37916cf9ba3ce7d7d7a",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.21/kotlin-stdlib-2.3.21.jar"
+  },
+  {
+    "file": "kotlinx-collections-immutable-jvm-0.5.1.jar",
+    "sha256": "d5e4bb25d6e90f7471662b3500259e247523a410e6a820dcc4000d386b0c248c",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-collections-immutable-jvm/0.5.1/kotlinx-collections-immutable-jvm-0.5.1.jar"
+  },
+  {
+    "file": "kotlinx-serialization-core-1.9.0.jar",
+    "sha256": "79ca59dee563f9cfc05e6673bd40c3c940209fc6b050067ef7e6d9da3eebb256",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-core/1.9.0/kotlinx-serialization-core-1.9.0.jar"
+  },
+  {
+    "file": "kotlinx-serialization-core-jvm-1.9.0.jar",
+    "sha256": "1f0afa172110e45a7231ef1b44ae8fd84c1ebaff96f3fc3ad68ef8c48120b59c",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.9.0/kotlinx-serialization-core-jvm-1.9.0.jar"
+  },
+  {
+    "file": "kotlinx-serialization-json-1.9.0.jar",
+    "sha256": "f0d4643605362ab158c11b20f6c8be1726023bb931b9ead5ffa5a14e2338dfde",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json/1.9.0/kotlinx-serialization-json-1.9.0.jar"
+  },
+  {
+    "file": "kotlinx-serialization-json-jvm-1.9.0.jar",
+    "sha256": "d94cc34cae39246a1af74fda63f9c4812ce12216ef641d5fa3bbbb539a6922d8",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.9.0/kotlinx-serialization-json-jvm-1.9.0.jar"
+  },
+  {
+    "file": "listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+    "sha256": "b372a037d4230aa57fbeffdef30fd6123f9c0c2db85d0aced00c91b974f33f99",
+    "url": "https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar"
+  },
+  {
+    "file": "lz4-java-1.7.1.jar",
+    "sha256": "f1167a45d4b8002053670ef6991ca66d1bab9dcc03e4ef00183674d2f3fb9cac",
+    "url": "https://repo.maven.apache.org/maven2/org/lz4/lz4-java/1.7.1/lz4-java-1.7.1.jar"
+  },
+  {
+    "file": "opentelemetry-api-1.41.0.jar",
+    "sha256": "9336668f388de68a0a2c3e114154febd29db19a7644f27c4eba548f5de852258",
+    "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-api/1.41.0/opentelemetry-api-1.41.0.jar"
+  },
+  {
+    "file": "opentelemetry-context-1.41.0.jar",
+    "sha256": "5e3432a4464a432abfdab73be7142e516d25a84aa8426fce1192ffb0532faa35",
+    "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-context/1.41.0/opentelemetry-context-1.41.0.jar"
+  },
+  {
+    "file": "oro-2.0.8.jar",
+    "sha256": "e00ccdad5df7eb43fdee44232ef64602bf63807c2d133a7be83ba09fd49af26e",
+    "url": "https://repo.maven.apache.org/maven2/oro/oro/2.0.8/oro-2.0.8.jar"
+  },
+  {
+    "file": "stax2-api-4.2.1.jar",
+    "sha256": "678567e48b51a42c65c699f266539ad3d676d4b1a5b0ad7d89ece8b9d5772579",
+    "url": "https://repo.maven.apache.org/maven2/org/codehaus/woodstox/stax2-api/4.2.1/stax2-api-4.2.1.jar"
+  },
+  {
+    "file": "streamex-0.7.2.jar",
+    "sha256": "2ee26418e492a618dcdeeca33218aaf8c88e4129999d75be3a25d2153a7eb5d2",
+    "url": "https://repo.maven.apache.org/maven2/one/util/streamex/0.7.2/streamex-0.7.2.jar"
+  },
+  {
+    "file": "vavr-0.10.4.jar",
+    "sha256": "12622deeea2618b59b284051a9484f1def8ccbebc847c350358f12d325ba9dd5",
+    "url": "https://repo.maven.apache.org/maven2/io/vavr/vavr/0.10.4/vavr-0.10.4.jar"
+  },
+  {
+    "file": "vavr-match-0.10.4.jar",
+    "sha256": "d46f96bf59ccd5800261eec5869a6877ee0a37ea781312e6735be55539f50354",
+    "url": "https://repo.maven.apache.org/maven2/io/vavr/vavr-match/0.10.4/vavr-match-0.10.4.jar"
+  }
+]

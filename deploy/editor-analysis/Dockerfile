@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1.7
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node
+WORKDIR /opt/lsp
+COPY package*.json ./
+RUN npm ci --ignore-scripts --omit=optional --no-audit
+FROM eclipse-temurin:21-jdk-noble@sha256:a14f6874e06bff96fbb3eba067a30fdb3581cf6ec59e1666b0e32b8635242138 AS j21
+FROM eclipse-temurin:25-jdk-noble@sha256:0538ad255ad3893e3598b0b46f0314ae258481d483428c28f0ec3743602ac210 AS j25
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS base
+WORKDIR /srv/editor
+COPY gateway-linux.lock ./
+RUN pip download --only-binary=:all: --require-hashes -r gateway-linux.lock -d /tmp/wheels && pip install --no-index --find-links=/tmp/wheels --require-hashes -r gateway-linux.lock && rm -rf /tmp/wheels
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BIND=0.0.0.0
+FROM base AS gateway
+COPY gateway.py ./
+USER 10003:10003
+CMD ["python","-I","gateway.py"]
+FROM base AS statictypes
+COPY --from=runtime /requirements-cp315-win64.lock ./runtime.lock
+COPY scientific-stubs.lock static_types.py ./
+RUN pip download --only-binary=:all: --no-deps --require-hashes --platform win_amd64 --python-version 3.15 --implementation cp --abi cp315 -r runtime.lock -r scientific-stubs.lock -d /tmp/wheels && python static_types.py /tmp/wheels /opt/sc-types
+FROM base AS ktbuild
+COPY --from=j25 /opt/java/openjdk /opt/jdk25
+COPY --from=runtime /runtime-lock.json ./
+COPY analysis-artifacts.json fetch_kotlin.py KotlinHints.kt ./
+RUN python fetch_kotlin.py /opt/kt /srv/editor && CP="$(find /opt/kt/analysis -name '*.jar' | sort | paste -sd : -)" && /opt/jdk25/bin/java -cp '/opt/kt/compiler/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp "$CP" -d /opt/kt/hints.jar KotlinHints.kt
+FROM base AS worker
+COPY --from=ktbuild /opt/kt/analysis /opt/kt/analysis
+COPY --from=ktbuild /opt/kt/hints.jar /opt/kt/hints.jar
+COPY --from=ktbuild /opt/kt/compiler/kotlin-stdlib.jar /opt/kt/kotlin-stdlib.jar
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /opt/lsp/node_modules /opt/lsp/node_modules
+COPY --from=j21 /opt/java/openjdk /opt/jdk21
+COPY --from=j25 /opt/java/openjdk /opt/jdk25
+COPY --from=statictypes /opt/sc-types /opt/sc-types
+COPY JdkHints.java worker.py pyright_protocol.py ./
+RUN mkdir /opt/editor-classes && /opt/jdk21/bin/javac -d /opt/editor-classes JdkHints.java && /opt/jdk25/bin/java -version
+ENV JDK21_HOME=/opt/jdk21 JDK25_HOME=/opt/jdk25 ANALYSIS_JAVA=/opt/jdk25/bin/java KOTLIN_ANALYSIS_CP=/opt/kt/hints.jar:/opt/kt/analysis/* KOTLIN_STDLIB=/opt/kt/kotlin-stdlib.jar PYRIGHT_CLI=/opt/lsp/node_modules/pyright/langserver.index.js LSP_PY_TYPES=/opt/sc-types JDK21_JAVA=/opt/jdk21/bin/java JDK25_JAVA=/opt/jdk25/bin/java JDK_HINTS_CLASSES=/opt/editor-classes PYTHONPATH=/srv/editor
+USER 10004:10004
+CMD ["python","worker.py"]

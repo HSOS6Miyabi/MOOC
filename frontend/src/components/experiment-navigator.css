@@ -1,0 +1,21 @@
+ .lab-layout{display:grid;grid-template-columns:minmax(0,1fr) 154px;align-items:start;gap:16px}
+.lab-question-nav{grid-column:2;grid-row:1;position:sticky;top:1rem}
+.lab-question-list{grid-column:1;grid-row:1;min-width:0}
+.lab-question-list>section{scroll-margin-top:1rem}
+.lab-desktop-nav,.lab-sheet{padding:14px;background:var(--surface,#fff);color:var(--text,#172536);border:1px solid var(--border,#ccd6df);border-radius:12px}
+.lab-desktop-nav{max-height:72dvh;overflow:auto}
+.lab-desktop-nav p{font-size:.86rem;margin:.25rem 0 .8rem}.lab-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(42px,1fr));gap:6px}
+.lab-tiles button{display:flex;align-items:center;justify-content:center;gap:.15rem;min-height:40px;color:inherit;background:transparent;border:1px solid var(--border,#ccd6df)}
+.lab-tiles button[data-filled=true]{color:#176045;border-color:#75b398}.lab-tiles button[aria-current=step]{outline:2px solid #356dbe;outline-offset:-2px}
+.lab-mobile-nav,.lab-question-nav dialog{display:none}.lab-question-list textarea{width:100%}.lab-question-list textarea[rows="10"]{min-height:clamp(190px,36vh,400px)}.lab-question-list textarea[rows="3"]{min-height:84px}
+.attempt-submit-row{position:static;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.7rem;align-items:center;margin:1rem 0 2rem}
+.lab-question-list .shared-code-editor{max-width:100%}
+@media(max-width:767px),(pointer:coarse){
+.lab-layout{display:block;padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+.lab-desktop-nav{display:none}.lab-question-nav{position:static}
+.lab-mobile-nav{position:fixed;z-index:22;display:block;bottom:max(6px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:.55rem 1.1rem;max-width:90vw;white-space:nowrap;border-radius:999px}
+.lab-question-nav dialog[open]{display:block;position:fixed;inset:auto 0 0;width:100%;max-width:100%;margin:0;padding:0;border:0;border-radius:15px 15px 0 0;max-height:70dvh;overflow:auto}
+.lab-question-nav dialog::backdrop{background:#09121d88}.lab-sheet{border:0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}.lab-sheet header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.lab-layout:focus-within:has(.cm-content:focus) .lab-mobile-nav,.lab-layout:focus-within:has(textarea:focus) .lab-mobile-nav{visibility:hidden}
+.lab-question-list>section{scroll-margin-bottom:64px}
+}

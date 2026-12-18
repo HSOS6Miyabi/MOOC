@@ -1,0 +1,33 @@
+# 迁移 / 二次部署：隔离多语言判题与编辑网关
+状态：**候选，禁止仅凭本手册上线**。先核实 [实测与未测台账](validation/multilang-lab/RECEIPTS.md)。本次未执行生产备份或生产变更。保留当前可用镜像、基盘与回退参数，不把历史生产状态当当前状态。
+
+## 1. 可复现输入
+- 固定源提交及代码审查；锁 Cargo.lock、frontend/pnpm-lock.yaml 和各 Docker FROM digest。使用同一 commit 生成网站/异步 worker。不要把依赖版本写成 latest。迁移时登记构建日期、平台、最终 OCI 索引/平台 manifest digest。
+- Python.org 发布 [3.15.3](https://www.python.org/downloads/release/python-3153/)，JetBrains 发布 [Kotlin 2.5.0](https://kotlinlang.org/docs/releases.html)，Temurin stdio 25.0.5.1+2。归档全 SHA256/来源在 deploy/windows-judge/runtime-lock.json；Windows CP315 win_amd64 全包与传递依赖的具体版本/哈希在 requirements-cp315-win64.lock。留原 21 标准库和 JUnit 1.12.2 launcher，迁移时实录 21 vendor/patch 和 launcher SHA。不能将未锁定的本地 JDK21 或 Windows 模板记成可重建发布物。
+- Analyzer 不是判题机。服务端固定 Pyright/npm integrity、两套 JDK 镜像 digest、Kotlin 2.5.0 Apache 开源 Analysis API 及 38 个 Maven 产物路径和 SHA、官方 stdlib；不依赖须另行接受许可的 Kotlin LSP 二进制。均见 deploy/editor-analysis/。静态类型层取允许的 .py/.pyi，不加载学生项目配置、安装包、执行导入或注解处理器。
+- 可联网制备机按 [VM 制备手册](../deploy/windows-judge/README.md) 准备归档/wheels。独立候选 Windows 模板内离线 Prepare-Runtime.ps1、真实导入 smoke-* 与 AppContainer 启动验收，关机冻结/记录基盘 SHA+模板版本、主机签名；不可从生产活动系统磁盘拷贝作测试。学生无安装权。
+
+## 2. 服务与持久化边界
+| 对象 | 迁移及保留 | 不应迁移 |
+|---|---|---|
+| PostgreSQL、附件存储 | 按现站正式运行手册记录 DB schema、数据及附件路径/volume 权限、迁至受限目标并核验引用完整；凭据另由部署方注入 | 临时 fixture 账号/测试 DB，机密不可进版本库 |
+| Windows judge | 已授权关机且不可变的 Windows 基盘 / windows.ready、程序、服务单元、已有 JDK21 + JUnit、锁定工具链、宿主批准的 host key/模板 fingerprint；私钥由授权方另供，权限最小化 | 正在运行的 VM、差分盘、学生源缓存、旧租约、可写基盘；不要复制或披露私钥 |
+| 网关/分析 | 同一版本的 app、gateway、worker 镜像 digest；反向代理路由、公共 Origin 及内部 API 可达。独立无公网私网、限额和只读根 | 短租约/重连续票/内存源码/各题临时目录不做跨机器迁移；已保存草稿由应用 DB 恢复 |
+| 静态资源 | 站点及 worker 一致版本；保留旧版本静态产物与镜像引用用于回退 | 编译临时目录、测试服务、成员持有的未确认编辑不冒充已保存 |
+
+## 3. 镜像构建与接线
+从仓库根构建两个服务（先在独立构建器，模板 tag 不可作生产引用）：
+```sh
+docker buildx build --platform linux/amd64 --target gateway --build-context runtime=deploy/windows-judge -t smartcourse/editor-gateway:candidate --load deploy/editor-analysis
+docker buildx build --platform linux/amd64 --target worker --build-context runtime=deploy/windows-judge -t smartcourse/editor-worker:candidate --load deploy/editor-analysis
+```
+部署需在**实际**最终镜像上重新测试后登记内部仓库 digest。Compose 模板 deploy/compose.editor.yaml 叠加既有项目。设置 SC_LSP_GATEWAY_IMAGE、SC_LSP_WORKER_IMAGE（不可变摘要）、SC_LSP_ORIGINS（精确 origin）、SC_LSP_WORKER_SECRET（仅网关/分析容器）；SMARTCOURSE_INTERNAL_API 是内网 API，LSP_WORKERS 为固定可信槽地址，应用侧开关 SMARTCOURSE_EDITOR_ENABLED。Caddy/Nginx 只把同源 /editor-ws/* 转 gateway:8081；worker 8082 不发布，不给工作容器站点 Cookie、数据库、宿主 socket 或公网。tmpfs/no-new-privileges/cap_drop/内存和 PID 限额不可去除。
+ 
+## 4. 预检、上线顺序
+1. 先核实当前站点受控发布入口/权限和正在运行的版本、schema 与镜像。验证存储/内存保留；池基线 JUDGE_BASE_VMS=4、二忙扩 JUDGE_SCALE_AT=2，最大 JUDGE_MAX_VMS=6 只是上限，48GiB 并不保证六台，同时对齐后端 worker 并发。
+2. 独立 KVM + 独立可信 Windows 基盘验证 Java 旧题回归、Java25/Kotlin/Python stdio、Java/Kotlin JUnit 成功/部分/编译错/超时；普通任务后在下一客体确认没有前一任务文件，故障 reset 不再出租；确认 30 份并发的等待/耗时，核对 busy/warming/resetting。测试必须通过真实宿主池/VM，并核对资源边界及评分完整性。
+3. 同一候选镜像组上用合成账户走教师配置/试跑→学生测试/交卷→教师查看；真实 app Cookie 到 gateway/worker，并在桌面/移动验证补全、签名/文档、题间隔离、授权/撤权、断线恢复与显式接管、草稿、移动键盘。无活动评测被终止。确认全部门禁通过再开启部署。
+4. 按管理员已有排空机制暂停相关领取并确认自动判题、Java 运行、质量评估和相似度四类运行中均为 0。先更新独立判题 worker/VM服务，再更新应用和反代；先禁用新题及语义，验证旧 Java21，再预热/验证多语言，最后开启 SMARTCOURSE_EDITOR_ENABLED 和教师语言选择。永不重启宿主/无关服务。不得只查 runtimes 列表就宣布完成。
+
+## 5. 回退及待补
+停发新任务，已领任务排空，保留新增语言题/答卷数据；旧 worker 不应误领 Kotlin/Python，必要时仅将相应队列保持暂停。关闭语义开关及路由，恢复上一组实测应用/worker 摘要、只读基盘及并发设置，验证旧 Java21 普通题和 JUnit。单独网关故障时编辑器回退到明确标识的本地提示；草稿优先保护，绝不降级到无授权 LSP。逐项记录负责人、时间、digest、队列恢复、真实 canary 和未决问题。当前缺独立 Windows 基盘、完整候选容器链与获准部署入口；不可把脚本或早期镜像当上线许可证。

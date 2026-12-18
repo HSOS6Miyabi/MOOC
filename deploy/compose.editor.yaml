@@ -1,0 +1,38 @@
+# Merge with application Compose and the verified reverse-proxy route. No LSP ports published.
+x-editor-limits: &limits
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  init: true
+  tmpfs: [/tmp:size=192m,mode=1777,nosuid,nodev,noexec]
+x-editor-worker: &worker
+  <<: *limits
+  image: ${SC_LSP_WORKER_IMAGE:?Set the verified immutable worker image}
+  environment:
+    LSP_WORKER_SECRET: ${SC_LSP_WORKER_SECRET:?Provide only to editor services}
+  mem_limit: 1400m
+  cpus: 1.5
+  pids_limit: 96
+  networks: [editor]
+services:
+  api:
+    environment:
+      SMARTCOURSE_EDITOR_ENABLED: "1"
+  editor-gateway:
+    <<: *limits
+    image: ${SC_LSP_GATEWAY_IMAGE:?Set the verified immutable gateway image}
+    environment:
+      LSP_WORKER_SECRET: ${SC_LSP_WORKER_SECRET:?Provide only to editor services}
+      LSP_ORIGINS: ${SC_LSP_ORIGINS:?Comma-separated exact public origins}
+      LSP_WORKERS: http://editor-worker-a:8082,http://editor-worker-b:8082
+      SMARTCOURSE_INTERNAL_API: http://api:18300
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 32
+    networks: [default,editor]
+  editor-worker-a: *worker
+  editor-worker-b: *worker
+networks:
+  editor:
+    internal: true

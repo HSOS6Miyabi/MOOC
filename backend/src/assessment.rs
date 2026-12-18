@@ -25,6 +25,14 @@ use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route(
+            "/attempts/{id}/editor-context/{key}",
+            get(attempt_editor_context),
+        )
+        .route(
+            "/assessments/{id}/editor-context/{key}",
+            get(teacher_editor_context),
+        )
         .route("/classes/{class}/questions", get(bank).post(bank_create))
         .route(
             "/classes/{class}/questions/{id}",
@@ -1047,7 +1055,7 @@ async fn detail(
         return Err(forbidden());
     }
     Ok(Json(
-        json!({"id":id,"class_id":row.get::<Uuid,_>("class_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{row.get::<Value,_>("config")}else{public_config(&row.get::<Value,_>("config"))},"published":row.get::<bool,_>("published"),"deleted":row.get::<bool,_>("deleted"),"revision":row.get::<i32,_>("revision"),"questions":if manager{row.get::<Value,_>("questions")}else{json!([])},"question_count":row.get::<Value,_>("questions").as_array().map_or(0,Vec::len),"can_manage":manager}),
+        json!({"editor_gateway_enabled":std::env::var("SMARTCOURSE_EDITOR_ENABLED").as_deref()==Ok("1"),"id":id,"class_id":row.get::<Uuid,_>("class_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{row.get::<Value,_>("config")}else{public_config(&row.get::<Value,_>("config"))},"published":row.get::<bool,_>("published"),"deleted":row.get::<bool,_>("deleted"),"revision":row.get::<i32,_>("revision"),"questions":if manager{row.get::<Value,_>("questions")}else{json!([])},"question_count":row.get::<Value,_>("questions").as_array().map_or(0,Vec::len),"can_manage":manager}),
     ))
 }
 
@@ -1753,7 +1761,7 @@ async fn attempt_detail(
         None
     };
     Ok(Json(
-        json!({"id":id,"student":student,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_attempt_config(&config,status=="working")},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
+        json!({"editor_gateway_enabled":std::env::var("SMARTCOURSE_EDITOR_ENABLED").as_deref()==Ok("1"),"id":id,"student":student,"assessment_id":row.get::<Uuid,_>("assessment_id"),"title":row.get::<String,_>("title"),"mode":row.get::<String,_>("mode"),"config":if manager{config.clone()}else{public_attempt_config(&config,status=="working")},"status":status,"deadline":row.get::<DateTime<Utc>,_>("deadline"),"server_time":Utc::now(),"version":row.get::<i32,_>("version"),"questions":if (secure||embargo)&&status!="working"{json!([])}else{visible_questions},"answers":if (secure||embargo)&&status!="working"{json!({})}else{row.get::<Value,_>("answers")},"grading":if scores{grading}else{json!({})},"judge_jobs":judge_jobs,"score":if scores{row.get::<Option<f64>,_>("score")}else{None},"events":events,"late":late,"can_manage":manager}),
     ))
 }
 
@@ -2377,6 +2385,56 @@ async fn run(
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }
+// Minimal read-only grant for the internal editor gateway. Never return answers, tests, or credentials.
+fn editor_context(
+    qs: &Value,
+    key: &str,
+    user: Uuid,
+    experiment: Uuid,
+    attempt: Option<Uuid>,
+) -> Result<Json<Value>> {
+    let q = qs
+        .as_array()
+        .and_then(|v| v.iter().find(|q| q["id"] == key && q["type"] == "java"))
+        .ok_or(missing())?;
+    Ok(Json(
+        json!({"user":user,"experiment":experiment,"attempt":attempt,"question":key,"language":Language::of(q)?.id(),"jdk":jdk_target(q)?}),
+    ))
+}
+async fn attempt_editor_context(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(Uuid, String)>,
+) -> Result<Json<Value>> {
+    let u = auth::current(&app, &headers).await?;
+    let row = attempt_access(&app, &u, id, &headers, false).await?;
+    if row.get::<Uuid, _>("user_id") != u.id
+        || row.get::<String, _>("status") != "working"
+        || row.get::<DateTime<Utc>, _>("deadline") <= Utc::now()
+    {
+        return Err(forbidden());
+    }
+    editor_context(
+        &row.get("questions"),
+        &key,
+        u.id,
+        row.get("assessment_id"),
+        Some(id),
+    )
+}
+async fn teacher_editor_context(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(Uuid, String)>,
+) -> Result<Json<Value>> {
+    let u = auth::current(&app, &headers).await?;
+    let row = exam_access(&app, &u, id, true).await?;
+    if row.get::<bool, _>("deleted") {
+        return Err(missing());
+    }
+    editor_context(&row.get("questions"), &key, u.id, id, None)
+}
+
 async fn attempt_job_state(
     app: &App,
     user: &auth::User,

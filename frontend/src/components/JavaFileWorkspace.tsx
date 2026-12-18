@@ -1,11 +1,14 @@
 import {runtimes,type Language} from './programming';
-import {memo,useCallback,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {FileCode,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
 import {ErrorMessage} from './ui';
 
 export type JavaFile={name:string;content:string};
+import {EditorSession,type EditorScope} from '../lib/editorSession';
 type Props={
+ navigationView?:{selected:string;positions:Map<string,number>};
+ scope?:EditorScope;
  language?:Language;
  files:JavaFile[];
  onChange:(files:JavaFile[])=>void;
@@ -31,9 +34,15 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions}:Props){
- const [selected,setSelected]=useState(0),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
+export default memo(function JavaFileWorkspace({navigationView,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions}:Props){
+ const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
+ useLayoutEffect(()=>{if(navigationView&&file)navigationView.selected=file.name},[file?.name,navigationView]);
+ const [remote,setRemote]=useState<EditorSession>(),[,refresh]=useState(0);
+ useEffect(()=>{if(!scope||!active||readOnly)return;const sess=new EditorSession(scope,()=>refresh(v=>v+1));setRemote(sess);return()=>{sess.close();setRemote(undefined);};},[scope?.kind,scope?.id,scope?.question,active,readOnly]);
+ useEffect(()=>{if(file&&remote)remote.set(file.name,file.content)},[file?.name,file?.content,remote]);
+ const state=file&&remote?.state(file.name);
+ const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;
  const publicType=language==='java'&&file?.content.match(/^\s*public\s+(?:(?:abstract|final|sealed|strictfp|non-sealed)\s+)*(?:class|interface|enum|record)\s+([\p{L}_$][\p{L}\p{N}_$]*)/mu)?.[1];
  const suggestedName=publicType&&file.name.slice(0,file.name.lastIndexOf('/')+1)+publicType+'.java';
  // Paths are editable; don't use a tab index or filename as the editor model identity.
@@ -49,11 +58,11 @@ export default memo(function JavaFileWorkspace({language="java",files,onChange,r
   onChange(files.map(item=>item.name===original?{...item,name}:item));
  }
  function startRename(original:string,button:HTMLButtonElement){
-  if(readOnly||!allowRename)return;
+  if(localReadOnly||!allowRename)return;
   opener.current=button;setError('');setPrompt({kind:'rename',original,name:original});
  }
  function confirmName(){
-  if(!prompt||readOnly)return;
+  if(!prompt||localReadOnly)return;
   const name=prompt.name.trim();
   if(!validName(name,runtimes[language].ext)){setError('请输入有效的 '+runtimes[language].ext+' 文件路径。');input.current?.focus();return;}
   if(files.some(f=>f.name===name&&(prompt.kind==='new'||f.name!==prompt.original))){setError('同名文件已存在，请换一个名称。');input.current?.focus();return;}
@@ -90,7 +99,7 @@ export default memo(function JavaFileWorkspace({language="java",files,onChange,r
   onChange(files.map((file,i)=>i===index?{...file,content}:file));
  },[]);
  function add(){
-  if(readOnly||files.length>=limit)return;
+  if(localReadOnly||files.length>=limit)return;
   setError('');
   if(!createFile){onActivate?.();opener.current=addButton.current;setPrompt({kind:'new',original:'',name:''});return;}
   // The teacher's preset already has a collision-free filename and matching public class.
@@ -99,7 +108,7 @@ export default memo(function JavaFileWorkspace({language="java",files,onChange,r
   setPrompt(null);onChange([...files,next]);setSelected(files.length);onActivate?.();
  }
  function remove(i:number){
-  if(readOnly||(!allowEmpty&&files.length<=1)||!files[i])return;
+  if(localReadOnly||(!allowEmpty&&files.length<=1)||!files[i])return;
   if(files[i].content.trim()&&!window.confirm('确定移除源码文件“'+files[i].name+'”？其中的代码将被删除。'))return;
   setPrompt(null);ids.current.delete(files[i].name);
   setRemoved(previous=>[...previous,{file:files[i],index:i}]);onChange(files.filter((_,n)=>n!==i));
@@ -107,7 +116,10 @@ export default memo(function JavaFileWorkspace({language="java",files,onChange,r
   setError('');
  }
  return <div className="java-file-workspace" data-file-count={files.length}>
-  <ErrorMessage message={error}/>{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
+  <ErrorMessage message={error}/>
+  {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
+  {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
+{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
   {(active||!readOnly)&&<div className="java-files-toolbar">
    {active&&files.length>0&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
@@ -115,11 +127,11 @@ export default memo(function JavaFileWorkspace({language="java",files,onChange,r
       onContextMenu={e=>{if(!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
       onKeyDown={e=>{if(e.key==='F2'&&!readOnly&&allowRename){e.preventDefault();startRename(item.name,e.currentTarget);}}}>
       <FileCode size={14}/><span>{item.name||('未命名'+runtimes[language].ext)}</span></button>
-     {!readOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" onClick={e=>startRename(item.name,e.currentTarget)}><MoreHorizontal size={15}/></button>}
+     {!localReadOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" onClick={e=>startRename(item.name,e.currentTarget)}><MoreHorizontal size={15}/></button>}
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
    </div>}
-   {!readOnly&&<button ref={addButton} type="button" className="java-new-file" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>}
+   {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>}
   </div>}
   {!readOnly&&active&&prompt&&<div className="java-name-prompt" role="group" aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}>
    <input ref={input} aria-label={prompt.kind==='new'?'新文件名':filenameLabel} aria-invalid={!!error} placeholder={'例如 Helper'+runtimes[language].ext} value={prompt.name}
@@ -135,11 +147,11 @@ export default memo(function JavaFileWorkspace({language="java",files,onChange,r
     公开类型 {publicType} 应保存在 {suggestedName} 中。
     {!files.some(item=>item.name===suggestedName)&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
-   <CodeEditor language={language} documentKey={docId(file.name)} value={file.content} onChange={updateContent} readOnly={readOnly} label={editorLabel}/>
+   <CodeEditor positions={navigationView?.positions} semantic={remote} filename={file.name} language={language} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel}/>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}
   {!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
   {active&&!file&&<p className="muted">{readOnly?'未提交代码。':'尚未添加源码文件。'}</p>}
-  {!readOnly&&extraActions&&<div className="code-file-form">{extraActions}</div>}
+  {!localReadOnly&&extraActions&&<div className="code-file-form">{extraActions}</div>}
  </div>;
 });
