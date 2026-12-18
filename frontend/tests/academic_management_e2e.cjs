@@ -308,7 +308,27 @@ async function teacherFlow(page){
   }
  }
  await page.setViewportSize({width:1440,height:900});
- await tab(page,'教学班设置').click();await button(page,'保存教学周期及组织机构').waitFor();
+ await tab(page,'教学班设置').click();
+ const academicDisclosure=page.locator('summary').filter({hasText:'教务信息与归属'});
+ const saveAcademic=button(page,'保存教学周期及组织机构');
+ await academicDisclosure.waitFor();
+ assert.equal(await academicDisclosure.locator('..').evaluate(details=>details.open),false,'academic settings start collapsed');
+ assert.equal(await saveAcademic.isVisible(),false,'advanced save is hidden until the disclosure opens');
+ await academicDisclosure.focus();await page.keyboard.press('Enter');
+ await saveAcademic.waitFor();
+ assert.equal(await academicDisclosure.locator('..').evaluate(details=>details.open),true,'academic settings open with the keyboard');
+ const classOrganization=page.getByLabel('所属组织机构',{exact:true});
+ await classOrganization.locator('option[value="'+organization+'"]').waitFor({state:'attached'});
+ assert.equal(await classOrganization.inputValue(),organization);
+ await classOrganization.selectOption('');
+ await saveAcademic.click();
+ await page.getByRole('status').filter({hasText:'教学周期及组织机构已保存。'}).waitFor();
+ assert.equal(sql("SELECT organization_id IS NULL FROM classes WHERE id='"+source+"'"),'t');
+ await classOrganization.selectOption(organization);
+ const academicSaved=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/classes/'+source+'/academic');
+ await saveAcademic.click();
+ assert.ok((await academicSaved).ok(),'academic settings can be saved after being revealed');
+ assert.equal(sql("SELECT organization_id FROM classes WHERE id='"+source+"'"),organization);
  await both(page,'11-class-settings');
  await button(page,'复制教学班').click();const duplicate=dialog(page,'复制教学班');
  await duplicate.getByLabel('新教学班名称').fill(copyName);
@@ -326,6 +346,7 @@ async function teacherFlow(page){
  assert.equal(sql("SELECT owner_id FROM classes WHERE id='"+source+"'"),id.other);
  await button(page,'返回教学班').click();await page.locator('.class-card').filter({hasText:copyName}).click();
  await tab(page,'教学班设置').click();
+ await academicDisclosure.click();
  let releaseDelete;
  const deleteGate=new Promise(resolve=>{releaseDelete=resolve;});
  const deletePath='**/api/v1/classes/'+copy+'/delete';

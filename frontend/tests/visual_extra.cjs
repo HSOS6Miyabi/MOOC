@@ -256,11 +256,19 @@ async function main(){
    check('assessment and question bank saves wait for attachment uploads',await teacher.locator('.editor-actions').getByRole('button',{name:'保存',exact:true}).isDisabled()&&await teacher.getByRole('button',{name:'保存到教学班题库'}).isDisabled());
    check('question removal is disabled during attachment upload',await question.getByRole('button',{name:'移除题目'}).isDisabled());
   }finally{releaseUpload();}
-  await question.locator('.question-attachment-editor [role="alert"]').waitFor();
+  const attachmentEditor=question.locator('.question-attachment-editor');
+  const assessmentSave=teacher.locator('.editor-actions').getByRole('button',{name:'保存',exact:true});
+  const bankSave=teacher.getByRole('button',{name:'保存到教学班题库'});
+  await attachmentEditor.getByRole('alert').filter({hasText:'attachment.txt'}).waitFor();
+  check('attachment failure leaves the question intact',await question.getByLabel('题目',{exact:true}).inputValue()==='以下哪些属于 Java 基本类型？');
+  check('failed attachments block both saves until handled',await assessmentSave.isDisabled()&&await bankSave.isDisabled());
+  await attachmentEditor.getByRole('button',{name:'继续上传剩余附件',exact:true}).click();
+  await attachmentEditor.getByRole('button',{name:'移除附件 attachment.txt',exact:true}).waitFor();
   await teacher.waitForFunction(()=>!document.querySelector('.editor-actions button[type="submit"]')?.disabled);
-  check('attachment failure restores saving and leaves the question intact',await question.getByLabel('题目',{exact:true}).inputValue()==='以下哪些属于 Java 基本类型？');
+  check('successful attachment retry restores both saves',await assessmentSave.isEnabled()&&await bankSave.isEnabled());
   await snap(teacher,'06-multiple-choice',question.getByLabel('选项 A',{exact:true}));
-  await teacher.getByRole('button',{name:'保存到教学班题库'}).click();
+  const savedMultiple=await saveQuestion(teacher);
+  assert.deepEqual(savedMultiple.attachments.map(({name})=>name),['attachment.txt'],'one retried attachment is persisted in the question bank');
   await teacher.getByLabel('从题库添加').locator('option').filter({hasText:'Java 基本类型'}).waitFor({state:'attached'});
   await snap(teacher,'07-question-bank',teacher.getByLabel('从题库添加'));
   await question.getByLabel('题型').selectOption('fill');
