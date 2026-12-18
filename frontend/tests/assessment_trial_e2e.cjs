@@ -53,6 +53,7 @@ async function main(){
    assert.equal(await group.locator('.markdown-preview strong').textContent(),rendered);
    await group.getByRole('button',{name:'编辑',exact:true}).click();
   }
+  await page.getByText('给学生的作答说明（可选）',{exact:true}).click();
   await editDescription('说明','初始作业说明','**修改后的作业说明**','修改后的作业说明');
   await editDescription('题目说明','初始题目说明','**修改后的题目说明**','修改后的题目说明');
   await page.getByRole('button',{name:'保存',exact:true}).click();

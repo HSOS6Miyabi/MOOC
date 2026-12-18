@@ -1,3 +1,4 @@
+import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
 import {memo,useCallback,useEffect,useRef,useState} from 'react';
 import {Play,Upload} from 'lucide-react';
 import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
@@ -5,6 +6,13 @@ import {ApiError,request} from '../lib/api';
 import {ErrorMessage} from './ui';
 import {connectJobEvents,terminalJob,watchJobStatus} from '../lib/jobStatus';
 export default memo(function JavaAnswer({attemptId,trialRevision,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{attemptId:string;trialRevision?:number;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
+ const [trialStatus,setTrialStatus]=useState('');
+ const [resumeBusy,setResumeBusy]=useState(false);
+ const previous=trialRevision!==undefined?storedTrial(attemptId,question.id):null;
+ async function resumeTrial(){
+  if(!previous||resumeBusy||busy)return;
+  setResumeBusy(true);setError('');try{const result=await readTrial(previous,setTrialStatus);setResult(result);setTrialStatus('已读取上次试运行结果，不代表当前源码。');}catch(e){setError((e as Error).message);setTrialStatus('');}finally{setResumeBusy(false);}
+ }
  const trialJUnit=trialRevision!==undefined&&question.judge_mode==='junit';
  const parts=String(question.entrypoint||'Main').split('.'),className=parts.pop()||'Main';
  const fallback:JavaFile[]=[{name:[...parts,className+'.java'].join('/'),content:(parts.length?'package '+parts.join('.')+';\n\n':'')+'public class '+className+' {\n    public static void main(String[] args) {\n        \n    }\n}\n'}];
@@ -31,12 +39,12 @@ export default memo(function JavaAnswer({attemptId,trialRevision,question,value,
    permanentError,pollMs:1000
   });
  },[job,attemptId,jobRetry]);
- async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly||busy||importing||job)return;setError('');setStatusUnavailable(false);setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{
+ async function run(input=stdin,expected:string|null=null){if(!allowRun||readOnly||busy||resumeBusy||importing||job)return;setError('');setStatusUnavailable(false);setResult(null);setExpectedSample(expected);if(input!==stdin)setStdin(input);setBusy(true);try{
    if(trialRevision!==undefined){
-    setResult(await request(`/assessments/${attemptId}/trial`,'POST',{revision:trialRevision,run_question:question.id,question_ids:[question.id],answers:{[question.id]:{files}},stdin:input}));
+    setResult(await teacherTrial(attemptId,{revision:trialRevision,run_question:question.id,question_ids:[question.id],answers:{[question.id]:{files}},stdin:input},setTrialStatus));
     return;
    }
-   const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+   const value=await request(`/attempts/${attemptId}/run`,'POST',{question_id:question.id,files,stdin:input});setJob(value.job_id);}catch(e){setError((e as Error).message);}finally{setTrialStatus('');setBusy(false);}}
  async function importFiles(input:File[]){
   if(!allowImport||readOnly||busy||importRequest.current||!input.length)return;
   const original=latest.current.value;
@@ -52,8 +60,8 @@ export default memo(function JavaAnswer({attemptId,trialRevision,question,value,
   }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
   finally{if(importRequest.current===controller){importRequest.current=null;setImporting(false);}}
  }
- return <div className="java-answer"><ErrorMessage message={error&&exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':error}/><JavaFileWorkspace key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 Java / ZIP<input type="file" multiple accept=".java,.zip" disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
- {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{(question.samples||[]).length>0&&<div className="public-samples"><strong>公开样例</strong>{question.samples.map((sample:any,index:number)=><div className="run-output" key={index}><div className="section-actions"><span>样例 {index+1}</span><button type="button" className="secondary" disabled={!allowRun||busy||importing||!!job} onClick={()=>void run(sample.input||'',sample.expected||'')}>运行样例</button></div><small className="muted">输入</small><pre>{sample.input||'（空输入）'}</pre><small className="muted">预期输出</small><pre>{sample.expected||'（空输出）'}</pre></div>)}</div>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" disabled={!allowRun||busy||importing||!!job} onClick={()=>void run()}><Play size={15}/>{job?(statusUnavailable?'运行状态暂不可用':'排队或运行中…'):busy?'运行中…':trialJUnit?'运行 JUnit 测试':'运行代码'}</button></div></>}
+ return <div className="java-answer">{previous&&!busy&&<button type="button" className="text-button" disabled={resumeBusy} onClick={()=>void resumeTrial()}>查看上次试运行结果</button>}{trialStatus&&<p role="status">{trialStatus}</p>}<ErrorMessage message={error&&exam&&trialRevision===undefined?'操作未完成，请重试或联系教师。':error}/><JavaFileWorkspace key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 Java / ZIP<input type="file" multiple accept=".java,.zip" disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
+ {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{(question.samples||[]).length>0&&<div className="public-samples"><strong>公开样例</strong>{question.samples.map((sample:any,index:number)=><div className="run-output" key={index}><div className="section-actions"><span>样例 {index+1}</span><button type="button" className="secondary" disabled={!allowRun||busy||resumeBusy||importing||!!job} onClick={()=>void run(sample.input||'',sample.expected||'')}>运行样例</button></div><small className="muted">输入</small><pre>{sample.input||'（空输入）'}</pre><small className="muted">预期输出</small><pre>{sample.expected||'（空输出）'}</pre></div>)}</div>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" disabled={!allowRun||busy||resumeBusy||importing||!!job} onClick={()=>void run()}><Play size={15}/>{job?(statusUnavailable?'运行状态暂不可用':'排队或运行中…'):busy?'运行中…':trialJUnit?'运行 JUnit 测试':'运行代码'}</button></div></>}
  {importing&&<p className="muted" role="status">正在导入源代码…</p>}
  {statusUnavailable&&job&&!readOnly&&<button type="button" className="secondary" onClick={()=>{setStatusUnavailable(false);setError('');setJobRetry(n=>n+1);}}>重新查询运行状态</button>}
  {result&&trialJUnit&&<div className="run-output" role="status">

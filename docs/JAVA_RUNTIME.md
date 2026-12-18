@@ -41,3 +41,11 @@ compose.judge.yaml 将编译墙钟时间设为 60 秒、编译 CPU 时间设为 
 已在 Ubuntu2 构建 smartcourse-piston:test，并检查十项运行行为：多文件与 UTF-8、标准输入输出、编译错误、运行超时、内存限制、JUnit 成功和失败及部分得分、文件和进程权限、反射限制，以及提前退出或伪造评分输出。结果保存在 tests/.local/piston-java-validation.json。
 
 Rust 队列与 API 的完整集成检查通过，脚本位于 tests/java-judge/。覆盖中文输入输出、JUnit 正确与部分评分、编译失败、任务重试和人工评分保留。运行参数固定 file.encoding、stdout.encoding、stderr.encoding 为 UTF-8，语言环境使用 C.UTF-8。
+
+## 教师试运行与升级顺序
+
+新版浏览器在已授权的教师试答请求中附带 UUID（`async_id`）。涉及 Java 的单题运行和整份试答在数据库中建立 `teacher_trial` 任务；只有支持该类型且宣告 Java 运行时就绪的 Worker 才会领取。浏览器通过授权的任务接口轮询，区分排队、执行、完成及失败。重复发送同一编号和内容不会重复执行；试运行不会写学生作答或分数。候队超过 5 分钟不会再执行；查询该票据会获得失败原因。后台执行总时限为 5 分钟，不对执行失败的任务自动重试。单题票据仅在当前浏览器标签的会话存储中保存 24 小时，不存源码或密码；返回同一题可查看上次结果。旧客户端不传 UUID 时仍走同步接口，最多等待 45 秒。
+
+沿用原有 jobs / worker_capabilities 表，不新增数据库迁移。部署时先升级判题 Worker 并确认 Java 与 teacher_trial 能力，再升级 API/前端；若没有可用新节点，页面会提示服务暂不可用且不入队。回滚前先让正在运行的教师试答排空；旧 Worker 不识别该任务类型。仍须在真实部署确认入口网关、Worker 和 Piston 配置；本地接口通过不等于生产连通。
+
+在没有生产数据的本机测试服务上，设置 `SC_TRIAL_BASE` 和 `SC_ROLE_TEST_ADMIN_TOKEN` 后运行 `python tests/teacher_trial_queue.integration.py`。测试会创建新的合成教师、教学班和编程题。

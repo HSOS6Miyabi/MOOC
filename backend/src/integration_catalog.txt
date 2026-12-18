@@ -246,4 +246,4 @@ GET /admin/knowledge|List local knowledge source indexing status||search:string,
 POST /admin/knowledge/reindex|Queue knowledge source reindexing|asset_ids:uuidarray!|
 GET /admin/knowledge/dify|List configured Dify knowledge sources||search:string,page:integer
 GET /admin/knowledge/dify/{id}|List remote Dify documents and indexing status||page:integer
-POST /assessments/{id}/trial|Grade a teacher trial without recording an attempt|revision:integer!,question_ids:array!,answers:object!,run_question:string,stdin:string|
+POST /assessments/{id}/trial|Grade a teacher trial without recording an attempt|revision:integer!,question_ids:array!,answers:object!,run_question:string,stdin:string,async_id:string|

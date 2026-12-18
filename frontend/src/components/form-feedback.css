@@ -1,0 +1,6 @@
+.viewport-error{position:fixed;z-index:9999;inset:auto max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) auto;width:min(27rem,calc(100vw - 24px));max-height:38dvh;overflow:auto;box-sizing:border-box;padding:.65rem .85rem;background:#fff4f1;border:1px solid #b63820;border-radius:8px;box-shadow:0 2px 12px #34251a27;color:#652018}
+.viewport-error p{margin:.25rem 0;overflow-wrap:anywhere}.viewport-error button{margin:.2rem .5rem .1rem 0}
+.field-error{display:block;color:#a4251b;font-size:.9rem}
+.form-stage{margin:1rem 0;padding:.75rem 1rem;min-width:0;border:1px solid #dce3ee;border-radius:.6rem}
+.form-stage>summary{cursor:pointer;font-weight:650}.form-stage>summary small{display:block;margin:.15rem 0 0 1em;color:#556777;font-weight:400}
+.form-stage[open]>summary{margin-bottom:.7rem}

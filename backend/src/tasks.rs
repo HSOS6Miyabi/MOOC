@@ -90,10 +90,27 @@ async fn status(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     owner(&app, &user, id, false).await?;
-    let result: Value = sqlx::query_scalar(JOB_STATUS_SQL)
+    let mut result: Value = sqlx::query_scalar(JOB_STATUS_SQL)
         .bind(id)
         .fetch_one(&app.db)
         .await?;
+    if result["kind"] == "teacher_trial"
+        && result["status"] == "queued"
+        && result["created_at"]
+            .as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .is_some_and(|created| {
+                (chrono::Utc::now() - created.with_timezone(&chrono::Utc)).num_seconds() >= 300
+            })
+    {
+        // A node might disappear after admission. A read from the authorized owner
+        // resolves expired tickets even if no worker remains online.
+        sqlx::query("UPDATE jobs SET status='failed',error='等待 Java 判题节点超过 5 分钟。未执行，请检查节点后重试。',updated_at=now() WHERE id=$1 AND kind='teacher_trial' AND status='queued' AND created_at<=now()-interval '5 minutes'").bind(id).execute(&app.db).await?;
+        result = sqlx::query_scalar(JOB_STATUS_SQL)
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+    }
     Ok(Json(result))
 }
 async fn events(

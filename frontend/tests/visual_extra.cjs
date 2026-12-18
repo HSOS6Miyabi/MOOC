@@ -238,6 +238,7 @@ async function main(){
   await question.getByLabel('选项 A',{exact:true}).fill('int');
   await question.getByLabel('选项 B',{exact:true}).fill('boolean');
   await question.getByLabel('B 正确答案').check();
+  await question.locator('summary').filter({hasText:'题目标记'}).click();
   const topic=question.getByLabel('知识点（逗号分隔）');
   await topic.fill('Java');await topic.press('End');await topic.pressSequentially(', 类型');
   check('knowledge topics can be typed with separators',await topic.inputValue()==='Java, 类型');
@@ -681,6 +682,7 @@ async function main(){
    const teacher=await rolePage('teacher'),student=await rolePage('student');
    await openClass(teacher);
    await tab(teacher,'教学班设置');
+   await teacher.locator('summary').filter({hasText:'课程助教配置'}).click();
    await teacher.getByRole('heading',{name:'Dify 智能知识库与助教'}).waitFor();
    await teacher.getByLabel('启用 Dify',{exact:true}).check();
    await teacher.getByLabel('API 地址',{exact:true}).selectOption('http://127.0.0.1:18315/v1');

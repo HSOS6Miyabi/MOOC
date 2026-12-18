@@ -1,3 +1,5 @@
+import {ViewportErrors} from './components/VisibleErrors';
+import PlainTextArea from "./components/PlainTextArea";
 import {installEmbeddedVideoPlayback} from './lib/adaptiveVideoPlayback';
 import {allows,useModuleFeatures} from './lib/features';
 import {UserIdentity,CurrentAvatarContext} from './components/UserAvatar';
@@ -342,7 +344,7 @@ function App(){
  {siteAllows('assistant')&&!exam&&!route.classId&&view!=='integrations'&&view!=='admin'&&view!=='recycle'&&view!=='notifications'&&<Suspense fallback={null}><AskAI key={user.id} classOptions={classes.filter(c=>c.assistant_enabled!==false)} userId={user.id}/></Suspense>}
  {!exam&&maintenance.mode==='off'&&completion?.mode==='remind'&&completion.needs_email&&!completionDismissed&&<EmailCompletion key={user.id} email={user.email??''} verificationRequired={completion.verification_required} onSaved={()=>void refresh(true)} onDismiss={()=>setCompletionDismissed(true)}/>}
  {stepupDialog}
- {!exam&&creating&&<Modal title="创建教学班" onDismiss={cancelCreate}><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} disabled={createBusy} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><label>教学班介绍<textarea disabled={createBusy} value={description} onChange={e=>setDescription(e.target.value)} rows={4}/></label><ErrorMessage message={createError}/><div className="actions"><button type="button" className="secondary" disabled={createBusy} onClick={cancelCreate}>取消</button><button type="submit" disabled={createBusy||!name.trim()}>{createBusy?'正在创建…':'创建教学班'}</button></div></form></Modal>}</main></div></CurrentAvatarContext.Provider></NavigationGuardContext.Provider>;
+ {!exam&&creating&&<Modal title="创建教学班" onDismiss={cancelCreate}><form className="dialog" onSubmit={create}><h2>创建教学班</h2><label>教学班名称<input autoFocus required maxLength={200} disabled={createBusy} placeholder="例如：2026 年 Java 一班" value={name} onChange={e=>setName(e.target.value)}/></label><PlainTextArea label="教学班介绍" disabled={createBusy} value={description} onChange={e=>setDescription(e.target.value)} rows={4}/><ErrorMessage message={createError}/><div className="actions"><button type="button" className="secondary" disabled={createBusy} onClick={cancelCreate}>取消</button><button type="submit" disabled={createBusy||!name.trim()}>{createBusy?'正在创建…':'创建教学班'}</button></div></form></Modal>}</main></div></CurrentAvatarContext.Provider></NavigationGuardContext.Provider>;
 }
 const queryClient=new QueryClient({defaultOptions:{queries:{refetchOnWindowFocus:false,retry:1}}});
 declare global { var __smartcourseRoot: ReturnType<typeof createRoot> | undefined; }
@@ -350,4 +352,4 @@ globalThis.__smartcourseRoot ??= createRoot(document.getElementById('root')!);
 const stopEmbeddedVideoPlayback=installEmbeddedVideoPlayback(document.getElementById('root')!);
 import.meta.hot?.dispose(stopEmbeddedVideoPlayback);
 const router=createBrowserRouter([{path:'*',element:<App/>}]);
-globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router}/></QueryClientProvider></React.StrictMode>);
+globalThis.__smartcourseRoot.render(<React.StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router}/><ViewportErrors/></QueryClientProvider></React.StrictMode>);

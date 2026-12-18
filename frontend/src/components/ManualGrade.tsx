@@ -1,3 +1,4 @@
+import PlainTextArea from "./PlainTextArea";
 import {useEffect,useRef,useState} from 'react';
 import {request} from '../lib/api';
 import {ErrorMessage} from './ui';
@@ -32,7 +33,7 @@ export default function ManualGrade({attemptId,questionId,points,grade,onSaved,o
   }catch(error){setError((error as Error).message);}finally{saving.current=false;setBusy(false);}
  }}>
  <label>评分<input name="score" type="number" required min={0} max={points} step="any" value={score} disabled={busy||refreshPending} onChange={event=>{setScore(event.target.value);setDirty(true);}}/></label>
- <label>评语<textarea name="comment" value={comment} disabled={busy||refreshPending} onChange={event=>{setComment(event.target.value);setDirty(true);}}/></label>
+ <PlainTextArea label="评语" name="comment" value={comment} disabled={busy||refreshPending} onChange={event=>{setComment(event.target.value);setDirty(true);}}/>
  <div className="actions"><ErrorMessage message={error}/>{refreshPending&&busy&&<span className="muted" role="status">评分已保存，正在刷新结果…</span>}{refreshPending?<button type="button" className="secondary" disabled={busy} onClick={()=>void retryRefresh()}>重新读取评分</button>:<button type="submit" disabled={busy}>{busy?'正在保存…':'保存本题评分'}</button>}</div>
  </form>;
 }

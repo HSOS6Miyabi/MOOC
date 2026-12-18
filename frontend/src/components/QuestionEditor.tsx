@@ -1,3 +1,5 @@
+import PlainTextArea from "./PlainTextArea";
+import {ErrorMessage} from './VisibleErrors';
 import {DescriptionEditor} from './AssessmentMarkdown';
 import AdaptiveVideo from './AdaptiveVideo';
 import {randomUuid} from '../lib/uuid';
@@ -27,16 +29,19 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  const [sourceGroup,setSourceGroup]=useState<'starter_files'|'dependencies'|'junit'|null>(null);
  const [title,...lines]=String(q.prompt||'').trimStart().split(/\r?\n/);
  const description=[lines.join('\n'),q.description].filter(Boolean).join('\n\n');
+ const descriptionInitiallyOpen=useRef(Boolean(description)).current;
  const latest=useRef(q);latest.current=q;
  const [topicText,setTopicText]=useState(()=> (q.topics||[]).join(', '));
  const [junitText,setJunitText]=useState(()=> (q.junit_classes||[]).join('\n'));
  useEffect(()=>{setTopicText((q.topics||[]).join(', '));},[q.id]);
  useEffect(()=>{setJunitText((q.junit_classes||[]).join('\n'));},[q.id,q.type]);
  const [uploading,setUploading]=useState(false),[attachmentStatus,setAttachmentStatus]=useState(''),[attachmentError,setAttachmentError]=useState('');
+ const [remaining,setRemaining]=useState<File[]>([]);
+ const received=useRef(new Map<File,Asset>()).current;
  const policy=useQuery({queryKey:['question-attachment-policy',classId],queryFn:({signal})=>classId?request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,signal):request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,signal),enabled:!draftMode,staleTime:0});
  const effectiveLimit=policy.data?Math.min(policy.data.upload_max_mib,policy.data.attachment_max_mib??Infinity,q.attachment_max_mib??Infinity):null;
  const uploadController=useRef<AbortController|null>(null);
- useEffect(()=>()=>{const active=uploadController.current;if(active){uploadController.current=null;active.abort();onUploadStateChange?.(q.id,false);}},[q.id,onUploadStateChange]);
+ useEffect(()=>()=>{const active=uploadController.current;uploadController.current=null;active?.abort();onUploadStateChange?.(q.id,false);},[q.id,onUploadStateChange]);
  const change=(key:string,value:any)=>{if(!disabled)onChange({...latest.current,[key]:value});};
 
  async function waitReady(asset:Asset,signal:AbortSignal):Promise<Asset>{
@@ -46,37 +51,40 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    signal.throwIfAborted();
    current={...current,...await request<Asset>(`/assets/${current.id}/metadata`,'GET',undefined,signal)};
   }
+  if(current.state==='failed')for(const [file,saved] of received){if(saved.id===current.id)received.delete(file);}
   if(current.state!=='ready')throw new Error(current.state==='failed'?'附件处理失败，请重新上传。':'附件处理时间过长，请稍后重试。');
   return current;
  }
 
- async function addAttachments(files:FileList|null){
+ async function addAttachments(files:FileList|File[]|null){
   const selected=Array.from(files||[]);
   if(!selected.length||disabled||uploadController.current||effectiveLimit===null)return;
   const existing=[...((latest.current.attachments||[]) as QuestionAttachment[])];
   if(existing.length+selected.length>8){setAttachmentError('每道题最多添加 8 个附件。');return;}
   const controller=new AbortController();uploadController.current=controller;
   onUploadStateChange?.(q.id,true);setUploading(true);setAttachmentError('');
-  let next=existing;
+  let next=existing;let index=0;let incomplete=false;setRemaining([]);
   try{
-   for(let index=0;index<selected.length;index++){
+   for(;index<selected.length;index++){
     const file=selected[index];
     setAttachmentStatus(`正在上传 ${file.name} · ${index+1}/${selected.length}`);
     const local=latest.current.attachment_max_mib;
     const course=classId?await request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,controller.signal):await request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,controller.signal);
     const max=Math.min(local??Infinity,course.attachment_max_mib??Infinity,course.upload_max_mib)*1024*1024;
     let phase:'compressing'|'checking'|'uploading'='uploading';
-    let asset=await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,value=>{phase=value;if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
+    let asset=received.get(file)??await upload(file,false,percent=>{if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${Math.round(percent)}%`);},controller.signal,max,classId,value=>{phase=value;if(!controller.signal.aborted)setAttachmentStatus(`${phase==='compressing'?'正在压缩':phase==='checking'?'正在校验':'正在上传'} ${file.name} · ${index+1}/${selected.length}`);});
+    received.set(file,asset);
     if(asset.state==='processing')setAttachmentStatus(`正在处理 ${file.name}`);
     asset=await waitReady(asset,controller.signal);controller.signal.throwIfAborted();
-    next=[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready,codec:typeof asset.metadata?.codec==='string'?asset.metadata.codec:undefined}];
+    received.delete(file);
+    next=next.some(v=>v.id===asset.id)?next:[...next,{id:asset.id,name:asset.name||file.name,media_type:asset.media_type,size:asset.size,preview_ready:!!asset.preview_ready,codec:typeof asset.metadata?.codec==='string'?asset.metadata.codec:undefined}];
     onChange({...latest.current,attachments:next});
    }
    setAttachmentStatus('附件已上传。');
   }catch(error){
-   if(!controller.signal.aborted){setAttachmentStatus('');setAttachmentError((error as Error).message);}
+   if(uploadController.current===controller){incomplete=true;setRemaining(selected.slice(index));setAttachmentStatus('');setAttachmentError(controller.signal.aborted?'上传已暂停。':selected[index].name+'：'+(error as Error).message);}
   }finally{
-   if(uploadController.current===controller){uploadController.current=null;setUploading(false);onUploadStateChange?.(q.id,false);}
+   if(uploadController.current===controller){uploadController.current=null;setUploading(false);onUploadStateChange?.(q.id,incomplete);}
   }
  }
 
@@ -93,12 +101,14 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>onRemove(q.id)}><Trash2 size={15}/>移除题目</button>
   </div>
   <label>题目<input aria-label="题目" required value={lines.length?title:q.prompt} onChange={e=>onChange({...latest.current,prompt:e.target.value,description})}/></label>
-  <DescriptionEditor label="题目说明" disabled={disabled} value={description} onChange={value=>onChange({...latest.current,prompt:lines.length?title:latest.current.prompt,description:value})}/>
+  <details className="form-stage" open={descriptionInitiallyOpen}><summary>题目说明（可选）</summary><DescriptionEditor label="题目说明" disabled={disabled} value={description} onChange={value=>onChange({...latest.current,prompt:lines.length?title:latest.current.prompt,description:value})}/></details>
   <div className="form-grid">
    <label>分值<input type="number" required min={0.1} max={1000} step="any" value={q.points} onChange={e=>change('points',Number(e.target.value))}/></label>
+  </div><details className="form-stage"><summary>题目标记（可选）<small>难度：{({easy:'简单',medium:'中等',hard:'困难'} as Record<string,string>)[q.difficulty||'medium']} · {(q.topics||[]).length} 个知识点</small></summary><div className="form-grid">
    <label>难度<select value={q.difficulty||'medium'} onChange={e=>change('difficulty',e.target.value)}><option value="easy">简单</option><option value="medium">中等</option><option value="hard">困难</option></select></label>
    <label>知识点（逗号分隔）<input value={topicText} onChange={e=>{setTopicText(e.target.value);change('topics',e.target.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean));}}/></label>
   </div>
+  </details>
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    <label>单个附件大小限制（MiB，留空继承上级设置）<input type="number" min={1} max={8192} step={1} disabled={disabled||uploading} value={q.attachment_max_mib??''} onChange={e=>change('attachment_max_mib',e.target.value===''?null:Number(e.target.value))}/></label>
@@ -110,10 +120,15 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     <span title={attachment.name}>{attachment.name}</span>
     <button type="button" className="icon" aria-label={`移除附件 ${attachment.name}`} disabled={disabled||uploading} onClick={()=>change('attachments',attachments.filter(value=>value.id!==attachment.id))}><X size={14}/></button>
    </div>)}</div>}
-   <label className="file-button"><Paperclip size={16}/>添加附件<input type="file" multiple disabled={disabled||uploading||attachments.length>=8||effectiveLimit===null} onChange={e=>{void addAttachments(e.target.files);e.currentTarget.value='';}}/></label>
+   <div className="attachment-drop" onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect=(disabled||uploading||!!remaining.length)?'none':'copy';}}} onDrop={e=>{e.preventDefault();if(!remaining.length)void addAttachments(e.dataTransfer.files);}}>
+    <label className="file-button"><Paperclip size={16}/>选择附件<input type="file" multiple disabled={disabled||uploading||!!remaining.length||attachments.length>=8||effectiveLimit===null} onChange={e=>{void addAttachments(e.target.files);e.currentTarget.value='';}}/></label>
+    <small>或拖入文件；每道题最多 8 个。已上传的文件不会在重试时重复上传。</small>
+   </div>
+   {remaining.length>0&&<div className="attachment-recovery"><ul>{remaining.map((f,i)=><li key={i}>{f.name} · {i===0?'未完成':'等待上传'} <button type="button" className="text-button" disabled={disabled||uploading} onClick={()=>{received.delete(f);setRemaining(r=>r.filter((_,j)=>j!==i));if(remaining.length===1)onUploadStateChange?.(q.id,false);setAttachmentError('');}}>移除 {f.name}</button></li>)}</ul>
+    <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>void addAttachments(remaining)}>继续上传剩余附件</button></div>}
    {uploading&&<button type="button" className="text-button" onClick={()=>{uploadController.current?.abort();setAttachmentStatus('上传已取消。');}}>取消上传</button>}
    {attachmentStatus&&<small className="muted" role="status">{attachmentStatus}</small>}
-   {attachmentError&&<small className="error" role="alert">{attachmentError}</small>}
+   <ErrorMessage message={attachmentError}/>
   </div>}
   {['single','multiple'].includes(q.type)&&<>
    <p className="muted">勾选正确选项。</p>
@@ -129,8 +144,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    </div>)}
    <button type="button" className="secondary" disabled={q.options.length>=26} onClick={()=>{const id='ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find(id=>!q.options.some((v:any)=>v.id===id));change('options',[...q.options,{id,text:''}]);}}><Plus size={14}/>添加选项</button>
   </>}
-  {q.type==='fill'&&<><label>可接受答案（每行一个）<textarea aria-label="可接受答案（每行一个）" required value={(q.answer||[]).join('\n')} onChange={e=>change('answer',e.target.value.split('\n'))}/></label><label className="checkbox"><input type="checkbox" checked={q.trim!==false} onChange={e=>change('trim',e.target.checked)}/>忽略首尾空格</label><label className="checkbox"><input type="checkbox" checked={!!q.ignore_case} onChange={e=>change('ignore_case',e.target.checked)}/>忽略大小写</label></>}
+  {q.type==='fill'&&<><PlainTextArea label="可接受答案（每行一个）" aria-label="可接受答案（每行一个）" required value={(q.answer||[]).join('\n')} onChange={e=>change('answer',e.target.value.split('\n'))}/><label className="checkbox"><input type="checkbox" checked={q.trim!==false} onChange={e=>change('trim',e.target.checked)}/>忽略首尾空格</label><label className="checkbox"><input type="checkbox" checked={!!q.ignore_case} onChange={e=>change('ignore_case',e.target.checked)}/>忽略大小写</label></>}
   {q.type==='open'&&<p className="muted">学生提交后，由教师评分。</p>}
-  {q.type==='java'&&<><div className="form-grid"><label>判题方式<select value={q.judge_mode} onChange={e=>change('judge_mode',e.target.value)}><option value="stdin">标准输入与输出</option><option value="junit">JUnit 5</option></select></label><label>入口类<input required value={q.entrypoint??'Main'} onChange={e=>change('entrypoint',e.target.value)}/></label><label>运行时间限制（毫秒）<input type="number" min={100} max={30000} value={q.time_limit_ms} onChange={e=>change('time_limit_ms',Number(e.target.value))}/></label><label>内存限制（MB）<input type="number" min={64} max={2048} value={q.memory_limit_mb} onChange={e=>change('memory_limit_mb',Number(e.target.value))}/></label></div><div className="upload-box"><div className="section-actions"><strong>公开样例</strong><span className="muted">学生可直接运行，正式测试仍保持隐藏。</span></div>{(q.samples||[]).map((sample:any,index:number)=><fieldset key={index}><legend>公开样例 {index+1}</legend><div className="form-grid"><label>样例输入<textarea value={sample.input||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,input:e.target.value}:v))}/></label><label>预期输出<textarea value={sample.expected||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,expected:e.target.value}:v))}/></label></div><button type="button" className="text-button" onClick={()=>change('samples',q.samples.filter((_:any,i:number)=>i!==index))}>移除样例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('samples',[...(q.samples||[]),{input:'',expected:''}])}>添加公开样例</button></div>{source('starter_files','学生初始源码','学生开始作答时可见，可设置多个 Java 文件。','添加初始源码','学生初始源码编辑器',createStarter,50)}{source('dependencies','教师依赖源码','随学生代码一起编译，不向学生公开。','添加依赖源码','教师依赖源码编辑器',createDependency,20)}{q.judge_mode==='stdin'?<><label>输出比较规则<select aria-label="输出比较规则" value={q.exact_output?'exact':'whitespace'} onChange={e=>change('exact_output',e.target.value==='exact')}><option value="whitespace">忽略空白差异</option><option value="exact">严格匹配全部字符</option></select></label>{(q.tests||[]).map((test:any,index:number)=><fieldset key={index}><legend>测试用例 {index+1}</legend><div className="form-grid"><label>标准输入<textarea value={test.input} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,input:e.target.value}:t))}/></label><label>预期输出<textarea value={test.expected} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,expected:e.target.value}:t))}/></label></div><label>权重<input type="number" min={1} value={test.weight||1} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,weight:Number(e.target.value)}:t))}/></label><button type="button" className="text-button" onClick={()=>change('tests',q.tests.filter((_:any,i:number)=>i!==index))}>移除用例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('tests',[...(q.tests||[]),{input:'',expected:'',weight:1}])}>添加测试用例</button></>:<><label>测试类名（每行一个）<textarea aria-label="测试类名（每行一个）" value={junitText} onChange={e=>{setJunitText(e.target.value);const classes=Array.from(new Set<string>(e.target.value.split('\n').map(value=>value.trim()).filter(Boolean)));const weights=Object.fromEntries(classes.map(name=>[name,(q.junit_weights||{})[name]??1]));onChange({...latest.current,junit_classes:classes,junit_weights:weights});}}/></label>{(q.junit_classes||[]).length>0&&<div className="form-grid">{(q.junit_classes||[]).map((name:string)=><label key={name}>{name} 权重<input aria-label={`${name} 权重`} type="number" min={0.1} max={1000} step="any" value={(q.junit_weights||{})[name]??1} onChange={e=>change('junit_weights',{...(q.junit_weights||{}),[name]:Number(e.target.value)})}/></label>)}</div>}{source('junit','JUnit 测试源码','用于正式判题，仅教师可见。','添加 JUnit 文件','JUnit 代码编辑器',createJUnit,50)}</>}</>}
+  {q.type==='java'&&<><div className="form-grid"><label>判题方式<select value={q.judge_mode} onChange={e=>change('judge_mode',e.target.value)}><option value="stdin">标准输入与输出</option><option value="junit">JUnit 5</option></select></label><label>入口类<input required value={q.entrypoint??'Main'} onChange={e=>change('entrypoint',e.target.value)}/></label></div><details className="form-stage"><summary>Java 运行资源<small>{q.time_limit_ms} 毫秒 · {q.memory_limit_mb} MiB</small></summary><div className="form-grid"><label>运行时间限制（毫秒）<input type="number" min={100} max={30000} value={q.time_limit_ms} onChange={e=>change('time_limit_ms',Number(e.target.value))}/></label><label>内存限制（MB）<input type="number" min={64} max={2048} value={q.memory_limit_mb} onChange={e=>change('memory_limit_mb',Number(e.target.value))}/></label></div></details><div className="upload-box"><div className="section-actions"><strong>公开样例</strong><span className="muted">学生可直接运行，正式测试仍保持隐藏。</span></div>{(q.samples||[]).map((sample:any,index:number)=><fieldset key={index}><legend>公开样例 {index+1}</legend><div className="form-grid"><PlainTextArea label="样例输入" value={sample.input||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,input:e.target.value}:v))}/><PlainTextArea label="预期输出" value={sample.expected||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,expected:e.target.value}:v))}/></div><button type="button" className="text-button" onClick={()=>change('samples',q.samples.filter((_:any,i:number)=>i!==index))}>移除样例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('samples',[...(q.samples||[]),{input:'',expected:''}])}>添加公开样例</button></div>{source('starter_files','学生初始源码','学生开始作答时可见，可设置多个 Java 文件。','添加初始源码','学生初始源码编辑器',createStarter,50)}{source('dependencies','教师依赖源码','随学生代码一起编译，不向学生公开。','添加依赖源码','教师依赖源码编辑器',createDependency,20)}{q.judge_mode==='stdin'?<><label>输出比较规则<select aria-label="输出比较规则" value={q.exact_output?'exact':'whitespace'} onChange={e=>change('exact_output',e.target.value==='exact')}><option value="whitespace">忽略空白差异</option><option value="exact">严格匹配全部字符</option></select></label>{(q.tests||[]).map((test:any,index:number)=><fieldset key={index}><legend>测试用例 {index+1}</legend><div className="form-grid"><PlainTextArea label="标准输入" value={test.input} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,input:e.target.value}:t))}/><PlainTextArea label="预期输出" value={test.expected} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,expected:e.target.value}:t))}/></div><label>权重<input type="number" min={1} value={test.weight||1} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,weight:Number(e.target.value)}:t))}/></label><button type="button" className="text-button" onClick={()=>change('tests',q.tests.filter((_:any,i:number)=>i!==index))}>移除用例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('tests',[...(q.tests||[]),{input:'',expected:'',weight:1}])}>添加测试用例</button></>:<><PlainTextArea label="测试类名（每行一个）" aria-label="测试类名（每行一个）" value={junitText} onChange={e=>{setJunitText(e.target.value);const classes=Array.from(new Set<string>(e.target.value.split('\n').map(value=>value.trim()).filter(Boolean)));const weights=Object.fromEntries(classes.map(name=>[name,(q.junit_weights||{})[name]??1]));onChange({...latest.current,junit_classes:classes,junit_weights:weights});}}/>{(q.junit_classes||[]).length>0&&<div className="form-grid">{(q.junit_classes||[]).map((name:string)=><label key={name}>{name} 权重<input aria-label={`${name} 权重`} type="number" min={0.1} max={1000} step="any" value={(q.junit_weights||{})[name]??1} onChange={e=>change('junit_weights',{...(q.junit_weights||{}),[name]:Number(e.target.value)})}/></label>)}</div>}{source('junit','JUnit 测试源码','用于正式判题，仅教师可见。','添加 JUnit 文件','JUnit 代码编辑器',createJUnit,50)}</>}</>}
  </section>;
 });

@@ -1069,10 +1069,93 @@ async fn trial(
         return Err(bad("题目已更新，请重新进入试答"));
     }
     let questions: Value = row.get("questions");
+    if let Some(request_id) = body.get("async_id") {
+        let job = request_id
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .ok_or(bad("试运行请求编号无效"))?;
+        let _ = evaluate_trial(&app, &questions, &body, true).await?;
+        let uses_java = body["question_ids"].as_array().unwrap().iter().any(|key| {
+            key.as_str().is_some_and(|k| {
+                !body["answers"][k].is_null()
+                    && questions
+                        .as_array()
+                        .is_some_and(|qs| qs.iter().any(|q| q["id"] == k && q["type"] == "java"))
+            })
+        });
+        if uses_java {
+            let payload = json!({"assessment_id":id,"trial":body});
+            let mut tx = app.db.begin().await?;
+            sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+                .bind(user.id)
+                .fetch_one(&mut *tx)
+                .await?;
+            let same: Option<bool> = sqlx::query_scalar(
+                "SELECT owner_id=$2 AND kind='teacher_trial' AND payload=$3 FROM jobs WHERE id=$1",
+            )
+            .bind(job)
+            .bind(user.id)
+            .bind(&payload)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if same == Some(false) {
+                return Err(bad("试运行请求编号冲突，请重新打开试答"));
+            }
+            if same.is_none() {
+                let ready:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities @> '{"java":true,"teacher_trial":true}'::jsonb) AND NOT EXISTS(SELECT 1 FROM job_scheduling WHERE paused AND kind IN ('*','java_run'))"#).fetch_one(&mut *tx).await?;
+                if !ready {
+                    return Err(Error(StatusCode::SERVICE_UNAVAILABLE,"当前没有可用的 Java 试运行节点，请检查判题 Worker、Java 运行包或队列暂停状态。".into()));
+                }
+                sqlx::query("UPDATE jobs SET status='failed',error='等待 Java 判题节点超过 5 分钟。未执行，请检查节点后重试。',updated_at=now() WHERE owner_id=$1 AND kind='teacher_trial' AND status='queued' AND created_at<=now()-interval '5 minutes'").bind(user.id).execute(&mut *tx).await?;
+                let queued:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE owner_id=$1 AND kind IN ('teacher_trial','java_run') AND status IN ('queued','running')").bind(user.id).fetch_one(&mut *tx).await?;
+                if queued >= 3 {
+                    return Err(Error(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "请等待已有运行任务完成。".into(),
+                    ));
+                }
+                sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'teacher_trial',$2,$3,$4)").bind(job).bind(payload).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            return Ok(Json(json!({"job_id":job})));
+        }
+    }
+    tokio::time::timeout(
+        std::time::Duration::from_secs(45),
+        evaluate_trial(&app, &questions, &body, false),
+    )
+    .await
+    .map_err(|_| {
+        Error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "同步试答超过 45 秒。请使用新版页面提交后台试运行。".into(),
+        )
+    })?
+}
+
+pub(crate) async fn run_teacher_trial(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    let id = crate::domain::id(payload, "assessment_id").map_err(|e| anyhow::anyhow!(e.1))?;
+    let body = &payload["trial"];
+    let questions:Value=sqlx::query_scalar("SELECT questions FROM assessments WHERE id=$1 AND revision=$2 AND NOT deleted AND purged_at IS NULL").bind(id).bind(body["revision"].as_i64().unwrap_or(-1) as i32).fetch_optional(&app.db).await?.ok_or_else(||anyhow::anyhow!("题目已更新或不可用，请重新进入试答。"))?;
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(300),
+        evaluate_trial(app, &questions, body, false),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("试运行总时限已到，未更改任何成绩。"))?
+    .map_err(|e| anyhow::anyhow!(e.1))?;
+    Ok(result.0)
+}
+async fn evaluate_trial(
+    app: &App,
+    questions: &Value,
+    body: &Value,
+    validate_only: bool,
+) -> Result<Json<Value>> {
     let answers = &body["answers"];
-    validate_answers(&questions, answers)?;
+    validate_answers(questions, answers)?;
     let selected = body["question_ids"].as_array().ok_or(bad("请选择试题"))?;
-    let by_id = questions_by_id(&questions);
+    let by_id = questions_by_id(questions);
     let mut ids = BTreeSet::new();
     for value in selected {
         let key = value.as_str().ok_or(bad("题目编号无效"))?;
@@ -1103,18 +1186,24 @@ async fn trial(
         }
         let mut payload = by_id[key].clone();
         validate_files(&answers[key]["files"])?;
+        if validate_only {
+            return Ok(Json(Value::Null));
+        }
         if payload["judge_mode"] == "junit" {
-            return crate::judging::grade_java(&app, &payload, &answers[key])
+            return crate::judging::grade_java(app, &payload, &answers[key])
                 .await
                 .map(Json)
                 .map_err(trial_error);
         }
         payload["files"] = answers[key]["files"].clone();
         payload["stdin"] = json!(input);
-        return crate::judging::run(&app, &payload)
+        return crate::judging::run(app, &payload)
             .await
             .map(Json)
             .map_err(trial_error);
+    }
+    if validate_only {
+        return Ok(Json(Value::Null));
     }
     let mut grading = json!({});
     let mut score = 0.0;
@@ -1122,7 +1211,7 @@ async fn trial(
         let question = by_id[key];
         let answer = &answers[key];
         let grade = if question["type"] == "java" && !answer.is_null() {
-            crate::judging::grade_java(&app, question, answer)
+            crate::judging::grade_java(app, question, answer)
                 .await
                 .map_err(trial_error)?
         } else if question["type"] == "open" {
@@ -1222,7 +1311,7 @@ async fn start(
             ));
         }
         return Ok(Json(
-            json!({"attempt_id":attempt,"deadline":deadline,"resumed":true,"late":late}),
+            json!({"attempt_id":attempt,"deadline":deadline,"resumed":true,"late":late,"browser_restricted":secure_end.is_some()||strict_exam(&mode,&config)}),
         ));
     }
     let count: i64 =
@@ -1293,7 +1382,7 @@ async fn start(
     let deadline: DateTime<Utc> = sqlx::query_scalar("INSERT INTO attempts(id,assessment_id,user_id,questions,deadline,session_token,assessment_revision) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING deadline").bind(attempt).bind(id).bind(user.id).bind(json!(questions)).bind(deadline).bind(session_token(&headers)).bind(exam.get::<i32,_>("revision")).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(
-        json!({"attempt_id":attempt,"deadline":deadline,"resumed":false,"late":late}),
+        json!({"attempt_id":attempt,"deadline":deadline,"resumed":false,"late":late,"browser_restricted":secure_end.is_some()||strict_exam(&mode,&config)}),
     ))
 }
 

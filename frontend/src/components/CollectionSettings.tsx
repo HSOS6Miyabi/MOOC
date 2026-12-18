@@ -1,3 +1,4 @@
+import PlainTextArea from "./PlainTextArea";
 import {UserIdentity} from './UserAvatar';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {request,type Collection} from '../lib/api';
@@ -21,7 +22,7 @@ export default function CollectionSettings({collection,onChange,onTransferred}:{
  return <Panel title="集合设置"><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
  <form onSubmit={e=>{e.preventDefault();if(!dirty||!name.trim())return;void mutate(async()=>{const value={...collection,name:name.trim(),description};await request(`/collections/${collection.id}`,'PATCH',{name:value.name,description:value.description,published:collection.published});setName(value.name);onChange(value);setNotice('设置已保存。');});}}>
   <label>集合名称<input required maxLength={200} disabled={busy} value={name} onChange={e=>setName(e.target.value)}/></label>
-  <label>集合介绍<textarea rows={3} disabled={busy} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+  <PlainTextArea label="集合介绍" rows={3} disabled={busy} value={description} onChange={e=>setDescription(e.target.value)}/>
   <button type="submit" disabled={busy||!dirty||!name.trim()}>{busy?'正在处理…':'保存集合设置'}</button>
  </form>
  <h3>协作教师</h3>

@@ -3,7 +3,7 @@ import {ChevronLeft,ChevronRight} from 'lucide-react';
 import {Card,CardTitle} from './ui/card';
 export function PageHeading({eyebrow,title,description,children}:{eyebrow?:string;title:string;description?:string;children?:ReactNode}){return <section className="page-heading"><div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description&&<p className="muted">{description}</p>}</div>{children&&<div className="heading-actions">{children}</div>}</section>;}
 export function Panel({title,actions,children}:{title?:string;actions?:ReactNode;children:ReactNode}){return <Card className="panel">{title&&(actions?<div className="panel-heading"><CardTitle>{title}</CardTitle><div className="panel-heading-actions">{actions}</div></div>:<CardTitle>{title}</CardTitle>)}{children}</Card>;}
-export function ErrorMessage({message}:{message:string}){return message?<p className="error" role="alert">{message}</p>:null;}
+export {ErrorMessage} from './VisibleErrors';
 export function Tabs({value,onChange,tabs,wrap=false,disabled=false,compact=false,label}:{value:string;onChange:(v:string)=>unknown;tabs:{id:string;label:string}[];wrap?:boolean;disabled?:boolean;compact?:boolean;label?:string}){
  const group=useRef<HTMLDivElement>(null);
  const [edges,setEdges]=useState({previous:false,next:false});

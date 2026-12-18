@@ -51,6 +51,7 @@ async fn run_worker(
         json!({"encoders":[],"documents":false,"probe":false})
     };
     capabilities["java"] = json!(java && crate::judging::available(&app).await);
+    capabilities["teacher_trial"] = json!(java);
     let mut capability_checked = std::time::Instant::now();
     let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
     if media {
@@ -161,7 +162,7 @@ async fn run_worker(
             sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
                 .execute(&mut *claim)
                 .await?;
-            let row=sqlx::query("UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind)) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
+            let row=sqlx::query("UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run','teacher_trial') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run','teacher_trial'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
     .bind(lease)
     .bind(&capabilities["encoders"])
     .bind(capabilities["documents"].as_bool().unwrap_or(false))
@@ -290,7 +291,8 @@ async fn record_failure(
             }
         }
     }
-    let non_retryable = kind == "quality" && message.contains("模型评分格式无效");
+    let non_retryable =
+        kind == "teacher_trial" || kind == "quality" && message.contains("模型评分格式无效");
     let status: Option<String> = sqlx::query_scalar(
         "UPDATE jobs SET status=CASE WHEN $4 OR tries>=3 THEN 'failed' ELSE 'queued' END,
          error=CASE WHEN $5 AND tries>=3 THEN '执行进程多次中断，任务执行失败' ELSE $3 END,
@@ -471,6 +473,7 @@ async fn execute(
                 input["_lease_id"] = json!(lease);
                 crate::judging::judge(&app, &input).await
             }
+            "teacher_trial" => crate::assessment::run_teacher_trial(&app, &payload).await,
             "java_run" => crate::judging::run(&app, &payload).await,
             "quality" => crate::quality::execute(&app, id, lease, &payload).await,
             "similarity" => crate::similarity::execute(&app, &payload).await,

@@ -977,6 +977,7 @@ async (sourcePage, capture = async () => {}) => {
   await javaQuestionEditor.getByLabel('入口类').waitFor({ state: 'visible' });
   await javaQuestionEditor.locator('input[aria-label="题目"]').fill('Read an integer and print twice its value.');
   await javaQuestionEditor.getByLabel('分值').fill('5');
+  await javaQuestionEditor.locator('summary').filter({hasText:'题目标记'}).click();
   await javaQuestionEditor.getByLabel('知识点（逗号分隔）').fill('Java, standard input');
   await javaQuestionEditor.getByLabel('入口类').fill('Main');
   await javaQuestionEditor.getByLabel('输出比较规则').selectOption('exact');
