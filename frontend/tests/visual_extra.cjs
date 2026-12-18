@@ -176,9 +176,14 @@ async function main(){
    await login.locator('.login .error').waitFor();
    await snap(login,'01c-login-error');
    await login.getByLabel('密码',{exact:true}).fill('test-password');
+   const ldapResponse=login.waitForResponse(response=>
+    response.request().method()==='POST'&&/^\/api\/v1\/auth\/ldap(?:\/[^/]+)?$/.test(new URL(response.url()).pathname));
    await login.getByRole('button',{name:'进入教学空间'}).click();
-   await login.locator('.shell').waitFor();
-   check('LDAP user signs in through the real login form',await login.getByRole('heading',{name:'我的教学班'}).isVisible());
+   assert.ok((await ldapResponse).ok(),'The LDAP sign-in request succeeds');
+   // The workspace shell can commit before its lazy class directory renders.
+   const directory=login.locator('.shell').getByRole('heading',{name:'我的教学班',exact:true});
+   await directory.waitFor({state:'visible'});
+   check('LDAP user signs in through the real login form',await directory.isVisible());
    await login.context().close();
   });
   await section('management-and-questions',async()=>{
