@@ -180,7 +180,25 @@ async fn execute(
         .json(&request)
         .send()
         .await?;
-    let result = decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)?;
+    let mut result = decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)?;
+    if let Some(r) = result.get("runtime") {
+        let clean = |x: &Value| {
+            x.as_str().is_some_and(|s| {
+                !s.is_empty()
+                    && s.len() <= 48
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b))
+            })
+        };
+        anyhow::ensure!(
+            r["language"] == lang.id()
+                && clean(&r["version"])
+                && (lang == Language::Python
+                    || (r["jdk_target"] == jdk_target && clean(&r["jdk_version"]))),
+            "判题环境回执无效"
+        );
+        result["runtime"] = json!({"language":r["language"],"version":r["version"],"jdk_target":r["jdk_target"],"jdk_version":r["jdk_version"]});
+    }
     if !data.is_empty() {
         let expected = Value::Array(
             data.iter()
@@ -286,7 +304,7 @@ pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     )
     .await?;
     Ok(
-        json!({"window_png":window_png(&value),"status":failure(&value).unwrap_or("completed"),"stdout":value["run"]["stdout"].as_str().unwrap_or("").chars().take(16000).collect::<String>(),"stderr":value["run"]["stderr"].as_str().unwrap_or(value["compile"]["stderr"].as_str().unwrap_or("")).chars().take(16000).collect::<String>()}),
+        json!({"runtime":value["runtime"],"window_png":window_png(&value),"status":failure(&value).unwrap_or("completed"),"stdout":value["run"]["stdout"].as_str().unwrap_or("").chars().take(16000).collect::<String>(),"stderr":value["run"]["stderr"].as_str().unwrap_or(value["compile"]["stderr"].as_str().unwrap_or("")).chars().take(16000).collect::<String>()}),
     )
 }
 
@@ -311,6 +329,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
     let max = question["points"].as_f64().unwrap_or(1.0);
     let data = crate::question_data::materialize(app, question).await?;
     let mut screenshot = None;
+    let mut runtime = Value::Null;
     let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
         let mut junit_sources = sources;
         junit_sources.extend(files(&question["junit"], "tests", lang)?);
@@ -350,6 +369,13 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                         memory,
                     )
                     .await?;
+                    if let Some(stamp) = result.get("runtime") {
+                        anyhow::ensure!(
+                            runtime.is_null() || runtime == *stamp,
+                            "本次各测试运行环境不一致"
+                        );
+                        runtime = stamp.clone();
+                    }
                     screenshot = screenshot.or_else(|| window_png(&result).map(str::to_owned));
                     if let Some(status) = failure(&result) {
                         break 'weighted (
@@ -392,6 +418,13 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                 memory,
             )
             .await?;
+            if let Some(stamp) = result.get("runtime") {
+                anyhow::ensure!(
+                    runtime.is_null() || runtime == *stamp,
+                    "本次各测试运行环境不一致"
+                );
+                runtime = stamp.clone();
+            }
             screenshot = window_png(&result).map(str::to_owned);
             if let Some(status) = failure(&result) {
                 (0.0, status, json!({"status":status}))
@@ -440,6 +473,13 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                 memory,
             )
             .await?;
+            if let Some(stamp) = result.get("runtime") {
+                anyhow::ensure!(
+                    runtime.is_null() || runtime == *stamp,
+                    "本次各测试运行环境不一致"
+                );
+                runtime = stamp.clone();
+            }
             screenshot = screenshot.or_else(|| window_png(&result).map(str::to_owned));
             let state = if let Some(error) = failure(&result) {
                 error
@@ -464,7 +504,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
         anyhow::ensure!(total > 0.0, "no tests");
         (max * passed / total, status, json!({"cases":results}))
     };
-    let grade = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details});
+    let grade = json!({"status":"graded","runtime":runtime,"score":earned,"max_score":max,"verdict":status,"details":details});
     let mut grade = grade;
     if let Some(png) = screenshot {
         grade["window_png"] = json!(png);

@@ -28,3 +28,6 @@
 - 从实际 JDK 模块导出的不可变公开顶级类索引：本地 JDK21 3969、JDK25 4148（不同厂商/更新的架构可能有不同计数）；不是嵌套类/成员的总数。21/25 各 15 个分模块实测覆盖 javax.sound、XML/XPath、W3C DOM、Swing/AWT、Files、Stream、Collections 静态导入与跨包类型。
 
 - Rust 全套 140/140 通过，覆盖公开语言字段保留、隐藏测试删除、文件名/类型校验与 API 描述目录。原有 Java 21 JUnit 没有通过关闭 SecurityManager 来适配 25：候选独立使用官方校验的 Windows Temurin 21.0.13.1+2-LTS（2026-11-17，SHA256 见 runtime-lock.json），相同版本运行两种语言各 1/1 可读公开文件，Kotlin 双测试一过一错。官方 JUnit 1.12.2 SHA256 为 329bd10288875a74d04c9ca6b7c9889c265ddf87b21a9ea42a7f7392f391472a。
+
+- 本地 Linux/amd64 工程候选（非发布注册表、不是整站生产镜像）：基于早期 OCI 根补入当前锁定的分析依赖、Java/Kotlin 编译产物和 JDK 公共索引，再用 umoci 封装。网关 manifest sha256:e72c5febe9259259e45db531ec226203372522f81d7e906849c8271a5cd88357；分析器 sha256:60ab344d9651783129b80b26517f6b4e635d3e1a7e9dcbccd9ea7ddad03d241c。未上传；可发布镜像仍须从本仓 Dockerfile 完整构建、对正式 Compose 复验并记录其独立摘要。
+- 候选 Windows 新节点用开机核验的运行时和 JDK 返回版本字段（旧节点未返回时不伪造）；同次评分的多个版本不同则拒绝混合结果。

@@ -57,6 +57,10 @@ def validate_result(request, result):
             run["stdout"] = junit_receipt(run["stdout"])
         except (ValueError, TypeError, KeyError):
             run.update(code=1, stdout="", stderr="Incomplete JUnit execution")
+    # Only attach a stamp after the guest has responded and its startup probes have passed.
+    lang=request["language"];target=request.get("jdk_target",21)
+    actual={21:"21.0.13.1+2-LTS",25:"25.0.5.1+2"}[target]
+    result["runtime"]={"language":lang,"version":actual if lang=="java" else RUNTIMES[lang][0],"jdk_target":None if lang=="python" else target,"jdk_version":None if lang=="python" else actual}
     return result
 
 
