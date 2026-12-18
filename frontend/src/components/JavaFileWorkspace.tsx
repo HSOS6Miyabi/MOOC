@@ -40,6 +40,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
  useLayoutEffect(()=>{if(navigationView&&file)navigationView.selected=file.name},[file?.name,navigationView]);
  const [remote,setRemote]=useState<EditorSession>(),[,refresh]=useState(0);
  useEffect(()=>{if(!scope||!active||readOnly)return;const sess=new EditorSession(scope,()=>refresh(v=>v+1));setRemote(sess);return()=>{sess.close();setRemote(undefined);};},[scope?.kind,scope?.id,scope?.question,active,readOnly]);
+ useLayoutEffect(()=>{remote?.context(files)},[remote,files]);
  useEffect(()=>{if(file&&remote)remote.set(file.name,file.content)},[file?.name,file?.content,remote]);
  const state=file&&remote?.state(file.name);
  const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;

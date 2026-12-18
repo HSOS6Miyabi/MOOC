@@ -3,7 +3,7 @@
 
 ## 1. 可复现输入
 - 固定源提交及代码审查；锁 Cargo.lock、frontend/pnpm-lock.yaml 和各 Docker FROM digest。使用同一 commit 生成网站/异步 worker。不要把依赖版本写成 latest。迁移时登记构建日期、平台、最终 OCI 索引/平台 manifest digest。
-- Python.org 发布 [3.15.3](https://www.python.org/downloads/release/python-3153/)，JetBrains 发布 [Kotlin 2.5.0](https://kotlinlang.org/docs/releases.html)，Temurin stdio 25.0.5.1+2。归档全 SHA256/来源在 deploy/windows-judge/runtime-lock.json；Windows CP315 win_amd64 全包与传递依赖的具体版本/哈希在 requirements-cp315-win64.lock。留原 21 标准库和 JUnit 1.12.2 launcher，迁移时实录 21 vendor/patch 和 launcher SHA。不能将未锁定的本地 JDK21 或 Windows 模板记成可重建发布物。
+- Python.org 发布 [3.15.3](https://www.python.org/downloads/release/python-3153/)，JetBrains 发布 [Kotlin 2.5.0](https://kotlinlang.org/docs/releases.html)，Temurin stdio 25.0.5.1+2。归档全 SHA256/来源在 deploy/windows-judge/runtime-lock.json；Windows CP315 win_amd64 全包与传递依赖的具体版本/哈希在 requirements-cp315-win64.lock。Windows 候选并排固定 Temurin 21.0.13.1+2-LTS 和 JUnit Platform 1.12.2 launcher；归档 SHA 同在 runtime-lock.json。历史运行时协议仍接受 Java 21.0.0，实际 patch 由候选镜像/就绪探测登记。不能将未锁定的 Windows 模板记成可重建发布物。
 - Analyzer 不是判题机。服务端固定 Pyright/npm integrity、两套 JDK 镜像 digest、Kotlin 2.5.0 Apache 开源 Analysis API 及 38 个 Maven 产物路径和 SHA、官方 stdlib；不依赖须另行接受许可的 Kotlin LSP 二进制。均见 deploy/editor-analysis/。静态类型层取允许的 .py/.pyi，不加载学生项目配置、安装包、执行导入或注解处理器。
 - 可联网制备机按 [VM 制备手册](../deploy/windows-judge/README.md) 准备归档/wheels。独立候选 Windows 模板内离线 Prepare-Runtime.ps1、真实导入 smoke-* 与 AppContainer 启动验收，关机冻结/记录基盘 SHA+模板版本、主机签名；不可从生产活动系统磁盘拷贝作测试。学生无安装权。
 
@@ -31,3 +31,9 @@ docker buildx build --platform linux/amd64 --target worker --build-context runti
 
 ## 5. 回退及待补
 停发新任务，已领任务排空，保留新增语言题/答卷数据；旧 worker 不应误领 Kotlin/Python，必要时仅将相应队列保持暂停。关闭语义开关及路由，恢复上一组实测应用/worker 摘要、只读基盘及并发设置，验证旧 Java21 普通题和 JUnit。单独网关故障时编辑器回退到明确标识的本地提示；草稿优先保护，绝不降级到无授权 LSP。逐项记录负责人、时间、digest、队列恢复、真实 canary 和未决问题。当前缺独立 Windows 基盘、完整候选容器链与获准部署入口；不可把脚本或早期镜像当上线许可证。
+
+## 6. 公开程序输入（不可变，不是隐藏测试）
+- 迁移必须包含 PostgreSQL 新表 question_runtime_data（migrations/20261218000100_question_runtime_data.sql，BYTEA 原件），以及题库、评测、作答快照、job payload 中 runtime_files 的 UUID/UTF-8 名/长度/SHA256 清单。表唯一(class_id,name,sha256)，不可原地替换。改资料是新增引用，历史作答保留旧引用；不得单独清理仍被快照引用的数据。与普通“题目图片/视频预览”资产链分开：不压缩、不转码。按班限量、授权下载、不对匿名/其他题公开。
+- 编程题最多 8 个、每件≤2 MiB、合计≤4 MiB，尊重网站、班级、题目的更低上限；单层中文/字母/数字、空格和 ._- 文件名。允许 TXT、PNG、JPEG、GIF、WebP、BMP，不允许源码、目录、设备名与保留输出名。文本原字节保留；图片校验类型签名并作为下载，不在宿主执行。每次单题试跑/JUnit/标准 I/O 均在干净工作目录按本名只读提供；不可承诺对能读文件的学生程序保密。本版没有“教师秘密输入作为可读课件”模式。
+- Worker/guest 运行器、可信 JUnit launcher 同步升级；Rust 和宿主均校验本次文件回执，不允许静默交给不支持附件的老 worker。JDK21 Policy 只允许清单文件的具体相对/绝对路径读取，不允许目录通配或写。真实 VM 上仍须复验 ACL、跨运行/跨题清除、超时快照及容器/VM 全链。
+- 迁移复验：教师桌面/移动上传带 CRLF 的中文 TXT 和小图片；学生下载及标准 I/O 三种语言按哈希核对；Java/Kotlin JUnit 保留 SecurityManager；不同题/无关账户不能下载；换同名新版后核对新题与旧作答的两个 SHA。回退前排空含资料的新版本评测，保留表及引用，旧服务不应继续接收这些题。

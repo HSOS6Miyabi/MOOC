@@ -41,7 +41,7 @@ public final class JdkHints {
         TreePath p=getCurrentPath();if(!(p.getParentPath().getLeaf() instanceof ClassTree ct)||!ct.getSimpleName().contentEquals(owner.getSimpleName()))return null;
         if(!(elem instanceof ExecutableElement method)||!m.getName().contentEquals(method.getSimpleName())||method.getParameters().size()!=m.getParameters().size())return null;
         for(int i=0;i<m.getParameters().size();i++)if(!simpleType(m.getParameters().get(i).getType().toString()).equals(simpleType(method.getParameters().get(i).asType().toString())))return null;
-        var doc=trees.getDocCommentTree(p);if(doc!=null)found.add(doc.getFullBody().stream().map(x->x.toString()).collect(java.util.stream.Collectors.joining()).replaceAll("<[^>]{1,80}>","").replaceAll("\\s+"," ").strip());return null;
+        var doc=trees.getDocCommentTree(p);if(doc!=null)found.add(doc.getFullBody().stream().map(Object::toString).collect(java.util.stream.Collectors.joining()).replaceAll("<[^>]{1,80}>","").replaceAll("\\s+"," ").strip());return null;
        }
       }.scan(u,null);
       return found.size()==1?found.get(0).substring(0,Math.min(1600,found.get(0).length())):"";
@@ -49,7 +49,35 @@ public final class JdkHints {
    }catch(Exception ignored){return "";}
  }
  static String simpleType(String s){return s.replaceAll("@[\\w.]+(?:\\([^)]*\\))?\\s*","").replaceAll("(?:[a-z_$][\\w$]*\\.)+","").replaceAll("\\s+","").replace("...","[]");}
- static SortedSet<Hint> analyze(String source,int offset,String op) throws Exception {
+ // Build-time immutable index for each actual JDK. No guessed class names and no unrelated filesystem scan.
+ static void index(Path out)throws Exception{
+  var compiler=ToolProvider.getSystemJavaCompiler();var known=new TreeSet<String>();
+  try(var fm=compiler.getStandardFileManager(null,Locale.ROOT,StandardCharsets.UTF_8)){
+   JavacTask t=(JavacTask)compiler.getTask(null,fm,d->{},List.of("--release",String.valueOf(Runtime.version().feature()),"--add-modules","ALL-SYSTEM","-proc:none"),null,List.of(new Source("Probe.java","class Probe{}")));
+   for(Module m:ModuleLayer.boot().modules()){
+    var loc=fm.getLocationForModule(StandardLocation.SYSTEM_MODULES,m.getName());if(loc==null)continue;
+    for(var ex:m.getDescriptor().exports()){
+     if(ex.isQualified())continue;String pkg=ex.source();known.add("P\t"+pkg);
+     for(var c:fm.list(loc,pkg,Set.of(JavaFileObject.Kind.CLASS),false)){
+      String binary=fm.inferBinaryName(loc,c);if(binary.contains("$")||binary.endsWith("package-info"))continue;
+      TypeElement el=t.getElements().getTypeElement(binary);if(el!=null&&el.getModifiers().contains(Modifier.PUBLIC))known.add("T\t"+el.getQualifiedName());
+     }
+    }
+   }
+  }
+  Files.write(out,known,StandardCharsets.UTF_8);
+ }
+ static List<String> indices(){
+  try{Path here=Paths.get(JdkHints.class.getProtectionDomain().getCodeSource().getLocation().toURI());return Files.readAllLines(here.resolve("jdk"+Runtime.version().feature()+"-symbols.tsv"));}catch(Exception absent){return List.of();}
+ }
+ static void packages(Set<Hint> hits,String pkg,String prefix){
+  String begin=pkg.isEmpty()?"":pkg+".";
+  for(Module m:ModuleLayer.boot().modules())for(var e:m.getDescriptor().exports()){
+   if(e.isQualified()||!e.source().startsWith(begin)||e.source().length()<=begin.length())continue;
+   String next=e.source().substring(begin.length()).split("\\.",2)[0];if(next.startsWith(prefix))hits.add(new Hint(next,begin+next,"package","",""));
+  }
+ }
+ static SortedSet<Hint> analyze(String source,int offset,String op,String file,String[] siblings) throws Exception {
    if(source.length()>80000||offset<0||offset>source.length())throw new IllegalArgumentException();
    int start=offset;while(start>0&&Character.isJavaIdentifierPart(source.charAt(start-1)))start--;
    final String prefix=source.substring(start,offset);
@@ -62,8 +90,15 @@ public final class JdkHints {
      if(importing){
        // Read names solely from the running JDK's system modules, respecting unqualified exported packages.
        String left=source.substring(0,start);int at=left.lastIndexOf("import ");String pkg=left.substring(at+7).trim().replaceFirst("\\.$","");
-       if(pkg.isEmpty()||!pkg.matches("[\\p{javaJavaIdentifierPart}.]+"))return hits;
+       boolean stat=pkg.startsWith("static ");String targetPkg=stat?pkg.substring(7).strip():pkg;
+       if(!stat)packages(hits,targetPkg,prefix);
+       if(targetPkg.isEmpty()||!targetPkg.matches("[\\p{javaJavaIdentifierPart}.]+"))return hits;
        JavacTask t=(JavacTask)compiler.getTask(null,fm,d->{},List.of("--release",String.valueOf(Runtime.version().feature()),"--add-modules","ALL-SYSTEM","-proc:none"),null,List.of(new Source("Probe.java","class Probe{}")));
+       if(stat){
+        var type=t.getElements().getTypeElement(targetPkg);if(type==null)return hits;
+        for(var e:t.getElements().getAllMembers(type))if(e.getModifiers().containsAll(Set.of(Modifier.PUBLIC,Modifier.STATIC))&&e.getSimpleName().toString().startsWith(prefix))hits.add(new Hint(e.getSimpleName().toString(),e.toString(),e.getKind()==ElementKind.METHOD?"method":"field","",""));
+        return hits;
+       }
        for(Module m: ModuleLayer.boot().modules()){
          if(!m.getDescriptor().exports().stream().anyMatch(e->!e.isQualified()&&e.source().equals(pkg)))continue;
          var loc=fm.getLocationForModule(StandardLocation.SYSTEM_MODULES,m.getName());
@@ -79,9 +114,18 @@ public final class JdkHints {
        return hits;
      }
      boolean constructor=source.substring(0,start).matches("(?s).*\\bnew\\s+(?:[\\w$]+\\.)*");
-     if(!constructor && (start==0||source.charAt(start-1)!='.'))return hits;
+     if(!constructor && (start==0||source.charAt(start-1)!='.')){
+      if(prefix.length()>=2&&Character.isUpperCase(prefix.charAt(0)))for(String line:indices()){
+       if(!line.startsWith("T\t"))continue;String full=line.substring(2),n=full.substring(full.lastIndexOf('.')+1);
+       if(n.startsWith(prefix))hits.add(new Hint(n,full,"global-type","",""));
+      }
+      return hits;
+     }
      String edited=constructor?source:source.substring(0,start)+MARK+(source.substring(end).stripLeading().startsWith("(")?"":"()")+source.substring(end);
-     JavacTask task=(JavacTask)compiler.getTask(null,fm,d->{},List.of("--release",String.valueOf(Runtime.version().feature()),"--add-modules","ALL-SYSTEM","-proc:none","-implicit:none"),null,List.of(new Source("Main.java",edited)));
+     List<JavaFileObject> project=new ArrayList<>();project.add(new Source(file,edited));
+     if(siblings.length>19)throw new IllegalArgumentException();
+     for(String sibling:siblings)project.add(new Source(sibling,Files.readString(Path.of(sibling))));
+     JavacTask task=(JavacTask)compiler.getTask(null,fm,d->{},List.of("--release",String.valueOf(Runtime.version().feature()),"--add-modules","ALL-SYSTEM","-proc:none","-implicit:none"),null,project);
      var units=task.parse();task.analyze(); Trees trees=Trees.instance(task);
      for(var unit:units)new TreePathScanner<Void,Void>(){
        public Void visitNewClass(NewClassTree m,Void ignore){
@@ -110,6 +154,7 @@ public final class JdkHints {
              for(Element e:task.getElements().getAllMembers(type)){
                String n=e.getSimpleName().toString();
                if(!n.startsWith(prefix)||!trees.isAccessible(scope,e,dt)||(recv instanceof TypeElement&&!e.getModifiers().contains(Modifier.STATIC)))continue;
+               if(e instanceof TypeElement nested&&nested.getModifiers().contains(Modifier.PUBLIC)){hits.add(new Hint(n,nested.getQualifiedName().toString(),"type","",""));continue;}
                if(e.getKind()!=ElementKind.METHOD&&!e.getKind().isField())continue;
                TypeMirror sig=types.asMemberOf(dt,e);
                if(!op.equals("completion")&&!n.equals(prefix))continue;
@@ -126,8 +171,9 @@ public final class JdkHints {
  }
  public static void main(String[] args)throws Exception {
    if(Runtime.version().feature()!=21 && Runtime.version().feature()!=25)throw new IllegalStateException("Requires JDK 21");
+   if(args.length==2&&args[0].equals("--index")){index(Path.of(args[1]));return;}
    String text=new String(System.in.readNBytes(320001),StandardCharsets.UTF_8);
-   for(Hint h:analyze(text,Integer.parseInt(args[0]),args.length>1?args[1]:"completion").stream().limit(180).toList())
+   for(Hint h:analyze(text,Integer.parseInt(args[0]),args.length>1?args[1]:"completion",args.length>2?args[2]:"Main.java",args.length>3?Arrays.copyOfRange(args,3,args.length):new String[0]).stream().limit(180).toList())
      System.out.println(h.name()+"\t"+h.kind()+"\t"+h.signature()+"\t"+h.doc().replace("\t"," ").replace("\n"," ")+"\t"+h.params());
  }
 }

@@ -1,9 +1,10 @@
 """Each lease owns one fresh VM until it is stopped and its private disk discarded."""
+from collections import deque
 import threading
 import time
 
 class WarmPool:
-    def __init__(self, boot, retire, capacity, baseline=4, threshold=2, delay=3):
+    def __init__(self, boot, retire, capacity, baseline=4, threshold=2, delay=3, queue_limit=32):
         if not 1 <= threshold <= baseline <= capacity: raise ValueError("invalid pool size")
         self.boot,self.retire,self.delay=boot,retire,delay
         self.baseline,self.threshold,self.capacity=baseline,threshold,capacity
@@ -12,6 +13,8 @@ class WarmPool:
         self.guests=[None]*capacity
         self.retry_at=[0.]*capacity
         self.closed=False
+        if not 1<=queue_limit<=128:raise ValueError('invalid wait queue bound')
+        self.waiters=deque();self.queue_limit=queue_limit
         self.manager=threading.Thread(target=self._manage,daemon=True)
         self.manager.start()
     def _manage(self):
@@ -51,13 +54,19 @@ class WarmPool:
             self.guests[i]=g;self.state[i]="ready";self.cv.notify_all()
     def checkout(self,timeout):
         until=time.monotonic()+timeout
+        ticket=object()
         with self.cv:
-            while "ready" not in self.state:
-                left=until-time.monotonic()
-                if self.closed or left<=0: raise TimeoutError("no idle guest")
-                self.cv.wait(left)
-            i=self.state.index("ready");self.state[i]="busy";self.cv.notify_all()
-            return i,self.guests[i]
+            if self.closed or len(self.waiters)>=self.queue_limit:raise TimeoutError("guest queue full")
+            self.waiters.append(ticket)
+            try:
+                while self.waiters[0] is not ticket or "ready" not in self.state:
+                    left=until-time.monotonic()
+                    if self.closed or left<=0:raise TimeoutError("no idle guest")
+                    self.cv.wait(left)
+                i=self.state.index("ready");self.state[i]="busy"
+                return i,self.guests[i]
+            finally:
+                self.waiters.remove(ticket);self.cv.notify_all()
     def release(self,i):
         with self.cv:
             if self.state[i]!="busy": raise RuntimeError("invalid lease")

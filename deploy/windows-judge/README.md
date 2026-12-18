@@ -10,14 +10,14 @@
 - 版本核对：[Python 发布](https://www.python.org/downloads/release/python-3153/)、[Kotlin 发布](https://kotlinlang.org/docs/releases.html)、[Eclipse Adoptium](https://adoptium.net/temurin/releases/)。归档 URL 与 digest 在 runtime-lock.json。
 
 ## 只在离线候选镜像构建机执行
-联网制备机按 runtime-lock.json 取得三个归档。用 pip download --only-binary=:all: --implementation cp --platform win_amd64 --python-version 3.15 --abi cp315 --require-hashes -r requirements-cp315-win64.lock -d wheels 取得并校验 wheel，然后断网。Prepare-Runtime.ps1 在新目录解压，验证所有归档和 wheel，并实际导入科学计算包。将其输出部署到**独立候选镜像**内 C:\\SmartCourseRuntime；保留原 21 版 JAVA_HOME、JUnit、普通 ScStudent 账户、AppContainer、分离的编译/运行身份和 Job Object。只有模板构建管理员可写工具目录；普通任务不可写。由管理员验证运行、编译及网络隔离后关机并冻结基盘。不要在学生任务或生产基盘上执行制备。
+联网制备机按 runtime-lock.json 取得 Python/Kotlin、两个 Temurin JDK、JUnit 五个归档，JDK21 与 25 独立。用 pip download --only-binary=:all: --implementation cp --platform win_amd64 --python-version 3.15 --abi cp315 --require-hashes -r requirements-cp315-win64.lock -d wheels 取得并校验 wheel，然后断网。Prepare-Runtime.ps1 在新目录解压，验证所有归档和 wheel，并实际导入科学计算包。将其输出部署到**独立候选镜像**内 C:\\SmartCourseRuntime；运行器显式使用清单内 Temurin 21.0.13.1+2-LTS（不依赖全局 JAVA_HOME）、JUnit、普通 ScStudent 账户、AppContainer、分离的编译/运行身份和 Job Object。只有模板构建管理员可写工具目录；普通任务不可写。由管理员验证运行、编译及网络隔离后关机并冻结基盘。不要在学生任务或生产基盘上执行制备。
 
 ## 热池 / 边界
 - JUDGE_BASE_VMS=4、JUDGE_SCALE_AT=2、JUDGE_MAX_VMS=6。默认每台 4 vCPU、8 GiB，JUDGE_HOST_RESERVE_GIB=4，JUDGE_MIN_FREE_GIB=24。QEMU 预分配内存；限额 6 并不代表 48 GiB 宿主能启动 6 台。预热取决于主机剩余内存/磁盘。新课上线前按实际内存留量与 CPU、磁盘压测校准。
 - 每 slot 使用唯一回环 SSH 端口。将**独立可信渠道验证**的模板 SSH 公钥预先放入 state/guest_known_hosts，以 smartcourse-guest 为别名。验证失败不启动。操作系统进程组应随服务停止，确保没有遗留的 QEMU 进程。
 - 每个执行请求租用独占 VM；成功、错误、超时都先终止整台 VM、删除一次性 qcow2 差异盘，再从只读基准创建新一代差异盘。等干净虚机通过运行时探测后才能重新出租。没有任何用户写入持久化到基盘。无法确认销毁时该 slot 隔离，绝不重新分配；修复后需管理员检查重启。
 - /pool/status 仅监听 loopback；分别显示 cold/warming/ready/busy/resetting/quarantined。四台中两台忙时提出增开请求，依照资源上限；多余空闲机回收。此处为磁盘快照/冷启动的新客体，不是内存快照恢复，冷却与启动耗时必须在真实 KVM 上测量。
-- 稳态并发还受 SmartCourse worker 的运行时 JUDGE_CONCURRENCY 与 WORKER_CONCURRENCY 限制。旧生产曾设为 1，上线应在排空后显式对齐。前端人数 != 同时评测人数。
+- 稳态并发还受 SmartCourse worker 的运行时 JUDGE_CONCURRENCY 与 WORKER_CONCURRENCY 限制。旧生产曾设为 1，上线应在排空后显式对齐。前端人数 != 同时评测人数。突发请求按 FIFO 排队，JUDGE_POOL_WAITER_LIMIT 默认 32（最大 128），JUDGE_POOL_WAIT_SECONDS 默认且上限 45 秒，满队列/到期用 503 施加背压。应用到判题节点的独立异步 HTTP 预算为 185 秒，给排队、执行及销毁留时间；不是浏览器同步请求。
 
 ## 验收状态
 无 KVM 的机器可实测独立解释器、标准库、JVM、JUnit、编辑器与 API/worker 使用固定测试回执；这些不证明镜像本身能启动、AppContainer 实际可访问 wheel 原生库或真实并发吞吐。上线前还需一次隔离真机四槽开机、两忙扩容、正常/失败/超时后状态清除、恢复失败隔离、Java GUI 截图回归及资源峰值验收。此变更未执行生产操作。

@@ -92,7 +92,7 @@ export default defineConfig(({mode})=>{
     build:{rollupOptions:{input:{main:fileURLToPath(new URL('./index.html',import.meta.url)),encoding:fileURLToPath(new URL('./encoding.html',import.meta.url))}}},
     server:{
       headers:{'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'},
-      proxy:{'/api':env.SMARTCOURSE_API_TARGET||'http://127.0.0.1:18300'}
+      proxy:{'/api':env.SMARTCOURSE_API_TARGET||'http://127.0.0.1:18300','/editor-ws':{target:env.SMARTCOURSE_EDITOR_TARGET||'ws://127.0.0.1:8081',ws:true}}
     }
   };
 });

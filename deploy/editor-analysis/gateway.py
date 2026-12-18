@@ -4,13 +4,16 @@ from urllib.parse import quote
 from aiohttp import web,ClientSession,ClientTimeout
 
 TTL=30
+def diagnostics(label,op="",status=""):
+ if os.getenv("LSP_DIAGNOSTICS")=="1":print("editor:",label,op,status,flush=True)
+
 class Session:
  def __init__(self):
     self.writer=None;self.ticket=None;self.peers={};self.docs={};self.workers={}
-    self.idle=None;self.lock=asyncio.Lock();self.questions={}
+    self.idle=None;self.revoked=False;self.lock=asyncio.Lock();self.questions={}
 class Gateway:
  def __init__(self,auth=None,workers=None):
-    self.sessions={};self.auth=auth or self.check;self.worker_urls=workers or [s.rstrip("/") for s in os.environ["LSP_WORKERS"].split(",")]
+    self.sessions={};self.cleanup_jobs=set();self.auth=auth or self.check;self.worker_urls=workers or [s.rstrip("/") for s in os.environ["LSP_WORKERS"].split(",")]
     self.worker_secret=os.environ["LSP_WORKER_SECRET"];self.origins=set(os.environ["LSP_ORIGINS"].split(","))
     if len(self.worker_secret)<32 or not self.origins:raise ValueError("Missing gateway settings")
  async def check(self,request,kind,id,q):
@@ -24,7 +27,7 @@ class Gateway:
  async def rpc(self,worker,op,data):
     url,lease=worker
     async with self.client.post(url+"/"+op,headers={"Authorization":"Bearer "+self.worker_secret},json={**data,"lease":lease}) as r:
-        if r.status!=200:raise RuntimeError(str(r.status))
+        if r.status!=200:diagnostics("worker-http",op,r.status);raise RuntimeError(str(r.status))
         return await r.json()
  async def allocate(self,s,q,grant):
     if q in s.workers:return s.workers[q]
@@ -44,6 +47,14 @@ class Gateway:
     for _,w in list(s.workers.items()):
         with contextlib.suppress(Exception):await self.rpc(w,"close",{})
     s.docs.clear();s.workers.clear()
+ def revoke(self,key,s):
+    if s.revoked:return
+    s.revoked=True
+    async def teardown():
+        sockets=[sock for _,sock in s.peers.values()]
+        await asyncio.gather(*(sock.close(code=1008,message=b"Access revoked") for sock in sockets),return_exceptions=True)
+        await self.clean(key,s)
+    job=asyncio.create_task(teardown());self.cleanup_jobs.add(job);job.add_done_callback(self.cleanup_jobs.discard)
  async def handle(self,r):
     if r.headers.get("Origin") not in self.origins:raise web.HTTPForbidden()
     kind,id,q=r.match_info["kind"],r.match_info["id"],r.match_info["q"]
@@ -57,13 +68,14 @@ class Gateway:
     await ws.prepare(r); peer=secrets.token_urlsafe(18); tab=None
     async def role():
         return "writer" if peer==s.writer else "reader"
-    pending=set();reqtime=time.monotonic();count=0
+    pending={};reqtime=time.monotonic();count=0
     async def respond(i,doc,rev,op,req,w):
         try:
             data=await self.rpc(w,"ask",req)
-            if s.docs.get(doc,(0,None))[0]==rev and peer in s.peers and not ws.closed:await ws.send_json({"type":"result","id":i,"rev":rev,"data":data})
+            if await self.auth(r,kind,id,q)!=g:raise web.HTTPForbidden()
+            if not s.revoked and s.docs.get(doc,(0,None))[0]==rev and peer in s.peers and not ws.closed:await ws.send_json({"type":"result","id":i,"rev":rev,"data":data})
         except Exception:
-            if not ws.closed:await ws.send_json({"type":"unavailable","id":i})
+            if not ws.closed:await ws.send_json({"type":"unavailable","id":i,"reason":"analysis"})
     async def keep():
         while True:
             await asyncio.sleep(10)
@@ -71,13 +83,13 @@ class Gateway:
                 if await self.auth(r,kind,id,q)!=g:raise RuntimeError("grant changed")
                 if q in s.workers:await self.rpc(s.workers[q],"touch",{})
             except Exception:
-                await ws.close(code=1008,message=b"Context no longer available");return
+                self.revoke(key,s);return
     keep_task=asyncio.create_task(keep())
     try:
       hi=await asyncio.wait_for(ws.receive_json(),5);tab=hi.get("page")
       if not isinstance(tab,str) or not re.fullmatch(r"[a-fA-F0-9-]{36}",tab):raise ValueError("Invalid page")
       async with s.lock:
-        if len(s.peers)>=12:raise ValueError("Too many editors")
+        if s.revoked or len(s.peers)>=12:raise ValueError("Unavailable editor")
         if s.writer is None or (s.writer not in s.peers and isinstance(hi.get("resume"),str) and hmac.compare_digest(hi["resume"],s.ticket or "")):
             s.writer=peer;s.ticket=secrets.token_urlsafe(32)
         s.peers[peer]=(tab,ws);s.questions[peer]=q
@@ -88,8 +100,16 @@ class Gateway:
         if now-reqtime>1:reqtime=now;count=0
         count+=1
         if count>40:raise ValueError("rate")
+        if op=="cancel":
+            if type(p.get("id"))==int and (old:=pending.get(p["id"])):old.cancel()
+            continue
+        # Do not rely solely on the ten-second idle heartbeat. Recheck active access before reading,
+        # mutating or dispatching source, then verify again before delivering an async response.
+        try:valid=await self.auth(r,kind,id,q)==g
+        except Exception:valid=False
+        if not valid or s.revoked:
+            self.revoke(key,s);break
         if op=="takeover":
-            if await self.auth(r,kind,id,q)!=g:raise ValueError("authorization changed")
             async with s.lock:
                 s.writer=peer;s.ticket=secrets.token_urlsafe(32)
                 for handle,(_,sock) in list(s.peers.items()):
@@ -111,19 +131,27 @@ class Gateway:
             for pid,(_,other) in list(s.peers.items()):
                 if pid!=peer and s.questions.get(pid)==q and not other.closed:await other.send_json({"type":"state","name":name,"rev":version+1,"text":text})
             continue
-        if op not in ("completion","signature","hover","resolve") or version!=p.get("rev") or len(pending)>=4:await ws.send_json({"type":"unavailable","id":p.get("id")});continue
+        if op not in ("completion","signature","hover","resolve") or version!=p.get("rev") or len(pending)>=4:await ws.send_json({"type":"unavailable","id":p.get("id"),"reason":"version-or-limit"});continue
         i=p.get("id")
-        if type(i)!=int or i<0:raise ValueError("id")
+        if type(i)!=int or i<0 or i in pending:raise ValueError("id")
         try:
             async with s.lock:w=await self.allocate(s,q,g)
         except Exception:
-            await ws.send_json({"type":"unavailable","id":i});continue
-        task=asyncio.create_task(respond(i,doc,version,op,dict(op=op,name=name,text=current,offset=p.get("offset"),token=p.get("token")),w))
-        pending.add(task);task.add_done_callback(pending.discard)
+            await ws.send_json({"type":"unavailable","id":i,"reason":"capacity"});continue
+        siblings=p.get("context",[]);ext={"java":".java","kotlin":".kt","python":".py"}[g["language"]]
+        if not isinstance(siblings,list) or len(siblings)>19:raise ValueError("context")
+        names={name};total=len(current)
+        for f in siblings:
+            if not isinstance(f,dict) or not isinstance(f.get("name"),str) or not isinstance(f.get("content"),str):raise ValueError("context")
+            n=f["name"];total+=len(f["content"])
+            if n in names or not n.endswith(ext) or len(n)>220 or len(f["content"])>80000 or total>240000:raise ValueError("context")
+            names.add(n)
+        task=asyncio.create_task(respond(i,doc,version,op,dict(op=op,name=name,text=current,context=siblings,offset=p.get("offset"),token=p.get("token")),w))
+        pending[i]=task;task.add_done_callback(lambda _,i=i:pending.pop(i,None))
     except (asyncio.TimeoutError,ValueError,TypeError):await ws.close(code=1008,message=b"Invalid editor request")
     finally:
         keep_task.cancel()
-        for t in pending:t.cancel()
+        for t in list(pending.values()):t.cancel()
         s.peers.pop(peer,None);s.questions.pop(peer,None)
         if not s.peers:s.idle=time.monotonic()
     return ws
@@ -139,6 +167,7 @@ class Gateway:
     finally:
         t.cancel()
         for k,s in list(self.sessions.items()):await self.clean(k,s)
+        if self.cleanup_jobs:await asyncio.gather(*list(self.cleanup_jobs),return_exceptions=True)
         await self.client.close()
  def app(self):
     a=web.Application(client_max_size=400000);a.cleanup_ctx.append(self.life);a.router.add_get("/editor-ws/{kind}/{id}/{q}",self.handle);return a

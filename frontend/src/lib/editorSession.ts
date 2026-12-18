@@ -2,6 +2,9 @@ export type EditorScope={kind:'attempts'|'assessments';id:string;question:string
 type Doc={rev:number;canonical:string|null;seen:boolean;pending:string|null;inflight:string|null;conflict:boolean};
 export type Role='connecting'|'offline'|'reader'|'writer';
 export class EditorSession {
+ private debounce=0;
+ private siblings:{name:string;content:string}[]=[];
+ context(files:{name:string;content:string}[]){this.siblings=files;}
  private socket:WebSocket|null=null;private docs=new Map<string,Doc>();private next=0;private stopped=false;
  private waiting=new Map<number,(value:any)=>void>();private reconnect=0;private retry=0;
  role:Role='connecting';constructor(private scope:EditorScope,private change:()=>void){this.open()}
@@ -37,7 +40,7 @@ export class EditorSession {
   };
  }
  private clear(){for(const f of this.waiting.values())f(undefined);this.waiting.clear()}
- set(name:string,text:string){const d=this.doc(name);if(!d.conflict)d.pending=text===(d.inflight??d.canonical)?null:text;this.flush(name,d)}
+ set(name:string,text:string){const d=this.doc(name);if(!d.conflict)d.pending=text===(d.inflight??d.canonical)?null:text;clearTimeout(this.debounce);this.debounce=window.setTimeout(()=>{for(const [n,doc] of this.docs)this.flush(n,doc)},120)}
  state(name:string){return this.docs.get(name)}
  private flush(name:string,d:Doc){if(!d.seen||d.conflict||this.role!=='writer'||d.pending===null||d.inflight!==null)return;
   if(d.pending===d.canonical){d.pending=null;return}d.inflight=d.pending;d.pending=null;this.send({op:'update',name,base:d.rev,text:d.inflight});}
@@ -45,15 +48,15 @@ export class EditorSession {
  choose(name:string,local:boolean){const d=this.doc(name);d.conflict=false;if(!local)d.pending=null;this.flush(name,d);this.change()}
  async ask(name:string,text:string,offset:number,op='completion',token?:string,signal?:AbortSignal):Promise<any>{
   if(this.role!=='writer'||signal?.aborted)return undefined;
-  this.set(name,text);const d=this.doc(name);
+  this.set(name,text);const d=this.doc(name);this.flush(name,d);
   for(let i=0;i<30&&(!d.seen||d.canonical!==text)&&!d.conflict;i++)await new Promise(r=>setTimeout(r,15));
   if(!d.seen||d.conflict||d.canonical!==text||signal?.aborted)return undefined;
   const id=++this.next;return new Promise(resolve=>{
    const done=(v:any)=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);this.waiting.delete(id);resolve(v)};
-   const abort=()=>done(undefined);const timer=window.setTimeout(abort,14000);signal?.addEventListener('abort',abort,{once:true});this.waiting.set(id,done);
-   this.send({id,op,name,offset,rev:d.rev,token});
+   const abort=()=>{this.send({op:'cancel',id});done(undefined)};const timer=window.setTimeout(abort,14000);signal?.addEventListener('abort',abort,{once:true});this.waiting.set(id,done);
+   this.send({id,op,name,offset,rev:d.rev,token,context:this.siblings.filter(f=>f.name!==name)});
   });
  }
- close(){this.stopped=true;clearTimeout(this.reconnect);this.clear();this.socket?.close()}
+ close(){this.stopped=true;clearTimeout(this.debounce);clearTimeout(this.reconnect);this.clear();this.socket?.close()}
 }
 const pageId=globalThis.crypto?.randomUUID?.()??'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>((Math.random()*16|0)&(c==='x'?15:3)|(c==='y'?8:0)).toString(16));

@@ -19,7 +19,18 @@ public final class WindowsJUnit {
     @SuppressWarnings("removal")
     private static final class StudentPolicy extends Policy {
         private final Path student;
-        StudentPolicy(Path student) { this.student = student; }
+        private final List<String> publicFiles = new ArrayList<>();
+        StudentPolicy(Path student) {
+            this.student = student;
+            Path cwd=Path.of("").toAbsolutePath().normalize();
+            for(int i=0;i<8;i++){
+                String n=System.getProperty("sc.public.data."+i); if(n==null)break;
+                Path p=cwd.resolve(n).normalize();
+                if(!cwd.equals(p.getParent())||!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))throw new IllegalArgumentException("Invalid public data manifest");
+                publicFiles.add(p.toString());
+                publicFiles.add(n); // NIO may check an exact relative path rather than its absolute form.
+            }
+        }
         @Override public PermissionCollection getPermissions(CodeSource source) {
             Permissions permissions = new Permissions();
             boolean untrusted=false;
@@ -29,6 +40,7 @@ public final class WindowsJUnit {
             }
             if (untrusted) {
                 permissions.add(new java.util.PropertyPermission("*", "read"));
+                for(String f:publicFiles)permissions.add(new FilePermission(f,"read"));
             } else { permissions.add(new AllPermission()); }
             return permissions;
         }

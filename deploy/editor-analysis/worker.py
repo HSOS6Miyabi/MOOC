@@ -6,11 +6,11 @@ from pyright_protocol import Analyzer
 
 class Slot:
  def __init__(self):
-    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.docs={};self.cache={};self.last=0
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.docs={};self.cache={};self.project=set();self.last=0
  async def reset(self):
     if self.a is not None:await self.a.close()
     if self.root is not None:self.root.cleanup()
-    self.a=None;self.root=None;self.id=None;self.docs.clear();self.cache.clear()
+    self.a=None;self.root=None;self.id=None;self.docs.clear();self.cache.clear();self.project.clear()
  async def start(self,id,language,target):
     if self.id is not None:raise web.HTTPConflict()
     if language not in ("python","java","kotlin"):raise web.HTTPNotImplemented()
@@ -33,6 +33,24 @@ class Slot:
     offset=p.get("offset");op=p.get("op")
     if type(offset)!=int or offset<0 or offset>len(text.encode("utf-16-le"))//2:raise web.HTTPBadRequest()
     root=Path(self.root.name).resolve()
+    siblings=p.get("context",[]);paths={};total=len(text)
+    if not isinstance(siblings,list) or len(siblings)>19:raise web.HTTPBadRequest()
+    for f in siblings:
+        if not isinstance(f,dict) or not isinstance(f.get("content"),str):raise web.HTTPBadRequest()
+        n=self.filename(f.get("name"));v=f["content"];total+=len(v)
+        if n==name or n in paths or len(v)>80000 or total>240000:raise web.HTTPBadRequest()
+        paths[n]=v
+    paths[name]=text
+    for n in (self.project-set(paths)):
+        (root/n).unlink(missing_ok=True)
+        if self.lang=="python" and n in self.docs:await self.a.send(dict(method="textDocument/didClose",params=dict(textDocument=dict(uri=(root/n).as_uri()))))
+        self.docs.pop(n,None)
+    for n,t in paths.items():
+        sourcefile=root/n;sourcefile.parent.mkdir(parents=True,exist_ok=True)
+        if not sourcefile.is_file() or sourcefile.read_text(encoding="utf8")!=t:sourcefile.write_text(t,encoding="utf8")
+        if self.lang=="python" and n!=name and n in self.docs and self.docs[n][1]!=t:
+            v=self.docs[n][0]+1;await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(uri=sourcefile.as_uri(),version=v),contentChanges=[dict(text=t)])));self.docs[n]=(v,t)
+    self.project=set(paths)
     if self.lang=="kotlin":
         if op=="resolve":
             item=self.cache.get(p.get("token"));return None if not item else dict(detail=item["detail"],documentation=item.get("documentation",""))
@@ -51,7 +69,7 @@ class Slot:
         source=root/name;source.parent.mkdir(parents=True,exist_ok=True)
         source.write_text(text[:start]+"__ScName"+text[end:],encoding="utf8")
         runtime=os.environ["ANALYSIS_JAVA"];target=os.environ["JDK"+str(self.target)+"_HOME"]
-        args=[runtime,"-Xmx768m","-cp",os.environ["KOTLIN_ANALYSIS_CP"],"KotlinHintsKt",str(root),source.name,str(len(text[:start].encode("utf-16-le"))//2),pref,target,os.environ["KOTLIN_STDLIB"]]
+        args=[runtime,"-Xmx768m","-cp",os.environ["KOTLIN_ANALYSIS_CP"],"KotlinHintsKt",str(root),str(source.relative_to(root).as_posix()),str(len(text[:start].encode("utf-16-le"))//2),pref,target,os.environ["KOTLIN_STDLIB"]]
         proc=await asyncio.create_subprocess_exec(*args,cwd=root,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         try:raw,_=await asyncio.wait_for(proc.communicate(),12)
         finally:
@@ -87,7 +105,7 @@ class Slot:
             lookup=call.group(1);pos=call.end(1);active=call.group(2).count(",");mode="signature"
         else:pos=len(before)
         java=os.environ["JDK"+str(self.target)+"_JAVA"]
-        proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m","-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m","-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,name,*sorted(set(paths)-{name}),cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         try:raw,_=await asyncio.wait_for(proc.communicate(full.encode("utf8")),12)
         finally:
             if proc.returncode is None:proc.kill();await proc.wait()
@@ -97,7 +115,7 @@ class Slot:
             parts=line.split("\t");parts+=[""]*(5-len(parts))
             if len(parts)!=5 or not parts[0] or (lookup and lookup!=parts[0]):continue
             label,kind,sig,doc,params=parts
-            found.append(dict(label=label,kind={"method":2,"constructor":4,"type":7,"field":5}.get(kind,1),detail=sig,documentation=doc,parameters=[dict(label=v) for v in params.split("|") if v]))
+            found.append(dict(label=label,insertText=sig if kind=="global-type" else label,kind={"method":2,"constructor":4,"type":7,"global-type":7,"field":5,"package":9}.get(kind,1),detail=sig,documentation=doc,parameters=[dict(label=v) for v in params.split("|") if v]))
         if op=="completion":
             self.cache.clear();end=pos+len(re.match(r"[\w$]*",text[pos:]).group(0));start=pos-len(re.search(r"[\w$]*$",text[:pos]).group(0))
             for i in found:
@@ -161,5 +179,5 @@ async def watchdog(app):
  finally:t.cancel();await slot.reset()
 def app():
  if len(os.environ.get("LSP_WORKER_SECRET",""))<32:raise ValueError("missing worker credential")
- a=web.Application(client_max_size=400000);a.cleanup_ctx.append(watchdog);a.router.add_post("/{op}",handler);return a
+ a=web.Application(client_max_size=400000,handler_args={"handler_cancellation":True});a.cleanup_ctx.append(watchdog);a.router.add_post("/{op}",handler);return a
 if __name__=="__main__":web.run_app(app(),port=int(os.getenv("PORT","8082")),host=os.getenv("BIND","127.0.0.1"),access_log=None)

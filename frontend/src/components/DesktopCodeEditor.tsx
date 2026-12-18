@@ -33,7 +33,7 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
     if(cancel.isCancellationRequested||version!==model.getVersionId())return {suggestions:[]};
     if(Array.isArray(items)){
       const word=model.getWordUntilPosition(pos),range=new monaco.Range(lineNumber,word.startColumn,lineNumber,column);
-      return {suggestions:items.map(i=>{const c:monaco.languages.CompletionItem={label:i.label,detail:i.detail||'',kind:i.kind===2?kinds.Method:i.kind===7?kinds.Class:kinds.Text,range,insertText:i.label};
+      return {suggestions:items.map(i=>{const c:monaco.languages.CompletionItem={label:i.label,detail:i.detail||'',kind:i.kind===2?kinds.Method:i.kind===7?kinds.Class:kinds.Text,range,insertText:i.insertText||i.label};
         if(i.token)resolves.set(c,()=>x.s.ask(x.name,raw,offset,'resolve',i.token));return c})};
     }
   }

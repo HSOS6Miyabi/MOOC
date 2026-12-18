@@ -49,6 +49,8 @@ def junit_receipt(events):
 def validate_result(request, result):
     if "internal_error" in result:
         raise RuntimeError("Windows controller failed")
+    data=request.get("runtime_files",[])
+    if data and result.get("runtime_input_receipt")!=[{"name":x["name"],"sha256":x["sha256"]} for x in data]:raise RuntimeError("Missing runtime data confirmation")
     run = result.get("run")
     if request["args"][0] == "junit" and run and run["code"] == 0 and not run["signal"]:
         try:
@@ -112,6 +114,8 @@ def _boot_locked(slot,disk,port,ssh,start):
         if probe.returncode or b"science imports and operations passed" not in probe.stdout: raise RuntimeError("Python snapshot probe failed")
         probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\kotlinc\\bin\\kotlinc.bat -version'],capture_output=True,timeout=20)
         if probe.returncode or b"kotlinc-jvm 2.5.0" not in probe.stdout+probe.stderr: raise RuntimeError("Kotlin snapshot probe failed")
+        probe=subprocess.run(ssh+[r'C:\SmartCourseRuntime\jdk21\bin\java.exe -version'],capture_output=True,timeout=10)
+        if probe.returncode or b"21.0.13.1" not in probe.stdout+probe.stderr: raise RuntimeError("JDK21 snapshot probe failed")
         probe=subprocess.run(ssh+[r'C:\SmartCourseRuntime\jdk25\bin\java.exe -version'],capture_output=True,timeout=10)
         if probe.returncode or b"25.0.5.1" not in probe.stdout+probe.stderr: raise RuntimeError("JDK25 snapshot probe failed")
         return vm,disk,ssh
@@ -183,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             or (req["args"][0]=="junit" and (target!=21 or req["language"]=="python"))
             or (req["language"]=="java" and (req["version"]=="21.0.0")!=(target==21))):
             return self.respond(400,{})
-        try: slot,guest=POOL.checkout(3)
+        try: slot,guest=POOL.checkout(max(1,min(45,int(os.getenv("JUDGE_POOL_WAIT_SECONDS","45")))))
         except TimeoutError:
             return self.respond(503, {})
         try:
@@ -199,5 +203,5 @@ if __name__ == "__main__":
     import fcntl
     guard=open("state/pool.lock","a")
     fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    POOL=WarmPool(boot,retire,int(os.getenv("JUDGE_MAX_VMS","6")),int(os.getenv("JUDGE_BASE_VMS","4")),int(os.getenv("JUDGE_SCALE_AT","2")))
+    POOL=WarmPool(boot,retire,int(os.getenv("JUDGE_MAX_VMS","6")),int(os.getenv("JUDGE_BASE_VMS","4")),int(os.getenv("JUDGE_SCALE_AT","2")),queue_limit=int(os.getenv("JUDGE_POOL_WAITER_LIMIT","32")))
     ThreadingHTTPServer(("127.0.0.1", int(os.getenv("JUDGE_PORT","21921"))), Handler).serve_forever()

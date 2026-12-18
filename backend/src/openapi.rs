@@ -277,6 +277,23 @@ fn build() -> Value {
             "Statistics",
         ),
         ("/classes/{class}/questions", "get post", "Assessments"),
+        ("/classes/{class}/question-data", "post", "Assessments"),
+        (
+            "/classes/{class}/question-data/{file}",
+            "get",
+            "Assessments",
+        ),
+        (
+            "/attempts/{id}/questions/{key}/data/{file}",
+            "get",
+            "Assessments",
+        ),
+        ("/attempts/{id}/editor-context/{key}", "get", "Assessments"),
+        (
+            "/assessments/{id}/editor-context/{key}",
+            "get",
+            "Assessments",
+        ),
         (
             "/classes/{class}/questions/{id}",
             "patch delete",

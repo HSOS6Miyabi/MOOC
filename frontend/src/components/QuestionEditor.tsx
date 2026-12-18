@@ -37,6 +37,22 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  useEffect(()=>{setTopicText((q.topics||[]).join(', '));},[q.id]);
  useEffect(()=>{setJunitText((q.junit_classes||[]).join('\n'));},[q.id,q.type]);
  const [uploading,setUploading]=useState(false),[attachmentStatus,setAttachmentStatus]=useState(''),[attachmentError,setAttachmentError]=useState('');
+ const [dataBusy,setDataBusy]=useState(false),[dataError,setDataError]=useState('');
+ async function addData(files:File[]){
+  const existing=Array.isArray(latest.current.runtime_files)?[...latest.current.runtime_files]:[];
+  if(!classId||disabled||dataBusy||!files.length)return;
+  setDataError('');setDataBusy(true);onUploadStateChange?.(q.id,true);
+  try{
+   if(files.length+existing.length>8)throw Error('每题最多 8 个运行资料。');
+   for(const file of files){
+    if(file.size>2*1024*1024||existing.reduce((n,a)=>n+a.size,0)+file.size>4*1024*1024)throw Error('每个资料最多 2 MiB，同题合计最多 4 MiB。');
+    if(existing.some(a=>a.name.toLocaleLowerCase()===file.name.toLocaleLowerCase()))throw Error('该题已使用同名资料：'+file.name);
+    const raw=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<raw.length;i+=16384)binary+=String.fromCharCode(...raw.subarray(i,i+16384));
+    const m=await request(`/classes/${classId}/question-data`,'POST',{name:file.name,base64:btoa(binary)});existing.push(m);
+    onChange({...latest.current,runtime_files:[...existing]});
+   }
+  }catch(e){setDataError((e as Error).message)}finally{setDataBusy(false);onUploadStateChange?.(q.id,false)}
+ }
  const [remaining,setRemaining]=useState<File[]>([]);
  const received=useRef(new Map<File,Asset>()).current;
  const policy=useQuery({queryKey:['question-attachment-policy',classId],queryFn:({signal})=>classId?request<{upload_max_mib:number;attachment_max_mib?:number|null}>(`/classes/${classId}`,'GET',undefined,signal):request<{upload_max_mib:number;attachment_max_mib?:number|null}>('/me','GET',undefined,signal),enabled:!draftMode,staleTime:0});
@@ -116,6 +132,9 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    <label>知识点（逗号分隔）<input value={topicText} onChange={e=>{setTopicText(e.target.value);change('topics',e.target.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean));}}/></label>
   </div>
   </details>
+  {!draftMode&&q.type==='java'&&<section className="upload-box" aria-label="程序运行资料"><strong>程序运行资料（公开）</strong><p>学生可下载；每次试跑和正式判题都按原字节放到工作目录，只读。代码用下列文件名读取，不用于隐藏测试。</p><label className="file-button"><Paperclip size={16}/>添加 TXT / 图片<input type="file" multiple accept=".txt,.png,.jpg,.jpeg,.gif,.webp,.bmp" disabled={disabled||uploading||dataBusy||!classId} onChange={e=>{void addData(Array.from(e.target.files||[]));e.currentTarget.value='';}}/></label>
+  {(q.runtime_files||[]).map((a:any)=><div key={a.id}><a download={a.name} href={`/api/v1/classes/${classId}/question-data/${a.id}`}>{a.name}</a> · {a.size} B <button type="button" disabled={disabled||dataBusy} onClick={()=>change('runtime_files',q.runtime_files.filter((v:any)=>v.id!==a.id))}>移除 {a.name}</button></div>)}
+  {dataError&&<small role="alert">{dataError}</small>}{dataBusy&&<small role="status">正在保存原文件…</small>}</section>}
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    <label>单个附件大小限制（MiB，留空继承上级设置）<input type="number" min={1} max={8192} step={1} disabled={disabled||uploading} value={q.attachment_max_mib??''} onChange={e=>change('attachment_max_mib',e.target.value===''?null:Number(e.target.value))}/></label>

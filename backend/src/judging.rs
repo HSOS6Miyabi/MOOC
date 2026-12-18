@@ -154,6 +154,7 @@ async fn execute(
     lang: Language,
     jdk_target: i64,
     source: Vec<Value>,
+    data: &[Value],
     args: Vec<String>,
     stdin: &str,
     time: i64,
@@ -171,15 +172,27 @@ async fn execute(
         Language::Kotlin => "2.5.0".into(),
         Language::Python => "3.15.3".into(),
     };
-    let request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
+    let request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"runtime_files":data,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
     let response = app
         .http
         .post(format!("{}/api/v2/execute", base.trim_end_matches('/')))
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(185))
         .json(&request)
         .send()
         .await?;
-    decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)
+    let result = decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)?;
+    if !data.is_empty() {
+        let expected = Value::Array(
+            data.iter()
+                .map(|x| json!({"name":x["name"],"sha256":x["sha256"]}))
+                .collect(),
+        );
+        anyhow::ensure!(
+            result["runtime_input_receipt"] == expected,
+            "判题节点未确认题目运行资料，请更新节点"
+        );
+    }
+    Ok(result)
 }
 
 fn window_png(result: &Value) -> Option<&str> {
@@ -255,11 +268,13 @@ pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     anyhow::ensure!(lang.valid_entry(entry), "invalid entrypoint");
     let memory = payload["memory_limit_mb"].as_i64().unwrap_or(512);
     let time = payload["time_limit_ms"].as_i64().unwrap_or(3000);
+    let data = crate::question_data::materialize(app, payload).await?;
     let value = execute(
         app,
         lang,
         target,
         source,
+        &data,
         vec![
             "stdin".into(),
             (memory / 2).clamp(16, 1536).to_string(),
@@ -294,6 +309,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
     let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
     let heap = (memory / 2).clamp(16, 1536).to_string();
     let max = question["points"].as_f64().unwrap_or(1.0);
+    let data = crate::question_data::materialize(app, question).await?;
     let mut screenshot = None;
     let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
         let mut junit_sources = sources;
@@ -327,6 +343,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                         lang,
                         target,
                         junit_sources.clone(),
+                        &data,
                         vec!["junit".into(), heap.clone(), (*name).into()],
                         "",
                         time,
@@ -363,7 +380,18 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
             for name in &classes {
                 args.push((*name).into());
             }
-            let result = execute(app, lang, target, junit_sources, args, "", time, memory).await?;
+            let result = execute(
+                app,
+                lang,
+                target,
+                junit_sources,
+                &data,
+                args,
+                "",
+                time,
+                memory,
+            )
+            .await?;
             screenshot = window_png(&result).map(str::to_owned);
             if let Some(status) = failure(&result) {
                 (0.0, status, json!({"status":status}))
@@ -398,6 +426,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                 lang,
                 target,
                 sources.clone(),
+                &data,
                 vec![
                     "stdin".into(),
                     heap.clone(),

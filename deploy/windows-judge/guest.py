@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,6 @@ import time
 import tempfile
 import traceback
 
-jdk = Path(os.environ["JAVA_HOME"])
 runtime_root=Path(r"C:\SmartCourseRuntime")
 pyexe=runtime_root/"python/python.exe"
 kthome=runtime_root/"kotlinc"
@@ -64,7 +64,27 @@ def bootstrap():
 def selected_jdk():
     target=request.get("jdk_target",21)
     if target not in (21,25) or (request["args"][0]=="junit" and target!=21): raise ValueError("Unsupported JVM target")
-    return runtime_root/"jdk25" if target==25 else Path(os.environ["JAVA_HOME"])
+    return runtime_root/("jdk25" if target==25 else "jdk21")
+
+def reserved_name(n):
+    if hasattr(os.path,"isreserved"): return os.path.isreserved(n)
+    from pathlib import PureWindowsPath
+    return PureWindowsPath(n).is_reserved()
+
+def install_public_data(work,data):
+    # Fresh trusted boot root, before running any camper code. Work inherits read+traverse only
+    # for both restricted AppContainer SIDs; no write/delete permission on these files or parent.
+    names=set();total=0
+    if not isinstance(data,list) or len(data)>8:raise ValueError("Invalid data manifest")
+    for item in data:
+        n=item["name"];digest=item["sha256"];encoded=item["base64"]
+        if not isinstance(n,str) or len(n.encode("utf8"))>140 or n!=n.strip() or n.startswith(".") or not re.fullmatch(r"[\w .-]+\.(?:txt|png|jpg|jpeg|gif|webp|bmp)",n,re.IGNORECASE) or reserved_name(n) or n.casefold() in names or n.casefold()=="capture.png":raise ValueError("Invalid data filename")
+        if not isinstance(encoded,str) or len(encoded)>2796204:raise ValueError("Data size")
+        raw=base64.b64decode(encoded,validate=True);total+=len(raw)
+        if len(raw)>2097152 or total>4194304 or hashlib.sha256(raw).hexdigest()!=digest:raise ValueError("Invalid data bytes")
+        with (work/n).open("xb") as out:out.write(raw)
+        names.add(n.casefold())
+    return [f["name"] for f in data]
 
 def setup():
     sid = "*" + subprocess.check_output([sandbox, "sid"], text=True).strip()
@@ -86,10 +106,13 @@ def setup():
                "/setintegritylevel", "(OI)(CI)L")
     for name in ("junit.jar", "runner.jar"):
         (work/name).write_bytes(base64.b64decode(request.pop(name)))
+    manifest=request.pop("runtime_files",[])
+    request["public_data_names"]=install_public_data(work,manifest)
+    request["public_data_receipt"]=[{"name":x["name"],"sha256":x["sha256"]} for x in manifest]
     for item in request["files"]:
         parts = item["name"].split("/")
         if (len(parts) < 2 or parts[0] not in groups or not parts[-1].endswith({"java":".java","kotlin":".kt","python":".py"}[request["language"]])
-                or any(not re.fullmatch(r"[\w.$-]+", s) or s.endswith(".") or os.path.isreserved(s) for s in parts)):
+                or any(not re.fullmatch(r"[\w.$-]+", s) or s.endswith(".") or reserved_name(s) for s in parts)):
             raise ValueError("Invalid source path")
         source = Path(*parts)
         (work/source).parent.mkdir(exist_ok=True, parents=True)
@@ -174,6 +197,7 @@ def judge():
            "-Djava.awt.headless=false", "-Dsun.java2d.d3d=false", "-Dsun.java2d.noddraw=true", "-XX:ActiveProcessorCount=2", "-Xss512k",
            "-Xmx%dm" % min(1536, max(16, int(heap))), "-XX:-UsePerfData"]
     if mode == "junit":
+        cmd += ["-Dsc.public.data."+str(i)+"="+n for i,n in enumerate(request.get("public_data_names",[]))]
         cmd += ["-Djava.security.manager=allow", "-cp", "runner.jar;junit.jar"+(";"+KT_LIB if language=="kotlin" else ""), "WindowsJUnit"]
     else:
         cmd += ["-cp", "classes/student;junit.jar"+(";"+KT_LIB if language=="kotlin" else "")]
@@ -185,21 +209,23 @@ def judge():
     return result
 
 
-try:
-    if not globals().get("__file__"):
-        bootstrap()
-        sys.exit(0)
-    root = Path(__file__).resolve().parent
-    os.chdir(root / "private")
-    sandbox = root / "sandbox.exe"
-    work = root / "work"
-    os.environ["SC_WORK"] = str(work)
-    request = json.loads((root / "request.json").read_text("utf8"))
-    groups = request.pop("groups")
-    output = judge()
-except Exception:
-    if not globals().get("__file__"):
-        raise
-    output = {"internal_error": traceback.format_exc(limit=4)[-800:]}
-Path("result.tmp").write_text(json.dumps(output, ensure_ascii=True), "utf8")
-Path("result.tmp").rename("result.json")
+if __name__=="__main__":
+    try:
+        if not globals().get("__file__"):
+            bootstrap()
+            sys.exit(0)
+        root = Path(__file__).resolve().parent
+        os.chdir(root / "private")
+        sandbox = root / "sandbox.exe"
+        work = root / "work"
+        os.environ["SC_WORK"] = str(work)
+        request = json.loads((root / "request.json").read_text("utf8"))
+        groups = request.pop("groups")
+        output = judge()
+        output["runtime_input_receipt"]=request.get("public_data_receipt",[])
+    except Exception:
+        if not globals().get("__file__"):
+            raise
+        output = {"internal_error": traceback.format_exc(limit=4)[-800:]}
+    Path("result.tmp").write_text(json.dumps(output, ensure_ascii=True), "utf8")
+    Path("result.tmp").rename("result.json")

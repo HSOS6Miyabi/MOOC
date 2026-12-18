@@ -8,6 +8,8 @@ import org.jetbrains.kotlin.analysis.api.standalone.*
 import org.jetbrains.kotlin.analysis.project.structure.builder.*
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.analysis.api.types.KaErrorType
+import org.jetbrains.kotlin.name.FqName
 import java.nio.file.Path
 import kotlin.system.exitProcess
 
@@ -23,7 +25,7 @@ fun hints(root:Path, fileName:String, cursor:Int, prefix:String, jdk:Path, lib:P
    addModule(sdk);addModule(stdlib);addModule(source)
   }
  }
- val f=session.modulesWithFiles.values.flatten().filterIsInstance<KtFile>().single{it.name==fileName}
+ val f=session.modulesWithFiles.values.flatten().filterIsInstance<KtFile>().single{Path.of(it.virtualFilePath).normalize()==root.resolve(fileName).normalize()}
  val node=f.findElementAt(cursor)?:return emptySet()
  val selector=generateSequence(node){it.parent}.filterIsInstance<KtSimpleNameExpression>().firstOrNull()?:return emptySet()
  val dot=generateSequence(selector.parent){it.parent}.filterIsInstance<KtQualifiedExpression>().firstOrNull()?.takeIf { it.selectorExpression?.textRange?.contains(selector.textOffset)==true }
@@ -35,12 +37,29 @@ fun hints(root:Path, fileName:String, cursor:Int, prefix:String, jdk:Path, lib:P
    val doc=(s.psi as? KtDeclaration)?.docComment?.getDefaultSection()?.getContent()?.replace(Regex("\\s+")," ")?.take(1600).orEmpty()
    result.add(n+"\t"+sig+"\t"+doc)
   }
+  fun types(scope:KaScope){
+   for(sym in scope.classifiers {it.asString().startsWith(prefix)}.take(100)){
+    val n=sym.name?.asString()?:continue
+    result.add(n+"\t"+KaRenderer.default.renderToString(sym).replace(Regex("\\s+")," ").take(600)+"\t")
+   }
+  }
   if(dot==null){
+   types(f.scopeContext(selector).compositeScope())
    for(sym in f.scopeContext(selector).compositeScope().callables{it.asString().startsWith(prefix)}.take(140))emit(sym)
    return@analyze
   }
   val receiver=dot.receiverExpression
-  val type=receiver.expressionType?:return@analyze
+  val receiverName=when(receiver){is KtDotQualifiedExpression->receiver.selectorExpression as? KtNameReferenceExpression;is KtNameReferenceExpression->receiver;else->null}
+  val actualPackage=receiverName?.resolveSymbol() as? KaPackageSymbol
+  if(actualPackage!=null){val ps=actualPackage.packageScope;types(ps);for(sym in ps.callables{it.asString().startsWith(prefix)}.take(120))emit(sym);return@analyze}
+  val type=receiver.expressionType
+  if(type==null || type is KaErrorType){
+   if(receiver.text.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"))){
+    val ps=findPackage(FqName(receiver.text))?.packageScope
+    if(ps!=null){types(ps);for(sym in ps.callables{it.asString().startsWith(prefix)}.take(120))emit(sym)}
+   }
+   return@analyze
+  }
   type.scope?.getCallableSignatures {it.asString().startsWith(prefix)}?.take(120)?.forEach { emit(it.symbol) }
   val checker=createExtensionCandidateChecker(f,selector,receiver)
   val candidates=f.scopeContext(selector).compositeScope().callables { it.asString().startsWith(prefix) }

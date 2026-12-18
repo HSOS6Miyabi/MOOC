@@ -40,6 +40,7 @@ async def test():
     assert not g.sessions and worker.slot.id is None
     new,_=await connect(resume=tk);assert (await ask(new,op="read",name=doc))["text"] is None
     grant_ok=False
+    await new.send_json(dict(op="read",name=doc));closed=await new.receive(timeout=4);assert closed.type in (WSMsgType.CLOSE,WSMsgType.CLOSED),closed
     try:await connect()
     except Exception:pass
     else:raise AssertionError("invalid grant accepted")

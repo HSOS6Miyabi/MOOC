@@ -140,3 +140,6 @@ GET	/classes/{class}/attendance/summary	class.statistics.read	class
 POST	/assessments/{id}/trial	class.assessment.write	class
 GET	/attempts/{id}/editor-context/{key}	class.attempt.read	class
 GET	/assessments/{id}/editor-context/{key}	class.assessment.write	class
+POST	/classes/{class}/question-data	class.question.write	class
+GET	/classes/{class}/question-data/{file}	class.question.read	class
+GET	/attempts/{id}/questions/{key}/data/{file}	class.attempt.read	class

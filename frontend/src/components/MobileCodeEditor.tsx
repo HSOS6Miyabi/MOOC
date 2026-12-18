@@ -35,7 +35,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    if(ctx.aborted)return null;
    if(Array.isArray(items)){
     const word=ctx.matchBefore(/[\w$]*/);
-    return {from:word?.from??ctx.pos,options:items.map(i=>({label:i.label,detail:i.detail||'',type:i.kind===2?'method':'variable',info:async()=>{
+    return {from:word?.from??ctx.pos,options:items.map(i=>({label:i.label,apply:i.insertText||i.label,detail:i.detail||'',type:i.kind===2?'method':'variable',info:async()=>{
       const v=i.token?await semantic.ask(filename,raw,ctx.pos,'resolve',i.token):null;const n=document.createElement('pre');n.style.whiteSpace='pre-wrap';n.textContent=v?.documentation||v?.detail||i.detail||i.label;return n;
     }}))};
    }

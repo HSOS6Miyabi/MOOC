@@ -33,6 +33,6 @@ function WorkspaceTest(){
 }
 
 const Attempt=lazy(()=>import('../src/screens/Attempt'));
-createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('attempt')?<Suspense><Attempt id="mock-attempt" assistantEnabled={false}/></Suspense>:
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('attempt')?<Suspense><Attempt id={new URLSearchParams(location.search).get("realId")||"mock-attempt"} assistantEnabled={false}/></Suspense>:
  new URLSearchParams(location.search).has('workspace')?<WorkspaceTest/>:<EditorTest/>
 );

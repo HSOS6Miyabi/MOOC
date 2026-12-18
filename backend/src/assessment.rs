@@ -26,6 +26,18 @@ use uuid::Uuid;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route(
+            "/classes/{class}/question-data",
+            post(crate::question_data::upload),
+        )
+        .route(
+            "/classes/{class}/question-data/{file}",
+            get(crate::question_data::for_teacher),
+        )
+        .route(
+            "/attempts/{id}/questions/{key}/data/{file}",
+            get(crate::question_data::for_attempt),
+        )
+        .route(
             "/attempts/{id}/editor-context/{key}",
             get(attempt_editor_context),
         )
@@ -517,6 +529,9 @@ async fn normalize_attachments(
     class: Uuid,
     questions: &mut [Value],
 ) -> Result<()> {
+    for q in questions.iter_mut() {
+        crate::question_data::normalize(app, class, q).await?;
+    }
     let mut ids = BTreeSet::new();
     for question in questions.iter() {
         for attachment in question["attachments"].as_array().into_iter().flatten() {
@@ -1538,7 +1553,7 @@ async fn lock_attempt_policy(
     ))
 }
 
-async fn attempt_access(
+pub(crate) async fn attempt_access(
     app: &App,
     user: &auth::User,
     id: Uuid,
@@ -1597,6 +1612,28 @@ fn question_attachment_allowed(questions: &Value, asset: Uuid) -> bool {
         .any(|attachment| attachment["id"].as_str() == Some(asset.as_str()))
 }
 
+pub(crate) async fn question_data_access(
+    app: &App,
+    user: &auth::User,
+    row: &sqlx::postgres::PgRow,
+) -> Result<()> {
+    if row.get::<Uuid, _>("user_id") == user.id
+        && ((row.get::<String, _>("status") == "working"
+            && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now())
+            || (row.get::<String, _>("status") != "working"
+                && (auth::restricted_exam(app, user.id).await?.is_some()
+                    || results_embargoed(
+                        app,
+                        row.get("assessment_id"),
+                        &row.get::<String, _>("mode"),
+                        &row.get::<Value, _>("config"),
+                    )
+                    .await?)))
+    {
+        return Err(forbidden());
+    }
+    Ok(())
+}
 async fn attempt_asset_response(
     app: Arc<App>,
     headers: HeaderMap,
@@ -1606,21 +1643,7 @@ async fn attempt_asset_response(
 ) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
     let row = attempt_access(&app, &user, attempt, &headers, false).await?;
-    if row.get::<Uuid, _>("user_id") == user.id
-        && ((row.get::<String, _>("status") == "working"
-            && row.get::<DateTime<Utc>, _>("deadline") <= Utc::now())
-            || (row.get::<String, _>("status") != "working"
-                && (auth::restricted_exam(&app, user.id).await?.is_some()
-                    || results_embargoed(
-                        &app,
-                        row.get("assessment_id"),
-                        &row.get::<String, _>("mode"),
-                        &row.get::<Value, _>("config"),
-                    )
-                    .await?)))
-    {
-        return Err(forbidden());
-    }
+    question_data_access(&app, &user, &row).await?;
     if !question_attachment_allowed(&row.get::<Value, _>("questions"), asset) {
         return Err(missing());
     }
@@ -2381,7 +2404,7 @@ async fn run(
         ));
     }
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"runtime_files":question["runtime_files"].clone(),"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }

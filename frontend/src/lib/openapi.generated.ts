@@ -86,6 +86,7 @@ export type ApiPath =
   | "/admin/users/import"
   | "/assessments/{id}"
   | "/assessments/{id}/attempts"
+  | "/assessments/{id}/editor-context/{key}"
   | "/assessments/{id}/evaluation"
   | "/assessments/{id}/evaluation/{target}"
   | "/assessments/{id}/evaluation/reviews"
@@ -112,6 +113,7 @@ export type ApiPath =
   | "/attempts/{id}/answers"
   | "/attempts/{id}/assets/{asset}"
   | "/attempts/{id}/assets/{asset}/preview"
+  | "/attempts/{id}/editor-context/{key}"
   | "/attempts/{id}/events"
   | "/attempts/{id}/grade"
   | "/attempts/{id}/import-code"
@@ -119,6 +121,7 @@ export type ApiPath =
   | "/attempts/{id}/jobs/{job}/events"
   | "/attempts/{id}/quality"
   | "/attempts/{id}/quality/{report}/apply"
+  | "/attempts/{id}/questions/{key}/data/{file}"
   | "/attempts/{id}/regrade"
   | "/attempts/{id}/reset-session"
   | "/attempts/{id}/run"
@@ -172,6 +175,8 @@ export type ApiPath =
   | "/classes/{class}/knowledge/search"
   | "/classes/{class}/proctoring"
   | "/classes/{class}/progress"
+  | "/classes/{class}/question-data"
+  | "/classes/{class}/question-data/{file}"
   | "/classes/{class}/questions"
   | "/classes/{class}/questions/{id}"
   | "/classes/{class}/staff-roles"
@@ -338,6 +343,7 @@ export interface ApiMethodMap {
   "/admin/users/import": "POST";
   "/assessments/{id}": "GET" | "PATCH";
   "/assessments/{id}/attempts": "GET";
+  "/assessments/{id}/editor-context/{key}": "GET";
   "/assessments/{id}/evaluation": "GET" | "POST" | "PATCH";
   "/assessments/{id}/evaluation/{target}": "GET";
   "/assessments/{id}/evaluation/reviews": "POST";
@@ -364,6 +370,7 @@ export interface ApiMethodMap {
   "/attempts/{id}/answers": "PATCH";
   "/attempts/{id}/assets/{asset}": "GET";
   "/attempts/{id}/assets/{asset}/preview": "GET";
+  "/attempts/{id}/editor-context/{key}": "GET";
   "/attempts/{id}/events": "POST";
   "/attempts/{id}/grade": "POST";
   "/attempts/{id}/import-code": "POST";
@@ -371,6 +378,7 @@ export interface ApiMethodMap {
   "/attempts/{id}/jobs/{job}/events": "GET";
   "/attempts/{id}/quality": "GET" | "POST";
   "/attempts/{id}/quality/{report}/apply": "POST";
+  "/attempts/{id}/questions/{key}/data/{file}": "GET";
   "/attempts/{id}/regrade": "POST";
   "/attempts/{id}/reset-session": "POST";
   "/attempts/{id}/run": "POST";
@@ -424,6 +432,8 @@ export interface ApiMethodMap {
   "/classes/{class}/knowledge/search": "POST";
   "/classes/{class}/proctoring": "GET";
   "/classes/{class}/progress": "GET";
+  "/classes/{class}/question-data": "POST";
+  "/classes/{class}/question-data/{file}": "GET";
   "/classes/{class}/questions": "GET" | "POST";
   "/classes/{class}/questions/{id}": "PATCH" | "DELETE";
   "/classes/{class}/staff-roles": "GET" | "POST";

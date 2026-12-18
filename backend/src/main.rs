@@ -49,6 +49,7 @@ mod process;
 mod profile;
 mod profile_completion;
 mod quality;
+mod question_data;
 mod rbac;
 mod recycle;
 mod runtime_settings;
