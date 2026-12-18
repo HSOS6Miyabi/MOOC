@@ -44,8 +44,9 @@ fn optional_files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
 }
 
 const MAX_JUDGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
-
-async fn read_response(mut response: reqwest::Response) -> anyhow::Result<Value> {
+const MAX_CAPTURE_BASE64: usize = 16 * 1024 * 1024;
+const MAX_CAPTURE_ENVELOPE: usize = MAX_JUDGE_RESPONSE_BYTES + MAX_CAPTURE_BASE64;
+async fn response_bytes(mut response: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(
         response.status().is_success(),
         "判题服务响应错误：{}",
@@ -54,27 +55,77 @@ async fn read_response(mut response: reqwest::Response) -> anyhow::Result<Value>
     anyhow::ensure!(
         !response
             .content_length()
-            .is_some_and(|size| size > MAX_JUDGE_RESPONSE_BYTES as u64),
+            .is_some_and(|size| size > limit as u64),
         "判题服务输出超过限制"
     );
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
         anyhow::ensure!(
-            chunk.len() <= MAX_JUDGE_RESPONSE_BYTES.saturating_sub(bytes.len()),
+            chunk.len() <= limit.saturating_sub(bytes.len()),
             "判题服务输出超过限制"
         );
         bytes.extend_from_slice(&chunk);
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
 }
 
-#[cfg(test)]
+// Runtime discovery has no images; retain its original 2 MiB limit.
+async fn read_response(response: reqwest::Response) -> anyhow::Result<Value> {
+    Ok(serde_json::from_slice(
+        &response_bytes(response, MAX_JUDGE_RESPONSE_BYTES).await?,
+    )?)
+}
+
+// Only the typed run.window_png field earns a separate image budget.
+// Count the raw JSON bytes, not a re-serialization that would drop padding or duplicate keys.
 fn decode_response(bytes: &[u8]) -> anyhow::Result<Value> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use image::ImageDecoder;
+    anyhow::ensure!(bytes.len() <= MAX_CAPTURE_ENVELOPE, "判题服务输出超过限制");
+    let value: Value = serde_json::from_slice(bytes).map_err(|e| {
+        if bytes.len() > MAX_JUDGE_RESPONSE_BYTES {
+            anyhow::anyhow!("判题服务输出超过限制")
+        } else {
+            e.into()
+        }
+    })?;
+    let capture = value
+        .pointer("/run/window_png")
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| anyhow::anyhow!("判题截图格式无效"))
+        })
+        .transpose()?;
+    let n = capture.map_or(0, str::len);
     anyhow::ensure!(
-        bytes.len() <= MAX_JUDGE_RESPONSE_BYTES,
+        n <= MAX_CAPTURE_BASE64 && bytes.len().saturating_sub(n) <= MAX_JUDGE_RESPONSE_BYTES,
         "判题服务输出超过限制"
     );
-    validate_response(serde_json::from_slice(bytes)?)
+    if let Some(png) = capture.filter(|v| !v.is_empty()) {
+        let raw = STANDARD
+            .decode(png)
+            .map_err(|_| anyhow::anyhow!("判题截图编码无效"))?;
+        anyhow::ensure!(
+            raw.starts_with(b"\x89PNG\r\n\x1a\n")
+                && raw.ends_with(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"),
+            "判题截图格式无效"
+        );
+        let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&raw))?;
+        let (w, h) = decoder.dimensions();
+        anyhow::ensure!(
+            w > 0
+                && h > 0
+                && w <= 4096
+                && h <= 4096
+                && u64::from(w) * u64::from(h) <= 8_388_608
+                && decoder.total_bytes() <= 32 * 1024 * 1024,
+            "判题截图尺寸超限"
+        );
+        let mut pixels = vec![0; usize::try_from(decoder.total_bytes())?];
+        decoder.read_image(&mut pixels)?;
+    }
+    validate_response(value)
 }
 
 fn validate_response(value: Value) -> anyhow::Result<Value> {
@@ -119,7 +170,14 @@ async fn execute(
         .json(&request)
         .send()
         .await?;
-    validate_response(read_response(response).await?)
+    decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)
+}
+
+fn window_png(result: &Value) -> Option<&str> {
+    result
+        .pointer("/run/window_png")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn failure(result: &Value) -> Option<&'static str> {
@@ -199,7 +257,7 @@ pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     )
     .await?;
     Ok(
-        json!({"status":failure(&value).unwrap_or("completed"),"stdout":value["run"]["stdout"].as_str().unwrap_or("").chars().take(16000).collect::<String>(),"stderr":value["run"]["stderr"].as_str().unwrap_or(value["compile"]["stderr"].as_str().unwrap_or("")).chars().take(16000).collect::<String>()}),
+        json!({"window_png":window_png(&value),"status":failure(&value).unwrap_or("completed"),"stdout":value["run"]["stdout"].as_str().unwrap_or("").chars().take(16000).collect::<String>(),"stderr":value["run"]["stderr"].as_str().unwrap_or(value["compile"]["stderr"].as_str().unwrap_or("")).chars().take(16000).collect::<String>()}),
     )
 }
 
@@ -219,6 +277,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
     let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
     let heap = (memory / 2).clamp(16, 1536).to_string();
     let max = question["points"].as_f64().unwrap_or(1.0);
+    let mut screenshot = None;
     let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
         let mut junit_sources = sources;
         junit_sources.extend(files(&question["junit"], "tests")?);
@@ -255,6 +314,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                         memory,
                     )
                     .await?;
+                    screenshot = screenshot.or_else(|| window_png(&result).map(str::to_owned));
                     if let Some(status) = failure(&result) {
                         break 'weighted (
                             0.0,
@@ -285,6 +345,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                 args.push((*name).into());
             }
             let result = execute(app, junit_sources, args, "", time, memory).await?;
+            screenshot = window_png(&result).map(str::to_owned);
             if let Some(status) = failure(&result) {
                 (0.0, status, json!({"status":status}))
             } else {
@@ -326,6 +387,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                 memory,
             )
             .await?;
+            screenshot = screenshot.or_else(|| window_png(&result).map(str::to_owned));
             let state = if let Some(error) = failure(&result) {
                 error
             } else {
@@ -350,6 +412,10 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
         (max * passed / total, status, json!({"cases":results}))
     };
     let grade = json!({"status":"graded","score":earned,"max_score":max,"verdict":status,"details":details});
+    let mut grade = grade;
+    if let Some(png) = screenshot {
+        grade["window_png"] = json!(png);
+    }
     Ok(grade)
 }
 
@@ -382,6 +448,7 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let mut grade = grade_java(app, question, &answers[key]).await?;
     let earned = grade["score"].clone();
     let status = grade["verdict"].clone();
+    let screenshot = grade.as_object_mut().and_then(|g| g.remove("window_png"));
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
         .bind(attempt)
@@ -410,7 +477,11 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     assessment::update_grade(&mut tx, attempt, &grading)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-    let summary = json!({"attempt_id":attempt,"question_id":key,"score":earned,"verdict":status});
+    let mut summary =
+        json!({"attempt_id":attempt,"question_id":key,"score":earned,"verdict":status});
+    if let Some(png) = screenshot {
+        summary["window_png"] = json!(png);
+    }
     crate::worker::complete_job(&mut tx, job, lease, &summary).await?;
     tx.commit().await?;
     Ok(summary)
@@ -422,6 +493,45 @@ mod tests {
         MAX_JUDGE_RESPONSE_BYTES, decode_response, junit_summary, output_matches, read_response,
     };
     use serde_json::json;
+
+    #[test]
+    fn windows_capture_keeps_text_bounded_and_requires_a_decodable_png() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+        let mut pixels = vec![0u8; 1024 * 768 * 3];
+        let mut x = 727u32;
+        for px in &mut pixels {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            *px = x as u8;
+        }
+        let mut raw = vec![];
+        PngEncoder::new(&mut raw)
+            .write_image(&pixels, 1024, 768, ExtendedColorType::Rgb8)
+            .unwrap();
+        let capture = STANDARD.encode(&raw);
+        let envelope = |png: &str, out: &str| {
+            serde_json::to_vec(&json!({"run":{"code":0,"stdout":out,"window_png":png}})).unwrap()
+        };
+        let b = envelope(&capture, "42");
+        assert!(b.len() > MAX_JUDGE_RESPONSE_BYTES);
+        assert_eq!(
+            super::window_png(&decode_response(&b).unwrap()),
+            Some(capture.as_str())
+        );
+        assert!(
+            decode_response(&envelope(&capture, &"x".repeat(MAX_JUDGE_RESPONSE_BYTES))).is_err()
+        );
+        assert!(
+            decode_response(&envelope(&"A".repeat(super::MAX_CAPTURE_BASE64 + 4), "")).is_err()
+        );
+        assert!(decode_response(&envelope("bad!!", "")).is_err());
+        assert!(decode_response(&envelope(&STANDARD.encode(b"not png"), "")).is_err());
+        assert!(decode_response(&envelope(&STANDARD.encode(&raw[..33]), "")).is_err());
+        assert!(decode_response(br#"{"run":{"code":0,"window_png":17}}"#).is_err());
+        assert!(decode_response(br#"{"run": broken"#).is_err());
+    }
 
     #[test]
     fn output_comparison_supports_whitespace_and_exact_modes() {
