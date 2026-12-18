@@ -249,12 +249,16 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 .as_str()
                 .unwrap_or("stdin")
                 .to_owned();
-            if !matches!(mode.as_str(), "stdin" | "junit") {
+            let lang = Language::of(question)?;
+            let _ = jdk_target(question)?;
+            if !matches!(mode.as_str(), "stdin" | "junit")
+                || (mode == "junit" && lang == Language::Python)
+            {
                 return Err(bad("编程题判题方式无效"));
             }
-            let entry = question["entrypoint"].as_str().unwrap_or("Main");
-            if !java_identifier(entry) {
-                return Err(bad("Java 入口类名称无效"));
+            let entry = question["entrypoint"].as_str().unwrap_or(lang.entry());
+            if !lang.valid_entry(entry) {
+                return Err(bad("程序入口无效"));
             }
             if question.get("samples").is_none() || question["samples"].is_null() {
                 question["samples"] = json!([]);
@@ -279,7 +283,7 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 .as_array()
                 .ok_or(bad("学生初始源码格式无效"))?;
             if !starter_files.is_empty() {
-                validate_files(&question["starter_files"])?;
+                validate_language_files(&question["starter_files"], lang)?;
             }
             if question.get("dependencies").is_none() || question["dependencies"].is_null() {
                 question["dependencies"] = json!([]);
@@ -291,7 +295,7 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                 return Err(bad("教师依赖源码最多 20 份"));
             }
             if !dependencies.is_empty() {
-                validate_files(&question["dependencies"])?;
+                validate_language_files(&question["dependencies"], lang)?;
             }
             if mode == "stdin" {
                 if question.get("exact_output").is_some()
@@ -320,7 +324,7 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
                     }
                 }
             } else {
-                validate_files(&question["junit"])?;
+                validate_language_files(&question["junit"], lang)?;
                 let classes = question["junit_classes"]
                     .as_array()
                     .ok_or(bad("请选择 JUnit 测试类"))?;
@@ -374,6 +378,71 @@ pub fn validate_question(question: &mut Value) -> Result<()> {
     Ok(())
 }
 
+// The legacy question type stays "java" on disk. Language is authoritative on the question, never on the submitted answer.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Language {
+    Java,
+    Kotlin,
+    Python,
+}
+impl Language {
+    pub fn of(question: &Value) -> Result<Self> {
+        match question.get("language").map(Value::as_str) {
+            None | Some(Some("java")) => Ok(Self::Java),
+            Some(Some("kotlin")) => Ok(Self::Kotlin),
+            Some(Some("python")) => Ok(Self::Python),
+            _ => Err(bad("不支持的编程语言")),
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Java => "java",
+            Self::Kotlin => "kotlin",
+            Self::Python => "python",
+        }
+    }
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Java => ".java",
+            Self::Kotlin => ".kt",
+            Self::Python => ".py",
+        }
+    }
+    pub fn entry(self) -> &'static str {
+        match self {
+            Self::Java => "Main",
+            Self::Kotlin => "MainKt",
+            Self::Python => "main.py",
+        }
+    }
+    pub fn valid_entry(self, v: &str) -> bool {
+        if self == Self::Python {
+            v.strip_suffix(".py").is_some_and(|p| {
+                !p.is_empty()
+                    && p.len() < 200
+                    && p.split('/').all(|s| {
+                        !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+                    })
+            })
+        } else {
+            java_identifier(v)
+        }
+    }
+}
+
+pub fn jdk_target(q: &Value) -> Result<i64> {
+    let target = match q.get("jdk_target") {
+        None => 21,
+        Some(v) => v.as_i64().ok_or(bad("JDK 版本无效"))?,
+    };
+    if !matches!(target, 21 | 25)
+        || (q["judge_mode"] == "junit" && target != 21)
+        || (q["language"] == "python" && target != 21)
+    {
+        return Err(bad("该运行方式不支持所选 JDK"));
+    }
+    Ok(target)
+}
 pub fn java_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
@@ -388,16 +457,19 @@ pub fn java_identifier(value: &str) -> bool {
 const MAX_JAVA_SOURCE_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn validate_files(value: &Value) -> Result<()> {
+    validate_language_files(value, Language::Java)
+}
+pub fn validate_language_files(value: &Value, lang: Language) -> Result<()> {
     let files = value.as_array().ok_or(bad("代码文件列表无效"))?;
     if files.is_empty() || files.len() > 50 {
-        return Err(bad("需要 1 至 50 份 Java 源文件"));
+        return Err(bad("需要 1 至 50 份源文件"));
     }
     let mut size = 0;
     let mut names = BTreeSet::new();
     for file in files {
         let name = crate::domain::required(file, "name")?;
         if file["name"].as_str() != Some(name)
-            || !name.ends_with(".java")
+            || !name.ends_with(lang.ext())
             || name.len() > 240
             || name.contains('\\')
             || name.split('/').any(|s| {
@@ -406,9 +478,9 @@ pub fn validate_files(value: &Value) -> Result<()> {
                     || s == ".."
                     || !s.chars().all(|c| c.is_alphanumeric() || "._-$".contains(c))
             })
-            || !names.insert(name)
+            || !names.insert(name.to_lowercase())
         {
-            return Err(bad("Java 文件路径无效或重复"));
+            return Err(bad("文件路径无效或重复"));
         }
         let content = file["content"].as_str().ok_or(bad("代码内容无效"))?;
         if content.contains('\0') {
@@ -1185,7 +1257,7 @@ async fn evaluate_trial(
             return Err(bad("输入过长"));
         }
         let mut payload = by_id[key].clone();
-        validate_files(&answers[key]["files"])?;
+        validate_language_files(&answers[key]["files"], Language::of(&payload)?)?;
         if validate_only {
             return Ok(Json(Value::Null));
         }
@@ -1764,7 +1836,7 @@ fn validate_answers(questions: &Value, answers: &Value) -> Result<()> {
                     return Err(bad("文本答案无效或过长"));
                 }
             }
-            "java" => validate_files(&answer["files"])?,
+            "java" => validate_language_files(&answer["files"], Language::of(question)?)?,
             _ => return Err(bad("题型无效")),
         }
     }
@@ -2270,7 +2342,8 @@ async fn run(
     if row.get::<String, _>("mode") == "exam" && has_private_dependencies(question) {
         return Err(bad("当前题目不支持在线运行"));
     }
-    validate_files(&body["files"])?;
+    let lang = Language::of(question)?;
+    validate_language_files(&body["files"], lang)?;
     let stdin = body["stdin"].as_str().unwrap_or("");
     if stdin.len() > 65536 {
         return Err(bad("输入过长"));
@@ -2300,7 +2373,7 @@ async fn run(
         ));
     }
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"stdin":stdin,"entrypoint":question["entrypoint"].as_str().unwrap_or("Main"),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }
@@ -2558,6 +2631,7 @@ struct CodeImport {
 }
 
 fn append_imported_files(
+    lang: Language,
     policy: &crate::security::Policy,
     role: &str,
     name: &str,
@@ -2577,11 +2651,11 @@ fn append_imported_files(
             let file = archive
                 .by_index(index)
                 .map_err(|_| bad("ZIP 文件读取失败"))?;
-            if file.is_dir() || !file.name().ends_with(".java") {
+            if file.is_dir() || !file.name().ends_with(lang.ext()) {
                 continue;
             }
             if files.len() >= 50 {
-                return Err(bad("Java 文件数量过多"));
+                return Err(bad("源文件数量过多"));
             }
             let name = file.name().to_string();
             let remaining = MAX_JAVA_SOURCE_BYTES - *total;
@@ -2598,9 +2672,9 @@ fn append_imported_files(
                 String::from_utf8(content).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
             files.push(json!({"name":name,"content":content}));
         }
-    } else if name.ends_with(".java") {
+    } else if name.ends_with(lang.ext()) {
         if files.len() >= 50 {
-            return Err(bad("Java 文件数量过多"));
+            return Err(bad("源文件数量过多"));
         }
         if bytes.len() > MAX_JAVA_SOURCE_BYTES - *total {
             return Err(bad("代码总长度不能超过 2 MiB"));
@@ -2610,7 +2684,7 @@ fn append_imported_files(
             String::from_utf8(bytes.to_vec()).map_err(|_| bad("源文件必须使用 UTF-8 编码"))?;
         files.push(json!({"name":name,"content":content}));
     } else {
-        return Err(bad("请选择 Java 源文件或 ZIP"));
+        return Err(bad("请选择与题目语言相符的源文件或 ZIP"));
     }
     Ok(())
 }
@@ -2671,15 +2745,16 @@ async fn import_code(
         let bytes = field.bytes().await.map_err(|_| bad("代码文件读取失败"))?;
         let policy = policy.clone();
         let role = user.platform_role.clone();
+        let lang = Language::of(question)?;
         (files, total) = tokio::task::spawn_blocking(move || -> Result<_> {
-            append_imported_files(&policy, &role, &name, bytes, &mut files, &mut total)?;
+            append_imported_files(lang, &policy, &role, &name, bytes, &mut files, &mut total)?;
             Ok((files, total))
         })
         .await
         .map_err(anyhow::Error::from)??;
     }
     let files = json!(files);
-    validate_files(&files)?;
+    validate_language_files(&files, Language::of(question)?)?;
     // Recheck permissions after reading and decompressing the uploaded source files.
     let mut tx = app.db.begin().await?;
     let (required, block_import) =
@@ -2749,6 +2824,7 @@ mod import_performance_tests {
         let mut total = 0;
         let source = vec![b'a'; MAX_JAVA_SOURCE_BYTES - 3];
         append_imported_files(
+            Language::Java,
             &policy,
             "student",
             "A.java",
@@ -2758,6 +2834,7 @@ mod import_performance_tests {
         )
         .unwrap();
         append_imported_files(
+            Language::Java,
             &policy,
             "student",
             "sources.zip",
@@ -2770,6 +2847,7 @@ mod import_performance_tests {
         assert_eq!(files.len(), 2);
         assert_eq!(files[1]["content"], "abc");
         let error = append_imported_files(
+            Language::Java,
             &policy,
             "student",
             "overflow.zip",
@@ -2790,6 +2868,7 @@ mod import_performance_tests {
         let mut total = 0;
         assert!(
             append_imported_files(
+                Language::Java,
                 &policy,
                 "student",
                 "sources.zip",

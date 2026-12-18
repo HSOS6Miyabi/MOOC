@@ -1,6 +1,9 @@
 import {memo,useLayoutEffect,useRef} from 'react';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import 'monaco-editor/esm/vs/basic-languages/java/java.contribution';
+import 'monaco-editor/esm/vs/basic-languages/kotlin/kotlin.contribution';
+import 'monaco-editor/esm/vs/basic-languages/python/python.contribution';
+
 import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController';
 import 'monaco-editor/esm/vs/editor/contrib/folding/browser/folding';
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching';
@@ -9,14 +12,14 @@ import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController';
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import type {EngineProps} from './CodeEditor';
-import {javaCompletions} from './javaCompletions';
+import {sourceCompletions} from './javaCompletions';
 
 const kinds=monaco.languages.CompletionItemKind;
 const javaKinds={keyword:kinds.Keyword,class:kinds.Class,method:kinds.Method,property:kinds.Property,constant:kinds.Constant};
-monaco.languages.registerCompletionItemProvider('java',{
+for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerCompletionItemProvider(lang,{
  triggerCharacters:['.'],
  provideCompletionItems(model,{lineNumber,column}){
-  const result=javaCompletions(model.getLineContent(lineNumber),column-1,true);
+  const result=sourceCompletions(lang,model.getLineContent(lineNumber),column-1,true);
   if(!result)return {suggestions:[]};
   const range={startLineNumber:lineNumber,endLineNumber:lineNumber,startColumn:result.from+1,endColumn:result.to+1};
   return {suggestions:result.options.map(({label,kind})=>({label,insertText:label,kind:javaKinds[kind],range}))};

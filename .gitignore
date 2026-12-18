@@ -14,3 +14,9 @@
 *.log
 *.tsbuildinfo
 /frontend/tests/results/
+
+# Disposable, externally verified runtime archives, wheels, and unpacked tools
+/.runtime-staging/
+
+__pycache__/
+*.pyc

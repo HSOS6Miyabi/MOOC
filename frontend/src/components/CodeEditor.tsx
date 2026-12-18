@@ -17,7 +17,7 @@ export type CodeEditorProps={
  height?:number;
  label?:string;
  documentKey?:string;
- language?:'java'|'plaintext';
+ language?:'java'|'plaintext'|'python'|'kotlin';
 };
 export type EngineProps=CodeEditorProps&{commands:RefObject<EditorCommands|null>};
 

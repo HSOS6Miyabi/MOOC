@@ -1,0 +1,205 @@
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+
+import time
+import tempfile
+import traceback
+
+jdk = Path(os.environ["JAVA_HOME"])
+runtime_root=Path(r"C:\SmartCourseRuntime")
+pyexe=runtime_root/"python/python.exe"
+kthome=runtime_root/"kotlinc"
+KT_LIB=str(kthome/"lib/kotlin-stdlib.jar")
+
+
+def system(*args):
+    subprocess.run(args, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=15)
+
+
+def bootstrap():
+    global request, work, sandbox, groups, root
+    request = json.load(sys.stdin.buffer)
+    root = Path(tempfile.mkdtemp(prefix="ScJudge", dir="C:\\"))
+    os.chdir(root)
+    system("icacls", str(root), "/inheritance:r", "/grant:r",
+           "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
+    Path("sandbox.exe").write_bytes(base64.b64decode(request.pop("sandbox.exe")))
+    Path("controller.py").write_bytes(base64.b64decode(request.pop("controller.py")))
+    work = root / "work"
+    sandbox = root / "sandbox.exe"
+    groups = {"student": [], "tests": []}
+    setup()
+    request["groups"] = groups
+    Path("request.json").write_text(json.dumps(request), encoding="utf8")
+    for path in ("request.json", "controller.py", "sandbox.exe"):
+        system("icacls", path, "/grant", "ScStudent:RX")
+    Path("private").mkdir()
+    system("icacls", "private", "/grant", "ScStudent:(OI)(CI)M")
+    task = root.name
+    for _ in range(50):
+        probe = subprocess.run(["tasklist", "/fi", "IMAGENAME eq explorer.exe", "/nh"],capture_output=True)
+        if b"explorer.exe" in probe.stdout.lower():
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("No interactive Windows desktop")
+    action = f'{sys.executable} -I {root}\\controller.py'
+    system("schtasks", "/create", "/tn", task, "/sc", "ONCE", "/st", "00:00", "/it", "/ru", "ScStudent", "/tr", action)
+    system("schtasks", "/run", "/tn", task)
+    for _ in range(420):
+        if Path("private/result.json").is_file():
+            print(Path("private/result.json").read_text("utf8"))
+            return
+        time.sleep(0.25)
+    raise TimeoutError("Controller timeout")
+
+
+def selected_jdk():
+    target=request.get("jdk_target",21)
+    if target not in (21,25) or (request["args"][0]=="junit" and target!=21): raise ValueError("Unsupported JVM target")
+    return runtime_root/"jdk25" if target==25 else Path(os.environ["JAVA_HOME"])
+
+def setup():
+    sid = "*" + subprocess.check_output([sandbox, "sid"], text=True).strip()
+    compiler = "*" + subprocess.check_output([sandbox, "compiler-sid"], text=True).strip()
+    system("icacls", "C:\\", "/grant", sid+":(RX)", compiler+":(RX)")
+    system("icacls", str(root), "/grant", "ScStudent:RX", sid+":RX", compiler+":RX")
+    work.mkdir()
+    system("icacls", str(work), "/grant", "ScStudent:(OI)(CI)RX", sid+":(OI)(CI)RX", compiler+":(OI)(CI)RX")
+    if request["language"] in ("kotlin","python") or request.get("jdk_target")==25:
+        system("icacls", str(runtime_root), "/grant", sid+":(OI)(CI)RX",compiler+":(OI)(CI)RX")
+    for exe in (selected_jdk()/"bin/java.exe",selected_jdk()/"bin/javac.exe",pyexe):
+        system("netsh", "advfirewall", "firewall", "add", "rule", "name=SmartCourse-"+exe.stem,
+               "dir=out", "action=block", "profile=any", "program="+str(exe))
+    for part in ("temp", "classes/student", "classes/tests"):
+        path = work / part
+        path.mkdir(parents=True)
+        system("icacls", str(path), "/grant", "ScStudent:(OI)(CI)M", compiler+":(OI)(CI)M",
+               *([sid+":(OI)(CI)M"] if part == "temp" else []),
+               "/setintegritylevel", "(OI)(CI)L")
+    for name in ("junit.jar", "runner.jar"):
+        (work/name).write_bytes(base64.b64decode(request.pop(name)))
+    for item in request["files"]:
+        parts = item["name"].split("/")
+        if (len(parts) < 2 or parts[0] not in groups or not parts[-1].endswith({"java":".java","kotlin":".kt","python":".py"}[request["language"]])
+                or any(not re.fullmatch(r"[\w.$-]+", s) or s.endswith(".") or os.path.isreserved(s) for s in parts)):
+            raise ValueError("Invalid source path")
+        source = Path(*parts)
+        (work/source).parent.mkdir(exist_ok=True, parents=True)
+        with (work/source).open("x", encoding="utf-8") as out:
+            out.write(item["content"])
+        groups[parts[0]].append(str(source))
+
+
+def execute(cmd, data, timeout, compiler=False):
+    compile_stage = compiler or cmd[0] == "javac"
+    cpu = 30000 if compile_stage else min(30000, max(1, int(request.get("run_cpu_time", timeout*1000))))
+    memory = 1024**3 if compile_stage else min(2*1024**3, max(1, int(request["run_memory_limit"])))
+    cmd[0] = str(pyexe if cmd[0]=="python" else selected_jdk() / "bin" / (cmd[0]+".exe"))
+    wrapped = [sandbox, cmd[0], str(cpu), str(memory), subprocess.list2cmdline(cmd)] + (["compile"] if compiler else [])
+    proc = subprocess.Popen(wrapped, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    buffers = [bytearray(), bytearray()]
+
+    def drain(pipe, target):
+        while block := pipe.read1(8192):
+            target.extend(block[:65536-len(target)])
+
+    def feed():
+        try:
+            proc.stdin.write(data.encode())
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    readers = [threading.Thread(target=drain, args=(pipe, buf), daemon=True)
+               for pipe, buf in zip((proc.stdout, proc.stderr), buffers)]
+    for thread in readers:
+        thread.start()
+    threading.Thread(target=feed, daemon=True).start()
+    signal = None
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        signal = "SIGKILL"
+        proc.kill()
+        proc.wait()
+    for thread in readers:
+        thread.join(0.3)
+    if proc.returncode == 240 and buffers[1].startswith(b"Sandbox:"):
+        raise RuntimeError(buffers[1].decode()[:150])
+    if proc.returncode in (0xC0000044, 0xC0000017, 0xC0000007, 0xC000012D, 0xC000013A):
+        signal = "SIGKILL"
+    return dict(code=proc.returncode, signal=signal, stdout=buffers[0].decode("utf8", "replace"),
+                stderr=buffers[1].decode("utf8", "replace"))
+
+
+def judge():
+    result = {}
+    language=request["language"]
+    if language=="python":
+        mode,_,entry=request["args"]
+        if mode!="stdin" or not re.fullmatch(r"(?:[\w]+/)*[\w]+\.py",entry) or str(Path("student")/entry) not in groups["student"]: raise ValueError("Invalid Python entry")
+        # -I and the pinned ._pth ignore inherited module paths. Never pip install during execution.
+        loader="import runpy,sys,pathlib;s=pathlib.Path('student').resolve();sys.path.extend([str(s),str(s/'__smartcourse_dependencies'),str((s/sys.argv[1]).parent)]);sys.argv=sys.argv[1:];runpy.run_path(str(s/sys.argv[0]),run_name='__main__')"
+        result["run"]=execute(["python","-I","-B","-X","utf8","-c",loader,entry],request.get("stdin",""),min(32,request["run_timeout"]/1000))
+        return result
+    for group, sources in groups.items():
+        target = Path("classes") / group
+        if not sources:
+            continue
+        cp = "junit.jar" if group == "student" else "classes/student;junit.jar"
+        if language=="kotlin":
+            stage=execute(["java","-Xmx384m","-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+str(work/"temp"),"-cp",str(kthome/"lib/*"),"org.jetbrains.kotlin.cli.jvm.K2JVMCompiler","-kotlin-home",str(kthome),"-jvm-target",str(request.get("jdk_target",21)),"-no-reflect","-cp",cp+";"+KT_LIB,"-d",str(target),*sources],"",28,compiler=True)
+        else:
+            stage = execute(["javac", "-J-Xmx256m", "-J-Dfile.encoding=UTF-8", "-proc:none",
+                         "-encoding", "UTF-8", "-cp", cp, "-d", str(target), *sources], "", 28)
+        result["compile"] = stage
+        if stage["code"] or stage["signal"]:
+            return result
+    for f in (work/"classes/tests").rglob("*.class"):
+        if (work/"classes/student" / f.relative_to(work/"classes/tests")).exists():
+            result["compile"].update(code=1, stderr="Student and teacher test classes must have distinct names")
+            return result
+    mode, heap, *names = request["args"]
+    if mode not in ("stdin", "junit") or not names or not all(re.fullmatch(r"[\w.$]+", n) for n in names):
+        raise ValueError("Unsupported Java entry point")
+    cmd = ["java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+           "-Djava.awt.headless=false", "-Dsun.java2d.d3d=false", "-Dsun.java2d.noddraw=true", "-XX:ActiveProcessorCount=2", "-Xss512k",
+           "-Xmx%dm" % min(1536, max(16, int(heap))), "-XX:-UsePerfData"]
+    if mode == "junit":
+        cmd += ["-Djava.security.manager=allow", "-cp", "runner.jar;junit.jar"+(";"+KT_LIB if language=="kotlin" else ""), "WindowsJUnit"]
+    else:
+        cmd += ["-cp", "classes/student;junit.jar"+(";"+KT_LIB if language=="kotlin" else "")]
+    result["run"] = execute(cmd + names, request.get("stdin", ""), min(32, request["run_timeout"]/1000))
+    png = Path("capture.png")
+    if png.is_file() and 0 < png.stat().st_size <= 12 * 1024 * 1024:
+        with png.open("rb") as stream:
+            result["run"]["window_png"] = base64.b64encode(stream.read(12 * 1024 * 1024)).decode()
+    return result
+
+
+try:
+    if not globals().get("__file__"):
+        bootstrap()
+        sys.exit(0)
+    root = Path(__file__).resolve().parent
+    os.chdir(root / "private")
+    sandbox = root / "sandbox.exe"
+    work = root / "work"
+    os.environ["SC_WORK"] = str(work)
+    request = json.loads((root / "request.json").read_text("utf8"))
+    groups = request.pop("groups")
+    output = judge()
+except Exception:
+    if not globals().get("__file__"):
+        raise
+    output = {"internal_error": traceback.format_exc(limit=4)[-800:]}
+Path("result.tmp").write_text(json.dumps(output, ensure_ascii=True), "utf8")
+Path("result.tmp").rename("result.json")

@@ -10,9 +10,11 @@ import '../src/style.css';
 const initial='public class Main {\n    public static void main(String[] args) {\n        System.out.println(42);\n    }\n}\n';
 
 function EditorTest(){
- const [value,setValue]=useState(initial);
+ const raw=new URLSearchParams(location.search).get('lang');
+ const language=raw==='kotlin'||raw==='python'?raw:'java';
+ const [value,setValue]=useState(language==='java'?initial:'');
  return <main style={{maxWidth:1000,margin:'16px auto',padding:'0 12px'}}>
-  <CodeEditor value={value} onChange={setValue}/>
+  <CodeEditor language={language} value={value} onChange={setValue}/>
   <pre data-testid="document-value" style={{whiteSpace:'pre-wrap'}}>{value}</pre>
  </main>;
 }

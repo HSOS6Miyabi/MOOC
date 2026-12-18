@@ -1,4 +1,5 @@
 use crate::{App, assessment};
+use assessment::Language;
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
@@ -30,16 +31,16 @@ pub async fn available(app: &App) -> bool {
     false
 }
 
-fn files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
-    assessment::validate_files(value).map_err(|e| anyhow::anyhow!(e.1))?;
+fn files(value: &Value, prefix: &str, lang: Language) -> anyhow::Result<Vec<Value>> {
+    assessment::validate_language_files(value, lang).map_err(|e| anyhow::anyhow!(e.1))?;
     Ok(value.as_array().unwrap().iter().map(|file|json!({"name":format!("{prefix}/{}",file["name"].as_str().unwrap()),"content":file["content"].as_str().unwrap().trim_start_matches('\u{feff}')})).collect())
 }
 
-fn optional_files(value: &Value, prefix: &str) -> anyhow::Result<Vec<Value>> {
+fn optional_files(value: &Value, prefix: &str, lang: Language) -> anyhow::Result<Vec<Value>> {
     if value.as_array().is_some_and(Vec::is_empty) || value.is_null() {
         Ok(Vec::new())
     } else {
-        files(value, prefix)
+        files(value, prefix, lang)
     }
 }
 
@@ -150,6 +151,8 @@ fn validate_response(value: Value) -> anyhow::Result<Value> {
 
 async fn execute(
     app: &App,
+    lang: Language,
+    jdk_target: i64,
     source: Vec<Value>,
     args: Vec<String>,
     stdin: &str,
@@ -162,7 +165,13 @@ async fn execute(
     let base = config.text("PISTON_URL");
     anyhow::ensure!(!base.is_empty(), "尚未配置判题服务");
     let version = config.text("JAVA_RUNTIME_VERSION");
-    let request = json!({"language":"java","version":version,"files":source,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
+    let version = match lang {
+        Language::Java if jdk_target == 25 => "25.0.5.1+2".into(),
+        Language::Java => version,
+        Language::Kotlin => "2.5.0".into(),
+        Language::Python => "3.15.3".into(),
+    };
+    let request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
     let response = app
         .http
         .post(format!("{}/api/v2/execute", base.trim_end_matches('/')))
@@ -234,17 +243,22 @@ fn junit_summary(result: &Value) -> anyhow::Result<Value> {
 }
 
 pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
-    let mut source = files(&payload["files"], "student")?;
+    let lang = Language::of(payload).map_err(|e| anyhow::anyhow!(e.1))?;
+    let target = assessment::jdk_target(payload).map_err(|e| anyhow::anyhow!(e.1))?;
+    let mut source = files(&payload["files"], "student", lang)?;
     source.extend(optional_files(
         &payload["dependencies"],
         "student/__smartcourse_dependencies",
+        lang,
     )?);
-    let entry = payload["entrypoint"].as_str().unwrap_or("Main");
-    anyhow::ensure!(assessment::java_identifier(entry), "invalid entrypoint");
+    let entry = payload["entrypoint"].as_str().unwrap_or(lang.entry());
+    anyhow::ensure!(lang.valid_entry(entry), "invalid entrypoint");
     let memory = payload["memory_limit_mb"].as_i64().unwrap_or(512);
     let time = payload["time_limit_ms"].as_i64().unwrap_or(3000);
     let value = execute(
         app,
+        lang,
+        target,
         source,
         vec![
             "stdin".into(),
@@ -268,10 +282,13 @@ fn current_judge_entry(grading: &Value, key: &str, job: Uuid) -> bool {
 }
 
 pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::Result<Value> {
-    let mut sources = files(&answer["files"], "student")?;
+    let lang = Language::of(question).map_err(|e| anyhow::anyhow!(e.1))?;
+    let target = assessment::jdk_target(question).map_err(|e| anyhow::anyhow!(e.1))?;
+    let mut sources = files(&answer["files"], "student", lang)?;
     sources.extend(optional_files(
         &question["dependencies"],
         "student/__smartcourse_dependencies",
+        lang,
     )?);
     let time = question["time_limit_ms"].as_i64().unwrap_or(3000);
     let memory = question["memory_limit_mb"].as_i64().unwrap_or(512);
@@ -280,7 +297,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
     let mut screenshot = None;
     let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
         let mut junit_sources = sources;
-        junit_sources.extend(files(&question["junit"], "tests")?);
+        junit_sources.extend(files(&question["junit"], "tests", lang)?);
         let classes = question["junit_classes"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("missing JUnit classes"))?
@@ -307,6 +324,8 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                     total += weight;
                     let result = execute(
                         app,
+                        lang,
+                        target,
                         junit_sources.clone(),
                         vec!["junit".into(), heap.clone(), (*name).into()],
                         "",
@@ -344,7 +363,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
             for name in &classes {
                 args.push((*name).into());
             }
-            let result = execute(app, junit_sources, args, "", time, memory).await?;
+            let result = execute(app, lang, target, junit_sources, args, "", time, memory).await?;
             screenshot = window_png(&result).map(str::to_owned);
             if let Some(status) = failure(&result) {
                 (0.0, status, json!({"status":status}))
@@ -376,11 +395,16 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
             total += weight;
             let result = execute(
                 app,
+                lang,
+                target,
                 sources.clone(),
                 vec![
                     "stdin".into(),
                     heap.clone(),
-                    question["entrypoint"].as_str().unwrap_or("Main").into(),
+                    question["entrypoint"]
+                        .as_str()
+                        .unwrap_or(lang.entry())
+                        .into(),
                 ],
                 test["input"].as_str().unwrap_or(""),
                 time,

@@ -37,3 +37,15 @@ export function javaCompletions(line:string,cursor:number,explicit:boolean){
   .filter(({label})=>label.toLowerCase().startsWith(prefix.toLowerCase()));
  return options.length?{from,to:cursor+after.length,options}:null;
 }
+
+export function sourceCompletions(language:'java'|'kotlin'|'python',line:string,pos:number,explicit:boolean){
+ if(language==='java')return javaCompletions(line,pos,explicit);
+ const before=line.slice(0,pos);
+ if(/["']/.test(before)|| (language==='python'?before.includes('#'):before.includes('//')))return null;
+ const prefix=before.match(/[\w]+$/)?.[0]??'',from=pos-prefix.length;
+ if(!prefix&&!explicit)return null;
+ const receiver=before.slice(0,from).match(/([\w.]+)\.$/)?.[1];
+ const words=language==='python'?(receiver==='np'?'array arange asarray concatenate linspace mean reshape sum zeros':receiver==='math'?'ceil floor sqrt gcd':receiver?'':'and as assert async await break class continue def elif else except False finally for from if import in is lambda None not or pass raise return True try while with yield abs enumerate input int len list map print range sorted str sum zip'):(receiver==='System.out'?'print println':receiver?'':'as break class continue data else false for fun if import in interface is null object package private return true val var when while arrayOf listOf mutableListOf print println readln repeat');
+ const options=entries('keyword',words).filter(x=>x.label&&x.label.startsWith(prefix));
+ return options.length?{from,to:pos+(line.slice(pos).match(/^\w+/)?.[0].length??0),options}:null;
+}

@@ -1,0 +1,203 @@
+import base64
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+IMAGE = Path("/home/kenvix/mooc-java/windows.qcow2")
+BUNDLE = Path(__file__).resolve().parent
+from pool import WarmPool, UncleanGuest
+RUNTIMES = {"java":("21.0.0","25.0.5.1+2"),"kotlin":("2.5.0",),"python":("3.15.3",)}
+POOL = None
+BOOT_LOCK=threading.Lock()
+SSH = ["ssh", "-i", "state/windows-key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+       "-o", "UserKnownHostsFile=state/guest_known_hosts", "-o", "HostKeyAlias=smartcourse-guest", "-o", "StrictHostKeyChecking=yes",
+       "-o", "ConnectTimeout=3", "-o", "LogLevel=ERROR"]
+
+
+def junit_receipt(events):
+    lines = events.splitlines()
+    if not lines or lines[0] != "BEGIN" or lines[-1] != "END":
+        raise ValueError("Missing test plan")
+    states = {}
+    for line in lines[1:-1]:
+        event, number = line.split()
+        test = int(number)
+        if event == "TEST" and test == len(states)+1:
+            states[test] = "TEST"
+        elif event in ("START", "SKIP") and states.get(test) == "TEST":
+            states[test] = event
+        elif event in ("SUCCESSFUL", "FAILED", "ABORTED") and states.get(test) == "START":
+            states[test] = event
+        else:
+            raise ValueError("Inconsistent test event")
+    values = list(states.values())
+    started = len(values)-values.count("SKIP")
+    if not started or "START" in values or "TEST" in values:
+        raise ValueError("Incomplete test events")
+    counts = dict(found=len(values), started=started, passed=values.count("SUCCESSFUL"),
+                  failed=values.count("FAILED"), skipped=values.count("SKIP"),
+                  aborted=values.count("ABORTED"), protocol=2)
+    return "SMARTCOURSE_JUNIT_RESULT " + json.dumps(counts, separators=(",", ":")) + "\n"
+
+
+def validate_result(request, result):
+    if "internal_error" in result:
+        raise RuntimeError("Windows controller failed")
+    run = result.get("run")
+    if request["args"][0] == "junit" and run and run["code"] == 0 and not run["signal"]:
+        try:
+            run["stdout"] = junit_receipt(run["stdout"])
+        except (ValueError, TypeError, KeyError):
+            run.update(code=1, stdout="", stderr="Incomplete JUnit execution")
+    return result
+
+
+def retire(guest):
+    vm,disk,_ = guest
+    if vm is not None:
+        if vm.poll() is None: vm.terminate()
+        try: vm.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            vm.kill();vm.wait(timeout=8)
+    disk.unlink(missing_ok=True)
+
+def boot(slot):
+    disk = Path("state") / (uuid.uuid4().hex + ".qcow2")
+    port=int(os.environ.get("JUDGE_GUEST_PORT_BASE","24000"))+slot
+    ssh = SSH + ["-p", str(port), "Administrator@127.0.0.1"]
+    vm = None
+    start = time.monotonic()
+    try:
+        # Recheck resource headroom under lock until the previous guest has actually allocated RAM.
+        with BOOT_LOCK:
+            available=int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")))*1024
+            if available < (8+int(os.getenv("JUDGE_HOST_RESERVE_GIB","4")))*1024**3: raise RuntimeError("host memory headroom")
+            import shutil
+            if shutil.disk_usage("state").free < int(os.getenv("JUDGE_MIN_FREE_GIB","24"))*1024**3: raise RuntimeError("host storage headroom")
+            return _boot_locked(slot,disk,port,ssh,time.monotonic())
+    except Exception: raise
+
+def _boot_locked(slot,disk,port,ssh,start):
+    vm=None
+    try:
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                        "-b", str(IMAGE), str(disk)], check=True)
+        if not IMAGE.with_suffix(".ready").is_file():
+            raise RuntimeError("Template under maintenance")
+        vm = subprocess.Popen(["qemu-system-x86_64", "-name", f"mooc-judge-{slot}", "-enable-kvm",
+           "-cpu", "host", "-smp", "4", "-m", "8G", "-mem-prealloc", "-machine", "q35",
+           "-device", "ich9-ahci,id=sata", "-drive", f"file={disk},format=qcow2,if=none,id=osdisk",
+           "-device", "ide-hd,drive=osdisk,bus=sata.0", "-netdev",
+           f"user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:{port}-:22",
+           "-device", "e1000,netdev=net0", "-display", "none", "-monitor", "none",
+           "-no-reboot"], stdin=subprocess.DEVNULL)
+        while time.monotonic() - start < 60 and vm.poll() is None:
+            time.sleep(2)
+            try:
+                ready = subprocess.run(ssh + ["python --version"], timeout=6, capture_output=True)
+                if ready.returncode == 0 and b"Python 3" in ready.stdout:
+                    break
+            except subprocess.TimeoutExpired:
+                continue
+        else:
+            raise RuntimeError("Windows startup failed")
+        # An old Java-only template must not be advertised as multilingual.
+        probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\python\\python.exe -I C:\\SmartCourseRuntime\\smoke-python.py'],capture_output=True,timeout=35)
+        if probe.returncode or b"science imports and operations passed" not in probe.stdout: raise RuntimeError("Python snapshot probe failed")
+        probe=subprocess.run(ssh + ['C:\\SmartCourseRuntime\\kotlinc\\bin\\kotlinc.bat -version'],capture_output=True,timeout=20)
+        if probe.returncode or b"kotlinc-jvm 2.5.0" not in probe.stdout+probe.stderr: raise RuntimeError("Kotlin snapshot probe failed")
+        probe=subprocess.run(ssh+[r'C:\SmartCourseRuntime\jdk25\bin\java.exe -version'],capture_output=True,timeout=10)
+        if probe.returncode or b"25.0.5.1" not in probe.stdout+probe.stderr: raise RuntimeError("JDK25 snapshot probe failed")
+        return vm,disk,ssh
+    except Exception:
+        try: retire((vm,disk,ssh))
+        except Exception as exc: raise UncleanGuest("boot cleanup failed") from exc
+        raise
+
+def run_job(request, guest):
+        vm,disk,ssh = guest
+        if vm.poll() is not None: raise RuntimeError("guest exited")
+        start=time.monotonic()
+        for name in ("runner.jar", "junit.jar", "sandbox.exe"):
+            request[name] = base64.b64encode((BUNDLE/name).read_bytes()).decode()
+        controller = base64.b64encode((BUNDLE/"guest.py").read_bytes())
+        request["controller.py"] = controller.decode()
+        payload = controller + b"\n" + json.dumps(request).encode()
+        command = 'python -I -c "import sys,base64;exec(base64.b64decode(sys.stdin.buffer.readline()))"'
+        proc = subprocess.Popen(ssh + [command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+        try:
+            def send():
+                try:
+                    with proc.stdin:
+                        proc.stdin.write(payload)
+                except OSError:
+                    pass
+            threading.Thread(target=send,daemon=True).start()
+            timer = threading.Timer(max(1, 113 - (time.monotonic()-start)), proc.kill)
+            timer.start()
+            try:
+                data = proc.stdout.read(18*1024*1024+1)
+                if len(data) > 18*1024*1024 or proc.wait(timeout=3):
+                    raise RuntimeError("Guest command failed")
+                return validate_result(request, json.loads(data))
+            finally:
+                timer.cancel()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def respond(self, status, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/pool/status": return self.respond(200, POOL.snapshot())
+        if self.path != "/api/v2/runtimes":
+            return self.respond(404, {})
+        available = POOL is not None and any(POOL.snapshot()[k] for k in ("ready","busy","resetting"))
+        self.respond(200, [{"language":k,"version":v} for k,versions in RUNTIMES.items() for v in versions] if available else [])
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", 0))
+        if self.path != "/api/v2/execute" or not 0 < size <= 8*1024*1024:
+            return self.respond(400, {})
+        req = json.loads(self.rfile.read(size))
+        if req.get("language") not in RUNTIMES or req.get("version") not in RUNTIMES[req["language"]]:
+            return self.respond(400, {})
+        target=req.get("jdk_target",21)
+        if (target not in (21,25) or not isinstance(req.get("args"),list) or not req["args"]
+            or (req["args"][0]=="junit" and (target!=21 or req["language"]=="python"))
+            or (req["language"]=="java" and (req["version"]=="21.0.0")!=(target==21))):
+            return self.respond(400,{})
+        try: slot,guest=POOL.checkout(3)
+        except TimeoutError:
+            return self.respond(503, {})
+        try:
+            try: result=run_job(req,guest)
+            finally: POOL.release(slot)
+            self.respond(200,result)
+        except Exception as error:
+            print("Execution failed:", type(error).__name__, flush=True)
+            self.respond(502, {})
+
+
+if __name__ == "__main__":
+    import fcntl
+    guard=open("state/pool.lock","a")
+    fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    POOL=WarmPool(boot,retire,int(os.getenv("JUDGE_MAX_VMS","6")),int(os.getenv("JUDGE_BASE_VMS","4")),int(os.getenv("JUDGE_SCALE_AT","2")))
+    ThreadingHTTPServer(("127.0.0.1", int(os.getenv("JUDGE_PORT","21921"))), Handler).serve_forever()

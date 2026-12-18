@@ -11,9 +11,18 @@ importers:
       '@codemirror/lang-java':
         specifier: ^6.0.1
         version: 6.0.2
+      '@codemirror/lang-python':
+        specifier: 6.2.1
+        version: 6.2.1
+      '@codemirror/language':
+        specifier: 6.13.1
+        version: 6.13.1
       '@codemirror/language-data':
         specifier: 6.5.2
         version: 6.5.2
+      '@codemirror/legacy-modes':
+        specifier: 6.5.5
+        version: 6.5.5
       '@ffmpeg/core-mt':
         specifier: 0.12.10
         version: 0.12.10
