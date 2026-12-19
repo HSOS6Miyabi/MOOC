@@ -137,12 +137,16 @@ async function main() {
       await ai.getByRole('button', { name: '关闭 AI' }).click();
       await openClass(student);
       await student.locator('.class-card').filter({ hasText: names.collectionName }).click();
-      const learningSaved = student.waitForResponse(response =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname.startsWith('/api/v1/classes/' + ids.classId + '/items/') &&
-        new URL(response.url()).pathname.endsWith('/learning') && response.ok());
-      await student.getByRole('button', { name: names.lessonName, exact: true }).click();
-      const learningResponse = await learningSaved;
+      const lessonButton = student.getByRole('navigation', { name: '课程章节', exact: true })
+        .getByRole('button').filter({ has: student.getByText(names.lessonName, { exact: true }) });
+      await lessonButton.waitFor({ state: 'visible' });
+      const [learningResponse] = await Promise.all([
+        student.waitForResponse(response =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname === '/api/v1/classes/' + ids.classId + '/items/' + ids.itemId + '/learning'),
+        lessonButton.click()
+      ]);
+      assert.ok(learningResponse.ok(), 'Saving a browser compatibility learning event must succeed: HTTP ' + learningResponse.status());
       assert.match(learningResponse.request().postDataJSON().event_id,
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       if (target.name === 'desktop-chromium') {
@@ -177,7 +181,7 @@ async function main() {
             const bounds = toolbar.getBoundingClientRect();
             const controls = Array.from(toolbar.querySelectorAll('button,input,select'));
             const buttons = toolbar.querySelectorAll('.pdf-pagination button');
-            return bounds.width > 0 && controls.length === 4 &&
+            return bounds.width > 0 && controls.length === 7 && toolbar.querySelectorAll('.pdf-zoom-controls button,.pdf-zoom-controls select').length === 4 &&
               controls.every(control => {
                 const rect = control.getBoundingClientRect();
                 return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
