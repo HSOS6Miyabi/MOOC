@@ -259,6 +259,285 @@ pub async fn finish(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum AssistantUsageCancellation {
+    Disconnected,
+    Shutdown,
+}
+
+impl AssistantUsageCancellation {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Disconnected => "client_disconnected",
+            Self::Shutdown => "service_shutdown",
+        }
+    }
+}
+
+/// Finalize reservations only for a cancelled SSE request's server-owned context.
+/// Unknown billed tokens remain unknown and continue to use the original reservation.
+pub(crate) async fn settle_cancelled_assistant_usage(
+    app: &App,
+    context: &Context,
+    reason: AssistantUsageCancellation,
+) -> Result<u64> {
+    settle_cancelled_usage_in(&app.db, context, reason).await
+}
+
+async fn settle_cancelled_usage_in(
+    db: &sqlx::PgPool,
+    context: &Context,
+    reason: AssistantUsageCancellation,
+) -> Result<u64> {
+    let (Some(user), Some(class), None) = (context.user, context.class, context.job) else {
+        return Err(crate::domain::forbidden());
+    };
+    if context.feature != "assistant" {
+        return Err(crate::domain::forbidden());
+    }
+
+    let settle = async {
+        let mut tx = db.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout = '750ms'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SET LOCAL statement_timeout = '1250ms'")
+            .execute(&mut *tx)
+            .await?;
+        // Order cleanup behind any reserve COMMIT already sent by the cancelled
+        // future. Its transaction otherwise rolls back before releasing the lock.
+        sqlx::query("SELECT pg_advisory_xact_lock(603502831)")
+            .execute(&mut *tx)
+            .await?;
+        let result = sqlx::query(
+            "UPDATE ai_model_usage
+             SET status='failed', error_code=$4, finished_at=clock_timestamp()
+             WHERE request_group=$1 AND user_id=$2 AND class_id=$3
+               AND feature='assistant' AND status='pending'
+               AND job_id IS NULL AND job_lease IS NULL AND job_attempt IS NULL",
+        )
+        .bind(context.group)
+        .bind(user)
+        .bind(class)
+        .bind(reason.code())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(result.rows_affected())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(2), settle)
+        .await
+        .map_err(|_| {
+            Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "AI usage cleanup timed out".into(),
+            )
+        })?
+}
+
+#[cfg(test)]
+mod assistant_usage_cleanup_tests {
+    use super::*;
+    use sqlx::{PgConnection, PgPool};
+    use std::time::Duration;
+
+    struct Usage {
+        user: Uuid,
+        class: Uuid,
+        group: Uuid,
+        status: &'static str,
+        feature: &'static str,
+        worker_attempt: Option<i32>,
+    }
+
+    async fn insert_usage(conn: &mut PgConnection, example: Usage) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO ai_model_usage(id,user_id,class_id,platform_role,feature,provider_name,model,request_group,
+               status,reserved_tokens,input_tokens,output_tokens,total_tokens,error_code,finished_at,job_attempt)
+             VALUES($1,$2,$3,'student',$4,'fixture','synthetic',$5,$6,80,
+               CASE WHEN $6='success' THEN 8 END,CASE WHEN $6='success' THEN 9 END,
+               CASE WHEN $6='success' THEN 17 END,CASE WHEN $6='failed' THEN 'provider_failure' END,
+               CASE WHEN $6<>'pending' THEN now() END,$7)",
+        )
+        .bind(id)
+        .bind(example.user)
+        .bind(example.class)
+        .bind(example.feature)
+        .bind(example.group)
+        .bind(example.status)
+        .bind(example.worker_attempt)
+        .execute(conn)
+        .await
+        .expect("seed synthetic model use");
+        id
+    }
+
+    async fn snapshot(db: &PgPool, id: Uuid) -> Value {
+        sqlx::query_scalar("SELECT to_jsonb(r) FROM ai_model_usage r WHERE id=$1")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .expect("read scoped synthetic use")
+    }
+
+    #[tokio::test]
+    async fn assistant_cancelled_usage_scopes_rows_and_preserves_quota() {
+        let Ok(url) = std::env::var("SMARTCOURSE_AI_CANCEL_TEST_DATABASE_URL") else {
+            eprintln!(
+                "set SMARTCOURSE_AI_CANCEL_TEST_DATABASE_URL to a disposable PostgreSQL instance"
+            );
+            return;
+        };
+        let db = PgPool::connect(&url).await.expect("isolated PostgreSQL");
+        sqlx::migrate!("./migrations")
+            .run(&db)
+            .await
+            .expect("fixture migrations");
+        let [owner, other, class] = std::array::from_fn(|_| Uuid::new_v4());
+        for user in [owner, other] {
+            sqlx::query("INSERT INTO users(id,username,display_name) VALUES($1,$2,'synthetic')")
+                .bind(user)
+                .bind(format!("fixture-{user}"))
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let context = Context::new("assistant", Some(owner), Some(class), vec![]);
+        let example = |user, class, group, status, feature, worker_attempt| Usage {
+            user,
+            class,
+            group,
+            status,
+            feature,
+            worker_attempt,
+        };
+        let mut c = db.acquire().await.unwrap();
+        let target = insert_usage(
+            &mut c,
+            example(owner, class, context.group, "pending", "assistant", None),
+        )
+        .await;
+        let unrelated = [
+            insert_usage(
+                &mut c,
+                example(owner, class, context.group, "success", "assistant", None),
+            )
+            .await,
+            insert_usage(
+                &mut c,
+                example(owner, class, context.group, "failed", "assistant", None),
+            )
+            .await,
+            insert_usage(
+                &mut c,
+                example(other, class, context.group, "pending", "assistant", None),
+            )
+            .await,
+            insert_usage(
+                &mut c,
+                example(
+                    owner,
+                    Uuid::new_v4(),
+                    context.group,
+                    "pending",
+                    "assistant",
+                    None,
+                ),
+            )
+            .await,
+            insert_usage(
+                &mut c,
+                example(owner, class, Uuid::new_v4(), "pending", "assistant", None),
+            )
+            .await,
+            insert_usage(
+                &mut c,
+                example(owner, class, context.group, "pending", "default", None),
+            )
+            .await,
+            insert_usage(
+                &mut c,
+                example(owner, class, context.group, "pending", "assistant", Some(1)),
+            )
+            .await,
+        ];
+        drop(c);
+        let mut before = Vec::new();
+        for id in unrelated {
+            before.push(snapshot(&db, id).await);
+        }
+        let invalid = Context::new("default", Some(owner), Some(class), vec![]);
+        assert!(
+            settle_cancelled_usage_in(&db, &invalid, AssistantUsageCancellation::Disconnected)
+                .await
+                .is_err()
+        );
+
+        // Hold the same reservation transaction lock, then commit its pending
+        // record while cancellation is waiting from a separate connection.
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(603502831)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let late = insert_usage(
+            &mut tx,
+            example(owner, class, context.group, "pending", "assistant", None),
+        )
+        .await;
+        let job = {
+            let db = db.clone();
+            let context = context.clone();
+            tokio::spawn(async move {
+                settle_cancelled_usage_in(&db, &context, AssistantUsageCancellation::Disconnected)
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!job.is_finished());
+        tx.commit().await.unwrap();
+        assert_eq!(job.await.unwrap().unwrap(), 2);
+        for id in [target, late] {
+            let row = snapshot(&db, id).await;
+            assert_eq!(row["status"], "failed");
+            assert_eq!(row["error_code"], "client_disconnected");
+            assert!(row["finished_at"].is_string());
+            assert_eq!(row["reserved_tokens"], 80);
+            for field in [
+                "input_tokens",
+                "output_tokens",
+                "total_tokens",
+                "upstream_status",
+            ] {
+                assert_eq!(row[field], Value::Null);
+            }
+        }
+        for (id, row) in unrelated.into_iter().zip(before) {
+            assert_eq!(snapshot(&db, id).await, row);
+        }
+        assert_eq!(
+            settle_cancelled_usage_in(&db, &context, AssistantUsageCancellation::Shutdown)
+                .await
+                .unwrap(),
+            0
+        );
+        let shutdown = Context::new("assistant", Some(owner), Some(class), vec![]);
+        let mut c = db.acquire().await.unwrap();
+        let id = insert_usage(
+            &mut c,
+            example(owner, class, shutdown.group, "pending", "assistant", None),
+        )
+        .await;
+        assert_eq!(
+            settle_cancelled_usage_in(&db, &shutdown, AssistantUsageCancellation::Shutdown)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(snapshot(&db, id).await["error_code"], "service_shutdown");
+    }
+}
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/admin/ai-management", get(management))
