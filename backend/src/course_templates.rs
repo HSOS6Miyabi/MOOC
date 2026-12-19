@@ -281,7 +281,9 @@ async fn instantiate(
         }
     }
     if include_questions {
-        for question in entries(&snapshot, "questions")? {
+        let questions = entries(&snapshot, "questions")?;
+        crate::assessment::enforce_offered_runtimes(&mut *tx, questions, &[], false).await?;
+        for question in questions {
             let new_id = Uuid::new_v4();
             let mut question = question.clone();
             if let Some(old) = question["id"].as_str() {
@@ -299,6 +301,7 @@ async fn instantiate(
     if include_assessments {
         for assessment in entries(&snapshot, "assessments")? {
             let mut questions = entries(assessment, "questions")?.clone();
+            crate::assessment::enforce_offered_runtimes(&mut *tx, &questions, &[], false).await?;
             for question in &mut questions {
                 let new_id = question["id"]
                     .as_str()

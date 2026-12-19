@@ -748,6 +748,108 @@ async fn exam_access(
     Ok(row)
 }
 
+fn needs_new_runtime(
+    next: &[Value],
+    previous: &[Value],
+    publishing: bool,
+) -> Result<BTreeSet<&'static str>> {
+    let mut required = BTreeSet::new();
+    for question in next.iter().filter(|q| q["type"] == "java") {
+        let key = crate::judging::required_runtime(question)?;
+        // Java 21 is the authoring compatibility baseline. Actual execution
+        // still requires a healthy worker (see judging admission/claim gates).
+        if key == crate::judging::LEGACY_JAVA {
+            continue;
+        }
+        let same_draft_runtime = !publishing
+            && question["id"].as_str().is_some_and(|id| {
+                previous.iter().any(|old| {
+                    old["id"] == id
+                        && old["type"] == "java"
+                        && crate::judging::required_runtime(old).ok() == Some(key)
+                })
+            });
+        if !same_draft_runtime {
+            required.insert(key);
+        }
+    }
+    Ok(required)
+}
+
+pub(crate) async fn enforce_offered_runtimes<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    next: &[Value],
+    previous: &[Value],
+    publishing: bool,
+) -> Result<()> {
+    let required = needs_new_runtime(next, previous, publishing)?;
+    if !required.is_empty() {
+        let available = crate::judging::authoring_options(db).await?;
+        if let Some(unavailable) = required
+            .into_iter()
+            .find(|key| !available.iter().any(|v| v.as_str() == *key))
+        {
+            let name = match unavailable {
+                "java:25" => "Java / JDK 25",
+                "kotlin:21" => "Kotlin / JDK 21",
+                "kotlin:25" => "Kotlin / JDK 25",
+                "python:21" => "Python",
+                _ => unavailable,
+            };
+            return Err(Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "{name} \u{6682}\u{65f6}\u{6ca1}\u{6709}\u{53ef}\u{7528}\u{7684}\u{5224}\u{9898}\u{8282}\u{70b9}\u{3002}\u{8bf7}\u{9009}\u{62e9}\u{53ef}\u{7528}\u{7684}\u{73af}\u{5883}\u{ff0c}\u{6216}\u{7b49}\u{8282}\u{70b9}\u{6062}\u{590d}\u{540e}\u{91cd}\u{8bd5}\u{3002}"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod authoring_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn authoring_gate_keeps_legacy_and_requires_new_advanced_tuple() {
+        let java_21 = json!({"id":"q","type":"java"});
+        let java_25 = json!({"id":"q","type":"java","language":"java","jdk_target":25});
+        let python = json!({"id":"q","type":"java","language":"python"});
+        let open = json!({"id":"open","type":"open"});
+        assert!(
+            needs_new_runtime(&[java_21.clone(), open], &[], true)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            needs_new_runtime(&[java_25.clone(), python], &[java_21], false).unwrap(),
+            BTreeSet::from(["java:25", "python:21"])
+        );
+    }
+
+    #[test]
+    fn historical_draft_runtime_is_not_rewritten_or_inherited_by_a_copy() {
+        let old = json!({"id":"old","type":"java","language":"kotlin","jdk_target":25});
+        let mut edited = old.clone();
+        edited["prompt"] = json!("updated wording");
+        assert!(
+            needs_new_runtime(&[edited.clone()], &[old.clone()], false)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            needs_new_runtime(&[edited.clone()], &[old.clone()], true).unwrap(),
+            BTreeSet::from(["kotlin:25"])
+        );
+        edited["id"] = json!("copy");
+        assert_eq!(
+            needs_new_runtime(&[edited], &[old], false).unwrap(),
+            BTreeSet::from(["kotlin:25"])
+        );
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct BankOptions {
     #[serde(rename = "type")]
@@ -790,7 +892,10 @@ async fn bank(
         .bind(topic)
         .fetch_all(&app.db)
         .await?;
-    Ok(Json(json!({"items":rows})))
+    let offered = crate::judging::authoring_options(&app.db)
+        .await
+        .unwrap_or_default();
+    Ok(Json(json!({"items":rows,"judge_runtimes":offered})))
 }
 async fn bank_create(
     State(app): State<Arc<App>>,
@@ -806,6 +911,7 @@ async fn bank_create(
     }
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
+    enforce_offered_runtimes(&app.db, std::slice::from_ref(&spec), &[], false).await?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
     sqlx::query("INSERT INTO question_bank(id,class_id,spec) VALUES($1,$2,$3)")
         .bind(id)
@@ -829,17 +935,28 @@ async fn bank_update(
     spec["id"] = json!(id);
     validate_question(&mut spec)?;
     normalize_question_attachments(&app, &user, class, &mut spec).await?;
+    let mut tx = app.db.begin().await?;
+    let previous: Value = sqlx::query_scalar(
+        "SELECT spec FROM question_bank WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(class)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(missing())?;
+    enforce_offered_runtimes(&mut *tx, std::slice::from_ref(&spec), &[previous], false).await?;
     let result = sqlx::query(
         "UPDATE question_bank SET spec=$3 WHERE class_id=$1 AND id=$2 AND deleted_at IS NULL",
     )
     .bind(class)
     .bind(id)
     .bind(spec)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
     if result.rows_affected() == 0 {
         return Err(missing());
     }
+    tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }
 async fn bank_delete(
@@ -881,7 +998,15 @@ async fn list(
             value
         })
         .collect();
-    Ok(Json(json!({"items":rows,"can_manage":manager})))
+    let mut response = json!({"items":rows,"can_manage":manager});
+    if manager {
+        response["judge_runtimes"] = json!(
+            crate::judging::authoring_options(&app.db)
+                .await
+                .unwrap_or_default()
+        );
+    }
+    Ok(Json(response))
 }
 
 fn exam_body(body: &mut Value) -> Result<()> {
@@ -944,6 +1069,13 @@ async fn create(
     let user = auth::current(&app, &headers).await?;
     auth::class_access(&app, &user, class, true).await?;
     exam_body(&mut body)?;
+    enforce_offered_runtimes(
+        &app.db,
+        body["questions"].as_array().unwrap(),
+        &[],
+        body["published"].as_bool().unwrap_or(false),
+    )
+    .await?;
     normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO assessments(id,class_id,title,mode,config,questions,published) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(id).bind(class).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&app.db).await?;
@@ -959,11 +1091,13 @@ async fn update(
     let exam = exam_access(&app, &user, id, true).await?;
     let class: Uuid = exam.get("class_id");
     let mut tx = app.db.begin().await?;
-    let locked_exam = sqlx::query("SELECT mode,config FROM assessments WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(missing())?;
+    let locked_exam = sqlx::query(
+        "SELECT mode,config,questions,published,deleted FROM assessments WHERE id=$1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(missing())?;
     let evaluation_open:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).fetch_one(&mut *tx).await?;
     if evaluation_open {
         return Err(bad("评价开放后不能修改或删除作业"));
@@ -985,6 +1119,19 @@ async fn update(
             if active {
                 return Err(bad("仍有学生作答，不能删除"));
             }
+        }
+        if !deleted
+            && locked_exam.get::<bool, _>("deleted")
+            && locked_exam.get::<bool, _>("published")
+        {
+            let previous: Value = locked_exam.get("questions");
+            enforce_offered_runtimes(
+                &mut *tx,
+                previous.as_array().map(Vec::as_slice).unwrap_or_default(),
+                &[],
+                true,
+            )
+            .await?;
         }
         sqlx::query("UPDATE assessments SET deleted=$2 WHERE id=$1")
             .bind(id)
@@ -1045,6 +1192,14 @@ async fn update(
             }
         }
     }
+    let previous: Value = locked_exam.get("questions");
+    enforce_offered_runtimes(
+        &mut *tx,
+        body["questions"].as_array().unwrap(),
+        previous.as_array().map(Vec::as_slice).unwrap_or_default(),
+        body["published"].as_bool().unwrap_or(false),
+    )
+    .await?;
     normalize_question_list_attachments(&app, &user, class, &mut body["questions"]).await?;
     let updated=sqlx::query("UPDATE assessments SET title=$2,mode=$3,config=$4,questions=$5,published=$6,revision=revision+1 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM evaluation_policies WHERE assessment_id=$1 AND state<>'draft')").bind(id).bind(body["title"].as_str().unwrap()).bind(body["mode"].as_str().unwrap()).bind(&body["config"]).bind(&body["questions"]).bind(body["published"].as_bool().unwrap_or(false)).execute(&mut *tx).await?;
     if updated.rows_affected() == 0 {

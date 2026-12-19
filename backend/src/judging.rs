@@ -82,6 +82,32 @@ pub async fn available(app: &App) -> bool {
     worker_runtimes(app).await.contains(&LEGACY_JAVA)
 }
 
+// Authoring offers only known tuples from fresh workers. Publishing does not
+// depend on a temporary administrative pause; dispatch separately honors pauses.
+pub(crate) async fn authoring_options<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        r#"SELECT offered.runtime
+           FROM jsonb_array_elements_text($1::jsonb) AS offered(runtime)
+           WHERE EXISTS (
+             SELECT 1 FROM worker_capabilities
+             WHERE updated_at > now() - interval '60 seconds'
+               AND capabilities->'judge_runtimes' @> jsonb_build_array(offered.runtime)
+           )
+           ORDER BY offered.runtime"#,
+    )
+    .bind(json!([
+        LEGACY_JAVA,
+        "java:25",
+        "kotlin:21",
+        "kotlin:25",
+        "python:21"
+    ]))
+    .fetch_all(db)
+    .await
+}
+
 pub(crate) async fn compatible_worker(
     connection: &mut sqlx::PgConnection,
     kind: &str,

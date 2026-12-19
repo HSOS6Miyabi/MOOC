@@ -168,6 +168,11 @@ async fn list(
     result["sources"] = json!(sources);
     result["collections"] = json!(collections);
     result["configured"] = json!(crate::ai_management::configured(&app, "teaching").await);
+    result["judge_runtimes"] = json!(
+        crate::judging::authoring_options(&app.db)
+            .await
+            .unwrap_or_default()
+    );
     result["reasoning_efforts"] =
         json!(crate::ai_management::feature_reasoning_efforts(&app, "teaching").await);
     Ok(Json(result))
@@ -421,6 +426,7 @@ async fn apply(
     let text = data["body"].as_str().unwrap_or("");
     let questions = checked_body(kind, text)?;
     let applied = if kind == "questions" {
+        crate::assessment::enforce_offered_runtimes(&mut *tx, &questions, &[], false).await?;
         let mut ids = Vec::new();
         for question in questions {
             let qid = id(&question, "id")?;
