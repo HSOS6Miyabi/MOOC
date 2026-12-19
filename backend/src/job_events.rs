@@ -37,6 +37,9 @@ pub(crate) struct Hub {
     assets: Topics,
     notifications: Topics,
     admin_alerts: Signal,
+    admin_scheduler: Signal,
+    admin_knowledge: Signal,
+    encoders: Signal,
     branding: Signal,
     features: Signal,
     access_policy: Signal,
@@ -57,6 +60,9 @@ impl Default for Hub {
             assets: Topics::default(),
             notifications: Topics::default(),
             admin_alerts: watch::channel(()).0,
+            admin_scheduler: watch::channel(()).0,
+            admin_knowledge: watch::channel(()).0,
+            encoders: watch::channel(()).0,
             branding: watch::channel(()).0,
             features: watch::channel(()).0,
             access_policy: watch::channel(()).0,
@@ -81,6 +87,9 @@ pub(crate) struct Signals {
 pub(crate) enum SiteSignal {
     Notifications,
     AdminAlerts,
+    AdminScheduler,
+    AdminKnowledge,
+    Encoders,
     Branding,
     Features,
 }
@@ -92,6 +101,9 @@ pub(crate) struct SiteSignals {
     epoch: u64,
     notifications: Subscription,
     admin_alerts: Option<watch::Receiver<()>>,
+    admin_scheduler: Option<watch::Receiver<()>>,
+    admin_knowledge: Option<watch::Receiver<()>>,
+    encoders: watch::Receiver<()>,
     branding: watch::Receiver<()>,
     features: watch::Receiver<()>,
 }
@@ -112,6 +124,9 @@ impl SiteSignals {
             _ = self.connection.changed() => return Err(unavailable()),
             _ = self.notifications.receiver.changed() => SiteSignal::Notifications,
             _ = wait_topic(self.admin_alerts.as_mut()) => SiteSignal::AdminAlerts,
+            _ = wait_topic(self.admin_scheduler.as_mut()) => SiteSignal::AdminScheduler,
+            _ = wait_topic(self.admin_knowledge.as_mut()) => SiteSignal::AdminKnowledge,
+            _ = self.encoders.changed() => SiteSignal::Encoders,
             _ = self.branding.changed() => SiteSignal::Branding,
             _ = self.features.changed() => SiteSignal::Features,
         };
@@ -281,6 +296,9 @@ impl Hub {
             epoch,
             notifications: Subscription::new(&self.notifications, user_id),
             admin_alerts: is_admin.then(|| self.admin_alerts.subscribe()),
+            admin_scheduler: is_admin.then(|| self.admin_scheduler.subscribe()),
+            admin_knowledge: is_admin.then(|| self.admin_knowledge.subscribe()),
+            encoders: self.encoders.subscribe(),
             branding: self.branding.subscribe(),
             features: self.features.subscribe(),
         }
@@ -296,6 +314,15 @@ impl Hub {
             }
             "admin_alerts" => {
                 self.admin_alerts.send_replace(());
+            }
+            "admin_scheduler" => {
+                self.admin_scheduler.send_replace(());
+            }
+            "admin_knowledge" => {
+                self.admin_knowledge.send_replace(());
+            }
+            "encoders" => {
+                self.encoders.send_replace(());
             }
             "branding" => {
                 self.branding.send_replace(());
@@ -590,6 +617,26 @@ mod tests {
         hub.set_listening(true);
         assert!(alice_only.changed().await.is_err());
         assert!(bob_admin.changed().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn operational_domains_are_independent_and_admin_only_except_encoders() {
+        let hub = Hub::default();
+        hub.set_listening(true);
+        let mut member = hub.subscribe_site(Uuid::new_v4(), false);
+        let mut admin = hub.subscribe_site(Uuid::new_v4(), true);
+        for (topic, expected) in [
+            ("admin_scheduler", SiteSignal::AdminScheduler),
+            ("admin_knowledge", SiteSignal::AdminKnowledge),
+            ("admin_alerts", SiteSignal::AdminAlerts),
+        ] {
+            hub.notify(topic);
+            assert_eq!(admin.changed().await.unwrap(), expected);
+            assert!(member.changed().now_or_never().is_none());
+        }
+        hub.notify("encoders");
+        assert_eq!(admin.changed().await.unwrap(), SiteSignal::Encoders);
+        assert_eq!(member.changed().await.unwrap(), SiteSignal::Encoders);
     }
 
     #[tokio::test]
