@@ -61,7 +61,10 @@ def signature_result(signatures,active):
 
 class Slot:
  def __init__(self):
-    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.python_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.python_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0;self.lease_changed=asyncio.Event()
+ def touch(self):
+    self.last=time.monotonic()
+    self.lease_changed.set()
  async def reset(self):
     await diagnostics_slot.preempt(clear=True)
     if self.java_semantic is not None:
@@ -72,12 +75,12 @@ class Slot:
         await semantic.close()
     if self.a is not None:await self.a.close()
     if self.root is not None:self.root.cleanup()
-    self.a=None;self.root=None;self.id=None;self.python_semantic=None;self.docs.clear();self.cache.clear();self.project.clear()
+    self.a=None;self.root=None;self.id=None;self.python_semantic=None;self.docs.clear();self.cache.clear();self.project.clear();self.lease_changed.set()
  async def start(self,id,language,target):
     if self.id is not None:raise web.HTTPConflict()
     if language not in ("python","java","kotlin"):raise web.HTTPNotImplemented()
     self.root=tempfile.TemporaryDirectory(prefix="sc-lsp-");root=Path(self.root.name).resolve()
-    self.id=id;self.lang=language;self.target=target;self.last=time.monotonic()
+    self.id=id;self.lang=language;self.target=target;self.touch()
     try:
         if language=="python":
             extra=os.environ["LSP_PY_TYPES"].split(os.pathsep)
@@ -297,7 +300,7 @@ async def handler(req):
  if op=="ask" and data.get("op")=="diagnostics":
     async with slot.lock:
         if id!=slot.id:raise web.HTTPConflict()
-        slot.last=time.monotonic()
+        slot.touch()
         name,text,files=slot.snapshot(data)
         semantic=slot.kotlin_semantic
         # Do not start a second K2 process while semantic highlighting is running.
@@ -327,7 +330,7 @@ async def handler(req):
  async with slot.lock:
     if op=="start":await slot.start(id,data["language"],int(data["jdk"]));return web.json_response({})
     if id!=slot.id:raise web.HTTPConflict()
-    slot.last=time.monotonic()
+    slot.touch()
     if op=="close":await slot.reset();return web.json_response({})
     if op=="touch":return web.json_response({})
     if op!="ask":raise web.HTTPNotFound()
@@ -362,20 +365,36 @@ async def handler(req):
         if asyncio.current_task().cancelling():raise
         kotlin_reply=None
  return web.json_response(kotlin_reply)
-async def watchdog(app):
- async def expire():
-    while True:
-        await asyncio.sleep(5)
+async def lease_expiry(slot, stopping, ttl=65):
+ while not stopping.is_set():
+    async with slot.lock:
+        slot.lease_changed.clear()
+        remaining=slot.last+ttl-time.monotonic() if slot.id else None
+    if stopping.is_set():break
+    if remaining is None:
+        await slot.lease_changed.wait()
+        continue
+    try:
+        await asyncio.wait_for(slot.lease_changed.wait(),max(0,remaining))
+    except TimeoutError:
         async with slot.lock:
-            if slot.id and time.monotonic()-slot.last>65:await slot.reset()
-            if slot.java_semantic is not None:await slot.java_semantic.reap()
- t=asyncio.create_task(expire())
+            if not stopping.is_set() and slot.id and time.monotonic()-slot.last>=ttl:
+                await slot.reset()
+
+async def watchdog(app):
+ stopping=asyncio.Event()
+ expires=asyncio.create_task(lease_expiry(slot,stopping))
  warm=asyncio.create_task(asyncio.to_thread(read_ahead))
  try:yield
  finally:
-     t.cancel();warm.cancel()
+     # Do not cancel an in-progress reset after it has detached a child handle.
+     stopping.set()
+     slot.lease_changed.set()
+     warm.cancel()
      with contextlib.suppress(asyncio.CancelledError):await warm
-     await slot.reset()
+     try:await expires
+     finally:
+         async with slot.lock:await slot.reset()
 def app():
  if len(os.environ.get("LSP_WORKER_SECRET",""))<32:raise ValueError("missing worker credential")
  a=web.Application(client_max_size=400000,handler_args={"handler_cancellation":True});a.cleanup_ctx.append(watchdog);a.router.add_post("/{op}",handler);return a

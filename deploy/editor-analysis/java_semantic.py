@@ -36,11 +36,14 @@ class JavaSemantic:
         self.last_started = -_GAP
         self.last_used = time.monotonic()
         self.closed = False
+        self.idle_handle = None
+        self.reaping = None
 
     async def tokens(self, documents):
         if self.closed:
             return None
         self.last_used = time.monotonic()
+        self._arm_idle()
         try:
             frame = _frame(documents)
         except (ValueError, UnicodeError):
@@ -109,12 +112,30 @@ class JavaSemantic:
                     process.kill()
             await process.wait()
 
+    def _arm_idle(self):
+        if self.idle_handle is not None:
+            self.idle_handle.cancel()
+            self.idle_handle = None
+        if not self.closed:
+            self.idle_handle = asyncio.get_running_loop().call_later(
+                max(0, self.last_used + _IDLE - time.monotonic()), self._idle_due)
+
+    def _idle_due(self):
+        self.idle_handle = None
+        if self.closed:
+            return
+        if self.active is not None and not self.active.done():
+            self.active.add_done_callback(lambda _: self._arm_idle())
+        elif self.reaping is None or self.reaping.done():
+            self.reaping = asyncio.create_task(self.reap())
+
     async def reap(self):
         if (self.active is None or self.active.done()) and time.monotonic() - self.last_used >= _IDLE:
             await self._stop()
 
     async def close(self):
         self.closed = True
+        self._arm_idle()
         self.cached = None
         self.running_frame = None
         if self.active is not None and not self.active.done():
@@ -122,4 +143,7 @@ class JavaSemantic:
             with contextlib.suppress(asyncio.CancelledError):
                 await self.active
         self.active = None
+        if self.reaping is not None:
+            await self.reaping
+            self.reaping = None
         await self._stop()
