@@ -27,6 +27,17 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     result
 }
 
+async fn set_judge_capabilities(app: &App, capabilities: &mut Value, enabled: bool) {
+    let runtimes = if enabled {
+        crate::judging::worker_runtimes(app).await
+    } else {
+        Vec::new()
+    };
+    capabilities["java"] = json!(runtimes.contains(&crate::judging::LEGACY_JAVA));
+    capabilities["teacher_trial"] = json!(enabled);
+    capabilities["judge_runtimes"] = json!(runtimes);
+}
+
 async fn run_worker(
     app: Arc<App>,
     tasks: &mut tokio::task::JoinSet<()>,
@@ -50,8 +61,7 @@ async fn run_worker(
     } else {
         json!({"encoders":[],"documents":false,"probe":false})
     };
-    capabilities["java"] = json!(java && crate::judging::available(&app).await);
-    capabilities["teacher_trial"] = json!(java);
+    set_judge_capabilities(&app, &mut capabilities, java).await;
     let mut capability_checked = std::time::Instant::now();
     let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
     if media {
@@ -136,7 +146,7 @@ async fn run_worker(
             if media {
                 capabilities = execution_capabilities(&app, remote.as_ref()).await;
             }
-            capabilities["java"] = json!(java && crate::judging::available(&app).await);
+            set_judge_capabilities(&app, &mut capabilities, java).await;
             capability_checked = std::time::Instant::now();
         }
         let submitted = crate::assessment::submit_expired(&app).await;
@@ -162,14 +172,40 @@ async fn run_worker(
             sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
                 .execute(&mut *claim)
                 .await?;
-            let row=sqlx::query("UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run','teacher_trial') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run','teacher_trial'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload")
+            let row=sqlx::query(r#"UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
+                    WHEN payload ? 'judge_runtimes' THEN CASE
+                      WHEN jsonb_typeof(payload->'judge_runtimes')='array' THEN CASE
+                        WHEN jsonb_array_length(payload->'judge_runtimes')>0
+                        THEN payload->'judge_runtimes' ELSE '["unsupported"]'::jsonb END
+                      ELSE '["unsupported"]'::jsonb END
+                    WHEN kind='java_run' THEN jsonb_build_array(
+                      COALESCE(payload->>'language','java') || ':' || COALESCE(payload->>'jdk_target','21'))
+                    WHEN kind='judge' THEN COALESCE((
+                      SELECT jsonb_build_array(COALESCE(q->>'language','java') || ':' || COALESCE(q->>'jdk_target','21'))
+                      FROM attempts a CROSS JOIN LATERAL jsonb_array_elements(a.questions) AS items(q)
+                      WHERE a.id=CASE WHEN payload->>'attempt_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+                        THEN (payload->>'attempt_id')::uuid END
+                        AND q->>'id'=payload->>'question_id' AND q->>'type'='java'
+                      LIMIT 1), '["unsupported"]'::jsonb)
+                    WHEN kind='teacher_trial' THEN COALESCE((
+                      SELECT jsonb_agg(DISTINCT (COALESCE(q->>'language','java') || ':' || COALESCE(q->>'jdk_target','21')))
+                      FROM assessments a CROSS JOIN LATERAL jsonb_array_elements(a.questions) AS items(q)
+                      WHERE a.id=CASE WHEN payload->>'assessment_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+                        THEN (payload->>'assessment_id')::uuid END
+                        AND a.revision::text=payload#>>'{trial,revision}'
+                        AND NOT a.deleted AND a.purged_at IS NULL AND q->>'type'='java'
+                        AND (payload#>'{trial,question_ids}') ? (q->>'id')
+                        AND (payload#>>'{trial,run_question}' IS NULL OR q->>'id'=payload#>>'{trial,run_question}')
+                        AND ((payload#>'{trial,answers}') -> (q->>'id')) <> 'null'::jsonb
+                    ), '["unsupported"]'::jsonb)
+                    ELSE '["unsupported"]'::jsonb END) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run','teacher_trial') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run','teacher_trial'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"#)
     .bind(lease)
     .bind(&capabilities["encoders"])
     .bind(capabilities["documents"].as_bool().unwrap_or(false))
     .bind(capabilities["probe"].as_bool().unwrap_or(false))
     .bind(media)
     .bind(java)
-    .bind(capabilities["java"].as_bool().unwrap_or(false))
+    .bind(&capabilities["judge_runtimes"])
     .bind(quality_configured)
     .bind(video_limit)
     .bind(document_limit)

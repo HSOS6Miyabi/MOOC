@@ -4,31 +4,121 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-pub async fn available(app: &App) -> bool {
-    let Ok(config) = crate::runtime_settings::load(app).await else {
-        return false;
+const JAVA_25: &str = "25.0.5.1+2";
+const JAVA_21_JDK: &str = "21.0.13.1+2-LTS";
+const KOTLIN: &str = "2.5.0";
+const PYTHON: &str = "3.15.3";
+pub(crate) const LEGACY_JAVA: &str = "java:21";
+
+fn runtime_key(lang: Language, target: i64) -> Option<&'static str> {
+    match (lang, target) {
+        (Language::Java, 21) => Some(LEGACY_JAVA),
+        (Language::Java, 25) => Some("java:25"),
+        (Language::Kotlin, 21) => Some("kotlin:21"),
+        (Language::Kotlin, 25) => Some("kotlin:25"),
+        (Language::Python, 21) => Some("python:21"),
+        _ => None,
+    }
+}
+
+pub(crate) fn required_runtime(question: &Value) -> crate::domain::Result<&'static str> {
+    runtime_key(Language::of(question)?, assessment::jdk_target(question)?)
+        .ok_or_else(|| crate::domain::bad("Unsupported programming runtime"))
+}
+
+fn advertised_runtimes(response: &Value, java_21_version: &str) -> Vec<&'static str> {
+    let Some(rows) = response.as_array() else {
+        return Vec::new();
     };
-    let base = config.text("PISTON_URL");
-    let version = config.text("JAVA_RUNTIME_VERSION");
-    if base.is_empty() {
-        return false;
+    let includes = |lang: &str, version: &str| {
+        !version.is_empty()
+            && rows
+                .iter()
+                .any(|r| r["language"] == lang && r["version"] == version)
+    };
+    let java_21 = includes("java", java_21_version);
+    let java_25 = includes("java", JAVA_25);
+    let kotlin = includes("kotlin", KOTLIN);
+    [
+        (LEGACY_JAVA, java_21),
+        ("java:25", java_25),
+        ("kotlin:21", kotlin && java_21),
+        ("kotlin:25", kotlin && java_25),
+        ("python:21", includes("python", PYTHON)),
+    ]
+    .into_iter()
+    .filter_map(|(key, supported)| supported.then_some(key))
+    .collect()
+}
+
+async fn probe_runtimes(app: &App, base: &str, java_version: &str) -> Vec<&'static str> {
+    if !base.is_empty()
+        && let Ok(response) = app
+            .http
+            .get(format!("{}/api/v2/runtimes", base.trim_end_matches('/')))
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+        && let Ok(runtimes) = read_response(response).await
+    {
+        return advertised_runtimes(&runtimes, java_version);
     }
-    let result = app
-        .http
-        .get(format!("{}/api/v2/runtimes", base.trim_end_matches('/')))
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await;
-    if let Ok(response) = result {
-        if let Ok(runtimes) = read_response(response).await {
-            return runtimes.as_array().is_some_and(|values| {
-                values.iter().any(|v| {
-                    v["language"] == "java" && v["version"].as_str() == Some(version.as_str())
-                })
-            });
+    Vec::new()
+}
+
+pub(crate) async fn worker_runtimes(app: &App) -> Vec<&'static str> {
+    let Ok(config) = crate::runtime_settings::load(app).await else {
+        return Vec::new();
+    };
+    probe_runtimes(
+        app,
+        &config.text("PISTON_URL"),
+        &config.text("JAVA_RUNTIME_VERSION"),
+    )
+    .await
+}
+
+pub async fn available(app: &App) -> bool {
+    worker_runtimes(app).await.contains(&LEGACY_JAVA)
+}
+
+pub(crate) async fn compatible_worker(
+    connection: &mut sqlx::PgConnection,
+    kind: &str,
+    required: &[&str],
+) -> sqlx::Result<bool> {
+    // Require one worker with the full set; never combine the claims of several workers.
+    // A fresh old worker without an explicit runtime advertisement may only support legacy Java.
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+              SELECT 1 FROM worker_capabilities
+              WHERE updated_at > now() - interval '60 seconds'
+                AND ($1 <> 'teacher_trial' OR capabilities @> '{"teacher_trial":true}'::jsonb)
+                AND (capabilities->'judge_runtimes' @> $2::jsonb
+                     OR ($3 AND NOT (capabilities ? 'judge_runtimes')
+                         AND capabilities @> '{"java":true}'::jsonb))
+           ) AND NOT EXISTS (
+              SELECT 1 FROM job_scheduling
+              WHERE paused AND (kind IN ('*',$1) OR (kind='java_run' AND $1='teacher_trial'))
+           )"#,
+    )
+    .bind(kind)
+    .bind(json!(required))
+    .bind(required == [LEGACY_JAVA])
+    .fetch_one(connection)
+    .await
+}
+
+fn exact_runtime_receipt(runtime: &Value, lang: Language, target: i64, version: &str) -> bool {
+    runtime["language"] == lang.id()
+        && runtime["version"] == version
+        && match lang {
+            Language::Python => runtime["jdk_target"].is_null() && runtime["jdk_version"].is_null(),
+            _ => {
+                runtime["jdk_target"] == target
+                    && runtime["jdk_version"] == if target == 25 { JAVA_25 } else { JAVA_21_JDK }
+            }
         }
-    }
-    false
 }
 
 fn files(value: &Value, prefix: &str, lang: Language) -> anyhow::Result<Vec<Value>> {
@@ -165,12 +255,25 @@ async fn execute(
         .map_err(|e| anyhow::anyhow!(e.1))?;
     let base = config.text("PISTON_URL");
     anyhow::ensure!(!base.is_empty(), "尚未配置判题服务");
-    let version = config.text("JAVA_RUNTIME_VERSION");
+    let java_version = config.text("JAVA_RUNTIME_VERSION");
+    let key = runtime_key(lang, jdk_target)
+        .ok_or_else(|| anyhow::anyhow!("Unsupported programming runtime"))?;
+    let advanced = key != LEGACY_JAVA;
+    if advanced {
+        // Recheck the same endpoint immediately before dispatch. A stale heartbeat cannot
+        // authorize a request after the runner switches back to its legacy runtime.
+        anyhow::ensure!(
+            probe_runtimes(app, &base, &java_version)
+                .await
+                .contains(&key),
+            "Selected judge runtime unavailable: {key}"
+        );
+    }
     let version = match lang {
-        Language::Java if jdk_target == 25 => "25.0.5.1+2".into(),
-        Language::Java => version,
-        Language::Kotlin => "2.5.0".into(),
-        Language::Python => "3.15.3".into(),
+        Language::Java if jdk_target == 25 => JAVA_25,
+        Language::Java => &java_version,
+        Language::Kotlin => KOTLIN,
+        Language::Python => PYTHON,
     };
     let request = json!({"language":lang.id(),"jdk_target":jdk_target,"version":version,"files":source,"runtime_files":data,"args":args,"stdin":stdin,"compile_timeout":60000,"compile_cpu_time":30000,"compile_memory_limit":1024_i64*1024*1024,"run_timeout":time+2000,"run_cpu_time":time,"run_memory_limit":memory*1024*1024});
     let response = app
@@ -181,6 +284,12 @@ async fn execute(
         .send()
         .await?;
     let mut result = decode_response(&response_bytes(response, MAX_CAPTURE_ENVELOPE).await?)?;
+    if advanced {
+        anyhow::ensure!(
+            exact_runtime_receipt(&result["runtime"], lang, jdk_target, version),
+            "Judge did not attest the exact runtime: {key}"
+        );
+    }
     if let Some(r) = result.get("runtime") {
         let clean = |x: &Value| {
             x.as_str().is_some_and(|s| {
@@ -582,6 +691,63 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_advertisement_only_enables_java_21() {
+        let rows = serde_json::json!([{"language":"java","version":"21.0.0"}]);
+        assert_eq!(super::advertised_runtimes(&rows, "21.0.0"), ["java:21"]);
+        assert!(super::advertised_runtimes(&rows, "21.0.1").is_empty());
+        assert!(super::advertised_runtimes(&serde_json::json!({"java":true}), "21.0.0").is_empty());
+    }
+
+    #[test]
+    fn advanced_runtime_versions_and_jdk_are_exact() {
+        let rows = serde_json::json!([
+            {"language":"java","version":"21.0.0"},
+            {"language":"java","version":"25.0.5.1"},
+            {"language":"kotlin","version":"2.5.0"},
+            {"language":"python","version":"3.15.2"},
+            {"language":"python","version":3.15}
+        ]);
+        assert_eq!(
+            super::advertised_runtimes(&rows, "21.0.0"),
+            ["java:21", "kotlin:21"]
+        );
+        let mut rows = rows;
+        rows[1]["version"] = serde_json::json!("25.0.5.1+2");
+        rows[3]["version"] = serde_json::json!("3.15.3");
+        assert_eq!(
+            super::advertised_runtimes(&rows, "21.0.0"),
+            ["java:21", "java:25", "kotlin:21", "kotlin:25", "python:21"]
+        );
+    }
+
+    #[test]
+    fn advanced_result_refuses_missing_or_different_runtime() {
+        use super::{Language, exact_runtime_receipt};
+        let mut receipt = serde_json::json!({
+            "language":"kotlin","version":"2.5.0","jdk_target":25,"jdk_version":"25.0.5.1+2"
+        });
+        assert!(exact_runtime_receipt(
+            &receipt,
+            Language::Kotlin,
+            25,
+            "2.5.0"
+        ));
+        receipt["jdk_version"] = serde_json::json!("21.0.13.1+2-LTS");
+        assert!(!exact_runtime_receipt(
+            &receipt,
+            Language::Kotlin,
+            25,
+            "2.5.0"
+        ));
+        assert!(!exact_runtime_receipt(
+            &serde_json::Value::Null,
+            Language::Python,
+            21,
+            "3.15.3"
+        ));
+    }
+
     use super::{
         MAX_JUDGE_RESPONSE_BYTES, decode_response, junit_summary, output_matches, read_response,
     };

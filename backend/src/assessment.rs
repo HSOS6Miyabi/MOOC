@@ -1149,6 +1149,30 @@ fn trial_error(error: anyhow::Error) -> Error {
     bad("判题服务未返回有效结果，请检查 Java 运行时和测试配置")
 }
 
+fn judge_runtime_unavailable() -> Error {
+    Error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "所选运行环境暂时不可用。请稍后使用后台运行功能重试。".into(),
+    )
+}
+
+fn trial_runtimes(questions: &Value, body: &Value) -> Result<Vec<&'static str>> {
+    let by_id = questions_by_id(questions);
+    let run_question = body["run_question"].as_str();
+    let mut required = BTreeSet::new();
+    for k in body["question_ids"].as_array().into_iter().flatten() {
+        if let Some(key) = k.as_str()
+            && run_question.is_none_or(|selected| selected == key)
+            && !body["answers"][key].is_null()
+            && let Some(question) = by_id.get(key)
+            && question["type"] == "java"
+        {
+            required.insert(crate::judging::required_runtime(question)?);
+        }
+    }
+    Ok(required.into_iter().collect())
+}
+
 async fn trial(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -1164,29 +1188,22 @@ async fn trial(
         return Err(bad("题目已更新，请重新进入试答"));
     }
     let questions: Value = row.get("questions");
+    let _ = evaluate_trial(&app, &questions, &body, true).await?;
+    let runtimes = trial_runtimes(&questions, &body)?;
     if let Some(request_id) = body.get("async_id") {
         let job = request_id
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or(bad("试运行请求编号无效"))?;
-        let _ = evaluate_trial(&app, &questions, &body, true).await?;
-        let uses_java = body["question_ids"].as_array().unwrap().iter().any(|key| {
-            key.as_str().is_some_and(|k| {
-                !body["answers"][k].is_null()
-                    && questions
-                        .as_array()
-                        .is_some_and(|qs| qs.iter().any(|q| q["id"] == k && q["type"] == "java"))
-            })
-        });
-        if uses_java {
-            let payload = json!({"assessment_id":id,"trial":body});
+        if !runtimes.is_empty() {
+            let mut payload = json!({"assessment_id":id,"trial":body});
             let mut tx = app.db.begin().await?;
             sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
                 .bind(user.id)
                 .fetch_one(&mut *tx)
                 .await?;
             let same: Option<bool> = sqlx::query_scalar(
-                "SELECT owner_id=$2 AND kind='teacher_trial' AND payload=$3 FROM jobs WHERE id=$1",
+                "SELECT owner_id=$2 AND kind='teacher_trial' AND payload - 'judge_runtimes'=$3 FROM jobs WHERE id=$1",
             )
             .bind(job)
             .bind(user.id)
@@ -1197,10 +1214,10 @@ async fn trial(
                 return Err(bad("试运行请求编号冲突，请重新打开试答"));
             }
             if same.is_none() {
-                let ready:bool=sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM worker_capabilities WHERE updated_at>now()-interval '60 seconds' AND capabilities @> '{"java":true,"teacher_trial":true}'::jsonb) AND NOT EXISTS(SELECT 1 FROM job_scheduling WHERE paused AND kind IN ('*','java_run'))"#).fetch_one(&mut *tx).await?;
-                if !ready {
-                    return Err(Error(StatusCode::SERVICE_UNAVAILABLE,"当前没有可用的 Java 试运行节点，请检查判题 Worker、Java 运行包或队列暂停状态。".into()));
+                if !crate::judging::compatible_worker(&mut tx, "teacher_trial", &runtimes).await? {
+                    return Err(judge_runtime_unavailable());
                 }
+                payload["judge_runtimes"] = json!(runtimes);
                 sqlx::query("UPDATE jobs SET status='failed',error='等待 Java 判题节点超过 5 分钟。未执行，请检查节点后重试。',updated_at=now() WHERE owner_id=$1 AND kind='teacher_trial' AND status='queued' AND created_at<=now()-interval '5 minutes'").bind(user.id).execute(&mut *tx).await?;
                 let queued:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE owner_id=$1 AND kind IN ('teacher_trial','java_run') AND status IN ('queued','running')").bind(user.id).fetch_one(&mut *tx).await?;
                 if queued >= 3 {
@@ -1214,6 +1231,12 @@ async fn trial(
             tx.commit().await?;
             return Ok(Json(json!({"job_id":job})));
         }
+    }
+    if runtimes
+        .iter()
+        .any(|runtime| *runtime != crate::judging::LEGACY_JAVA)
+    {
+        return Err(judge_runtime_unavailable());
     }
     tokio::time::timeout(
         std::time::Duration::from_secs(45),
@@ -1983,7 +2006,12 @@ async fn grade_submission(
                 "INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'judge',$2,$3,$4)",
             )
             .bind(job)
-            .bind(json!({"attempt_id":id,"question_id":key,"generation":generation}))
+            // Save the submission even when its execution environment is offline.
+            // The runtime requirement comes from the immutable attempt question snapshot.
+            .bind(json!({
+                "attempt_id":id,"question_id":key,"generation":generation,
+                "judge_runtimes":[crate::judging::required_runtime(question).unwrap_or("unsupported")]
+            }))
             .bind(row.get::<Uuid, _>("user_id"))
             .bind(class)
             .execute(&mut *connection)
@@ -2396,6 +2424,10 @@ async fn run(
         return Err(forbidden());
     }
     check_bound_session(&locked, required, &headers)?;
+    let runtime = crate::judging::required_runtime(question)?;
+    if !crate::judging::compatible_worker(&mut tx, "java_run", &[runtime]).await? {
+        return Err(judge_runtime_unavailable());
+    }
     let queued:i64=sqlx::query_scalar("SELECT count(*) FROM jobs WHERE owner_id=$1 AND kind='java_run' AND status IN ('queued','running')").bind(user.id).fetch_one(&mut *tx).await?;
     if queued >= 3 {
         return Err(Error(
@@ -2404,7 +2436,7 @@ async fn run(
         ));
     }
     let job = Uuid::new_v4();
-    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"runtime_files":question["runtime_files"].clone(),"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO jobs(id,kind,payload,owner_id,class_id) VALUES($1,'java_run',$2,$3,$4)").bind(job).bind(json!({"attempt_id":id,"question_id":key,"files":body["files"],"dependencies":question["dependencies"].clone(),"runtime_files":question["runtime_files"].clone(),"stdin":stdin,"language":lang.id(),"jdk_target":jdk_target(question)?,"judge_runtimes":[runtime],"entrypoint":question["entrypoint"].as_str().unwrap_or(lang.entry()),"time_limit_ms":question["time_limit_ms"].as_i64().unwrap_or(3000),"memory_limit_mb":question["memory_limit_mb"].as_i64().unwrap_or(512)})).bind(user.id).bind(row.get::<Uuid,_>("class_id")).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"job_id":job})))
 }
