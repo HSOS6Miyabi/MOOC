@@ -114,6 +114,14 @@ async (sourcePage, capture = async () => {}) => {
   result.ids.classId = classPayload.id;
   check('teacher creates a class through the UI', classResponse.status() === 201 && Boolean(result.ids.classId), { status: classResponse.status(), classId: result.ids.classId });
 
+  // New content starts with no blocks; create exactly one explicit prose block.
+  const addCourseMarkdown=async()=>{
+    await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
+    const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
+    const editor=block.locator('[aria-label="editable markdown"]');
+    await editor.waitFor({state:'visible'});
+    return editor;
+  };
   await teacher.getByRole('button', { name: '共享内容库' }).click();
   await teacher.getByRole('button', { name: '创建集合' }).click();
   await teacher.getByLabel('名称').fill(collectionName);
@@ -126,9 +134,9 @@ async (sourcePage, capture = async () => {}) => {
   result.ids.collectionId = collectionPayload.id;
   await teacher.getByRole('button', { name: new RegExp(collectionName) }).click();
   await teacher.getByRole('button', { name: '添加内容' }).click();
-  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  const newLessonMarkdown=await addCourseMarkdown();
   await teacher.getByLabel('标题').fill(lessonName);
-  await teacher.locator('[aria-label="editable markdown"]').fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
+  await newLessonMarkdown.fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
   await capture(teacher, '04-markdown-rich');
   const markdownSource = '# Synthetic lesson\n\nThis synthetic lesson explains why explicit types help reviewers understand a program.\n\n- Markdown source mode marker';
   await teacher.getByRole('radio', { name: 'Source mode', exact: true }).click();
@@ -384,9 +392,9 @@ async (sourcePage, capture = async () => {}) => {
   result.ids.resourceCollectionId = (await resourceCollectionResponse.json()).id;
   await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
   await teacher.getByRole('button', { name: '添加内容' }).click();
-  await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
+  const resourceMarkdown=await addCourseMarkdown();
   await teacher.getByLabel('标题').fill(resourceItemName);
-  await teacher.locator('[aria-label="editable markdown"]').fill('This resource note is used to verify resource discussion access.');
+  await resourceMarkdown.fill('This resource note is used to verify resource discussion access.');
   await teacher.locator('.course-author-conditions summary').click();
   await teacher.getByLabel('最低阅读秒数').fill('0');
   const resourceItemPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/collections/${result.ids.resourceCollectionId}/items`);
@@ -405,7 +413,7 @@ async (sourcePage, capture = async () => {}) => {
   const pdfUpload = await pdfUploadResponse.json();
   result.ids.pdfAssetId = pdfUpload.id;
   await pdfBlock.locator('.course-block-asset').getByRole('status').filter({hasText:'已就绪'}).waitFor();
-  await teacher.locator('[aria-label="editable markdown"]').fill('Synthetic PDF document used for repeatable PDF.js rendering checks.');
+  await (await addCourseMarkdown()).fill('Synthetic PDF document used for repeatable PDF.js rendering checks.');
   await teacher.locator('.course-author-conditions summary').click();
   await teacher.getByLabel('最低阅读秒数').fill('0');
   await capture(teacher, '10-document-upload');

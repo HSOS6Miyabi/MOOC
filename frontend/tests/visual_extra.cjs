@@ -17,6 +17,13 @@ async function main(){
  const video=path.join(root,'教学示例.mp4');
  const results=[], failures=[], editorPerformance={};
  const check=(name,value)=>{assert.ok(value,name);results.push(name);};
+ async function addCourseMarkdown(teacher){
+  await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
+  const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
+  const editor=block.locator('[aria-label="editable markdown"]');
+  await editor.waitFor({state:'visible'});
+  return editor;
+ }
  async function rolePage(role){
   const context=await browser.newContext({viewport:{width:1440,height:900},permissions:['clipboard-read','clipboard-write']});
   if(role)await context.addCookies([{name:'smartcourse_session',value:config.users[role].session,url:config.origin,httpOnly:true,sameSite:'Lax'}]);
@@ -505,7 +512,7 @@ async function main(){
   await videoBlock.getByText('字幕（可选）',{exact:true}).click();
   await videoBlock.getByLabel('上传 WebVTT 字幕',{exact:true}).setInputFiles({name:'lesson.vtt',mimeType:'text/vtt',buffer:Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nJava 视频教学示例\n')});
   await videoBlock.locator('.course-block-asset').getByRole('status').filter({hasText:/字幕：.*已就绪/}).waitFor();
-  await teacher.locator('[aria-label="editable markdown"]').fill('Java 视频课程，包含播放、倍速和字幕。');
+  await (await addCourseMarkdown(teacher)).fill('Java 视频课程，包含播放、倍速和字幕。');
   await teacher.locator('.course-author-conditions summary').click();
   check('video completion uses percentage',await teacher.getByLabel('完成观看比例（%）').inputValue()==='90');
   await snap(teacher,'17-video-course-save',teacher.getByRole('button',{name:'保存内容'}));
@@ -588,7 +595,7 @@ async function main(){
     const documentBlock=teacher.locator('.course-block-card[data-block-kind="document"]');
     await documentBlock.getByLabel('上传文档',{exact:true}).setInputFiles(path.join(process.env.SMARTCOURSE_OFFICE_FIXTURES,`sample.${ext}`));
     await documentBlock.locator('.course-block-asset').getByRole('status').filter({hasText:'已就绪'}).waitFor({timeout:120000});
-    await teacher.locator('[aria-label="editable markdown"]').fill('课程资料在线预览。');
+    await (await addCourseMarkdown(teacher)).fill('课程资料在线预览。');
     const saved=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+ids.collectionId+'/items');
     await teacher.getByRole('button',{name:'保存内容'}).click();
     const savedItem=await saved;
