@@ -75,7 +75,8 @@ async function flow(browser,origin,width,language,legacy=false){
     if(at<0){send({type:'result',id:m.id,rev:m.rev,data:null});return;}
     const diagnostic={range:{start:{line:1,character:at},end:{line:1,character:at+token.length}},severity:1,
      message:token==='BAD'?'合成静态错误 UTF-16':'已过时的合成静态错误'};
-    const result={type:'result',id:m.id,rev:m.rev,data:[diagnostic]};
+    const warning={range:{start:{line:1,character:0},end:{line:1,character:5}},severity:2,message:'合成静态警告'};
+    const result={type:'result',id:m.id,rev:m.rev,data:token==='BAD'?[diagnostic,warning]:[diagnostic]};
     if(token==='HOLD_BAD'){held=result;replay=()=>send(result);return;}
     send(result);
    });
@@ -96,6 +97,9 @@ async function flow(browser,origin,width,language,legacy=false){
   }
   await panel.getByText('合成静态错误 UTF-16',{exact:true}).waitFor();
   assert.equal(await error.getAttribute('aria-label'),'错误（1）');
+  await panel.getByText('1 个错误 · 1 个警告',{exact:true}).waitFor();
+  await panel.locator('.level-2').getByText('警告',{exact:true}).waitFor();
+  await panel.getByText('合成静态警告',{exact:true}).waitFor();
   const expected='2:'+(program.split('\r\n')[1].indexOf('BAD')+1);
   await panel.getByText(expected,{exact:true}).waitFor();
   const marker=page.locator(monaco?'.monaco-editor .squiggly-error':'.cm-content .sc-static-diagnostic.level-1');
