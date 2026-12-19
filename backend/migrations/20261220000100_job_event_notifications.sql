@@ -68,13 +68,13 @@ FOR EACH ROW EXECUTE FUNCTION smartcourse_signal_user('user_id');
 CREATE FUNCTION smartcourse_signal_role_change() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     previous_role uuid;
-    current_role uuid;
+    next_role_id uuid;
 BEGIN
     IF TG_OP <> 'INSERT' THEN previous_role := OLD.role_id; END IF;
-    IF TG_OP <> 'DELETE' THEN current_role := NEW.role_id; END IF;
+    IF TG_OP <> 'DELETE' THEN next_role_id := NEW.role_id; END IF;
     PERFORM smartcourse_signal_scope('user', a.user_id)
     FROM authorization_assignments a
-    WHERE a.role_id = previous_role OR a.role_id = current_role;
+    WHERE a.role_id = previous_role OR a.role_id = next_role_id;
     RETURN NULL;
 END $$;
 CREATE TRIGGER smartcourse_role_permission_events
