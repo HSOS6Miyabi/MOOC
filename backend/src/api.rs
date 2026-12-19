@@ -217,9 +217,22 @@ async fn write_guard(
     }
     let _body_slot = crate::storage::upload_body_slot(request.method(), path).await?;
     let mut response = crate::rbac::scoped(grant, !bearer, next.run(request)).await;
-    response.headers_mut().insert(
+    let event_stream = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(';').next() == Some("text/event-stream"));
+    let headers = response.headers_mut();
+    if event_stream {
+        headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    }
+    headers.insert(
         "cache-control",
-        HeaderValue::from_static("private, no-store"),
+        HeaderValue::from_static(if event_stream {
+            "private, no-store, no-transform"
+        } else {
+            "private, no-store"
+        }),
     );
     Ok(response)
 }
