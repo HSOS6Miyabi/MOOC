@@ -13,6 +13,7 @@ mod branding;
 mod classroom;
 mod construction;
 mod content;
+mod course_image_urls;
 mod course_templates;
 mod dify;
 mod direct_uploads;
