@@ -95,7 +95,7 @@ def main():
         check(result["user"]["username"] == "local:" + username,
               "both explicit cookie choices authenticate the local account")
         logout_cookie = SimpleCookie()
-        call("POST", "/auth/logout", cookie=browser_session, set_cookie=logout_cookie)
+        call("POST", "/auth/logout", 204, cookie=browser_session, set_cookie=logout_cookie)
         check(logout_cookie["smartcourse_session"]["max-age"] == "0",
               "logout clears either cookie")
         call("GET", "/me", 401, cookie=browser_session)

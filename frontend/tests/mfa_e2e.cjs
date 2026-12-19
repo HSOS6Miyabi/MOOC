@@ -54,7 +54,7 @@ async function verifyLocalRememberMfa(browser, adminContext) {
   await expectStatus(recovery,200,'generate test-only recovery codes');
   const {codes:recoveryCodes}=await recovery.json();
   assert.ok(recoveryCodes?.length>=2);
-  await expectStatus(await api(local,'/auth/logout','POST',{}),200,'close local enrollment session');
+  await expectStatus(await api(local,'/auth/logout','POST',{}),204,'close local enrollment session');
   for(const [index,remember_login] of [false,true].entries()){
    await expectStatus(await api(local,'/auth/local','POST',{username,password,remember_login}),200,'local password step with explicit remember preference');
    const pending=await session();
@@ -71,7 +71,7 @@ async function verifyLocalRememberMfa(browser, adminContext) {
     sql("UPDATE sessions SET expires_at=now()-interval '1 second' WHERE token="+quoted(verified.value));
     await expectStatus(await api(local,'/me'),401,'remembered cookie does not survive server-side expiration');
    }else{
-    await expectStatus(await api(local,'/auth/logout','POST',{}),200,'local sign-out clears session');
+    await expectStatus(await api(local,'/auth/logout','POST',{}),204,'local sign-out clears session');
    }
   }
  }finally{await local.close();}
