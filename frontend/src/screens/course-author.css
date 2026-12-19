@@ -1,14 +1,24 @@
 .course-author-page{min-width:0}
 .course-author-page>.panel{padding:clamp(12px,2vw,25px);overflow:visible}
-.course-author-meta{display:grid;gap:10px;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--workspace-theme-border,#e0e7f1)}
-.course-author-meta h3,.course-composer-heading h3{margin:0;font-size:17px}
-.course-author-meta-fields{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr) minmax(6rem,.75fr);gap:12px;max-width:58rem}
+.course-author-meta{container:course-author-meta / inline-size;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--workspace-theme-border,#e0e7f1)}
+.course-author-meta-grid{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);align-items:start}
+.course-author-identity,.course-author-conditions{min-width:0;padding:clamp(10px,1.2vw,16px);border:1px solid var(--workspace-theme-border,#e0e7f1);border-radius:10px;background:var(--workspace-theme-surface,#fff)}
+.course-author-meta h3,.course-composer-heading h3{margin:0;font-size:17px;line-height:1.35}
+.course-author-meta-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:10px}
+@container course-author-meta (min-width:580px){
+ .course-author-meta-fields{grid-template-columns:minmax(10rem,3fr) minmax(7rem,2fr) minmax(5.5rem,1fr)}
+}
+@container course-author-meta (min-width:850px){
+ .course-author-meta-grid{grid-template-columns:minmax(0,5fr) minmax(17rem,3fr)}
+}
 .course-author-meta-fields>label,.course-author-condition-fields>label,.course-block-body>label,.course-block-video>label{margin:0;min-width:0}
 .course-author-meta input,.course-author-meta textarea,.course-block-title input,.course-block-video input,.course-block-video select,.course-code-commands input,.course-code-commands select{margin-top:5px;padding:8px 10px;min-height:40px;width:100%}
-.course-author-conditions{min-width:0;max-width:58rem}
 .course-author-conditions summary,.course-block-subtitle summary,.course-draft-actions summary{cursor:pointer;font-weight:650;font-size:13px}
-.course-author-conditions>label{margin:8px 0}
-.course-author-condition-fields{display:grid;grid-template-columns:repeat(2,minmax(0,13rem));gap:10px;margin-top:10px}
+.course-author-conditions>summary{min-height:32px;padding-block:5px;font-size:15px;line-height:1.35}
+.course-author-condition-body{display:grid;min-width:0;gap:8px}
+.course-author-condition-body .plain-text-field label{margin:0}
+.course-author-condition-body>p{margin:0;font-size:12px;line-height:1.5}
+.course-author-condition-fields{display:grid;grid-template-columns:minmax(0,13rem)}
 .course-composer{min-width:0}
 .course-composer-heading{display:flex;gap:12px;align-items:end;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
 .course-composer-heading p{margin:4px 0 0;font-size:13px;line-height:1.45}
@@ -63,7 +73,8 @@
 .course-draft-actions>summary{min-height:44px;display:flex;align-items:center;padding:6px 8px}
 .course-draft-actions[open]{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 @media(max-width:700px){
- .course-author-meta-fields,.course-author-condition-fields{grid-template-columns:minmax(0,1fr)}
+ .course-author-conditions>summary{min-height:44px;padding-block:10px}
+ .course-author-condition-fields{grid-template-columns:minmax(0,1fr)}
  .course-block-body{padding:9px}
  .course-author-save{padding:6px}
 }
@@ -72,4 +83,42 @@
  .course-block-order{gap:2px}
  .course-block-order button{padding:4px}
  .course-code-commands label{flex:1 1 100%}
+}
+
+.collection-settings-region{container:collection-settings / inline-size;min-width:0;margin-block:12px}
+.collection-settings-grid,.collection-settings-admin-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.collection-settings-card{min-width:0;padding:clamp(12px,1.35vw,20px);border:1px solid var(--workspace-theme-border,#e0e7f1);border-radius:10px;background:var(--workspace-theme-surface,#fff)}
+.collection-settings-card h3,.collection-settings-card h4{margin:0 0 9px;font-size:16px}
+.collection-settings-card form:not(.collection-collaborator-add){display:grid;gap:10px;align-items:start;justify-items:start;min-width:0}
+.collection-settings-card form:not(.collection-collaborator-add)>label,.collection-settings-card .plain-text-field{width:100%;margin:0}
+.collection-settings-card .plain-text-field>label{margin:0}
+.collection-settings-card p{margin:0 0 10px}
+.collection-settings-card .content-row{gap:8px;min-width:0}
+.collection-settings-card .content-row>*{min-width:0;overflow-wrap:anywhere}
+.collection-collaborator-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.collection-collaborator-add input{flex:1 1 12rem;min-width:0;margin:0}
+.collection-collaborator-add button{flex:0 0 auto;max-width:100%}
+.collection-settings-administration{margin-top:18px}
+.collection-settings-administration>h3{margin:0 0 9px;font-size:16px}
+@container collection-settings (min-width:800px){
+ .collection-settings-grid{grid-template-columns:minmax(0,6fr) minmax(0,5fr)}
+ .collection-settings-admin-grid:has(>section+section){grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.modal.collection-create-modal{width:min(650px,calc(100vw - 28px))}
+.modal .collection-create-form{container:collection-create / inline-size;width:100%;display:grid;gap:12px}
+.collection-create-form h2,.collection-create-form label{margin:0}
+.collection-create-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.collection-create-fields>label{min-width:0}
+@container collection-create (min-width:455px){
+ .collection-create-fields{grid-template-columns:minmax(0,2fr) minmax(9rem,1fr)}
+}
+:is(.course-author-condition-body,.collection-settings-card,.collection-create-form) .editor-height-grip{
+ background:var(--workspace-theme-field,#f6f8fc);
+ border-color:var(--workspace-theme-border,#dde5ef);
+}
+:is(.course-author-condition-body,.collection-settings-card,.collection-create-form) .editor-height-grip::before{
+ background:var(--workspace-theme-muted,#879ab1);
+}
+:is(.course-author-condition-body,.collection-settings-card,.collection-create-form) .editor-height-grip:is(:hover,:focus-visible,:active)::before{
+ background:var(--workspace-theme-accent,#2563eb);
 }

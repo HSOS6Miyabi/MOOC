@@ -261,24 +261,30 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
  <div className="section-actions"><span className="muted">{selected.kind==='course'?'课程集':'资料集'} · {loadingItems?'正在加载内容…':itemsError?'内容读取失败':`${items.length} 项内容`} · {selected.published?'已发布':'草稿'}</span><div><button className="secondary" disabled={busy||!!draft} onClick={()=>{if(!settings||navigation.check())setSettings(!settings);}}>集合设置</button> <button className="secondary" disabled={busy||!!draft} onClick={()=>void publish()}>{selected.published?'取消发布':'发布集合'}</button> <button disabled={busy||loadingItems||!!draft} onClick={()=>{if(navigation.check()){setSettings(false);openDraft({...initial(),position:Math.min(2147483647,items.reduce((max,i)=>Math.max(max,(i.position??0)+1),0))});}}}><Plus size={16}/>添加内容</button></div></div>
  {settings&&<CollectionSettings key={selected.id} collection={selected} onChange={value=>{if(selectedId.current===value.id)setSelected(value);void load();}} onTransferred={()=>{if(selectedId.current!==selected.id||!closeCollection(false))return;if(onReturn)onReturn();else void load();}}/>}
  {draft?<div className="course-author-page"><Panel title={selected.kind==='resource'?(draft.id?'编辑资料':'添加资料'):(draft.id?'编辑课程':'添加课程')}>
-  <section className="course-author-meta" aria-labelledby="course-author-meta-title">
-   <h3 id="course-author-meta-title">基本信息</h3>
-   <div className="course-author-meta-fields">
-    <label>标题<input id="course-author-title" maxLength={200} disabled={busy} value={draft.title||''} onChange={e=>setDraft({...draft,title:e.currentTarget.value})}/></label>
-    <label>{selected.kind==='resource'?'目录路径':'章节'}<input placeholder={selected.kind==='resource'?'例如：实验/第一周/附件':'例如：第一章'} disabled={busy} value={draft.chapter||''} onChange={e=>setDraft({...draft,chapter:e.currentTarget.value})}/></label>
-    <label>排序<input id="course-author-sort" type="number" step={1} min={-2147483648} max={2147483647} disabled={busy} value={draft.position??0} onChange={e=>setDraft({...draft,position:Number(e.currentTarget.value)})}/></label>
+  <div className="course-author-meta">
+   <div className="course-author-meta-grid">
+    <section className="course-author-identity" aria-labelledby="course-author-meta-title">
+     <h3 id="course-author-meta-title">基本信息</h3>
+     <div className="course-author-meta-fields">
+      <label>标题<input id="course-author-title" maxLength={200} disabled={busy} value={draft.title||''} onChange={e=>setDraft({...draft,title:e.currentTarget.value})}/></label>
+      <label>{selected.kind==='resource'?'目录路径':'章节'}<input placeholder={selected.kind==='resource'?'例如：实验/第一周/附件':'例如：第一章'} disabled={busy} value={draft.chapter||''} onChange={e=>setDraft({...draft,chapter:e.currentTarget.value})}/></label>
+      <label>排序<input id="course-author-sort" type="number" step={1} min={-2147483648} max={2147483647} disabled={busy} value={draft.position??0} onChange={e=>setDraft({...draft,position:Number(e.currentTarget.value)})}/></label>
+     </div>
+    </section>
+    <details className="course-author-conditions">
+     <summary>简介与完成条件</summary>
+     <div className="course-author-condition-body">
+      <PlainTextArea label="简介（可选）" rows={2} disabled={busy} value={draft.description??''} onChange={e=>setDraft({...draft,description:e.currentTarget.value})}/>
+      <p className="muted" role="status">{usesVideoCompletion?'达到有效观看比例即可完成。':'按有效阅读时长计，学生需要点击“确认完成”。仅单个上传视频可用观看比例。'}</p>
+      <div className="course-author-condition-fields">
+       {usesVideoCompletion?<label>完成观看比例（%）<input type="number" min={0} max={100} step={1} disabled={busy}
+        value={Math.round((draft.completion_ratio??0.9)*100)} onChange={e=>setDraft({...draft,completion_ratio:Math.max(0,Math.min(100,Number(e.currentTarget.value)))/100})}/></label>:
+       <label>最低阅读秒数<input type="number" min={0} max={86400} step={1} disabled={busy} value={draft.reading_seconds??60} onChange={e=>setDraft({...draft,reading_seconds:Math.max(0,Math.min(86400,Math.trunc(Number(e.currentTarget.value))))})}/></label>}
+      </div>
+     </div>
+    </details>
    </div>
-   <details className="course-author-conditions">
-    <summary>简介与完成条件</summary>
-    <PlainTextArea label="简介（可选）" rows={2} disabled={busy} value={draft.description??''} onChange={e=>setDraft({...draft,description:e.currentTarget.value})}/>
-    <p className="muted" role="status">{usesVideoCompletion?'达到有效观看比例即可完成。':'按有效阅读时长计，学生需要点击“确认完成”。仅单个上传视频可用观看比例。'}</p>
-    <div className="course-author-condition-fields">
-     {usesVideoCompletion?<label>完成观看比例（%）<input type="number" min={0} max={100} step={1} disabled={busy}
-      value={Math.round((draft.completion_ratio??0.9)*100)} onChange={e=>setDraft({...draft,completion_ratio:Math.max(0,Math.min(100,Number(e.currentTarget.value)))/100})}/></label>:
-     <label>最低阅读秒数<input type="number" min={0} max={86400} step={1} disabled={busy} value={draft.reading_seconds??60} onChange={e=>setDraft({...draft,reading_seconds:Math.max(0,Math.min(86400,Math.trunc(Number(e.currentTarget.value))))})}/></label>}
-    </div>
-   </details>
-  </section>
+  </div>
   <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy} externalImages={selected.kind==='course'}
    invalidId={invalidBlock} attachments={attachments} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}
     historyScope={{collectionId:selected.id,itemId:draft.id,resetBlocks:originalDraft.current?.blocks??undefined}}/>
@@ -297,5 +303,5 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
  </Panel></div>:<Panel>{selected.kind==='resource'?resourceGroups.map(([directory,group])=><section className="resource-directory" key={directory||'/' }><h3>{directory||'根目录'}</h3>{group.map(itemRow)}</section>):items.map(itemRow)}{loadingItems?<p className="muted" role="status">正在加载内容…</p>:itemsError?<><ErrorMessage message={itemsError}/><button type="button" className="secondary" disabled={busy} onClick={()=>void loadItems(selected)}>重新加载内容</button></>:items.length===0&&<Empty>集合中还没有内容。</Empty>}</Panel>}</>}
  {discardOpen&&draft&&<ConfirmationDialog title="放弃当前草稿" confirmLabel="确认放弃" onCancel={()=>setDiscardOpen(false)} onConfirm={()=>{if(!removeLocalDraft(localDraftKey(draft))){setDiscardOpen(false);return;}clearPendingDraft();setDiscardOpen(false);setDraft(null);setDraftSavedAt('');setNotice('本地草稿已放弃。');}}><p>当前未保存的修改将被删除，已发布的课程及草稿历史将保留。</p></ConfirmationDialog>}
  {draftHistoryOpen&&draft&&<Modal title="本地草稿历史" onDismiss={()=>setDraftHistoryOpen(false)}><div className="dialog"><h2>本地草稿历史</h2><ErrorMessage message={storageError}/>{historyEntries.length?historyEntries.map(entry=><div className="section-actions" key={entry.key}><span>{new Date(entry.updated_at).toLocaleString()}</span><div className="actions"><button type="button" className="secondary" onClick={()=>restoreArchived(entry)}>恢复</button><button type="button" className="text-button" onClick={()=>{if(!window.confirm('确定删除此历史草稿？'))return;try{localStorage.removeItem(entry.key);setHistoryEntries(previous=>previous.filter(item=>item.key!==entry.key));}catch{setStorageError('无法删除本地草稿。');}}}>删除</button></div></div>):<Empty>没有历史草稿。</Empty>}<button type="button" className="secondary" onClick={()=>setDraftHistoryOpen(false)}>关闭</button></div></Modal>}
-  {newCollection&&<Modal title="创建共享集合" onDismiss={()=>{if(!busy&&!mutationLock.current)setNewCollection(false);}}><form className="dialog" onSubmit={e=>{e.preventDefault();void saveCollection();}}><h2>创建共享集合</h2><label>名称<input required maxLength={200} disabled={busy} value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>集合类型<select disabled={busy} value={form.kind} onChange={e=>setForm({...form,kind:e.target.value})}><option value="course">课程集</option><option value="resource">资料集</option></select></label><PlainTextArea label="介绍" rows={3} disabled={busy} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setNewCollection(false)}>取消</button><button disabled={busy||!form.name.trim()} type="submit">{busy?'正在创建…':'创建集合'}</button></div></form></Modal>}</>;
+  {newCollection&&<Modal title="创建共享集合" className="collection-create-modal" onDismiss={()=>{if(!busy&&!mutationLock.current)setNewCollection(false);}}><form className="dialog collection-create-form" onSubmit={e=>{e.preventDefault();void saveCollection();}}><h2>创建共享集合</h2><div className="collection-create-fields"><label>名称<input required maxLength={200} disabled={busy} value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>集合类型<select disabled={busy} value={form.kind} onChange={e=>setForm({...form,kind:e.target.value})}><option value="course">课程集</option><option value="resource">资料集</option></select></label></div><PlainTextArea label="介绍" rows={3} disabled={busy} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/><ErrorMessage message={error}/><div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setNewCollection(false)}>取消</button><button disabled={busy||!form.name.trim()} type="submit">{busy?'正在创建…':'创建集合'}</button></div></form></Modal>}</>;
 }
