@@ -1,0 +1,185 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const firstSample='sample-1\n'+'input line\n'.repeat(90);
+const samples=Array.from({length:4},(_,i)=>({input:'sample-'+(i+1)+'\n'+'input line\n'.repeat(90),expected:'expected-'+(i+1)+'\n'+'output line\n'.repeat(90)}));
+const timestamp='2026-12-19T06:00:00+00:00';
+
+async function requireBefore(a,b){
+ const node=await b.elementHandle();
+ assert(node&&await a.evaluate((left,right)=>!!(left.compareDocumentPosition(right)&Node.DOCUMENT_POSITION_FOLLOWING),node),
+ 'required elements have the wrong DOM/tab order');
+ await node.dispose();
+}
+async function keyboardToRun(page,main){
+ const resize=page.getByRole('separator').first();
+ await resize.focus();
+ let found=false;
+ for(let i=0;i<12;i++){
+  await page.keyboard.press('Tab');
+  const text=await page.evaluate(()=>document.activeElement?.textContent?.trim());
+  assert(text!=='运行样例','Tab reached a sample before the primary run action');
+  if(await main.evaluate(el=>document.activeElement===el)){found=true;break;}
+ }
+ assert(found,'main run button not reachable from editor with Tab');
+}
+async function checkNearResult(main,result,sample){
+ await result.waitFor();
+ await requireBefore(main,result);
+ await requireBefore(result,sample);
+ const button=await main.boundingBox(),output=await result.boundingBox(),samples=await sample.boundingBox();
+ assert(button&&output&&samples&&output.y>=button.y+button.height-1&&output.y-button.y-button.height<135&&samples.y+1>=output.y+output.height,
+ 'output must follow the main button without the public examples in between');
+}
+async function student(browser,base,width,artifactDir){
+ const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?720:730},hasTouch:mobile,isMobile:mobile});
+ const runs=[];const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ try{
+  await page.route('**/api/v1/**',route=>{
+   const request=route.request(),url=new URL(request.url()).pathname;
+   if(request.method()==='POST'&&url.endsWith('/run')){
+    runs.push(request.postDataJSON());return route.fulfill({json:{job_id:'student-'+runs.length}});
+   }
+   const m=url.match(/\/jobs\/student-(\d+)(\/events)?$/);
+   if(m){
+    const data={status:'completed',result:{status:'completed',stdout:'student-output-'+m[1]}};
+    return m[2]?route.fulfill({contentType:'text/event-stream',body:'event: job\ndata: '+JSON.stringify(data)+'\n\n'}):route.fulfill({json:data});
+   }
+   return route.fulfill({json:{
+    id:'mock-attempt',title:'Student run layout',mode:'lab',status:'working',can_manage:false,
+    deadline:new Date(Date.now()+3600000).toISOString(),config:{single_session:false,require_fullscreen:false},
+    questions:[{id:'q1',type:'java',points:10,prompt:'Run controls',judge_mode:'stdio',entrypoint:'Main',starter_files:[{name:'Main.java',content:'class Main {}'}],samples}],answers:{}
+   }});
+  });
+  await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
+  const main=page.getByRole('button',{name:'运行代码',exact:true});
+  const first=page.getByRole('button',{name:'运行样例',exact:true}).first();
+  const publicSamples=page.locator('.java-answer .public-samples');
+  const result=page.locator('.java-answer > .run-output');
+  const editor=page.locator(mobile?'.cm-content':'textarea.inputarea');
+  await editor.waitFor({state:'attached'});
+  await main.waitFor();
+  assert.equal(await page.getByRole('button',{name:'运行样例',exact:true}).count(),4);
+  await requireBefore(main,first);
+  await keyboardToRun(page,main);
+  await page.getByPlaceholder('输入公开样例或自己的调试数据').fill('custom-input');
+  await main.focus();
+  await page.keyboard.press('Enter');
+  await result.getByText('student-output-1').waitFor();
+  await checkNearResult(main,result,publicSamples);
+  assert.equal(runs[0].stdin,'custom-input');
+  assert.equal(runs[0].question_id,'q1');
+  assert.equal(await result.getByText('预期输出',{exact:true}).count(),0);
+  await result.scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(artifactDir,'student-'+width+'-run-before-samples.png'),animations:'disabled'});
+  await first.focus();
+  await page.keyboard.press('Enter');
+  await result.getByText('student-output-2').waitFor();
+  assert.equal(runs[1].stdin,firstSample);
+  assert.equal(runs[1].question_id,'q1');
+  await result.getByText('预期输出',{exact:true}).waitFor();
+  assert((await result.innerText()).includes('expected-1'));
+  await checkNearResult(main,result,publicSamples);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+}
+async function teacher(browser,base,width,mode,artifactDir){
+ const mobile=width<500,page=await browser.newPage({viewport:{width,height:mobile?720:730},hasTouch:mobile,isMobile:mobile});
+ const posts=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const junit=mode==='junit';
+ try{
+  await page.addInitScript(()=>{sessionStorage.setItem('sc-trial-ticket:layout-assessment:q1',JSON.stringify({job:'historical',at:Date.now()}));});
+  await page.route('**/api/v1/**',route=>{
+   const request=route.request(),url=new URL(request.url()).pathname;
+   if(request.method()==='POST'&&url.endsWith('/trial')){
+    posts.push(request.postDataJSON());return route.fulfill({json:{job_id:'current-'+posts.length}});
+   }
+   if(url.endsWith('/jobs/historical'))return route.fulfill({json:{
+    status:'completed',...(junit?{updated_at:timestamp}:{}),
+    result:{status:'completed',stdout:'previous-trial-output',verdict:'accepted',score:21,max_score:25,details:{started:2,passed:2}}
+   }});
+   if(url.endsWith('/jobs/current-1'))return route.fulfill({json:{
+    status:'completed',result:{status:'completed',stdout:'new-trial-output',verdict:'accepted',score:24,max_score:25,details:{started:3,passed:3}}
+   }});
+   if(url.endsWith('/jobs/current-2'))return route.fulfill({json:{status:'failed',error:'可见的试运行错误'}});
+   return route.fulfill({status:404,json:{}});
+  });
+  await page.goto(base+'/tests/java_run_layout_mock.html?mode='+mode);
+  const result=page.locator('.java-answer > .run-output');
+  const historyButton=page.getByRole('button',{name:'查看上次试运行结果',exact:true});
+  const main=page.getByRole('button',{name:junit?'运行 JUnit 测试':'运行代码',exact:true});
+  const sample=page.locator('.java-answer .public-samples');
+  const editor=page.locator(mobile?'.cm-editor':'.desktop-code-editor');
+  const input=editor.locator(mobile?'.cm-content':'textarea.inputarea');
+  await input.waitFor({state:'attached'});
+  await requireBefore(main,page.getByRole('button',{name:'运行样例',exact:true}).first());
+  await keyboardToRun(page,main);
+  await historyButton.scrollIntoViewIfNeeded();
+  const before=await page.evaluate(()=>window.scrollY);
+  await historyButton.click();
+  const history=result.locator('.run-result-history');
+  await history.waitFor();
+  assert((await history.textContent()).includes('上次运行'));
+  assert.equal(await history.locator('time').count(),junit?1:0);
+  if(junit)assert.equal(await history.locator('time').getAttribute('datetime'),timestamp);
+  assert((await history.getAttribute('title')).includes('未与当前源码核对'));
+  assert.equal(posts.length,0,'viewing a past job is a read, not another execution');
+  const after=await page.evaluate(()=>window.scrollY);
+  assert(Math.abs(before-after)<=2,'history result should not force a scroll jump');
+  assert.equal(await page.getByText('已读取上次试运行结果，不代表当前源码。',{exact:true}).count(),0);
+  assert.equal(await result.getByText('代码已修改',{exact:true}).count(),0);
+  await checkNearResult(main,result,sample);
+  await result.scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(artifactDir,'teacher-'+mode+'-history.png'),animations:'disabled'});
+  await input.focus();
+  await page.keyboard.press('Control+End');
+  const edit='// history-probe';
+  await page.keyboard.type(edit);
+  await result.getByText('代码已修改',{exact:true}).waitFor();
+  // Monaco groups undo by typing boundaries; remove precisely the characters we inserted.
+  for(const _ of edit)await page.keyboard.press('Backspace');
+  await result.getByText('代码已修改',{exact:true}).waitFor({state:'hidden'});
+  await page.keyboard.type(edit);
+  await result.getByText('代码已修改',{exact:true}).waitFor();
+  await main.scrollIntoViewIfNeeded();
+  await result.scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(artifactDir,'teacher-'+mode+'-history-edited.png'),animations:'disabled'});
+  await main.focus();
+  await page.keyboard.press('Enter');
+  await result.getByText(junit?/24 \/ 25 分/:'new-trial-output').waitFor();
+  assert.equal(posts[0].run_question,'q1');
+  assert(posts[0].answers.q1.files[0].content.includes('// history-probe'),'new trial submitted the edited source');
+  assert.equal(await result.locator('.run-result-history,.run-result-dirty').count(),0);
+  assert.equal(await result.locator('time').count(),0);
+  await checkNearResult(main,result,sample);
+  await result.scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(artifactDir,'teacher-'+mode+'-current.png'),animations:'disabled'});
+  await main.click();
+  await page.getByText('可见的试运行错误',{exact:true}).waitFor();
+  await requireBefore(main,page.getByText('可见的试运行错误',{exact:true}));
+  await requireBefore(page.getByText('可见的试运行错误',{exact:true}),sample);
+  assert.deepEqual(errors,[]);
+ }finally{await page.close();}
+}
+async function main(){
+ const {createServer}=await import('vite');
+ const {default:react}=await import('@vitejs/plugin-react');
+ const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-run-layout-vite-'));
+ const artifactDir=path.resolve(process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||cacheDir);
+ fs.mkdirSync(artifactDir,{recursive:true});
+ const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir,plugins:[react()],
+  optimizeDeps:{entries:['tests/code_editor_mock.html','tests/java_run_layout_mock.html']},server:{host:'127.0.0.1',port:0,hmr:false}});
+ let browser;
+ try{
+  await vite.listen();
+  const base='http://127.0.0.1:'+vite.httpServer.address().port;
+  browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
+                                               {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
+  await student(browser,base,1440,artifactDir);console.log('PASS student desktop ordering and sample');
+  await student(browser,base,390,artifactDir);console.log('PASS student mobile ordering and sample');
+  await teacher(browser,base,1440,'junit',artifactDir);console.log('PASS teacher desktop JUnit history and fresh run');
+  await teacher(browser,base,390,'stdio',artifactDir);
+  console.log('PASS 4 real browser scenarios: ordered student mains and sample actions, teacher JUnit/stdio history, edits, fresh run, and visible error. Artifacts: '+artifactDir);
+ }finally{if(browser)await browser.close();await vite.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1});

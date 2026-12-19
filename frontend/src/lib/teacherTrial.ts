@@ -20,11 +20,14 @@ export async function teacherTrial(id:string,body:Record<string,unknown>,progres
  catch(e){if(e instanceof TerminalTrialError)outstanding.delete(key);throw e;}
 }
 class TerminalTrialError extends Error{}
-export async function readTrial(ticket:string,progress:(s:string)=>void){
+export async function readTrial(ticket:string,progress:(s:string)=>void,onComplete?:(updatedAt?:string)=>void){
  const until=Date.now()+320000;
  while(Date.now()<until){
   const job=await withRequestTimeout(signal=>request(`/jobs/${ticket}`,'GET',undefined,signal),{timeoutMs:9000,message:'无法读取试运行状态；代码仍在，重试会查询原任务。'});
-  if(job.status==='completed')return job.result;
+  if(job.status==='completed'){
+   onComplete?.(typeof job.updated_at==='string'?job.updated_at:undefined);
+   return job.result;
+  }
   if(job.status==='failed'||job.status==='cancelled')throw new TerminalTrialError(job.error||'试运行未完成，请检查判题服务。');
   progress(job.status==='running'?'正在编译或执行…':'试运行已排队，等待判题节点。');
   await new Promise(resolve=>setTimeout(resolve,800));
