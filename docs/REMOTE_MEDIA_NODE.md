@@ -16,7 +16,7 @@
 
 ## HTTP 模式
 
-主站媒体 Worker 从数据库领取任务，通过 HTTP 将原始视频和编码参数发送到节点。节点仅处理本地临时文件，通过 HTTP 返回进度和编码结果。主站继续负责文件权限、任务租约、取消、重试和结果发布。
+主站媒体 Worker 从数据库领取任务，通过 HTTP 将原始视频和编码参数发送到节点。节点仅处理本地临时文件，通过 SSE 推送进度，并通过 HTTP 返回编码结果。主站继续负责文件权限、任务租约、取消、重试和结果发布。
 
 使用 CI 发布的 Docker 镜像。可分别升级主站 Worker 和 HTTP 编码服务，升级前执行 HTTP 接口兼容性测试。节点运行 `smartcourse encoder`。部署文件为 `deploy/compose.remote-encoder.yaml` 和 GPU 叠加配置；主站 Worker 使用 `compose.http-media.yaml`。
 
@@ -53,7 +53,7 @@ docker logs --tail 100 mooc-http-media-worker-1
 curl --noproxy '*' -fsS http://172.25.23.198:18300/api/v1/health
 ```
 
-升级时为主站 Worker 和节点分别选择经验证的 CI 镜像，保留身份配置、应用存储和节点回收目录。回收文件由运维人员按保留策略管理。
+升级到 SSE 版本时先升级远程编码服务，确认 `/v1/capabilities` 返回 `job_events: true`，再升级主站媒体 Worker。新编码服务保留已授权的单次状态读取；新 Worker 不降级为循环 GET。保留身份配置、GPU 映射、应用存储和节点回收目录。验证合成任务的首次状态、进度、终态、下载和连接释放。此次仅更新编码容器，不修改同主机的判题 VM。
 
 ## 可选共享存储模式
 
