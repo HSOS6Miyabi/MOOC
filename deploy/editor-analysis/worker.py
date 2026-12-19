@@ -102,18 +102,40 @@ class Slot:
     paths[name]=text
     return name,text,paths
  async def sync_sources(self,root,name,paths):
+    is_python=self.lang=="python"
+    python_file_changes=[]
     for n in (self.project-set(paths)):
         self.project.discard(n)
-        (root/n).unlink(missing_ok=True)
-        if self.lang=="python" and n in self.docs:await self.a.send(dict(method="textDocument/didClose",params=dict(textDocument=dict(uri=(root/n).as_uri()))))
+        path=root/n
+        path.unlink(missing_ok=True)
+        if is_python:
+            uri=path.as_uri()
+            if n in self.docs:
+                await self.a.send(dict(method="textDocument/didClose",params=dict(textDocument=dict(uri=uri))))
+            python_file_changes.append(dict(uri=uri,type=3))  # Deleted
         self.docs.pop(n,None)
     for n,t in paths.items():
         self.project.add(n)
         sourcefile=root/n;sourcefile.parent.mkdir(parents=True,exist_ok=True)
-        if not sourcefile.is_file() or sourcefile.read_text(encoding="utf8")!=t:sourcefile.write_text(t,encoding="utf8")
-        if self.lang=="python" and n!=name and n in self.docs and self.docs[n][1]!=t:
+        existed=sourcefile.is_file()
+        if is_python:
+            # Match the open document byte for byte; Windows text I/O would
+            # otherwise translate CRLF and emit changes for an identical snapshot.
+            source=t.encode("utf8")
+            if not existed or sourcefile.read_bytes()!=source:
+                sourcefile.write_bytes(source)
+                if n!=name and n not in self.docs:
+                    python_file_changes.append(dict(uri=sourcefile.as_uri(),type=2 if existed else 1))
+        elif not existed or sourcefile.read_text(encoding="utf8")!=t:
+            sourcefile.write_text(t,encoding="utf8")
+        if is_python and n!=name and n in self.docs and self.docs[n][1]!=t:
             v=self.docs[n][0]+1;await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(uri=sourcefile.as_uri(),version=v),contentChanges=[dict(text=t)])));self.docs[n]=(v,t)
     self.project=set(paths)
+    if python_file_changes:
+        # Writes for unopened sibling documents have no didChange. Invalidate
+        # Pyright's import/content caches before requesting analysis of the current
+        # document, including when an imported file has just been removed.
+        await self.a.send(dict(method="workspace/didChangeWatchedFiles",params=dict(changes=python_file_changes)))
  async def open_python_document(self,root,name,text):
     ident={"uri":(root/name).as_uri()};previous=self.docs.get(name)
     version=1 if previous is None else previous[0]+(previous[1]!=text)
