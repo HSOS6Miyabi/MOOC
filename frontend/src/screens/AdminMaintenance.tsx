@@ -1,3 +1,5 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
+import {PageSizeSelect} from '../components/AdminTableTools';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Archive,CalendarClock,DatabaseBackup,ExternalLink,RefreshCw} from 'lucide-react';
 import {request} from '../lib/api';
@@ -7,7 +9,7 @@ import './admin-maintenance.css';
 type Backup={id:string;created_at:string;components:string[];bytes:number;file_count:number;valid:boolean;error?:string};
 type Job={id:string;kind:'backup'|'restore';created_at:string;updated_at:string;components:string[];source?:string;requested_by?:string;status:string;phase:string;progress:number;error?:string;database?:string;storage?:string};
 type Schedule={enabled:boolean;frequency:'daily'|'weekly';time:string;timezone:string;weekday:number;revision:string;next_run_at:string|null;last_job_id:string|null;error?:string};
-type MaintenanceState={backups:Backup[];jobs:Job[];active:Job[];plan:Job|null;schedule:Schedule;metrics:{backup_count:number;backup_bytes:number;invalid_count:number;running:number};backup_total:number;job_total:number};
+type MaintenanceState={backups:Backup[];jobs:Job[];active:Job[];plan:Job|null;schedule:Schedule;metrics:{backup_count:number;backup_bytes:number;invalid_count:number;running:number};backup_total:number;job_total:number;backup_page_size?:number;job_page_size?:number};
 type Connection={url:string|null;configured:boolean;connected:boolean;state?:MaintenanceState};
 const labels:Record<string,string>={database:'数据库',local:'本地文件',objects:'S3 对象',backup:'备份',restore:'恢复',planned:'待停机执行',running:'执行中',completed:'已完成',available:'可用',invalid:'不可用',failed:'失败',cancelled:'已取消',prepare:'准备',verify:'校验完整性',files:'恢复文件',complete:'完成',awaiting_maintenance:'等待维护窗口',main:'管理后台',independent:'维护控制台',scheduled:'定时备份'};
 const weekdayNames=['星期一','星期二','星期三','星期四','星期五','星期六','星期日'];
@@ -17,12 +19,17 @@ const scopeName=(values:string[])=>values.length===3?'完整备份':values.lengt
 function size(n:number){if(n<1024)return n.toLocaleString()+' B';if(n<1024**2)return (n/1024).toFixed(1)+' KiB';if(n<1024**3)return (n/1024**2).toFixed(1)+' MiB';return (n/1024**3).toFixed(2)+' GiB';}
 function Status({status}:{status:string}){return <span className={'maintenance-status maintenance-status-'+status}>{labels[status]||status}</span>;}
 function JobProgress({job}:{job:Job}){return <div className="maintenance-progress"><div><strong>{labels[job.kind]} · {components(job.components)}</strong><span>{labels[job.phase]||job.phase} {job.progress}%</span></div><progress aria-label="维护任务进度" max={100} value={job.progress}/><small>{date(job.created_at)} · {labels[job.source||'independent']}</small></div>;}
-function Pager({page,total,onChange}:{page:number;total:number;onChange:(p:number)=>void}){const last=Math.max(1,Math.ceil(total/20));return <div className="workspace-pagination"><button type="button" className="secondary" disabled={page<=1} onClick={()=>onChange(page-1)}>上一页</button><span>{page} / {last} 页，共 {total} 条</span><button type="button" className="secondary" disabled={page>=last} onClick={()=>onChange(page+1)}>下一页</button></div>;}
+function Pager({label,page,total,pageSize,onChange,onPageSize,disabled}:{label:string;page:number;total:number;pageSize?:number;onChange:(p:number)=>void;onPageSize:(s:number)=>void;disabled:boolean}){
+ const last=Math.max(1,Math.ceil(total/(pageSize??20)));
+ return <div className="workspace-pagination" role="navigation" aria-label={label}><button type="button" className="secondary" disabled={disabled||page<=1} onClick={()=>onChange(page-1)}>上一页</button><span>{page} / {last} 页，共 {total} 条</span><button type="button" className="secondary" disabled={disabled||page>=last} onClick={()=>onChange(page+1)}>下一页</button>{pageSize!==undefined&&<PageSizeSelect pageSize={pageSize} onPageSize={onPageSize} disabled={disabled}/>}</div>;
+}
 function scheduleValues(s:Schedule){return {enabled:s.enabled,frequency:s.frequency,time:s.time,timezone:s.timezone,weekday:s.weekday,revision:s.revision};}
 export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyChange?:(dirty:boolean)=>void;onBusyChange?:(busy:boolean)=>void}){
  const [connection,setConnection]=useState<Connection|null>(null),[state,setState]=useState<MaintenanceState|null>(null);
  const [error,setError]=useState(''),[loadError,setLoadError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
  const [backupPage,setBackupPage]=useState(1),[jobPage,setJobPage]=useState(1),[draft,setDraft]=useState<Schedule|null>(null);
+ const [backupPageSize,setBackupPageSize]=usePersistentPageSize('admin-maintenance-backups',20);
+ const [jobPageSize,setJobPageSize]=usePersistentPageSize('admin-maintenance-jobs',20);
  const activeRequest=useRef<AbortController|null>(null),[refresh,setRefresh]=useState(0);
  const connected=!!connection?.connected;
  const dirty=!!draft&&!!state&&JSON.stringify(scheduleValues(draft))!==JSON.stringify(scheduleValues(state.schedule));
@@ -34,11 +41,11 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
   activeRequest.current?.abort();
   const controller=new AbortController();activeRequest.current=controller;
   try{
-   const value=await request<Connection>(`/admin/maintenance/state?${new URLSearchParams({backup_page:String(backupPage),job_page:String(jobPage)})}`,'GET',undefined,controller.signal);
+   const value=await request<Connection>(`/admin/maintenance/state?${new URLSearchParams({backup_page:String(backupPage),job_page:String(jobPage),backup_page_size:String(backupPageSize),job_page_size:String(jobPageSize)})}`,'GET',undefined,controller.signal);
    if(controller.signal.aborted)return;
    setConnection(value);setLoadError('');
    if(value.state){
-    const bLast=Math.max(1,Math.ceil(value.state.backup_total/20)),jLast=Math.max(1,Math.ceil(value.state.job_total/20));
+    const bLast=Math.max(1,Math.ceil(value.state.backup_total/(value.state.backup_page_size??20))),jLast=Math.max(1,Math.ceil(value.state.job_total/(value.state.job_page_size??20)));
     if(backupPage>bLast)setBackupPage(bLast);
     if(jobPage>jLast)setJobPage(jLast);
     setState(value.state);
@@ -49,7 +56,7 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
   }finally{
    if(activeRequest.current===controller){activeRequest.current=null;setLoading(false);}
   }
- },[backupPage,jobPage]);
+ },[backupPage,jobPage,backupPageSize,jobPageSize]);
  useEffect(()=>{
   if(busy)return;
   void load(true);
@@ -123,10 +130,10 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
    </Panel>
   </div>
   <Panel title="备份历史">
-   {!state?<Empty>尚未读取备份记录。</Empty>:!state.backups.length?<Empty>暂无备份记录。</Empty>:<><div className="table-scroll admin-records" role="region" aria-label="备份历史表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">备份时间 / 编号</th><th role="columnheader">数据范围</th><th role="columnheader">文件数</th><th role="columnheader">大小</th><th role="columnheader">清单状态</th></tr></thead><tbody role="rowgroup">{state.backups.map(b=><tr role="row" key={b.id}><td role="cell" data-label="备份时间 / 编号"><strong>{date(b.created_at)}</strong><small>{b.id}</small></td><td role="cell" data-label="数据范围">{b.valid?scopeName(b.components):'—'}</td><td role="cell" data-label="文件数">{b.valid?b.file_count:'—'}</td><td role="cell" data-label="大小">{b.valid?size(b.bytes):'—'}</td><td role="cell" data-label="清单状态"><Status status={b.valid?'available':'invalid'}/>{b.error&&<small>{b.error}</small>}</td></tr>)}</tbody></table></div><Pager page={backupPage} total={state.backup_total} onChange={setBackupPage}/></>}
+   {!state?<Empty>尚未读取备份记录。</Empty>:!state.backups.length?<Empty>暂无备份记录。</Empty>:<><div className="table-scroll admin-records" role="region" aria-label="备份历史表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">备份时间 / 编号</th><th role="columnheader">数据范围</th><th role="columnheader">文件数</th><th role="columnheader">大小</th><th role="columnheader">清单状态</th></tr></thead><tbody role="rowgroup">{state.backups.map(b=><tr role="row" key={b.id}><td role="cell" data-label="备份时间 / 编号"><strong>{date(b.created_at)}</strong><small>{b.id}</small></td><td role="cell" data-label="数据范围">{b.valid?scopeName(b.components):'—'}</td><td role="cell" data-label="文件数">{b.valid?b.file_count:'—'}</td><td role="cell" data-label="大小">{b.valid?size(b.bytes):'—'}</td><td role="cell" data-label="清单状态"><Status status={b.valid?'available':'invalid'}/>{b.error&&<small>{b.error}</small>}</td></tr>)}</tbody></table></div><Pager label="备份历史分页" page={backupPage} total={state.backup_total} pageSize={state.backup_page_size} onChange={setBackupPage} onPageSize={size=>{setBackupPageSize(size);setBackupPage(1);}} disabled={busy||!connected}/></>}
   </Panel>
   <Panel title="维护任务记录">
-   {!state?<Empty>尚未读取任务记录。</Empty>:!state.jobs.length?<Empty>暂无维护任务。</Empty>:<><div className="table-scroll admin-records" role="region" aria-label="维护任务表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">操作 / 编号</th><th role="columnheader">发起方式</th><th role="columnheader">状态</th><th role="columnheader">进度</th><th role="columnheader">更新时间</th></tr></thead><tbody role="rowgroup">{state.jobs.map(j=><tr role="row" key={j.id}><td role="cell" data-label="操作 / 编号"><strong>{j.kind==='backup'?scopeName(j.components):'恢复 · '+components(j.components)}</strong><small>{j.id}</small>{j.database&&<small>目标数据库：{j.database}</small>}{j.storage&&<small>文件目录：{j.storage}</small>}</td><td role="cell" data-label="发起方式">{labels[j.source||'independent']}</td><td role="cell" data-label="状态"><Status status={j.status}/>{j.error&&<small className="maintenance-job-error">{j.error}</small>}</td><td role="cell" data-label="进度">{j.status==='planned'?'等待确认':j.progress+'%'}{j.status==='running'&&<progress aria-label="任务进度" max={100} value={j.progress}/>}</td><td role="cell" data-label="更新时间">{date(j.updated_at)}</td></tr>)}</tbody></table></div><Pager page={jobPage} total={state.job_total} onChange={setJobPage}/></>}
+   {!state?<Empty>尚未读取任务记录。</Empty>:!state.jobs.length?<Empty>暂无维护任务。</Empty>:<><div className="table-scroll admin-records" role="region" aria-label="维护任务表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">操作 / 编号</th><th role="columnheader">发起方式</th><th role="columnheader">状态</th><th role="columnheader">进度</th><th role="columnheader">更新时间</th></tr></thead><tbody role="rowgroup">{state.jobs.map(j=><tr role="row" key={j.id}><td role="cell" data-label="操作 / 编号"><strong>{j.kind==='backup'?scopeName(j.components):'恢复 · '+components(j.components)}</strong><small>{j.id}</small>{j.database&&<small>目标数据库：{j.database}</small>}{j.storage&&<small>文件目录：{j.storage}</small>}</td><td role="cell" data-label="发起方式">{labels[j.source||'independent']}</td><td role="cell" data-label="状态"><Status status={j.status}/>{j.error&&<small className="maintenance-job-error">{j.error}</small>}</td><td role="cell" data-label="进度">{j.status==='planned'?'等待确认':j.progress+'%'}{j.status==='running'&&<progress aria-label="任务进度" max={100} value={j.progress}/>}</td><td role="cell" data-label="更新时间">{date(j.updated_at)}</td></tr>)}</tbody></table></div><Pager label="维护任务分页" page={jobPage} total={state.job_total} pageSize={state.job_page_size} onChange={setJobPage} onPageSize={size=>{setJobPageSize(size);setJobPage(1);}} disabled={busy||!connected}/></>}
   </Panel>
   <Panel title="独立维护控制台">
    <p className="muted">完整备份须停止 API、所有本地和远程 Worker 及外部对象存储写入。进入独立控制台后可确认执行完整备份，或选择备份恢复到独立数据库和文件目录。主站停止运行时仍可访问该控制台。</p>

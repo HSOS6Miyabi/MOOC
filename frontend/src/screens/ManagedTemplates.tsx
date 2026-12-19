@@ -1,9 +1,12 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
+import {PageSizeSelect} from '../components/AdminTableTools';
 import {useEffect,useState} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,Empty,ErrorMessage} from '../components/ui';
 import Modal from '../components/Modal';
 import './admin-ai-management.css';
 
+const TEMPLATE_PAGE_SIZES=[20,25,30,50,100] as const;
 type Family='prompt'|'mail';
 type Draft={name:string;subject:string;body:string};
 type Version=Draft&{version:number;created_at:string;author?:string};
@@ -13,6 +16,7 @@ type Props={family:Family;onDirtyChange:(v:boolean)=>void;onBusyChange:(v:boolea
 
 export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canWrite=true,smtpEnabled}:Props){
  const mail=family==='mail';
+ const [pageSize,setPageSize]=usePersistentPageSize('managed-templates-'+family,25,TEMPLATE_PAGE_SIZES);
  const [category,setCategory]=useState(''),[page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
  const [data,setData]=useState<Catalog|null>(null),[draft,setDraft]=useState<Draft|null>(null),[view,setView]=useState<Draft|null>(null);
  const [enable,setEnable]=useState(false),[preview,setPreview]=useState<Preview|null>(null),[plain,setPlain]=useState(false);
@@ -30,10 +34,10 @@ export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canW
  useEffect(()=>{
   const c=new AbortController();
   setLoading(true);setLoadError('');
-  const q=new URLSearchParams({family,page:String(page)});if(category)q.set('category',category);
-  void request<Catalog>(('/admin/templates?'+q) as ApiRequestPath,'GET',undefined,c.signal).then(v=>{if(!c.signal.aborted)setData(v);}).catch(e=>{if(!c.signal.aborted){setData(null);setLoadError((e as Error).message);}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
+  const q=new URLSearchParams({family,page:String(page),page_size:String(pageSize)});if(category)q.set('category',category);
+  void request<Catalog>(('/admin/templates?'+q) as ApiRequestPath,'GET',undefined,c.signal).then(v=>{if(c.signal.aborted)return;const last=Math.max(1,Math.ceil(v.total/pageSize));if(page>last){setPage(last);return;}setData(v);}).catch(e=>{if(!c.signal.aborted){setData(null);setLoadError((e as Error).message);}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});
   return()=>c.abort();
- },[family,category,page,refresh]);
+ },[family,category,page,pageSize,refresh]);
  async function act(fn:()=>Promise<void>){
   if(busy)return;
   setBusy(true);setError('');setNotice('');
@@ -89,7 +93,7 @@ export default function ManagedTemplates({family,onDirtyChange,onBusyChange,canW
     {mail&&<button className="text-button" disabled={!available} onClick={()=>showPreview(v)}>预览</button>}
     {canWrite&&<button className="text-button" disabled={!available||data.active_version===v.version} onClick={()=>activate(v.version)}>启用 / 恢复</button>}
    </div></td></tr>)}</tbody></table></div>:<Empty>尚无自定义版本。</Empty>}
-   {data.total>25&&<div className="actions"><button className="secondary" disabled={!available||page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>第 {page} 页，共 {data.total} 个版本</span><button className="secondary" disabled={!available||page*25>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
+   <div className="workspace-pagination" role="navigation" aria-label="模板版本分页"><PageSizeSelect pageSize={pageSize} onPageSize={size=>{setPageSize(size);setPage(1);}} disabled={!available} options={TEMPLATE_PAGE_SIZES}/><button className="secondary" disabled={!available||page===1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>第 {page} 页，共 {data.total} 个版本</span><button className="secondary" disabled={!available||page*pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
   </Panel>}
   {mail&&data&&canWrite&&<Panel title="发送测试邮件">
    <form onSubmit={e=>{e.preventDefault();if(!smtpReady||!available)return;void act(async()=>{await request('/admin/smtp/test','POST',{to,category:data.category});setNotice('测试邮件已发送。');});}}>

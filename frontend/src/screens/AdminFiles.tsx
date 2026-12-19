@@ -1,3 +1,5 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
+import {PageSizeSelect} from '../components/AdminTableTools';
 import {UserIdentity} from '../components/UserAvatar';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {useNavigationProtection} from '../lib/navigationGuard';
@@ -14,7 +16,7 @@ type FileRecord={
  download_ready:boolean;preview_ready:boolean;
 };
 type Ref={kind:string;id:string|null;title:string;revision:number|null;asset_id:string;scope:string|null};
-type Detail={file:FileRecord;references:Ref[];reference_total:number;reference_page:number};
+type Detail={file:FileRecord;references:Ref[];reference_total:number;reference_page:number;reference_page_size?:number};
 type FilePage={items:FileRecord[];total:number;providers:{id:string;name:string}[]};
 const names:Record<string,string>={item:'教学内容',subtitle:'字幕',item_image:'内容图片',item_history:'内容历史版本',comment:'讨论',question:'题库',assessment:'作业或考试',attempt:'历史作答',draft:'教学草稿',faq:'课程问答',conversation:'助教会话',template:'课程模板',avatar:'用户头像',upload:'上传会话',storage_upload:'对象存储上传',job:'后台任务',asset:'关联文件',setting:'系统配置'};
 const states:Record<string,string>={ready:'就绪',processing:'处理中',failed:'失败',recycled:'已回收'};
@@ -31,31 +33,33 @@ function Field({label,value,wide=false}:{label:string;value:ReactNode;wide?:bool
  return <div className={wide?'file-field-wide':''}><dt>{label}</dt><dd>{value}</dd></div>;
 }
 export default function AdminFiles(){
+ const [pageSize,setPageSize]=usePersistentPageSize('admin-files',50);
+ const [refPageSize,setRefPageSize]=usePersistentPageSize('admin-file-references',20);
  const recycleEnabled=allows(useModuleFeatures().data,'recycle');
  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[state,setState]=useState(''),[media,setMedia]=useState(''),[provider,setProvider]=useState(''),[sort,setSort]=useState('created'),[page,setPage]=useState(1),[revision,setRevision]=useState(0);
  const [data,setData]=useState<FilePage|null>(null),[detail,setDetail]=useState<Detail|null>(null),[target,setTarget]=useState<string|null>(null),[name,setName]=useState(''),[error,setError]=useState(''),[detailError,setDetailError]=useState(''),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[notice,setNotice]=useState(''),[refPage,setRefPage]=useState(1),[refLoading,setRefLoading]=useState(false);
  useEffect(()=>{
   const controller=new AbortController();setBusy(true);setError('');
-  const params=new URLSearchParams({search:query,state,media,provider,sort,page:String(page)});
+  const params=new URLSearchParams({search:query,state,media,provider,sort,page:String(page),page_size:String(pageSize)});
   void request<FilePage>(`/admin/files?${params}`,'GET',undefined,controller.signal).then(v=>{
    if(controller.signal.aborted)return;
-   const last=Math.max(1,Math.ceil(v.total/50));
+   const last=Math.max(1,Math.ceil(v.total/pageSize));
    if(page>last){setPage(last);return;}
    setData(v);
   }).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
   return()=>controller.abort();
- },[query,state,media,provider,sort,page,revision]);
+ },[query,state,media,provider,sort,page,pageSize,revision]);
  useEffect(()=>{
   if(!target)return;
   const controller=new AbortController();setDetailError('');setRefLoading(true);
-  void request<Detail>(`/admin/files/${target}?reference_page=${refPage}`,'GET',undefined,controller.signal).then(v=>{
+  void request<Detail>(`/admin/files/${target}?reference_page=${refPage}&reference_page_size=${refPageSize}`,'GET',undefined,controller.signal).then(v=>{
    if(controller.signal.aborted)return;
-   const last=Math.max(1,Math.ceil(v.reference_total/20));
+   const last=Math.max(1,Math.ceil(v.reference_total/refPageSize));
    if(refPage>last){setRefPage(last);return;}
    setDetail(v);
   }).catch(e=>{if(!controller.signal.aborted)setDetailError(e.message);}).finally(()=>{if(!controller.signal.aborted)setRefLoading(false);});
   return()=>controller.abort();
- },[target,revision,refPage]);
+ },[target,revision,refPage,refPageSize]);
  useEffect(()=>{if(detail)setName(detail.file.name);},[detail?.file.id,detail?.file.name]);
  function openDetail(id:string){setDetail(null);setName('');setRefPage(1);setNotice('');setTarget(id);}
  const renamePending=!!target&&!!detail&&!detail.file.recycle_at&&name.trim()!==detail.file.name;
@@ -65,7 +69,7 @@ export default function AdminFiles(){
  function closeDetail(){if(!mutation.current&&!saving&&(!renamePending||window.confirm(closeMessage)))setTarget(null);}
  function reset(){setSearch('');setQuery('');setState('');setMedia('');setProvider('');setSort('created');setPage(1);setRevision(v=>v+1);}
  async function manage(action:'rename'|'restore'|'purge'){
-  if(!detail||mutation.current||saving||refLoading||detail.reference_page!==refPage||(action!=='rename'&&!recycleEnabled))return;
+  if(!detail||mutation.current||saving||refLoading||detail.reference_page!==refPage||(detail.reference_page_size??20)!==refPageSize||(action!=='rename'&&!recycleEnabled))return;
   if(action==='purge'&&!window.confirm('永久清理 '+detail.file.name+'？此操作不可撤销。'))return;
   mutation.current=true;setSaving(true);setDetailError('');setNotice('');
   try{
@@ -77,10 +81,11 @@ export default function AdminFiles(){
    setRevision(v=>v+1);
   }catch(e){setDetailError((e as Error).message);}finally{mutation.current=false;setSaving(false);}
  }
- const pages=Math.max(1,Math.ceil((data?.total||0)/50));
+ const pages=Math.max(1,Math.ceil((data?.total||0)/pageSize));
  const file=detail?.file;
  const preview=file?previewUrl(file):null;
- const refBusy=refLoading||saving||detail?.reference_page!==refPage;
+ const refMatches=detail?.reference_page===refPage&&(detail.reference_page_size??20)===refPageSize;
+ const refBusy=refLoading||saving||!refMatches;
  return <>
   <ErrorMessage message={error}/>{notice&&!target&&<p className="notice" role="status">{notice}</p>}
   <Panel title="全站文件管理">
@@ -94,7 +99,7 @@ export default function AdminFiles(){
    </div></form>
    <div className="section-actions file-list-summary"><p className="muted" role="status">{busy?'正在加载…':error?'查询失败':'共 '+(data?.total||0)+' 个文件'}</p><button type="button" className="secondary" disabled={busy} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={15}/>刷新</button></div>
    {!error&&(!data?.items.length&&!busy?<Empty>暂无符合条件的文件。</Empty>:<div className="table-scroll admin-records" role="region" aria-label="全站文件表" tabIndex={0}><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">文件名称 / 类型</th><th role="columnheader">所有者</th><th role="columnheader">大小</th><th role="columnheader">存储位置</th><th role="columnheader">状态</th><th role="columnheader">创建时间</th><th role="columnheader">操作</th></tr></thead><tbody role="rowgroup">{data?.items.map(f=><tr role="row" key={f.id}><td role="cell" data-label="文件名称 / 类型" className="file-cell"><strong>{f.name}</strong><small>{f.media_type}</small></td><td role="cell" data-label="所有者"><UserIdentity name={f.owner} username={f.username} assetId={f.avatar_asset_id}/></td><td role="cell" data-label="大小">{size(f.size)}</td><td role="cell" data-label="存储位置">{f.provider_name}</td><td role="cell" data-label="状态"><span className={'file-state file-state-'+fileState(f)}>{states[fileState(f)]||f.state}</span></td><td role="cell" data-label="创建时间">{date(f.created_at)}</td><td role="cell" data-label="操作"><button type="button" className="text-button" disabled={busy} onClick={()=>openDetail(f.id)}>详情与引用</button></td></tr>)}</tbody></table></div>)}
-   <div className="workspace-pagination"><button type="button" className="secondary" disabled={busy||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {pages} 页</span><button type="button" className="secondary" disabled={busy||page>=pages} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
+   <div className="workspace-pagination" role="navigation" aria-label="文件分页"><PageSizeSelect pageSize={pageSize} onPageSize={size=>{setPageSize(size);setPage(1);}} disabled={busy}/><button type="button" className="secondary" disabled={busy||page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {pages} 页</span><button type="button" className="secondary" disabled={busy||page>=pages} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
   </Panel>
   {target&&<Modal title="文件详情与引用" className="admin-file-modal" onDismiss={closeDetail}><div className="dialog">
    <h2>文件详情与引用</h2>
@@ -118,7 +123,7 @@ export default function AdminFiles(){
     {file.recycle_at&&recycleEnabled&&<div className="file-detail-actions"><button disabled={refBusy} onClick={()=>void manage('restore')}>恢复文件</button><button className="secondary" disabled={refBusy} onClick={()=>void manage('purge')}>永久清理</button></div>}
     {file.recycle_at&&!recycleEnabled&&<p className="muted">回收站功能已停用。</p>}
     <section className="file-reference-section"><h3>引用记录（{detail.reference_total}）</h3><p className="muted">包含当前内容、历史版本、任务及关联文件。</p>
-     {refLoading?<p role="status">正在读取引用记录…</p>:detail.reference_page!==refPage?<p className="muted">引用记录暂不可用，请重试查询。</p>:!detail.reference_total?<Empty>未发现引用记录。</Empty>:<div className="table-scroll"><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">类型</th><th role="columnheader">引用对象 / 所属位置</th><th role="columnheader">版本</th></tr></thead><tbody role="rowgroup">{detail.references.map(r=><tr role="row" key={JSON.stringify([r.kind,r.id,r.title,r.revision,r.asset_id])}><td role="cell" data-label="类型">{names[r.kind]||r.kind}</td><td role="cell" data-label="引用对象" className="file-cell"><strong>{r.title}</strong>{r.scope&&<small>{r.scope}</small>}<small>{r.id}</small>{r.asset_id!==file.id&&<small>间接引用：{r.asset_id}</small>}</td><td role="cell" data-label="版本">{r.revision??'—'}</td></tr>)}</tbody></table><div className="workspace-pagination"><button type="button" className="secondary" disabled={refBusy||detail.reference_page<=1} onClick={()=>setRefPage(detail.reference_page-1)}>上一页</button><span>{detail.reference_page} / {Math.max(detail.reference_page,Math.ceil(detail.reference_total/20))}</span><button type="button" className="secondary" disabled={refBusy||detail.reference_page*20>=detail.reference_total} onClick={()=>setRefPage(detail.reference_page+1)}>下一页</button></div></div>}
+     {refLoading?<p role="status">正在读取引用记录…</p>:!refMatches?<p className="muted">引用记录暂不可用，请重试查询。</p>:!detail.reference_total?<Empty>未发现引用记录。</Empty>:<div className="table-scroll"><table className="responsive-record-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">类型</th><th role="columnheader">引用对象 / 所属位置</th><th role="columnheader">版本</th></tr></thead><tbody role="rowgroup">{detail.references.map(r=><tr role="row" key={JSON.stringify([r.kind,r.id,r.title,r.revision,r.asset_id])}><td role="cell" data-label="类型">{names[r.kind]||r.kind}</td><td role="cell" data-label="引用对象" className="file-cell"><strong>{r.title}</strong>{r.scope&&<small>{r.scope}</small>}<small>{r.id}</small>{r.asset_id!==file.id&&<small>间接引用：{r.asset_id}</small>}</td><td role="cell" data-label="版本">{r.revision??'—'}</td></tr>)}</tbody></table><div className="workspace-pagination" role="navigation" aria-label="引用记录分页"><PageSizeSelect pageSize={refPageSize} onPageSize={size=>{setRefPageSize(size);setRefPage(1);}} disabled={refBusy}/><button type="button" className="secondary" disabled={refBusy||detail.reference_page<=1} onClick={()=>setRefPage(detail.reference_page-1)}>上一页</button><span>{detail.reference_page} / {Math.max(detail.reference_page,Math.ceil(detail.reference_total/refPageSize))}</span><button type="button" className="secondary" disabled={refBusy||detail.reference_page*refPageSize>=detail.reference_total} onClick={()=>setRefPage(detail.reference_page+1)}>下一页</button></div></div>}
     </section>
    </>}
    <div className="file-dialog-footer"><button type="button" className="secondary" disabled={saving} onClick={closeDetail}>关闭</button></div>
