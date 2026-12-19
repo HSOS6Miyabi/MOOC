@@ -1,6 +1,11 @@
 @file:OptIn(org.jetbrains.kotlin.analysis.api.KaExperimentalApi::class, org.jetbrains.kotlin.analysis.api.KaIdeApi::class)
 
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiErrorElement
+import com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.analysis.api.diagnostics.KaDiagnosticCheckerKind
+import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
+import org.jetbrains.kotlin.analysis.api.diagnostics.diagnostics
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
@@ -116,7 +121,34 @@ private fun encode(text: String, spans: Collection<Span>): String {
     return "{\"legend\":{\"tokenTypes\":[${names(types)}],\"tokenModifiers\":[${names(modifiers)}]},\"data\":[$data]}"
 }
 
-private fun semanticTokens(root: Path, targetFile: Path, jdk: Path, stdlib: Path): String {
+private fun staticDiagnostics(file: KtFile): String {
+    val entries = linkedSetOf<String>()
+    fun add(severity: Int, start: Int, end: Int, notice: String) {
+        if (entries.size >= 120 || start < 0 || start > end || end > file.textLength) return
+        val msg = notice.replace(Regex("\\s+"), " ").trim().take(600)
+        if (msg.isNotEmpty()) entries.add("$severity\t$start\t$end\t$msg")
+    }
+    for (syntax in PsiTreeUtil.collectElementsOfType(file, PsiErrorElement::class.java)) {
+        val range = syntax.textRange
+        add(1, range.startOffset, range.endOffset, syntax.errorDescription)
+        if (entries.size >= 120) break
+    }
+    analyze(file) {
+        for (issue in file.diagnostics().withCheckers(KaDiagnosticCheckerKind.COMMON)) {
+            if (entries.size >= 120) break
+            val range = issue.textRanges.firstOrNull() ?: continue
+            val severity = when (issue.severity) {
+                KaSeverity.ERROR -> 1
+                KaSeverity.WARNING -> 2
+                KaSeverity.INFO -> 3
+            }
+            add(severity, range.startOffset, range.endOffset, issue.defaultMessage)
+        }
+    }
+    return entries.joinToString("\n")
+}
+
+private fun semanticTokens(root: Path, targetFile: Path, jdk: Path, stdlib: Path, diagnostic: Boolean): String {
     // One isolated process lives only for this snapshot; JVM exit reclaims the project.
     val session = buildStandaloneAnalysisAPISession {
         buildKtModuleProvider {
@@ -139,6 +171,7 @@ private fun semanticTokens(root: Path, targetFile: Path, jdk: Path, stdlib: Path
         .singleOrNull { Path.of(it.virtualFilePath).normalize() == targetFile } ?: return "null"
     val text = file.text
     if (text.length > 80_000) return "null"
+    if (diagnostic) return staticDiagnostics(file)
     val spans = TreeMap<Int, Span>()
     fun add(psi: PsiElement?, anchor: SymbolRole?, declaration: Boolean = false) {
         if (psi == null || anchor == null || spans.size >= maxTokens) return
@@ -203,11 +236,12 @@ private fun semanticTokens(root: Path, targetFile: Path, jdk: Path, stdlib: Path
 
 fun main(args: Array<String>) {
     try {
-        if (args.size != 4) exitProcess(2)
+        val diagnostic = args.size == 5 && args[4] == "--diagnostics"
+        if (args.size != 4 && !diagnostic) exitProcess(2)
         val root = Path.of(args[0]).toAbsolutePath().normalize()
         val target = root.resolve(args[1]).normalize()
         if (!target.startsWith(root) || !args[1].endsWith(".kt")) exitProcess(2)
-        print(semanticTokens(root, target, Path.of(args[2]), Path.of(args[3])))
+        print(semanticTokens(root, target, Path.of(args[2]), Path.of(args[3]), diagnostic))
         exitProcess(0)
     } catch (_: Exception) {
         // No compiler exception strings can leak student text or scratch paths.

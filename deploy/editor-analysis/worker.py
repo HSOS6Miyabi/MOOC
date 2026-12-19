@@ -62,6 +62,7 @@ class Slot:
  def __init__(self):
     self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.python_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
  async def reset(self):
+    await diagnostics_slot.preempt(clear=True)
     if self.java_semantic is not None:
         semantic,self.java_semantic=self.java_semantic,None
         await semantic.close()
@@ -99,6 +100,26 @@ class Slot:
         paths[n]=v
     paths[name]=text
     return name,text,paths
+ async def sync_sources(self,root,name,paths):
+    for n in (self.project-set(paths)):
+        self.project.discard(n)
+        (root/n).unlink(missing_ok=True)
+        if self.lang=="python" and n in self.docs:await self.a.send(dict(method="textDocument/didClose",params=dict(textDocument=dict(uri=(root/n).as_uri()))))
+        self.docs.pop(n,None)
+    for n,t in paths.items():
+        self.project.add(n)
+        sourcefile=root/n;sourcefile.parent.mkdir(parents=True,exist_ok=True)
+        if not sourcefile.is_file() or sourcefile.read_text(encoding="utf8")!=t:sourcefile.write_text(t,encoding="utf8")
+        if self.lang=="python" and n!=name and n in self.docs and self.docs[n][1]!=t:
+            v=self.docs[n][0]+1;await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(uri=sourcefile.as_uri(),version=v),contentChanges=[dict(text=t)])));self.docs[n]=(v,t)
+    self.project=set(paths)
+ async def open_python_document(self,root,name,text):
+    ident={"uri":(root/name).as_uri()};previous=self.docs.get(name)
+    version=1 if previous is None else previous[0]+(previous[1]!=text)
+    if previous is None:await self.a.send(dict(method="textDocument/didOpen",params=dict(textDocument=dict(**ident,languageId="python",version=version,text=text))))
+    elif previous[1]!=text:await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(**ident,version=version),contentChanges=[dict(text=text)])))
+    self.docs[name]=(version,text)
+    return ident
  async def analyze(self,p):
     name,text,paths=self.snapshot(p)
     offset=p.get("offset");op=p.get("op")
@@ -110,16 +131,7 @@ class Slot:
         text=lf_text(text)
         paths={n:lf_text(value) for n,value in paths.items()}
     root=Path(self.root.name).resolve()
-    for n in (self.project-set(paths)):
-        (root/n).unlink(missing_ok=True)
-        if self.lang=="python" and n in self.docs:await self.a.send(dict(method="textDocument/didClose",params=dict(textDocument=dict(uri=(root/n).as_uri()))))
-        self.docs.pop(n,None)
-    for n,t in paths.items():
-        sourcefile=root/n;sourcefile.parent.mkdir(parents=True,exist_ok=True)
-        if not sourcefile.is_file() or sourcefile.read_text(encoding="utf8")!=t:sourcefile.write_text(t,encoding="utf8")
-        if self.lang=="python" and n!=name and n in self.docs and self.docs[n][1]!=t:
-            v=self.docs[n][0]+1;await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(uri=sourcefile.as_uri(),version=v),contentChanges=[dict(text=t)])));self.docs[n]=(v,t)
-    self.project=set(paths)
+    await self.sync_sources(root,name,paths)
     if self.lang=="kotlin":
         if op=="resolve":
             item=self.cache.get(p.get("token"));return None if not item else dict(detail=item["detail"],documentation=item.get("documentation",""))
@@ -211,11 +223,7 @@ class Slot:
         if not found:return None
         sigs=[dict(label=i["detail"],documentation=i["documentation"],parameters=i["parameters"]) for i in found]
         return signature_result(sigs,active)
-    ident={"uri":(root/name).as_uri()};previous=self.docs.get(name)
-    version=1 if previous is None else previous[0]+1
-    if previous is None:await self.a.send(dict(method="textDocument/didOpen",params=dict(textDocument=dict(**ident,languageId="python",version=version,text=text))))
-    elif previous[1]!=text:await self.a.send(dict(method="textDocument/didChange",params=dict(textDocument=dict(**ident,version=version),contentChanges=[dict(text=text)])))
-    self.docs[name]=(version,text)
+    ident=await self.open_python_document(root,name,text)
     before=text.encode("utf-16-le")[:2*offset].decode("utf-16-le");line=before.count("\n");col=len(before.rsplit("\n",1)[-1].encode("utf-16-le"))//2
     methods={"completion":"textDocument/completion","signature":"textDocument/signatureHelp","hover":"textDocument/hover"}
     if op=="resolve":
@@ -257,11 +265,42 @@ def clean(x):
  if isinstance(x,dict):x=x.get("value","")
  if isinstance(x,list):x="\n".join(clean(v) for v in x)
  return x[:4000] if isinstance(x,str) else ""
+from diagnostics_engine import diagnostics_slot, python_diagnostics
 slot=Slot()
 async def handler(req):
  if not hmac.compare_digest(req.headers.get("Authorization",""),"Bearer "+os.environ["LSP_WORKER_SECRET"]):raise web.HTTPForbidden()
  data=await req.json();op=req.match_info["op"];id=data.get("lease")
  if not isinstance(id,str) or not re.fullmatch("[A-Za-z0-9_-]{20,90}",id):raise web.HTTPBadRequest()
+ if op=="ask" and data.get("op")=="diagnostics":
+    async with slot.lock:
+        if id!=slot.id:raise web.HTTPConflict()
+        slot.last=time.monotonic()
+        name,text,files=slot.snapshot(data)
+        semantic=slot.kotlin_semantic
+        # Do not start a second K2 process while semantic highlighting is running.
+        if semantic is not None and semantic.active is not None and not semantic.active.done():
+            return web.json_response(None)
+        resident=None
+        if slot.lang=="python":
+            # Never replace Pyright's workspace while an older pull still reads it.
+            if slot.a is None or diagnostics_slot.busy:
+                return web.json_response(None)
+            async def resident():
+                async with slot.lock:
+                    if id!=slot.id or slot.a is None:
+                        return None
+                    root=Path(slot.root.name).resolve()
+                    await slot.sync_sources(root,name,files)
+                    ident=await slot.open_python_document(root,name,text)
+                    analyzer=slot.a
+                return await python_diagnostics(analyzer,ident,text,root)
+        reply=diagnostics_slot.submit(id,slot.lang,slot.target,name,text,files,resident)
+    if isinstance(reply,asyncio.Task):
+        try:reply=await reply
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():raise
+            reply=None
+    return web.json_response(reply)
  async with slot.lock:
     if op=="start":await slot.start(id,data["language"],int(data["jdk"]));return web.json_response({})
     if id!=slot.id:raise web.HTTPConflict()
@@ -270,8 +309,11 @@ async def handler(req):
     if op=="touch":return web.json_response({})
     if op!="ask":raise web.HTTPNotFound()
     if data.get("op")!="semanticTokens":
+        await diagnostics_slot.preempt()
         if slot.kotlin_semantic is not None:await slot.kotlin_semantic.preempt()
         return web.json_response(await slot.analyze(data))
+    if diagnostics_slot.busy:
+        return web.json_response(None)
     if slot.lang not in ("java","kotlin","python") or os.getenv("LSP_"+slot.lang.upper()+"_SEMANTIC_TOKENS","1")!="1":
         return web.json_response(None)
     name,text,paths=slot.snapshot(data)

@@ -210,10 +210,49 @@ public final class JdkHints {
    }
    return hits;
  }
+
+ // Report the selected source only, using compiler UTF-16 positions. This
+ // analyzes trees and types; it never generates, loads or executes student classes.
+ static void staticDiagnostics(String text,String file,String[] siblings)throws Exception{
+   if(text.length()>80000||siblings.length>19)throw new IllegalArgumentException();
+   JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
+   var input=new Source(file,text);
+   var docs=new ArrayList<JavaFileObject>();docs.add(input);
+   for(String sibling:siblings)docs.add(new Source(sibling,Files.readString(Path.of(sibling))));
+   var diagnostics=new DiagnosticCollector<JavaFileObject>();
+   try(var fm=compiler.getStandardFileManager(diagnostics,Locale.ROOT,StandardCharsets.UTF_8)){
+     fm.setLocationFromPaths(StandardLocation.CLASS_PATH,List.of());
+     fm.setLocationFromPaths(StandardLocation.SOURCE_PATH,List.of());
+     var task=(JavacTask)compiler.getTask(new StringWriter(),fm,diagnostics,List.of(
+       "--release",String.valueOf(Runtime.version().feature()),"-proc:none","-implicit:none",
+       "-Xmaxerrs","120","-Xmaxwarns","120"),null,docs);
+     task.parse();task.analyze();
+     int count=0;
+     for(var d:diagnostics.getDiagnostics()){
+       if(d.getSource()==null||!input.toUri().equals(d.getSource().toUri()))continue;
+       int severity=switch(d.getKind()){
+         case ERROR -> 1;
+         case WARNING,MANDATORY_WARNING -> 2;
+         case NOTE -> 3;
+         default -> 0;
+       };
+       long start=d.getStartPosition(),end=d.getEndPosition();
+       if(start<0)start=d.getPosition();
+       if(end<start)end=start;
+       if(severity==0||start<0||end>text.length())continue;
+       String message=d.getMessage(Locale.ROOT).replaceAll("\\s+"," ").strip();
+       if(message.isEmpty())continue;
+       System.out.println(severity+"\t"+start+"\t"+end+"\t"+message.substring(0,Math.min(600,message.length())));
+       if(++count>=120)break;
+     }
+   }
+ }
+
  public static void main(String[] args)throws Exception {
    if(Runtime.version().feature()!=21 && Runtime.version().feature()!=25)throw new IllegalStateException("Requires JDK 21");
    if(args.length==2&&args[0].equals("--index")){index(Path.of(args[1]));return;}
    String text=new String(System.in.readNBytes(320001),StandardCharsets.UTF_8);
+   if(args.length>=3&&args[1].equals("diagnostics")){staticDiagnostics(text,args[2],Arrays.copyOfRange(args,3,args.length));return;}
    for(Hint h:analyze(text,Integer.parseInt(args[0]),args.length>1?args[1]:"completion",args.length>2?args[2]:"Main.java",args.length>3?Arrays.copyOfRange(args,3,args.length):new String[0]).stream().limit(180).toList())
      System.out.println(h.name()+"\t"+h.kind()+"\t"+h.signature()+"\t"+h.doc().replace("\t"," ").replace("\n"," ")+"\t"+h.params());
  }

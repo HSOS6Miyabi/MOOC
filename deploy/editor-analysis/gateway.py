@@ -15,6 +15,7 @@ class Gateway:
  def __init__(self,auth=None,workers=None):
     self.sessions={};self.cleanup_jobs=set();self.auth=auth or self.check;self.worker_urls=workers or [s.rstrip("/") for s in os.environ["LSP_WORKERS"].split(",")]
     self.worker_secret=os.environ["LSP_WORKER_SECRET"];self.origins=set(os.environ["LSP_ORIGINS"].split(","))
+    self.static_diagnostics=os.getenv("LSP_STATIC_DIAGNOSTICS","0")=="1"
     if len(self.worker_secret)<32 or not self.origins:raise ValueError("Missing gateway settings")
  async def check(self,request,kind,id,q):
     if request.headers.get("Origin") not in self.origins:raise web.HTTPForbidden()
@@ -93,7 +94,8 @@ class Gateway:
         if s.writer is None or (s.writer not in s.peers and isinstance(hi.get("resume"),str) and hmac.compare_digest(hi["resume"],s.ticket or "")):
             s.writer=peer;s.ticket=secrets.token_urlsafe(32)
         s.peers[peer]=(tab,ws);s.questions[peer]=q
-      await ws.send_json({"type":"ready","role":await role(),"ticket":s.ticket if await role()=="writer" else None})
+      caps={"capabilities":{"diagnostics":True}} if self.static_diagnostics else {}
+      await ws.send_json({"type":"ready","role":await role(),"ticket":s.ticket if await role()=="writer" else None,**caps})
       async for m in ws:
         if m.type!=web.WSMsgType.TEXT:break
         p=m.json();op=p.get("op");now=time.monotonic()
@@ -113,7 +115,7 @@ class Gateway:
             async with s.lock:
                 s.writer=peer;s.ticket=secrets.token_urlsafe(32)
                 for handle,(_,sock) in list(s.peers.items()):
-                    if not sock.closed:await sock.send_json({"type":"role","role":"writer" if handle==peer else "reader","ticket":s.ticket if handle==peer else None})
+                    if not sock.closed:await sock.send_json({"type":"role","role":"writer" if handle==peer else "reader","ticket":s.ticket if handle==peer else None,**caps})
             continue
         name=p.get("name")
         if not isinstance(name,str) or len(name)>220:raise ValueError("name")
@@ -131,9 +133,12 @@ class Gateway:
             for pid,(_,other) in list(s.peers.items()):
                 if pid!=peer and s.questions.get(pid)==q and not other.closed:await other.send_json({"type":"state","name":name,"rev":version+1,"text":text})
             continue
-        if op not in ("completion","signature","hover","resolve","semanticTokens") or version!=p.get("rev") or len(pending)>=4:await ws.send_json({"type":"unavailable","id":p.get("id"),"reason":"version-or-limit"});continue
+        if op not in ("completion","signature","hover","resolve","semanticTokens","diagnostics") or version!=p.get("rev") or len(pending)>=4:await ws.send_json({"type":"unavailable","id":p.get("id"),"reason":"version-or-limit"});continue
         i=p.get("id")
         if type(i)!=int or i<0 or i in pending:raise ValueError("id")
+        if op=="diagnostics" and not self.static_diagnostics:
+            await ws.send_json({"type":"result","id":i,"rev":version,"data":None})
+            continue
         try:
             async with s.lock:w=await self.allocate(s,q,g)
         except Exception:
