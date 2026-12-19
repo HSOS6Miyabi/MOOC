@@ -341,24 +341,25 @@ function cleanup(){
   await recovered;
   await readError.waitFor({state:'hidden'});
   console.log('PASS attendance real roster push, slow read coalescing, and manual failure recovery');
-  const listResponse=await api('teacher',endpoint);
-  const actual=listResponse.items.find(item=>item.id===large.id);
-  const fillers=Array.from({length:50},(_,i)=>({...actual,id:randomUUID(),title:'分页考勤 '+(i+1),starts_at:new Date(Date.parse(actual.starts_at)+(i+1)*1000).toISOString()}));
-  const listUrl=origin+'/api/v1'+endpoint;
-  const mockList=route=>route.fulfill({json:{...listResponse,items:[...fillers,actual]}});
-  await page.route(listUrl,mockList);
-  try{
-   await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
-   const listPagination=page.getByRole('navigation',{name:'考勤列表分页'});
-   await listPagination.getByText('1 / 2 页 · 51 条',{exact:true}).waitFor();
-   await listPagination.getByRole('button',{name:'下一页'}).click();
-   await listPagination.getByText('2 / 2 页 · 51 条',{exact:true}).waitFor();
-   await page.getByRole('row').filter({hasText:'大班考勤'}).getByRole('button',{name:'管理',exact:true}).click();
-   await largeRoster.waitFor();
-   await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
-   await listPagination.getByText('2 / 2 页 · 51 条',{exact:true}).waitFor();
-   await page.getByRole('row').filter({hasText:'大班考勤'}).waitFor();
-  }finally{await page.unroute(listUrl,mockList);}
+  // Both the HTTP list and the live attendance-list event must see the same
+  // fixture. Mocking only a list GET lets the authoritative event undo it.
+  const priorTotal=(await api('teacher',endpoint)).items.length;
+  sql("INSERT INTO attendance_sessions(id,class_id,created_by,title,starts_at,ends_at,code_secret,rotation_seconds,radius_m,max_accuracy_m) "+
+      "SELECT gen_random_uuid(),class_id,created_by,'分页考勤 '||n,starts_at+n*interval '1 second',ends_at+n*interval '1 second',"+
+      "'disabled-fixture-code',7,100,100 FROM attendance_sessions CROSS JOIN generate_series(1,50) n WHERE id='"+large.id+"';");
+  const total=priorTotal+50;
+  assert.equal((await api('teacher',endpoint)).items.length,total);
+  await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
+  const listPagination=page.getByRole('navigation',{name:'考勤列表分页'});
+  await listPagination.getByText('1 / 2 页 · '+total+' 条',{exact:true}).waitFor();
+  await listPagination.getByRole('button',{name:'下一页'}).click();
+  await listPagination.getByText('2 / 2 页 · '+total+' 条',{exact:true}).waitFor();
+  await page.getByRole('row').filter({hasText:'大班考勤'}).getByRole('button',{name:'管理',exact:true}).click();
+  await largeRoster.waitFor();
+  await page.getByRole('button',{name:'返回考勤列表',exact:true}).click();
+  await listPagination.getByText('2 / 2 页 · '+total+' 条',{exact:true}).waitFor();
+  await page.getByRole('row').filter({hasText:'大班考勤'}).waitFor();
+  console.log('PASS attendance real list pagination agrees with the live snapshots and preserves page on return');
   await student.context.close();await teacher.context.close();
   assert.deepEqual(errors,[]);
   console.log('PASS attendance teacher switches, sorting, mobile automatic code submission, geolocation and statistics');
