@@ -1,0 +1,7 @@
+.settings-notice-viewport{
+ position:fixed;z-index:1000;inset:auto max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) auto;
+ max-width:min(30rem,calc(100vw - 24px));margin:0;padding:.65rem .9rem;box-sizing:border-box;
+ background:#ebf9ef;color:#124520;border:1px solid #5b986b;border-radius:8px;
+ box-shadow:0 2px 12px #10361925;overflow-wrap:anywhere;pointer-events:none;
+}
+:root[data-theme=dark] .settings-notice-viewport{background:#142d1b;color:#d9f8dd;border-color:#6aa477}
