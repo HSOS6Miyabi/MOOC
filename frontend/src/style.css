@@ -255,6 +255,18 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .mobile-code-editor-frame.is-fit>.editor-signature-help{max-height:min(9rem,35%)}
 .shared-code-editor .cm-tooltip.cm-mobile-completion-doc{overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
 .shared-code-editor .cm-mobile-completion-doc pre{margin:0}
+
+/* A long Java overload must not hide the later parameters on a narrow editor. */
+.mobile-code-editor-frame[data-code-language="java"] .cm-tooltip-autocomplete > ul {
+ max-width:min(700px,calc(100vw - 16px));
+}
+.mobile-code-editor-frame[data-code-language="java"] .cm-tooltip-autocomplete > ul > li:has(.cm-completionDetail) {
+ white-space:normal;
+ text-overflow:clip;
+}
+.mobile-code-editor-frame[data-code-language="java"] .cm-tooltip-autocomplete .cm-completionDetail {
+ overflow-wrap:anywhere;
+}
 .shared-code-editor .monaco-editor textarea,.shared-code-editor .monaco-editor input{margin:0;padding:0;min-width:0;border:0;border-radius:0;background:transparent}
 .shared-code-editor .monaco-editor .find-widget input{background:transparent;color:inherit}
 .java-file-workspace,.java-source-group{min-width:0;max-width:100%}
