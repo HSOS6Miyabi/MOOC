@@ -1,3 +1,4 @@
+import {waitForAssetReady} from '../lib/draftAsset';
 import AdaptiveVideo from './AdaptiveVideo';
 import './discussion.css';
 import {randomUuid} from '../lib/uuid';
@@ -212,11 +213,7 @@ function DiscussionThread({classId,itemId,kind='class',userId,manage=false,compo
    if(!asset)asset=await upload(item.file,item.lossless,progress=>{if(current())updatePending(item.id,{progress});},controller.signal,attachmentLimit??undefined,classId,phase=>{if(current())updatePending(item.id,{phase,progress:0});},false);
    if(!current())return;
    if(asset.state==='processing')updatePending(item.id,{asset,phase:'processing',progress:100});
-   for(let attempt=0;asset.state==='processing'&&attempt<120;attempt++){
-    await new Promise(resolve=>setTimeout(resolve,1000));
-    controller.signal.throwIfAborted();
-    asset={...asset,...await request<Asset>(`/assets/${asset.id}/metadata`,'GET',undefined,controller.signal)};
-   }
+   asset=await waitForAssetReady(asset,controller.signal);
    if(asset.state==='failed')throw new Error('附件处理失败，请检查文件后重试。');
    if(asset.state!=='ready')throw new Error('附件尚未处理完成，请稍后重试。');
    if(asset.media_type.startsWith('video/')){

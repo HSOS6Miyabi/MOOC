@@ -72,9 +72,78 @@ pub(crate) async fn events(
     }))
 }
 
+fn metadata_signal(id: Uuid, state: &str) -> Value {
+    // Intentionally omit metadata, media URLs, ownership, reference kind and job IDs.
+    let status = match state {
+        "processing" => "running",
+        "ready" => "completed",
+        _ => "failed",
+    };
+    json!({"id":id,"status":status})
+}
+
+async fn metadata_reader(app: &App, headers: &HeaderMap, id: Uuid) -> Result<auth::User> {
+    // Use the existing metadata path policy (including its exam rules), not
+    // the compatibility conversion's more restrictive policy or a job owner.
+    let path = format!("/assets/{id}/metadata");
+    let reader = crate::api::stream_identity(app, headers, &path).await?.user;
+    crate::assets::access(app, &reader, id).await?;
+    Ok(reader)
+}
+
+pub(crate) async fn metadata_events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Response> {
+    let user_id = metadata_reader(&app, &headers, id).await?.id;
+    let signals = app.job_events.subscribe_asset(user_id, id);
+    signals.ensure_connected()?;
+    Ok(job_state_events(signals, move || {
+        let app = Arc::clone(&app);
+        let headers = headers.clone();
+        async move {
+            if metadata_reader(&app, &headers, id).await?.id != user_id {
+                return Err(forbidden());
+            }
+            let state: String = sqlx::query_scalar("SELECT state FROM assets WHERE id=$1")
+                .bind(id)
+                .fetch_optional(&app.db)
+                .await?
+                .ok_or_else(crate::domain::missing)?;
+            let next_boundary = if state == "processing" {
+                job_events::access_deadline(&app, &headers, user_id).await?
+            } else {
+                None
+            };
+            Ok(JobSnapshot {
+                value: metadata_signal(id, &state),
+                next_boundary,
+            })
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_stream_contains_only_an_exact_asset_id_and_lifecycle_state() {
+        let id = Uuid::nil();
+        assert_eq!(
+            metadata_signal(id, "processing"),
+            json!({"id":id,"status":"running"})
+        );
+        assert_eq!(
+            metadata_signal(id, "ready"),
+            json!({"id":id,"status":"completed"})
+        );
+        assert_eq!(
+            metadata_signal(id, "failed"),
+            json!({"id":id,"status":"failed"})
+        );
+    }
 
     #[test]
     fn compatibility_stream_exposes_only_status_and_authorized_media_path() {

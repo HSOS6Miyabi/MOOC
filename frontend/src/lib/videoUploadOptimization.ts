@@ -1,5 +1,6 @@
 import {request,type Asset,type UploadPhase} from './api.ts';
 import {waitForJobEvents} from './jobStatus.ts';
+import {waitForAssetReady} from './draftAsset.ts';
 
 export type VideoJob={status:string;progress?:number;log?:string;error?:string;result?:{size?:number}};
 export const VIDEO_JOB_TIMEOUT_MS=7200000;
@@ -9,16 +10,6 @@ export function videoJobPercent(job:VideoJob,maximum:number){
 }
 import {preferredServerEncoder,serverEncoderOptions,chooseOptimizedAsset} from './videoEncodingPreferences.ts';
 
-function wait(signal:AbortSignal):Promise<void>{
- signal.throwIfAborted();
- return new Promise((resolve,reject)=>{
-  const finish=()=>{signal.removeEventListener('abort',cancel);resolve();};
-  const timer=setTimeout(finish,1000);
-  function cancel(){clearTimeout(timer);signal.removeEventListener('abort',cancel);reject(new DOMException('操作已取消','AbortError'));}
-  signal.addEventListener('abort',cancel,{once:true});
- });
-}
-
 export async function optimizeUploadedVideo(source:Asset,maximum:number,onProgress?:(percent:number)=>void,signal?:AbortSignal,onPhase?:(phase:UploadPhase)=>void):Promise<Asset>{
  const active=signal??new AbortController().signal;
  active.throwIfAborted();
@@ -27,11 +18,9 @@ export async function optimizeUploadedVideo(source:Asset,maximum:number,onProgre
  let job:string|undefined;
  try{
   onPhase?.('compressing');onProgress?.(0);
-  while(source.state==='processing'){
-   if(Date.now()>deadline)throw new Error('读取原视频信息超时。');
-   await wait(active);
-   source={...source,...await request<Asset>(`/assets/${source.id}/metadata`,'GET',undefined,active)};
-  }
+  const sourceBudget=deadline-Date.now();
+  if(sourceBudget<=0)throw new Error('读取原视频信息超时。');
+  source=await waitForAssetReady(source,active,{timeoutMs:sourceBudget});
   if(source.state!=='ready')throw new Error('原视频处理失败。');
   const capabilities=await request('/media/encoders','GET',undefined,active);
   const encoder=preferredServerEncoder(serverEncoderOptions(capabilities.workers||[]));

@@ -1,3 +1,4 @@
+import {waitForAssetReady} from '../lib/draftAsset';
 import {judgeQuestionOffered,languageOf,offeredJudgeTargets,runtimes,template,type Language} from './programming';
 import PlainTextArea from "./PlainTextArea";
 import {ErrorMessage} from './VisibleErrors';
@@ -80,11 +81,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
 
  async function waitReady(asset:Asset,signal:AbortSignal):Promise<Asset>{
   let current=asset;
-  for(let attempt=0;current.state==='processing'&&attempt<90;attempt++){
-   await new Promise(resolve=>setTimeout(resolve,1000));
-   signal.throwIfAborted();
-   current={...current,...await request<Asset>(`/assets/${current.id}/metadata`,'GET',undefined,signal)};
-  }
+  current=await waitForAssetReady(current,signal,{timeoutMs:90_000});
   if(current.state==='failed')for(const [file,saved] of received){if(saved.id===current.id)received.delete(file);}
   if(current.state!=='ready')throw new Error(current.state==='failed'?'附件处理失败，请重新上传。':'附件处理时间过长，请稍后重试。');
   return current;

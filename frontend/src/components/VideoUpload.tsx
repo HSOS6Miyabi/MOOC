@@ -3,6 +3,8 @@ import AdaptiveVideo from './AdaptiveVideo';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,request,upload,type Asset} from '../lib/api';
 import {readyVideoSource,TrialPositionSync} from '../lib/videoSource';
+import {waitForAssetReady} from '../lib/draftAsset';
+import {withRequestTimeout} from '../lib/requestTimeout';
 import {waitForJobEvents} from '../lib/jobStatus';
 import {VIDEO_JOB_TIMEOUT_MS,videoJobPercent,type VideoJob} from '../lib/videoUploadOptimization';
 import {ErrorMessage} from './ui';
@@ -134,7 +136,6 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   setBusy(false);onBusy(false);
  }
  function check(signal:AbortSignal){if(signal.aborted)throw new Error('操作已取消');}
- async function wait(signal:AbortSignal){await new Promise(resolve=>setTimeout(resolve,750));check(signal);}
  function options(sampleSeconds?:number){
   const base:any={encoder};
   if(encoder==='libvpx-vp9'){base.crf=crf;base.cpu_used=effort;}
@@ -149,17 +150,28 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
  async function readySource(signal:AbortSignal){
   const selected=file;
   if(!selected)throw new Error('请选择视频文件。');
+  const metadata=(id:string,inner:AbortSignal)=>request<Asset&{recycle_at?:string|null}>(`/assets/${id}/metadata`,'GET',undefined,inner);
+  const gone=(error:unknown)=>error instanceof ApiError&&[404,410].includes(error.status);
   return readyVideoSource(sourceAsset,async()=>{
    setStatus('正在上传并保留原视频');
    return upload(selected,false,setProgress,signal,undefined,undefined,phase=>setStatus(phase==='checking'?'正在校验原视频':phase==='compressing'?'正在压缩原视频':'正在上传并保留原视频'),false);
   },async asset=>{
    setStatus('正在读取原视频信息');
-   if(asset.state==='processing')await wait(signal);
    try{
-    const value=await request<Asset&{recycle_at?:string|null}>(`/assets/${asset.id}/metadata`,'GET',undefined,signal);
+    const value=await withRequestTimeout(inner=>metadata(asset.id,inner),{signal,message:'读取原视频信息超时，请重试。'});
+    if(value.id!==asset.id)throw Error('返回的文件编号与当前视频不一致。');
     return value.recycle_at?null:{...asset,...value};
    }catch(error){
-    if(error instanceof ApiError&&[404,410].includes(error.status))return null;
+    if(gone(error))return null;
+    throw error;
+   }
+  },async asset=>{
+   setStatus('正在等待原视频处理完成');
+   try{
+    const value=await waitForAssetReady<Asset&{recycle_at?:string|null}>(asset,signal,{read:metadata,timeoutMs:VIDEO_JOB_TIMEOUT_MS});
+    return value.recycle_at?null:value;
+   }catch(error){
+    if(gone(error))return null;
     throw error;
    }
   });

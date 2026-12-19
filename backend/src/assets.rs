@@ -34,6 +34,10 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/assets/{id}", get(download))
         .route("/assets/{id}/preview", get(preview))
         .route("/assets/{id}/metadata", get(metadata))
+        .route(
+            "/assets/{id}/metadata/events",
+            get(crate::asset_compat_events::metadata_events),
+        )
         .route("/assets/{id}/restore", post(restore))
         .route("/assets/{id}/original", post(link_original))
 }
