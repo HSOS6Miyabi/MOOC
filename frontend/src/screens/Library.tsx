@@ -14,6 +14,7 @@ import CollectionSettings from '../components/CollectionSettings';
 import RevisionHistory from '../components/RevisionHistory';
 import {archivedDraftKey,draftChanged,draftHistory} from '../lib/courseDraft';
 import {compileCourseBlocks,courseDraftBlocks,type AuthorCourseBlock} from '../lib/courseBlocks';
+import {useCourseDraftAttachments} from '../lib/courseDraftAttachments';
 import './course-author.css';
 
 type AuthorDraft=Omit<Partial<Course>,'blocks'>&{blocks?:AuthorCourseBlock[]|null};
@@ -75,6 +76,7 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
  const [loadingItems,setLoadingItems]=useState(!!initialCollection),[itemsError,setItemsError]=useState(''),[savingCourse,setSavingCourse]=useState(false),[storageError,setStorageError]=useState('');
  const originalDraft=useRef<AuthorDraft|null>(null),lastStoredDraft=useRef<AuthorDraft|null>(null);
  const [discardOpen,setDiscardOpen]=useState(false),[editorGeneration,setEditorGeneration]=useState(0);
+ const attachments=useCourseDraftAttachments(draft?(selected?.id??'')+':'+(draft.id??'new')+':'+editorGeneration:'',draft?.blocks??[]);
  const [draftHistoryOpen,setDraftHistoryOpen]=useState(false),[historyEntries,setHistoryEntries]=useState<{key:string;updated_at:string}[]>([]);
  const pendingDraft=useRef<{key:string;value:AuthorDraft}|null>(null);
  const draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
@@ -192,7 +194,7 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
  },[]);
  async function saveCollection(){if(busy||mutationLock.current)return;if(!form.name.trim()){setError('请输入集合名称。');return;}mutationLock.current=true;setBusy(true);setError('');try{await request('/collections','POST',{...form,name:form.name.trim()});setNewCollection(false);setForm({name:'',description:'',kind:'course'});await load();}catch(e){setError((e as Error).message);}finally{mutationLock.current=false;setBusy(false);}}
  async function saveCourse(){
-  if(!draft||!selected||busy||mutationLock.current)return;
+  if(!draft||!selected||busy||mutationLock.current||attachments.blockedReason)return;
   setInvalidBlock(undefined);
   if(!draft.title?.trim()){
    setError('请输入课程标题。');document.getElementById('course-author-title')?.focus();return;
@@ -269,16 +271,16 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
    </details>
   </section>
   <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy} externalImages={selected.kind==='course'}
-   invalidId={invalidBlock} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}/>
+   invalidId={invalidBlock} attachments={attachments} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}/>
   <div className="course-author-save" ref={courseSaveRef}>
    {error&&<div className="course-author-error" role="alert">{error}</div>}
    <div className="course-author-save-main">
-    <small className="course-author-draft-status" role="status">{savingCourse?'正在保存内容…':busy?'文件操作进行中…':draftSavedAt?`本机草稿已保存 · ${new Date(draftSavedAt).toLocaleTimeString()}`:'内容保存后，其顺序将用于课程阅读。'}</small>
+    <small className="course-author-draft-status" role="status">{savingCourse?'正在保存内容…':busy?'文件操作进行中…':attachments.blockedReason?attachments.blockedReason:draftSavedAt?`本机草稿已保存 · ${new Date(draftSavedAt).toLocaleTimeString()}`:'内容保存后，其顺序将用于课程阅读。'}</small>
     <div className="course-author-save-actions">
      <button type="button" className="secondary" disabled={busy} onClick={()=>{if(!flushDraft())return;setDraft(null);setError('');setDraftSavedAt('');setNotice('本地草稿已保留，可在再次编辑时恢复。');}}>退出编辑</button>
      <details className="course-draft-actions"><summary>草稿选项</summary><button type="button" className="secondary" disabled={busy} onClick={showDraftHistory}>草稿历史</button>
       <button type="button" className="secondary" disabled={busy} onClick={()=>setDiscardOpen(true)}>放弃草稿</button></details>
-     <button type="button" disabled={busy} onClick={()=>void saveCourse()}><Save size={16} aria-hidden="true"/>{savingCourse?'正在保存…':'保存内容'}</button>
+     <button type="button" disabled={busy||!!attachments.blockedReason} onClick={()=>void saveCourse()}><Save size={16} aria-hidden="true"/>{savingCourse?'正在保存…':'保存内容'}</button>
     </div>
    </div>
   </div>

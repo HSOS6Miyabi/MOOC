@@ -1,7 +1,7 @@
 import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Plus,Trash2,Upload,Video} from 'lucide-react';
 import {lazy,Suspense,useEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
-import {request,upload,type Asset} from '../lib/api';
-import {watchDraftAsset} from '../lib/draftAsset';
+import {upload,type Asset} from '../lib/api';
+import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
 import {BLOCK_LABEL,COURSE_BLOCK_KINDS,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
  type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
 import CodeEditor from './CodeEditor';
@@ -15,20 +15,15 @@ const VideoUpload=lazy(()=>import('./VideoUpload'));
 const icons={markdown:FileText,video:Video,document:FileText,code:FileCode};
 const dragType='application/x-smartcourse-course-block';
 type BlockChange=(update:(blocks:AuthorCourseBlock[])=>AuthorCourseBlock[])=>void;
-type Props={blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string;externalImages?:boolean};
+type Props={blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string;externalImages?:boolean;attachments:CourseDraftAttachments};
 
-function AssetReady({id,label,onRemove,disabled}:{id:string;label:string;onRemove:()=>void;disabled:boolean}){
- const [asset,setAsset]=useState<Asset>(),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
- useEffect(()=>{
-  setError('');setAsset(undefined);
-  return watchDraftAsset<Asset>(id,(assetId,signal)=>request<Asset>(`/assets/${assetId}/metadata`,'GET',undefined,signal),
-   setAsset,e=>setError((e as Error).message||'文件状态读取失败。'));
- },[id,refresh]);
- const state=asset?.id===id?asset.state:undefined;
+function AssetReady({id,label,onRemove,disabled,attachments}:{id:string;label:string;onRemove:()=>void;disabled:boolean;attachments:CourseDraftAttachments}){
+ const {asset,error}=attachments.get(id)??{};
+ const state=asset?.state;
  return <div className="course-block-asset">
-  <span role="status">{label}：<strong>{asset?.id===id?asset.name:'已关联文件'}</strong> · {error?'状态读取失败':state==='ready'?'已就绪':state==='failed'?'处理失败':'正在准备'}</span>
+  <span role="status">{label}：<strong>{asset?.name||'已关联文件'}</strong> · {error?'状态读取失败':state==='ready'?'已就绪':state==='failed'?'处理失败':'正在准备'}</span>
   <div>
-   {error&&<button type="button" className="secondary" disabled={disabled} onClick={()=>setRefresh(v=>v+1)}>重新检查</button>}
+   {error&&<button type="button" className="secondary" disabled={disabled} onClick={()=>attachments.retry(id)}>重新检查</button>}
    <button type="button" className="secondary" disabled={disabled} onClick={onRemove}>取消关联</button>
   </div>
   {error&&<ErrorMessage message={error}/>}
@@ -144,7 +139,7 @@ function SourceFiles({block,update,disabled}:{block:Extract<AuthorCourseBlock,{k
  </div>;
 }
 
-function BlockVideo({block,update,active,disabled,onBusy}:{block:Extract<AuthorCourseBlock,{kind:'video'}>;update:(next:AuthorCourseBlock)=>void;active:boolean;disabled:boolean;onBusy:(busy:boolean)=>void}){
+function BlockVideo({block,update,active,disabled,onBusy,attachments}:{block:Extract<AuthorCourseBlock,{kind:'video'}>;update:(next:AuthorCourseBlock)=>void;active:boolean;disabled:boolean;onBusy:(busy:boolean)=>void;attachments:CourseDraftAttachments}){
  const [mode,setMode]=useState<'file'|'link'>(block.url?'link':'file'),[uploader,setUploader]=useState(false);
  function changeMode(next:'file'|'link'){
   if(next===mode||disabled)return;
@@ -156,7 +151,7 @@ function BlockVideo({block,update,active,disabled,onBusy}:{block:Extract<AuthorC
    <option value="file">上传视频文件</option><option value="link">播放链接</option>
   </select></label>
   {mode==='link'?<label>视频播放链接<input type="url" inputMode="url" placeholder="https://…" value={block.url??''} disabled={disabled} onChange={e=>update({...block,asset_id:undefined,url:e.currentTarget.value})}/></label>:<>
-   {block.asset_id&&<AssetReady key={block.asset_id} id={block.asset_id} label="视频文件" disabled={disabled}
+   {block.asset_id&&<AssetReady attachments={attachments} key={block.asset_id} id={block.asset_id} label="视频文件" disabled={disabled}
     onRemove={()=>update({...block,asset_id:undefined})}/>}
    <button type="button" className="secondary" aria-expanded={uploader} disabled={disabled} onClick={()=>setUploader(v=>!v)}>
     {uploader?'收起视频上传':block.asset_id?'更换视频文件':'选择视频文件'}</button>
@@ -166,7 +161,7 @@ function BlockVideo({block,update,active,disabled,onBusy}:{block:Extract<AuthorC
   </>}
   <details className="course-block-subtitle" open={block.subtitle_asset_id?true:undefined} onToggle={e=>{if(active)e.currentTarget.open=true;}}>
    <summary>字幕（可选）</summary>
-   {block.subtitle_asset_id&&<AssetReady key={block.subtitle_asset_id} id={block.subtitle_asset_id} label="字幕" disabled={disabled}
+   {block.subtitle_asset_id&&<AssetReady attachments={attachments} key={block.subtitle_asset_id} id={block.subtitle_asset_id} label="字幕" disabled={disabled}
     onRemove={()=>update({...block,subtitle_asset_id:undefined})}/>}
    <UploadBlockFile label={block.subtitle_asset_id?'更换 WebVTT 字幕':'上传 WebVTT 字幕'} subtitle accept=".vtt,text/vtt" disabled={disabled&&!active}
     onBusy={onBusy} onAsset={asset=>update({...block,subtitle_asset_id:asset.id})}/>
@@ -174,7 +169,7 @@ function BlockVideo({block,update,active,disabled,onBusy}:{block:Extract<AuthorC
  </div>;
 }
 
-export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,invalidId,externalImages=false}:Props){
+export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,invalidId,externalImages=false,attachments}:Props){
  const [opened,setOpened]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
  const [visited,setVisited]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
  const [over,setOver]=useState(''),[announcement,setAnnouncement]=useState('');
@@ -229,8 +224,8 @@ export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,in
      <MarkdownEditor externalImages={externalImages} value={block.markdown} onChange={markdown=>update({...block,markdown})}/>
     </Suspense></div>;
     else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled}/>;
-    else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy}/>;
-    else body=<>{block.asset_id&&<AssetReady key={block.asset_id} id={block.asset_id} label="文档" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/>}
+    else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy} attachments={attachments}/>;
+    else body=<>{block.asset_id&&<AssetReady attachments={attachments} key={block.asset_id} id={block.asset_id} label="文档" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/>}
      <UploadBlockFile label={block.asset_id?'更换文档':'上传文档'} disabled={disabled&&!active} onBusy={onBusy}
       onAsset={asset=>next({asset_id:asset.id})}/></>;
    }
