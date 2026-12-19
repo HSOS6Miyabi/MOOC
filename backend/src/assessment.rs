@@ -6,7 +6,10 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::Response,
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, patch, post},
 };
 use chrono::{DateTime, Duration, Utc};
@@ -53,6 +56,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/assessments/{id}/regrade", post(batch_regrade))
         .route("/assessments/{id}/secure", get(secure_get).post(secure_set))
         .route("/attempts/{id}", get(attempt_detail))
+        .route("/attempts/{id}/updates", get(attempt_grade_events))
         .route("/attempts/{id}/assets/{asset}", get(attempt_asset))
         .route(
             "/attempts/{id}/assets/{asset}/preview",
@@ -1726,6 +1730,17 @@ async fn lock_attempt_policy(
     ))
 }
 
+async fn authorized_attempt_row(
+    app: &App,
+    user: &auth::User,
+    id: Uuid,
+    manage: bool,
+) -> Result<sqlx::postgres::PgRow> {
+    let row=sqlx::query("SELECT t.*,a.class_id,a.config,a.mode,a.title FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.id=$1").bind(id).fetch_optional(&app.db).await?.ok_or(missing())?;
+    exam_access(app, user, row.get("assessment_id"), manage).await?;
+    Ok(row)
+}
+
 pub(crate) async fn attempt_access(
     app: &App,
     user: &auth::User,
@@ -1733,8 +1748,7 @@ pub(crate) async fn attempt_access(
     headers: &HeaderMap,
     manage: bool,
 ) -> Result<sqlx::postgres::PgRow> {
-    let row=sqlx::query("SELECT t.*,a.class_id,a.config,a.mode,a.title FROM attempts t JOIN assessments a ON a.id=t.assessment_id WHERE t.id=$1").bind(id).fetch_optional(&app.db).await?.ok_or(missing())?;
-    exam_access(app, user, row.get("assessment_id"), manage).await?;
+    let row = authorized_attempt_row(app, user, id, manage).await?;
     if manage {
         return Ok(row);
     }
@@ -1887,11 +1901,7 @@ async fn attempt_detail(
     }
     let embargo =
         !manager && results_embargoed(&app, row.get("assessment_id"), &mode, &config).await?;
-    let scores = manager
-        || (!secure
-            && !embargo
-            && status != "working"
-            && config["release_scores"].as_bool().unwrap_or(false));
+    let scores = may_read_attempt_scores(manager, secure, embargo, &status, &config);
     let reveal = manager
         || (!secure
             && !embargo
@@ -1961,6 +1971,266 @@ async fn attempt_detail(
     ))
 }
 
+fn configured_result_embargo_end(config: &Value) -> Result<Option<DateTime<Utc>>> {
+    if config["allow_late"].as_bool().unwrap_or(false) {
+        Ok(timestamp(config, "late_until")?.or(timestamp(config, "closes_at")?))
+    } else {
+        timestamp(config, "closes_at")
+    }
+}
+
+fn may_read_attempt_scores(
+    manager: bool,
+    secure: bool,
+    embargo: bool,
+    status: &str,
+    config: &Value,
+) -> bool {
+    manager
+        || (!secure
+            && !embargo
+            && status != "working"
+            && config["release_scores"].as_bool().unwrap_or(false))
+}
+
+const ATTEMPT_GRADE_STREAM_MINUTES: i64 = 5;
+const ATTEMPT_GRADE_STREAMS: usize = 128;
+
+// Keep only already-visible result fields. Working/returned can change what the
+// learner may do; hidden changes between submitted/graded never produce a hint.
+#[derive(Debug, PartialEq)]
+struct AttemptGradeView {
+    working: bool,
+    has_score: bool,
+    visible_digest: Option<[u8; 32]>,
+}
+
+impl AttemptGradeView {
+    fn projected(status: &str, score: Option<f64>, grading: Option<Value>) -> Self {
+        use sha2::{Digest, Sha256};
+        let score = score.filter(|score| score.is_finite());
+        let grading = grading.filter(|grade| grade != &json!({}));
+        let visible_digest = (score.is_some() || grading.is_some())
+            .then(|| Sha256::digest(json!([score, grading]).to_string()).into());
+        Self {
+            working: status == "working",
+            has_score: score.is_some(),
+            visible_digest,
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.working || self.has_score
+    }
+}
+
+struct AttemptGradeSnapshot {
+    view: AttemptGradeView,
+    next_boundary: Option<DateTime<Utc>>,
+}
+
+async fn attempt_grade_learner(
+    app: &App,
+    user: &auth::User,
+    id: Uuid,
+) -> Result<sqlx::postgres::PgRow> {
+    // The result stream is read-only, including if a teacher returns an attempt.
+    // Device binding itself is still enforced by the normal working-attempt GET.
+    let row = authorized_attempt_row(app, user, id, false).await?;
+    if row.get::<Uuid, _>("user_id") != user.id
+        || auth::class_access(app, user, row.get("class_id"), true)
+            .await
+            .is_ok()
+        || auth::restricted_exam(app, user.id).await?.is_some()
+    {
+        return Err(forbidden());
+    }
+    Ok(row)
+}
+
+async fn attempt_grade_snapshot(
+    app: &App,
+    headers: &HeaderMap,
+    path: &str,
+    user_id: Uuid,
+    attempt: Uuid,
+    assessment: Uuid,
+) -> Result<AttemptGradeSnapshot> {
+    let identity = crate::api::stream_identity(app, headers, path).await?;
+    if identity.user.id != user_id {
+        return Err(forbidden());
+    }
+    let grant =
+        crate::rbac::request_grant(app, &identity.user, &axum::http::Method::GET, path, false)
+            .await?;
+    crate::rbac::scoped(grant, true, async {
+        let row = attempt_grade_learner(app, &identity.user, attempt).await?;
+        if row.get::<Uuid, _>("assessment_id") != assessment {
+            return Err(forbidden());
+        }
+        let status: String = row.get("status");
+        let mode: String = row.get("mode");
+        let config: Value = row.get("config");
+        let embargo = results_embargoed(app, assessment, &mode, &config).await?;
+        let scores = may_read_attempt_scores(false, false, embargo, &status, &config);
+        let embargo_edge = if embargo && status != "working" && config["release_scores"] == true {
+            // Only the final applicable embargo edge can reveal grades. It is
+            // a one-off calendar deadline, not a repeating DB permission check.
+            let (secure_end, now): (Option<DateTime<Utc>>, DateTime<Utc>) = sqlx::query_as(
+                "SELECT (SELECT max(ends_at) FROM secure_exams WHERE assessment_id=$1 AND enabled), now()",
+            ).bind(assessment).fetch_one(&app.db).await?;
+            [configured_result_embargo_end(&config)?, secure_end]
+                .into_iter().flatten().max()
+                .map(|deadline| Utc::now() + (deadline - now).max(Duration::zero()))
+        } else {
+            None
+        };
+        let access_edge = crate::job_events::access_deadline(app, headers, user_id).await?;
+        Ok(AttemptGradeSnapshot {
+            view: AttemptGradeView::projected(
+                &status,
+                scores.then(|| row.get::<Option<f64>, _>("score")).flatten(),
+                scores.then(|| row.get("grading")),
+            ),
+            next_boundary: crate::job_events::earlier(access_edge, embargo_edge),
+        })
+    }).await
+}
+
+struct AttemptGradeStream {
+    app: Arc<App>,
+    headers: HeaderMap,
+    path: String,
+    user_id: Uuid,
+    attempt: Uuid,
+    assessment: Uuid,
+    signals: crate::job_events::Signals,
+    state: AttemptGradeSnapshot,
+    expires: DateTime<Utc>,
+    initial: bool,
+    ended: bool,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl AttemptGradeStream {
+    async fn next(
+        mut self,
+    ) -> Option<(std::result::Result<Event, std::convert::Infallible>, Self)> {
+        if self.ended {
+            return None;
+        }
+        let kind = if self.initial {
+            self.initial = false;
+            "attempt"
+        } else {
+            loop {
+                if self.state.view.done() || Utc::now() >= self.expires {
+                    self.ended = true;
+                    break "end";
+                }
+                let boundary =
+                    crate::job_events::earlier(self.state.next_boundary, Some(self.expires));
+                if crate::job_events::wait(&mut self.signals, boundary)
+                    .await
+                    .is_err()
+                {
+                    return None; // The listener went away: the client may reconnect with a new snapshot.
+                }
+                if Utc::now() >= self.expires {
+                    self.ended = true;
+                    break "end";
+                }
+                match attempt_grade_snapshot(
+                    &self.app,
+                    &self.headers,
+                    &self.path,
+                    self.user_id,
+                    self.attempt,
+                    self.assessment,
+                )
+                .await
+                {
+                    Ok(snapshot) => {
+                        let changed = snapshot.view != self.state.view;
+                        self.state = snapshot;
+                        if changed {
+                            break "attempt";
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.0,
+                            StatusCode::UNAUTHORIZED
+                                | StatusCode::FORBIDDEN
+                                | StatusCode::NOT_FOUND
+                                | StatusCode::CONFLICT
+                        ) =>
+                    {
+                        self.ended = true;
+                        break "revoked";
+                    }
+                    Err(_) => return None,
+                }
+            }
+        };
+        self.signals.ensure_connected().ok()?;
+        Some((Ok(Event::default().event(kind).data("{}")), self))
+    }
+}
+
+async fn attempt_grade_events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(attempt): Path<Uuid>,
+) -> Result<Response> {
+    // Only a same-site browser session may open this stream; integration
+    // tokens continue using the ordinary API, with its existing permissions.
+    if headers.contains_key("authorization") {
+        return Err(forbidden());
+    }
+    let user = auth::current(&app, &headers).await?;
+    let row = attempt_grade_learner(&app, &user, attempt).await?;
+    if row.get::<String, _>("status") == "working" {
+        return Err(forbidden());
+    }
+    let assessment = row.get("assessment_id");
+    let signals = app
+        .job_events
+        .subscribe_attempt(user.id, attempt, assessment);
+    signals.ensure_connected()?;
+    let path = format!("/attempts/{attempt}/updates");
+    let state = attempt_grade_snapshot(&app, &headers, &path, user.id, attempt, assessment).await?;
+    signals.ensure_connected()?;
+    static PERMITS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let permit = PERMITS
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(ATTEMPT_GRADE_STREAMS)))
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Error(StatusCode::TOO_MANY_REQUESTS, "评分状态连接已满".into()))?;
+    let stream = futures_util::stream::unfold(
+        AttemptGradeStream {
+            app,
+            headers,
+            path,
+            user_id: user.id,
+            attempt,
+            assessment,
+            signals,
+            state,
+            expires: Utc::now() + Duration::minutes(ATTEMPT_GRADE_STREAM_MINUTES),
+            initial: true,
+            ended: false,
+            _permit: permit,
+        },
+        AttemptGradeStream::next,
+    );
+    Ok((
+        [("cache-control", "no-store"), ("x-accel-buffering", "no")],
+        Sse::new(stream).keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15))),
+    )
+        .into_response())
+}
+
 async fn results_embargoed(
     app: &App,
     assessment: Uuid,
@@ -1970,11 +2240,7 @@ async fn results_embargoed(
     if mode != "exam" {
         return Ok(false);
     }
-    let end = if config["allow_late"].as_bool().unwrap_or(false) {
-        timestamp(config, "late_until")?.or(timestamp(config, "closes_at")?)
-    } else {
-        timestamp(config, "closes_at")?
-    };
+    let end = configured_result_embargo_end(config)?;
     if end.is_some_and(|end| end > Utc::now()) {
         return Ok(true);
     }
@@ -3224,5 +3490,38 @@ mod import_performance_tests {
         assert!(validate_answers(&questions, &json!({"b":"A","a":"中文"})).is_ok());
         assert!(validate_answers(&questions, &json!({"missing":"A"})).is_err());
         assert!(validate_answers(&questions, &json!({"b":"B"})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod attempt_grade_projection_tests {
+    use super::*;
+
+    #[test]
+    fn hidden_scores_never_create_browser_invalidations() {
+        let config = json!({"release_scores":true});
+        let hidden = |status: &str, secure: bool, embargo: bool, config: &Value| {
+            let allowed = may_read_attempt_scores(false, secure, embargo, status, config);
+            AttemptGradeView::projected(
+                status,
+                allowed.then_some(88.0),
+                allowed.then(|| json!({"synthetic":{"status":"graded","score":88}})),
+            )
+        };
+        let suppressed = AttemptGradeView::projected("submitted", None, None);
+        assert_eq!(suppressed, hidden("graded", true, false, &config));
+        assert_eq!(suppressed, hidden("graded", false, true, &config));
+        assert_eq!(
+            suppressed,
+            hidden("graded", false, false, &json!({"release_scores":false}))
+        );
+        assert_ne!(suppressed, hidden("graded", false, false, &config));
+        assert_ne!(suppressed, hidden("working", false, false, &config));
+        assert_eq!(
+            suppressed,
+            AttemptGradeView::projected("submitted", None, Some(json!({})))
+        );
+        assert!(!suppressed.done());
+        assert!(hidden("graded", false, false, &config).done());
     }
 }

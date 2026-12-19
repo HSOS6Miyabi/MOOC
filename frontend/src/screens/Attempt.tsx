@@ -12,6 +12,7 @@ import {ApiError,notifyAccessModeChanged,request} from '../lib/api';
 import {installExamControls} from '../lib/examSecurity';
 import {registerCodeEditorSave} from '../lib/editorPageShortcuts';
 import {SerialFlush} from '../lib/latestRequest';
+import {subscribeAttemptGradeEvents} from '../lib/attemptGradeEvents';
 import {GradingReadQueue} from '../lib/qualityReview';
 import {mergeAnswers,ownValue,resolveAnswers,type Answers} from '../lib/answerRecovery';
 import {Panel,ErrorMessage,PageHeading} from '../components/ui';
@@ -96,7 +97,30 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   });
  }
  useEffect(()=>{sessionActive.current=true;void load().catch(e=>setError(e.message));return()=>{sessionActive.current=false;gradingController.current?.abort();loadSequence.current++;void save().catch(()=>{});};},[id]);
- useEffect(()=>{if(trial||!data||data.can_manage||data.status==='working'||data.score!==null||secure)return;let tries=0;const timer=setInterval(()=>{if(++tries>30){clearInterval(timer);return;}void load().catch(e=>setError(e.message));},10000);return()=>clearInterval(timer);},[id,data?.status,data?.score,data?.can_manage,secure]);
+ useEffect(()=>{
+  if(trial||!data||data.can_manage||data.status==='working'||data.score!==null||secure)return;
+  let closed=false,next=false,active:AbortController|undefined;
+  const refresh=()=>{
+   if(closed)return;
+   next=true;
+   if(active)return;
+   next=false;
+   const controller=new AbortController();
+   active=controller;
+   const timer=window.setTimeout(()=>controller.abort(),15000);
+   void load(controller.signal).catch(e=>{
+    if(!closed&&!controller.signal.aborted)setError((e as Error).message);
+   }).finally(()=>{
+    window.clearTimeout(timer);active=undefined;
+    if(next&&!closed)refresh();
+   });
+  };
+  const stop=subscribeAttemptGradeEvents(id,refresh,()=>{
+   closed=true;active?.abort();current.current=null;draft.current={};setData(null);setAnswers({});
+   setError('已无权查看这次作答。');notifyAccessModeChanged();
+  },()=>{if(!closed)setNotice('评分状态暂未连上，刷新页面可重新查看。');});
+  return ()=>{closed=true;active?.abort();stop();};
+ },[id,trial,data?.status,data?.score,data?.can_manage,secure]);
  const change=useCallback((key:string,value:any)=>{if(submitting.current||conflictRef.current||current.current?.status!=='working'||current.current.can_manage)return;draft.current={...draft.current,[key]:value};setAnswers(draft.current);dirty.current=!trial;setNotice(trial?'试答内容仅在当前页面保留':'有尚未保存的更改');},[trial]);
  async function recoverAnswers(){
   const latest=await request(`/attempts/${id}`);
