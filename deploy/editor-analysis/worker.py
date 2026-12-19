@@ -180,6 +180,9 @@ class Slot:
             if proc.returncode is None:proc.kill();await proc.wait()
         if proc.returncode:raise web.HTTPServiceUnavailable()
         found=[]
+        if op=="completion":
+            start=pos-len(re.search(r"[\w$]*$",full[:pos]).group(0))
+            unqualified=not full[:start].rstrip().endswith(".")
         for line in raw.decode().splitlines():
             parts=line.split("\t");parts+=[""]*(5-len(parts))
             if len(parts)!=5 or not parts[0] or (lookup and lookup!=parts[0]):continue
@@ -190,9 +193,15 @@ class Slot:
                 # Javac's ExecutableType rendering ends with the return type.
                 returns=sig.rpartition(")")[2]
                 sig=f"{returns} {label}("+", ".join(a["label"] for a in parameters)+")"
-            found.append(dict(label=label,insertText=sig if kind=="global-type" else label,kind={"method":2,"constructor":4,"type":7,"global-type":7,"field":5,"package":9}.get(kind,1),detail=sig,documentation=doc,parameters=parameters))
+            item=dict(label=label,insertText=sig if kind=="global-type" else label,kind={"method":2,"constructor":4,"type":7,"global-type":7,"field":5,"package":9}.get(kind,1),detail=sig,documentation=doc,parameters=parameters)
+            # JdkHints global types come from javac's public, exported JDK index.
+            # Preserve FQCN insertion for older editors and non-auto-import contexts.
+            if (op=="completion" and unqualified and kind=="global-type"
+                and sig.startswith(("java.","javax.")) and sig.rpartition(".")[2]==label):
+                item["importTarget"]=sig
+            found.append(item)
         if op=="completion":
-            self.cache.clear();end=pos+len(re.match(r"[\w$]*",text[pos:]).group(0));start=pos-len(re.search(r"[\w$]*$",text[:pos]).group(0))
+            self.cache.clear();end=pos+len(re.match(r"[\w$]*",text[pos:]).group(0))
             for i in found:
                 t=secrets.token_urlsafe(12);self.cache[t]=(name,start,end,i["label"],i["detail"]);i["token"]=t
             return found
