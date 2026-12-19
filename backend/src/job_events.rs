@@ -525,6 +525,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repeated_disconnects_reclaim_topics_while_shared_subscribers_remain_live() {
+        let hub = Hub::default();
+        hub.set_listening(true);
+        let shared_user = Uuid::new_v4();
+        let shared_asset = Uuid::new_v4();
+        let mut remaining = hub.subscribe_asset(shared_user, shared_asset);
+
+        for _ in 0..256 {
+            let shared = hub.subscribe_asset(shared_user, shared_asset);
+            let transient = hub.subscribe_asset(Uuid::new_v4(), Uuid::new_v4());
+            drop(shared);
+            drop(transient);
+            assert_eq!(hub.users.lock().unwrap().len(), 1);
+            assert_eq!(hub.assets.lock().unwrap().len(), 1);
+        }
+
+        hub.notify(&format!("asset:{shared_asset}"));
+        assert!(remaining.changed().now_or_never().unwrap().is_ok());
+        drop(remaining);
+        assert!(hub.users.lock().unwrap().is_empty());
+        assert!(hub.assets.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn existing_streams_do_not_survive_a_listen_gap() {
         let hub = Hub::default();
         hub.set_listening(true);
