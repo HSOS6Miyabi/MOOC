@@ -99,7 +99,7 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
      {canRename&&<><dt>重命名文件</dt><dd><kbd>F2</kbd>（焦点在文件标签上）</dd></>}
      <dt>关闭提示或退出全屏</dt><dd><kbd>Esc</kbd>（先关闭当前弹层）</dd>
     </dl>
-    {codeLanguage&&<p>参数提示只在 Java、Kotlin 或 Python 的语言服务可用、光标位于函数调用内时显示。开启浏览器快捷键限制的考试会拦截 Ctrl + P，请使用对应的参数提示备用键。</p>}
+    {codeLanguage&&<p>参数提示只在 Java、Kotlin 或 Python 的语言服务可用、光标位于函数调用内时显示。Ctrl + S 或 Command + S 会立即保存代码草稿，不会提交，也不会打开浏览器保存。</p>}
    </details>
    <p className="editor-preferences-status" role="status">{message}</p>
    </div>

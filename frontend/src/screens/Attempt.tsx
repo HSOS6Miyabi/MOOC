@@ -10,6 +10,7 @@ import {useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import {ApiError,notifyAccessModeChanged,request} from '../lib/api';
 import {installExamControls} from '../lib/examSecurity';
+import {registerCodeEditorSave} from '../lib/editorPageShortcuts';
 import {SerialFlush} from '../lib/latestRequest';
 import {GradingReadQueue} from '../lib/qualityReview';
 import {mergeAnswers,ownValue,resolveAnswers,type Answers} from '../lib/answerRecovery';
@@ -179,6 +180,12 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   return false;
  }),[navigation,id,working,tabReady,confirmSubmit]);
  useEffect(()=>{if(!working||!tabReady)return;let lastSubmit=0;const tick=()=>{const time=serverNow();setNow(time);if(!submitting.current&&current.current?.status==='working'&&time>=new Date(current.current.deadline).getTime()&&(!trial||!lastSubmit)&&time-lastSubmit>=5000){lastSubmit=time;void submit();}};tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer);},[id,tabReady,working]);
+ useEffect(()=>{
+  if(trial||!working||!tabReady)return;
+  return registerCodeEditorSave(()=>{
+   if(!submitting.current&&dirty.current)void save().catch(e=>setError(e.message));
+  });
+ },[id,working,tabReady,trial]);
  useEffect(()=>{if(trial||!working||!tabReady)return;const timer=setInterval(()=>{if(!submitting.current&&!conflictRef.current)void save().catch(e=>setError(e.message));},5000);return()=>clearInterval(timer);},[id,tabReady,working]);
  useEffect(()=>{
   if(trial||!working||!tabReady)return;
@@ -188,6 +195,7 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   const visibility=()=>{
    if(!monitoringActive())return;
    if(!document.hidden){emit('visibility_visible');return;}
+   if(dirty.current&&!conflictRef.current)void save().catch(()=>{});
    const url=`/api/v1/attempts/${id}/events`,body=JSON.stringify({kind:'visibility_hidden',details:{}});
    try{if(navigator.sendBeacon?.(url,new Blob([body],{type:'application/json'})))return;}catch{}
    void fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{});

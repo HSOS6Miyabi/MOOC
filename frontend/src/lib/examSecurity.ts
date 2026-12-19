@@ -1,3 +1,5 @@
+import {classifyEditorBrowserShortcut,codeEditorPageHasMounted} from './editorPageShortcuts';
+
 export type ExamControls = { clipboard: boolean; browser: boolean };
 type Report = (kind: string, details?: Record<string, string>) => void;
 
@@ -36,6 +38,10 @@ export function installExamControls(controls: ExamControls, report: Report): () 
    return;
   }
   if (!controls.browser) return;
+  if (codeEditorPageHasMounted()) {
+   const appShortcut=classifyEditorBrowserShortcut(event);
+   if (appShortcut==='save'||appShortcut==='signature') return;
+  }
   let action = '';
   if (key === 'f12' || (primary && event.shiftKey && ['i','j','c','k','m'].includes(key)) ||
       (event.metaKey && event.altKey && ['i','j','c','u'].includes(key))) action = 'developer_tools';

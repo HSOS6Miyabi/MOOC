@@ -3,6 +3,7 @@ import {EditorActions,type EditorCommands} from './EditorActions';
 import CodeHistoryControls from './CodeHistoryControls';
 import type {CodeHistoryConfig} from '../lib/codeHistory';
 import {editorKeyboardTarget} from '../lib/editorTextTarget';
+import {registerCodeEditorPage} from '../lib/editorPageShortcuts';
 import type {RefObject} from 'react';
 import {lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 
@@ -52,6 +53,15 @@ export default memo(function CodeEditor({positions,semantic,filename,history,val
  const commands=useRef<EditorCommands|null>(null);
  const host=useRef<HTMLDivElement>(null);
  const change=useRef(onChange);
+ useEffect(()=>{
+  const root=host.current;
+  if(!root)return;
+  return registerCodeEditorPage({root,showSignature:()=>{
+   const show=commands.current?.showSignature;
+   if(language==='plaintext'||!show)return false;
+   show();return true;
+  }});
+ },[language]);
  change.current=onChange;
  const emit=useCallback((next:string)=>change.current(next),[]);
  const drag=useRef<{id:number;y:number;start:number}|null>(null);

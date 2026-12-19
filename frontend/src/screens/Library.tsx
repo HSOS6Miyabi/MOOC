@@ -15,6 +15,7 @@ import RevisionHistory from '../components/RevisionHistory';
 import {archivedDraftKey,draftChanged,draftHistory} from '../lib/courseDraft';
 import {compileCourseBlocks,courseDraftBlocks,type AuthorCourseBlock} from '../lib/courseBlocks';
 import {useCourseDraftAttachments} from '../lib/courseDraftAttachments';
+import {registerCodeEditorSave} from '../lib/editorPageShortcuts';
 import './course-author.css';
 
 type AuthorDraft=Omit<Partial<Course>,'blocks'>&{blocks?:AuthorCourseBlock[]|null};
@@ -189,6 +190,10 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
   const timer=setTimeout(()=>flushDraft(),800);draftTimer.current=timer;
   return()=>clearTimeout(timer);
  },[selected?.id,userId,draft]);
+ useEffect(()=>{
+  if(!draft)return;
+  return registerCodeEditorSave(()=>{if(!busy&&!discardOpen&&!mutationLock.current)flushDraft();});
+ },[draft,busy,discardOpen]);
  useEffect(()=>navigation.register(()=>!busy&&!discardOpen&&!mutationLock.current&&flushDraft()),[navigation,busy,discardOpen]);
  useEffect(()=>{
   const leave=(event:BeforeUnloadEvent)=>{if(!flushDraft(false)){event.preventDefault();event.returnValue='';}};
