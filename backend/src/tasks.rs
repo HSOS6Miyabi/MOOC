@@ -1,18 +1,23 @@
 use crate::{
     App, auth,
     domain::{Result, bad, forbidden},
+    job_events::{self, Signals},
 };
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::HeaderMap,
-    response::sse::{Event, KeepAlive, Sse},
+    http::{HeaderMap, HeaderValue, StatusCode, header::CACHE_CONTROL},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
-use futures_util::{Stream, stream};
+use chrono::{DateTime, Utc};
+use futures_util::stream;
 use serde_json::{Value, json};
 use sqlx::Row;
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{convert::Infallible, future::Future, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -112,18 +117,7 @@ async fn status(
         .bind(id)
         .fetch_one(&app.db)
         .await?;
-    if result["kind"] == "teacher_trial"
-        && result["status"] == "queued"
-        && result["created_at"]
-            .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .is_some_and(|created| {
-                (chrono::Utc::now() - created.with_timezone(&chrono::Utc)).num_seconds() >= 300
-            })
-    {
-        // A node might disappear after admission. A read from the authorized owner
-        // resolves expired tickets even if no worker remains online.
-        sqlx::query("UPDATE jobs SET status='failed',error='等待 Java 判题节点超过 5 分钟。未执行，请检查节点后重试。',updated_at=now() WHERE id=$1 AND kind='teacher_trial' AND status='queued' AND created_at<=now()-interval '5 minutes'").bind(id).execute(&app.db).await?;
+    if expire_teacher_trial_if_due(&app, id, &result).await? {
         result = sqlx::query_scalar(JOB_STATUS_SQL)
             .bind(id)
             .fetch_one(&app.db)
@@ -132,86 +126,203 @@ async fn status(
     crate::judging::archived_teacher_run_output(&mut result);
     Ok(Json(result))
 }
+
+fn teacher_trial_remaining(result: &Value) -> Option<chrono::Duration> {
+    if result["kind"] != "teacher_trial" || result["status"] != "queued" {
+        return None;
+    }
+    // queue_ms is computed from the same database clock used to guard UPDATE.
+    let elapsed_ms = result["queue_ms"].as_f64()?;
+    if !elapsed_ms.is_finite() || elapsed_ms < 0.0 {
+        return None;
+    }
+    Some(chrono::Duration::microseconds(
+        ((300_000.0 - elapsed_ms).max(0.0) * 1_000.0).ceil() as i64,
+    ))
+}
+
+pub(crate) struct JobSnapshot {
+    pub value: Value,
+    pub next_boundary: Option<DateTime<Utc>>,
+}
+
+// Both authenticated observation paths settle a ticket even when all nodes disappeared.
+// Keep the DB-side compare-and-update guard, so a worker that claimed the job wins.
+// A due snapshot is reloaded also on zero rows affected, to observe that race.
+async fn expire_teacher_trial_if_due(app: &App, id: Uuid, result: &Value) -> Result<bool> {
+    if teacher_trial_remaining(result) != Some(chrono::Duration::zero()) {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE jobs SET status='failed',error='等待 Java 判题节点超过 5 分钟。未执行，请检查节点后重试。',updated_at=now() WHERE id=$1 AND kind='teacher_trial' AND status='queued' AND created_at<=now()-interval '5 minutes'").bind(id).execute(&app.db).await?;
+    Ok(true)
+}
+
 async fn events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
+    let signals = app.job_events.subscribe_job(user.id, id, None);
+    signals.ensure_connected()?;
     owner(&app, &user, id, false).await?;
-    Ok(job_events(app, id, headers))
+    Ok(job_state_events(signals, move || {
+        let app = app.clone();
+        let headers = headers.clone();
+        async move { streaming_job_state(&app, &headers, user.id, id).await }
+    }))
 }
-async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result<Value> {
+
+async fn streaming_job_state(
+    app: &App,
+    headers: &HeaderMap,
+    user_id: Uuid,
+    id: Uuid,
+) -> Result<JobSnapshot> {
     let path = format!("/jobs/{id}/events");
+    let access_edge = job_events::access_deadline(app, headers, user_id).await?;
     let identity = crate::api::stream_identity(app, headers, &path).await?;
+    if identity.user.id != user_id {
+        return Err(forbidden());
+    }
     if identity.exam.is_some() {
         return Err(crate::domain::Error(
-            axum::http::StatusCode::LOCKED,
+            StatusCode::LOCKED,
             "安全考试期间任务状态推送已停止".into(),
         ));
     }
+    let browser = !headers.contains_key("authorization");
+    let mut result = authorized_stream_job(app, &identity.user, id, browser).await?;
+    if expire_teacher_trial_if_due(app, id, &result).await? {
+        // The second read retains the same ACL and teacher class-role check.
+        result = authorized_stream_job(app, &identity.user, id, browser).await?;
+    }
+    let trial_edge = teacher_trial_remaining(&result).map(|remaining| Utc::now() + remaining);
+    crate::judging::archived_teacher_run_output(&mut result);
+    Ok(JobSnapshot {
+        value: result,
+        next_boundary: job_events::earlier(access_edge, trial_edge),
+    })
+}
+
+async fn authorized_stream_job(
+    app: &App,
+    user: &auth::User,
+    id: Uuid,
+    browser: bool,
+) -> Result<Value> {
     let query = format!(
         "{JOB_STATUS_SQL} AND ($3 OR ($4 AND authorization_job($2,id,false)) OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
     );
-    let mut result: Value = sqlx::query_scalar(&query)
+    let result: Value = sqlx::query_scalar(&query)
         .bind(id)
-        .bind(identity.user.id)
-        .bind(identity.user.platform_role == "admin")
-        .bind(!headers.contains_key("authorization"))
+        .bind(user.id)
+        .bind(user.platform_role == "admin")
+        .bind(browser)
         .fetch_optional(&app.db)
         .await?
         .ok_or_else(forbidden)?;
     if result["kind"] == "teacher_trial" {
-        owner(app, &identity.user, id, false).await?;
+        owner(app, user, id, false).await?;
     }
-    crate::judging::archived_teacher_run_output(&mut result);
     Ok(result)
 }
 
-fn job_events(
-    app: Arc<App>,
-    id: Uuid,
-    headers: HeaderMap,
-) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+fn same_job_state(previous: &Value, current: &Value) -> bool {
+    match (previous.as_object(), current.as_object()) {
+        (Some(previous), Some(current)) => {
+            // These two GET fields advance with now() in SQL even with zero state
+            // changes. Keep the full durations on each real job event.
+            let significant = |key: &str| !matches!(key, "queue_ms" | "execution_ms");
+            previous
+                .iter()
+                .filter(|(key, _)| significant(key))
+                .eq(current.iter().filter(|(key, _)| significant(key)))
+        }
+        _ => previous == current,
+    }
+}
+
+pub(crate) fn job_state_events<F, Fut>(signals: Signals, load: F) -> Response
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<JobSnapshot>> + Send + 'static,
+{
     let stream = stream::unfold(
-        (app, id, headers, false),
-        |(app, id, headers, finished)| async move {
+        (signals, load, None::<Value>, None, false),
+        |(mut signals, mut load, previous, mut next_boundary, finished)| async move {
             if finished {
                 return None;
             }
-            let value = match streaming_job_state(&app, &headers, id).await {
-                Ok(value) => value,
-                Err(error) => {
-                    let message = if error.0 == axum::http::StatusCode::LOCKED {
-                        "安全考试期间任务状态推送已停止"
-                    } else {
-                        "任务状态不可用"
-                    };
-                    return Some((
-                        Ok(Event::default()
-                            .event("error")
-                            .data(json!({"error":message}).to_string())),
-                        (app, id, headers, true),
-                    ));
+            loop {
+                let snapshot = async {
+                    if previous.is_some() {
+                        job_events::wait(&mut signals, next_boundary).await?;
+                    }
+                    signals.ensure_connected()?;
+                    let snapshot = load().await?;
+                    // A listen gap while fetching the initial or later snapshot
+                    // invalidates the entire client subscription.
+                    signals.ensure_connected()?;
+                    Ok::<_, crate::domain::Error>(snapshot)
                 }
-            };
-            let finished = matches!(
-                value["status"].as_str(),
-                Some("completed") | Some("failed") | Some("cancelled")
-            );
-            let event = Event::default().event("job").data(value.to_string());
-            if !finished {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                .await;
+                let value = match snapshot {
+                    Ok(snapshot) => {
+                        next_boundary = snapshot.next_boundary;
+                        snapshot.value
+                    }
+                    Err(error) => {
+                        let message = if error.0 == StatusCode::LOCKED {
+                            "安全考试期间任务状态推送已停止"
+                        } else {
+                            "任务状态不可用"
+                        };
+                        let event = Event::default()
+                            .event("error")
+                            .data(json!({"error":message}).to_string());
+                        return Some((
+                            Ok::<_, Infallible>(event),
+                            (signals, load, previous, None, true),
+                        ));
+                    }
+                };
+                let finished = matches!(
+                    value["status"].as_str(),
+                    Some("completed" | "failed" | "cancelled")
+                );
+                if !finished
+                    && previous
+                        .as_ref()
+                        .is_some_and(|previous| same_job_state(previous, &value))
+                {
+                    continue;
+                }
+                let event = Event::default().event("job").data(value.to_string());
+                return Some((
+                    Ok(event),
+                    (signals, load, Some(value), next_boundary, finished),
+                ));
             }
-            Some((Ok(event), (app, id, headers, finished)))
         },
     );
-    Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(10))
-            .text("keep-alive"),
-    )
+    let mut response = Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(10))
+                .text("keep-alive"),
+        )
+        .into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", HeaderValue::from_static("no"));
+    response
 }
+
 async fn cancel(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -633,4 +744,175 @@ async fn encode(
         .await?;
     tx.commit().await?;
     Ok(Json(json!({"job_id":job,"asset_id":asset})))
+}
+
+#[cfg(test)]
+mod job_event_tests {
+    use super::*;
+    use futures_util::FutureExt;
+    use http_body_util::BodyExt;
+    use std::{
+        future::ready,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    fn active_hub() -> job_events::Hub {
+        let hub = job_events::Hub::default();
+        hub.set_listening(true);
+        hub
+    }
+
+    fn snapshot(value: Value) -> Result<JobSnapshot> {
+        Ok(JobSnapshot {
+            value,
+            next_boundary: None,
+        })
+    }
+
+    #[test]
+    fn trial_expiry_is_queued_only_at_five_minutes() {
+        let trial = |kind, status, queue_ms| {
+            json!({
+                "kind":kind, "status":status, "queue_ms":queue_ms
+            })
+        };
+        assert_eq!(
+            teacher_trial_remaining(&trial("teacher_trial", "queued", 299_999.5)),
+            Some(chrono::Duration::microseconds(500))
+        );
+        assert_eq!(
+            teacher_trial_remaining(&trial("teacher_trial", "queued", 300_000.0)),
+            Some(chrono::Duration::zero())
+        );
+        assert_eq!(
+            teacher_trial_remaining(&trial("teacher_trial", "queued", 300_001.0)),
+            Some(chrono::Duration::zero())
+        );
+        assert!(teacher_trial_remaining(&trial("teacher_trial", "running", 300_001.0)).is_none());
+        assert!(teacher_trial_remaining(&trial("java_run", "queued", 300_001.0)).is_none());
+        assert!(
+            teacher_trial_remaining(&json!({"kind":"teacher_trial","status":"queued"})).is_none()
+        );
+    }
+
+    async fn sse_frame(body: &mut axum::body::Body) -> String {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("expected another SSE frame")
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        String::from_utf8(frame.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn job_stream_first_immediate_then_no_idle_reads_and_only_changes() {
+        let hub = active_hub();
+        let user = Uuid::new_v4();
+        let job = Uuid::new_v4();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let loader_calls = calls.clone();
+        let mut states = [
+            json!({"status":"queued", "progress":0, "queue_ms":10, "execution_ms":null}),
+            json!({"status":"queued", "progress":0, "queue_ms":510, "execution_ms":null}),
+            json!({"status":"running", "progress":12, "queue_ms":880, "execution_ms":100}),
+            json!({"status":"completed", "progress":100, "queue_ms":880, "execution_ms":900}),
+        ]
+        .into_iter();
+        let response = job_state_events(hub.subscribe_job(user, job, None), move || {
+            loader_calls.fetch_add(1, Ordering::SeqCst);
+            ready(snapshot(states.next().expect("no read after terminal")))
+        });
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-cache, no-transform");
+        assert_eq!(response.headers()["x-accel-buffering"], "no");
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        let mut body = response.into_body();
+        let first = body
+            .frame()
+            .now_or_never()
+            .expect("first event is not delayed")
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        let first = String::from_utf8(first.to_vec()).unwrap();
+        assert!(first.contains("event: job") && first.contains(r#""queue_ms":10"#));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(650), body.frame())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "idle stream never probes its loader"
+        );
+        hub.notify(&format!("job:{job}"));
+        assert!(
+            body.frame().now_or_never().is_none(),
+            "timer-only change is not emitted"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        hub.notify(&format!("job:{job}"));
+        assert!(sse_frame(&mut body).await.contains(r#""progress":12"#));
+        hub.notify(&format!("job:{job}"));
+        assert!(
+            sse_frame(&mut body)
+                .await
+                .contains(r#""status":"completed""#)
+        );
+        assert!(body.frame().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn auth_signal_reloads_and_closes_without_leaking_revocation_or_exam_error() {
+        for (status, message) in [
+            (StatusCode::FORBIDDEN, "任务状态不可用"),
+            (StatusCode::LOCKED, "安全考试期间任务状态推送已停止"),
+        ] {
+            let hub = active_hub();
+            let user = Uuid::new_v4();
+            let mut states = [
+                snapshot(json!({"status":"running","progress":0})),
+                Err(crate::domain::Error(
+                    status,
+                    "private error must never be written".into(),
+                )),
+            ]
+            .into_iter();
+            let mut body =
+                job_state_events(hub.subscribe_job(user, Uuid::new_v4(), None), move || {
+                    ready(states.next().expect("no read after error"))
+                })
+                .into_body();
+            assert!(sse_frame(&mut body).await.contains("event: job"));
+            hub.notify(&format!("user:{user}"));
+            let error = sse_frame(&mut body).await;
+            assert!(error.contains("event: error") && error.contains(message));
+            assert!(!error.contains("private error") && !error.contains("progress"));
+            assert!(body.frame().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn scheduled_one_shot_wakes_even_without_database_signal() {
+        let hub = active_hub();
+        let mut states = [
+            Ok(JobSnapshot {
+                value: json!({"status":"queued"}),
+                next_boundary: Some(Utc::now() + chrono::Duration::milliseconds(60)),
+            }),
+            snapshot(json!({"status":"failed"})),
+        ]
+        .into_iter();
+        let mut body = job_state_events(
+            hub.subscribe_job(Uuid::new_v4(), Uuid::new_v4(), None),
+            move || ready(states.next().expect("no further timer wake")),
+        )
+        .into_body();
+        assert!(sse_frame(&mut body).await.contains(r#""status":"queued""#));
+        assert!(sse_frame(&mut body).await.contains(r#""status":"failed""#));
+        assert!(body.frame().await.is_none());
+    }
 }

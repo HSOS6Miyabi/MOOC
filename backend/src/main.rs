@@ -30,6 +30,7 @@ mod insight_advice;
 mod insights;
 mod integration;
 mod integration_schema;
+mod job_events;
 mod judging;
 mod knowledge;
 mod knowledge_admin;
@@ -82,6 +83,7 @@ use tower_http::{
 #[derive(Clone)]
 pub struct App {
     pub db: sqlx::PgPool,
+    pub(crate) job_events: job_events::Hub,
     pub storage: storage::FileStorage,
     pub http: reqwest::Client,
     pub public_url: String,
@@ -118,6 +120,7 @@ async fn main() -> anyhow::Result<()> {
     )?;
     let app = Arc::new(App {
         db,
+        job_events: job_events::Hub::default(),
         storage,
         http: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
@@ -135,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
     }
+    app.job_events.start(app.db.clone()).await?;
     tokio::spawn(insights::schedule(app.clone()));
     tokio::spawn(mail::schedule(app.clone()));
     tokio::spawn(security::schedule(app.clone()));

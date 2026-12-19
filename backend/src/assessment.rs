@@ -6,19 +6,14 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::{
-        Response,
-        sse::{Event, KeepAlive, Sse},
-    },
+    response::Response,
     routing::{get, patch, post},
 };
 use chrono::{DateTime, Duration, Utc};
-use futures_util::stream;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgConnection, Row};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    convert::Infallible,
     sync::Arc,
 };
 use uuid::Uuid;
@@ -2651,7 +2646,7 @@ async fn attempt_job_state(
     headers: &HeaderMap,
     id: Uuid,
     job: Uuid,
-) -> Result<Value> {
+) -> Result<(Value, Option<DateTime<Utc>>)> {
     let row = attempt_access(app, user, id, headers, false).await?;
     if row.get::<Uuid, _>("user_id") == user.id
         && ((row.get::<String, _>("status") == "working"
@@ -2685,7 +2680,10 @@ async fn attempt_job_state(
     .bind(id.to_string())
     .fetch_optional(&app.db)
     .await?;
-    result.ok_or(missing())
+    let working_deadline = (row.get::<Uuid, _>("user_id") == user.id
+        && row.get::<String, _>("status") == "working")
+        .then(|| row.get("deadline"));
+    Ok((result.ok_or(missing())?, working_deadline))
 }
 
 async fn attempt_job(
@@ -2695,7 +2693,7 @@ async fn attempt_job(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     Ok(Json(
-        attempt_job_state(&app, &user, &headers, id, job).await?,
+        attempt_job_state(&app, &user, &headers, id, job).await?.0,
     ))
 }
 
@@ -2703,64 +2701,43 @@ async fn attempt_job_events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path((id, job)): Path<(Uuid, Uuid)>,
-) -> Result<impl axum::response::IntoResponse> {
+) -> Result<Response> {
     let user = auth::current(&app, &headers).await?;
+    let user_id = user.id;
+    let signals = app.job_events.subscribe_job(user_id, job, Some(id));
+    signals.ensure_connected()?;
     attempt_job_state(&app, &user, &headers, id, job).await?;
-    let stream = stream::unfold(
-        (app, headers, id, job, false),
-        |(app, headers, id, job, finished)| async move {
-            if finished {
-                return None;
-            }
+    Ok(crate::tasks::job_state_events(signals, move || {
+        let app = app.clone();
+        let headers = headers.clone();
+        async move {
             let path = format!("/attempts/{id}/jobs/{job}/events");
-            let result = async {
-                let identity = crate::api::stream_identity(&app, &headers, &path).await?;
-                let bearer = headers.contains_key("authorization");
-                let grant = crate::rbac::request_grant(
-                    &app,
-                    &identity.user,
-                    &axum::http::Method::GET,
-                    &path,
-                    bearer,
-                )
-                .await?;
-                crate::rbac::scoped(
-                    grant,
-                    !bearer,
-                    attempt_job_state(&app, &identity.user, &headers, id, job),
-                )
-                .await
+            let access_edge = crate::job_events::access_deadline(&app, &headers, user_id).await?;
+            let identity = crate::api::stream_identity(&app, &headers, &path).await?;
+            if identity.user.id != user_id {
+                return Err(forbidden());
             }
-            .await;
-            match result {
-                Ok(value) => {
-                    let finished = matches!(
-                        value["status"].as_str(),
-                        Some("completed") | Some("failed") | Some("cancelled")
-                    );
-                    let event = Event::default().event("job").data(value.to_string());
-                    if !finished {
-                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    }
-                    Some((
-                        Ok::<_, Infallible>(event),
-                        (app, headers, id, job, finished),
-                    ))
-                }
-                Err(_) => Some((
-                    Ok(Event::default()
-                        .event("error")
-                        .data(json!({"error":"任务状态不可用"}).to_string())),
-                    (app, headers, id, job, true),
-                )),
-            }
-        },
-    );
-    Ok(Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(std::time::Duration::from_secs(10))
-            .text("keep-alive"),
-    ))
+            let bearer = headers.contains_key("authorization");
+            let grant = crate::rbac::request_grant(
+                &app,
+                &identity.user,
+                &axum::http::Method::GET,
+                &path,
+                bearer,
+            )
+            .await?;
+            let (value, working_edge) = crate::rbac::scoped(
+                grant,
+                !bearer,
+                attempt_job_state(&app, &identity.user, &headers, id, job),
+            )
+            .await?;
+            Ok(crate::tasks::JobSnapshot {
+                value,
+                next_boundary: crate::job_events::earlier(access_edge, working_edge),
+            })
+        }
+    }))
 }
 
 async fn secure_get(

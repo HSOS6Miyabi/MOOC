@@ -1064,6 +1064,41 @@ COMMIT;
     $sseHandler.UseCookies = $false
     $sseClient = [System.Net.Http.HttpClient]::new($sseHandler)
     $sseClient.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+
+    # The observation-only stream must settle the identical stale teacher trial
+    # as the single status endpoint, but never on an unauthorized request.
+    $expiryJobId = [guid]::NewGuid().ToString()
+    Invoke-DbSql -Sql "INSERT INTO jobs(id,kind,payload,status,owner_id,class_id,created_at) VALUES('$expiryJobId','teacher_trial','{}'::jsonb,'queued','$teacherId','$classAId',now()-interval '6 minutes');" | Out-Null
+    try {
+        $forbiddenTrial = Invoke-Api -Method GET -Path "/api/v1/jobs/$expiryJobId" -Cookie $studentACookie
+        Assert-Status $forbiddenTrial 403 'a student cannot read or expire another user teacher trial'
+        Assert-True ((Invoke-DbSql -Sql "SELECT status FROM jobs WHERE id='$expiryJobId';") -eq 'queued') 'the unauthorized request leaves the stale trial untouched'
+        $expiryRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/jobs/$expiryJobId/events")
+        $null = $expiryRequest.Headers.TryAddWithoutValidation('Cookie', $teacherCookie)
+        $expiryCancel = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(8))
+        try {
+            $expiryResponse = $sseClient.SendAsync($expiryRequest, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $expiryCancel.Token).GetAwaiter().GetResult()
+            try {
+                Assert-True ([int]$expiryResponse.StatusCode -eq 200) 'the trial owner can subscribe'
+                Assert-True (($expiryResponse.Headers.CacheControl.ToString() -match 'no-transform') -and (@($expiryResponse.Headers.GetValues('x-accel-buffering')) -contains 'no')) 'job SSE disables proxy buffering and transformation'
+                $expiryReader = [System.IO.StreamReader]::new($expiryResponse.Content.ReadAsStream())
+                try {
+                    $expiryEvent = Read-SseEvent -Reader $expiryReader
+                    $expiryValue = $expiryEvent.Data | ConvertFrom-Json
+                    Assert-True ($expiryEvent.Event -eq 'job' -and $expiryValue.id -eq $expiryJobId -and $expiryValue.status -eq 'failed' -and $expiryValue.error -match '5') 'the authenticated SSE initial snapshot settles a stale trial without needing a separate authorized GET'
+                    Assert-True ($null -eq $expiryValue.log -and $null -eq $expiryValue.result) 'the stale trial SSE retains safe output shaping'
+                    $expiryEof = Read-SseEvent -Reader $expiryReader
+                    Assert-True ([string]::IsNullOrEmpty($expiryEof.Event)) 'the terminal trial status closes its SSE stream'
+                }
+                finally { $expiryReader.Dispose() }
+            }
+            finally { $expiryResponse.Dispose() }
+        }
+        finally { $expiryCancel.Dispose(); $expiryRequest.Dispose() }
+        Assert-True ((Invoke-DbSql -Sql "SELECT status FROM jobs WHERE id='$expiryJobId';") -eq 'failed') 'the SSE expiry persisted the guarded state transition'
+    }
+    finally { Invoke-DbSql -Sql "DELETE FROM jobs WHERE id='$expiryJobId';" | Out-Null }
+
     $revokedStreamToken = "assessment-stream-$suffix"
     Invoke-DbSql -Sql "INSERT INTO sessions(token,user_id,expires_at) VALUES('$revokedStreamToken','$studentAId',now()+interval '1 hour');" | Out-Null
     $revokedStreamRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/jobs/$sseJobId/events")
@@ -1099,6 +1134,11 @@ COMMIT;
     $sseReader = [System.IO.StreamReader]::new($sseStream)
     $initialSse = Read-SseEvent -Reader $sseReader
     Assert-True ($initialSse.Event -eq 'job' -and $initialSse.Data.Contains($sseJobId)) 'pre-existing task SSE connection initially publishes its job state'
+
+    Invoke-DbSql -Sql "UPDATE jobs SET progress=17,updated_at=now() WHERE id='$sseJobId';" | Out-Null
+    $updatedSse = Read-SseEvent -Reader $sseReader
+    $updatedSseValue = $updatedSse.Data | ConvertFrom-Json
+    Assert-True ($updatedSse.Event -eq 'job' -and $updatedSseValue.id -eq $sseJobId -and $updatedSseValue.progress -eq 17) 'the same stream emits a committed job-state change'
 
     $accessRequest = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$($script:ApiRoot)/access-events")
     $null = $accessRequest.Headers.TryAddWithoutValidation('Cookie', $studentACookie)
