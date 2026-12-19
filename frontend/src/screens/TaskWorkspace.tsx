@@ -1,11 +1,12 @@
-import {useEffect,useMemo,useState,type Dispatch,type SetStateAction} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'lucide-react';
-import {request} from '../lib/api';
+import {ApiError,request} from '../lib/api';
+import {LatestRequest} from '../lib/latestRequest';
 import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {PageSizeSelect} from '../components/AdminTableTools';
 import {useBranding} from '../lib/branding';
 import {withRequestTimeout} from '../lib/requestTimeout';
-import {scheduleWorkspaceRefresh} from '../lib/workspaceRefresh';
+import {coalesceWorkspaceRefresh,subscribeWorkspaceRefresh} from '../lib/workspaceRefresh';
 import {PageHeading,Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
 import {actionable,calendarCount,calendarFile,sortTasks,displayDate,taskSchedule,modeLabels,roleLabels,statusLabels,taskStatus,time,type WorkspaceClass,type WorkspaceData,type WorkspacePreferences} from '../lib/taskWorkspace';
 
@@ -13,24 +14,45 @@ import type {WorkspaceDestination} from '../lib/workspaceRoute';
 export type {WorkspaceDestination} from '../lib/workspaceRoute';
 export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpen:(classroom:WorkspaceClass,destination:WorkspaceDestination)=>void;preferences:WorkspacePreferences;setPreferences:Dispatch<SetStateAction<WorkspacePreferences>>}){
  const {branding}=useBranding();
- const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[refresh,setRefresh]=useState({sequence:0,quiet:false});
+ const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false);
+ const [liveUnavailable,setLiveUnavailable]=useState(false);
+ const requestGate=useRef(new LatestRequest());
+ const updates=useRef<ReturnType<typeof coalesceWorkspaceRefresh>|null>(null);
  const {search,classId,role,mode,status,page,advanced,section}=preferences;
  const [pageSize,setPageSize]=usePersistentPageSize('task-workspace',20);
  function update(change:Partial<WorkspacePreferences>,resetPage=true){setPreferences(current=>({...current,...(resetPage?{page:1}:{}),...change}));}
  const [clock,setClock]=useState(Date.now),[offset,setOffset]=useState(0);
- useEffect(()=>{
-  const controller=new AbortController();
+ const load=useCallback(async(quiet=false)=>{
+  const gate=requestGate.current,controller=gate.begin();
   setRefreshing(true);setError('');
-  if(!refresh.quiet){setLoading(true);setData(null);}
-  void withRequestTimeout(signal=>request<WorkspaceData>('/workspace/tasks','GET',undefined,signal),{signal:controller.signal,message:'读取教学事务超时，请重试。'}).then(value=>{
-   if(controller.signal.aborted)return;
+  if(!quiet){setLoading(true);setData(null);}
+  try{
+   const value=await withRequestTimeout(signal=>request<WorkspaceData>('/workspace/tasks','GET',undefined,signal),{signal:controller.signal,message:'读取教学事务超时，请重试。'});
+   if(!gate.isCurrent(controller))return;
    const current=Date.now();setOffset((time(value.server_time)??current)-current);setClock(current);setData(value);setPreferences(previous=>previous.classId&&!value.classes.some(c=>c.id===previous.classId)?{...previous,classId:'',page:1}:previous);
-  }).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted){setLoading(false);setRefreshing(false);}});
-  return ()=>controller.abort();
- },[refresh,setPreferences]);
+  }catch(e){
+   if(!gate.isCurrent(controller))return;
+   setError((e as Error).message);
+   if(e instanceof ApiError&&[401,403,404,423].includes(e.status))setData(null);
+  }finally{
+   if(gate.isCurrent(controller)){gate.cancel();setLoading(false);setRefreshing(false);updates.current?.flush();}
+  }
+ },[setPreferences]);
+ useEffect(()=>{
+  const queue=coalesceWorkspaceRefresh(()=>load(true),()=>!!requestGate.current.current());
+  updates.current=queue;
+  setLiveUnavailable(false);void load();
+  const stop=subscribeWorkspaceRefresh('/workspace/tasks/events',{
+   onRefresh:queue.request,onReady:()=>setLiveUnavailable(false),onUnavailable:()=>setLiveUnavailable(true),
+   onSessionEnd:()=>{
+    queue.stop();requestGate.current.cancel();setData(null);setLoading(false);setRefreshing(false);setLiveUnavailable(false);
+    setError('当前会话或访问权限已变更，请重新进入事务中心。');
+   },
+  });
+  return()=>{stop();queue.stop();if(updates.current===queue)updates.current=null;requestGate.current.cancel();};
+ },[load]);
  useEffect(()=>{const timer=window.setInterval(()=>setClock(Date.now()),15000);return ()=>window.clearInterval(timer);},[]);
  const now=clock+offset;
- useEffect(()=>scheduleWorkspaceRefresh(data?.items,now,loading||refreshing,()=>setRefresh(value=>({sequence:value.sequence+1,quiet:true}))),[data,now,loading,refreshing]);
  const classes=useMemo(()=>new Map((data?.classes??[]).map(c=>[c.id,c])),[data]);
  const classMatches=(c:WorkspaceClass)=> (!classId||c.id===classId)&&(!role||(role==='student'?c.my_role==='student':c.my_role!=='student'));
  const needle=search.trim().toLocaleLowerCase();
@@ -52,8 +74,8 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  }
  const dueSoon=scopedTasks.filter(t=>{const {start,close,end}=taskSchedule(t);const deadlines=[close!==null&&(start===null||close>start)?close:null,end,t.my_role==='student'?time(t.working_deadline):null];return t.published&&t.roster_eligible!==false&&!['submitted','graded','closed','missed','finalizing'].includes(taskStatus(t,now))&&deadlines.some(deadline=>deadline!==null&&deadline>now&&deadline-now<=7*86400000);}).length;
  return <div className="task-workspace">
-  <PageHeading eyebrow="WORKSPACE" title="事务中心" description="查看学习进度、教学待办及截止时间。"><button type="button" className="secondary" disabled={loading} onClick={()=>setRefresh(value=>({sequence:value.sequence+1,quiet:false}))}><RefreshCw size={16}/>刷新</button></PageHeading>
-  <ErrorMessage message={error}/>
+  <PageHeading eyebrow="WORKSPACE" title="事务中心" description="查看学习进度、教学待办及截止时间。"><button type="button" className="secondary" disabled={loading||refreshing} aria-busy={refreshing} onClick={()=>void load()}><RefreshCw size={16}/>刷新</button></PageHeading>
+  <ErrorMessage message={error}/>{liveUnavailable&&<p className="muted" role="status">实时更新暂不可用，可手动刷新。</p>}
   {loading?<Panel><p role="status">正在加载教学事务…</p></Panel>:!data?<Panel><Empty>暂时无法读取教学事务，请刷新重试。</Empty></Panel>:<>
    <div className="course-metric-grid">
     {[['进行中的教学班',scopedClasses.length],['待完成或处理',scopedTasks.filter(t=>actionable(taskStatus(t,now))).length],['七天内截止',dueSoon],['待办通知',noticeCount]].map(([label,count])=><div className="course-metric" key={label}><span>{label}</span><strong>{count}</strong></div>)}

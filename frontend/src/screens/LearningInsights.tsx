@@ -3,6 +3,7 @@ import {UserIdentity} from '../components/UserAvatar';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {ApiError,request,type ApiRequestPath} from '../lib/api';
 import {LatestRequest} from '../lib/latestRequest';
+import {coalesceWorkspaceRefresh,subscribeWorkspaceRefresh} from '../lib/workspaceRefresh';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import {csv} from '../lib/export';
 import {Panel,Tabs,ErrorMessage,Empty} from '../components/ui';
@@ -29,6 +30,8 @@ export default function LearningInsights({classId,initialTab,readOnly=false}:{cl
  const [effort,setEffort]=useState<ReasoningEffort>('off');
  const profileAnchor=useRef<HTMLDivElement>(null),alertAnchor=useRef<HTMLDivElement>(null);
  const overviewRequest=useRef(new LatestRequest()),mutationLock=useRef(false);
+ const updates=useRef<ReturnType<typeof coalesceWorkspaceRefresh>|null>(null);
+ const [liveUnavailable,setLiveUnavailable]=useState(false);
  const [loadingOverview,setLoadingOverview]=useState(true),[overviewError,setOverviewError]=useState(''),[rulesError,setRulesError]=useState(''),[rulesReload,setRulesReload]=useState(0);
  const [savedRules,setSavedRules]=useState<Rules|null>(null),[saving,setSaving]=useState(false);
  const rulesDirty=!!rules&&!!savedRules&&JSON.stringify(rules)!==JSON.stringify(savedRules);
@@ -50,14 +53,23 @@ export default function LearningInsights({classId,initialTab,readOnly=false}:{cl
    setOverviewError((e as Error).message);
    if(e instanceof ApiError&&[401,403,404,423].includes(e.status)){setData(null);setRules(null);setDetail(null);setStudentDetail(null);setAdvice(null);setAdviceRequest(null);}
   }finally{
-   if(gate.isCurrent(controller)){gate.cancel();setLoadingOverview(false);}
+   if(gate.isCurrent(controller)){gate.cancel();setLoadingOverview(false);updates.current?.flush();}
   }
  },[endpoint]);
  useEffect(()=>{
-  void load();
-  const timer=window.setInterval(()=>{if(!overviewRequest.current.current()&&!mutationLock.current)void load();},60000);
-  return()=>{window.clearInterval(timer);overviewRequest.current.cancel();};
- },[load]);
+  const queue=coalesceWorkspaceRefresh(load,()=>!!overviewRequest.current.current()||mutationLock.current);
+  updates.current=queue;
+  setLiveUnavailable(false);void load();
+  const stop=subscribeWorkspaceRefresh(endpoint('/events'),{
+   onRefresh:queue.request,onReady:()=>setLiveUnavailable(false),onUnavailable:()=>setLiveUnavailable(true),
+   onSessionEnd:()=>{
+    queue.stop();overviewRequest.current.cancel();
+    setData(null);setRules(null);setSavedRules(null);setDetail(null);setStudentDetail(null);setAdvice(null);setAdviceRequest(null);
+    setLoadingOverview(false);setLiveUnavailable(false);setOverviewError('当前会话或访问权限已变更，请重新进入学情分析。');
+   },
+  });
+  return()=>{stop();queue.stop();if(updates.current===queue)updates.current=null;overviewRequest.current.cancel();};
+ },[endpoint,load]);
  useEffect(()=>{
   setRules(null);setSavedRules(null);setRulesError('');
   if(!data?.can_manage)return;
@@ -67,7 +79,7 @@ export default function LearningInsights({classId,initialTab,readOnly=false}:{cl
    .catch(e=>{if(!controller.signal.aborted)setRulesError((e as Error).message);});
   return()=>controller.abort();
  },[data?.can_manage,endpoint,rulesReload]);
- async function run(fn:()=>Promise<void>,write=false){if(mutationLock.current)return;mutationLock.current=true;setBusy(true);setSaving(write);setError('');setNotice('');try{await fn();}catch(e){setError((e as Error).message);}finally{mutationLock.current=false;setBusy(false);setSaving(false);}}
+ async function run(fn:()=>Promise<void>,write=false){if(mutationLock.current)return;mutationLock.current=true;setBusy(true);setSaving(write);setError('');setNotice('');try{await fn();}catch(e){setError((e as Error).message);}finally{mutationLock.current=false;setBusy(false);setSaving(false);updates.current?.flush();}}
  const profile=data?.profiles.find(p=>p.id===selected);
  const currentAdviceRequest=adviceRequest?.studentId===profile?.id?adviceRequest:null;
  const advicePending=currentAdviceRequest?.state==='pending';
@@ -75,8 +87,8 @@ export default function LearningInsights({classId,initialTab,readOnly=false}:{cl
  const alerts=data?.alerts.filter(a=>(filter==='all'||(filter==='active'?['open','in_progress'].includes(a.status):a.status===filter))&&(!search||(a.name+' '+a.student_no+' '+kinds[a.kind]).toLowerCase().includes(search.toLowerCase())))||[];
  function closeAlert(){if(!canDiscardDetail())return;setDetail(null);setAction('record');setNote('');setMessage('');}
  async function openAlert(id:string){if(detail?.alert.id===id&&detailDirty){scrollTo(alertAnchor.current);return;}if(!canDiscardDetail())return;await run(async()=>{setDetail(await request<Detail>(endpoint('/alerts/'+id)));setAction('record');setNote('');setMessage('');requestAnimationFrame(()=>scrollTo(alertAnchor.current));});}
- if(!data)return <Panel title="智慧学情"><ErrorMessage message={overviewError||error}/>{loadingOverview?<p className="muted" role="status">正在读取学情数据…</p>:<p className="muted">暂时无法读取学情数据。</p>}<button className="secondary" disabled={loadingOverview} onClick={()=>void load()}>重新加载</button></Panel>;
- return <div className="learning-insights"><ErrorMessage message={error}/>{overviewError&&<><ErrorMessage message={overviewError}/><p className="muted">当前显示上次成功读取的数据。</p></>}{notice&&<p role="status" className="notice">{notice}</p>}
+ if(!data)return <Panel title="智慧学情"><ErrorMessage message={overviewError||error}/>{liveUnavailable&&<p className="muted" role="status">实时更新暂不可用，可手动刷新。</p>}{loadingOverview?<p className="muted" role="status">正在读取学情数据…</p>:<p className="muted">暂时无法读取学情数据。</p>}<button className="secondary" disabled={loadingOverview} onClick={()=>void load()}>重新加载</button></Panel>;
+ return <div className="learning-insights"><ErrorMessage message={error}/>{liveUnavailable&&<p className="muted" role="status">实时更新暂不可用，可手动刷新。</p>}{overviewError&&<><ErrorMessage message={overviewError}/><p className="muted">当前显示上次成功读取的数据。</p></>}{notice&&<p role="status" className="notice">{notice}</p>}
  <div className="section-actions"><h2>智慧学情与教学干预</h2><button className="secondary" disabled={busy||loadingOverview} aria-busy={loadingOverview} onClick={()=>void load()}>{loadingOverview?'正在刷新学情…':'刷新学情'}</button></div>
  <p className="muted">统计周期：最近 {data.observation_days} 天。课程完成率按已超过宽限期的公开课程计算；得分率按实际已评分成绩计算；出勤率按统计周期内已结束的考勤计算。预警用于教师核实与学习支持。</p>
  {data.can_manage?<><div className="summary"><div><strong>{data.profiles.length}</strong><span>在班学生</span></div><div><strong>{new Set(data.alerts.filter(a=>['open','in_progress'].includes(a.status)).map(a=>a.student_id)).size}</strong><span>有待处理预警的学生</span></div><div><strong>{data.alerts.filter(a=>a.overdue).length}</strong><span>超出响应时限</span></div><div><strong>{data.alerts.filter(a=>a.status==='resolved').length}</strong><span>已解决预警</span></div></div>
