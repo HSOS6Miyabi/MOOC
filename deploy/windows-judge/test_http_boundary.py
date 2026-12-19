@@ -33,11 +33,11 @@ class RunnerMemoryBoundary(unittest.TestCase):
                         "args": ["stdin", "128", "Main"], "stdin": "",
                         "compile_timeout": 20000, "run_timeout": 5000, "run_cpu_time": 3000}
 
-    def post(self, body):
+    def post(self, body, headers=None):
         client = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
         try:
             data = body if isinstance(body, bytes) else json.dumps(body)
-            client.request("POST", "/api/v2/execute", data, {"Content-Type": "application/json"})
+            client.request("POST", "/api/v2/execute", data, {"Content-Type": "application/json", **(headers or {})})
             response = client.getresponse()
             return response.status, json.load(response)
         finally:
@@ -60,6 +60,7 @@ class RunnerMemoryBoundary(unittest.TestCase):
         for value in (b"{", b"\xFF", [], None, {"language": []}):
             with self.subTest(value=value):
                 self.assertEqual(self.post(value)[0], 400)
+        self.assertEqual(self.post(b"{}", {"Content-Length": "invalid"})[0], 400)
         self.pool.checkout.assert_not_called()
         self.run_job.assert_not_called()
 

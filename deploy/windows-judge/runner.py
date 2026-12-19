@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 IMAGE = Path("/home/kenvix/mooc-java/windows.qcow2")
 BUNDLE = Path(__file__).resolve().parent
+STATE = Path("state")
+ISOLATED_GUEST_PORT = None
 from pool import WarmPool, UncleanGuest
 RUNTIMES = {"java":("21.0.0","25.0.5.1+2"),"kotlin":("2.5.0",),"python":("3.15.3",)}
 POOL = None
@@ -74,9 +76,39 @@ def retire(guest):
             vm.kill();vm.wait(timeout=8)
     disk.unlink(missing_ok=True)
 
+def owns_ssh_listener(vm, port):
+    # The listen socket must belong to the exact QEMU process we started.
+    # A port reservation can race; never deliver a guest payload to its winner.
+    if vm.poll() is not None:
+        return False
+    proc = Path("/proc") / str(vm.pid)
+    listener = f"0100007F:{port:04X}"
+    try:
+        with (proc / "net/tcp").open() as stream:
+            sockets = {parts[9] for line in stream if len(parts := line.split()) > 9
+                       and parts[1] == listener and parts[3] == "0A"}
+        if len(sockets) != 1:
+            return False
+        inode = "socket:[" + next(iter(sockets)) + "]"
+        for descriptor in (proc / "fd").iterdir():
+            try:
+                if os.readlink(descriptor) == inode:
+                    return vm.poll() is None
+            except FileNotFoundError:
+                continue
+    except OSError:
+        return False
+    return False
+
+
 def boot(slot):
-    disk = Path("state") / (uuid.uuid4().hex + ".qcow2")
-    port=int(os.environ.get("JUDGE_GUEST_PORT_BASE","24000"))+slot
+    disk = STATE / (uuid.uuid4().hex + ".qcow2")
+    if ISOLATED_GUEST_PORT is None:
+        port=int(os.environ.get("JUDGE_GUEST_PORT_BASE","24000"))+slot
+    else:
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", ISOLATED_GUEST_PORT))
+            port = reserve.getsockname()[1]
     ssh = SSH + ["-p", str(port), "Administrator@127.0.0.1"]
     vm = None
     start = time.monotonic()
@@ -86,7 +118,7 @@ def boot(slot):
             available=int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")))*1024
             if available < (8+int(os.getenv("JUDGE_HOST_RESERVE_GIB","4")))*1024**3: raise RuntimeError("host memory headroom")
             import shutil
-            if shutil.disk_usage("state").free < int(os.getenv("JUDGE_MIN_FREE_GIB","24"))*1024**3: raise RuntimeError("host storage headroom")
+            if shutil.disk_usage(STATE).free < int(os.getenv("JUDGE_MIN_FREE_GIB","24"))*1024**3: raise RuntimeError("host storage headroom")
             return _boot_locked(slot,disk,port,ssh,time.monotonic())
     except Exception: raise
 
@@ -97,7 +129,8 @@ def _boot_locked(slot,disk,port,ssh,start):
                         "-b", str(IMAGE), str(disk)], check=True)
         if not IMAGE.with_suffix(".ready").is_file():
             raise RuntimeError("Template under maintenance")
-        vm = subprocess.Popen(["qemu-system-x86_64", "-name", f"mooc-judge-{slot}", "-enable-kvm",
+        prefix = [] if ISOLATED_GUEST_PORT is None else ["setpriv", "--pdeathsig", "KILL", "--"]
+        vm = subprocess.Popen(prefix + ["qemu-system-x86_64", "-name", f"mooc-judge-{slot}", "-enable-kvm",
            "-cpu", "host", "-smp", "4", "-m", "8G", "-mem-prealloc", "-machine", "q35",
            "-device", "ich9-ahci,id=sata", "-drive", f"file={disk},format=qcow2,if=none,id=osdisk",
            "-device", "ide-hd,drive=osdisk,bus=sata.0", "-netdev",
@@ -106,6 +139,8 @@ def _boot_locked(slot,disk,port,ssh,start):
            "-no-reboot"], stdin=subprocess.DEVNULL)
         while time.monotonic() - start < 60 and vm.poll() is None:
             time.sleep(2)
+            if ISOLATED_GUEST_PORT is not None and not owns_ssh_listener(vm, port):
+                continue
             try:
                 ready = subprocess.run(ssh + ["python --version"], timeout=6, capture_output=True)
                 if ready.returncode == 0 and b"Python 3" in ready.stdout:
@@ -124,7 +159,7 @@ def _boot_locked(slot,disk,port,ssh,start):
         probe=subprocess.run(ssh+[r'C:\SmartCourseRuntime\jdk25\bin\java.exe -version'],capture_output=True,timeout=10)
         if probe.returncode or b"25.0.5.1" not in probe.stdout+probe.stderr: raise RuntimeError("JDK25 snapshot probe failed")
         return vm,disk,ssh
-    except Exception:
+    except BaseException:
         try: retire((vm,disk,ssh))
         except Exception as exc: raise UncleanGuest("boot cleanup failed") from exc
         raise
@@ -132,6 +167,8 @@ def _boot_locked(slot,disk,port,ssh,start):
 def run_job(request, guest):
         vm,disk,ssh = guest
         if vm.poll() is not None: raise RuntimeError("guest exited")
+        if ISOLATED_GUEST_PORT is not None and not owns_ssh_listener(vm, int(ssh[-2])):
+            raise RuntimeError("isolated guest no longer owns the SSH listener")
         start=time.monotonic()
         for name in ("runner.jar", "junit.jar", "sandbox.exe"):
             request[name] = base64.b64encode((BUNDLE/name).read_bytes()).decode()
