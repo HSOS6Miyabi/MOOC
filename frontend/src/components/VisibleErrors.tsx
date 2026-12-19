@@ -1,4 +1,4 @@
-import {useEffect,useId,useRef,useState,useSyncExternalStore} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 import './form-feedback.css';
 type Item={id:string;node:HTMLElement;message:string};
@@ -18,6 +18,35 @@ export function ErrorMessage({message}:{message:string}){
 export function ViewportErrors(){
  const list=useSyncExternalStore(subscribe,()=>items);
  const [dismissed,hide]=useState<Item[]>([]);const top=list.filter(v=>!dismissed.includes(v)&&v.node.isConnected).at(-1);
+ const dialog=top?.node.closest('dialog[open]');
+ const noticeRef=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{
+  const notice=noticeRef.current;
+  const bar=!dialog&&top?.node.closest('main.workspace')?.querySelector<HTMLElement>('.course-author-save');
+  if(!notice||!bar)return;
+  let frame=0;
+  const clear=()=>{notice.style.removeProperty('bottom');notice.style.removeProperty('max-height');};
+  const position=()=>{
+   frame=0;
+   const {top,bottom,height}=bar.getBoundingClientRect(),viewport=window.innerHeight;
+   if(!bar.isConnected||!height||bottom<=0||top>=viewport){clear();return;}
+   const gap=10,above=Math.floor(top-gap),below=Math.floor(viewport-bottom-gap);
+   // Keep the entire notice, including its two buttons, out of the sticky action bar.
+   // Keep the larger side when a short form leaves more room below the bar.
+   const placeAbove=above>=below;
+   if(placeAbove)notice.style.bottom=Math.ceil(viewport-above)+'px';
+   else notice.style.removeProperty('bottom');
+   const side=placeAbove?'top':'bottom',space=Math.max(0,placeAbove?above:below);
+   notice.style.maxHeight='min(38dvh,max(0px,calc('+space+'px - max(12px,env(safe-area-inset-'+side+')))))';
+  };
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(position);};
+  const observer=new ResizeObserver(schedule);
+  observer.observe(bar);
+  window.addEventListener('scroll',schedule,{capture:true,passive:true});
+  window.addEventListener('resize',schedule);
+  position();
+  return ()=>{observer.disconnect();window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);if(frame)cancelAnimationFrame(frame);clear();};
+ },[dialog,top]);
  useEffect(()=>{hide(prev=>prev.filter(v=>list.includes(v)));},[list]);
  useEffect(()=>{
   let seq=0;const hints=new WeakMap<HTMLElement,HTMLElement>();
@@ -36,6 +65,6 @@ export function ViewportErrors(){
  },[]);
  if(!top)return null;
  // Dialogs occupy the browser top layer. Keep feedback inside the active dialog rather than behind it.
- const dest=top.node.closest('dialog[open]')||document.body;
- return createPortal(<div role="region" className="viewport-error" aria-label="操作错误"><strong>操作未完成</strong><p>{top.message}</p><div><button type="button" onClick={()=>{top.node.scrollIntoView({block:'center'});top.node.focus({preventScroll:true});}}>定位错误</button><button type="button" onClick={()=>hide(prev=>[...prev,top])}>收起提示</button></div></div>,dest);
+ const dest=dialog||document.body;
+ return createPortal(<div ref={noticeRef} role="region" className="viewport-error" aria-label="操作错误"><strong>操作未完成</strong><p>{top.message}</p><div><button type="button" onClick={()=>{top.node.scrollIntoView({block:'center'});top.node.focus({preventScroll:true});}}>定位错误</button><button type="button" onClick={()=>hide(prev=>[...prev,top])}>收起提示</button></div></div>,dest);
 }
