@@ -1,0 +1,264 @@
+import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Plus,Trash2,Upload,Video} from 'lucide-react';
+import {lazy,Suspense,useEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
+import {request,upload,type Asset} from '../lib/api';
+import {watchDraftAsset} from '../lib/draftAsset';
+import {BLOCK_LABEL,COURSE_BLOCK_KINDS,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
+ type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
+import CodeEditor from './CodeEditor';
+import FileDrop from './FileDrop';
+import {ErrorMessage} from './ui';
+
+type AuthorMarkdownProps=React.ComponentProps<typeof import('./MarkdownEditor')['default']>&{externalImages?:boolean};
+// Older shared editors ignore the option; ordinary course authoring opts in when supported.
+const MarkdownEditor=lazy(async()=>({default:(await import('./MarkdownEditor')).default as ComponentType<AuthorMarkdownProps>}));
+const VideoUpload=lazy(()=>import('./VideoUpload'));
+const icons={markdown:FileText,video:Video,document:FileText,code:FileCode};
+const dragType='application/x-smartcourse-course-block';
+type BlockChange=(update:(blocks:AuthorCourseBlock[])=>AuthorCourseBlock[])=>void;
+type Props={blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string};
+
+function AssetReady({id,label,onRemove,disabled}:{id:string;label:string;onRemove:()=>void;disabled:boolean}){
+ const [asset,setAsset]=useState<Asset>(),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
+ useEffect(()=>{
+  setError('');setAsset(undefined);
+  return watchDraftAsset<Asset>(id,(assetId,signal)=>request<Asset>(`/assets/${assetId}/metadata`,'GET',undefined,signal),
+   setAsset,e=>setError((e as Error).message||'文件状态读取失败。'));
+ },[id,refresh]);
+ const state=asset?.id===id?asset.state:undefined;
+ return <div className="course-block-asset">
+  <span role="status">{label}：<strong>{asset?.id===id?asset.name:'已关联文件'}</strong> · {error?'状态读取失败':state==='ready'?'已就绪':state==='failed'?'处理失败':'正在准备'}</span>
+  <div>
+   {error&&<button type="button" className="secondary" disabled={disabled} onClick={()=>setRefresh(v=>v+1)}>重新检查</button>}
+   <button type="button" className="secondary" disabled={disabled} onClick={onRemove}>取消关联</button>
+  </div>
+  {error&&<ErrorMessage message={error}/>}
+ </div>;
+}
+
+function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{label:string;accept?:string;subtitle?:boolean;onAsset:(asset:Asset)=>void;onBusy:(busy:boolean)=>void;disabled:boolean}){
+ const control=useRef<AbortController|null>(null);
+ const [task,setTask]=useState<{file:File;percent:number;phase:string;failed:boolean}>();
+ const [error,setError]=useState('');
+ useEffect(()=>()=>{control.current?.abort();control.current=null;},[]);
+ async function start(file:File){
+  if(control.current||disabled)return;
+  if(subtitle&&!file.name.toLowerCase().endsWith('.vtt')){setError('请选择 WebVTT（.vtt）字幕文件。');return;}
+  const ctrl=new AbortController();
+  control.current=ctrl;onBusy(true);setError('');
+  let phase='上传';
+  const progress=(percent:number)=>{if(control.current===ctrl)setTask({file,phase,percent:Math.round(percent),failed:false});};
+  progress(0);
+  try{
+   const result=await upload(file,false,progress,ctrl.signal,undefined,undefined,p=>{
+    phase=p==='compressing'?'压缩':p==='checking'?'校验':'上传';progress(0);
+   });
+   if(control.current!==ctrl||ctrl.signal.aborted)return;
+   if(subtitle&&result.media_type!=='text/vtt')throw new Error('字幕格式无效。');
+   onAsset(result);setTask(undefined);
+  }catch(e){if(control.current===ctrl){
+   setError(ctrl.signal.aborted?'已取消上传，原文件未改变。':(e as Error).message||'上传失败。');
+   setTask({file,phase,percent:0,failed:true});
+  }}finally{if(control.current===ctrl){control.current=null;onBusy(false);}}
+ }
+ return <div className="course-block-file-field">
+  <FileDrop disabled={disabled||!!control.current} onFile={f=>void start(f)}>
+   <label className="course-block-file-label"><Upload size={16} aria-hidden="true"/>{label}
+    <input type="file" accept={accept} disabled={disabled||!!control.current} onChange={e=>{
+     const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(f)void start(f);
+    }}/>
+   </label>
+  </FileDrop>
+  {task&&<div className="course-block-transfer">
+   <span role="status">{task.file.name} · {task.failed?'未完成':task.phase+' '+task.percent+'%'}</span>
+   {task.failed?<><button type="button" className="secondary" disabled={disabled} onClick={()=>void start(task.file)}>重试</button><button type="button" className="secondary" onClick={()=>{setTask(undefined);setError('');}}>关闭提示</button></>
+    :<button type="button" className="secondary" onClick={()=>control.current?.abort()}>取消上传</button>}
+  </div>}
+  <ErrorMessage message={error}/>
+ </div>;
+}
+
+function SourceFiles({block,update,disabled}:{block:Extract<AuthorCourseBlock,{kind:'code'}>;update:(next:AuthorCourseBlock)=>void;disabled:boolean}){
+ const [selected,setSelected]=useState(0);
+ const [nameEdit,setNameEdit]=useState<{index:number;value:string}>();
+ const [error,setError]=useState('');
+ const fileIds=useRef(new Map<string,string>());
+ const index=Math.max(0,Math.min(selected,block.files.length-1)),file=block.files[index];
+ const editorKey=(f:CourseCodeFile)=>{
+  let key=fileIds.current.get(f.name);
+  if(!key){key=block.id+':'+crypto.randomUUID();fileIds.current.set(f.name,key);}
+  return key;
+ };
+ function rename(){
+  if(!nameEdit||disabled)return;
+  const name=nameEdit.value.trim();
+  if(!validCourseCodeFilename(name)||block.files.some((f,i)=>i!==nameEdit.index&&f.name.toLowerCase()===name.toLowerCase())){
+   setError('请输入有效且不重复的相对文件名。');return;
+  }
+  if(nameEdit.index<0){
+   if(block.files.length>=MAX_CODE_FILES)return;
+   setSelected(block.files.length);update({...block,files:[...block.files,{name,content:''}]});
+   setNameEdit(undefined);setError('');return;
+  }
+  const prior=block.files[nameEdit.index];if(!prior)return;
+  const key=editorKey(prior);
+  fileIds.current.delete(prior.name);fileIds.current.set(name,key);
+  update({...block,files:block.files.map((f,i)=>i===nameEdit.index?{...f,name}:f),entrypoint:block.entrypoint===prior.name?name:block.entrypoint});
+  setNameEdit(undefined);setError('');
+ }
+ function remove(){
+  if(!file||block.files.length===1||disabled)return;
+  if(file.content.trim()&&!window.confirm('移除此源码文件？该文件将从当前草稿中移除。'))return;
+  fileIds.current.delete(file.name);
+  update({...block,files:block.files.filter((_,i)=>i!==index),entrypoint:block.entrypoint===file.name?undefined:block.entrypoint});
+  setSelected(Math.min(index,block.files.length-2));setNameEdit(undefined);
+ }
+ const extension=file?.name.split('.').pop()?.toLowerCase();
+ const language=extension==='java'?'java':extension==='kt'||extension==='kts'?'kotlin':extension==='py'?'python':'plaintext';
+ return <div className="course-block-code">
+  <div className="course-code-files">
+   <div className="course-code-file-tabs" role="group" aria-label="代码文件">
+    {block.files.map((f,i)=><button type="button" key={editorKey(f)} className="secondary" aria-pressed={i===index}
+      disabled={disabled} onClick={()=>{setSelected(i);setNameEdit(undefined);setError('');}}>{f.name}</button>)}
+   </div>
+   <button type="button" className="secondary" disabled={disabled||block.files.length>=MAX_CODE_FILES} onClick={()=>{
+     setNameEdit({index:-1,value:unusedCourseCodeName(block.files)});setError('');
+    }}><Plus size={16} aria-hidden="true"/> 新建文件</button>
+  </div>
+  {file&&<div className="course-code-commands">
+   {nameEdit?<div className="course-code-rename">
+    <label>文件名<input autoFocus value={nameEdit.value} disabled={disabled} onChange={e=>{setNameEdit({...nameEdit,value:e.currentTarget.value});setError('');}}
+     onKeyDown={e=>{if(e.nativeEvent.isComposing)return;if(e.key==='Enter'){e.preventDefault();rename();}else if(e.key==='Escape'){e.preventDefault();setNameEdit(undefined);setError('');}}}/></label>
+    <button type="button" className="secondary" disabled={disabled} onClick={rename}>确认文件名</button>
+    <button type="button" className="secondary" disabled={disabled} onClick={()=>{setNameEdit(undefined);setError('');}}>取消</button>
+    <ErrorMessage message={error}/>
+   </div>:<><button type="button" className="secondary" disabled={disabled} onClick={()=>setNameEdit({index,value:file.name})}>重命名文件</button>
+     <button type="button" className="secondary" disabled={disabled||block.files.length<=1} onClick={remove}>移除文件</button></>}
+   <label>入口文件（可选）<select value={block.entrypoint??''} disabled={disabled} onChange={e=>update({...block,entrypoint:e.currentTarget.value||undefined})}>
+    <option value="">未指定</option>{block.files.map(f=><option key={editorKey(f)} value={f.name}>{f.name}</option>)}
+   </select></label>
+  </div>}
+  {file&&<CodeEditor value={file.content} documentKey={editorKey(file)} filename={file.name} readOnly={disabled}
+   height={310} language={language} label={`源码：${file.name}`}
+   onChange={content=>update({...block,files:block.files.map((f,i)=>i===index?{...f,content}:f)})}/>}
+  <small className="muted">读者可查看这组文件，不会在课程页面自动执行代码。</small>
+ </div>;
+}
+
+function BlockVideo({block,update,active,disabled,onBusy}:{block:Extract<AuthorCourseBlock,{kind:'video'}>;update:(next:AuthorCourseBlock)=>void;active:boolean;disabled:boolean;onBusy:(busy:boolean)=>void}){
+ const [mode,setMode]=useState<'file'|'link'>(block.url?'link':'file'),[uploader,setUploader]=useState(false);
+ function changeMode(next:'file'|'link'){
+  if(next===mode||disabled)return;
+  if((mode==='file'?block.asset_id:block.url?.trim())&&!window.confirm('更换视频来源会移除草稿中的旧来源，原文件不会被删除。继续吗？'))return;
+  setMode(next);update({...block,asset_id:undefined,url:undefined});
+ }
+ return <div className="course-block-video">
+  <label className="course-video-source">视频来源<select value={mode} disabled={disabled} onChange={e=>changeMode(e.currentTarget.value==='link'?'link':'file')}>
+   <option value="file">上传视频文件</option><option value="link">播放链接</option>
+  </select></label>
+  {mode==='link'?<label>视频播放链接<input type="url" inputMode="url" placeholder="https://…" value={block.url??''} disabled={disabled} onChange={e=>update({...block,asset_id:undefined,url:e.currentTarget.value})}/></label>:<>
+   {block.asset_id&&<AssetReady key={block.asset_id} id={block.asset_id} label="视频文件" disabled={disabled}
+    onRemove={()=>update({...block,asset_id:undefined})}/>}
+   <button type="button" className="secondary" aria-expanded={uploader} disabled={disabled} onClick={()=>setUploader(v=>!v)}>
+    {uploader?'收起视频上传':block.asset_id?'更换视频文件':'选择视频文件'}</button>
+   {uploader&&<div inert={disabled&&!active}><Suspense fallback={<p role="status">正在载入视频上传…</p>}>
+    <VideoUpload onAsset={asset=>update({...block,asset_id:asset.id,url:undefined})} onBusy={onBusy}/>
+   </Suspense></div>}
+  </>}
+  <details className="course-block-subtitle" open={block.subtitle_asset_id?true:undefined} onToggle={e=>{if(active)e.currentTarget.open=true;}}>
+   <summary>字幕（可选）</summary>
+   {block.subtitle_asset_id&&<AssetReady key={block.subtitle_asset_id} id={block.subtitle_asset_id} label="字幕" disabled={disabled}
+    onRemove={()=>update({...block,subtitle_asset_id:undefined})}/>}
+   <UploadBlockFile label={block.subtitle_asset_id?'更换 WebVTT 字幕':'上传 WebVTT 字幕'} subtitle accept=".vtt,text/vtt" disabled={disabled&&!active}
+    onBusy={onBusy} onAsset={asset=>update({...block,subtitle_asset_id:asset.id})}/>
+  </details>
+ </div>;
+}
+
+export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,invalidId}:Props){
+ const [opened,setOpened]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
+ const [visited,setVisited]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
+ const [over,setOver]=useState(''),[announcement,setAnnouncement]=useState('');
+ const [transfer,setTransfer]=useState<string|null>(null),dragged=useRef('');
+ useEffect(()=>{
+  if(!invalidId)return;
+  setOpened(s=>new Set(s).add(invalidId));setVisited(s=>new Set(s).add(invalidId));
+  const id=requestAnimationFrame(()=>{
+   const el=document.getElementById('course-block-'+invalidId);
+   el?.focus();
+  });
+  return()=>cancelAnimationFrame(id);
+ },[invalidId]);
+ function add(kind:AuthorCourseBlock['kind']){
+  if(disabled||blocks.length>=MAX_COURSE_BLOCKS)return;
+  const block=makeCourseBlock(kind);
+  change(list=>[...list,block]);
+  setOpened(s=>new Set(s).add(block.id));setVisited(s=>new Set(s).add(block.id));
+  setAnnouncement(`已添加${BLOCK_LABEL[kind]}块。`);
+  requestAnimationFrame(()=>document.getElementById('course-block-'+block.id)?.focus());
+ }
+ function move(from:string,to:string){
+  if(disabled||!to||from===to)return;
+  const block=blocks.find(b=>b.id===from);
+  if(!block)return;
+  change(list=>moveCourseBlock(list,from,to));
+  setAnnouncement(`${block.title||BLOCK_LABEL[block.kind]}已移动到第 ${blocks.findIndex(b=>b.id===to)+1} 位。`);
+ }
+ function remove(block:AuthorCourseBlock){
+  if(disabled)return;
+  const populated=block.kind==='markdown'?!!block.markdown.trim():block.kind==='code'?block.files.some(f=>f.content.trim()):
+   !!block.asset_id||block.kind==='video'&&!!(block.url?.trim()||block.subtitle_asset_id);
+  if(populated&&!window.confirm('从当前草稿移除此内容块？已上传的源文件不会被删除。'))return;
+  change(list=>list.filter(b=>b.id!==block.id));setAnnouncement(`已移除${BLOCK_LABEL[block.kind]}块。`);
+ }
+ function update(next:AuthorCourseBlock){change(list=>list.map(b=>b.id===next.id?next:b));}
+ return <section className="course-composer" aria-label="内容编排">
+  <div className="course-composer-heading"><div><h3>内容编排</h3><p className="muted">可组合多块正文、视频、文档和代码，拖动手柄或用上移、下移调整顺序。</p></div>
+   <div className="course-add-blocks" role="group" aria-label="添加内容块">{COURSE_BLOCK_KINDS.map(kind=>{
+    const Icon=icons[kind];
+    return <button type="button" className="secondary" key={kind} disabled={disabled||blocks.length>=MAX_COURSE_BLOCKS} onClick={()=>add(kind)}><Icon size={16} aria-hidden="true"/> 添加{BLOCK_LABEL[kind]}</button>;
+   })}</div></div>
+  <div className="course-composer-announcement" role="status">{announcement}</div>
+  {!blocks.length&&<p className="course-composer-empty">还没有内容块。选择上方任意一种开始编辑。</p>}
+  <ol className="course-blocks-list">{blocks.map((block,index)=>{
+   const Icon=icons[block.kind],name=block.title||BLOCK_LABEL[block.kind],expanded=opened.has(block.id),active=transfer===block.id;
+   const onBusy=(value:boolean)=>{setTransfer(v=>value?block.id:v===block.id?null:v);onTransfer(value);};
+   const next=(changes:Partial<AuthorCourseBlock>)=>update({...block,...changes} as AuthorCourseBlock);
+   let body:ReactNode=null;
+   if(visited.has(block.id)){
+    if(block.kind==='markdown')body=<div inert={disabled}><Suspense fallback={<p role="status">正在载入正文编辑器…</p>}>
+     <MarkdownEditor externalImages value={block.markdown} onChange={markdown=>update({...block,markdown})}/>
+    </Suspense></div>;
+    else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled}/>;
+    else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy}/>;
+    else body=<>{block.asset_id&&<AssetReady key={block.asset_id} id={block.asset_id} label="文档" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/>}
+     <UploadBlockFile label={block.asset_id?'更换文档':'上传文档'} disabled={disabled&&!active} onBusy={onBusy}
+      onAsset={asset=>next({asset_id:asset.id})}/></>;
+   }
+   return <li id={'course-block-'+block.id} key={block.id} tabIndex={-1}
+    className={'course-block-card'+(over===block.id?' course-block-drop':'')} data-block-kind={block.kind} data-block-id={block.id}
+    onDragOver={e=>{if(!disabled&&dragged.current&&dragged.current!==block.id){e.preventDefault();e.dataTransfer.dropEffect='move';setOver(block.id);}}}
+    onDrop={e=>{if(!dragged.current)return;e.preventDefault();setOver('');const from=e.dataTransfer.getData(dragType)||dragged.current;dragged.current='';move(from,block.id);}}>
+    <div className="course-block-header">
+     <span className="course-block-handle" draggable={!disabled&&blocks.length>1} title="拖动调整内容块顺序"
+      onDragStart={e=>{if(disabled)return;dragged.current=block.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(dragType,block.id);}}
+      onDragEnd={()=>{dragged.current='';setOver('');}}><GripVertical size={18} aria-hidden="true"/></span>
+     <button type="button" className="course-block-toggle" aria-expanded={expanded} aria-controls={'course-edit-'+block.id} disabled={disabled}
+      onClick={()=>{setOpened(s=>{const copy=new Set(s);expanded?copy.delete(block.id):copy.add(block.id);return copy;});if(!expanded)setVisited(s=>new Set(s).add(block.id));}}>
+      {expanded?<ChevronDown size={15} aria-hidden="true"/>:<ChevronRight size={15} aria-hidden="true"/>}
+      <Icon size={17} aria-hidden="true"/><span>{index+1}. {name}</span>
+     </button>
+     <div className="course-block-order">
+      <button type="button" className="secondary" aria-label={`上移第 ${index+1} 个${name}块`} aria-disabled={disabled||index===0} onClick={()=>move(block.id,blocks[index-1]?.id??'')}><ArrowUp size={17} aria-hidden="true"/></button>
+      <button type="button" className="secondary" aria-label={`下移第 ${index+1} 个${name}块`} aria-disabled={disabled||index===blocks.length-1} onClick={()=>move(block.id,blocks[index+1]?.id??'')}><ArrowDown size={17} aria-hidden="true"/></button>
+      <button type="button" className="secondary" disabled={disabled} aria-label={`移除第 ${index+1} 个${name}块`} onClick={()=>remove(block)}><Trash2 size={17} aria-hidden="true"/></button>
+     </div>
+    </div>
+    <div id={'course-edit-'+block.id} className="course-block-body" hidden={!expanded}>
+     <label className="course-block-title">块标题（可选）<input value={block.title??''} maxLength={200} disabled={disabled}
+      onChange={e=>next({title:e.currentTarget.value})}/></label>
+     {body}
+    </div>
+   </li>;
+  })}</ol>
+ </section>;
+}

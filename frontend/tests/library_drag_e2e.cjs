@@ -18,7 +18,7 @@ async function main(){
  const items=['a','b','c'].map((id,i)=>({id,title:'课程 '+id,kind:'content',description:'',body_markdown:'',body_html:'',asset_id:null,subtitle_asset_id:null,revision:1,content_revision:1,position:i,chapter:'',reading_seconds:60,completion_ratio:0.9}));
  const reorders=[],uploads=[],errors=[];
  try{
-  await server.listen();browser=await chromium.launch({headless:true});
+  await server.listen();browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(()=>{
@@ -55,8 +55,8 @@ async function main(){
   assert.equal(reorders.length,1);
   assert.deepEqual(reorders[0],{path:'/api/v1/collections/collection-1/items/a',body:{ordered_ids:['b','c','a'],expected_ids:['a','b','c']}});
   await page.getByRole('button',{name:'添加内容',exact:true}).click();
-  await page.getByRole('combobox').selectOption('document');
-  const upload=page.locator('.upload-box').filter({hasText:'上传主要文件'});
+  await page.getByRole('button',{name:'添加文档',exact:true}).click();
+  const upload=page.locator('.upload-box').filter({hasText:'上传文档'});
   await upload.waitFor();
   const transfer=await page.evaluateHandle(()=>{const data=new DataTransfer();data.items.add(new File(['dropped file'],'dropped.txt',{type:'text/plain'}));return data;});
   await upload.dispatchEvent('dragenter',{dataTransfer:transfer});
