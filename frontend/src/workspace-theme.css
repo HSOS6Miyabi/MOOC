@@ -64,3 +64,51 @@
 :root[data-theme-surface=workspace][data-theme=dark] :is(
  .workspace .link,.workspace .card-action,.workspace .summary strong
 ){color:var(--workspace-theme-accent)}
+
+/* Named, observed workspace surfaces; do not recolor the editor's token area or public login. */
+:root[data-theme-surface=workspace][data-theme=dark] .workspace :is(
+ .question-attachment,.question-attachment .attachment-icon,
+ .question-attachment-editor,.question-attachment-editor .image-list>div,
+ .java-files-toolbar,.java-run-feedback
+){
+ background:var(--workspace-theme-surface);color:var(--workspace-theme-text);border-color:var(--workspace-theme-border);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace :is(
+ .question-attachment small,.question-attachment-editor .attachment-limit-hint,.attempt-status small
+){color:var(--workspace-theme-muted)}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .question-attachment a.text-button{
+ color:var(--workspace-theme-accent);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .question-attachment-editor .image-list .icon{
+ background:var(--workspace-theme-field);color:var(--workspace-theme-text);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .markdown-editor .mdxeditor{
+ background:var(--workspace-theme-surface);color:var(--workspace-theme-text);
+ --baseBase:var(--workspace-theme-surface);
+ --basePageBg:var(--workspace-theme-surface);
+ --baseBgSubtle:var(--workspace-theme-surface);
+ --baseBg:var(--workspace-theme-field);
+ --baseBgHover:var(--workspace-theme-active);
+ --baseBgActive:var(--workspace-theme-active);
+ --baseLine:var(--workspace-theme-border);
+ --baseBorder:var(--workspace-theme-border);
+ --baseBorderHover:var(--workspace-theme-accent);
+ --baseText:var(--workspace-theme-muted);
+ --baseTextContrast:var(--workspace-theme-text);
+ --accentBgSubtle:var(--workspace-theme-surface);
+ --accentBg:var(--workspace-theme-active);
+ --accentBgHover:var(--workspace-theme-active);
+ --accentBgActive:var(--workspace-theme-active);
+ --accentText:var(--workspace-theme-accent);
+ --accentTextContrast:var(--workspace-theme-text);
+}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .java-files-toolbar :is(
+ .java-new-file,.java-focus-toggle,.theme-quick-switch
+){background:var(--workspace-theme-surface);color:var(--workspace-theme-text);border-color:var(--workspace-theme-border)}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .java-files-toolbar :is(
+ .java-toolbar-run,.java-new-file:hover:not(:disabled),.java-focus-toggle:hover:not(:disabled),
+ .java-focus-toggle[aria-pressed=true],.theme-quick-switch:hover,.java-toolbar-run:hover:not(:disabled)
+){background:var(--workspace-theme-active);color:var(--workspace-theme-text)}
+:root[data-theme-surface=workspace][data-theme=dark] .workspace .java-files-toolbar :is(
+ button:focus-visible,.theme-quick-switch:focus-within
+){outline:2px solid var(--workspace-theme-accent);outline-offset:1px}
