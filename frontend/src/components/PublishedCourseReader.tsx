@@ -1,0 +1,134 @@
+import {useEffect,useId,useState,type ReactNode} from 'react';
+import Markdown,{defaultUrlTransform} from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import AdaptiveVideo from './AdaptiveVideo';
+import CourseDocumentViewer from './CourseDocumentViewer';
+import PublishedCourseCodeBlock from './PublishedCourseCodeBlock';
+import type {JavaFile} from './JavaFileWorkspace';
+import {request,type Asset} from '../lib/api';
+import {retryAssetMedia} from '../lib/assetMedia';
+import './published-course-reader.css';
+
+type BlockBase={id:string;title?:string|null};
+type TextBlock=BlockBase&{kind:'markdown';markdown:string};
+type AssetBlock=BlockBase&{kind:'document';asset_id:string};
+type VideoBlock=BlockBase&{kind:'video';asset_id?:string|null;url?:string|null;subtitle_asset_id?:string|null};
+type CodeBlock=BlockBase&{kind:'code';files:JavaFile[];language?:string|null;entrypoint?:string|null};
+export type PublishedCourseBlock=TextBlock|AssetBlock|VideoBlock|CodeBlock;
+
+export function hasPublishedCourseBlocks(value:unknown):value is PublishedCourseBlock[]{return Array.isArray(value);}
+
+const blockTitles={markdown:'正文',video:'视频',document:'文档',code:'代码练习'};
+function assetPath(id?:string|null){
+ return id&&/^[a-z0-9_-]{1,96}$/i.test(id)?`/api/v1/assets/${id}`:null;
+}
+
+function PublishedMarkdown({markdown}:{markdown:string}){
+ return <div className="markdown-body"><Markdown skipHtml remarkPlugins={[remarkGfm]}
+  urlTransform={(url,key)=>key==='src'?(/^\/api\/v1\/assets\/[a-z0-9_-]+(?:\?proxy=1)?$/i.test(url)?url:''):defaultUrlTransform(url)}
+  components={{
+   img:({node,src,alt})=>src?<img src={src} alt={alt??''} crossOrigin="anonymous" loading="lazy" onError={event=>retryAssetMedia(event.currentTarget)}/>:<span>{alt}</span>,
+   a:({node,href,children})=>href?<a href={href} rel="noopener noreferrer">{children}</a>:<span>{children}</span>,
+  }}>{markdown}</Markdown></div>;
+}
+
+type BlockMedia={state:'loading'}|{state:'unavailable'}|{state:'ready';asset:Asset};
+function useAssetMetadata(id:string){
+ const [revision,refresh]=useState(0),[value,setValue]=useState<BlockMedia>({state:'loading'});
+ useEffect(()=>{
+  if(!assetPath(id)){setValue({state:'unavailable'});return;}
+  const abort=new AbortController();
+  setValue({state:'loading'});
+  void request<Asset>(`/assets/${id}/metadata`,'GET',undefined,abort.signal).then(asset=>{
+   if(!abort.signal.aborted)setValue(asset.id===id?{state:'ready',asset}:{state:'unavailable'});
+  }).catch(()=>{if(!abort.signal.aborted)setValue({state:'unavailable'});});
+  return()=>abort.abort();
+ },[id,revision]);
+ return {value,retry:()=>refresh(n=>n+1)};
+}
+
+function MediaUnavailable({retry}:{retry:()=>void}){
+ return <div className="published-media-state"><p role="status">暂时无法查看此文件。</p><button type="button" className="secondary" onClick={retry}>重试</button></div>;
+}
+
+function UploadedVideo({id,subtitleId,title,allowDownload}:{id:string;subtitleId?:string|null;title:string;allowDownload:boolean}){
+ const {value,retry}=useAssetMetadata(id);
+ const [failed,setFailed]=useState(false),[revision,setRevision]=useState(0);
+ const mediaUrl=assetPath(id),subtitleUrl=assetPath(subtitleId);
+ if(value.state==='loading')return <p className="muted" role="status">正在读取视频状态…</p>;
+ if(!mediaUrl||value.state!=='ready'||value.asset.state!=='ready'||!value.asset.media_type?.startsWith('video/'))return <MediaUnavailable retry={retry}/>;
+ return <>
+  <AdaptiveVideo className="course-video" src={mediaUrl} revision={revision} codec={value.asset.metadata?.codec} controls playsInline
+   aria-label={title} preload="none" crossOrigin="anonymous" onLoadedMetadata={()=>setFailed(false)} onPlaybackError={()=>setFailed(true)}>
+   {subtitleUrl&&<track kind="subtitles" srcLang="zh" label="课程字幕" src={subtitleUrl} onError={event=>retryAssetMedia(event.currentTarget)} default/>}
+  </AdaptiveVideo>
+  {failed&&<div className="published-media-state"><p role="status">当前无法播放此视频。</p><button type="button" className="secondary"
+   onClick={()=>{setFailed(false);setRevision(n=>n+1);}}>重新加载视频</button></div>}
+  {allowDownload&&<a className="text-button" href={mediaUrl} target="_blank" rel="noopener noreferrer">查看视频原文件</a>}
+ </>;
+}
+
+function safeVideoLink(value?:string|null){
+ if(!value)return null;
+ try{
+  const url=new URL(value);
+  return ((url.protocol==='https:'||url.protocol==='http:')&&!url.username&&!url.password)?url:null;
+ }catch{return null;}
+}
+function LinkedVideo({href,title}:{href?:string|null;title:string}){
+ const [show,setShow]=useState(false),[failed,setFailed]=useState(false);
+ const url=safeVideoLink(href);
+ if(!url)return <p role="status">此视频没有可用的外部链接。</p>;
+ const direct=url.protocol==='https:'&&/\.(?:mp4|webm|og[gv])$/i.test(url.pathname);
+ return <div className="published-media-state">
+  {direct&&(!show?<button type="button" className="secondary" onClick={()=>setShow(true)}>加载外部视频</button>:
+   !failed&&<video className="course-video" src={url.href} controls playsInline preload="none" crossOrigin="anonymous" aria-label={title} onError={()=>setFailed(true)}/>)}
+  <p className="muted">{failed?'外部站点不支持页内播放。':'此视频由外部网站提供。'}</p>
+  <a href={url.href} target="_blank" rel="noopener noreferrer">打开外部视频（新标签页）</a>
+ </div>;
+}
+
+function UploadedDocument({id,title,allowDownload}:{id:string;title:string;allowDownload:boolean}){
+ const {value,retry}=useAssetMetadata(id),mediaUrl=assetPath(id);
+ if(value.state==='loading')return <p className="muted" role="status">正在读取文档状态…</p>;
+ if(!mediaUrl||value.state!=='ready'||value.asset.state==='failed')return <MediaUnavailable retry={retry}/>;
+ if(value.asset.state!=='ready')return <div className="published-media-state">
+  <p role="status">正在准备文档预览。</p><button type="button" className="secondary" onClick={retry}>刷新状态</button>
+ </div>;
+ const kind=value.asset.media_type==='application/pdf'?'pdf':/powerpoint|presentation/.test(value.asset.media_type)?'ppt':'office';
+ const previewUrl=value.asset.preview_ready?mediaUrl+'/preview':null;
+ return <CourseDocumentViewer src={kind==='pdf'?(previewUrl??''):mediaUrl} title={title} kind={kind}
+  previewSrc={previewUrl} downloadUrl={allowDownload?mediaUrl:null}/>;
+}
+
+type Props={
+ blocks:readonly PublishedCourseBlock[];userId?:string|null;courseId:string;contentRevision:number;
+ allowDownload:boolean;legacyVideo?:ReactNode;
+};
+
+function CourseBlockSection({block,title,children}:{block:PublishedCourseBlock;title:string;children:ReactNode}){
+ const heading=useId();
+ return <section className="published-course-block" data-course-block={block.kind} data-block-id={block.id} aria-labelledby={heading}>
+  <h2 id={heading}>{title}</h2>{children}
+ </section>;
+}
+
+export default function PublishedCourseReader({blocks,userId,courseId,contentRevision,allowDownload,legacyVideo}:Props){
+ if(blocks.length===0)return <p className="muted">这一节暂未添加内容。</p>;
+ const seen=new Set<string>();
+ return <div className="published-course-reader">{blocks.map(block=>{
+  if(!block||!Object.hasOwn(blockTitles,block.kind)||typeof block.id!=='string'||!block.id||seen.has(block.id))return null;
+  seen.add(block.id);
+  const title=block.title?.trim()||blockTitles[block.kind];
+  let contents:ReactNode;
+  switch(block.kind){
+   case 'markdown': contents=<PublishedMarkdown markdown={block.markdown}/>;break;
+   case 'video': contents=legacyVideo??(block.asset_id?<UploadedVideo key={block.asset_id} id={block.asset_id} subtitleId={block.subtitle_asset_id} title={title} allowDownload={allowDownload}/>:<LinkedVideo key={block.url} href={block.url} title={title}/>);break;
+   case 'document': contents=<UploadedDocument key={block.asset_id} id={block.asset_id} title={title} allowDownload={allowDownload}/>;break;
+   case 'code': contents=Array.isArray(block.files)&&block.files.length>0?<PublishedCourseCodeBlock
+    identity={{userId,courseId,contentRevision,blockId:block.id}} original={block.files} language={block.language} title={title}
+    entrypoint={block.entrypoint}/>:<p role="status">此代码块没有可编辑的文件。</p>;break;
+  }
+  return <CourseBlockSection key={block.id} block={block} title={title}>{contents}</CourseBlockSection>;
+ })}</div>;
+}

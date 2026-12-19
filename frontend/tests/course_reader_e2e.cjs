@@ -1,0 +1,178 @@
+// Start Vite locally; set SMARTCOURSE_PLAYWRIGHT_PACKAGE and optional executable.
+// Authorization responses are synthetic. Editing, file navigation, document
+// rendering, media playback, and browser storage use the real application.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const origin=process.env.SMARTCOURSE_READER_ORIGIN||'http://127.0.0.1:5279';
+const recording=process.env.SMARTCOURSE_READER_VIDEO;
+const video=recording?fs.readFileSync(recording):null;
+const ids={video:'f9a9dfd0-a001-4000-8000-000000000001',pdf:'f9a9dfd0-a001-4000-8000-000000000002',
+ noPreview:'f9a9dfd0-a001-4000-8000-000000000003'};
+const lesson=(id,title,blocks)=>({id,title,description:'',kind:'content',chapter:'实验预习',asset_id:null,subtitle_asset_id:null,position:1,
+ revision:1,content_revision:1,reading_seconds:60,completion_ratio:.9,body_markdown:'旧正文',body_html:'<p>LEGACY_ONLY</p>',blocks});
+const source=(content,name='Main.java',language)=>({name,content,...(language?{language}:{})});
+const firstCode={id:'code-one',kind:'code',title:'混合语言练习',language:'java',entrypoint:'Main.java',files:[
+ source('class PublishedOne {}'), source('print("START_PY")','helper.py','python'),source('PLAIN_LESSON','notes.txt','text')]};
+const secondCode={id:'code-two',kind:'code',title:'第二个代码块',files:[source('class PublishedTwo {}')]};
+const ordered=[
+ {id:'body',kind:'markdown',title:'课程正文',markdown:'阅读 **BLOCK_INTRO**\n\n<script>DO_NOT_RENDER()</script>'},
+ {id:'video',kind:'video',title:'课程录屏',asset_id:ids.video},
+ {id:'doc',kind:'document',title:'参考 PDF',asset_id:ids.pdf},
+ firstCode,
+ {id:'external',kind:'video',title:'自学链接',url:'https://example.com/lessons/intro'},
+ {id:'unrenderable',kind:'document',title:'未转换文档',asset_id:ids.noPreview},
+ secondCode,
+];
+const readMarker=JSON.stringify.bind(JSON);
+
+function tinyPdf(){
+ let content='%PDF-1.4\n';const offsets=[];
+ const stream='BT /F1 18 Tf 24 75 Td (Published fixture) Tj ET';
+ ['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 250 120] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`].forEach((value,index)=>{
+  offsets.push(content.length);content+=`${index+1} 0 obj\n${value}\nendobj\n`;
+ });
+ const xref=content.length;
+ content+='xref\n0 6\n0000000000 65535 f \n'+offsets.map(offset=>String(offset).padStart(10,'0')+' 00000 n \n').join('')+
+  `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+ return Buffer.from(content);
+}
+
+async function waitText(block,mobile,expression){
+ const selector=mobile?'.cm-content':'.view-lines';
+ await block.locator(selector).filter({hasText:expression}).waitFor({state:'visible'});
+}
+async function insertText(page,block,mobile,value){
+ const target=block.locator(mobile?'.cm-content':'.desktop-code-editor textarea.inputarea');
+ await target.waitFor({state:'attached'});
+ if(mobile)await target.tap();else await block.locator('.view-lines').click();
+ await page.keyboard.press('Control+End');
+ await page.keyboard.insertText(value);
+}
+async function run(browser,mobile){
+ const ctx=await browser.newContext({viewport:{width:mobile?390:1390,height:mobile?829:950},hasTouch:mobile,isMobile:mobile});
+ const page=await ctx.newPage(),requests=[],unexpected=[],errors=[];
+ let allowed=true,contentRevision=1;
+ const finish=(route,json,status=200)=>route.fulfill({status,json,headers:{'cache-control':'no-store'}});
+ await page.route('**/*',async route=>{
+  const request=route.request(),url=new URL(request.url());
+  if(url.origin!==origin){unexpected.push(url.origin+url.pathname);return route.abort();}
+  if(!url.pathname.startsWith('/api/'))return route.continue();
+  requests.push([request.method(),url.pathname,request.postData()]);
+  if(url.pathname==='/api/v1/classes/class-a/features')return finish(route,{modules:[{id:'content',enabled:true}]});
+  if(url.pathname==='/api/v1/classes/class-a')return finish(route,{id:'class-a',name:'本地测试教学班',description:'',archived:false,owner_id:'teacher',my_role:'student'});
+  if(url.pathname==='/api/v1/classes/class-a/collections')return finish(route,{items:allowed?[{id:'set-a',name:'合成课程集',kind:'course',published:true,allow_download:false,description:'',owner_id:'teacher'}]:[]});
+  if(url.pathname==='/api/v1/collections/set-a/items'){
+   assert.equal(url.searchParams.get('class_id'),'class-a');
+   if(!allowed)return finish(route,{message:'not authorized'},403);
+   const revised=contentRevision===1?ordered:ordered.map(block=>block.id==='code-one'?
+    {...block,files:[source('class RevisionTwo {}'),...firstCode.files.slice(1)]}:block);
+   return finish(route,{items:[{...lesson('one','第一节课程',revised),content_revision:contentRevision},
+    lesson('legacy','旧式课程',null),lesson('empty','新版空节',[])]});
+  }
+  if(url.pathname==='/api/v1/classes/class-a/progress')return finish(route,{items:[]});
+  if(/^\/api\/v1\/classes\/class-a\/items\/(one|legacy|empty)\/learning$/.test(url.pathname))
+   return finish(route,{completed:false,active_seconds:0,watched_ratio:0,last_position:0});
+  const matched=/^\/api\/v1\/assets\/([^/]+)(?:\/(metadata|preview))?$/.exec(url.pathname);
+  if(matched){
+   const [,id,want]=matched;
+   if(!allowed)return finish(route,{},403);
+   if(want==='metadata'){
+    const media_type=id===ids.video?'video/webm':id===ids.pdf?'application/pdf':'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    return finish(route,{id,media_type,state:'ready',preview_ready:id===ids.pdf,metadata:{codec:id===ids.video?'vp8':''}});
+   }
+   if(id===ids.pdf&&want==='preview')return route.fulfill({status:200,body:tinyPdf(),contentType:'application/pdf'});
+   if(id===ids.video&&!want&&video)return route.fulfill({status:200,body:video,contentType:'video/webm'});
+  }
+  unexpected.push(request.method()+' '+url.pathname);return finish(route,{},404);
+ });
+ page.on('pageerror',error=>errors.push(error.message));
+ const newLesson=()=>page.getByRole('button',{name:'实验预习 第一节课程'}).click();
+ const oldLesson=()=>page.getByRole('button',{name:'实验预习 旧式课程'}).click();
+ await page.goto(origin+'/tests/course_reader_fixture.html');
+ const open=()=>page.getByRole('button',{name:'合成课程集'}).click();
+ await open();await newLesson();
+ const blocks=page.locator('[data-course-block]');
+ await blocks.nth(6).waitFor({state:'attached'});
+ assert.deepEqual(await blocks.evaluateAll(nodes=>nodes.map(node=>node.dataset.blockId)),ordered.map(block=>block.id));
+ await page.getByText('BLOCK_INTRO',{exact:true}).waitFor();
+ assert.equal(await page.getByText('LEGACY_ONLY').count(),0);
+ assert.equal(await page.getByText('DO_NOT_RENDER()').count(),0);
+ const uploaded=page.getByRole('region',{name:'课程录屏'}).locator('video');
+ assert.equal(await uploaded.evaluate(el=>el.tagName),'VIDEO');
+ if(video){
+  await uploaded.evaluate(async element=>{element.muted=true;await element.play();});
+  assert.ok(await uploaded.evaluate(element=>element.videoWidth>0&&element.duration>0),'uploaded synthetic WebM plays');
+ }
+ await page.getByLabel('第 1 页',{exact:true}).waitFor();
+ assert.ok(await page.getByLabel('第 1 页',{exact:true}).evaluate(canvas=>canvas.width>0));
+ assert.ok(await page.getByRole('link',{name:'打开外部视频（新标签页）'}).getAttribute('href')==='https://example.com/lessons/intro');
+ assert.equal(await page.getByRole('link',{name:/原文件/}).count(),0);
+ assert.equal(requests.filter(([,url])=>url.includes(ids.noPreview+'/preview')).length,0);
+
+ const one=page.locator('[data-block-id="code-one"]'),two=page.locator('[data-block-id="code-two"]');
+ const primary=one.getByRole('button',{name:'Main.java',exact:true});
+ await primary.scrollIntoViewIfNeeded();
+ await waitText(one,mobile,/PublishedOne/);
+ const marker=mobile?'MOBILE_LOCAL':'DESKTOP_LOCAL';
+ await insertText(page,one,mobile,' // '+marker);
+ await waitText(one,mobile,new RegExp(marker));
+ const local=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage)));
+ const key='smartcourse-reader-code:v1:'+readMarker(['reader-a','one',1,'code-one']);
+ assert.match(local[key],new RegExp(marker));
+ assert.equal(Object.keys(local).filter(k=>k.startsWith('smartcourse-course-draft:')).length,0);
+ if(mobile)await one.getByRole('button',{name:'helper.py',exact:true}).tap();else await one.getByRole('button',{name:'helper.py',exact:true}).click();
+ await waitText(one,mobile,/START_PY/);
+ assert.equal(await one.locator('.shared-code-editor').getAttribute('data-code-language'),'python');
+ await one.getByRole('button',{name:'notes.txt',exact:true}).click();
+ await waitText(one,mobile,/PLAIN_LESSON/);
+ assert.equal(await one.locator('.shared-code-editor').getAttribute('data-code-language'),'plaintext');
+ await primary.click();
+ await waitText(one,mobile,new RegExp(marker));
+ await two.scrollIntoViewIfNeeded();
+ await waitText(two,mobile,/PublishedTwo/);
+ assert.equal(await two.getByText(marker,{exact:false}).count(),0);
+ assert.equal(await page.getByRole('button',{name:/^(运行|执行)/}).count(),0);
+ if(mobile)assert.ok(await page.locator('[data-course-block]').first().evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth+1));
+
+ await oldLesson();await page.getByText('LEGACY_ONLY').waitFor();
+ await page.getByRole('button',{name:'实验预习 新版空节'}).click();
+ await page.getByText('这一节暂未添加内容。').waitFor();
+ assert.equal(await page.getByText('LEGACY_ONLY').count(),0);
+ await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,new RegExp(marker));
+ await page.getByRole('button',{name:'切换测试账号'}).click();
+ await open();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,/PublishedOne/);
+ assert.equal(await one.getByText(marker,{exact:false}).count(),0);
+ await page.getByRole('button',{name:'切换测试账号'}).click();
+ await open();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,new RegExp(marker));
+ contentRevision=2;
+ await oldLesson();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,/RevisionTwo/);
+ assert.equal(await one.getByText(marker,{exact:false}).count(),0);
+ contentRevision=1;
+ await oldLesson();await newLesson();await one.scrollIntoViewIfNeeded();await waitText(one,mobile,new RegExp(marker));
+ await one.getByRole('button',{name:'恢复原始代码'}).click();
+ await page.getByRole('dialog',{name:'恢复原始代码'}).getByRole('button',{name:'恢复原样'}).click();
+ await waitText(one,mobile,/PublishedOne/);
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
+
+ // Actual UI navigation enters a fresh authorization check. Previously seen
+ // sources/media cannot reappear if the collection is then removed.
+ await oldLesson();allowed=false;await newLesson();
+ await page.getByText('课程内容已不可访问。',{exact:true}).waitFor();
+ assert.equal(await blocks.count(),0);
+ assert.equal(await page.getByRole('heading',{name:'第一节课程'}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'Main.java',exact:true}).count(),0);
+ assert.ok(!requests.some(([method,url])=>method!=='GET'&&!url.endsWith('/learning')),'reader never writes or starts server execution');
+ assert.deepEqual(unexpected,[]);
+ assert.deepEqual(errors,[]);
+ console.log(`${mobile?'390px touch / CodeMirror':'1390px desktop / Monaco'}: ordered four kinds, PDF, ${video?'WebM playback':'video control (no fixture bytes)'}, multi-file, draft scope/reset and revocation passed`);
+ await ctx.close();
+}
+
+(async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
+ try{await run(browser,false);await run(browser,true);}finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
