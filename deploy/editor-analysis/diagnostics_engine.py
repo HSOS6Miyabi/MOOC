@@ -69,7 +69,7 @@ def tsv_rows(raw, text, root, source):
 async def python_diagnostics(analyzer, ident, text, root):
     from pyright_protocol import AnalyzerError
     try:
-        data = await analyzer.req("textDocument/diagnostic", {"textDocument": ident}, timeout=12)
+        data = await analyzer.req("textDocument/diagnostic", {"textDocument": ident}, timeout=16)
     except (AnalyzerError, OSError, TimeoutError):
         return None
     if not isinstance(data, dict) or data.get("kind") != "full":
@@ -205,7 +205,7 @@ class StaticDiagnosticSlot:
             _, value, retry = prior
             if value is not None or retry > now:
                 return value
-        if self.busy or now - self.started < .55:
+        if self.busy or (resident is None and now - self.started < .55):
             return None
         self.started = now
         async def run():

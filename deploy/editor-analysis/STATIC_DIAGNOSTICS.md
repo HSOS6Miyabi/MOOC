@@ -15,7 +15,7 @@
   最多保留20个文件的最近结果，租约清理时清空。未完成/过期快照不会显示在新文本上。
 - 每次分析最多12秒、读取384 KiB、返回120条；单条消息最多600字符。
   JDK诊断JVM heap 256MiB，K2诊断 heap 512MiB（另限制 metaspace/code cache），
-  Python uses the existing resident analyzer and unchanged container limits.
+  Python uses the resident analyzer and keeps the existing container limits; its cold pull has a 16-second budget.
 - 用 worker 镜像相同引擎/类路径配置运行 `python test_diagnostics_ws.py`。
   设置 `TEST_DIAGNOSTICS_JDK25=1` 额外测 JDK 25。用真实本地网关/worker与合成源码覆盖
   emoji 后的起止位置、静态错误/干净文档、重复快照、撤销慢K2与旧revision。

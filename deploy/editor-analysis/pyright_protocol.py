@@ -12,7 +12,8 @@ class Analyzer:
     p=await asyncio.create_subprocess_exec(*argv,cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,limit=128*1024)
     self=cls(p,root,settings)
     try:
-        init=await self.req("initialize",{"processId":None,"rootUri":root.as_uri(),"capabilities":{"workspace":{"configuration":True},"textDocument":{"completion":{"completionItem":{"documentationFormat":["plaintext"],"snippetSupport":False,"resolveSupport":{"properties":["documentation","detail"]}}},"hover":{"contentFormat":["plaintext"]},"signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"]}}}|({"diagnostic":{"dynamicRegistration":True}} if os.getenv("LSP_STATIC_DIAGNOSTICS","0")=="1" else {})},"workspaceFolders":[{"name":"algorithm","uri":root.as_uri()}]})
+        diagnostics=os.getenv("LSP_STATIC_DIAGNOSTICS","0")=="1"
+        init=await self.req("initialize",{"processId":None,"rootUri":root.as_uri(),"capabilities":{"workspace":{"configuration":True}|({"diagnostics":{"refreshSupport":True}} if diagnostics else {}),"textDocument":{"completion":{"completionItem":{"documentationFormat":["plaintext"],"snippetSupport":False,"resolveSupport":{"properties":["documentation","detail"]}}},"hover":{"contentFormat":["plaintext"]},"signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"]}}}|({"diagnostic":{"dynamicRegistration":True}} if diagnostics else {})},"workspaceFolders":[{"name":"algorithm","uri":root.as_uri()}]})
         self.capabilities=init.get("capabilities",{})
         await self.send({"method":"initialized","params":{}})
         await self.send({"method":"workspace/didChangeConfiguration","params":{"settings":settings}})
@@ -47,6 +48,10 @@ class Analyzer:
                     out.append(cfg)
                 await self.send(dict(id=i,result=out))
             elif msg["method"]=="workspace/workspaceFolders":await self.send(dict(id=i,result=[dict(uri=self.root.as_uri(),name="algorithm")]))
+            elif msg["method"]=="workspace/diagnostic/refresh":
+                # The gateway pulls once for each new snapshot already. Pyright must
+                # receive an acknowledgement; rejecting refresh stops its stdio server.
+                await self.send(dict(id=i,result=None))
             elif msg["method"] in ("client/registerCapability","client/unregisterCapability","window/workDoneProgress/create"):await self.send(dict(id=i,result=None))
             else:await self.send(dict(id=i,error={"code":-32601,"message":"Unsupported request"}))
         elif i in self.pending and not self.pending[i].done():
