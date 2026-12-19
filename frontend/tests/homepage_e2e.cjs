@@ -264,7 +264,16 @@ async function run(engine,name,viewport,reducedMotion='no-preference'){
    await page.locator('.mobile-topbar button[aria-controls="workspace-navigation"][aria-expanded="false"]').waitFor();
    await page.getByRole('button',{name:'打开导航'}).click();
   }
-  await page.getByRole('button',{name:'退出登录'}).click();
+  const account=page.locator('#workspace-navigation');
+  await account.getByRole('button',{name:'账户菜单',exact:true}).click();
+  await account.getByRole('group',{name:'账户操作',exact:true})
+   .getByRole('button',{name:'退出登录',exact:true}).click();
+  const logout=page.getByRole('dialog',{name:'退出登录',exact:true});
+  await logout.getByText('确定要退出当前账号吗？',{exact:true}).waitFor();
+  assert.ok(authenticated,'Opening the confirmation does not log out');
+  const logoutResponse=page.waitForResponse(r=>r.url().endsWith('/api/v1/auth/logout')&&r.request().method()==='POST');
+  await logout.getByRole('button',{name:'退出登录',exact:true}).click();
+  assert.ok((await logoutResponse).ok(),'Confirming logout succeeds');
   await hero.waitFor();
   assert.deepEqual(errors,[]);
   console.log('Homepage passed: '+name);

@@ -142,18 +142,28 @@ async function main(){
       await teacher.waitForFunction(()=>document.activeElement?.classList.contains('mobile-nav-close'));
       check('short mobile navigation makes background inert '+size.width,await teacher.locator('main.workspace').evaluate(el=>el.inert));
      }
-     const logout=sidebar.getByRole('button',{name:'退出登录',exact:true});
+     const account=sidebar.getByRole('button',{name:'账户菜单',exact:true});
+     const actions=sidebar.getByRole('group',{name:'账户操作',exact:true});
+     await account.click();
+     const logout=actions.getByRole('button',{name:'退出登录',exact:true});
      check('short navigation logout is reachable '+size.width,await hit(logout));
      const navLayout=await sidebar.evaluate(el=>({client:el.clientWidth,scroll:el.scrollWidth,overflow:[...el.querySelectorAll('*')].map(child=>({tag:child.tagName,class:typeof child.className==='string'?child.className:'',right:Math.round(child.getBoundingClientRect().right-el.getBoundingClientRect().left)})).filter(child=>child.right>el.clientWidth+1).sort((a,b)=>b.right-a.right).slice(0,12)}));
      check('short navigation does not wrap horizontally '+size.width+(navLayout.scroll>navLayout.client+1?' '+JSON.stringify(navLayout):''),navLayout.scroll<=navLayout.client+1);
      if(size.width<=760){
       await mobile(teacher,'workspace-navigation-'+size.width+'-short');
-      await logout.focus();await teacher.keyboard.press('Tab');
+      await logout.focus();await teacher.keyboard.press('Escape');
+      await actions.waitFor({state:'hidden'});
+      check('account menu restores focus '+size.width,await account.evaluate(el=>el===document.activeElement));
+      await account.click();await logout.focus();await teacher.keyboard.press('Tab');
       check('navigation retains keyboard focus '+size.width,await sidebar.evaluate(el=>el.contains(document.activeElement)));
+      await actions.waitFor({state:'hidden'});
       await teacher.keyboard.press('Escape');
       await teacher.waitForFunction(()=>!document.querySelector('aside.mobile-open')&&!document.querySelector('main.workspace').inert&&document.activeElement?.getAttribute('aria-label')==='打开导航');
       check('navigation restores focus '+size.width,await toggle.evaluate(el=>el===document.activeElement));
-     }else await desktop(teacher,'workspace-navigation-1024-short');
+     }else{
+      await desktop(teacher,'workspace-navigation-1024-short');
+      await account.click();
+     }
     }
     const initialOverflow=await teacher.evaluate(()=>document.body.style.overflow);
     await toggle.click();
