@@ -26,6 +26,8 @@ import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import type {EngineProps} from './CodeEditor';
+import './monacoHelpSizing.css';
+import {installWideSuggestions} from './monacoSuggestSizing';
 import {sourceCompletions} from './javaCompletions';
 
 const sessions=new WeakMap<monaco.editor.ITextModel,{s:EditorSession;name:string}>();
@@ -171,6 +173,13 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   const storage=StandaloneServices.get(IStorageService),profile=0,user=0;
   if(storage.get('expandSuggestionDocs',profile)===undefined)storage.store('expandSuggestionDocs',true,profile,user);
   editor.current=instance;
+  const sizeSignature=()=>{
+   const width=instance.getLayoutInfo().width;
+   if(width>0)host.current?.style.setProperty('--sc-signature-space',Math.max(1,width-24)+'px');
+  };
+  const signatureLayout=instance.onDidLayoutChange(sizeSignature);
+  sizeSignature();
+  const disposeWideSuggestions=installWideSuggestions(instance,host.current);
   colored.current=instance.createDecorationsCollection();
   // Monaco emits its selection foreground class only in high-contrast modes.
   // An editor-owned collection naturally follows the real cursor ranges
@@ -232,6 +241,9 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    compositionStart.dispose();compositionEnd.dispose();
    commands.current=null;listener.dispose();caret.dispose();selection.dispose();selected.clear();
    colored.current?.clear();colored.current=null;
+   signatureLayout.dispose();
+   host.current?.style.removeProperty('--sc-signature-space');
+   disposeWideSuggestions();
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
    models.current.clear();

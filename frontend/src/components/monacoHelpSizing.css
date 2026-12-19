@@ -1,0 +1,20 @@
+/* The stock 440px cap and flex min-content widths can crop a fully qualified
+   signature even though the editor has room. Let Monaco position the real
+   wrapped box; keep the overload controls and vertical scrollbar native. */
+.desktop-code-editor .monaco-editor .parameter-hints-widget > .phwrapper {
+ max-width:min(var(--sc-signature-space,440px),880px,calc(100vw - 24px));
+ min-width:0;
+}
+.desktop-code-editor .monaco-editor .parameter-hints-widget :is(.monaco-scrollable-element,.body) {
+ min-width:0;
+}
+.desktop-code-editor .monaco-editor .parameter-hints-widget .signature .code {
+ white-space:pre-wrap;
+ overflow-wrap:anywhere;
+}
+.desktop-code-editor .monaco-editor .parameter-hints-widget :is(.docs,.docs pre,.docs code) {
+ overflow-wrap:anywhere;
+}
+.desktop-code-editor .monaco-editor .parameter-hints-widget .docs pre {
+ white-space:pre-wrap;
+}

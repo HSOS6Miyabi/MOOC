@@ -1162,21 +1162,21 @@ select:not([multiple]):not([size]){
 .java-files-toolbar .java-new-file{display:inline-flex;align-items:center;gap:.25rem;flex:none;padding:7px 9px;background:transparent;border:0;color:#244c70;font-size:.85rem}
 .java-files-toolbar .java-new-file:hover:not(:disabled){background:white}
 .java-files-toolbar{container:editor-toolbar / inline-size}
-/* One hit-box and rhythm for Run, Reset, History, Settings, and Fullscreen. */
-.java-files-toolbar .java-toolbar-actions{--java-action-width:96px;--java-action-padding:8px;--java-action-label:inline;display:flex;align-items:center;gap:6px;margin-inline-start:auto;flex:none}
-.java-files-toolbar .java-toolbar-actions>.code-history-tools{gap:6px}
-.java-files-toolbar .java-toolbar-actions :is(.java-toolbar-run,.code-history-button,.editor-preferences-trigger,.java-focus-toggle){
+/* Keep controls compact with a common 44px target, including the optional diagnostics action. */
+.java-files-toolbar .java-toolbar-actions{--java-action-width:auto;--java-action-min-width:64px;--java-action-padding:7px;--java-action-label:inline;--java-action-gap:6px;display:flex;align-items:center;gap:var(--java-action-gap);margin-inline-start:auto;flex:none}
+.java-files-toolbar .java-toolbar-actions>.code-history-tools{gap:var(--java-action-gap)}
+.java-files-toolbar .java-toolbar-actions :is(.java-toolbar-run,.code-history-button,.editor-preferences-trigger,.java-focus-toggle,.java-static-diagnostics-toggle){
  box-sizing:border-box;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;
- inline-size:var(--java-action-width);min-inline-size:var(--java-action-width);block-size:44px;min-block-size:44px;
+ inline-size:var(--java-action-width);min-inline-size:var(--java-action-min-width);block-size:44px;min-block-size:44px;
  margin:0;padding:0 var(--java-action-padding);border-radius:8px;font-size:13px;line-height:1.25;white-space:nowrap
 }
-.java-files-toolbar .java-toolbar-actions :is(.java-toolbar-run,.code-history-button,.editor-preferences-trigger,.java-focus-toggle)>svg{flex:0 0 18px;inline-size:18px;block-size:18px}
-.java-files-toolbar .java-toolbar-actions :is(.java-toolbar-run,.code-history-button,.editor-preferences-trigger,.java-focus-toggle)>span{display:var(--java-action-label)}
+.java-files-toolbar .java-toolbar-actions :is(.java-toolbar-run,.code-history-button,.editor-preferences-trigger,.java-focus-toggle,.java-static-diagnostics-toggle)>svg{flex:0 0 18px;inline-size:18px;block-size:18px}
+.java-files-toolbar .java-toolbar-actions :is(.java-toolbar-run,.code-history-button,.editor-preferences-trigger,.java-focus-toggle,.java-static-diagnostics-toggle)>span{display:var(--java-action-label)}
 @container editor-toolbar (max-width:620px){
- .java-files-toolbar .java-toolbar-actions{--java-action-width:44px;--java-action-padding:0px;--java-action-label:none}
+ .java-files-toolbar .java-toolbar-actions{--java-action-width:44px;--java-action-min-width:44px;--java-action-padding:0px;--java-action-label:none;--java-action-gap:4px}
 }
 @media(max-width:767px){
- .java-files-toolbar .java-toolbar-actions{--java-action-width:44px;--java-action-padding:0px;--java-action-label:none}
+ .java-files-toolbar .java-toolbar-actions{--java-action-width:44px;--java-action-min-width:44px;--java-action-padding:0px;--java-action-label:none;--java-action-gap:4px}
 }
 .java-files-toolbar :is(.java-new-file,.java-focus-toggle,.java-toolbar-run,.code-tabs button[aria-label]){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px}
 .java-files-toolbar .code-tabs>.java-new-file{flex:none;padding:0 9px;max-width:none}
