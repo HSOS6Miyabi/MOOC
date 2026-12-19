@@ -31,6 +31,10 @@ pub(crate) struct Hub {
     jobs: Topics,
     attempts: Topics,
     attendance: Topics,
+    notifications: Topics,
+    admin_alerts: Signal,
+    branding: Signal,
+    features: Signal,
     access_policy: Signal,
     jobs_policy: Signal,
 }
@@ -43,6 +47,10 @@ impl Default for Hub {
             jobs: Topics::default(),
             attempts: Topics::default(),
             attendance: Topics::default(),
+            notifications: Topics::default(),
+            admin_alerts: watch::channel(()).0,
+            branding: watch::channel(()).0,
+            features: watch::channel(()).0,
             access_policy: watch::channel(()).0,
             jobs_policy: watch::channel(()).0,
         }
@@ -58,6 +66,49 @@ pub(crate) struct Signals {
     job: Option<Subscription>,
     attempt: Option<Subscription>,
     attendance: Option<Subscription>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SiteSignal {
+    Notifications,
+    AdminAlerts,
+    Branding,
+    Features,
+}
+
+// Separate topic receivers keep a commit that changes both Branding and Features
+// from overwriting one cache invalidation with the other.
+pub(crate) struct SiteSignals {
+    connection: watch::Receiver<Connection>,
+    epoch: u64,
+    notifications: Subscription,
+    admin_alerts: Option<watch::Receiver<()>>,
+    branding: watch::Receiver<()>,
+    features: watch::Receiver<()>,
+}
+
+impl SiteSignals {
+    pub(crate) fn ensure_connected(&self) -> Result<()> {
+        let connection = *self.connection.borrow();
+        if connection.listening && connection.epoch == self.epoch {
+            Ok(())
+        } else {
+            Err(unavailable())
+        }
+    }
+
+    pub(crate) async fn changed(&mut self) -> Result<SiteSignal> {
+        self.ensure_connected()?;
+        let signal = tokio::select! {
+            _ = self.connection.changed() => return Err(unavailable()),
+            _ = self.notifications.receiver.changed() => SiteSignal::Notifications,
+            _ = wait_topic(self.admin_alerts.as_mut()) => SiteSignal::AdminAlerts,
+            _ = self.branding.changed() => SiteSignal::Branding,
+            _ = self.features.changed() => SiteSignal::Features,
+        };
+        self.ensure_connected()?;
+        Ok(signal)
+    }
 }
 
 struct Subscription {
@@ -179,6 +230,21 @@ impl Hub {
         signals
     }
 
+    // is_admin is the authenticated platform role, not a client parameter.
+    // The caller must enforce current role/exam policy again before sending.
+    pub(crate) fn subscribe_site(&self, user_id: Uuid, is_admin: bool) -> SiteSignals {
+        let connection = self.connection.subscribe();
+        let epoch = connection.borrow().epoch;
+        SiteSignals {
+            connection,
+            epoch,
+            notifications: Subscription::new(&self.notifications, user_id),
+            admin_alerts: is_admin.then(|| self.admin_alerts.subscribe()),
+            branding: self.branding.subscribe(),
+            features: self.features.subscribe(),
+        }
+    }
+
     pub(crate) fn notify(&self, payload: &str) {
         match payload {
             "access_policy" => {
@@ -186,6 +252,15 @@ impl Hub {
             }
             "jobs_policy" => {
                 self.jobs_policy.send_replace(());
+            }
+            "admin_alerts" => {
+                self.admin_alerts.send_replace(());
+            }
+            "branding" => {
+                self.branding.send_replace(());
+            }
+            "features" => {
+                self.features.send_replace(());
             }
             _ => {
                 let Some((kind, id)) = payload.split_once(':') else {
@@ -197,6 +272,7 @@ impl Hub {
                     "user" => notify_topic(&self.users, id),
                     "attempt" => notify_topic(&self.attempts, id),
                     "attendance" => notify_topic(&self.attendance, id),
+                    "notification" => notify_topic(&self.notifications, id),
                     _ => (),
                 }
             }
@@ -386,5 +462,156 @@ mod tests {
         hub.set_listening(true);
         assert!(old.changed().await.is_err());
         assert!(hub.subscribe_access(user).ensure_connected().is_ok());
+    }
+
+    #[tokio::test]
+    async fn site_topics_do_not_cross_user_role_or_access_stream_boundary() {
+        let hub = Hub::default();
+        hub.set_listening(true);
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+        let mut alice_only = hub.subscribe_site(alice, false);
+        let mut bob_admin = hub.subscribe_site(bob, true);
+        let mut plain_access = hub.subscribe_access(alice);
+        hub.notify(&format!("notification:{alice}"));
+        assert_eq!(
+            alice_only.changed().await.unwrap(),
+            SiteSignal::Notifications
+        );
+        assert!(bob_admin.changed().now_or_never().is_none());
+        assert!(plain_access.changed().now_or_never().is_none());
+        hub.notify("admin_alerts");
+        assert_eq!(bob_admin.changed().await.unwrap(), SiteSignal::AdminAlerts);
+        assert!(alice_only.changed().now_or_never().is_none());
+        hub.notify("branding");
+        hub.notify("features");
+        let first = alice_only.changed().await.unwrap();
+        let second = alice_only.changed().await.unwrap();
+        assert!(matches!(
+            (first, second),
+            (SiteSignal::Branding, SiteSignal::Features)
+                | (SiteSignal::Features, SiteSignal::Branding)
+        ));
+        assert!(plain_access.changed().now_or_never().is_none());
+        hub.set_listening(false);
+        hub.set_listening(true);
+        assert!(alice_only.changed().await.is_err());
+        assert!(bob_admin.changed().await.is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the deliberately marked disposable loopback PostgreSQL fixture"]
+    async fn site_signals_real_postgres() {
+        use std::time::Duration;
+        let dsn = std::env::var("SMARTCOURSE_SYNTHETIC_SITE_EVENT_DB").expect("isolated test DSN");
+        let url = url::Url::parse(&dsn).expect("valid specified fixture DSN");
+        assert_eq!(url.scheme(), "postgres");
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        assert_eq!(url.username(), "sc_site_fixture");
+        assert!(url.password().is_none() && url.query().is_none() && url.fragment().is_none());
+        assert!(url.port().is_some_and(|port| port >= 49152));
+        assert!(url.path().starts_with("/sc_site_fixture_"));
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&dsn)
+            .await
+            .unwrap();
+        let marker: String =
+            sqlx::query_scalar("SELECT purpose FROM sc_exact_disposable_site_fixture")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(marker, "synthetic smartcourse site notifications only");
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let hub = Hub::default();
+        hub.start(db.clone()).await.unwrap();
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+        let admin = Uuid::new_v4();
+        for (id, role) in [(alice, "student"), (bob, "student"), (admin, "admin")] {
+            sqlx::query("INSERT INTO users(id,username,display_name,platform_role) VALUES($1,$2,'synthetic',$3)")
+                .bind(id).bind(format!("site-{id}")).bind(role).execute(&db).await.unwrap();
+        }
+        let mut first = hub.subscribe_site(alice, false);
+        let mut second = hub.subscribe_site(bob, false);
+        let mut staff = hub.subscribe_site(admin, true);
+        let mut access = hub.subscribe_access(alice);
+        async fn next(sub: &mut SiteSignals) -> SiteSignal {
+            tokio::time::timeout(Duration::from_secs(3), sub.changed())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+        async fn quiet(sub: &mut SiteSignals) {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(150), sub.changed())
+                    .await
+                    .is_err()
+            );
+        }
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("INSERT INTO user_notifications(user_id,event_key,kind,title,body) VALUES($1,'fixture:new','announcement','synthetic title','synthetic private body')")
+            .bind(alice).execute(&mut *tx).await.unwrap();
+        quiet(&mut first).await;
+        tx.commit().await.unwrap();
+        assert_eq!(next(&mut first).await, SiteSignal::Notifications);
+        quiet(&mut second).await;
+        quiet(&mut staff).await;
+        sqlx::query(
+            "UPDATE user_notifications SET email_status='sent',read_at=read_at WHERE user_id=$1",
+        )
+        .bind(alice)
+        .execute(&db)
+        .await
+        .unwrap();
+        quiet(&mut first).await;
+        sqlx::query("UPDATE user_notifications SET read_at=now() WHERE user_id=$1")
+            .bind(alice)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(next(&mut first).await, SiteSignal::Notifications);
+
+        sqlx::query("INSERT INTO security_alerts(kind,dedup_key,message) VALUES('fixture','site-smoke','synthetic alert body')")
+            .execute(&db).await.unwrap();
+        assert_eq!(next(&mut staff).await, SiteSignal::AdminAlerts);
+        quiet(&mut first).await;
+        sqlx::query("UPDATE security_alerts SET last_seen=now() WHERE dedup_key='site-smoke'")
+            .execute(&db)
+            .await
+            .unwrap();
+        quiet(&mut staff).await;
+
+        sqlx::query("INSERT INTO system_settings(key,value) VALUES('runtime','{\"SYNTHETIC_OTHER_SETTING\":\"unused\"}') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value")
+            .execute(&db).await.unwrap();
+        quiet(&mut first).await;
+        sqlx::query("INSERT INTO system_settings(key,value) VALUES('features','{\"workspace\":true}') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value")
+            .execute(&db).await.unwrap();
+        quiet(&mut first).await;
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("UPDATE system_settings SET value=value||'{\"SITE_NAME\":\"Synthetic name\"}'::jsonb WHERE key='runtime'")
+            .execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE system_settings SET value=value||'{\"workspace\":false}'::jsonb WHERE key='features'")
+            .execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let signals = (next(&mut first).await, next(&mut first).await);
+        assert!(matches!(
+            signals,
+            (SiteSignal::Branding, SiteSignal::Features)
+                | (SiteSignal::Features, SiteSignal::Branding)
+        ));
+        let signals = (next(&mut second).await, next(&mut second).await);
+        assert!(matches!(
+            signals,
+            (SiteSignal::Branding, SiteSignal::Features)
+                | (SiteSignal::Features, SiteSignal::Branding)
+        ));
+        // Normal access subscribers do not receive the separate site cache contract.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), access.changed())
+                .await
+                .is_err()
+        );
+        db.close().await;
     }
 }
