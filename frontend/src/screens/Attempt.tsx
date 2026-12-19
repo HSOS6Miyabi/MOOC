@@ -205,6 +205,32 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   deadlineAttempted.current=true;
   if(!submitting.current)void submit('deadline');
  }
+ function mayConfirmExpiredDraftExit(){
+  const attempt=current.current;
+  return !secure&&(attempt?.mode==='homework'||attempt?.mode==='lab')&&attempt.status==='working'
+   &&!attempt.can_manage&&!attempt.config?.restrict_browser&&!attempt.config?.require_fullscreen
+   &&dirty.current&&deadlineAttempted.current&&!submitting.current&&!saving.active
+   &&serverNow()>=new Date(attempt.deadline).getTime();
+ }
+ function returnToList(){
+  if(!onBack||submitting.current)return;
+  if(mayConfirmExpiredDraftExit()){
+   // The workspace guard owns the confirmation for this button and for
+   // navigation elsewhere; never prompt twice or retry the expired write.
+   if(navigation.check())onBack();
+   return;
+  }
+  submitting.current=true;setBusy(true);
+  void (async()=>{
+   try{
+    await save();
+    if(dirty.current){setError('作答尚未保存，请提交或重新保存后返回。');return;}
+    submitting.current=false;
+    if(navigation.check())onBack();
+   }catch(e){setError((e as Error).message);}
+   finally{submitting.current=false;setBusy(false);}
+  })();
+ }
  useEffect(()=>navigation.register(()=>{
   if([...pendingGrades.current.values()].some(grade=>grade.busy)){setNotice('正在保存评分，请等待完成。');return false;}
   if(pendingGrades.current.size&&!window.confirm('还有未保存的评分，是否放弃修改？'))return false;
@@ -213,11 +239,14 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   if(submitting.current){setNotice('正在提交作答，请等待完成。');return false;}
   if(saving.active){setNotice('正在保存答案，保存完成后可切换页面。');return false;}
   if(!dirty.current)return true;
-  if(serverNow()>=new Date(current.current.deadline).getTime()){submitAtDeadline();return false;}
+  if(serverNow()>=new Date(current.current.deadline).getTime()){
+   if(mayConfirmExpiredDraftExit())return window.confirm('作答已截止，仍有修改未保存。离开后，这些修改可能丢失。确定离开吗？');
+   submitAtDeadline();return false;
+  }
   setNotice('正在保存答案，保存完成后可切换页面。');
   void save().catch(e=>setError((e as Error).message));
   return false;
- }),[navigation,id,working,tabReady,confirmSubmit]);
+ }),[navigation,id,working,tabReady,confirmSubmit,secure]);
  useEffect(()=>{if(!working||!tabReady)return;const tick=()=>{const time=serverNow();setNow(time);submitAtDeadline(time);};tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer);},[id,tabReady,working]);
  useEffect(()=>{
   if(trial||!working||!tabReady)return;
@@ -258,7 +287,7 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
  const unanswered=qs.filter(q=>!isAnswered(q,answers[q.id])).length;
  const remaining=Math.max(0,Math.ceil((new Date(data.deadline).getTime()-now)/1000));
  const remainingLabel=remaining>=86400?`${Math.floor(remaining/86400)} 天 ${Math.floor(remaining%86400/3600)} 小时 ${Math.floor(remaining%3600/60)} 分`:remaining>=3600?`${Math.floor(remaining/3600)} 小时 ${Math.floor(remaining%3600/60)} 分 ${remaining%60} 秒`:`${Math.floor(remaining/60)} 分 ${String(remaining%60).padStart(2,'0')} 秒`;
- return <><PageHeading eyebrow={trial?'教师试答 · 不计入统计':secure?'SECURE EXAM':'ASSESSMENT'} title={data.title} description={working?`剩余 ${remainingLabel}`:data.status==='working'?'学生正在作答':'作答已提交'}>{!trial&&!secure&&data.status!=='working'&&<button className="secondary" onClick={()=>void load().catch(e=>setError(e.message))}>刷新评分</button>}{onBack&&!secure&&<button className="secondary" disabled={busy} onClick={async()=>{if(submitting.current)return;submitting.current=true;setBusy(true);try{await save();if(dirty.current){setError('作答尚未保存，请提交或重新保存后返回。');return;}submitting.current=false;if(navigation.check())onBack();}catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}}}>返回列表</button>}</PageHeading>{data.can_manage&&!secure&&data.student&&<Panel><div className="profile-summary"><UserIdentity name={data.student.name} username={data.student.username} assetId={data.student.avatar_asset_id} size={48} detail={data.student.student_no||'学生'}/></div></Panel>}<ErrorMessage message={error&&!trial&&!data.can_manage&&(secure||data.mode==='exam')?'操作未完成，请重试或联系教师。':error}/>{!working&&notice&&<p className="notice" role="status">{notice}</p>}{working&&conflict&&<Panel title="答案版本冲突"><p>第 {conflict.keys.map(key=>data.questions.findIndex((q:any)=>q.id===key)+1).join('、')} 题存在不同版本。其他题目的修改已合并。</p>{conflict.keys.map(key=><details key={key}><summary>查看第 {data.questions.findIndex((q:any)=>q.id===key)+1} 题的两个版本</summary><div className="form-grid"><div><strong>本机答案</strong><pre className="answer-conflict-value">{JSON.stringify(ownValue(answers,key)??null,null,2)}</pre></div><div><strong>服务器答案</strong><pre className="answer-conflict-value">{JSON.stringify(ownValue(conflict.remote,key)??null,null,2)}</pre></div></div></details>)}<div className="actions"><button type="button" disabled={busy} onClick={()=>resolveConflict(true)}>保留本机答案</button><button type="button" className="secondary" disabled={busy} onClick={()=>resolveConflict(false)}>使用服务器答案</button></div></Panel>}{working&&(clipboardRestricted||browserRestricted)&&<p className="muted exam-security-note" role="note">请独立作答，遵守考试要求。</p>}{working&&data.config.require_fullscreen&&!fullscreen&&<Panel><p>请进入全屏后开始作答。</p><button onClick={()=>{if(!document.fullscreenEnabled||!document.documentElement.requestFullscreen){setError('暂时无法进入全屏，请重试或联系教师。');return;}void document.documentElement.requestFullscreen().catch(e=>setError(e.message));}}>进入全屏</button></Panel>}
+ return <><PageHeading eyebrow={trial?'教师试答 · 不计入统计':secure?'SECURE EXAM':'ASSESSMENT'} title={data.title} description={working?`剩余 ${remainingLabel}`:data.status==='working'?'学生正在作答':'作答已提交'}>{!trial&&!secure&&data.status!=='working'&&<button className="secondary" onClick={()=>void load().catch(e=>setError(e.message))}>刷新评分</button>}{onBack&&!secure&&<button className="secondary" disabled={busy} onClick={returnToList}>返回列表</button>}</PageHeading>{data.can_manage&&!secure&&data.student&&<Panel><div className="profile-summary"><UserIdentity name={data.student.name} username={data.student.username} assetId={data.student.avatar_asset_id} size={48} detail={data.student.student_no||'学生'}/></div></Panel>}<ErrorMessage message={error&&!trial&&!data.can_manage&&(secure||data.mode==='exam')?'操作未完成，请重试或联系教师。':error}/>{!working&&notice&&<p className="notice" role="status">{notice}</p>}{working&&conflict&&<Panel title="答案版本冲突"><p>第 {conflict.keys.map(key=>data.questions.findIndex((q:any)=>q.id===key)+1).join('、')} 题存在不同版本。其他题目的修改已合并。</p>{conflict.keys.map(key=><details key={key}><summary>查看第 {data.questions.findIndex((q:any)=>q.id===key)+1} 题的两个版本</summary><div className="form-grid"><div><strong>本机答案</strong><pre className="answer-conflict-value">{JSON.stringify(ownValue(answers,key)??null,null,2)}</pre></div><div><strong>服务器答案</strong><pre className="answer-conflict-value">{JSON.stringify(ownValue(conflict.remote,key)??null,null,2)}</pre></div></div></details>)}<div className="actions"><button type="button" disabled={busy} onClick={()=>resolveConflict(true)}>保留本机答案</button><button type="button" className="secondary" disabled={busy} onClick={()=>resolveConflict(false)}>使用服务器答案</button></div></Panel>}{working&&(clipboardRestricted||browserRestricted)&&<p className="muted exam-security-note" role="note">请独立作答，遵守考试要求。</p>}{working&&data.config.require_fullscreen&&!fullscreen&&<Panel><p>请进入全屏后开始作答。</p><button onClick={()=>{if(!document.fullscreenEnabled||!document.documentElement.requestFullscreen){setError('暂时无法进入全屏，请重试或联系教师。');return;}void document.documentElement.requestFullscreen().catch(e=>setError(e.message));}}>进入全屏</button></Panel>}
  {data.config.instructions&&(lab
   ?<Card className="panel lab-instructions"><AssessmentMarkdown text={data.config.instructions}/></Card>
   :<Panel><AssessmentMarkdown text={data.config.instructions}/></Panel>)}

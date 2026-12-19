@@ -68,8 +68,60 @@ async function check(browser,failure){
   console.log('PASS '+failure+': automatic POST then one GET; 35s of silence; manual POST then result GET');
  } finally {await page.close();}
 }
+async function checkExit(browser,mode,button){
+ const page=await browser.newPage();
+ const network=[];let dialogCount=0;
+ try {
+  await page.clock.install({time:new Date(now)});
+  await page.route('**/*',async route=>{
+   const request=route.request(),url=new URL(request.url()),method=request.method();
+   if(url.origin!==origin.origin)return route.abort();
+   if(!url.pathname.startsWith('/api/'))return route.continue();
+   if(url.pathname===path+'/events'&&method==='POST')return route.fulfill({status:204});
+   network.push({method,path:url.pathname});
+   if(url.pathname===path&&method==='GET')return route.fulfill({json:{...data,mode,server_time:network.some(e=>e.method==='POST'&&e.path===path+'/submit')?new Date(now+3500).toISOString():data.server_time,questions:[{id:'q1',type:'fill',prompt:'题目',points:1}]}});
+   if(url.pathname===path+'/submit'&&method==='POST')return route.fulfill({status:409,json:{error:'synthetic conflict'}});
+   return route.fulfill({status:404,json:{error:'unexpected fixture API'}});
+  });
+  page.on('dialog',async dialog=>{
+   if(dialog.type()!=='confirm'){await dialog.dismiss();return;}
+   assert.match(dialog.message(),/仍有修改未保存/);
+   dialogCount++;
+   if(dialogCount===1)await dialog.dismiss();else await dialog.accept();
+  });
+  await page.goto(new URL('/tests/attempt_deadline_mock.html',origin).href);
+  await page.getByRole('textbox',{name:'第 1 题答案'}).fill('尚未保存的测试答案');
+  const first=network.length;
+  await page.clock.runFor(3500);
+  await page.getByText('未能确认到期提交，请手动重试',{exact:false}).waitFor();
+  assert.deepEqual(network.slice(first),[{method:'POST',path:path+'/submit'},{method:'GET',path}]);
+  const settled=network.length;
+  const getButton=name=>page.getByRole('button',{name,exact:true});
+  await getButton(button).click();
+  assert.equal(await page.getByRole('textbox',{name:'第 1 题答案'}).inputValue(),'尚未保存的测试答案');
+  if(mode==='exam'){
+   assert.equal(dialogCount,0,'Exam navigation must not offer the normal-work discard prompt');
+   await getButton('返回列表').click();
+   assert.equal(dialogCount,0);
+   assert.equal(await page.getByText('已离开合成作答',{exact:true}).count(),0);
+  }else{
+   assert.equal(dialogCount,1,'Cancel exactly one prompt and preserve the draft');
+   await getButton(button).click();
+   await page.getByText('已离开合成作答',{exact:true}).waitFor();
+   assert.equal(dialogCount,2,'Confirm the only prompt, then leave');
+  }
+  assert.deepEqual(network.slice(settled),[],'Exit does not read status or re-POST an expired attempt');
+  console.log('PASS '+mode+' '+button+': '+(mode==='exam'?'kept exam guard':'one confirmation; cancel keeps draft, confirm exits')+'; no further HTTP');
+ } finally {await page.close();}
+}
+
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROME});
- try{await check(browser,'conflict');await check(browser,'offline');await check(browser,'settled');}
+ try{
+  await check(browser,'conflict');await check(browser,'offline');await check(browser,'settled');
+  await checkExit(browser,'homework','返回列表');
+  await checkExit(browser,'lab','模拟导航离开');
+  await checkExit(browser,'exam','模拟导航离开');
+ }
  finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
