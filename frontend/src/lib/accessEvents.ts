@@ -1,11 +1,11 @@
 export type SiteChange='notifications'|'admin_alerts'|'branding'|'features'|'admin_scheduler'|'encoders'|'admin_knowledge';
 
 /** Subscribe to authenticated access changes without polling /me. */
-export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void) {
+export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void) {
   if(typeof EventSource==='undefined')return ()=>{};
   const delays=[350,1000,2500,5000,8000];
   let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
-  let failures=0,stopped=false,suspended=false,notifiedDisconnected=false;
+  let failures=0,stopped=false,suspended=false,notifiedDisconnected=false,seenSnapshot=false;
   const drop=()=>{
     window.clearTimeout(retry);retry=undefined;
     window.clearTimeout(handshake);handshake=undefined;
@@ -36,12 +36,14 @@ export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:
     try{current=new EventSource('/api/v1/access-events');}
     catch{reconnect();return;}
     source=current;
+    let first=true;
     handshake=window.setTimeout(()=>{if(source===current)reconnect();},12000);
     current.addEventListener('access',event=>{
       if(source!==current||stopped)return;
       window.clearTimeout(handshake);handshake=undefined;
       failures=0;notifiedDisconnected=false;
-      onAccess((event as MessageEvent<string>).data);
+      const reconnected=first&&seenSnapshot;first=false;seenSnapshot=true;
+      onAccess((event as MessageEvent<string>).data,reconnected);
     });
     current.addEventListener('site',event=>{
       if(source!==current||stopped)return;

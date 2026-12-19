@@ -1,4 +1,4 @@
-import {subscribeAccessEvents} from './lib/accessEvents';
+import {subscribeAccessEvents,type SiteChange} from './lib/accessEvents';
 import {ViewportErrors} from './components/VisibleErrors';
 import PlainTextArea from "./components/PlainTextArea";
 import {installEmbeddedVideoPlayback} from './lib/adaptiveVideoPlayback';
@@ -262,23 +262,28 @@ function App(){
   const notifyAccess=(detail:{connected:boolean;accessMode?:'normal'|'exam';requiredExamId?:string|null})=>{
    window.dispatchEvent(new CustomEvent('smartcourse-access-updated',{detail}));
   };
-  const unsubscribe=subscribeAccessEvents(raw=>{
+  const notifySite=(topic:SiteChange)=>{
+   window.dispatchEvent(new CustomEvent('smartcourse-site-updated',{detail:{topic}}));
+   if(topic==='notifications')void queryClient.invalidateQueries({queryKey:['notification-count']});
+   else if(topic==='admin_alerts')window.dispatchEvent(new Event('security-alerts-updated'));
+   else if(topic==='branding')void queryClient.invalidateQueries({queryKey:['site-branding']});
+   else if(topic==='features')void queryClient.invalidateQueries({queryKey:['features']});
+  };
+  const unsubscribe=subscribeAccessEvents((raw,reconnected)=>{
    try{
     const state=JSON.parse(raw);
     if(state?.access_mode==='normal'||state?.access_mode==='exam'){
      const requiredExamId=typeof state.required_exam_id==='string'?state.required_exam_id:null;
      if(requiredExamId){enterRestrictedMode(requiredExamId);setError('');}
      notifyAccess({connected:true,accessMode:state.access_mode,requiredExamId});
+     if(reconnected&&state.access_mode==='normal'){
+      // One reconciliation after a real disconnect, not a background refresh.
+      for(const topic of ['notifications','branding','features','encoders','admin_alerts','admin_scheduler','admin_knowledge'] as const)notifySite(topic);
+     }
     }
    }catch{}
    change();
-  },change,()=>notifyAccess({connected:false}),topic=>{
-   window.dispatchEvent(new CustomEvent('smartcourse-site-updated',{detail:{topic}}));
-   if(topic==='notifications')void queryClient.invalidateQueries({queryKey:['notification-count']});
-   else if(topic==='admin_alerts')window.dispatchEvent(new Event('security-alerts-updated'));
-   else if(topic==='branding')void queryClient.invalidateQueries({queryKey:['site-branding']});
-   else if(topic==='features')void queryClient.invalidateQueries({queryKey:['features']});
-  });
+  },change,()=>notifyAccess({connected:false}),notifySite);
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
   return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
  },[user?.id,mfaPending]);
