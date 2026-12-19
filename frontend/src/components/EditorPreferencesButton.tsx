@@ -5,15 +5,31 @@ import {DEFAULT_EDITOR_PREFERENCES,EDITOR_FONTS,EDITOR_THEMES,FONT_MAX,FONT_MIN,
 import {setWorkspaceTheme,useWorkspaceTheme} from '../lib/workspaceTheme';
 import './editor-preferences.css';
 
-const sizes=Array.from({length:FONT_MAX-FONT_MIN+1},(_,i)=>FONT_MIN+i);
-
-export default function EditorPreferencesButton(){
+export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}:{codeLanguage:boolean;canEdit:boolean;canRename:boolean}){
  const id=useId(),trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null);
  const settings=useEditorPreferences(),workspaceTheme=useWorkspaceTheme();
  const [open,setOpen]=useState(false),[message,setMessage]=useState('');
- function inform(change:Partial<EditorPreferences>,reset=false){
+ const [sizeDraft,setSizeDraft]=useState<string|null>(null);
+ const sizeDraftRef=useRef<string|null>(null);
+ function changeSizeDraft(value:string|null){
+  sizeDraftRef.current=value;
+  setSizeDraft(value);
+ }
+ function inform(change:Partial<EditorPreferences>,success=''){
   const saved=saveEditorPreferences(change);
-  setMessage(saved?(reset?'已恢复默认设置。':''):'当前浏览器无法本地保存，这次的设置仍会生效。');
+  setMessage(saved?success:'当前浏览器无法本地保存，本次调整仍会生效。');
+ }
+ function commitSize(){
+  const draft=sizeDraftRef.current;
+  if(draft===null)return;
+  changeSizeDraft(null);
+  const requested=Number(draft);
+  if(!draft.trim()||!Number.isInteger(requested)){
+   setMessage('请输入 '+FONT_MIN+'–'+FONT_MAX+' 之间的整数。');
+   return;
+  }
+  const size=Math.min(FONT_MAX,Math.max(FONT_MIN,requested));
+  inform({fontSize:size},size===requested?'':'字号已调整为 '+size+' px。');
  }
  return <div className="editor-preferences" data-editor-preferences>
   <button ref={trigger} className="secondary editor-preferences-trigger" type="button" title="编辑器设置"
@@ -22,8 +38,9 @@ export default function EditorPreferencesButton(){
    <Settings size={18} aria-hidden="true"/><span className="java-toolbar-button-text">设置</span>
   </button>
   <dialog id={id} ref={dialog} className="editor-preferences-dialog" aria-labelledby={id+'-title'}
-   aria-describedby={id+'-note'} onClose={()=>{setOpen(false);trigger.current?.focus({preventScroll:true});}}>
+   aria-describedby={id+'-note'} onClose={()=>{changeSizeDraft(null);setOpen(false);trigger.current?.focus({preventScroll:true});}}>
    <h2 id={id+'-title'}>编辑器设置</h2>
+   <div className="editor-preferences-body">
    <p id={id+'-note'}>字体和配色风格只影响编辑器。全站主题也可以在站点菜单中更改；设置保存在当前浏览器。</p>
    <div className="editor-preferences-fields">
     <label>字体
@@ -32,11 +49,23 @@ export default function EditorPreferencesButton(){
      </select>
     </label>
     <small>仅使用设备上已安装的字体，未安装时使用系统等宽。</small>
-    <label>字体大小
-     <select value={settings.fontSize} onChange={e=>inform({fontSize:Number(e.currentTarget.value)})}>
-      {sizes.map(size=><option key={size} value={size}>{size} px</option>)}
-     </select>
-    </label>
+    <fieldset className="editor-font-size">
+     <legend>字体大小</legend>
+     <div className="editor-font-size-inputs">
+      <input type="range" aria-label="字体大小滑块" aria-valuetext={settings.fontSize+' 像素'}
+       min={FONT_MIN} max={FONT_MAX} value={settings.fontSize}
+       onPointerDown={()=>changeSizeDraft(null)} onChange={e=>{
+        changeSizeDraft(null);inform({fontSize:Number(e.currentTarget.value)});
+       }}/>
+      <label><input type="number" aria-label="字体大小（像素）" aria-describedby={id+'-size-range'}
+       min={FONT_MIN} max={FONT_MAX} step={1} inputMode="numeric"
+       value={sizeDraft??settings.fontSize} onChange={e=>changeSizeDraft(e.currentTarget.value)}
+       onBlur={commitSize} onKeyDown={e=>{
+        if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();commitSize();}
+       }}/> <span aria-hidden="true">px</span></label>
+     </div>
+     <small id={id+'-size-range'}>{FONT_MIN}–{FONT_MAX} px。按 Enter 或离开输入框应用。</small>
+    </fieldset>
     <label>配色风格
      <select value={settings.theme} onChange={e=>inform({theme:e.currentTarget.value as EditorPreferences['theme']})}>
       {Object.entries(EDITOR_THEMES).map(([key,name])=><option key={key} value={key}>{name}</option>)}
@@ -52,9 +81,30 @@ export default function EditorPreferencesButton(){
     </label>
     <small>编辑器选了「跟随全站」时才会随全站主题切换。</small>
    </div>
-   {message&&<p className="editor-preferences-status" role="status">{message}</p>}
+   <details className="editor-shortcuts">
+    <summary>快捷键提示</summary>
+    <p>使用实体键盘。系统或浏览器保留的按键可能无法传给编辑器。</p>
+    <dl>
+     {codeLanguage&&canEdit&&<>
+      <dt>打开代码补全</dt><dd><kbd>Ctrl</kbd> + <kbd>Space</kbd></dd>
+      <dt>选择 / 接受候选</dt><dd><kbd>↑</kbd> / <kbd>↓</kbd>，<kbd>Enter</kbd> 接受</dd>
+     </>}
+     {codeLanguage&&<>
+      <dt>查看参数与重载</dt><dd><kbd>Ctrl</kbd> + <kbd>P</kbd>（不是 <kbd>⌘</kbd> + <kbd>P</kbd>）</dd>
+      <dt>参数提示备用键</dt>
+      <dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd><br/>
+       <small>Windows / Linux 的 Monaco，以及 CodeMirror。</small><br/>
+       <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd><br/><small>macOS 的 Monaco。</small></dd>
+     </>}
+     {canRename&&<><dt>重命名文件</dt><dd><kbd>F2</kbd>（焦点在文件标签上）</dd></>}
+     <dt>关闭提示或退出全屏</dt><dd><kbd>Esc</kbd>（先关闭当前弹层）</dd>
+    </dl>
+    {codeLanguage&&<p>参数提示只在 Java、Kotlin 或 Python 的语言服务可用、光标位于函数调用内时显示。开启浏览器快捷键限制的考试会拦截 Ctrl + P，请使用对应的参数提示备用键。</p>}
+   </details>
+   <p className="editor-preferences-status" role="status">{message}</p>
+   </div>
    <div className="editor-preferences-actions">
-    <button type="button" className="secondary" onClick={()=>inform(DEFAULT_EDITOR_PREFERENCES,true)}>恢复默认</button>
+    <button type="button" className="secondary" onClick={()=>inform(DEFAULT_EDITOR_PREFERENCES,'已恢复默认设置。')}>恢复默认</button>
     <button type="button" onClick={()=>dialog.current?.close()}>完成</button>
    </div>
   </dialog>

@@ -11,7 +11,7 @@ export const EDITOR_FONTS={
 export const EDITOR_THEMES={site:'跟随全站', 'kenvix-dark':'深色',light:'浅色'} as const;
 export type EditorThemeMode=keyof typeof EDITOR_THEMES;
 export type EditorPreferences={fontFamily:keyof typeof EDITOR_FONTS;fontSize:number;theme:EditorThemeMode};
-export const FONT_MIN=12,FONT_MAX=24;
+export const FONT_MIN=12,FONT_MAX=36;
 export const DEFAULT_EDITOR_PREFERENCES:Readonly<EditorPreferences>=Object.freeze({fontFamily:'system',fontSize:14,theme:'site'});
 
 function allowed<T extends object>(choices:T,value:unknown):value is Extract<keyof T,string>{

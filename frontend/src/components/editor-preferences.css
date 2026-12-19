@@ -12,15 +12,17 @@
  .editor-preferences-trigger .java-toolbar-button-text{display:none}
 }
 .editor-preferences-dialog{
- box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(360px,calc(100vw - 24px));max-width:none;
- max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;padding:18px;
+ box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(600px,calc(100vw - 24px));max-width:none;
+ max-height:calc(100dvh - 24px);overflow:hidden;padding:16px;
  border:1px solid var(--workspace-theme-border,#dce4ef);border-radius:14px;
  background:var(--workspace-theme-surface,#fff);color:var(--workspace-theme-text,#182b43);
  box-shadow:0 18px 50px #15294040
 }
+.editor-preferences-dialog[open]{display:flex;flex-direction:column}
 .editor-preferences-dialog::backdrop{background:#0c172854}
 .editor-preferences-dialog h2{margin:0 0 5px;font-size:19px}
 .editor-preferences-dialog p,.editor-preferences-dialog small{font-size:13px;line-height:1.55;margin:0}
+.editor-preferences-body{min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:4px;padding-inline:2px}
 .editor-preferences-fields{display:grid;gap:10px;margin:14px 0 16px}
 .editor-preferences-fields label{display:grid;gap:5px;margin:0;font-size:13px}
 .editor-preferences-fields select{
@@ -28,6 +30,28 @@
  background:var(--workspace-theme-field,#fbfcff);color:var(--workspace-theme-text,#182b43);
  border-color:var(--workspace-theme-border,#dce3ee)
 }
-.editor-preferences-actions{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.editor-preferences-actions{flex:none;padding-top:8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .editor-preferences-actions button{min-height:44px;padding:8px 12px}
-.editor-preferences-dialog p.editor-preferences-status{margin:0 0 10px}
+.editor-preferences-dialog p.editor-preferences-status:not(:empty){margin:0 0 10px}
+
+.editor-font-size{min-inline-size:0;margin:0;padding:0;border:0}
+.editor-font-size legend{padding:0;font-size:13px}
+.editor-font-size-inputs{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
+.editor-preferences-fields .editor-font-size-inputs label{display:flex;align-items:center;gap:4px}
+.editor-font-size-inputs input[type=range]{display:block;width:100%;min-width:0;min-height:44px;margin:0;cursor:pointer}
+.editor-font-size-inputs input[type=number]{
+ box-sizing:border-box;width:4.5rem;min-height:44px;padding:6px;margin:0;
+ color:inherit;background:var(--workspace-theme-field,#fbfcff);
+ border:1px solid var(--workspace-theme-border,#dce3ee);border-radius:6px
+}
+.editor-shortcuts{margin:0 0 10px;padding-top:4px;border-top:1px solid var(--workspace-theme-border,#dce4ef)}
+.editor-shortcuts summary{min-height:44px;padding-block:10px;box-sizing:border-box;font-size:14px;font-weight:600;cursor:pointer}
+.editor-shortcuts dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px 12px;margin:12px 0;font-size:13px}
+.editor-shortcuts dt{font-weight:600}
+.editor-shortcuts dd{min-width:0;margin:0;line-height:1.55}
+.editor-shortcuts kbd{display:inline-block;padding:0 4px;border:1px solid var(--workspace-theme-border,#dce4ef);border-radius:4px;white-space:nowrap}
+.editor-shortcuts p:last-child{margin-bottom:8px}
+@media(max-width:380px){
+ .editor-shortcuts dl{grid-template-columns:minmax(0,1fr);row-gap:3px}
+ .editor-shortcuts dd{margin-bottom:6px}
+}

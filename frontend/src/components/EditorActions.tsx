@@ -1,4 +1,5 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type RefObject} from 'react';
+import {editorKeyboardTarget,editorPointerTextTarget} from '../lib/editorTextTarget';
 
 export const EditorPolicy=createContext({clipboardRestricted:false,browserRestricted:false});
 export type EditorCommands={selectAll:()=>void;selection:()=>string;location:()=>unknown;replace:(text:string)=>void;focus:()=>void;showSignature?:()=>void};
@@ -35,12 +36,13 @@ export function EditorActions({commands,readOnly,documentKey,children}:Props){
   }catch{if(host.current)setNotice('浏览器未允许访问剪贴板，请使用系统复制或粘贴快捷键。');}
  }
  return <div className="code-command-surface" ref={host} onContextMenuCapture={e=>{
-  if(e.defaultPrevented||browserRestricted||!commands.current)return;
+  if(e.defaultPrevented||browserRestricted||!commands.current||!editorPointerTextTarget(e.target))return;
   e.preventDefault();e.stopPropagation();open(e.clientX,e.clientY);
  }} onKeyDownCapture={e=>{
-  if((e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))&&!browserRestricted&&!at){
-   e.preventDefault();e.stopPropagation();const r=host.current!.getBoundingClientRect();open(r.left+12,Math.max(0,r.top)+12);
-  }
+  const menuKey=e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10');
+  if(!menuKey||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||browserRestricted||at||!commands.current||
+     !editorKeyboardTarget(e)||!host.current)return;
+  e.preventDefault();e.stopPropagation();const r=host.current.getBoundingClientRect();open(r.left+12,Math.max(0,r.top)+12);
  }}>
  {children}
  {!browserRestricted&&<button type="button" className="editor-more" aria-label={actionLabel} aria-expanded={!!at} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();if(at)setAt(null);else open(r.left,r.bottom);}}>{actionLabel}</button>}

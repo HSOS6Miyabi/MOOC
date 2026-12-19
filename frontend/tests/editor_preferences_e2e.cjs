@@ -61,7 +61,23 @@ async function runCase(browser,base,width,artifacts){
   const button=workspace.getByRole('button',{name:'编辑器设置',exact:true});
   const dialog=page.getByRole('dialog',{name:'编辑器设置',exact:true});
   const font=dialog.getByRole('combobox',{name:'字体',exact:true});
-  const size=dialog.getByRole('combobox',{name:'字体大小',exact:true});
+  const size=dialog.getByRole('spinbutton',{name:'字体大小（像素）',exact:true});
+  const slider=dialog.getByRole('slider',{name:'字体大小滑块',exact:true});
+  const shortcut=dialog.getByText('快捷键提示',{exact:true});
+  const help=dialog.locator('.editor-shortcuts');
+  async function openShortcuts(){
+   if(!await help.evaluate(el=>el.open)){
+    await shortcut.focus();
+    await page.keyboard.press('Enter');
+   }
+   await help.getByText('查看参数与重载',{exact:true}).waitFor();
+   assert.match(await help.innerText(),/考试会拦截 Ctrl \+ P/);
+   assert.match(await help.innerText(),/macOS 的 Monaco/);
+  }
+  async function setSize(next){
+   await size.fill(String(next));
+   await size.press('Enter');
+  }
   const theme=dialog.getByRole('combobox',{name:'配色风格',exact:true});
   const siteTheme=dialog.getByRole('combobox',{name:'全站主题',exact:true});
   assert.equal(await workspace.getByRole('combobox',{name:'编辑器主题',exact:true}).count(),0);
@@ -85,12 +101,50 @@ async function runCase(browser,base,width,artifacts){
   assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=screen.width&&bounds.y+bounds.height<=screen.height);
   assert.equal(await button.getAttribute('aria-expanded'),'true');
   await font.selectOption('jetbrains-mono');
-  await size.selectOption('21');
+  await openShortcuts();
+  const helpBounds=await dialog.boundingBox();
+  const body=dialog.locator('.editor-preferences-body');
+  assert(helpBounds.width<screen.width&&helpBounds.height<screen.height);
+  if(!mobile)assert(helpBounds.width>=550,'settings dialog uses comfortable desktop width');
+  assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no sideways scrolling');
+  const doneBounds=await dialog.getByRole('button',{name:'完成'}).boundingBox();
+  assert(doneBounds.y+doneBounds.height<=screen.height,'footer stays in the viewport');
+  await shortcut.press('Space');
+  assert.equal(await help.evaluate(el=>el.open),false);
+  await size.fill('');
+  assert.equal(await size.inputValue(),'','number field can be cleared');
+  await size.press('3');
+  assert.equal(await size.inputValue(),'3','the first digit is not clamped while typing');
+  await size.press('6');
+  assert.equal(await size.inputValue(),'36');
+  assert.equal(await slider.inputValue(),'14','draft does not resize before commit');
+  await size.press('Enter');
+  await looks(page,mobile,'light',36,'JetBrains Mono');
+  assert.equal(await slider.inputValue(),'36');
+  await size.fill('3');
+  await font.focus();
+  assert.equal(await size.inputValue(),'12','blur enforces the lower bound');
+  await setSize(99);
+  assert.equal(await size.inputValue(),'36','upper bound is enforced');
+  await setSize(12.5);
+  assert.equal(await size.inputValue(),'36','fractional value leaves last valid size');
+  await setSize('');
+  assert.equal(await size.inputValue(),'36','empty field leaves last valid size');
+  await size.fill('3');
+  const sliderBounds=await slider.boundingBox();
+  await page.mouse.click(sliderBounds.x+sliderBounds.width*0.53,sliderBounds.y+sliderBounds.height/2);
+  const clickedSize=Number(await slider.inputValue());
+  assert(clickedSize>18&&clickedSize<31,'pending invalid input does not replace clicked slider size');
+  assert.equal(await size.inputValue(),String(clickedSize));
+  await slider.focus();
+  await slider.press('End');
+  assert.equal(await size.inputValue(),'36');
+  await looks(page,mobile,'light',36,'JetBrains Mono');
   await theme.selectOption('kenvix-dark');
-  await looks(page,mobile,'dark',21,'JetBrains Mono');
+  await looks(page,mobile,'dark',36,'JetBrains Mono');
   assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'light');
   assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),
-   {fontFamily:'jetbrains-mono',fontSize:21,theme:'kenvix-dark'});
+   {fontFamily:'jetbrains-mono',fontSize:36,theme:'kenvix-dark'});
 
   await dialog.getByRole('button',{name:'完成'}).click();
   await dialog.waitFor({state:'hidden'});
@@ -116,7 +170,8 @@ async function runCase(browser,base,width,artifacts){
   assert(await dialog.evaluate(el=>el.matches(':modal')));
   await theme.selectOption('light');
   await siteTheme.selectOption('dark');
-  await looks(page,mobile,'light',21,'JetBrains Mono');
+  await openShortcuts();
+  await looks(page,mobile,'light',36,'JetBrains Mono');
   assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'dark');
   if(artifacts)await page.screenshot({path:path.join(artifacts,`prefs-${width}-fullscreen.png`)});
   await page.keyboard.press('Escape');
@@ -127,9 +182,10 @@ async function runCase(browser,base,width,artifacts){
   await workspace.getByRole('button',{name:'全屏编辑'}).waitFor();
 
   await page.reload();
-  await looks(page,mobile,'light',21,'JetBrains Mono');
+  await looks(page,mobile,'light',36,'JetBrains Mono');
   await button.click();
-  assert.equal(await size.inputValue(),'21');
+  assert.equal(await size.inputValue(),'36');
+  assert.equal(await slider.inputValue(),'36');
   assert.equal(await font.inputValue(),'jetbrains-mono');
   assert.equal(await theme.inputValue(),'light');
   assert.equal(await siteTheme.inputValue(),'dark');
@@ -146,7 +202,7 @@ async function runCase(browser,base,width,artifacts){
    await second.goto(base+'/tests/code_editor_mock.html?workspace=1');
    await looks(second,false,'light',14,'ui-monospace');
    await button.click();
-   await size.selectOption('18');
+   await setSize(18);
    await looks(second,false,'light',18,'ui-monospace');
    const otherOrigin=new URL(base);otherOrigin.hostname='localhost';
    const other=await context.newPage();
@@ -158,7 +214,7 @@ async function runCase(browser,base,width,artifacts){
   assert.deepEqual(errors,[]);
   assert.deepEqual(externalFonts,[]);
   assert.deepEqual(failedFonts,[]);
-  console.log(`PASS width=${width} engine=${mobile?'CodeMirror':'Monaco'}: live typography/palette, modal full-screen Escape, text/caret/undo and WS preserved, storage reload/reset, no external fonts`);
+  console.log(`PASS width=${width} engine=${mobile?'CodeMirror':'Monaco'}: shortcut help, 12–36 px slider/typing, live typography/palette, modal full-screen Escape, text/caret/undo and WS preserved, storage reload/reset, no external fonts`);
  }finally{await context.close();}
 }
 

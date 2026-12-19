@@ -240,7 +240,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     {!localReadOnly&&file&&toolbarActions}
     {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
-    {file&&<><EditorPreferencesButton/>
+    {file&&<><EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>
     <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}

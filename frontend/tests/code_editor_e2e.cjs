@@ -73,6 +73,22 @@ async function checkWorkspaceActions(browser,width,artifacts){
  };
  try{
   await page.goto(base);await input.waitFor({state:'attached'});
+  // A search/auxiliary field inside the wrapper is not editor text. Its native
+  // menu keys must not open the code-only actions (including on a touch viewport).
+  await page.evaluate(()=>{
+   const auxiliary=document.createElement('input');auxiliary.id='editor-auxiliary-test';
+   document.querySelector('.code-command-surface').append(auxiliary);
+   window.auxiliaryMenuKeys=[];
+   window.addEventListener('keydown',e=>{if(e.target===auxiliary&&e.key==='F10')setTimeout(()=>window.auxiliaryMenuKeys.push([e.isTrusted,e.defaultPrevented]),0);},true);
+  });
+  const auxiliary=page.locator('#editor-auxiliary-test');
+  await auxiliary.focus();await page.keyboard.press('Shift+F10');
+  await page.waitForFunction(()=>window.auxiliaryMenuKeys.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.auxiliaryMenuKeys[0]),[true,false]);
+  assert.equal(await menu.count(),0,'the non-code field must not show the editor action menu');
+  await auxiliary.click({button:'right'});
+  assert.equal(await menu.count(),0,'right click in a non-code field stays native');
+  await auxiliary.evaluate(el=>el.remove());
   const before=await files(),doc=work.locator('.shared-code-editor'),key=await doc.getAttribute('data-code-document');
   assert.equal(await page.getByLabel('新文件名').count(),0);
   const active=named(before[0].name),newButton=named('新建');

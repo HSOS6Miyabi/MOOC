@@ -2,6 +2,7 @@ import type {EditorSession} from '../lib/editorSession';
 import {EditorActions,type EditorCommands} from './EditorActions';
 import CodeHistoryControls from './CodeHistoryControls';
 import type {CodeHistoryConfig} from '../lib/codeHistory';
+import {editorKeyboardTarget} from '../lib/editorTextTarget';
 import type {RefObject} from 'react';
 import {lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 
@@ -26,11 +27,6 @@ export type CodeEditorProps={
 };
 export type EngineProps=CodeEditorProps&{commands:RefObject<EditorCommands|null>};
 
-// Only act on editor text surfaces, not tabs, filename fields, find inputs or the resizer.
-function editorKeyboardTarget(event:React.KeyboardEvent){
- return !event.nativeEvent.isComposing&&event.keyCode!==229&&event.target instanceof Element&&
-  !!event.target.closest('.desktop-code-editor textarea.inputarea,.desktop-code-editor .native-edit-context,.cm-editor .cm-content');
-}
 function capturesHistoryKey(event:React.KeyboardEvent){
  if(!editorKeyboardTarget(event))return;
  const apple=/Mac|iPhone|iPad|iPod/i.test(navigator.platform);
