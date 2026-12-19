@@ -533,7 +533,7 @@ async function main(){
    savedVideoBlocks.some(block=>block.kind==='markdown'&&block.markdown.includes('Java 视频课程')));
   await openClass(student);
   await student.locator('.class-card').filter({hasText:names.collectionName}).click();
-  await student.getByRole('button',{name:'Java 基础：视频课程',exact:true}).click();
+  await student.getByRole('navigation',{name:'课程章节',exact:true}).getByRole('button').filter({has:student.getByText('Java 基础：视频课程',{exact:true})}).click();
   const studentVideoBlock=student.locator('[data-course-block="video"]');
   const player=studentVideoBlock.locator('video.course-video');
   await player.waitFor();await player.evaluate(async v=>{v.muted=true;await v.play();});
@@ -580,14 +580,14 @@ async function main(){
    releaseCompatibility();
    const retry=student.getByRole('button',{name:'重新生成兼容版本',exact:true});
    await retry.waitFor();
-   check('missing compatibility task exits the processing state',await retry.isEnabled()&&await student.getByText('兼容视频任务已停止，请重新生成。',{exact:true}).isVisible());
+   check('missing compatibility task exits the processing state',await retry.isEnabled()&&await studentVideoBlock.getByRole('alert').filter({hasText:'兼容视频任务已停止，请重新生成。'}).isVisible());
    await captureCompatibility('18b-compatibility-retry',retry);
    const completedCompatibility=student.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/compatibility')&&r.ok());
    await retry.click();
    await completedCompatibility;
    await student.waitForFunction(src=>document.querySelector('[data-course-block="video"] video.course-video')?.getAttribute('src')===src,originalVideoUrl);
    check('retry switches to the ready compatible video',compatibilityPosts===2&&await player.getAttribute('src')===originalVideoUrl);
-   check('compatibility error is cleared on recovery',await student.getByText('兼容视频任务已停止，请重新生成。',{exact:true}).count()===0);
+   check('compatibility error is cleared on recovery',await studentVideoBlock.getByRole('alert').filter({hasText:'兼容视频任务已停止，请重新生成。'}).count()===0);
   }finally{releaseCompatibility();await student.unroute(compatibilityPath,compatibilityRoute);}
   await teacher.context().close();await student.context().close();
   });
@@ -622,7 +622,7 @@ async function main(){
      json:{id:spreadsheetAssetId,state:'processing',preview_ready:false,metadata:{worksheet_previews:[]}}
     }));
     const processingResponse=ext==='xlsx'?student.waitForResponse(spreadsheetMetadataUrl):null;
-    await student.getByRole('button',{name:title,exact:true}).click();
+    await student.getByRole('navigation',{name:'课程章节',exact:true}).getByRole('button').filter({has:student.getByText(title,{exact:true})}).click();
     const studentDocBlock=student.locator('[data-course-block="document"]');
     if(processingResponse){
      await processingResponse;
