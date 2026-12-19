@@ -174,45 +174,68 @@ async (sourcePage, capture = async () => {}) => {
     await markdownEditor.getByRole('checkbox', { name: '插图优先无损 AVIF' }).count() === 1);
 
   const markdownImageBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGMA0EAEAPdkHevpJ8dsAAAAASUVORK5CYII=';
+  const dropMarker = richEditor.getByText('Markdown source mode marker', { exact: true });
   const dispatchMarkdownImage = async (kind, name) => {
-    const uploadPromise = teacher.waitForResponse(response =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/v1/assets' &&
-      response.ok()
-    );
-    await teacher.locator('[aria-label="editable markdown"]').evaluate((element, payload) => {
-      const raw = atob(payload.base64);
-      const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
-      const file = new File([bytes], payload.name, { type: 'image/png' });
-      const transfer = new DataTransfer();
-      transfer.items.add(file);
-      if (payload.kind === 'paste') {
-        const event = new Event('paste', { bubbles: true, cancelable: true });
-        Object.defineProperty(event, 'clipboardData', { value: transfer });
-        element.dispatchEvent(event);
-      } else {
-        const over = new Event('dragover', { bubbles: true, cancelable: true });
-        Object.defineProperty(over, 'dataTransfer', { value: transfer });
-        element.dispatchEvent(over);
-        const event = new Event('drop', { bubbles: true, cancelable: true });
-        Object.defineProperty(event, 'dataTransfer', { value: transfer });
-        element.dispatchEvent(event);
-      }
-    }, { kind, name, base64: markdownImageBase64 });
-    const response = await uploadPromise;
-    const payload = await response.json();
-    return { response, payload };
+    const target = kind === 'paste' ? richEditor : dropMarker;
+    if (kind === 'drop') await target.scrollIntoViewIfNeeded();
+    const [response] = await Promise.all([
+      teacher.waitForResponse(response =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets'),
+      target.evaluate((element, payload) => {
+        const raw = atob(payload.base64);
+        const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], payload.name, { type: 'image/png' }));
+        const options = { bubbles: true, cancelable: true };
+        if (payload.kind === 'paste') {
+          element.dispatchEvent(new ClipboardEvent('paste', { ...options, clipboardData: transfer }));
+          return;
+        }
+        // Aim at the marker's real final caret without splitting the text checked in preview.
+        const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text) throw new Error('Markdown drop marker has no text');
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const bounds = range.getBoundingClientRect();
+        const y = Math.round(bounds.top + bounds.height / 2);
+        for (const inset of [1, 2, 3]) {
+          const x = Math.ceil(bounds.right) - inset;
+          const hit = document.elementFromPoint(x, y);
+          const caret = document.caretRangeFromPoint?.(x, y);
+          const position = caret ? null : document.caretPositionFromPoint?.(x, y);
+          if (!hit || !element.contains(hit) || (caret?.startContainer ?? position?.offsetNode) !== text ||
+              (caret?.startOffset ?? position?.offset) !== text.length) continue;
+          for (const type of ['dragover', 'drop']) {
+            hit.dispatchEvent(new DragEvent(type, { ...options, dataTransfer: transfer, clientX: x, clientY: y }));
+          }
+          return;
+        }
+        throw new Error('Markdown drop did not hit the visible marker end caret');
+      }, { kind, name, base64: markdownImageBase64 })
+    ]);
+    if (!response.ok()) {
+      throw new Error('Markdown ' + kind + ' image upload returned HTTP ' + response.status() + ': ' + (await response.text()).slice(0, 300));
+    }
+    return { response, payload: await response.json() };
   };
+  await richEditor.getByText('This synthetic lesson explains why explicit types help reviewers understand a program.', { exact: true }).click();
+  await teacher.keyboard.press('End');
   const pastedMarkdownImage = await dispatchMarkdownImage('paste', 'markdown-paste.png');
   const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
+  const insertedImageOrder = await richEditor.locator('img').evaluateAll((images, urls) => {
+    const paths = images.map(image => new URL(image.src, location.href).pathname);
+    return urls.map(url => paths.indexOf(new URL(url, location.href).pathname));
+  }, [pastedMarkdownImage.payload.url, droppedMarkdownImage.payload.url]);
   check('Markdown pasted and dropped images both use the unified AVIF upload service',
     pastedMarkdownImage.response.status() === 200 &&
     droppedMarkdownImage.response.status() === 200 &&
     pastedMarkdownImage.payload.media_type === 'image/avif' &&
     droppedMarkdownImage.payload.media_type === 'image/avif' &&
-    await markdownEditor.locator('img').count() >= 2,
-    { pasted: pastedMarkdownImage.payload, dropped: droppedMarkdownImage.payload });
+    await markdownEditor.locator('img').count() >= 2 &&
+    insertedImageOrder[0] >= 0 && insertedImageOrder[1] > insertedImageOrder[0] &&
+    await dropMarker.isVisible(),
+    { pasted: pastedMarkdownImage.payload, dropped: droppedMarkdownImage.payload, insertedImageOrder });
 
   await markdownEditor.getByRole('button', { name: '预览', exact: true }).click();
   await markdownEditor.locator('[aria-label="Markdown 预览"]').waitFor({ state: 'visible' });
