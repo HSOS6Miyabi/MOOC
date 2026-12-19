@@ -343,7 +343,8 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
 ('$vtt','$teacherId','structured-fixture.vtt','structured-fixture-$suffix.vtt','text/vtt',1);
 "@ | Out-Null
     $m1 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown='## Intro';html='<script>do not trust</script>'}
-    $m2 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown='Conclusion'}
+    $imageMarkup = 'Conclusion ![Diagram](https://images.example.invalid/diagram.png)'
+    $m2 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown=$imageMarkup}
     $bv = @{id=[guid]::NewGuid().ToString();kind='video';asset_id=$assetId;subtitle_asset_id=$vtt}
     $bd = @{id=[guid]::NewGuid().ToString();kind='document';asset_id=$zip}
     $bc = @{id=[guid]::NewGuid().ToString();kind='code';language='java';entrypoint='src/Main.java';files=@(
@@ -359,6 +360,10 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     $got = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
     Assert-True ((@($got.blocks | ForEach-Object {$_.id}) -join ',') -eq (@($blocks | ForEach-Object {$_.id}) -join ',')) 'block IDs and order round trip'
     Assert-True ($got.blocks[0].html.Contains('<h2>Intro</h2>') -and -not $got.blocks[0].html.Contains('do not trust')) 'Markdown HTML is server-derived'
+    Assert-True ($got.blocks[4].html.Contains('src="https://images.example.invalid/diagram.png"')) 'explicit course Markdown can store/render a safe HTTPS image without a server fetch'
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Legacy ordinary course Markdown';kind='content';body_markdown=$imageMarkup}) 200 'legacy ordinary course Markdown uses the same explicit site scope'
+    $insecure = @{id=$m2.id;kind='markdown';markdown='![Diagram](http://images.example.invalid/diagram.png)'}
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Disallowed HTTP image';blocks=@($insecure)}) 400 'ordinary course scope still rejects insecure HTTP images'
     Assert-True ($got.blocks[2].files[1].content -eq 'unchanged second file' -and $got.kind -eq 'content') 'source remains text and legacy mixed content is derived'
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Code only';blocks=@($bc)}) 200 'code-only needs no old body or attachment'
     $urlBlock=@{id=[guid]::NewGuid().ToString();kind='video';url='https://example.invalid/training.mp4'}
@@ -405,6 +410,8 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     $resourceCollection = Invoke-Api -Method POST -Path '/api/v1/collections' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ kind = 'resource'; name = "Learning Test Resources $suffix"; description = 'Synthetic hierarchical resources' }
     Assert-Status $resourceCollection 200 'teacher creates a resource collection'
     $resourceCollectionId = [string]$resourceCollection.Json.id
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Resource is internal only';blocks=@($m2)}) 400 'the same HTTPS image is not authorized in the resource collection'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Legacy resource is internal only';kind='content';body_markdown=$imageMarkup}) 400 'the legacy resource route enforces the same internal-only policy'
     $resourceItem = Invoke-Api -Method POST -Path "/api/v1/collections/$resourceCollectionId/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{
         title = 'Hierarchical resource'
         kind = 'content'

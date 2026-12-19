@@ -306,11 +306,14 @@ impl Blocks {
     }
 }
 
-pub(crate) fn render_read(blocks: &mut Value) {
+pub(crate) fn render_read(blocks: &mut Value, ordinary_course: bool) {
     if let Some(blocks) = blocks.as_array_mut() {
         for block in blocks {
             if block["kind"] == "markdown" {
-                let html = crate::content::render(block["markdown"].as_str().unwrap_or(""));
+                let html = crate::course_image_urls::render(
+                    block["markdown"].as_str().unwrap_or(""),
+                    ordinary_course,
+                );
                 block["html"] = json!(html);
             }
         }
@@ -351,7 +354,7 @@ mod tests {
         assert_eq!(bridge.kind, "content");
         assert_eq!(bridge.asset, Some(Uuid::from_u128(10)));
         assert_eq!(bridge.markdown, "## Heading\n\nSecond section");
-        render_read(&mut result.value);
+        render_read(&mut result.value, false);
         assert!(
             result.value[2]["html"]
                 .as_str()

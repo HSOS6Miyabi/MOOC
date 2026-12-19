@@ -1,5 +1,5 @@
 use crate::{
-    App, auth, learning_blocks,
+    App, auth, course_image_urls, learning_blocks,
     domain::{Result, bad, forbidden, required},
 };
 use axum::{
@@ -223,10 +223,11 @@ async fn revisions(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
+    let ordinary_course = allows_external_course_images(&app.db, collection).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(r) FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$1 AND i.id=$2 AND i.purged_at IS NULL ORDER BY r.revision DESC").bind(collection).bind(item).fetch_all(&app.db).await?;
     let rows = rows.into_iter().map(|mut row| {
         if let Some(blocks) = row["snapshot"].get_mut("blocks") {
-            learning_blocks::render_read(blocks);
+            learning_blocks::render_read(blocks, ordinary_course);
         }
         row
     }).collect::<Vec<_>>();
@@ -260,6 +261,7 @@ async fn items(
     let user = auth::current(&app, &headers).await?;
     read(&app, &user, id, context.class_id).await?;
     let trash = context.include_deleted.unwrap_or(false) && manage(&app, &user, id).await.is_ok();
+    let ordinary_course = allows_external_course_images(&app.db, id).await?;
     let rows: Vec<Value> = if let Some(item) = context.item_id {
         sqlx::query_scalar(
             "SELECT to_jsonb(i) FROM items i WHERE collection_id=$1 AND purged_at IS NULL AND (NOT deleted OR $2) AND id=$3",
@@ -281,8 +283,14 @@ async fn items(
     let rows: Vec<Value> = rows
         .into_iter()
         .map(|mut row| {
-            row["body_html"] = Value::String(render(row["body_markdown"].as_str().unwrap_or("")));
-            if let Some(blocks) = row.get_mut("blocks") { learning_blocks::render_read(blocks); }
+            let ordinary_markdown = ordinary_course && row["kind"] == "content";
+            row["body_html"] = Value::String(course_image_urls::render(
+                row["body_markdown"].as_str().unwrap_or(""),
+                ordinary_markdown,
+            ));
+            if let Some(blocks) = row.get_mut("blocks") {
+                learning_blocks::render_read(blocks, ordinary_course);
+            }
             row
         })
         .collect();
@@ -290,18 +298,19 @@ async fn items(
 }
 
 pub fn render(markdown: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser, html};
-    let parser = Parser::new_ext(
-        markdown,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+    course_image_urls::render(markdown, false)
+}
+
+async fn allows_external_course_images<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    collection: Uuid,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND kind='course' AND purged_at IS NULL)",
     )
-    .map(|event| match event {
-        Event::Html(v) | Event::InlineHtml(v) => Event::Text(v),
-        event => event,
-    });
-    let mut out = String::new();
-    html::push_html(&mut out, parser);
-    ammonia::clean(&out)
+    .bind(collection)
+    .fetch_one(executor)
+    .await?)
 }
 
 pub(crate) async fn validate_images_on<'e>(
@@ -310,17 +319,34 @@ pub(crate) async fn validate_images_on<'e>(
     collection: Uuid,
     body: &Value,
 ) -> Result<Vec<Uuid>> {
-    use pulldown_cmark::{Event, Parser, Tag};
+    // Bulk teaching, generic editors and other reused entry points remain internal-only.
+    validate_images_with_policy(executor, user, collection, body, false).await
+}
+
+async fn validate_images_with_policy<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    user: &auth::User,
+    collection: Uuid,
+    body: &Value,
+    ordinary_course: bool,
+) -> Result<Vec<Uuid>> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
     let mut images = Vec::new();
     let mut seen = BTreeSet::new();
-    for event in Parser::new(body["body_markdown"].as_str().unwrap_or("")) {
+    let markdown = body["body_markdown"].as_str().unwrap_or("");
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(markdown, options) {
         if let Event::Start(Tag::Image { dest_url, .. }) = event {
-            let id = dest_url
-                .strip_prefix("/api/v1/assets/")
-                .and_then(|s| s.parse::<Uuid>().ok())
-                .ok_or(bad("正文图片必须先上传到本站"))?;
-            if seen.insert(id) {
-                images.push(id);
+            if let Some(id) = course_image_urls::internal_image_id(&dest_url) {
+                if seen.insert(id) {
+                    images.push(id);
+                }
+            } else if !ordinary_course || course_image_urls::external_image_url(&dest_url).is_none() {
+                return Err(bad(if ordinary_course {
+                    "普通课程正文只支持本站图片或安全的 HTTPS 图片链接"
+                } else {
+                    "正文图片必须先上传到本站"
+                }));
             }
         }
     }
@@ -485,10 +511,16 @@ async fn prepare_item_write(
         let bridge = blocks.bridge(&media);
         let mut images = std::collections::BTreeSet::new();
         if let Some(entries) = blocks.value.as_array() {
+            let ordinary_course = if entries.iter().any(|block| block["kind"] == "markdown") {
+                allows_external_course_images(&mut *conn, collection).await?
+            } else {
+                false
+            };
             for block in entries {
                 if let Some(markdown) = block.get("markdown") {
-                    images.extend(validate_images_on(&mut *conn, user, collection,
-                        &json!({"body_markdown": markdown})).await?);
+                    images.extend(validate_images_with_policy(
+                        &mut *conn, user, collection, &json!({"body_markdown": markdown}), ordinary_course,
+                    ).await?);
                 }
             }
         }
@@ -517,7 +549,9 @@ async fn prepare_item_write(
         });
     }
     let (asset, subtitle) = validate_item_on(conn, user, collection, incoming).await?;
-    let images = validate_images_on(&mut *conn, user, collection, incoming).await?;
+    let ordinary_markdown = incoming["kind"] == "content"
+        && allows_external_course_images(&mut *conn, collection).await?;
+    let images = validate_images_with_policy(&mut *conn, user, collection, incoming, ordinary_markdown).await?;
     Ok(ItemWrite {
         kind: required(incoming, "kind")?.to_owned(), asset, subtitle,
         markdown: incoming["body_markdown"].as_str().unwrap_or("").to_owned(), blocks: None, images,
