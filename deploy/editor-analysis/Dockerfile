@@ -22,7 +22,7 @@ FROM base AS ktbuild
 COPY --from=j25 /opt/java/openjdk /opt/jdk25
 COPY --from=runtime /runtime-lock.json ./
 COPY analysis-artifacts.json fetch_kotlin.py KotlinHints.kt KotlinSemanticTokens.kt ./
-RUN python fetch_kotlin.py /opt/kt /srv/editor && CP="$(find /opt/kt/analysis -name '*.jar' | sort | paste -sd : -)" && /opt/jdk25/bin/java -cp '/opt/kt/compiler/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp "$CP" -d /opt/kt/hints.jar KotlinHints.kt KotlinSemanticTokens.kt
+RUN --mount=type=secret,id=sc_kotlin_compiler python fetch_kotlin.py /opt/kt /srv/editor && CP="$(find /opt/kt/analysis -name '*.jar' | sort | paste -sd : -)" && /opt/jdk25/bin/java -cp '/opt/kt/compiler/*' org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 21 -cp "$CP" -d /opt/kt/hints.jar KotlinHints.kt KotlinSemanticTokens.kt
 FROM base AS javasources
 COPY --from=runtime /runtime-lock.json ./
 COPY fetch_jdk_sources.py ./

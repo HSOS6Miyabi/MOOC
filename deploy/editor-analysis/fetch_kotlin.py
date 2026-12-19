@@ -11,7 +11,13 @@ libs=root/"analysis";libs.mkdir()
 for asset in json.loads((directory/"analysis-artifacts.json").read_text()):
  fetch(asset["url"],asset["sha256"],libs/asset["file"])
 compiler=json.loads((directory/"runtime-lock.json").read_text())["kotlin"];archive=root/"kt.zip"
-fetch(compiler["source"],compiler["sha256"],archive)
+cache=Path("/run/secrets/sc_kotlin_compiler")
+if cache.is_file():
+ with cache.open("rb") as f:actual=hashlib.file_digest(f,"sha256").hexdigest()
+ if actual!=compiler["sha256"]:raise RuntimeError("Unexpected artifact SHA256: Kotlin compiler input")
+ shutil.copyfile(cache,archive)
+else:
+ fetch(compiler["source"],compiler["sha256"],archive)
 with zipfile.ZipFile(archive) as z:
  target=root/"compiler";target.mkdir()
  for entry in z.infolist():
