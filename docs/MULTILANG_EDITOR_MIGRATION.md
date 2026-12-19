@@ -22,7 +22,7 @@ docker buildx build --platform linux/amd64 --target gateway --build-context runt
 docker buildx build --platform linux/amd64 --target worker --build-context runtime=deploy/windows-judge -t smartcourse/editor-worker:candidate --load deploy/editor-analysis
 ```
 部署需在**实际**最终镜像上重新测试后登记内部仓库 digest。Compose 模板 deploy/compose.editor.yaml 叠加既有项目。设置 SC_LSP_GATEWAY_IMAGE、SC_LSP_WORKER_IMAGE（不可变摘要）、SC_LSP_ORIGINS（精确 origin）、SC_LSP_WORKER_SECRET（仅网关/分析容器）；SMARTCOURSE_INTERNAL_API 是内网 API，LSP_WORKERS 为固定可信槽地址，应用侧开关 SMARTCOURSE_EDITOR_ENABLED。Caddy/Nginx 只把同源 /editor-ws/* 转 gateway:8081；worker 8082 不发布，不给工作容器站点 Cookie、数据库、宿主 socket 或公网。tmpfs/no-new-privileges/cap_drop/内存和 PID 限额不可去除。
- 
+
 ## 4. 预检、上线顺序
 1. 先核实当前站点受控发布入口/权限和正在运行的版本、schema 与镜像。验证存储/内存保留；池基线 JUDGE_BASE_VMS=4、二忙扩 JUDGE_SCALE_AT=2，最大 JUDGE_MAX_VMS=6 只是上限，48GiB 并不保证六台，同时对齐后端 worker 并发。
 2. 独立 KVM + 独立可信 Windows 基盘验证 Java 旧题回归、Java25/Kotlin/Python stdio、Java/Kotlin JUnit 成功/部分/编译错/超时；普通任务后在下一客体确认没有前一任务文件，故障 reset 不再出租；确认 30 份并发的等待/耗时，核对 busy/warming/resetting。测试必须通过真实宿主池/VM，并核对资源边界及评分完整性。

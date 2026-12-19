@@ -12,7 +12,7 @@
 | 考试式实验页 | Playwright Chromium desktop / mobile 混合实验，一次一大题；最多一台活动编辑器，三道代码题内容不串，回题小题及草稿保留，光标精确回到原文件原位置继续插入；移动题号收纳/展开、最后的非浮动交卷按钮 | 截图是合成课程；不代表真实移动设备各种输入法 |
 | 镜像 | 本次早期非发布 Linux/amd64 gateway manifest sha256:32ed53de68d5bb21d9a7e14189d91fbe56a857ac5255c2b4206dd26bc3d8ad5d；早期 worker manifest sha256:f2dda48c811b05c861052c404ee6a7e5380e77d150c5b2b3e7ae4ae2cee0992d | 两者均未发布；早期 worker 不含新增 Kotlin 实现，不能当成最终发行摘要。完整应用镜像在本地 Docker 空间不足而失败；仅清理本次资产，未全局 prune |
 | 生产 | 只读确认原 Java21 runtime；当前 SSH 身份无 Docker/socket 权限且非交互 sudo 不允许 | 未升级，也未替换生产基盘、数据库或服务。无可发布最终镜像摘要 |
- 
+
 ## 截图指纹
 - [desktop-lab.png](desktop-lab.png) — 27307 B; SHA-256 `bbad18ea9e4433476238903d24fa722e88dd0b08ca00ad80bfc12f3663534cd9`
 - [mobile-lab-sheet.png](mobile-lab-sheet.png) — 20234 B; SHA-256 `fdacf4504182d423a7c8c540853d678e39eadb99832f2e448ab0a2290bd3c007`
