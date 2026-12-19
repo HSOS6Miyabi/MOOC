@@ -27,7 +27,12 @@ const fixturePlugin={
  },
  transform(source,id){
   if(portable(path.relative(root,id))==='tests/code_editor_mock.tsx')
-   return source+"\nwindow.__setTestMonacoTheme=async theme=>(await import('monaco-editor/esm/vs/editor/editor.api')).editor.setTheme(theme);\n";
+   return source+`
+window.__setTestMonacoTheme=async theme=>(await import('monaco-editor/esm/vs/editor/editor.api')).editor.setTheme(theme);
+window.__testEditorText=async mobile=>mobile?
+ (await import('@codemirror/view')).EditorView.findFromDOM(document.querySelector('.cm-editor')).state.doc.toString():
+ (await import('monaco-editor/esm/vs/editor/editor.api')).editor.getModels()[0].getValue();
+`;
  }
 };
 const tailCode='public class Solution {\n    public int twoSum(int[] nums, int target) {\n'+
@@ -120,12 +125,19 @@ async function navigation(page,input,editor,mobile,variant){
  assert.equal(page.url(),url);
  await page.keyboard.press('Control+z');
  await hasEditorText(editor,mobile,variant.file.endsWith('.py')?'def solve':variant.file.endsWith('.kt')?'fun main':'class Solution');
+ const original=await page.evaluate(mobile=>window.__testEditorText(mobile),mobile);
  await page.keyboard.press('Control+End');
  await page.keyboard.type('undo_probe_X');
+ const beforeDelete=editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'undo_probe_X'});
+ const waitModel=suffix=>page.waitForFunction(async ({mobile,expected})=>(await window.__testEditorText(mobile))===expected,
+  {mobile,expected:original+suffix});
+ await waitModel('undo_probe_X');
+ await beforeDelete.first().waitFor();
  await page.keyboard.press('Backspace');
+ await waitModel('undo_probe_');
+ // Monaco renders on a later frame; the shorter marker matches both DOM states.
+ await beforeDelete.first().waitFor({state:'hidden'});
  await hasEditorText(editor,mobile,'undo_probe_');
- assert.equal(await editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'undo_probe_X'}).count(),0,
-  'plain Backspace still deletes a real character');
  const outside=page.locator('body').getByTestId('outside-editor');
  await page.evaluate(()=>{
   const button=document.createElement('button');button.type='button';button.textContent='Outside editor';
