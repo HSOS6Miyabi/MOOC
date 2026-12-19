@@ -18,6 +18,10 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/classes/{class}/insights", get(overview))
         .route(
+            "/classes/{class}/insights/events",
+            get(crate::workspace_events::learning_insight_events),
+        )
+        .route(
             "/classes/{class}/insights/rules",
             get(read_rules).patch(save_rules),
         )
@@ -435,7 +439,7 @@ async fn manual_scan(
     Ok(Json(json!({"created":scan(&app,class,false).await?})))
 }
 
-async fn overview(
+pub(crate) async fn overview(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(class): Path<Uuid>,
