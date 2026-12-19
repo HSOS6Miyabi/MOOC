@@ -177,7 +177,7 @@ async (sourcePage, capture = async () => {}) => {
   const dropMarker = richEditor.getByText('Markdown source mode marker', { exact: true });
   const dispatchMarkdownImage = async (kind, name) => {
     const target = kind === 'paste' ? richEditor : dropMarker;
-    if (kind === 'drop') await target.scrollIntoViewIfNeeded();
+    if (kind === 'drop') await target.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
     const [response] = await Promise.all([
       teacher.waitForResponse(response =>
         response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets'),
@@ -191,24 +191,36 @@ async (sourcePage, capture = async () => {}) => {
           element.dispatchEvent(new ClipboardEvent('paste', { ...options, clipboardData: transfer }));
           return;
         }
-        // Aim at the marker's real final caret without splitting the text checked in preview.
-        const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
-        if (!text) throw new Error('Markdown drop marker has no text');
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const bounds = range.getBoundingClientRect();
-        const y = Math.round(bounds.top + bounds.height / 2);
-        for (const inset of [1, 2, 3]) {
-          const x = Math.ceil(bounds.right) - inset;
-          const hit = document.elementFromPoint(x, y);
-          const caret = document.caretRangeFromPoint?.(x, y);
-          const position = caret ? null : document.caretPositionFromPoint?.(x, y);
-          if (!hit || !element.contains(hit) || (caret?.startContainer ?? position?.offsetNode) !== text ||
-              (caret?.startOffset ?? position?.offset) !== text.length) continue;
-          for (const type of ['dragover', 'drop']) {
-            hit.dispatchEvent(new DragEvent(type, { ...options, dataTransfer: transfer, clientX: x, clientY: y }));
+        // Use the last visual line, not the full text's union rectangle: the marker can wrap.
+        const editable = element.closest('[contenteditable="true"]');
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let tail, next;
+        while ((next = walker.nextNode())) if (next.length) tail = next;
+        if (!editable || !tail) throw new Error('Markdown drop marker has no editable text');
+        const end = document.createRange();
+        end.setStart(tail, tail.length);
+        end.collapse(true);
+        const lastGlyph = document.createRange();
+        lastGlyph.setStart(tail, tail.length - 1);
+        lastGlyph.setEnd(tail, tail.length);
+        const boxes = [...end.getClientRects(), ...lastGlyph.getClientRects()].filter(rect => rect.height > 0);
+        for (const bounds of boxes) {
+          const baseX = Math.round(bounds.right);
+          const baseY = Math.round(bounds.top + bounds.height / 2);
+          for (const dy of [0, -2, 2]) for (const dx of [0, -1, 1, -2, 2, -3, 3, -4, 4]) {
+            const x = baseX + dx, y = baseY + dy;
+            const hit = document.elementFromPoint(x, y);
+            const caret = document.caretRangeFromPoint?.(x, y);
+            const position = caret ? null : document.caretPositionFromPoint?.(x, y);
+            // The browser may hit the list item beside the inline span. It must still
+            // resolve to the exact marker end inside this editable, not the next block.
+            if (!hit || !editable.contains(hit) || (caret?.startContainer ?? position?.offsetNode) !== tail ||
+                (caret?.startOffset ?? position?.offset) !== tail.length) continue;
+            for (const type of ['dragover', 'drop']) {
+              hit.dispatchEvent(new DragEvent(type, { ...options, dataTransfer: transfer, clientX: x, clientY: y }));
+            }
+            return;
           }
-          return;
         }
         throw new Error('Markdown drop did not hit the visible marker end caret');
       }, { kind, name, base64: markdownImageBase64 })
