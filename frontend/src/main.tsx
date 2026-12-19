@@ -259,10 +259,20 @@ function App(){
   const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
   let channel:BroadcastChannel|null=null;
   try{channel=new BroadcastChannel('smartcourse-access-mode');channel.onmessage=change;}catch{}
+  const notifyAccess=(detail:{connected:boolean;accessMode?:'normal'|'exam';requiredExamId?:string|null})=>{
+   window.dispatchEvent(new CustomEvent('smartcourse-access-updated',{detail}));
+  };
   const unsubscribe=subscribeAccessEvents(raw=>{
-   try{const state=JSON.parse(raw);if(typeof state?.required_exam_id==='string'){enterRestrictedMode(state.required_exam_id);setError('');}}catch{}
+   try{
+    const state=JSON.parse(raw);
+    if(state?.access_mode==='normal'||state?.access_mode==='exam'){
+     const requiredExamId=typeof state.required_exam_id==='string'?state.required_exam_id:null;
+     if(requiredExamId){enterRestrictedMode(requiredExamId);setError('');}
+     notifyAccess({connected:true,accessMode:state.access_mode,requiredExamId});
+    }
+   }catch{}
    change();
-  },change);
+  },change,()=>notifyAccess({connected:false}));
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
   return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
  },[user?.id,mfaPending]);

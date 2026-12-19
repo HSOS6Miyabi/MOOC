@@ -1,9 +1,9 @@
 /** Subscribe to authenticated access changes without polling /me. */
-export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void) {
+export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void) {
   if(typeof EventSource==='undefined')return ()=>{};
   const delays=[350,1000,2500,5000,8000];
   let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
-  let failures=0,stopped=false,suspended=false;
+  let failures=0,stopped=false,suspended=false,notifiedDisconnected=false;
   const drop=()=>{
     window.clearTimeout(retry);retry=undefined;
     window.clearTimeout(handshake);handshake=undefined;
@@ -18,7 +18,11 @@ export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:
     window.removeEventListener('pageshow',show);
     document.removeEventListener('visibilitychange',visible);
   };
+  const notifyDisconnected=()=>{
+    if(!notifiedDisconnected){notifiedDisconnected=true;onDisconnected?.();}
+  };
   const reconnect=()=>{
+    notifyDisconnected();
     drop();
     if(stopped||suspended||navigator.onLine===false||failures>=delays.length)return;
     retry=window.setTimeout(connect,delays[failures++]);
@@ -34,17 +38,17 @@ export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:
     current.addEventListener('access',event=>{
       if(source!==current||stopped)return;
       window.clearTimeout(handshake);handshake=undefined;
-      failures=0;
+      failures=0;notifiedDisconnected=false;
       onAccess((event as MessageEvent<string>).data);
     });
     current.addEventListener('session',()=>{
       if(source!==current||stopped)return;
-      stop();onSessionEnd();
+      notifyDisconnected();stop();onSessionEnd();
     });
     current.addEventListener('error',()=>{if(source===current&&!stopped)reconnect();});
   }
   function online(){if(stopped||suspended||source)return;drop();failures=0;connect();}
-  function offline(){drop();}
+  function offline(){drop();notifyDisconnected();}
   function hide(event:PageTransitionEvent){
     if(event.persisted){suspended=true;drop();}
     else stop();
