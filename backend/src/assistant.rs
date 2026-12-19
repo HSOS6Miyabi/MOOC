@@ -651,6 +651,8 @@ async fn process_message(
     // Do not cancel the initial COMMIT: its outcome must be observable before
     // trying to settle this exact pending row from another DB connection.
     tx.commit().await?;
+    let usage_context =
+        crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses);
     let completed = while_receiver_open(events.as_ref(), async {
         let message_id = Uuid::new_v4();
         if let Some(stream) = &live {
@@ -669,7 +671,7 @@ async fn process_message(
             &app,
             request_id,
             crate::ai_management::scoped(
-                crate::ai_management::Context::new("assistant", Some(user.id), Some(class), courses),
+                usage_context.clone(),
                 tutor(
                     &app,
                     &previous,
@@ -779,7 +781,23 @@ async fn process_message(
             // Dropping the work drops retrieval/chat HTTP, forwarding and the
             // pending heartbeat. A terminal result already committed wins.
             drop(permit);
-            settle_disconnected_request(&app, request_id).await;
+            use crate::ai_management::AssistantUsageCancellation;
+            let reason = if *app.assistant_shutdown.borrow() {
+                AssistantUsageCancellation::Shutdown
+            } else {
+                AssistantUsageCancellation::Disconnected
+            };
+            let (_, usage) = tokio::join!(
+                settle_disconnected_request(&app, request_id),
+                crate::ai_management::settle_cancelled_assistant_usage(
+                    &app,
+                    &usage_context,
+                    reason
+                ),
+            );
+            if let Err(error) = usage {
+                tracing::warn!(%request_id, status = %error.0, "cancelled assistant usage settlement deferred");
+            }
             Err(stream_disconnected())
         }
     }
