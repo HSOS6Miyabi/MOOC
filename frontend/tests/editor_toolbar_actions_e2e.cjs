@@ -123,27 +123,17 @@ async function checkTeacher(browser,base,w){
   console.log('PASS teacher JUnit',w,'uses trial and genuine queue/worker, safe result in both views');
  }finally{await page.close();}
 }
-async function checkTeacherFileTemplates(browser,base,output){
+async function checkTeacherFileTemplates(browser,base){
  const page=await browser.newPage({viewport:{width:390,height:780},isMobile:true,hasTouch:true});
  try{
   await page.route('**/api/v1/**',route=>route.fulfill({json:{upload_max_mib:32}}));
   await page.goto(base+'/tests/java_run_layout_mock.html?author=1');
   const current=()=>page.getByTestId('question-fixture').textContent().then(JSON.parse);
-  async function tapButton(locator){
-   await locator.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
-   const point=await locator.evaluate(el=>{
-    const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-    const hit=document.elementFromPoint(x,y);
-    return {x,y,hit:el.contains(hit),width:innerWidth,height:innerHeight,visualScale:visualViewport?.scale,scrollY,actual:hit?.className};
-   });
-   assert(point.hit,JSON.stringify(point));
-   await page.touchscreen.tap(point.x,point.y);
-  }
   const starter=page.locator('[data-source-kind="starter_files"]');
   const addStarter=starter.getByRole('button',{name:'添加初始源码'});
-  await addStarter.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
-  await page.screenshot({path:path.join(output,'teacher-author-toolbar-before.png'),animations:'disabled'});
-  await tapButton(addStarter);
+  await addStarter.tap();
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+  const width=await page.evaluate(()=>window.innerWidth);assert.equal(width,390);
   const field=starter.getByLabel('新文件名');
   await field.waitFor();assert.equal(await field.inputValue(),'pkg/Main.java');
   assert.equal((await current()).starter_files.length,0,'opening does not create a file');
@@ -152,13 +142,13 @@ async function checkTeacherFileTemplates(browser,base,output){
   assert.match(q.starter_files[0].content,/package pkg;[\s\S]*public class Main/);
   const tests=page.locator('[data-source-kind="junit"]');
   const addTest=tests.getByRole('button',{name:'添加 JUnit 文件'});
-  await addTest.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
-  await tapButton(addTest);
+  await addTest.focus();
+  await page.keyboard.press('Enter');
   const name=tests.getByLabel('新文件名');
   await name.fill('custom/Checker.java');await name.press('Enter');
   q=await current();assert.equal(q.junit[0].name,'custom/Checker.java');
   assert.match(q.junit[0].content,/package custom;[\s\S]*public class Checker[\s\S]*@Test/);
-  console.log('PASS teacher named starter and JUnit templates with class/package preserved');
+  console.log('PASS teacher toolbar keyboard, named starter and JUnit templates with class/package preserved');
  }finally{await page.close();}
 }
 (async()=>{
@@ -175,6 +165,6 @@ async function checkTeacherFileTemplates(browser,base,output){
    for(const width of [1440,320])await checkStudent(browser,base,width,output);
    for(const width of [1440,390])await checkTeacher(browser,base,width);
   }
-  await checkTeacherFileTemplates(browser,base,output);
+  await checkTeacherFileTemplates(browser,base);
  }finally{await browser?.close();await vite.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -21,7 +21,7 @@ function QuestionEditorFixture(){
   entrypoint:'pkg.Main',judge_mode:'junit',jdk_target:21,starter_files:[],dependencies:[],junit:[],junit_classes:[],junit_weights:{}});
  return <main style={{maxWidth:1000,margin:'16px auto',padding:'0 12px'}}>
   <QueryClientProvider client={query}><Suspense><QuestionEditor value={question} onChange={setQuestion} onRemove={()=>{}}/></Suspense></QueryClientProvider>
-  <pre data-testid="question-fixture">{JSON.stringify(question)}</pre>
+  <pre hidden data-testid="question-fixture">{JSON.stringify(question)}</pre>
  </main>;
 }
 createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('author')?<QuestionEditorFixture/>:<RunReviewFixture/>);
