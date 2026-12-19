@@ -6,13 +6,28 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
 
 (async()=>{
  const origin=process.env.MAINTENANCE_TEST_ORIGIN,service=process.env.MAINTENANCE_TEST_SERVICE;
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});
  const output=path.join('tests','.local','backup-restore-validation','integrated-ui');
  fs.mkdirSync(output,{recursive:true});
  try{
   const context=await browser.newContext({viewport:{width:1440,height:900}});
   await context.addCookies([{name:'smartcourse_session',value:process.env.MAINTENANCE_TEST_SESSION,url:origin,httpOnly:true,sameSite:'Lax'}]);
-  const page=await context.newPage(),errors=[];
+  const page=await context.newPage(),errors=[],mainCalls=[];
+  const eventPath='/api/v1/admin/maintenance/events';
+  const stateRoute=url=>url.origin===origin&&url.pathname==='/api/v1/admin/maintenance/state';
+  const stateReads=()=>mainCalls.filter(r=>r.method()==='GET'&&stateRoute(new URL(r.url()))).length;
+  page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/v1/admin/maintenance/'))mainCalls.push(r);});
+  // Bind the real EventSource to the isolated service; capture its instance only for fault injection.
+  await page.addInitScript(expectedPath=>{
+   const Native=window.EventSource;
+   window.fixtureMaintenanceStreams=[];
+   window.EventSource=class extends Native{
+    constructor(...args){super(...args);if(new URL(this.url).pathname===expectedPath)window.fixtureMaintenanceStreams.push(this);}
+   };
+  },eventPath);
+  const live=()=>page.waitForFunction(()=>window.fixtureMaintenanceStreams.at(-1)?.readyState===EventSource.OPEN);
+  const stateSent=()=>page.waitForResponse(r=>stateRoute(new URL(r.url()))&&r.status()===200);
+  await page.clock.install();
   page.on('pageerror',()=>{void page.screenshot({path:path.join(output,'page-error.jpg'),type:'jpeg',quality:80,fullPage:true}).catch(()=>{});});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>void d.accept());
@@ -21,8 +36,7 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   await page.getByRole('tab',{name:'备份与恢复',exact:true}).click();
   await page.getByText('维护服务已连接',{exact:true}).waitFor();
   await page.getByRole('region',{name:'备份历史表'}).waitFor();
-  const mainCalls=[];
-  page.on('request',r=>{if(r.url().includes('/maintenance'))mainCalls.push(r);});
+  await live();
   const separate=await browser.newContext({httpCredentials:{username:'maintenance',password:process.env.MAINTENANCE_TEST_PASSWORD}});
   const consolePage=await separate.newPage();
   consolePage.on('pageerror',e=>errors.push(e.message));
@@ -31,14 +45,35 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   await consolePage.getByText('服务已连接',{exact:true}).waitFor();
 
   const enabled=page.getByRole('checkbox',{name:'启用定时数据库备份',exact:true});
-  await enabled.check();
-  await page.getByLabel('执行周期',{exact:true}).selectOption('weekly');
-  await page.getByLabel('执行日期',{exact:true}).selectOption('4');
-  await page.getByLabel('执行时间',{exact:true}).fill('04:45');
-  await page.getByLabel('时区',{exact:true}).fill('Asia/Tokyo');
-  await page.waitForResponse(r=>r.url().includes('/admin/maintenance/state?')&&r.status()===200);
+  const editSchedule=async()=>{
+   await enabled.check();
+   await page.getByLabel('执行周期',{exact:true}).selectOption('weekly');
+   await page.getByLabel('执行日期',{exact:true}).selectOption('4');
+   await page.getByLabel('执行时间',{exact:true}).fill('04:45');
+   await page.getByLabel('时区',{exact:true}).fill('Asia/Tokyo');
+  };
+  async function changeOnConsole(time){
+   await consolePage.locator('#schedule-time').fill(time);
+   const published=consolePage.waitForResponse(r=>r.url()===service+'/api/schedule'&&r.request().method()==='POST');
+   await consolePage.locator('#save-schedule').click();
+   const result=await published;
+   assert.equal(result.status(),200);
+   assert.equal((await result.json()).time,time);
+  }
+  await editSchedule();
+  const externalRefresh=stateSent();
+  await changeOnConsole('05:20');
+  await externalRefresh;
+  await page.getByText(/其他管理员已修改计划/).waitFor();
   assert.equal(await page.getByLabel('执行时间',{exact:true}).inputValue(),'04:45');
   assert.equal(await enabled.isChecked(),true);
+  assert.equal(await page.getByRole('button',{name:'保存备份计划',exact:true}).isDisabled(),true);
+  const steadyReads=stateReads();
+  await page.clock.fastForward(15000);
+  assert.equal(stateReads(),steadyReads,'healthy idle SSE must not cause timed state reads');
+  await page.getByRole('button',{name:'恢复已保存计划',exact:true}).click();
+  assert.equal(await page.getByLabel('执行时间',{exact:true}).inputValue(),'05:20');
+  await editSchedule();
   await page.getByRole('button',{name:'保存备份计划',exact:true}).click();
   await page.getByText('定时备份计划已保存。',{exact:true}).waitFor();
   await consolePage.waitForFunction(()=>document.querySelector('#schedule-time').value==='04:45');
@@ -86,16 +121,37 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
   await page.getByRole('button',{name:'立即备份数据库',exact:true}).click();
   await page.getByText('数据库备份已提交。',{exact:true}).waitFor();
   await page.getByRole('region',{name:'维护任务表'}).getByRole('row').filter({hasText:'数据库备份'}).first().getByText('已完成',{exact:true}).waitFor({timeout:60000});
-  await page.route('**/api/v1/admin/maintenance/state?*',r=>r.abort());
+  const interruptedReads=stateReads();
+  await page.route(origin+eventPath,r=>r.abort());
+  await page.evaluate(()=>{
+   const source=window.fixtureMaintenanceStreams.at(-1);
+   source.close();
+   source.dispatchEvent(new Event('error')); // end the real socket and block actual reconnect attempts
+  });
+  await page.getByRole('alert').filter({hasText:/实时维护状态连接中断/}).waitFor({timeout:15000});
+  await page.clock.fastForward(15000);
+  assert.equal(stateReads(),interruptedReads,'stream outage must never fall back to state polling');
+  // Keep the existing explicit health-check failure coverage; only a user refresh may read here.
+  await page.route(stateRoute,r=>r.abort());
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.getByText('维护服务连接中断',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'立即备份数据库',exact:true}).isDisabled(),true);
-  await page.unroute('**/api/v1/admin/maintenance/state?*');
+  assert.equal(stateReads(),interruptedReads+1);
+  await page.unroute(stateRoute);
+  await page.unroute(origin+eventPath);
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.getByText('维护服务已连接',{exact:true}).waitFor();
+  await live();
+  const recovered=stateSent();
+  await changeOnConsole('06:25');
+  await recovered;
+  await page.waitForFunction(()=>document.querySelector('input[aria-label="执行时间"]')?.value==='06:25');
+  const recoveredReads=stateReads();
+  await page.clock.fastForward(15000);
+  assert.equal(stateReads(),recoveredReads,'reconnected idle SSE must not poll');
   assert(mainCalls.every(r=>r.url().startsWith(origin+'/api/v1/')));
   assert(mainCalls.every(r=>!r.headers()['x-maintenance-token']));
   assert.deepEqual(errors,[]);
-  console.log('PASS integrated main-site desktop/mobile layout, schedule sync, pending request and online backup, polling and connection failure handling');
+  console.log('PASS integrated main-site desktop/mobile layout, real sidecar push and draft conflicts, pending request, online backup, outage and recovery without polling');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
