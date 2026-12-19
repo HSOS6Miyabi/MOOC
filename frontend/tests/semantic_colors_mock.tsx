@@ -17,7 +17,7 @@ const snippets={
   '  static int twice(int n) { return n + n; }',
   '  public int apply(int amount) {',
   '    int current = value;',
-  '    return current + amount;',
+  '    return current + twice(amount);',
   '  }',
   '}',
  ],
@@ -39,10 +39,12 @@ const snippets={
   '        return self',
   '    def ordinary(self):',
   '        return self.field + 1',
+  'example = total(param=1)',
  ],
  kotlin:[
   'interface Contract {}',
   'annotation class Marker',
+  'typealias Count = Int',
   'enum class Direction { NORTH, SOUTH }',
   'const val LIMIT = 3',
   'fun total(arg: Int): Int {',
@@ -51,6 +53,8 @@ const snippets={
   '}',
   'class Counter(val x: Int) {',
   '  var property = 0;',
+  '  val init = size(n = 1)',
+  '  val transform = { n: Int -> n + 1 }',
   '  fun size(n: Int) = n;',
   '  operator fun plus(other: Counter): Counter = this',
   '  companion object { @JvmStatic fun make() = Counter(0) }',
@@ -66,7 +70,8 @@ const filename=language==='java'?'Counter.java':language==='kotlin'?'Counter.kt'
 const checkRemote=query.get('resolved')==='1'||!!compiled;
 const requests:string[]=[];
 const session={role:'writer',ask:async(_name:string,text:string,_offset:number,op:string)=>{
- if(op==='completion')return [{label:'reviewedSuggestion',detail:'Function (value: number)',documentation:'Example documentation',kind:2}];
+ if(op==='completion')return [{label:'reviewedSuggestion',detail:'Function (value: number)',token:'synthetic-receipt',kind:2}];
+ if(op==='resolve')return {detail:'Function (value: number)',documentation:'Example documentation.'};
  if(op!=='semanticTokens')return undefined;
  requests.push(text);
  if(compiled)return text===compiled.text?compiled.semantic:null;

@@ -6,10 +6,12 @@ export type CodeLanguage='java'|'kotlin'|'python'|'plaintext';
 export const codeRoles=[
  'class','interface','enum','record','type','primitive','type-parameter','annotation','namespace',
  'function','method','static-method','constructor','variable','parameter','field',
- 'property','constant','overloaded-operator',
+ 'property','constant','overloaded-operator','type-alias','named-parameter','label','entity','predefined','global-variable','lambda-delimiter',
 ] as const;
 export type CodeRole=typeof codeRoles[number];
-export type CodeToken={from:number;to:number;role:CodeRole;source:'syntax'|'resolved'};
+type TokenEffect='declaration'|'reference'|'static-field'|'reassigned-parameter'|'implicit-lambda-parameter'|'smart-constant'|'dynamic-call';
+export type CodeToken={from:number;to:number;role:CodeRole;source:'syntax'|'resolved';effects?:TokenEffect[]};
+type Emit=(node:SyntaxNode|null,role:CodeRole,...effects:TokenEffect[])=>void;
 type SyntaxNode=ReturnType<typeof javaLanguage.parser.parse>['topNode'];
 
 const MAX_TOKENS=8000;
@@ -43,14 +45,18 @@ function kthScope(n:SyntaxNode):'property'|'local'|'top'{
  }
  return 'local';
 }
-function javaRole(n:SyntaxNode,emit:(node:SyntaxNode|null,role:CodeRole)=>void){
+function javaRole(n:SyntaxNode,emit:Emit){
  if(n.name==='PrimitiveType'||(n.name==='void'&&n.parent?.name==='MethodDeclaration')){
   // A Java array still has separate element-type, bracket and name nodes.
   emit(n,'primitive');
  }else if(n.name==='TypeParameter'){
   emit(n.getChild('Definition'),'type-parameter');
  }else if(n.name==='MethodDeclaration'){
-  emit(n.getChild('Definition'),modifiers(n,'static')?'static-method':'method');
+  emit(n.getChild('Definition'),modifiers(n,'static')?'static-method':'method','declaration');
+ }else if(n.name==='MethodName'&&n.parent?.name==='MethodInvocation'){
+  emit(n.getChild('Identifier'),'method','reference');
+ }else if(n.name==='Label'&&(n.parent?.name==='LabeledStatement'||n.parent?.name==='BreakStatement'||n.parent?.name==='ContinueStatement')){
+  emit(n,'label');
  }else if(n.name==='VariableDeclarator'){
   const owner=n.parent;
   if(!owner)return;
@@ -59,15 +65,15 @@ function javaRole(n:SyntaxNode,emit:(node:SyntaxNode|null,role:CodeRole)=>void){
    const init=n.lastChild;
    const proven=!!(init&&javaLiteral.has(init.name)&&owner.getChild('PrimitiveType')&&
     (owner.name==='ConstantDeclaration'||modifiers(owner,'final')));
-   emit(n.getChild('Definition'),proven?'constant':owner.name==='LocalVariableDeclaration'?'variable':'field');
+   emit(n.getChild('Definition'),proven?'constant':owner.name==='LocalVariableDeclaration'?'variable':'field',...(owner.name==='FieldDeclaration'&&modifiers(owner,'static')?['static-field' as const]:[]));
   }
  }else if(n.name==='TypeName'){
   emit(n,'type');
  }else if(declarationKind[n.name]){
-  emit(n.getChild('Definition')??(n.name==='AnnotationTypeDeclaration'?n.getChild('Identifier'):null),declarationKind[n.name]);
+  emit(n.getChild('Definition')??(n.name==='AnnotationTypeDeclaration'?n.getChild('Identifier'):null),declarationKind[n.name],...(declarationKind[n.name]==='constructor'?['declaration' as const]:[]));
  }
 }
-function pythonRole(n:SyntaxNode,source:string,finalImportEnd:number,emit:(node:SyntaxNode|null,role:CodeRole)=>void){
+function pythonRole(n:SyntaxNode,source:string,finalImportEnd:number,emit:Emit){
  if(n.name==='ClassDefinition'){
   emit(n.getChild('VariableName'),'class');
  }else if(n.name==='FunctionDefinition'){
@@ -82,7 +88,7 @@ function pythonRole(n:SyntaxNode,source:string,finalImportEnd:number,emit:(node:
   // Explicit special methods in a class body are operator declarations; an
   // arbitrary call or a + expression cannot be resolved by a grammar alone.
   else if(isMethod&&pythonOperators.has(textAt(source,f)))role='overloaded-operator';
-  emit(f,role);
+  emit(f,role,...(['function','method','static-method'].includes(role)?['declaration' as const]:[]));
   let atStart=false;
   const params=n.getChild('ParamList');
   for(let child=params?.firstChild;child;child=child.nextSibling){
@@ -94,16 +100,27 @@ function pythonRole(n:SyntaxNode,source:string,finalImportEnd:number,emit:(node:
   const base=annotation?.getChild('VariableName')??annotation?.getChild('MemberExpression')?.firstChild;
   const explicitFinal=finalImportEnd>=0&&finalImportEnd<n.from&&textAt(source,base)==='Final';
   const classField=n.parent?.name==='Body'&&n.parent.parent?.name==='ClassDefinition';
-  emit(n.firstChild,explicitFinal?'constant':classField?'field':'variable');
+  emit(n.firstChild,explicitFinal?'constant':classField?'field':n.parent?.name==='Script'?'global-variable':'variable');
+ }else if(n.name==='VariableName'&&n.parent?.name==='ArgList'&&n.parent.parent?.name==='CallExpression'
+   &&(n.prevSibling?.name==='('||n.prevSibling?.name===',')&&n.nextSibling?.name==='AssignOp'&&textAt(source,n.nextSibling)==='='){
+  emit(n,'named-parameter');
  }
 }
-function kotlinRole(n:SyntaxNode,source:string,emit:(node:SyntaxNode|null,role:CodeRole)=>void){
+function kotlinRole(n:SyntaxNode,source:string,emit:Emit){
  if(n.name==='ClassDeclaration'){
   emit(n.getChild('Definition'),n.getChild('interface')?'interface':modifiers(n,'enum')?'enum':modifiers(n,'annotation')?'annotation':'class');
  }else if(n.name==='ObjectDeclaration'){
   emit(n.getChild('Definition'),'class');
  }else if(n.name==='TypeAlias'||n.name==='TypeAliasDeclaration'){
-  emit(n.getChild('Definition'),'type');
+  emit(n.getChild('Definition'),'type-alias');
+ }else if(n.name==='TypeParameter'){
+  emit(n.getChild('Definition'),'type-parameter');
+ }else if(n.name==='ArgumentName'&&n.parent?.name==='Argument'){
+  emit(n,'named-parameter');
+ }else if(n.name==='Label'||n.name==='ReturnLabel'){
+  emit(n.getChild('Identifier'),'label');
+ }else if(n.name==='Lambda'){
+  for(const delimiter of ['{','->','}'])emit(n.getChild(delimiter),'lambda-delimiter');
  }else if(n.name==='Annotation'){
   emit(n.getChild('AnnotationName'),'annotation');
  }else if(n.name==='FunctionDeclaration'){
@@ -113,7 +130,7 @@ function kotlinRole(n:SyntaxNode,source:string,emit:(node:SyntaxNode|null,role:C
    const name=textAt(source,d.getChild('AnnotationName'));
    return name==='JvmStatic'||name==='kotlin.jvm.JvmStatic';
   });
-  emit(n.getChild('Definition'),modifiers(n,'operator')?'overloaded-operator':jvmStatic?'static-method':scope==='property'?'method':'function');
+  emit(n.getChild('Definition'),modifiers(n,'operator')?'overloaded-operator':jvmStatic?'static-method':scope==='property'?'method':'function',...(modifiers(n,'operator')?[]:['declaration' as const]));
  }else if(n.name==='PropertyDeclaration'){
   const scope=kthScope(n);
   emit(n.getChild('Definition'),modifiers(n,'const')&&scope!=='local'?'constant':scope==='local'?'variable':'property');
@@ -128,9 +145,9 @@ export function syntaxCodeTokens(language:CodeLanguage,text:string):CodeToken[]{
  if(language==='plaintext'||text.length>MAX_CODE_COLOR_CHARS)return [];
  const root=parsers[language].parse(text).topNode;
  const tokens:CodeToken[]=[];
- const emit=(n:SyntaxNode|null,role:CodeRole)=>{
+ const emit:Emit=(n,role,...effects)=>{
   if(!n||n.type.isError||n.from>=n.to||tokens.length>=MAX_TOKENS||text.slice(n.from,n.to).includes('\n'))return;
-  tokens.push({from:n.from,to:n.to,role,source:'syntax'});
+  tokens.push({from:n.from,to:n.to,role,source:'syntax',...(effects.length?{effects}:{})});
  };
  // Import structure, not capitalization, enables the narrow Final annotation fallback.
  const finalImport=language==='python'?root.getChildren('ImportStatement').find(n=>{
@@ -159,12 +176,16 @@ const wireRoles:Record<string,CodeRole|undefined>={
  primitive:'primitive',typeParameter:'type-parameter',annotation:'annotation',decorator:'annotation',namespace:'namespace',
  function:'function',method:'method',staticMethod:'static-method',constructor:'constructor' as const,
  variable:'variable',parameter:'parameter',field:'field',property:'property',enumMember:'constant',
- constant:'constant',overloadedOperator:'overloaded-operator',
+ constant:'constant',overloadedOperator:'overloaded-operator',object:'class',typeAlias:'type-alias',
+ globalVariable:'global-variable',namedParameter:'named-parameter',argumentName:'named-parameter',
+ label:'label',entity:'entity',predefinedSymbol:'predefined',
 };
 function wireRole(type:string,flags:Set<string>):CodeRole|undefined{
  if(type==='operator')return flags.has('overloaded')?'overloaded-operator':undefined;
  if(type==='method'&&flags.has('static'))return 'static-method';
  if(type==='variable'&&flags.has('constant'))return 'constant';
+ if(type==='variable'&&flags.has('global'))return 'global-variable';
+ if(type==='parameter'&&flags.has('namedArgument'))return 'named-parameter';
  if(type==='property'&&flags.has('field'))return 'field';
  return Object.hasOwn(wireRoles,type)?wireRoles[type]:undefined;
 }
@@ -193,18 +214,42 @@ export function decodeSemanticCodeTokens(wire:unknown,text:string):CodeToken[]|n
   const from=starts[line]+col,to=from+len;
   if(to>(line+1===starts.length?text.length:starts[line+1]-1)||from<end)return null;
   end=to;
-  const role=wireRole(types[idx],new Set(mods.filter((_,j)=>(bits&(1<<j))!==0)));
-  if(role)tokens.push({from,to,role,source:'resolved'});
+  const flags=new Set(mods.filter((_,j)=>(bits&(1<<j))!==0));
+  const role=wireRole(types[idx],flags);
+  if(!role)continue;
+  const effects:TokenEffect[]=[];
+  if(['function','method','static-method','constructor'].includes(role)){
+   // A provider without an explicit declaration dimension cannot tell us
+   // whether this occurrence should look like a declaration or a reference.
+   if(mods.includes('declaration'))effects.push(flags.has('declaration')||flags.has('definition')?'declaration':'reference');
+   else if(flags.has('definition'))effects.push('declaration');
+   if(flags.has('dynamic'))effects.push('dynamic-call');
+  }
+  if(role==='field'&&flags.has('static'))effects.push('static-field');
+  if(role==='parameter'&&flags.has('reassigned'))effects.push('reassigned-parameter');
+  if(role==='parameter'&&flags.has('implicitLambdaParameter'))effects.push('implicit-lambda-parameter');
+  if(role==='constant'&&flags.has('smartConstant'))effects.push('smart-constant');
+  tokens.push({from,to,role,source:'resolved',...(effects.length?{effects}:{})});
  }
  return tokens;
 }
 export function mergeCodeTokens(syntax:CodeToken[],resolved:CodeToken[]):CodeToken[]{
  if(!resolved.length)return syntax;
  let i=0;
+ const enriched=[...resolved];
  const remainder=syntax.filter(t=>{
   while(i<resolved.length&&resolved[i].to<=t.from)i++;
-  return i===resolved.length||resolved[i].from>=t.to;
+  if(i===resolved.length||resolved[i].from>=t.to)return true;
+  const token=resolved[i];
+  if(token.from===t.from&&token.to===t.to){
+   // Exact syntax can refine a coarse compiler kind, not contradict one.
+   const alias=t.role==='type-alias'?'type':t.role==='named-parameter'?'parameter':t.role==='global-variable'?'variable':undefined;
+   const role=alias===token.role?t.role:token.role;
+   const effects=token.effects??(token.role===t.role?t.effects:undefined);
+   enriched[i]={from:token.from,to:token.to,role,source:'resolved',...(effects?.length?{effects}:{})};
+  }
+  return false;
  });
- return disjoint([...resolved,...remainder]);
+ return disjoint([...enriched,...remainder]);
 }
-export function codeTokenClass(t:CodeToken){return 'sc-code-token sc-code-'+t.role+' sc-code-'+t.source}
+export function codeTokenClass(t:CodeToken){return ['sc-code-token','sc-code-'+t.role,'sc-code-'+t.source,...(t.effects??[]).map(effect=>'sc-code-'+effect)].join(' ')}

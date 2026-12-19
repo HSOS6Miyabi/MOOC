@@ -77,21 +77,33 @@ for(const lang of ['python','java','kotlin']){
 (globalThis as typeof globalThis&{MonacoEnvironment?:{getWorker:()=>Worker}}).MonacoEnvironment={getWorker:()=>new EditorWorker()};
 
 const codeEditorThemes={
- light:{base:'vs',background:'#ffffff',text:'#1c2430',line:'#eef4fa',selection:'#d5e6f9',keyword:'243c92',string:'922019',literal:'365c27',comment:'366640',popup:'#f5f8fc',active:'#d5e6f9'},
- dark:{base:'vs-dark',background:'#1e1e1e',text:'#eceff5',line:'#282a30',selection:'#344a62',keyword:'a4c5ff',string:'f2b89e',literal:'c4dfa0',comment:'a6cd92',popup:'#262a33',active:'#344a62'},
+ light:{base:'vs',background:'#ffffff',text:'#1c2430',line:'#f1f4f8',selection:'#dce9f8',inactive:'#e7edf4',keyword:'53308d',string:'882620',literal:'325722',comment:'395943',doc:'235b4a',operator:'283746',popup:'#f5f8fc',popupText:'#1c2430',active:'#dce9f8',border:'#bcc8d4',match:'#144e85',gutter:'#f6f8fc',lineNumber:'#56636f',activeNumber:'#334c64',indent:'#dae0e7',activeIndent:'#a7b4c3',cursor:'#24384d',folding:'#dee5ed',warning:'#72570e',warningBg:'#f6edd1',duplicate:'#f6ebdb'},
+ dark:{base:'vs-dark',background:'#262626',text:'#a9b7c6',line:'#323232',selection:'#214283',inactive:'#4c4f56',keyword:'cc7832',string:'6a8759',literal:'6897bb',comment:'808080',doc:'8ab49f',operator:'e7e9eb',popup:'#46484a',popupText:'#e5eaf0',active:'#214283',border:'#66686b',match:'#90d2fd',gutter:'#313335',lineNumber:'#606366',activeNumber:'#a9b7c6',indent:'#373737',activeIndent:'#505050',cursor:'#bbbbbb',folding:'#2b2f32',warning:'#be9117',warningBg:'#4b4835',duplicate:'#4c432e'},
 } as const;
 for(const scheme of ['light','dark'] as const){
  const t=codeEditorThemes[scheme];
  monaco.editor.defineTheme('sc-code-'+scheme,{
   base:t.base,inherit:true,
-  rules:[{token:'keyword',foreground:t.keyword},{token:'string',foreground:t.string},
-   {token:'comment',foreground:t.comment},{token:'number',foreground:t.literal}],
+  rules:[{token:'',foreground:t.text.slice(1)},
+   {token:'keyword',foreground:t.keyword},{token:'string',foreground:t.string},
+   {token:'comment',foreground:t.comment},{token:'comment.doc',foreground:t.doc,fontStyle:'italic'},
+   {token:'string.escape',foreground:t.keyword},{token:'number',foreground:t.literal},
+   {token:'identifier',foreground:t.text.slice(1)},{token:'type',foreground:t.text.slice(1)},
+   {token:'operator',foreground:t.operator},{token:'delimiter',foreground:t.operator},
+   {token:'delimiter.semicolon',foreground:t.keyword},{token:'delimiter.comma',foreground:t.keyword}],
   colors:{'editor.background':t.background,'editor.foreground':t.text,
    'editor.lineHighlightBackground':t.line,'editor.lineHighlightBorder':t.line,
-   'editor.selectionBackground':t.selection,'editor.inactiveSelectionBackground':t.selection,
-   'editorSuggestWidget.background':t.popup,'editorSuggestWidget.foreground':t.text,
-   'editorSuggestWidget.selectedBackground':t.active,'editorSuggestWidget.selectedForeground':t.text,
-   'editorHoverWidget.background':t.popup,'editorHoverWidget.foreground':t.text},
+   'editor.selectionBackground':t.selection,'editor.inactiveSelectionBackground':t.inactive,
+   'editorGutter.background':t.gutter,'editorLineNumber.foreground':t.lineNumber,'editorLineNumber.activeForeground':t.activeNumber,
+   'editorIndentGuide.background1':t.indent,'editorIndentGuide.activeBackground1':t.activeIndent,
+   'editorCursor.foreground':t.cursor,'editor.foldBackground':t.folding,
+   'editorSuggestWidget.background':t.popup,'editorSuggestWidget.foreground':t.popupText,'editorSuggestWidget.border':t.border,
+   'editorSuggestWidget.selectedBackground':t.active,'editorSuggestWidget.selectedForeground':t.popupText,
+   'editorSuggestWidget.highlightForeground':t.match,'editorSuggestWidget.focusHighlightForeground':t.match,
+   'editorHoverWidget.background':t.popup,'editorHoverWidget.foreground':t.popupText,'editorHoverWidget.border':t.border,
+   'editorWidget.background':t.popup,'editorWidget.foreground':t.popupText,'editorWidget.border':t.border,
+   'editorWarning.foreground':t.warning,'editorWarning.background':t.warningBg,'editorOverviewRuler.warningForeground':t.warning,
+   'editor.selectionHighlightBackground':t.duplicate,'editor.wordHighlightBackground':t.duplicate},
  });
 }
 function logicalPosition(starts:number[],offset:number){
@@ -131,6 +143,15 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   if(storage.get('expandSuggestionDocs',profile)===undefined)storage.store('expandSuggestionDocs',true,profile,user);
   editor.current=instance;
   colored.current=instance.createDecorationsCollection();
+  // Monaco emits its selection foreground class only in high-contrast modes.
+  // An editor-owned collection naturally follows the real cursor ranges
+  // without editing source or restyling unselected glyphs.
+  const selected=instance.createDecorationsCollection();
+  const selection=instance.onDidChangeCursorSelection(e=>{
+   selected.set([e.selection,...e.secondarySelections].filter(s=>!s.isEmpty()).map(range=>({
+    range,options:{description:'sc-code-selection',inlineClassName:'sc-code-selected'},
+   })));
+  });
   commands.current={
    focus:()=>instance.focus(),
    selection:()=>{const range=instance.getSelection();return range?instance.getModel()?.getValueInRange(range)??'':'';},
@@ -146,7 +167,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    }
   });
   return()=>{
-   commands.current=null;listener.dispose();caret.dispose();
+   commands.current=null;listener.dispose();caret.dispose();selection.dispose();selected.clear();
    colored.current?.clear();colored.current=null;
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
@@ -198,5 +219,5 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    return {range:new monaco.Range(from.line,from.column,to.line,to.column),options:{description:'sc-code-role',inlineClassName:codeTokenClass(t)}};
   }));
  },[tokens,value,documentKey]);
- return <div ref={host} className="desktop-code-editor sc-code-palette" data-code-scheme={scheme} style={{width:'100%',height}}/>;
+ return <div ref={host} className="desktop-code-editor sc-code-palette" data-code-scheme={scheme} data-code-language={language} style={{width:'100%',height}}/>;
 });

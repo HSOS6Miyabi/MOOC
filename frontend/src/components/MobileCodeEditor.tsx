@@ -83,7 +83,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    replace:text=>{if(!view.state.readOnly)view.dispatch({...view.state.replaceSelection(text),userEvent:'input.paste',scrollIntoView:true});}
   };
  },[commands,positions,filename]);
- return <div className={fitHeight===undefined?'sc-code-palette mobile-code-editor-frame':'sc-code-palette mobile-code-editor-frame is-fit'} data-code-scheme={scheme}
+ return <div className={fitHeight===undefined?'sc-code-palette mobile-code-editor-frame':'sc-code-palette mobile-code-editor-frame is-fit'} data-code-scheme={scheme} data-code-language={language}
   style={fitHeight===undefined?undefined:{height:fitHeight}} onKeyDown={e=>{
    if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
       !(e.target instanceof Element)||!e.target.closest('.cm-content'))return;

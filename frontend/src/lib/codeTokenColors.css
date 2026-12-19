@@ -1,64 +1,138 @@
+/* Kenvix (IDEA 2026.3) overrides the inherited Darcula roles on the dark editor
+   only. New or unclassified roles are not presented as exact IDE matches. */
 .sc-code-palette {
   --sc-bg: #ffffff;
-  --sc-line: #eef4fa;
-  --sc-selection: #d5e6f9;
+  --sc-line: #f1f4f8;
+  --sc-selection: #dce9f8;
+  --sc-inactive-selection: #e7edf4;
   --sc-text: #1c2430;
-  --sc-keyword: #243c92;
-  --sc-string: #922019;
-  --sc-literal: #365c27;
-  --sc-comment: #366640;
+  --sc-keyword: #53308d;
+  --sc-string: #882620;
+  --sc-literal: #325722;
+  --sc-comment: #395943;
+  --sc-doc-comment: #235b4a;
+  --sc-operator: #283746;
+  --sc-label: #635013;
+  --sc-label-bg: #f1ecd7;
+  --sc-entity: #69446a;
+  --sc-predefined: #126366;
+  --sc-namespace: #5c475e;
+  --sc-global-variable: #784328;
   --sc-class: #006b57;
   --sc-interface: #673696;
-  --sc-enum: #9d400b; --sc-record: #3e4f75;
+  --sc-enum: #903d0d;
+  --sc-record: #3e4f75;
   --sc-type: #006480;
+  --sc-type-alias: #255c73;
   --sc-primitive: #0051a1;
   --sc-type-parameter: #565716;
   --sc-annotation: #88323e;
-  --sc-namespace: #5c475e;
   --sc-function: #755415;
   --sc-method: #8d255e;
   --sc-static-method: #562196;
+  --sc-function-call: #185477;
+  --sc-method-call: #13598a;
   --sc-constructor: #493a6a;
   --sc-variable: #1b32a2;
   --sc-parameter: #075984;
+  --sc-named-parameter: #74416d;
   --sc-field: #1c6240;
   --sc-property: #765606;
   --sc-constant: #9b3427;
   --sc-overloaded-operator: #8c155e;
+  --sc-gutter: #f6f8fc;
+  --sc-line-number: #56636f;
+  --sc-active-line-number: #334c64;
+  --sc-indent: #dae0e7;
+  --sc-active-indent: #a7b4c3;
+  --sc-caret: #24384d;
+  --sc-folding: #dee5ed;
+  --sc-popup: #f5f8fc;
+  --sc-popup-text: #1c2430;
+  --sc-popup-border: #bcc8d4;
+  --sc-popup-active: #dce9f8;
+  --sc-popup-match: #144e85;
+  --sc-warning-bg: #f6edd1;
+  --sc-warning-mark: #72570e;
+  --sc-duplicate-bg: #f6ebdb;
+  --sc-lambda-bg: #dce6f2;
+  --sc-smart-bg: #e4f0e6;
+  --sc-effect: #545e72;
 }
 .sc-code-palette[data-code-scheme="dark"] {
-  --sc-bg: #1e1e1e;
-  --sc-line: #282a30;
-  --sc-selection: #344a62;
-  --sc-text: #eceff5;
-  --sc-keyword: #a4c5ff;
-  --sc-string: #f2b89e;
-  --sc-literal: #c4dfa0;
-  --sc-comment: #a6cd92;
-  --sc-class: #68d2ba;
-  --sc-interface: #d4b9ff;
-  --sc-enum: #ffc998; --sc-record: #a5c8f5;
-  --sc-type: #78cef6;
+  --sc-bg: #262626;
+  --sc-line: #323232;
+  --sc-selection: #214283;
+  --sc-selected-text: #f2f5f8;
+  --sc-inactive-selection: #4c4f56;
+  --sc-text: #a9b7c6;
+  --sc-keyword: #cc7832;
+  --sc-string: #6a8759;
+  --sc-literal: #6897bb;
+  --sc-comment: #808080;
+  --sc-doc-comment: #8ab49f;
+  --sc-operator: #e7e9eb;
+  --sc-label: #efe85c;
+  --sc-label-bg: #2b2b2b;
+  --sc-entity: #c4afc6;
+  --sc-predefined: #47b4b4;
+  --sc-namespace: #a9b7c6;
+  --sc-global-variable: #bd8568;
+  --sc-class: #4ec9b0;
+  --sc-interface: #b9d7a3;
+  --sc-enum: #2ad397;
+  --sc-record: #4ec9b0;
+  --sc-type: #a9b7c6;
+  --sc-type-alias: #6ac9b8;
   --sc-primitive: #75cfff;
-  --sc-type-parameter: #e3d698;
-  --sc-annotation: #f6a9be;
-  --sc-namespace: #b9b9e3;
-  --sc-function: #e3dfa4;
-  --sc-method: #edcdb3;
-  --sc-static-method: #e1b5f8;
-  --sc-constructor: #b6e2d0;
-  --sc-variable: #a5d9ff;
-  --sc-parameter: #a3d5c4;
-  --sc-field: #c8e1a6;
-  --sc-property: #f6b2d2;
-  --sc-constant: #ffc194;
-  --sc-overloaded-operator: #f799dc;
+  --sc-type-parameter: #20999d;
+  --sc-annotation: #bbb202;
+  --sc-function: #ffc66d;
+  --sc-method: #ffc66d;
+  --sc-static-method: #ffc66d;
+  --sc-function-call: #56a5d6;
+  --sc-method-call: #56a5d6;
+  --sc-constructor: #ffc66d;
+  --sc-variable: #a9b7c6;
+  --sc-parameter: #8ab49f;
+  --sc-named-parameter: #da9bda;
+  --sc-field: #9876aa;
+  --sc-property: #c696a6;
+  --sc-constant: #9876aa;
+  --sc-overloaded-operator: #56a5d6;
+  --sc-gutter: #313335;
+  --sc-line-number: #606366;
+  --sc-active-line-number: #a9b7c6;
+  --sc-indent: #373737;
+  --sc-active-indent: #505050;
+  --sc-caret: #bbbbbb;
+  --sc-folding: #2b2f32;
+  --sc-popup: #46484a;
+  --sc-popup-text: #e5eaf0;
+  --sc-popup-border: #66686b;
+  --sc-popup-active: #214283;
+  --sc-popup-match: #90d2fd;
+  --sc-warning-bg: #4b4835;
+  --sc-warning-mark: #be9117;
+  --sc-duplicate-bg: #4c432e;
+  --sc-lambda-bg: #3c3f41;
+  --sc-smart-bg: #223c23;
+  --sc-effect: #707d95;
+}
+.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] {
+  --sc-constructor: #4ab4d6;
+  --sc-function-call: #569cd6;
+  --sc-label: #bbb529;
+}
+.sc-code-palette[data-code-scheme="dark"][data-code-language="python"] {
+  --sc-named-parameter: #aaa77c;
 }
 .sc-code-palette .sc-code-class { color: var(--sc-class) !important; }
 .sc-code-palette .sc-code-interface { color: var(--sc-interface) !important; }
 .sc-code-palette .sc-code-enum { color: var(--sc-enum) !important; }
 .sc-code-palette .sc-code-record { color: var(--sc-record) !important; }
 .sc-code-palette .sc-code-type { color: var(--sc-type) !important; }
+.sc-code-palette .sc-code-type-alias { color: var(--sc-type-alias) !important; font-style: italic; }
 .sc-code-palette .sc-code-primitive { color: var(--sc-primitive) !important; font-weight: 600; }
 .sc-code-palette .sc-code-type-parameter { color: var(--sc-type-parameter) !important; }
 .sc-code-palette .sc-code-annotation { color: var(--sc-annotation) !important; }
@@ -66,20 +140,56 @@
 .sc-code-palette .sc-code-function { color: var(--sc-function) !important; }
 .sc-code-palette .sc-code-method { color: var(--sc-method) !important; }
 .sc-code-palette .sc-code-static-method { color: var(--sc-static-method) !important; }
+.sc-code-palette .sc-code-function.sc-code-reference { color: var(--sc-function-call) !important; }
+.sc-code-palette .sc-code-method.sc-code-reference,
+.sc-code-palette .sc-code-static-method.sc-code-reference { color: var(--sc-method-call) !important; }
 .sc-code-palette .sc-code-constructor { color: var(--sc-constructor) !important; }
 .sc-code-palette .sc-code-variable { color: var(--sc-variable) !important; }
 .sc-code-palette .sc-code-parameter { color: var(--sc-parameter) !important; }
+.sc-code-palette .sc-code-named-parameter { color: var(--sc-named-parameter) !important; }
 .sc-code-palette .sc-code-field { color: var(--sc-field) !important; }
 .sc-code-palette .sc-code-property { color: var(--sc-property) !important; }
 .sc-code-palette .sc-code-constant { color: var(--sc-constant) !important; }
-.sc-code-palette .sc-code-overloaded-operator { color: var(--sc-overloaded-operator) !important; }
-/* CodeMirror can nest grammar-token spans inside range decorations. A rule on
-   only the decoration parent would pass DOM checks while still painting text
-   with the inner lexical foreground. */
-.sc-code-palette .cm-editor .sc-code-token span { color: inherit !important; }
+.sc-code-palette .sc-code-global-variable { color: var(--sc-global-variable) !important; }
+.sc-code-palette .sc-code-label { color: var(--sc-label) !important; background-color: var(--sc-label-bg); font-weight: 700; }
+.sc-code-palette .sc-code-entity { color: var(--sc-entity) !important; font-style: italic; }
+.sc-code-palette .sc-code-predefined { color: var(--sc-predefined) !important; }
+.sc-code-palette .sc-code-overloaded-operator { color: var(--sc-overloaded-operator) !important; font-weight: 600; }
+.sc-code-palette[data-code-scheme="dark"] .sc-code-declaration:is(.sc-code-function,.sc-code-method,.sc-code-static-method),
+.sc-code-palette[data-code-scheme="dark"] :is(.sc-code-constant,.sc-code-static-field,.sc-code-record) { font-style: italic; }
+.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] .sc-code-declaration:is(.sc-code-function,.sc-code-method) { font-style: normal; }
+.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] .sc-code-function.sc-code-reference { font-style: italic; }
+.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] .sc-code-type-parameter { font-weight: 700; }
+.sc-code-palette .sc-code-lambda-delimiter { color: var(--sc-operator) !important; background-color: var(--sc-lambda-bg); font-weight: 700; }
+.sc-code-palette .sc-code-smart-constant { background-color: var(--sc-smart-bg); font-style: italic; }
+.sc-code-palette .sc-code-reassigned-parameter { text-decoration: underline var(--sc-effect); }
+.sc-code-palette[data-code-scheme="dark"] .sc-code-reassigned-parameter { color: #9dbfaf !important; }
+.sc-code-palette :is(.sc-code-implicit-lambda-parameter,.sc-code-dynamic-call) { font-weight: 700; font-style: italic; }
+/* CodeMirror can nest grammar-token spans inside range decorations. Paint
+   the actual glyph with the resolved foreground and modifier, not the wrapper. */
+.sc-code-palette .cm-editor .sc-code-token span,
+.sc-code-palette .monaco-editor .sc-code-token span { color: inherit !important; font-style: inherit; font-weight: inherit; }
 .sc-code-palette .cm-editor { background:var(--sc-bg); color:var(--sc-text); }
 .sc-code-palette .cm-activeLine { background:var(--sc-line) !important; }
-.sc-code-palette .cm-editor .cm-selectionBackground,
-.sc-code-palette .cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground,
-.sc-code-palette .monaco-editor .selected-text { background-color:var(--sc-selection) !important; }
-.sc-code-palette .cm-content ::selection { background-color:var(--sc-selection); }
+.sc-code-palette .cm-gutters { color: var(--sc-line-number); background: var(--sc-gutter); border-color: var(--sc-folding); }
+.sc-code-palette .cm-activeLineGutter { color: var(--sc-active-line-number); background: var(--sc-line); }
+.sc-code-palette .cm-content { caret-color: var(--sc-caret); }
+.sc-code-palette .cm-cursor, .sc-code-palette .cm-dropCursor { border-left-color: var(--sc-caret); }
+.sc-code-palette .cm-editor .cm-selectionBackground { background-color: var(--sc-inactive-selection) !important; }
+.sc-code-palette .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background-color: var(--sc-selection) !important; }
+.sc-code-palette .cm-content ::selection { background-color: var(--sc-selection); }
+/* Keep IDEA's blue selection while making this transient interaction readable.
+   Only selected glyphs in the focused dark editor change foreground. */
+.sc-code-palette[data-code-scheme="dark"] .monaco-editor.focused .sc-code-selected,
+.sc-code-palette[data-code-scheme="dark"] .monaco-editor.focused .sc-code-selected span,
+.sc-code-palette[data-code-scheme="dark"] .cm-editor.cm-focused .sc-code-selected,
+.sc-code-palette[data-code-scheme="dark"] .cm-editor.cm-focused .sc-code-selected span {
+  color: var(--sc-selected-text) !important;
+}
+.sc-code-palette[data-code-scheme="dark"] .cm-editor.cm-focused .cm-content ::selection { color: var(--sc-selected-text); }
+.sc-code-palette .cm-tooltip {
+  color: var(--sc-popup-text); background: var(--sc-popup); border-color: var(--sc-popup-border);
+}
+.sc-code-palette .cm-tooltip-autocomplete > ul > li[aria-selected="true"] { color: var(--sc-popup-text); background: var(--sc-popup-active); }
+.sc-code-palette .cm-completionMatchedText { color: var(--sc-popup-match); }
+.sc-code-palette .cm-completionDetail { opacity: 1; }

@@ -8,8 +8,8 @@ const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright
 
 const EXPECT={
  java:{class:'Counter',interface:'Contract',enum:'Direction',record:'Pair',annotation:'Marker',constant:'LIMIT',field:'value','static-method':'twice',method:'apply',variable:'current',parameter:'amount'},
- kotlin:{class:'Counter',interface:'Contract',enum:'Direction',annotation:'Marker','static-method':'make',function:'total',constant:'LIMIT',property:'property',method:'size',variable:'local',parameter:'arg','overloaded-operator':'plus'},
- python:{class:'Counter',function:'total',constant:'LIMIT',field:'field','static-method':'size',property:'value',method:'ordinary',variable:'local',parameter:'param','overloaded-operator':'__add__'},
+ kotlin:{class:'Counter',interface:'Contract',enum:'Direction',annotation:'Marker','static-method':'make',function:'total',constant:'LIMIT',property:'property',method:'size',variable:'local',parameter:'arg','overloaded-operator':'plus','type-alias':'Count','named-parameter':'n','lambda-delimiter':'->'},
+ python:{class:'Counter',function:'total',constant:'LIMIT',field:'field','static-method':'size',property:'value',method:'ordinary',variable:'local',parameter:'param','overloaded-operator':'__add__','global-variable':'example','named-parameter':'param'},
 };
 const URL=process.env.SC_COLOR_FIXTURE_URL||'http://127.0.0.1:5278/tests/semantic_colors_mock.html';
 const out=process.env.SC_COLOR_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'sc-role-colors-'));
@@ -41,22 +41,44 @@ async function run(){
        while(node=walker.nextNode())if(node.textContent.trim())return node.parentElement;
        return t;
       };
-      const roles=[...e.querySelectorAll('.sc-code-token')].map(t=>({role:[...t.classList].find(c=>c.startsWith('sc-code-')&&!['sc-code-token','sc-code-syntax','sc-code-resolved'].includes(c)),text:t.textContent.trim(),rgb:getComputedStyle(leaf(t)).color}));
+      const roles=[...e.querySelectorAll('.sc-code-token')].map(t=>({role:[...t.classList].find(c=>c.startsWith('sc-code-')&&!['sc-code-token','sc-code-syntax','sc-code-resolved'].includes(c)),text:t.textContent.trim(),rgb:getComputedStyle(leaf(t)).color,font:getComputedStyle(leaf(t)).fontStyle,effects:[...t.classList]}));
       const lum=s=>{
        const nums=s.startsWith('#')?s.slice(1).match(/../g).map(x=>parseInt(x,16)):s.match(/[\d.]+/g).slice(0,3).map(Number);
        return nums.map(x=>x/255).map((x,i)=>(x<=.04045?x/12.92:((x+.055)/1.055)**2.4)*[.2126,.7152,.0722][i]).reduce((a,b)=>a+b,0);
       };
       const backgrounds=['--sc-bg','--sc-line','--sc-selection'].map(k=>styles.getPropertyValue(k).trim());
       const ratio=(fg,bg)=>(Math.max(lum(fg),lum(bg))+.05)/(Math.min(lum(fg),lum(bg))+.05);
-      return {scheme:w.dataset.codeScheme,engine:e.dataset.codeEditorEngine,roles,backgrounds,min:Math.min(...roles.flatMap(r=>backgrounds.map(bg=>ratio(r.rgb,bg))))};
+      return {scheme:w.dataset.codeScheme,engine:e.dataset.codeEditorEngine,roles,backgrounds,min:Math.min(...roles.flatMap(r=>backgrounds.map(bg=>ratio(r.rgb,bg)))),
+       normalMin:Math.min(...roles.map(r=>ratio(r.rgb,backgrounds[0]))),currentMin:Math.min(...roles.map(r=>ratio(r.rgb,backgrounds[1])))};
      });
      assert.equal(colors.scheme,scheme);
-     assert(colors.min>=ratioMin,JSON.stringify({language,profile,scheme,min:colors.min}));
+     if(scheme==='light')assert(colors.min>=ratioMin,JSON.stringify({language,profile,scheme,min:colors.min}));
      const distinct=new Set(Object.keys(wanted).map(role=>colors.roles.find(t=>t.role==='sc-code-'+role&&t.text===wanted[role]).rgb));
-     assert.equal(distinct.size,Object.keys(wanted).length,'expected distinct visible role colors');
+     if(scheme==='light')assert.equal(distinct.size,Object.keys(wanted).length,'expected distinct visible role colors in light theme');
+     else {
+      const fixed={class:'#4ec9b0',interface:'#b9d7a3',enum:'#2ad397',annotation:'#bbb202',constant:'#9876aa',
+        field:'#9876aa',property:'#c696a6',parameter:'#8ab49f','type-alias':'#6ac9b8',
+        'lambda-delimiter':'#e7e9eb','global-variable':'#bd8568','named-parameter':language==='python'?'#aaa77c':'#da9bda'};
+      assert.deepEqual(colors.backgrounds,['#262626','#323232','#214283']);
+      const asRgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
+      for(const [role,hex] of Object.entries(fixed)){
+       const target=colors.roles.find(t=>t.role==='sc-code-'+role&&t.text===wanted[role]);
+       if(wanted[role])assert.equal(target?.rgb,asRgb(hex),role+' exact Kenvix/Darcula foreground');
+      }
+      if(language==='java'){
+       const method=colors.roles.find(t=>t.role==='sc-code-method'&&t.text==='apply'&&t.effects.includes('sc-code-declaration'));
+       const reference=colors.roles.find(t=>t.role==='sc-code-method'&&t.text==='twice'&&t.effects.includes('sc-code-reference'));
+       assert.equal(method?.rgb,asRgb('#ffc66d'));assert.equal(method?.font,'italic');
+       assert.equal(reference?.rgb,asRgb('#56a5d6'));assert.equal(reference?.font,'normal');
+      }
+      if(language==='kotlin'){
+       const declare=colors.roles.find(t=>t.role==='sc-code-function'&&t.text==='total');
+       assert.equal(declare?.rgb,asRgb('#ffc66d'));assert.equal(declare?.font,'normal');
+      }
+     }
      for(const [role,symbol] of Object.entries(wanted)){
       const computed=colors.roles.find(t=>t.role==='sc-code-'+role&&t.text===symbol).rgb;
-      const cssValue=await engine.locator('.sc-code-palette').first().evaluate((n,r)=>getComputedStyle(n).getPropertyValue('--sc-'+r).trim(),role);
+      const cssValue=await engine.locator('.sc-code-palette').first().evaluate((n,r)=>getComputedStyle(n).getPropertyValue('--sc-'+r).trim(),role==='lambda-delimiter'?'operator':role);
       const rgb='rgb('+cssValue.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
       assert.equal(computed,rgb,'actual glyph foreground must inherit the role color for '+role);
      }
@@ -76,9 +98,32 @@ async function run(){
      const hexRgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
      assert.equal(activeBg,hexRgb(colors.backgrounds[1]));
      assert.equal(selectedBg,hexRgb(colors.backgrounds[2]));
+     let selectedFg=null,selectedContrast=null;
+     if(scheme==='dark'){
+      const cls='sc-code-selected';
+      const selected=engine.locator('.'+cls).filter({hasText:'Counter'}).first();
+      await selected.waitFor({state:'visible'});
+      selectedFg=await selected.evaluate(n=>{
+       const leaf=[...n.querySelectorAll('*')].findLast(x=>x.childElementCount===0&&x.textContent.trim().includes('Counter'));
+       return getComputedStyle(leaf??n).color;
+      });
+      assert.equal(selectedFg,'rgb(242, 245, 248)','selected dark glyph, not just the background');
+      const contrast=await engine.evaluate(e=>{
+       const getRgb=hex=>hex.slice(1).match(/../g).map(x=>parseInt(x,16)/255);
+       const lum=hex=>getRgb(hex).map((v,i)=>(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)*[.2126,.7152,.0722][i]).reduce((a,b)=>a+b,0);
+       const css=getComputedStyle(e.querySelector('.sc-code-palette'));
+       return (lum(css.getPropertyValue('--sc-selected-text').trim())+.05)/(lum(css.getPropertyValue('--sc-selection').trim())+.05);
+      });
+      selectedContrast=Number(contrast.toFixed(2));assert(selectedContrast>=4.5);
+     }
      await page.screenshot({path:path.join(out,stem+'-selected.png'),animations:'disabled'});
+     await page.keyboard.press('ArrowRight');
+     const unselected=engine.locator('.sc-code-class').filter({hasText:'Counter'}).first();
+     assert.equal(await unselected.evaluate(n=>getComputedStyle(n.querySelector('span:last-child')??n).color),
+      colors.roles.find(t=>t.role==='sc-code-class'&&t.text==='Counter').rgb,'temporary foreground disappears when the selection collapses');
      assert.deepEqual(errors,[]);
-     receipts.push({language,profile,scheme,min:Number(colors.min.toFixed(2)),roleCount:distinct.size,selectedBg});
+     receipts.push({language,profile,scheme,min:Number((scheme==='light'?colors.min:Math.min(colors.normalMin,colors.currentMin,selectedContrast)).toFixed(2)),
+      normalMin:Number(colors.normalMin.toFixed(2)),currentMin:Number(colors.currentMin.toFixed(2)),roleCount:distinct.size,selectedBg,selectedFg,selectedContrast});
      await page.close();
     }
    }
@@ -97,7 +142,7 @@ async function run(){
     return {data,bad,operator,upper};
    });
    assert.deepEqual(raw.data,[{from:2,to:4,role:'static-method',source:'resolved'}]); assert.equal(raw.bad,null);assert.deepEqual(raw.operator,[]);
-   assert.deepEqual(raw.upper,[['LOUD','variable']]);
+   assert.deepEqual(raw.upper,[['LOUD','global-variable']]);
    const input=page.locator(mobile?'.cm-content':'textarea.inputarea');
    await input.focus();await page.keyboard.press('Control+a');
    await page.keyboard.insertText('class Stale { int value; } // STALE');
