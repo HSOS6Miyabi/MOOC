@@ -62,6 +62,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const [open,setOpen]=useState(false),[mobile,setMobile]=useState(()=>window.matchMedia('(max-width:760px)').matches);
  const windowRef=useRef<HTMLElement>(null),launchRef=useRef<HTMLButtonElement>(null),closeRef=useRef<HTMLButtonElement>(null),wasOpen=useRef(false),capturedSelection=useRef('');
  const [availabilityError,setAvailabilityError]=useState(''),[checkRevision,setCheckRevision]=useState(0);
+ const accessBlocked=useRef(false);
  const [historyBusy,setHistoryBusy]=useState(false),historyBusyRef=useRef(false);
  const onHistoryBusyChange=useCallback((active:boolean)=>{historyBusyRef.current=active;setHistoryBusy(active);},[]);
  useEffect(()=>{const query=window.matchMedia('(max-width:760px)');const changed=()=>setMobile(query.matches);query.addEventListener('change',changed);return()=>query.removeEventListener('change',changed);},[]);
@@ -102,18 +103,33 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  useEffect(()=>{
   let active=true;let checkController:AbortController|null=null;
   setAvailable(null);setHistoryAvailable(false);setEffortOptions(undefined);setEnabled(true);setAssistantName('课程 AI 助教');setWelcome('');setAvailabilityError('');
+  const clearUnavailableHistory=()=>{
+   generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);
+   setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);
+  };
   const check=()=>{
+   if(accessBlocked.current)return;
    checkController?.abort();const controller=new AbortController();checkController=controller;
    void request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,controller.signal).then(value=>{
    if(!active||controller.signal.aborted)return;
    setAvailabilityError('');setEffortOptions(value.reasoning_efforts);setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
-   if(value.history_available===false){generation.current++;streamController.current?.abort();setShowHistory(false);setMessages([]);setConversation(null);setConversationTitle('');setConversationContext('');setHasMore(false);setBusy(false);setHistoryLoading(false);setOlderLoading(false);}
+   if(value.history_available===false)clearUnavailableHistory();
   }).catch(e=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);setAvailabilityError((e as Error).message||'暂时无法读取助教状态。');}});
   };
+  const accessChanged=(event:Event)=>{
+   const detail=(event as CustomEvent<{connected:boolean;accessMode?:'normal'|'exam'}>).detail;
+   if(!detail||typeof detail.connected!=='boolean')return;
+   if(!detail.connected||detail.accessMode==='exam'){
+    accessBlocked.current=true;checkController?.abort();setAvailable(false);setHistoryAvailable(false);clearUnavailableHistory();
+    setAvailabilityError(detail.connected?'考试作答期间暂停 AI 辅导。':'权限连接已中断，正在等待恢复。');return;
+   }
+   if(detail.accessMode==='normal'){accessBlocked.current=false;check();}
+  };
   check();
-  const timer=setInterval(check,15000);
   window.addEventListener('course-assistant-settings-changed',check);
-  return()=>{active=false;checkController?.abort();clearInterval(timer);window.removeEventListener('course-assistant-settings-changed',check);};
+  window.addEventListener('smartcourse-access-updated',accessChanged);
+  return()=>{active=false;checkController?.abort();window.removeEventListener('course-assistant-settings-changed',check);
+   window.removeEventListener('smartcourse-access-updated',accessChanged);};
  },[classId,checkRevision]);
  useEffect(()=>()=>{generation.current++;streamController.current?.abort();streamController.current=null;},[]);
  useEffect(()=>{
@@ -231,7 +247,7 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    if(current===generation.current){
     setMessages(previous=>previous.filter(message=>!String(message.id||'').startsWith('pending-ai-')||message.content));
     setError((e as Error).message);setText(content);
-    if(id){const failedId=id;try{const value=await request(('/assistant/conversations/'+failedId) as ApiRequestPath);if(current===generation.current){setMessages(value.messages);setHasMore(!!value.has_more);}}catch{}}
+    if(id&&!controller.signal.aborted){const failedId=id;try{const value=await request(('/assistant/conversations/'+failedId) as ApiRequestPath,'GET',undefined,controller.signal);if(current===generation.current){setMessages(value.messages);setHasMore(!!value.has_more);}}catch{}}
    }
   }finally{
    if(streamController.current===controller)streamController.current=null;
