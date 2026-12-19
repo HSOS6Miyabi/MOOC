@@ -159,10 +159,10 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
    </div>}
-   {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>}
+   {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel} disabled={files.length>=limit} onClick={add}><Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{addLabel}</span></button>}
    {active&&file&&<button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
-    aria-label={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
-    {focused?<Minimize2 size={16} aria-hidden="true"/>:<Maximize2 size={16} aria-hidden="true"/>}{focused?'退出全屏':'全屏'}
+    aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
+    {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}<span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
    </button>}
   </div>}
   {!readOnly&&active&&prompt&&<div className="java-name-prompt" role="group" aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}>

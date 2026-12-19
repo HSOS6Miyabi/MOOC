@@ -258,6 +258,19 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .run-result-history{background:#334155;color:#f1f5f9}.run-result-dirty{background:#fef3c7;color:#78350f}
 .run-progress{display:block}
 .java-focus-toggle{flex:none;min-height:38px;white-space:nowrap;padding:7px 10px;font-size:13px}
+.java-focus-toggle[aria-pressed=true]{background:#dbeafe;color:#1d4ed8}
+.java-run-short-label{display:none}
+@media(max-width:767px){
+ .java-file-workspace>.java-files-toolbar{flex-wrap:nowrap}
+ .java-file-workspace>.java-files-toolbar>.code-tabs{flex:1 1 auto;min-width:0}
+ .java-file-workspace>.java-files-toolbar>:is(.java-new-file,.java-focus-toggle){
+  flex:0 0 44px;width:44px;min-width:44px;height:44px;min-height:44px;padding:0
+ }
+ .java-file-workspace>.java-files-toolbar .java-toolbar-button-text{display:none}
+ .java-primary-run{min-height:44px}
+ .java-primary-run[data-compact-label=true] .java-run-label{display:none}
+ .java-primary-run[data-compact-label=true] .java-run-short-label{display:inline}
+}
 .java-editor-focus-mode{position:fixed;top:var(--java-focus-top,0);left:var(--java-focus-left,0);z-index:1000;display:flex;flex-direction:column;gap:8px;width:var(--java-focus-width,100vw);height:100vh;height:var(--java-focus-height,100dvh);max-width:none;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--page-background,#f6f8fc)}
 .java-editor-focus-mode>:not(.java-files-toolbar,.java-workspace-editor-stage,.java-name-prompt,.java-navigation-error){display:none}
 .java-editor-focus-mode>.java-files-toolbar{flex:none;overflow:visible}
