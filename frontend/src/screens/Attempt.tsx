@@ -12,6 +12,7 @@ import {ApiError,notifyAccessModeChanged,request} from '../lib/api';
 import {installExamControls} from '../lib/examSecurity';
 import {registerCodeEditorSave} from '../lib/editorPageShortcuts';
 import {SerialFlush} from '../lib/latestRequest';
+import {withRequestTimeout} from '../lib/requestTimeout';
 import {subscribeAttemptGradeEvents} from '../lib/attemptGradeEvents';
 import {GradingReadQueue} from '../lib/qualityReview';
 import {mergeAnswers,ownValue,resolveAnswers,type Answers} from '../lib/answerRecovery';
@@ -51,6 +52,7 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
  const navigationViews=useRef(new Map<string,{selected:string;positions:Map<string,number>}>()).current;
  function navigationView(q:string){let v=navigationViews.get(q);if(!v){v={selected:'',positions:new Map()};navigationViews.set(q,v)}return v;}
  const current=useRef<any>(null),draft=useRef<any>({}),dirty=useRef(false),saving=useRef(new SerialFlush()).current,submitting=useRef(false),loadSequence=useRef(0);
+ const deadlineAttempted=useRef(false);
  const gradingReads=useRef(new GradingReadQueue()).current,gradingController=useRef<AbortController|null>(null),sessionActive=useRef(true);
  const pendingGrades=useRef(new Map<string,{dirty:boolean;busy:boolean}>());
  const onGradePending=useCallback((questionId:string,dirty:boolean,busy:boolean)=>{if(dirty||busy)pendingGrades.current.set(questionId,{dirty,busy});else pendingGrades.current.delete(questionId);},[]);
@@ -122,8 +124,9 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   return ()=>{closed=true;active?.abort();stop();};
  },[id,trial,data?.status,data?.score,data?.can_manage,secure]);
  const change=useCallback((key:string,value:any)=>{if(submitting.current||conflictRef.current||current.current?.status!=='working'||current.current.can_manage)return;draft.current={...draft.current,[key]:value};setAnswers(draft.current);dirty.current=!trial;setNotice(trial?'试答内容仅在当前页面保留':'有尚未保存的更改');},[trial]);
- async function recoverAnswers(){
-  const latest=await request(`/attempts/${id}`);
+ async function recoverAnswers(bounded=false){
+  const read=(signal?:AbortSignal)=>request(`/attempts/${id}`,'GET',undefined,signal);
+  const latest=await (bounded?withRequestTimeout(read,{message:'未能确认服务器保存的答案状态。'}):read());
   const previousVersion=current.current?.version;
   current.current=latest;setData(latest);
   if(latest.server_time){clock.current={server:new Date(latest.server_time).getTime(),monotonic:performance.now()};setNow(serverNow());}
@@ -166,7 +169,7 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   setAnswers(draft.current);conflictRef.current=null;setConflict(null);
   dirty.current=true;setError('');void save().catch(e=>setError(e.message));
  }
- async function submit(){
+ async function submit(reason:'manual'|'deadline'='manual'){
   if(submitting.current||!current.current||current.current.status!=='working'||current.current.can_manage)return;
   submitting.current=true;setConfirmSubmit(false);setBusy(true);setError('');
   try{
@@ -180,15 +183,27 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
    if(current.current.status!=='working')return;
    const expired=serverNow()>=new Date(current.current.deadline).getTime();
    const unsaved=dirty.current;
-   try{await request(`/attempts/${id}/submit`,'POST',{version:current.current.version,answers:draft.current});}
-   catch(e){if(e instanceof ApiError&&[0,409].includes(e.status)){await recoverAnswers();if(current.current.status!=='working'){notifyAccessModeChanged();return;}setNotice('答案已同步，请再次确认提交。');}throw e;}
+   const write=(signal?:AbortSignal)=>request(`/attempts/${id}/submit`,'POST',{version:current.current.version,answers:draft.current},signal);
+   try{await (reason==='deadline'?withRequestTimeout(write,{message:'到期提交未及时返回。'}):write());}
+   catch(e){if(e instanceof ApiError&&[0,409].includes(e.status)){await recoverAnswers(reason==='deadline');if(current.current.status!=='working'){notifyAccessModeChanged();return;}setNotice('答案已同步，请再次确认提交。');}throw e;}
    dirty.current=false;
    current.current={...current.current,status:'submitted'};
    setData((previous:any)=>previous?{...previous,status:'submitted',questions:[],answers:{},grading:{},score:null,judge_jobs:[]}:previous);
    setNotice(expired&&unsaved?'作答已提交，截止后仅保留服务器已保存的答案。':'已提交。');
    notifyAccessModeChanged();
    await load();
-  }catch(e){setError((e as Error).message);}finally{submitting.current=false;setBusy(false);}
+  }catch(e){
+   setError((e as Error).message);
+   if(reason==='deadline')setNotice(trial?'试答未能自动提交，请手动重试。':'未能确认到期提交，请手动重试，或等待服务器按截止时间处理。');
+  }finally{submitting.current=false;setBusy(false);}
+ }
+ function submitAtDeadline(time=serverNow()){
+  const attempt=current.current;
+  if(deadlineAttempted.current||attempt?.status!=='working'||attempt.can_manage||!(time>=new Date(attempt.deadline).getTime()))return;
+  // AttemptSession is keyed by id. Mark before I/O so clocks, effect restarts,
+  // and navigation cannot retry a failing POST/recovery GET in the background.
+  deadlineAttempted.current=true;
+  if(!submitting.current)void submit('deadline');
  }
  useEffect(()=>navigation.register(()=>{
   if([...pendingGrades.current.values()].some(grade=>grade.busy)){setNotice('正在保存评分，请等待完成。');return false;}
@@ -198,12 +213,12 @@ function AttemptSession({id,trial,onBack,secure=false,classId,userId,assistantEn
   if(submitting.current){setNotice('正在提交作答，请等待完成。');return false;}
   if(saving.active){setNotice('正在保存答案，保存完成后可切换页面。');return false;}
   if(!dirty.current)return true;
-  if(serverNow()>=new Date(current.current.deadline).getTime()){void submit();return false;}
+  if(serverNow()>=new Date(current.current.deadline).getTime()){submitAtDeadline();return false;}
   setNotice('正在保存答案，保存完成后可切换页面。');
   void save().catch(e=>setError((e as Error).message));
   return false;
  }),[navigation,id,working,tabReady,confirmSubmit]);
- useEffect(()=>{if(!working||!tabReady)return;let lastSubmit=0;const tick=()=>{const time=serverNow();setNow(time);if(!submitting.current&&current.current?.status==='working'&&time>=new Date(current.current.deadline).getTime()&&(!trial||!lastSubmit)&&time-lastSubmit>=5000){lastSubmit=time;void submit();}};tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer);},[id,tabReady,working]);
+ useEffect(()=>{if(!working||!tabReady)return;const tick=()=>{const time=serverNow();setNow(time);submitAtDeadline(time);};tick();const timer=setInterval(tick,1000);return()=>clearInterval(timer);},[id,tabReady,working]);
  useEffect(()=>{
   if(trial||!working||!tabReady)return;
   return registerCodeEditorSave(()=>{
