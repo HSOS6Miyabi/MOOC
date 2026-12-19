@@ -1,6 +1,7 @@
 use crate::{
-    App, auth, course_image_urls, learning_blocks,
+    App, auth, course_image_urls,
     domain::{Result, bad, forbidden, required},
+    learning_blocks,
 };
 use axum::{
     Json, Router,
@@ -225,12 +226,15 @@ async fn revisions(
     manage(&app, &user, collection).await?;
     let ordinary_course = allows_external_course_images(&app.db, collection).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(r) FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$1 AND i.id=$2 AND i.purged_at IS NULL ORDER BY r.revision DESC").bind(collection).bind(item).fetch_all(&app.db).await?;
-    let rows = rows.into_iter().map(|mut row| {
-        if let Some(blocks) = row["snapshot"].get_mut("blocks") {
-            learning_blocks::render_read(blocks, ordinary_course);
-        }
-        row
-    }).collect::<Vec<_>>();
+    let rows = rows
+        .into_iter()
+        .map(|mut row| {
+            if let Some(blocks) = row["snapshot"].get_mut("blocks") {
+                learning_blocks::render_read(blocks, ordinary_course);
+            }
+            row
+        })
+        .collect::<Vec<_>>();
     Ok(Json(json!({"items":rows})))
 }
 
@@ -334,14 +338,16 @@ async fn validate_images_with_policy<'e>(
     let mut images = Vec::new();
     let mut seen = BTreeSet::new();
     let markdown = body["body_markdown"].as_str().unwrap_or("");
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     for event in Parser::new_ext(markdown, options) {
         if let Event::Start(Tag::Image { dest_url, .. }) = event {
             if let Some(id) = course_image_urls::internal_image_id(&dest_url) {
                 if seen.insert(id) {
                     images.push(id);
                 }
-            } else if !ordinary_course || course_image_urls::external_image_url(&dest_url).is_none() {
+            } else if !ordinary_course || course_image_urls::external_image_url(&dest_url).is_none()
+            {
                 return Err(bad(if ordinary_course {
                     "普通课程正文只支持本站图片或安全的 HTTPS 图片链接"
                 } else {
@@ -518,16 +524,27 @@ async fn prepare_item_write(
             };
             for block in entries {
                 if let Some(markdown) = block.get("markdown") {
-                    images.extend(validate_images_with_policy(
-                        &mut *conn, user, collection, &json!({"body_markdown": markdown}), ordinary_course,
-                    ).await?);
+                    images.extend(
+                        validate_images_with_policy(
+                            &mut *conn,
+                            user,
+                            collection,
+                            &json!({"body_markdown": markdown}),
+                            ordinary_course,
+                        )
+                        .await?,
+                    );
                 }
             }
         }
         let images = images.into_iter().collect();
         return Ok(ItemWrite {
-            kind: bridge.kind.to_owned(), asset: bridge.asset, subtitle: bridge.subtitle,
-            markdown: bridge.markdown, blocks: Some(blocks.value), images,
+            kind: bridge.kind.to_owned(),
+            asset: bridge.asset,
+            subtitle: bridge.subtitle,
+            markdown: bridge.markdown,
+            blocks: Some(blocks.value),
+            images,
         });
     }
     if let Some(old) = prior.filter(|row| row["blocks"].is_array()) {
@@ -539,22 +556,33 @@ async fn prepare_item_write(
                 }
             }
         }
-        let images: Vec<Uuid> = sqlx::query_scalar("SELECT asset_id FROM item_images WHERE item_id=$1")
-            .bind(item).fetch_all(&mut *conn).await?;
+        let images: Vec<Uuid> =
+            sqlx::query_scalar("SELECT asset_id FROM item_images WHERE item_id=$1")
+                .bind(item)
+                .fetch_all(&mut *conn)
+                .await?;
         return Ok(ItemWrite {
-            kind: required(old, "kind")?.to_owned(), asset: optional_uuid(old, "asset_id")?,
+            kind: required(old, "kind")?.to_owned(),
+            asset: optional_uuid(old, "asset_id")?,
             subtitle: optional_uuid(old, "subtitle_asset_id")?,
             markdown: old["body_markdown"].as_str().unwrap_or("").to_owned(),
-            blocks: Some(old["blocks"].clone()), images,
+            blocks: Some(old["blocks"].clone()),
+            images,
         });
     }
     let (asset, subtitle) = validate_item_on(conn, user, collection, incoming).await?;
     let ordinary_markdown = incoming["kind"] == "content"
         && allows_external_course_images(&mut *conn, collection).await?;
-    let images = validate_images_with_policy(&mut *conn, user, collection, incoming, ordinary_markdown).await?;
+    let images =
+        validate_images_with_policy(&mut *conn, user, collection, incoming, ordinary_markdown)
+            .await?;
     Ok(ItemWrite {
-        kind: required(incoming, "kind")?.to_owned(), asset, subtitle,
-        markdown: incoming["body_markdown"].as_str().unwrap_or("").to_owned(), blocks: None, images,
+        kind: required(incoming, "kind")?.to_owned(),
+        asset,
+        subtitle,
+        markdown: incoming["body_markdown"].as_str().unwrap_or("").to_owned(),
+        blocks: None,
+        images,
     })
 }
 
@@ -593,7 +621,9 @@ async fn update_item(
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
     if body.get("ordered_ids").is_some() {
-        if body.get("blocks").is_some() { return Err(bad("不能同时重排内容和修改板块")); }
+        if body.get("blocks").is_some() {
+            return Err(bad("不能同时重排内容和修改板块"));
+        }
         let parse = |key: &str| {
             serde_json::from_value::<Vec<Uuid>>(body[key].clone()).map_err(|_| bad("内容顺序无效"))
         };
@@ -625,8 +655,11 @@ async fn update_item(
         tx.commit().await?;
         return Ok(Json(json!({"ok":true})));
     }
-    if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| body.get("title").is_none() && body.get("blocks").is_none() && body.get("expected_content_revision").is_none())
-    {
+    if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| {
+        body.get("title").is_none()
+            && body.get("blocks").is_none()
+            && body.get("expected_content_revision").is_none()
+    }) {
         let count = sqlx::query("UPDATE items SET deleted=$3 WHERE id=$1 AND collection_id=$2")
             .bind(item)
             .bind(collection)
@@ -643,18 +676,42 @@ async fn update_item(
     let prior: Value = sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE i.id=$1 AND i.collection_id=$2 AND i.purged_at IS NULL FOR UPDATE")
         .bind(item).bind(collection).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
     if let Some(expected) = body.get("expected_content_revision") {
-        let expected = expected.as_i64().filter(|n| *n >= 1).ok_or(bad("预期内容修订号无效"))?;
+        let expected = expected
+            .as_i64()
+            .filter(|n| *n >= 1)
+            .ok_or(bad("预期内容修订号无效"))?;
         if prior["content_revision"].as_i64() != Some(expected) {
-            return Err(crate::domain::Error(axum::http::StatusCode::CONFLICT, "内容已有更新，请刷新后再保存".into()));
+            return Err(crate::domain::Error(
+                axum::http::StatusCode::CONFLICT,
+                "内容已有更新，请刷新后再保存".into(),
+            ));
         }
     }
     let mut meta = body.clone();
     if blocks.is_some() || prior["blocks"].is_array() {
-        for key in ["title", "description", "chapter", "position", "reading_seconds", "completion_ratio"] {
-            if meta.get(key).is_none() { meta[key] = prior[key].clone(); }
+        for key in [
+            "title",
+            "description",
+            "chapter",
+            "position",
+            "reading_seconds",
+            "completion_ratio",
+        ] {
+            if meta.get(key).is_none() {
+                meta[key] = prior[key].clone();
+            }
         }
     }
-    let selected = prepare_item_write(&mut tx, &user, collection, item, &body, Some(&prior), blocks).await?;
+    let selected = prepare_item_write(
+        &mut tx,
+        &user,
+        collection,
+        item,
+        &body,
+        Some(&prior),
+        blocks,
+    )
+    .await?;
     let location = item_location_on(&mut *tx, collection, &meta).await?;
     let (seconds, ratio) = completion_conditions(&meta)?;
     let title = required(&meta, "title")?;
@@ -663,10 +720,15 @@ async fn update_item(
         .bind(item).bind(collection).bind(selected.asset).bind(selected.subtitle).bind(&selected.markdown)
         .bind(title).bind(description).bind(&location).bind(position(&meta)?).bind(seconds).bind(ratio)
         .bind(&selected.kind).bind(optional_bool(&meta,"deleted")?).bind(&selected.blocks).execute(&mut *tx).await?;
-    if changed.rows_affected() == 0 { return Err(crate::domain::missing()); }
+    if changed.rows_affected() == 0 {
+        return Err(crate::domain::missing());
+    }
     sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1 ON CONFLICT DO NOTHING")
         .bind(item).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM item_images WHERE item_id=$1").bind(item).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM item_images WHERE item_id=$1")
+        .bind(item)
+        .execute(&mut *tx)
+        .await?;
     insert_item_images(&mut tx, item, &selected.images).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
