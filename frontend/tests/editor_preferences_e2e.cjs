@@ -12,7 +12,9 @@ const editorScript={
  transform(source,id){
   if(!id.replaceAll('\\','/').endsWith('/tests/code_editor_mock.tsx'))return;
   return source+`
-window.__prefsSiteTheme=async mode=>(await import('../src/lib/workspaceTheme')).setWorkspaceTheme(mode);
+import {setWorkspaceTheme,setWorkspaceThemeSurface} from '../src/lib/workspaceTheme';
+setWorkspaceThemeSurface(true);
+window.__prefsSiteTheme=setWorkspaceTheme;
 window.__prefsEngine=async mobile=>{
  if(mobile){
   const {EditorView}=await import('@codemirror/view');
