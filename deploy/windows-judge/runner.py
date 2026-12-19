@@ -202,11 +202,18 @@ def run_job(request, guest):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def respond(self, status, obj):
+    def respond(self, status, obj, *, timing=()):
         data = json.dumps(obj).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        if timing:
+            # The judge is bound to loopback. Only fixed phase names and durations
+            # are exposed; submissions, user identifiers and command lines are not.
+            server_timing = ", ".join(
+                f"{phase};dur={duration * 1000:.3f}" for phase, duration in timing
+            )
+            self.send_header("Server-Timing", server_timing)
         self.end_headers()
         self.wfile.write(data)
 
@@ -243,16 +250,29 @@ class Handler(BaseHTTPRequestHandler):
             or (req["args"][0]=="junit" and (target!=21 or req["language"]=="python"))
             or (req["language"]=="java" and (req["version"]=="21.0.0")!=(target==21))):
             return self.respond(400,{})
+        enqueued = time.monotonic()
         try: slot,guest=POOL.checkout(max(1,min(45,int(os.getenv("JUDGE_POOL_WAIT_SECONDS","45")))))
         except TimeoutError:
-            return self.respond(503, {})
+            return self.respond(503, {}, timing=(("queue", time.monotonic() - enqueued),))
+        checked_out = time.monotonic()
+        status = 200
         try:
-            try: result=run_job(req,guest)
-            finally: POOL.release(slot)
-            self.respond(200,result)
+            try:
+                result = run_job(req, guest)
+            finally:
+                executed = time.monotonic()
+                try:
+                    POOL.release(slot)
+                finally:
+                    retired = time.monotonic()
         except Exception as error:
             print("Execution failed:", type(error).__name__, flush=True)
-            self.respond(502, {})
+            status, result = 502, {}
+        self.respond(status, result, timing=(
+            ("queue", checked_out - enqueued),
+            ("execute", executed - checked_out),
+            ("retire", retired - executed),
+        ))
 
 
 if __name__ == "__main__":

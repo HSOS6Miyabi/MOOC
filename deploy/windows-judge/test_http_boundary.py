@@ -39,6 +39,7 @@ class RunnerMemoryBoundary(unittest.TestCase):
             data = body if isinstance(body, bytes) else json.dumps(body)
             client.request("POST", "/api/v2/execute", data, {"Content-Type": "application/json", **(headers or {})})
             response = client.getresponse()
+            self.last_timing = response.getheader("Server-Timing")
             return response.status, json.load(response)
         finally:
             client.close()
@@ -76,6 +77,30 @@ class RunnerMemoryBoundary(unittest.TestCase):
                 self.run_job.assert_called_with(req, self.guest)
                 self.pool.release.assert_called_with(0)
         self.assertEqual(self.pool.checkout.call_count, 4)
+
+    def test_valid_request_records_nonnegative_separate_phases(self):
+        self.assertEqual(self.post({**self.request, "run_memory_limit": 256*1024**2})[0], 200)
+        parts = self.last_timing.split(", ")
+        self.assertEqual([part.partition(";")[0] for part in parts], ["queue", "execute", "retire"])
+        self.assertTrue(all(float(part.partition("=")[2]) >= 0 for part in parts))
+        self.pool.release.assert_called_once_with(0)
+
+    def test_lease_timeout_exposes_queue_phase_without_running(self):
+        self.pool.checkout.side_effect = TimeoutError("synthetic")
+        self.assertEqual(self.post({**self.request, "run_memory_limit": 256*1024**2}), (503, {}))
+        self.assertRegex(self.last_timing, r"^queue;dur=[0-9.]+$")
+        self.run_job.assert_not_called()
+        self.pool.release.assert_not_called()
+
+    def test_retire_failure_never_replies_with_success(self):
+        self.pool.release.side_effect = RuntimeError("synthetic")
+        self.assertEqual(self.post({**self.request, "run_memory_limit": 256*1024**2}), (502, {}))
+        self.assertIn("retire;dur=", self.last_timing)
+
+    def test_rejected_payload_reports_no_phase_or_job(self):
+        self.assertEqual(self.post(self.request)[0], 400)
+        self.assertIsNone(self.last_timing)
+        self.run_job.assert_not_called()
 
 
 if __name__ == "__main__":
