@@ -15,6 +15,7 @@ import {editorLf} from '../lib/codeTokenRoles';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
 import {codeMirrorSyntaxColor,mobileCodeColoring,type CodeColorSnapshot} from '../lib/mobileCodeColoring';
+import {useMobileStaticDiagnostics} from '../lib/mobileStaticDiagnostics';
 
 const completion=(lang:'java'|'python'|'kotlin')=>({
  autocomplete:({state,pos,explicit}:{state:EditorState;pos:number;explicit:boolean})=>{
@@ -31,7 +32,7 @@ const modes={java:[java(),javaLanguage.data.of(completion('java'))], python:[pyt
 const TYPOGRAPHY=CodeMirrorView.theme({'.cm-scroller':{fontFamily:'var(--sc-editor-font)',fontSize:'var(--sc-editor-size)'}});
 const SETUP={lineNumbers:true,foldGutter:true,bracketMatching:true,closeBrackets:true,indentOnInput:true,history:true,autocompletion:true};
 
-export default memo(function MobileCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=400,label='Java 源代码编辑器',language='java',documentKey='source',fitHeight}:EngineProps){
+export default memo(function MobileCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=400,label='Java 源代码编辑器',language='java',documentKey='source',fitHeight,diagnostics,diagnosticJump}:EngineProps){
  const canShowSignature=!!semantic&&semantic.role==='writer'&&!readOnly;
  const [signature,setSignature]=useState<EditorSignatureHelp|null>(null);
  const signatureRequest=useRef<AbortController|null>(null);
@@ -54,6 +55,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  colorRef.current=colorSnapshot;
  const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
  const currentView=useRef<EditorView|null>(null);
+ const diagnosticExtension=useMobileStaticDiagnostics(currentView,documentKey,diagnostics,diagnosticJump);
  const requestSignature=useRef<(view:EditorView)=>void>(()=>{});
  requestSignature.current=view=>{
   cancelSignature(false);
@@ -98,7 +100,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  useLayoutEffect(()=>{currentView.current?.dispatch({});},[colorSnapshot]);
  useLayoutEffect(()=>{currentView.current?.requestMeasure();},[fontSize,fontFamily]);
  const extensions=useMemo(()=>{
-  const colors=[TYPOGRAPHY,...modes[language],...(language==='plaintext'?[]:[codeMirrorSyntaxColor,colorPlugin])];
+  const colors=[TYPOGRAPHY,diagnosticExtension,...modes[language],...(language==='plaintext'?[]:[codeMirrorSyntaxColor,colorPlugin])];
   if(!semantic||!filename||language==='plaintext')return colors;
   return [...colors,autocompletion({
    positionInfo(_view,list,_option,_info,space){
@@ -158,7 +160,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    }
    const local=sourceCompletions(language,line.text,ctx.pos-line.from,ctx.explicit);return local?{from:line.from+local.from,to:line.from+local.to,options:local.options.map(i=>({label:i.label,type:i.kind}))}:null;
   }]}),hoverTooltip(async(view,pos)=>{const snapshot=view.state.doc,text=await semantic.ask(filename,snapshot.toString(),pos,'hover');return text&&snapshot===view.state.doc?{pos,create:()=>{const dom=document.createElement('div');dom.textContent=text;return {dom}}}:null;})]
- },[semantic,filename,language,colorPlugin]);
+ },[semantic,filename,language,colorPlugin,diagnosticExtension]);
  useLayoutEffect(()=>()=>{commands.current=null;currentView.current=null;},[commands]);
  const bind=useCallback((view:EditorView)=>{
   currentView.current=view;

@@ -1,0 +1,20 @@
+.java-static-diagnostics-panel{min-width:0;margin-block:.35rem;border:1px solid var(--border,#cbd5e1);border-radius:.55rem;padding:.45rem .55rem;background:var(--surface,#fff);color:var(--text,#172033)}
+.java-static-diagnostics-heading{display:flex;align-items:center;justify-content:space-between;gap:.4rem}
+.java-static-diagnostics-heading button{display:inline-flex;align-items:center;justify-content:center;padding:.3rem;min-width:2rem;min-height:2rem}
+.java-static-diagnostics-body{max-height:13rem;overflow:auto;overflow-wrap:anywhere}
+.java-static-diagnostics-body p{margin:.2rem 0 .3rem}
+.java-static-diagnostics-body ul{margin:0;padding:0;list-style:none}
+.java-static-diagnostics-body li button{display:flex;align-items:baseline;gap:.4rem;text-align:start;width:100%;justify-content:flex-start;background:transparent;color:inherit;border:0;box-shadow:none;border-radius:.3rem;padding:.3rem}
+.java-static-diagnostics-body li button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.java-static-diagnostic-level,.java-static-diagnostic-location{white-space:nowrap}
+.java-static-diagnostic-message{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.java-static-diagnostic-level{font-weight:650}
+.java-static-diagnostic-count{font-variant-numeric:tabular-nums;font-weight:650;font-size:.75em}
+.sc-static-diagnostic{--sc-diag:#3f5e9c;text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:var(--sc-diag);text-decoration-skip-ink:none}
+.sc-static-diagnostic.sc-static-diagnostic-point{border-inline-start:2px solid var(--sc-diag);height:1em;display:inline-block;vertical-align:middle}
+.sc-static-diagnostic.level-1{--sc-diag:#c02639}
+.sc-static-diagnostic.level-2{--sc-diag:#875508}
+[data-code-scheme="dark"] .sc-static-diagnostic{--sc-diag:#9ebeff}
+[data-code-scheme="dark"] .sc-static-diagnostic.level-1{--sc-diag:#ff8a98}
+[data-code-scheme="dark"] .sc-static-diagnostic.level-2{--sc-diag:#f9c357}
+:root[data-theme="dark"] .java-static-diagnostics-panel{background:var(--surface,#252b34);color:var(--text,#edf3fc);border-color:var(--border,#596474)}

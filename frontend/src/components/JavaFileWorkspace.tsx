@@ -4,6 +4,8 @@ import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor,{type CodeEditorProps} from './CodeEditor';
 import EditorPreferencesButton from './EditorPreferencesButton';
 import CodeHistoryControls from './CodeHistoryControls';
+import {useStaticCodeDiagnostics} from '../lib/staticCodeDiagnostics';
+import {useCodeDiagnosticsPanel} from './CodeDiagnosticsPanel';
 import {historyWorkspaceLocked,type CodeHistoryConfig,type HistorySnapshot} from '../lib/codeHistory';
 import {ErrorMessage} from './ui';
 import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMode';
@@ -80,6 +82,10 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
  useEffect(()=>{if(file&&remote)remote.set(file.name,file.content)},[file?.name,file?.content,remote]);
  const state=file&&remote?.state(file.name);
  const syntaxLanguage=file?(courseFiles?.editorLanguage(file)??language):language;
+ const diagnosticsEnabled=!!scope&&active&&!!file&&syntaxLanguage!=='plaintext';
+ const diagnosticsState=useStaticCodeDiagnostics({host:stage,active:diagnosticsEnabled,filename:file?.name,source:file?.content??'',
+  language:syntaxLanguage,documentKey:file?.name??'',context:files,session:remote});
+ const diagnostics=useCodeDiagnosticsPanel(diagnosticsState,file?.name??'',diagnosticsEnabled);
  const nameExtension=courseFiles?.defaultExtension??runtimes[language].ext;
  const fileNameKey=(name:string)=>courseFiles?name.toLowerCase():name;
  const conflicts=(first:string,second:string)=>{
@@ -211,7 +217,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
    if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,[data-editor-preferences] dialog[open],[data-code-history] dialog[open]'))||hasEditorPopup(workspace.current))return;
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.java-static-diagnostics-panel,[data-editor-preferences] dialog[open],[data-code-history] dialog[open]'))||hasEditorPopup(workspace.current))return;
    // Monaco can consume even a bare Escape. Give the editor the complete key event
    // before exiting, but never exit for the same stroke that closes an open popup.
    const root=workspace.current;
@@ -240,7 +246,8 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     {!localReadOnly&&file&&toolbarActions}
     {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
-    {file&&<><EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>
+    {diagnostics.button}
+     {file&&<><EditorPreferencesButton codeLanguage={syntaxLanguage!=='plaintext'} canEdit={!localReadOnly} canRename={!localReadOnly&&allowRename}/>
     <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
@@ -248,7 +255,8 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     </button></>}
    </div>}
   </div>}
-  {!localReadOnly&&active&&prompt&&<div ref={namePanel} id={promptId} className="java-name-prompt" role="dialog"
+  {diagnostics.panel}
+   {!localReadOnly&&active&&prompt&&<div ref={namePanel} id={promptId} className="java-name-prompt" role="dialog"
    aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}
    style={anchorPosition??{left:0,top:0,visibility:'hidden'}} onKeyDown={e=>{
     if(e.nativeEvent.isComposing||e.keyCode===229)return;
@@ -267,7 +275,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     {!files.some(item=>conflicts(item.name,suggestedName))&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
    <div ref={stage} className="java-workspace-editor-stage">
-    <CodeEditor positions={navigationView?.positions} semantic={remote} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel} fitHeight={focused?focusHeight:undefined}/>
+    <CodeEditor diagnostics={diagnosticsState.phase==='ready'?diagnosticsState.snapshot:undefined} diagnosticJump={diagnostics.jump} positions={navigationView?.positions} semantic={remote} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel} fitHeight={focused?focusHeight:undefined}/>
     {(focused||!editorFeedbackRequireVisible||feedbackVisible)&&editorFeedback}
    </div>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}

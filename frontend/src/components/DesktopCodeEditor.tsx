@@ -28,6 +28,7 @@ import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import type {EngineProps} from './CodeEditor';
 import './monacoHelpSizing.css';
 import {installWideSuggestions} from './monacoSuggestSizing';
+import {useMonacoStaticDiagnostics} from '../lib/monacoStaticDiagnostics';
 import {sourceCompletions} from './javaCompletions';
 
 const sessions=new WeakMap<monaco.editor.ITextModel,{s:EditorSession;name:string}>();
@@ -153,7 +154,7 @@ function logicalPosition(starts:number[],offset:number){
 const MODEL_LIMIT=8;
 type ModelRecord={model:monaco.editor.ITextModel;view:monaco.editor.ICodeEditorViewState|null};
 
-export default memo(function DesktopCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source'}:EngineProps){
+export default memo(function DesktopCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=560,label='Java 源代码编辑器',language='java',documentKey='source',diagnostics,diagnosticJump}:EngineProps){
  const nav=useRef({positions,filename});nav.current={positions,filename};
  const host=useRef<HTMLDivElement>(null);
  const editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
@@ -309,5 +310,6 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    return {range:new monaco.Range(from.line,from.column,to.line,to.column),options:{description:'sc-code-role',inlineClassName:codeTokenClass(t)}};
   }));
  },[tokens,value,documentKey]);
+ useMonacoStaticDiagnostics(editor,documentKey,diagnostics,diagnosticJump);
  return <div ref={host} className="desktop-code-editor sc-code-palette" data-code-scheme={scheme} data-code-language={language} style={{width:'100%',height}}/>;
 });
