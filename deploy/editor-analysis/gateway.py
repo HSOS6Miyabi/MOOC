@@ -1,9 +1,30 @@
 """Trusted WS gateway. No LSP listening socket or student-controlled URI is exposed."""
 import asyncio,contextlib,hmac,os,re,secrets,time,uuid
 from urllib.parse import quote
-from aiohttp import web,ClientSession,ClientTimeout
+from aiohttp import web,ClientError,ClientSession,ClientTimeout
 
 TTL=30
+ACCESS_RECOVERY=8
+ACCESS_BUDGET=65536
+class AccessClosed(Exception):
+    pass
+
+async def access_events(stream):
+    event=None;data=False;size=0
+    # Only event names signal revalidation; never trust/surface a grant in data.
+    async for chunk in stream:
+        size+=len(chunk)
+        if size>ACCESS_BUDGET:raise AccessClosed("oversized access event")
+        line=chunk.rstrip(b"\r\n")
+        if not line:
+            if data and event in (b"access",b"session"):yield event
+            event=None;data=False;size=0
+        elif line.startswith(b":"):
+            if event is None and not data:size=0
+        else:
+            field,_,value=line.partition(b":")
+            if field==b"event":event=value.removeprefix(b" ")
+            elif field==b"data":data=True
 def diagnostics(label,op="",status=""):
  if os.getenv("LSP_DIAGNOSTICS")=="1":print("editor:",label,op,status,flush=True)
 
@@ -14,11 +35,13 @@ class WorkerHTTPError(RuntimeError):
 class Session:
  def __init__(self):
     self.writer=None;self.ticket=None;self.peers={};self.docs={};self.workers={}
-    self.idle=None;self.revoked=False;self.lock=asyncio.Lock();self.questions={};self.pending={};self.heartbeats={}
+    self.idle=None;self.revoked=False;self.lock=asyncio.Lock();self.questions={};self.pending={};self.heartbeats={};self.watchers={}
 class Gateway:
- def __init__(self,auth=None,workers=None,resume_ttl=None):
+ def __init__(self,auth=None,workers=None,resume_ttl=None,access_url=None):
     self.sessions={};self.cleanup_jobs=set();self.auth=auth or self.check;self.worker_urls=workers or [s.rstrip("/") for s in os.environ["LSP_WORKERS"].split(",")]
     self.resume_ttl=TTL if resume_ttl is None else resume_ttl;self.stopping=False
+    self.access_url=access_url if access_url is not None else (
+      os.environ["SMARTCOURSE_INTERNAL_API"].rstrip("/")+"/api/v1/access-events" if auth is None else None)
     self.worker_secret=os.environ["LSP_WORKER_SECRET"];self.origins=set(os.environ["LSP_ORIGINS"].split(","))
     self.static_diagnostics=os.getenv("LSP_STATIC_DIAGNOSTICS","0")=="1"
     if len(self.worker_secret)<32 or not self.origins:raise ValueError("Missing gateway settings")
@@ -78,12 +101,12 @@ class Gateway:
     s.revoked=True;self.disarm(s)
     sockets=[sock for _,sock in s.peers.values()]
     workers=list(s.workers.values())
-    tasks=[*s.heartbeats.values(),*(t for group in s.pending.values() for t in group.values())]
+    tasks=[*s.heartbeats.values(),*s.watchers.values(),*(t for group in s.pending.values() for t in group.values())]
     running=asyncio.current_task()
     for task in tasks:
         if task is not running:task.cancel()
     # Invalidate snapshots and detach references before any network awaits.
-    s.peers.clear();s.questions.clear();s.heartbeats.clear();s.pending.clear()
+    s.peers.clear();s.questions.clear();s.heartbeats.clear();s.watchers.clear();s.pending.clear()
     s.docs.clear();s.workers.clear();s.writer=None;s.ticket=None
     async def teardown():
         await asyncio.gather(*tasks,*(self.release(w) for w in workers),
@@ -105,10 +128,12 @@ class Gateway:
     ws=web.WebSocketResponse(max_msg_size=400000,heartbeat=15,compress=False)
     if not ws.can_prepare(r).ok:raise web.HTTPBadRequest()
     g=await self.auth(r,kind,id,q);key=(g["user"],g["experiment"],g.get("attempt"))
-    await ws.prepare(r);peer=secrets.token_urlsafe(18);s=None;keep_task=None;admitted=False
+    await ws.prepare(r);peer=secrets.token_urlsafe(18);s=None;keep_task=None;watch_task=None;admitted=False
     pending={};reqtime=time.monotonic();count=0
+    access_ready=asyncio.Event();access_failed=False;access_close=None
+    if self.access_url is None:access_ready.set() # Synthetic injected authorization, not a production fallback.
     def active(doc,rev):
-        return not s.revoked and s.writer==peer and peer in s.peers and not ws.closed and s.docs.get(doc,(0,None))[0]==rev
+        return access_ready.is_set() and not access_failed and not s.revoked and s.writer==peer and peer in s.peers and not ws.closed and s.docs.get(doc,(0,None))[0]==rev
     async def respond(i,doc,rev,req):
         try:
             async with s.lock:
@@ -126,19 +151,75 @@ class Gateway:
         try:valid=await self.auth(r,kind,id,q)==g
         except Exception:valid=False
         if not valid:
-            self.revoke(key,s);return
+            await access_loss();return
         if active(doc,rev):await ws.send_json({"type":"result","id":i,"rev":rev,"data":data})
+    async def access_loss():
+        nonlocal access_failed,access_close
+        access_failed=True
+        if self.access_url is not None and access_close is None:
+            access_close=self.track(ws.close(code=1008,message=b"Editor access ended"))
+        access_ready.set()
+        if self.access_url is None and admitted:
+            self.revoke(key,s);return
+        for task in list(pending.values()):
+            if task is not asyncio.current_task():task.cancel()
+        if access_close is not None:await asyncio.shield(access_close)
+    async def watch_access():
+        headers={"Cookie":"smartcourse_session="+r.cookies.get("smartcourse_session",""),
+                 "Origin":r.headers["Origin"],"Accept":"text/event-stream"}
+        deadline=None
+        failures=0
+        async def apply(event):
+            if event==b"session":raise AccessClosed("session ended")
+            access_ready.clear()
+            try:valid=await self.auth(r,kind,id,q)==g
+            except web.HTTPException as exc:raise AccessClosed("permission changed") from exc
+            if not valid:raise AccessClosed("permission changed")
+            access_ready.set()
+        while not ws.closed:
+            try:
+                budget=ACCESS_RECOVERY if deadline is None else deadline-time.monotonic()
+                if budget<=0:raise AccessClosed("recovery expired")
+                # The total request may live indefinitely. Only connection, first
+                # snapshot, and time since received bytes have deadlines.
+                attempt_end=time.monotonic()+budget
+                timeout=ClientTimeout(total=None,connect=min(3,budget),sock_connect=min(3,budget),sock_read=24)
+                async with self.client.get(self.access_url,headers=headers,allow_redirects=False,timeout=timeout) as response:
+                    if response.status in (401,403,404):raise AccessClosed("access denied")
+                    if 500<=response.status<=599 or response.status==429:raise OSError("access stream unavailable")
+                    if response.status!=200 or response.content_type!="text/event-stream":raise AccessClosed("invalid access stream")
+                    stream=access_events(response.content)
+                    try:
+                        async with asyncio.timeout(max(0,min(5.5,attempt_end-time.monotonic()))):
+                            try:first=await anext(stream)
+                            except StopAsyncIteration as exc:raise AccessClosed("access stream closed without snapshot") from exc
+                            await apply(first)
+                        deadline=None;failures=0
+                        async for event in stream:await apply(event)
+                    finally:await stream.aclose()
+                    # A clean server EOF is an explicit closed subscription.
+                    raise AccessClosed("access stream ended")
+            except (AccessClosed,ValueError):
+                await access_loss();return
+            except (ClientError,OSError,TimeoutError):
+                access_ready.clear()
+                if deadline is None:deadline=time.monotonic()+ACCESS_RECOVERY
+                failures+=1
+                remaining=deadline-time.monotonic()
+                if failures>2 or remaining<=0:
+                    await access_loss();return
+                await asyncio.sleep(min(.2*failures,remaining))
+            except Exception:
+                await access_loss();return
     async def keep():
         while True:
             await asyncio.sleep(10)
-            try:valid=await self.auth(r,kind,id,q)==g
-            except Exception:valid=False
-            if not valid:
-                self.revoke(key,s);return
+            # Lease renewal only. Authorization comes from access events and
+            # the existing exact request/reply boundary checks, not a periodic GET.
+            if not access_ready.is_set() or access_failed:continue
             if (worker:=s.workers.get(q)) is not None:
                 try:await self.rpc(worker,"touch",{})
                 except Exception:
-                    # A failed worker heartbeat is not a user authorization failure.
                     async with s.lock:
                         if s.workers.get(q)==worker:
                             del s.workers[q];self.track(self.release(worker))
@@ -148,18 +229,28 @@ class Gateway:
       if not isinstance(tab,str) or not re.fullmatch(r"[a-fA-F0-9-]{36}",tab):raise ValueError("Invalid page")
       if self.stopping:
         await ws.close(code=1001,message=b"Editor server stopping");return ws
+      if self.access_url is not None:
+        watch_task=asyncio.create_task(watch_access())
+        try:await asyncio.wait_for(access_ready.wait(),ACCESS_RECOVERY)
+        except TimeoutError:await access_loss();return ws
+        if access_failed:
+            await access_loss();return ws
+        if ws.closed:return ws
+      if self.stopping:
+        await ws.close(code=1001,message=b"Editor server stopping");return ws
       s=self.sessions.get(key)
       if s is None:
         if len(self.sessions)>=96 or sum(k[0]==key[0] for k in self.sessions)>=4:
             await ws.close(code=1013,message=b"Editor busy");return ws
         s=Session();self.sessions[key]=s
       async with s.lock:
-        if s.revoked or len(s.peers)>=12:raise ValueError("Unavailable editor")
+        if s.revoked or access_failed or not access_ready.is_set() or len(s.peers)>=12:raise ValueError("Unavailable editor")
         self.disarm(s)
         if s.writer is None or (s.writer not in s.peers and isinstance(hi.get("resume"),str) and hmac.compare_digest(hi["resume"],s.ticket or "")):
             s.writer=peer;s.ticket=secrets.token_urlsafe(32)
         s.peers[peer]=(tab,ws);s.questions[peer]=q;s.pending[peer]=pending
         keep_task=asyncio.create_task(keep());s.heartbeats[peer]=keep_task;admitted=True
+        if watch_task is not None:s.watchers[peer]=watch_task
       caps={"capabilities":{"diagnostics":True}} if self.static_diagnostics else {}
       await ws.send_json({"type":"ready","role":"writer" if s.writer==peer else "reader","ticket":s.ticket if s.writer==peer else None,**caps})
       async for m in ws:
@@ -173,12 +264,21 @@ class Gateway:
         if op=="cancel":
             if type(p.get("id"))==int and (old:=pending.get(p["id"])):old.cancel()
             continue
-        # Do not rely solely on the ten-second idle heartbeat. Recheck active access before reading,
-        # mutating or dispatching source, then verify again before delivering an async response.
+        # On recovery, withhold data/mutations until the new subscription
+        # snapshot has been confirmed against the exact editor context.
+        if not access_ready.is_set():
+            try:await asyncio.wait_for(access_ready.wait(),ACCESS_RECOVERY)
+            except TimeoutError:
+                await access_loss();break
+        if access_failed:
+            await access_loss();break
+        if s.revoked:break
+        # Retain exact authorization before using source and before delivering replies.
         try:valid=await self.auth(r,kind,id,q)==g
         except Exception:valid=False
-        if not valid or s.revoked:
-            self.revoke(key,s);break
+        if not valid:
+            await access_loss();break
+        if access_failed or s.revoked:break
         if op=="takeover":
             async with s.lock:
                 if s.revoked or peer not in s.peers:break
@@ -225,9 +325,12 @@ class Gateway:
     finally:
         tasks=list(pending.values());pending.clear()
         if keep_task is not None:tasks.append(keep_task)
+        if watch_task is not None:tasks.append(watch_task)
         for task in tasks:task.cancel()
         if s is not None and admitted:
-            s.peers.pop(peer,None);s.questions.pop(peer,None);s.pending.pop(peer,None);s.heartbeats.pop(peer,None)
+            s.peers.pop(peer,None);s.questions.pop(peer,None);s.pending.pop(peer,None);s.heartbeats.pop(peer,None);s.watchers.pop(peer,None)
+            if access_failed and not s.peers:self.retire(key,s,1008,b"Editor access ended")
+            elif access_failed and s.writer==peer:s.writer=None;s.ticket=None
             if s.peers and q not in s.questions.values() and (worker:=s.workers.pop(q,None)) is not None:
                 self.track(self.release(worker))
             self.idle_after_disconnect(key,s)
