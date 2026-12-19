@@ -1,5 +1,5 @@
 // The editor protocol carries plain, bounded text from three different analyzers.
-export type EditorCompletion={label:string;detail?:string;documentation?:string;insertText?:string;kind?:number;token?:string};
+export type EditorCompletion={label:string;detail?:string;documentation?:string;insertText?:string;kind?:number;token?:string;importTarget?:string};
 export type EditorParameter={label:string|[number,number];documentation?:string};
 export type EditorSignature={label:string;documentation?:string;parameters:EditorParameter[];activeParameter?:number};
 export type EditorSignatureHelp={activeSignature:number;activeParameter:number;signatures:EditorSignature[]};

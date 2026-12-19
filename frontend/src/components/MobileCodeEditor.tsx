@@ -6,9 +6,10 @@ import type {EngineProps} from './CodeEditor';
 import {python,pythonLanguage} from '@codemirror/lang-python';
 import {StreamLanguage} from '@codemirror/language';
 import {kotlin} from '@codemirror/legacy-modes/mode/clike';
-import {autocompletion,type CompletionContext} from '@codemirror/autocomplete';
+import {autocompletion,insertCompletionText,pickedCompletion,type Completion,type CompletionContext} from '@codemirror/autocomplete';
 import {EditorView as CodeMirrorView,hoverTooltip,type ViewUpdate} from '@codemirror/view';
 import {sourceCompletions} from './javaCompletions';
+import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
 import {completionSelectionSettled,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 import {editorLf} from '../lib/codeTokenRoles';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
@@ -119,7 +120,23 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    if(ctx.aborted)return null;
    if(Array.isArray(items)){
     const word=ctx.matchBefore(/[\w$]*/);
-    return {from:word?.from??ctx.pos,options:items.map(i=>({label:i.label,apply:i.insertText||i.label,detail:i.detail||'',type:i.kind===2?'method':'variable',info:()=>{
+    return {from:word?.from??ctx.pos,options:items.map((i):Completion=>{
+     const target=language==='java'?javaCompletionImportTarget(i):undefined;
+     const apply:Completion['apply']=target?(view,completion,from,to)=>{
+      if(view.state.readOnly)return;
+      if(view.state.selection.ranges.length!==1){
+       view.dispatch({...insertCompletionText(view.state,i.insertText||i.label,from,to),annotations:pickedCompletion.of(completion)});return;
+      }
+      const plan=javaImportCompletion(readJavaImportHeader(view.state.doc.toString()),target,i.label,from);
+      const replacement={from,to,insert:plan.insertText};
+      if(!plan.edit){
+       view.dispatch({...insertCompletionText(view.state,plan.insertText,from,to),annotations:pickedCompletion.of(completion)});return;
+      }
+      view.dispatch({changes:[{from:plan.edit.at,insert:plan.edit.text},replacement],
+       selection:{anchor:from+plan.edit.text.length+plan.insertText.length},scrollIntoView:true,
+       annotations:pickedCompletion.of(completion),userEvent:'input.complete'});
+     }:(i.insertText||i.label);
+     return {label:i.label,apply,detail:i.detail||'',type:i.kind===2?'method':i.kind===7?'class':'variable',info:()=>{
       const dom=document.createElement('pre');dom.style.whiteSpace='pre-wrap';dom.textContent=i.documentation||i.detail||i.label;
       const view=ctx.view;
       if(!i.token||i.documentation||!view||!ctx.state.doc.eq(view.state.doc))return dom;
@@ -134,7 +151,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
        }
       }).catch(()=>{/* Retain the real completion detail if documentation is unavailable. */});
       return {dom,destroy:()=>resolve.abort()};
-    }}))};
+    }};})};
    }
    const local=sourceCompletions(language,line.text,ctx.pos-line.from,ctx.explicit);return local?{from:line.from+local.from,to:line.from+local.to,options:local.options.map(i=>({label:i.label,type:i.kind}))}:null;
   }]}),hoverTooltip(async(view,pos)=>{const snapshot=view.state.doc,text=await semantic.ask(filename,snapshot.toString(),pos,'hover');return text&&snapshot===view.state.doc?{pos,create:()=>{const dom=document.createElement('div');dom.textContent=text;return {dom}}}:null;})]
