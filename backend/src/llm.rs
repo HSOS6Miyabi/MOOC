@@ -1181,36 +1181,25 @@ fn unavailable() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelPermit, Waiter, timeout_seconds_from};
-    use std::collections::BinaryHeap;
+    use super::{ModelPermit, Waiters, timeout_seconds_from};
     use tokio::sync::{mpsc, oneshot};
-
-    fn waiter(priority: i32, sequence: u64) -> Waiter {
-        let (grant, _receiver) = oneshot::channel::<ModelPermit>();
-        Waiter {
-            priority,
-            sequence,
-            grant,
-        }
-    }
 
     #[test]
     fn priority_queue_prefers_higher_priority_then_fifo() {
-        let mut queue = BinaryHeap::new();
-        queue.push(waiter(10, 0));
-        queue.push(waiter(20, 1));
-        queue.push(waiter(20, 2));
-        queue.push(waiter(-5, 3));
-
-        let first = queue.pop().expect("first waiter");
-        let second = queue.pop().expect("second waiter");
-        let third = queue.pop().expect("third waiter");
-        let fourth = queue.pop().expect("fourth waiter");
-
-        assert_eq!((first.priority, first.sequence), (20, 1));
-        assert_eq!((second.priority, second.sequence), (20, 2));
-        assert_eq!((third.priority, third.sequence), (10, 0));
-        assert_eq!((fourth.priority, fourth.sequence), (-5, 3));
+        let mut queue = Waiters::default();
+        let mut clients = Vec::new();
+        for (id, priority) in [(0, 10), (1, 20), (2, 20), (3, -5)] {
+            let (grant, receiver) = oneshot::channel();
+            clients.push(receiver);
+            queue.push(id, priority, grant);
+        }
+        for id in [1, 2, 0, 3] {
+            assert!(queue.by_id.contains_key(&id));
+            assert!(queue.pop().is_some());
+            assert!(!queue.by_id.contains_key(&id));
+        }
+        assert!(queue.pop().is_none());
+        drop(clients);
     }
 
     #[test]
