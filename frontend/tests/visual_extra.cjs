@@ -512,9 +512,18 @@ async function main(){
   await videoBlock.getByText('字幕（可选）',{exact:true}).click();
   await videoBlock.getByLabel('上传 WebVTT 字幕',{exact:true}).setInputFiles({name:'lesson.vtt',mimeType:'text/vtt',buffer:Buffer.from('WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nJava 视频教学示例\n')});
   await videoBlock.locator('.course-block-asset').getByRole('status').filter({hasText:/字幕：.*已就绪/}).waitFor();
+  const courseConditions=teacher.locator('.course-author-page .course-author-conditions');
+  await courseConditions.locator('summary').click();
+  const viewingRatio=courseConditions.getByRole('spinbutton',{name:'完成观看比例（%）',exact:true});
+  check('video completion uses percentage',await viewingRatio.inputValue()==='90'&&await viewingRatio.isEditable());
+  await viewingRatio.fill('85');
+  check('a single uploaded video allows changing the completion percentage',await viewingRatio.inputValue()==='85');
+  await viewingRatio.fill('90');
   await (await addCourseMarkdown(teacher)).fill('Java 视频课程，包含播放、倍速和字幕。');
-  await teacher.locator('.course-author-conditions summary').click();
-  check('video completion uses percentage',await teacher.getByLabel('完成观看比例（%）').inputValue()==='90');
+  const readingSeconds=courseConditions.getByRole('spinbutton',{name:'最低阅读秒数',exact:true});
+  check('mixed video and prose uses reading and confirmation, not a hidden viewing requirement',
+   await readingSeconds.isVisible()&&await viewingRatio.count()===0&&
+   await courseConditions.getByText('按有效阅读时长计，学生需要点击“确认完成”。仅单个上传视频可用观看比例。',{exact:true}).isVisible());
   await snap(teacher,'17-video-course-save',teacher.getByRole('button',{name:'保存内容'}));
   const saved=teacher.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/collections/'+ids.collectionId+'/items');
   await teacher.getByRole('button',{name:'保存内容'}).click();
