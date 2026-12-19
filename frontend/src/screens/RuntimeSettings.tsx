@@ -34,6 +34,17 @@ const help:Record<string,string>={
  retention:'缩短保留期限可能永久删除已到期的资源，请先备份。'
 };
 
+function RuntimeSubsections({label,items,value,onChange,disabled,variant=''}:{label:string;items:{id:string;label:string}[];value:string;onChange:(value:string)=>void;disabled:boolean;variant?:string}){
+ return <>
+  <div className="settings-navigation-desktop">
+   <div className={'runtime-identity-nav '+variant} role="group" aria-label={label}>{items.map(item=><button type="button" key={item.id} className={value===item.id?'':'secondary'} aria-pressed={value===item.id} disabled={disabled} onClick={()=>onChange(item.id)}>{item.label}</button>)}</div>
+  </div>
+  <label className="settings-navigation-mobile"><span>{label}</span><select aria-label={label} value={value} disabled={disabled} style={{minHeight:44}} onChange={event=>onChange(event.currentTarget.value)}>
+   {items.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+  </select></label>
+ </>;
+}
+
 export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const queryClient=useQueryClient();
  const [data,setData]=useState<RuntimeData|null>(null),[group,setGroup]=useState('identity'),[identitySection,setIdentitySection]=useState('cas'),[brandingSection,setBrandingSection]=useState('identity'),[draft,setDraft]=useState<Draft>({}),[reset,setReset]=useState<string[]>([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[testing,setTesting]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -138,7 +149,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
    <Panel title={groups.find(item=>item.id===group)?.label}>
     <div className="runtime-intro"><p className="muted">{help[group]}</p><details><summary>配置说明</summary><p className="muted">已保存的配置优先于环境变量。恢复部署配置后，各节点使用自身环境变量或程序默认值。{group==='identity'?'修改身份配置后，尚未完成的 CAS 登录需要重新开始；应急管理员入口始终保留。':group==='integrations'?'Dify 许可地址供教师选择。判题服务须由各判题 Worker 访问，连接测试从 API 服务发起。':group==='ai'?'模型地址、名称、密钥和调用额度在 AI 服务页面配置。':group==='workers'?'正在执行的任务继续完成。未保存的参数仍可使用各节点环境变量。':''}</p></details></div>
     {group==='identity'?<>
-     <div className="runtime-identity-nav" role="group" aria-label="身份认证分类">{[{id:'cas',label:'CAS 单点登录'},{id:'sources',label:'独立 CAS 认证源'},{id:'ldap',label:'LDAP 目录认证'},{id:'federation',label:'OAuth 2.0 / OIDC / SAML / 独立 LDAP'},{id:'appearance',label:'登录按钮外观'},{id:'sync',label:'资料同步'},{id:'completion',label:'资料补全'}].map(item=><button type="button" key={item.id} className={identitySection===item.id?'':'secondary'} aria-pressed={identitySection===item.id} disabled={busy} onClick={()=>setIdentitySection(item.id)}>{item.label}</button>)}</div>
+     <RuntimeSubsections label="身份认证分类" items={[{id:'cas',label:'CAS 单点登录'},{id:'sources',label:'独立 CAS 认证源'},{id:'ldap',label:'LDAP 目录认证'},{id:'federation',label:'OAuth 2.0 / OIDC / SAML / 独立 LDAP'},{id:'appearance',label:'登录按钮外观'},{id:'sync',label:'资料同步'},{id:'completion',label:'资料补全'}]} value={identitySection} onChange={setIdentitySection} disabled={busy}/>
      {identitySection==='cas'?<>
       <div className="runtime-grid">{list.filter(f=>f.key.startsWith('CAS_')&&f.key!=='CAS_SOURCES_JSON').map(control)}</div>
       <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('cas','default')}>{testing==='cas'?'正在测试…':'测试已保存的 CAS 配置'}</button></div>
@@ -147,7 +158,7 @@ export default function RuntimeSettings({onDirtyChange,onBusyChange}:{onDirtyCha
       <div className="runtime-test-actions"><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>void test('ldap')}>{testing==='ldap'?'正在测试…':'测试已保存的 LDAP 配置'}</button></div>
      </>:identitySection==='federation'?<FederationSources disabled={busy||dirty}/>:identitySection==='appearance'?<>{data.fields.filter(f=>f.key==='SITE_SSO_APPEARANCES_JSON').map(field=><SsoAppearanceEditor key={field.key} raw={String(draft[field.key]??field.value??'{}')} casSources={String(draft.CAS_SOURCES_JSON??data.fields.find(f=>f.key==='CAS_SOURCES_JSON')?.value??'')} defaultCasEnabled={!!String(draft.CAS_URL??data.fields.find(f=>f.key==='CAS_URL')?.value??'').trim()} disabled={busy} onChange={value=>edit(field,value)} onReadingChange={setReadingImage}/>)}</>:<div className="runtime-grid">{list.filter(f=>identitySection==='completion'?['SSO_PROFILE_COMPLETION','SSO_EMAIL_VERIFICATION_REQUIRED'].includes(f.key):f.key==='IDENTITY_SYNC_MODE').map(control)}</div>}
     </>:group==='branding'?<>
-     <div className="runtime-identity-nav branding-sections" role="group" aria-label="站点与品牌分类">{brandingSections.map(item=><button type="button" key={item.id} className={brandingSection===item.id?'':'secondary'} aria-pressed={brandingSection===item.id} disabled={busy} onClick={()=>setBrandingSection(item.id)}>{item.label}</button>)}</div>
+     <RuntimeSubsections label="站点与品牌分类" items={brandingSections} value={brandingSection} onChange={setBrandingSection} disabled={busy} variant="branding-sections"/>
      <div className="runtime-grid branding-grid">{brandingSections.find(item=>item.id===brandingSection)!.keys.map(key=>list.find(field=>field.key===key)).filter((field):field is Setting=>!!field).map(control)}</div>
     </>:<div className="runtime-grid">{list.map(control)}</div>}
     {group==='attendance'&&<details className="runtime-attendance-guide"><summary>校内 Nginx 映射示例</summary><p className="muted">在校内专用站点配置以下映射，后台填写学生浏览器实际访问的完整地址。替换示例后端地址、映射路径和代理密钥。若平台使用 HTTPS，校内接口也须使用可信 HTTPS 证书。</p><pre>{'location = /attendance {\n    proxy_pass http://api:18300/api/v1/attendance/network-proof;\n    proxy_set_header X-Smartcourse-Attendance-Proxy "<管理员配置的代理密钥>";\n    proxy_set_header X-Smartcourse-Attendance-IP $remote_addr;\n    proxy_set_header Cookie "";\n    proxy_set_header Authorization "";\n}'}</pre><p className="muted">限制校内接口的网络访问范围。若 Nginx 前还有代理，请先正确配置可信代理地址；公开站点不得注入这两个请求头。</p></details>}

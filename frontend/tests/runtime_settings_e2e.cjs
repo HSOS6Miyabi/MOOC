@@ -260,8 +260,8 @@ async function main(){
  await page.getByRole('button',{name:'系统管理',exact:true}).click();await tab(page,'运行配置');
  await page.locator(setting('CAS_URL')).waitFor();
  await snap(page,'10-cas-mobile',393,852);
- await page.getByRole('button',{name:'LDAP 目录认证',exact:true}).click();await snap(page,'11-ldap-mobile',393,852);
- await page.getByRole('button',{name:'资料同步',exact:true}).click();await snap(page,'12-sync-mobile',393,852);
+ await page.getByRole('combobox',{name:'身份认证分类',exact:true}).selectOption('ldap');await snap(page,'11-ldap-mobile',393,852);
+ await page.getByRole('combobox',{name:'身份认证分类',exact:true}).selectOption('sync');await snap(page,'12-sync-mobile',393,852);
  for(const [name,key] of [['外部服务','13-services'],['AI 策略','14-ai-policy'],['任务与并发','15-workers'],['资源保留','16-retention'],['基础部署','17-deployment']]){
   await tab(page,name);await snap(page,key+'-mobile',393,852);
  }
