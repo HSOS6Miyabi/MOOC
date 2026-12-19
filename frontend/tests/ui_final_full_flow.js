@@ -749,7 +749,11 @@ async (sourcePage, capture = async () => {}) => {
     await pdfPageInput.inputValue() === '1' &&
     (await student.locator('.pdf-text p').textContent()).includes('SmartCourse PDF.js Preview Check'));
   await student.setViewportSize({ width: 390, height: 844 });
-  await student.waitForTimeout(350);
+  await student.getByRole('button', { name: '适应宽度', exact: true }).click();
+  await student.waitForFunction(() => {
+    const pages = [...document.querySelectorAll('.pdf-viewer canvas')];
+    return pages.length > 0 && pages.every(canvas => canvas.getBoundingClientRect().right <= innerWidth + 1);
+  });
   result.viewports.pdfMobile = await student.evaluate(() => ({
     viewport: innerWidth,
     documentWidth: document.documentElement.scrollWidth,
