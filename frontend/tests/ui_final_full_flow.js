@@ -249,6 +249,10 @@ async (sourcePage, capture = async () => {}) => {
     return selection?.isCollapsed && anchor?.textContent === sentence && selection.anchorOffset === sentence.length;
   }, pasteSentence);
   const pastedMarkdownImage = await dispatchMarkdownImage('paste', 'markdown-paste.png');
+  // XHR completion precedes the insertion transaction and dialog/focus cleanup.
+  await teacher.waitForFunction(url => [...document.querySelectorAll('.mdxeditor-rich-text-editor img')]
+    .some(image => new URL(image.src,location.href).pathname===url),pastedMarkdownImage.payload.url);
+  await teacher.getByRole('dialog',{name:'插入图片'}).waitFor({state:'hidden'});
   const droppedMarkdownImage = await dispatchMarkdownImage('drop', 'markdown-drop.png');
   await markdownEditor.locator('img').nth(1).waitFor({ state: 'visible', timeout: 10000 });
   const insertedImageOrder = await richEditor.locator('img').evaluateAll((images, urls) => {

@@ -103,7 +103,17 @@ export function MarkdownImageDialog(){
    launch!.current={anchor:capture(editor,range),trigger:null,files};open();
   }
   function paste(event:ClipboardEvent){
-   const files=fileList(event.clipboardData);if(files.length)launchFiles(event,files);
+   const files=fileList(event.clipboardData);if(!files.length)return;
+   // Use the focus visible at the paste event. Lexical's selection snapshot
+   // may still refer to the previous paragraph while selectionchange queues.
+   const selection=editable!.ownerDocument.getSelection();
+   const focus=selection?.focusNode;
+   let caret:Range|null=null;
+   if(focus&&editable!.contains(focus)){
+    caret=editable!.ownerDocument.createRange();
+    caret.setStart(focus,selection!.focusOffset);caret.collapse(true);
+   }
+   launchFiles(event,files,caret);
   }
   function dragover(event:DragEvent){
    const items=Array.from(event.dataTransfer?.items??[]).filter(item=>item.kind==='file');
