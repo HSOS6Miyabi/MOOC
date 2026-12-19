@@ -1,10 +1,50 @@
 export type EditorScope={kind:'attempts'|'assessments';id:string;question:string};
 type Doc={rev:number;canonical:string|null;seen:boolean;pending:string|null;inflight:string|null;conflict:boolean};
+type Sibling={name:string;content:string};
+type Resolution={detail?:string;documentation:string};
+type ResolutionSnapshot={name:string;doc:Doc;revision:number;text:string;offset:number;context:Sibling[]};
+const sameContext=(a:Sibling[],b:Sibling[])=>a.length===b.length&&a.every((f,i)=>f.name===b[i].name&&f.content===b[i].content);
 export type Role='connecting'|'offline'|'reader'|'writer';
 export class EditorSession {
  private debounce=0;
- private siblings:{name:string;content:string}[]=[];
- context(files:{name:string;content:string}[]){this.siblings=files;}
+ private siblings:Sibling[]=[];
+ private accessEpoch=0;
+ private snapshotChanged=new Set<()=>void>();
+ private resolved?:{snapshot:ResolutionSnapshot;items:Map<string,Resolution>};
+ context(files:Sibling[]){this.siblings=files;}
+ private signalSnapshot(){for(const fn of this.snapshotChanged)fn();}
+ private validSnapshot(d:Doc,text:string){return d.seen&&d.canonical===text&&d.inflight===null&&d.pending===null&&!d.conflict;}
+ private waitForSnapshot(valid:()=>boolean,stop:()=>boolean,signal?:AbortSignal){
+  if(valid()||stop()||signal?.aborted)return Promise.resolve();
+  return new Promise<void>(resolve=>{
+   const done=()=>{clearTimeout(timer);this.snapshotChanged.delete(changed);signal?.removeEventListener('abort',done);resolve()};
+   const changed=()=>{if(valid()||stop()||signal?.aborted)done()};
+   const timer=window.setTimeout(done,1500);
+   this.snapshotChanged.add(changed);signal?.addEventListener('abort',done,{once:true});
+  });
+ }
+ private matchesResolution(s:ResolutionSnapshot,name:string,doc:Doc,text:string,offset:number,context:Sibling[]){
+  return !this.stopped&&this.role==='writer'&&this.socket?.readyState===WebSocket.OPEN&&
+   s.name===name&&s.doc===doc&&s.revision===doc.rev&&s.text===text&&s.offset===offset&&
+   this.validSnapshot(doc,text)&&sameContext(s.context,context);
+ }
+ // Same currently acknowledged snapshot in this authenticated session, never across files, revisions or scopes.
+ cachedResolution(name:string,text:string,offset:number,token:string){
+  const cache=this.resolved,doc=this.docs.get(name);
+  if(cache&&doc&&this.matchesResolution(cache.snapshot,name,doc,text,offset,this.siblings.filter(f=>f.name!==name)))
+   return cache.items.get(token);
+  return undefined;
+ }
+ private rememberResolution(s:ResolutionSnapshot,token:string,value:unknown){
+  if(!value||typeof value!=='object')return;
+  const {detail,documentation}=value as Partial<Resolution>;
+  if(typeof documentation!=='string'||!documentation.trim()||documentation.length>32768)return;
+  if(!this.resolved||!this.matchesResolution(this.resolved.snapshot,s.name,s.doc,s.text,s.offset,s.context))
+   this.resolved={snapshot:s,items:new Map()};
+  const items=this.resolved.items;
+  items.delete(token);items.set(token,{detail:typeof detail==='string'&&detail.length<=4096?detail:undefined,documentation});
+  if(items.size>24){const oldest=items.keys().next().value;if(oldest!==undefined)items.delete(oldest)}
+ }
  private socket:WebSocket|null=null;private docs=new Map<string,Doc>();private next=0;private stopped=false;
  private waiting=new Map<number,(value:any)=>void>();private reconnect=0;private retry=0;
  analysisUnavailable=false;
@@ -24,14 +64,14 @@ export class EditorSession {
    if(this.stopped||socket!==this.socket)return;
    let m:any;try{m=JSON.parse(e.data)}catch{return}
    if(m.type==='ready'||m.type==='role'){
-    this.role=m.role;this.retry=0;if(m.ticket)try{sessionStorage.setItem(this.key(),m.ticket)}catch{}
-    for(const [name,d] of this.docs){d.seen=false;this.send({op:'read',name})}this.change();return;
+    this.role=m.role;this.retry=0;this.accessEpoch++;this.resolved=undefined;if(m.ticket)try{sessionStorage.setItem(this.key(),m.ticket)}catch{}
+    for(const [name,d] of this.docs){d.seen=false;this.send({op:'read',name})}this.signalSnapshot();this.change();return;
    }
    if(m.type==='state'||m.type==='conflict'||m.type==='ack'){
     const d=this.docs.get(m.name);if(!d)return;
     if(m.type==='ack'){d.canonical=d.inflight;d.inflight=null}
     else{d.canonical=m.text;d.inflight=null;if(d.pending!==null&&m.text!==null&&m.text!==d.pending)d.conflict=true;}
-    d.seen=true;d.rev=m.rev;this.flush(m.name,d);this.change();return;
+    d.seen=true;d.rev=m.rev;this.flush(m.name,d);this.signalSnapshot();this.change();return;
    }
    if(m.type==='result'||m.type==='unavailable'){
     const finish=this.waiting.get(m.id);if(!finish)return;
@@ -41,8 +81,8 @@ export class EditorSession {
   };
   socket.onclose=()=>{
    if(this.stopped||socket!==this.socket)return;
-   this.role='offline';for(const d of this.docs.values()){if(d.inflight!==null&&d.pending===null)d.pending=d.inflight;d.inflight=null;d.seen=false}
-   this.clear();this.change();this.reconnect=window.setTimeout(()=>this.open(),Math.min(30000,1200*2**Math.min(5,this.retry++)));
+   this.role='offline';this.accessEpoch++;for(const d of this.docs.values()){if(d.inflight!==null&&d.pending===null)d.pending=d.inflight;d.inflight=null;d.seen=false}
+   this.resolved=undefined;this.signalSnapshot();this.clear();this.change();this.reconnect=window.setTimeout(()=>this.open(),Math.min(30000,1200*2**Math.min(5,this.retry++)));
   };
  }
  private clear(){for(const f of this.waiting.values())f(undefined);this.waiting.clear()}
@@ -53,21 +93,32 @@ export class EditorSession {
  take(){this.send({op:'takeover'})}
  choose(name:string,local:boolean){const d=this.doc(name);d.conflict=false;if(!local)d.pending=null;this.flush(name,d);this.change()}
  async ask(name:string,text:string,offset:number,op='completion',token?:string,signal?:AbortSignal):Promise<any>{
-  const sleep=()=>new Promise(r=>setTimeout(r,25));
-  for(let i=0;i<60&&this.role==='connecting'&&!this.stopped&&!signal?.aborted;i++)await sleep();
+  if(this.role==='connecting')await this.waitForSnapshot(()=>this.role!=='connecting',()=>this.stopped,signal);
   if(this.role!=='writer'||this.stopped||signal?.aborted)return undefined;
   const d=this.doc(name);
   if(op!=='resolve'){this.set(name,text);this.flush(name,d)}
   // Resolving an old suggestion may read that acknowledged snapshot, never publish it.
-  const valid=()=>d.seen&&d.canonical===text&&d.inflight===null&&d.pending===null&&!d.conflict;
-  if(op!=='resolve')for(let i=0;i<60&&!valid()&&!d.conflict&&!this.stopped&&!signal?.aborted;i++)await sleep();
-  if(!valid()||this.stopped||signal?.aborted||this.role!=='writer')return undefined;
+  const valid=()=>this.validSnapshot(d,text);
+  if(op!=='resolve'&&!valid())await this.waitForSnapshot(valid,()=>d.conflict||this.stopped||this.role!=='writer',signal);
+  if(!valid()||this.stopped||signal?.aborted||this.role!=='writer'||this.socket?.readyState!==WebSocket.OPEN)return undefined;
+  const context=this.siblings.filter(f=>f.name!==name).map(f=>({name:f.name,content:f.content})),socket=this.socket,accessEpoch=this.accessEpoch;
+  const snapshot=op==='resolve'&&token?{name,doc:d,revision:d.rev,text,offset,context}:undefined;
+  if(snapshot&&token){
+   const hit=this.cachedResolution(name,text,offset,token);if(hit)return hit;
+  }
   const id=++this.next;return new Promise(resolve=>{
-   const done=(v:any)=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);this.waiting.delete(id);resolve(v)};
+   const done=(v:any)=>{
+    clearTimeout(timer);signal?.removeEventListener('abort',abort);this.waiting.delete(id);
+    if(snapshot&&token){
+     if(signal?.aborted||this.socket!==socket||this.accessEpoch!==accessEpoch||!this.matchesResolution(snapshot,name,d,text,offset,this.siblings.filter(f=>f.name!==name))){resolve(undefined);return}
+     this.rememberResolution(snapshot,token,v);
+    }
+    resolve(v);
+   };
    const abort=()=>{this.send({op:'cancel',id});done(undefined)};const timer=window.setTimeout(()=>{this.availability(true);abort()},14000);signal?.addEventListener('abort',abort,{once:true});this.waiting.set(id,done);
-   this.send({id,op,name,offset,rev:d.rev,token,context:this.siblings.filter(f=>f.name!==name)});
+   this.send({id,op,name,offset,rev:d.rev,token,context});
   });
  }
- close(){this.stopped=true;clearTimeout(this.debounce);clearTimeout(this.reconnect);this.clear();this.socket?.close()}
+ close(){this.stopped=true;this.resolved=undefined;this.signalSnapshot();clearTimeout(this.debounce);clearTimeout(this.reconnect);this.clear();this.socket?.close()}
 }
 const pageId=globalThis.crypto?.randomUUID?.()??'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>((Math.random()*16|0)&(c==='x'?15:3)|(c==='y'?8:0)).toString(16));

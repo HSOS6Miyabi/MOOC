@@ -140,7 +140,9 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
      return {label:i.label,apply,detail:signature??i.detail??'',type:i.kind===2?'method':i.kind===4||i.kind===7?'class':'variable',info:()=>{
       const dom=document.createElement('pre');dom.style.whiteSpace='pre-wrap';dom.textContent=i.documentation||i.detail||i.label;
       const view=ctx.view;
-      if(!i.token||i.documentation||!view||!ctx.state.doc.eq(view.state.doc))return dom;
+      if(!i.token||i.documentation||!view||currentView.current!==view||!ctx.state.doc.eq(view.state.doc))return dom;
+      const cached=semantic.cachedResolution(filename,raw,ctx.pos,i.token);
+      if(cached){dom.textContent=cached.documentation;return dom;}
       const resolve=new AbortController();
       void completionSelectionSettled(resolve.signal).then(settled=>
        settled&&currentView.current===view&&ctx.state.doc.eq(view.state.doc)?

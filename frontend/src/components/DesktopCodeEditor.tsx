@@ -70,7 +70,15 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
          const at=model.getPositionAt(plan.edit.at);
          c.additionalTextEdits=[{range:monaco.Range.fromPositions(at),text:plan.edit.text}];
         }
-        if(i.token&&!i.documentation)resolves.set(c,signal=>model.isDisposed()||model.getVersionId()!==version||sessions.get(model)!==x?Promise.resolve(null):x.s.ask(x.name,raw,offset,'resolve',i.token,signal));return c})};
+        const token=i.token;
+        if(token&&!i.documentation)resolves.set(c,async signal=>{
+         const current=()=>!signal.aborted&&!model.isDisposed()&&model.getVersionId()===version&&sessions.get(model)===x;
+         if(!current())return null;
+         const available=x.s.cachedResolution(x.name,raw,offset,token);if(available)return available;
+         if(!await completionSelectionSettled(signal)||!current())return null;
+         const result=await x.s.ask(x.name,raw,offset,'resolve',token,signal);
+         return current()?result:null;
+        });return c})};
     }
   }
   const result=sourceCompletions(lang,model.getLineContent(lineNumber),column-1,true);
@@ -80,7 +88,7 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
  },
  async resolveCompletionItem(item,cancel){
   const resolve=resolves.get(item);
-  const r=resolve&&await withCancellation(cancel,async signal=>(await completionSelectionSettled(signal))?resolve(signal):null);
+  const r=resolve&&await withCancellation(cancel,resolve);
   if(r&&!cancel.isCancellationRequested){
    if(r.detail)item.detail=r.detail;
    if(r.documentation)item.documentation=safeText(r.documentation);
