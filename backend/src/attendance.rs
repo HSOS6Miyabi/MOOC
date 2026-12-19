@@ -4,23 +4,31 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
+    response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
 use chrono::{DateTime, Duration, Utc};
+use futures_util::{Stream, stream};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{FromRow, Postgres, Transaction};
-use std::{collections::HashSet, net::IpAddr, sync::Arc};
+use std::{
+    collections::{HashSet, VecDeque},
+    convert::Infallible,
+    net::IpAddr,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/classes/{class}/attendance", get(list).post(create))
         .route("/classes/{class}/attendance/summary", get(summary))
+        .route("/classes/{class}/attendance/events", get(attendance_events))
         .route(
             "/classes/{class}/attendance/network-probe",
             post(crate::attendance_network::teacher_probe),
@@ -241,6 +249,11 @@ async fn list(
 ) -> Result<Json<Value>> {
     let user = browser(&app, &headers, class, false).await?;
     let manage = auth::class_access(&app, &user, class, true).await.is_ok();
+    Ok(Json(list_snapshot(&app, class, user.id, manage).await?))
+}
+
+async fn list_snapshot(app: &App, class: Uuid, user: Uuid, manage: bool) -> Result<Value> {
+    let read_start = Utc::now();
     let items: Vec<Value> = if manage {
         sqlx::query_scalar(
             "SELECT jsonb_build_object('id',a.id,'title',a.title,'starts_at',a.starts_at,
@@ -264,11 +277,11 @@ async fn list(
              WHERE a.class_id=$1 AND r.user_id=$2 ORDER BY a.starts_at DESC,a.id",
         )
         .bind(class)
-        .bind(user.id)
+        .bind(user)
         .fetch_all(&app.db)
         .await?
     };
-    Ok(Json(json!({"items":items,"server_time":Utc::now()})))
+    Ok(json!({"items":items,"server_time":read_start}))
 }
 
 async fn create(
@@ -335,6 +348,7 @@ async fn create(
         json!({"attendance_id":id}),
     )
     .await?;
+    signal_attendance(&mut tx, class).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -345,6 +359,13 @@ async fn detail(
     Path((class, id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>> {
     browser(&app, &headers, class, true).await?;
+    let (a, items) = detail_snapshot(&app, class, id).await?;
+    Ok(Json(
+        json!({"attendance":a.public(),"items":items,"server_time":Utc::now()}),
+    ))
+}
+
+async fn detail_snapshot(app: &App, class: Uuid, id: Uuid) -> Result<(Attendance, Vec<Value>)> {
     let mut tx = app.db.begin().await?;
     let a = event(&mut tx, class, id, false).await?;
     let items: Vec<Value> = sqlx::query_scalar(
@@ -358,9 +379,281 @@ async fn detail(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({"attendance":a.public(),"items":items,"server_time":Utc::now()}),
+    Ok((a, items))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttendanceEvents {
+    attendance_id: Option<Uuid>,
+}
+
+async fn stream_viewer(
+    app: &App,
+    headers: &HeaderMap,
+    class: Uuid,
+    detail: bool,
+) -> Result<(auth::User, bool)> {
+    // Attendance is a browser-only surface, not a campus ticket/bearer API.
+    if headers.contains_key("authorization") {
+        return Err(forbidden());
+    }
+    let path = format!("/classes/{class}/attendance/events");
+    let identity = crate::api::stream_identity(app, headers, &path).await?;
+    if identity.exam.is_some() {
+        return Err(Error(StatusCode::LOCKED, "安全考试期间不能读取考勤".into()));
+    }
+    auth::class_access(app, &identity.user, class, detail).await?;
+    let enabled: bool = sqlx::query_scalar("SELECT feature_enabled('attendance',$1)")
+        .bind(class)
+        .fetch_one(&app.db)
+        .await?;
+    if !enabled {
+        return Err(forbidden());
+    }
+    let manage = detail
+        || auth::class_access(app, &identity.user, class, true)
+            .await
+            .is_ok();
+    Ok((identity.user, manage))
+}
+
+fn next_list_boundary(snapshot: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    snapshot["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            item["present"].as_bool() == Some(false)
+                && item["source"].as_str() != Some("manual")
+                && ["code_enabled", "location_enabled", "network_enabled"]
+                    .into_iter()
+                    .any(|key| item[key].as_bool() == Some(true))
+        })
+        .flat_map(|item| {
+            ["starts_at", "ends_at"].into_iter().filter_map(move |key| {
+                item[key]
+                    .as_str()
+                    .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                    .map(|value| value.with_timezone(&Utc))
+            })
+        })
+        .filter(|&time| time > now)
+        .min()
+}
+
+fn display_snapshot(a: &Attendance, now: DateTime<Utc>) -> (Value, Option<DateTime<Utc>>) {
+    let (code, valid_until, next) = if !a.code_enabled || now >= a.ends_at {
+        (None, None, None)
+    } else if now < a.starts_at {
+        (None, None, Some(a.starts_at))
+    } else {
+        let slot = a.slot(now);
+        let interval = i64::from(a.rotation_seconds) * 1000;
+        let next = (a.starts_at + Duration::milliseconds((slot + 1) * interval)).min(a.ends_at);
+        (
+            Some(rotating_code(&a.code_secret, slot)),
+            Some(next),
+            Some(next),
+        )
+    };
+    (
+        json!({"attendance_id":a.id,"version":a.version,"code":code,
+            "valid_until":valid_until,"server_time":now}),
+        next,
+    )
+}
+
+async fn sleep_until(deadline: Option<DateTime<Utc>>) {
+    if let Some(deadline) = deadline {
+        tokio::time::sleep((deadline - Utc::now()).to_std().unwrap_or_default()).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+struct AttendanceStream {
+    app: Arc<App>,
+    headers: HeaderMap,
+    class: Uuid,
+    attendance: Option<Uuid>,
+    user: Uuid,
+    signals: crate::job_events::Signals,
+    first: bool,
+    finished: bool,
+    next_view: Option<DateTime<Utc>>,
+    access: Option<DateTime<Utc>>,
+    queued: VecDeque<Event>,
+    snapshot_key: Option<Value>,
+    display_key: Option<Value>,
+    display_settings: Option<Attendance>,
+}
+
+impl AttendanceStream {
+    async fn fill(&mut self, boundary_only: bool) -> Result<()> {
+        self.signals.ensure_connected()?;
+        let detail = self.attendance.is_some();
+        let (viewer, manage) = stream_viewer(&self.app, &self.headers, self.class, detail).await?;
+        if viewer.id != self.user {
+            return Err(forbidden());
+        }
+        self.access =
+            crate::job_events::access_deadline(&self.app, &self.headers, self.user).await?;
+        match self.attendance {
+            Some(id) => {
+                if !boundary_only || self.display_settings.is_none() {
+                    let (a, items) = detail_snapshot(&self.app, self.class, id).await?;
+                    let payload =
+                        json!({"attendance":a.public(),"items":items,"server_time":Utc::now()});
+                    self.push_snapshot("attendance-detail", payload);
+                    self.display_settings = Some(a);
+                }
+                // Classroom settings are refreshed by committed notifications.
+                // A true rotation edge computes with the authorized private state;
+                // it does not read attendance rows or roster data again.
+                let a = self.display_settings.as_ref().ok_or_else(missing)?;
+                let (payload, next) = display_snapshot(a, Utc::now());
+                self.next_view = next;
+                let key = json!([payload["version"], payload["code"], payload["valid_until"]]);
+                if self.display_key.as_ref() != Some(&key) {
+                    self.display_key = Some(key);
+                    self.queued.push_back(
+                        Event::default()
+                            .event("attendance-code")
+                            .data(payload.to_string()),
+                    );
+                }
+            }
+            None => {
+                let payload = list_snapshot(&self.app, self.class, viewer.id, manage).await?;
+                // Only students use server-calculated can_submit around a real
+                // start/end boundary. Teacher list time labels use the local clock.
+                let read_start = payload["server_time"]
+                    .as_str()
+                    .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
+                    .map(|time| time.with_timezone(&Utc))
+                    .unwrap_or_else(Utc::now);
+                self.next_view = (!manage)
+                    .then(|| next_list_boundary(&payload, read_start))
+                    .flatten();
+                self.push_snapshot("attendance-list", payload);
+            }
+        }
+        self.signals.ensure_connected()?;
+        Ok(())
+    }
+
+    fn push_snapshot(&mut self, name: &'static str, mut payload: Value) {
+        // Availability/time fields are per recipient. Suppress unchanged
+        // snapshots so another person's attendance does not expose row data
+        // or generate an observable event to unrelated student subscribers.
+        let mut time = payload["server_time"].take();
+        if self.snapshot_key.as_ref() == Some(&payload) {
+            return;
+        }
+        std::mem::swap(&mut time, &mut payload["server_time"]);
+        let message = payload.to_string();
+        payload["server_time"] = Value::Null;
+        self.snapshot_key = Some(payload);
+        self.queued
+            .push_back(Event::default().event(name).data(message));
+    }
+
+    fn unavailable(&mut self, error: Error) -> Event {
+        self.finished = true;
+        self.queued.clear();
+        self.display_settings = None;
+        self.display_key = None;
+        self.snapshot_key = None;
+        let status = error.0;
+        let message = match status {
+            StatusCode::UNAUTHORIZED
+            | StatusCode::FORBIDDEN
+            | StatusCode::NOT_FOUND
+            | StatusCode::LOCKED => "考勤权限或该项考勤已变更，请刷新查看。",
+            _ => "实时考勤状态不可用，请重试。",
+        };
+        Event::default()
+            .event("attendance-unavailable")
+            .data(json!({"status":status.as_u16(),"error":message}).to_string())
+    }
+}
+
+async fn attendance_events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(class): Path<Uuid>,
+    Query(query): Query<AttendanceEvents>,
+) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+    let (viewer, _) = stream_viewer(&app, &headers, class, query.attendance_id.is_some()).await?;
+    let signals = app.job_events.subscribe_attendance(viewer.id, class);
+    let state = AttendanceStream {
+        app,
+        headers,
+        class,
+        attendance: query.attendance_id,
+        user: viewer.id,
+        signals,
+        first: true,
+        finished: false,
+        next_view: None,
+        access: None,
+        queued: VecDeque::new(),
+        snapshot_key: None,
+        display_key: None,
+        display_settings: None,
+    };
+    let events = stream::unfold(state, |mut state| async move {
+        while !state.finished {
+            if let Err(error) = state.signals.ensure_connected() {
+                let event = state.unavailable(error);
+                return Some((Ok(event), state));
+            }
+            if let Some(event) = state.queued.pop_front() {
+                return Some((Ok(event), state));
+            }
+            let boundary_only = if std::mem::take(&mut state.first) {
+                false
+            } else {
+                let wake = crate::job_events::earlier(state.next_view, state.access);
+                tokio::select! {
+                    biased;
+                    notice = state.signals.changed() => {
+                        if let Err(error) = notice {
+                            let event = state.unavailable(error);
+                            return Some((Ok(event), state));
+                        }
+                        false
+                    }
+                    () = sleep_until(wake) => {
+                        let now = Utc::now();
+                        state.attendance.is_some() && state.next_view.is_some_and(|time| time <= now)
+                            && state.access.is_none_or(|time| time > now)
+                    }
+                }
+            };
+            if let Err(error) = state.fill(boundary_only).await {
+                let event = state.unavailable(error);
+                return Some((Ok(event), state));
+            }
+        }
+        None
+    });
+    Ok(Sse::new(events).keep_alive(
+        KeepAlive::new()
+            .interval(std::time::Duration::from_secs(10))
+            .text("keep-alive"),
     ))
+}
+
+async fn signal_attendance(tx: &mut Transaction<'_, Postgres>, class: Uuid) -> Result<()> {
+    // Only an opaque scope ID crosses the PostgreSQL channel. NOTIFY is
+    // delivered after the same attendance transaction (including its audit).
+    sqlx::query("SELECT smartcourse_signal_scope('attendance',$1)")
+        .bind(class)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 fn conflict() -> Error {
@@ -416,6 +709,7 @@ async fn update(
         json!({"attendance_id":id}),
     )
     .await?;
+    signal_attendance(&mut tx, class).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -440,6 +734,7 @@ async fn remove(
         json!({"attendance_id":id}),
     )
     .await?;
+    signal_attendance(&mut tx, class).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -504,6 +799,7 @@ async fn records(
         json!({"attendance_id":id,"changes":changes}),
     )
     .await?;
+    signal_attendance(&mut tx, class).await?;
     tx.commit().await?;
     Ok(Json(json!({"updated":changes.len()})))
 }
@@ -854,6 +1150,9 @@ async fn record_submission(
         )
         .await?;
     }
+    if accepted {
+        signal_attendance(&mut tx, class).await?;
+    }
     tx.commit().await?;
     if !accepted {
         return Err(student_failure());
@@ -901,6 +1200,46 @@ mod tests {
             max_accuracy_m: 50,
             version: 1,
         }
+    }
+
+    #[test]
+    fn attendance_sse_uses_exact_display_boundaries() {
+        let mut a = session();
+        a.ends_at = a.starts_at + Duration::seconds(9);
+        let before = a.starts_at - Duration::milliseconds(1);
+        let edge = a.starts_at + Duration::seconds(7);
+        let (value, next) = display_snapshot(&a, before);
+        assert!(value["code"].is_null());
+        assert_eq!(next, Some(a.starts_at));
+        let (value, next) = display_snapshot(&a, a.starts_at);
+        assert!(value["code"].as_str().is_some_and(|value| value.len() == 4));
+        assert_eq!(next, Some(edge));
+        assert_eq!(value["valid_until"], json!(edge));
+        let (_, next) = display_snapshot(&a, edge);
+        assert_eq!(next, Some(a.ends_at));
+        let (value, next) = display_snapshot(&a, a.ends_at);
+        assert!(value["code"].is_null());
+        assert!(value["valid_until"].is_null());
+        assert_eq!(next, None);
+        a.code_enabled = false;
+        assert_eq!(display_snapshot(&a, before).1, None);
+    }
+
+    #[test]
+    fn attendance_sse_only_wakes_student_between_eligible_session_boundaries() {
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let begin = now + Duration::seconds(7);
+        let end = now + Duration::seconds(13);
+        let earlier = now + Duration::seconds(1);
+        let rows = json!({"items":[
+            {"present":false,"source":"manual","code_enabled":true,"starts_at":earlier,"ends_at":end},
+            {"present":false,"source":null,"starts_at":earlier,"ends_at":end},
+            {"present":true,"source":"self","code_enabled":true,"starts_at":earlier,"ends_at":end},
+            {"present":false,"source":null,"location_enabled":true,"starts_at":begin,"ends_at":end}
+        ]});
+        assert_eq!(next_list_boundary(&rows, now), Some(begin));
+        assert_eq!(next_list_boundary(&rows, begin), Some(end));
+        assert_eq!(next_list_boundary(&rows, end), None);
     }
 
     #[test]

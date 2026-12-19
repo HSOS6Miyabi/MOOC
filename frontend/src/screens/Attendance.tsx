@@ -14,6 +14,7 @@ type Activity={id:string;title:string;starts_at:string;ends_at:string;code_enabl
 type Student={id:string;username:string;display_name:string;student_no:string;present:boolean;source:'manual'|'self'|null;updated_at:string|null;version:number};
 type Detail={attendance:Activity;items:Student[];server_time:string};
 type List={items:Activity[];server_time:string};
+type CodeSnapshot={attendance_id:string;version:number;code:string|null;valid_until:string|null;server_time:string};
 type Position={latitude:number;longitude:number;accuracy:number;observed_at:string};
 type Draft={title:string;starts_at:string;ends_at:string;code_enabled:boolean;location_enabled:boolean;network_enabled:boolean;latitude:string;longitude:string;network_cidr:string};
 type Sort={key:string;desc:boolean};
@@ -89,46 +90,60 @@ async function campusRequest<T>(url:string,payload:object,signal:AbortSignal):Pr
   throw e;
  }finally{window.clearTimeout(timer);signal.removeEventListener('abort',abort);}
 }
-function TeacherCode({classId,activity,offset}:{classId:string;activity:Activity;offset:number}){
- const [code,setCode]=useState(''),[error,setError]=useState(''),[expires,setExpires]=useState(0),[clock,setClock]=useState(Date.now());
- const clockOffset=useRef(offset);clockOffset.current=offset;
+function watchAttendance(base:string,id:string,onValue:(kind:string,value:any)=>boolean,onError:(message:string,revoked:boolean)=>void,onClose:()=>void){
+ const query=id?'?'+new URLSearchParams({attendance_id:id}):'';
+ let source:EventSource|undefined,timer:number|undefined,first:number|undefined,stopped=false,attempt=0;
+ const delays=[250,750,1500,3000,6000];
+ function clear(){window.clearTimeout(timer);window.clearTimeout(first);timer=first=undefined;source?.close();source=undefined;}
+ function close(){stopped=true;clear();}
+ function fail(current:EventSource|undefined){
+  if(stopped||source!==current)return;
+  clear();onClose();
+  if(attempt<delays.length)timer=window.setTimeout(open,delays[attempt++]);
+  else{close();onError('实时考勤连接中断。可以手动刷新或重新连接。',false);}
+ }
+ function open(){
+  if(stopped)return;
+  let stream:EventSource;
+  try{stream=new EventSource('/api/v1'+base+'/events'+query);}catch{fail(undefined);return;}
+  source=stream;
+  first=window.setTimeout(()=>fail(stream),15000);
+  for(const kind of ['attendance-list','attendance-detail','attendance-code']){
+   stream.addEventListener(kind,(event:MessageEvent)=>{
+    if(stopped||source!==stream)return;
+    try{if(onValue(kind,JSON.parse(event.data))&&kind!=='attendance-code'){window.clearTimeout(first);first=undefined;}}catch{/* wait for a valid snapshot */}
+   });
+  }
+  stream.addEventListener('attendance-unavailable',(event:MessageEvent)=>{
+   if(stopped||source!==stream)return;
+   try{
+    const status=JSON.parse(event.data)?.status;
+    if([401,403,404,410,423,428].includes(status)){
+     close();onClose();onError('考勤权限或该项考勤已变更，请刷新查看。',true);return;
+    }
+   }catch{/* a malformed event is handled like a disconnect */}
+   fail(stream);
+  });
+  stream.onerror=()=>fail(stream);
+ }
+ open();return close;
+}
+function TeacherCode({activity,offset,code}:{activity:Activity;offset:number;code:CodeSnapshot|null}){
+ const [clock,setClock]=useState(Date.now());
  const [displayOpen,setDisplayOpen]=useState(false),display=useRef<HTMLDialogElement>(null),ownedFullscreen=useRef(false);
  function closeFullscreen(){if(ownedFullscreen.current&&document.fullscreenElement===document.documentElement)void document.exitFullscreen().catch(()=>{});ownedFullscreen.current=false;}
  useEffect(()=>()=>closeFullscreen(),[]);
  function openDisplay(){setDisplayOpen(true);display.current?.showModal();}
  function fullscreen(){if(document.fullscreenElement)return;void document.documentElement.requestFullscreen?.().then(()=>{if(display.current?.open)ownedFullscreen.current=true;else if(document.fullscreenElement===document.documentElement)void document.exitFullscreen().catch(()=>{});}).catch(()=>{});}
  const duration=(activity.rotation_seconds??7)*1000;
- useEffect(()=>{
-  let timer:number|undefined,controller:AbortController|undefined,stopped=false;
-  function cancel(){window.clearTimeout(timer);controller?.abort();}
-  function schedule(delay:number){if(!stopped)timer=window.setTimeout(()=>void refresh(),Math.max(100,delay));}
-  async function refresh(){
-   cancel();setError('');
-   if(stopped||document.visibilityState!=='visible')return;
-   const now=Date.now()+clockOffset.current;
-   if(now<Date.parse(activity.starts_at)){setCode('');schedule(Math.min(1000,Date.parse(activity.starts_at)-now));return;}
-   if(now>=Date.parse(activity.ends_at)){setCode('');return;}
-   const c=new AbortController();controller=c;
-   const started=performance.now();
-   try{
-    const value=await withAttendanceReadTimeout(c.signal,signal=>request<{code:string;refresh_after_ms:number}>(`/classes/${classId}/attendance/${activity.id}/code`,'GET',undefined,signal),5000);
-    if(c.signal.aborted||stopped)return;
-    const delay=Math.max(100,value.refresh_after_ms-(performance.now()-started)/2);
-    setCode(value.code);setExpires(Date.now()+delay);setClock(Date.now());schedule(delay);
-   }catch(e){if(!c.signal.aborted&&!stopped){setCode('');setError((e as Error).message);schedule(1500);}}
-  }
-  const visibility=()=>{cancel();setCode('');if(document.visibilityState==='visible')void refresh();};
-  document.addEventListener('visibilitychange',visibility);
-  const ticker=window.setInterval(()=>setClock(Date.now()),200);
-  setCode('');void refresh();
-  return()=>{stopped=true;cancel();window.clearInterval(ticker);document.removeEventListener('visibilitychange',visibility);};
- },[classId,activity.id,activity.version,activity.starts_at,activity.ends_at]);
- const remaining=Math.max(0,expires-clock),status=phase(activity,clock+offset),shownCode=status==='进行中'&&remaining>0?code:'';
+ useEffect(()=>{const ticker=window.setInterval(()=>setClock(Date.now()),200);return()=>window.clearInterval(ticker);},[]);
+ const exact=code?.attendance_id===activity.id&&code.version===activity.version?code:null;
+ const serverClock=clock+offset,remaining=exact?.valid_until?Math.max(0,Date.parse(exact.valid_until)-serverClock):0;
+ const status=phase(activity,serverClock),shownCode=status==='进行中'&&remaining>0?exact?.code:'';
  return <Panel title="教师动态码" actions={<button type="button" className="secondary" onClick={openDisplay}><Monitor size={16}/>大屏展示</button>}><div className="attendance-code-card">
   <p className="muted">请在课堂内展示动态码。</p>
   <div className="attendance-code-display" aria-label="当前考勤动态码" aria-live="off">{(shownCode||'····').split('').map((digit,i)=><span key={i}>{digit}</span>)}</div>
   {shownCode?<><progress className="attendance-code-progress" aria-label="动态码剩余时间" max={duration} value={Math.min(duration,remaining)}/><p className="attendance-countdown">{Math.ceil(remaining/1000)} 秒后轮换 <span className="muted">· 每 {activity.rotation_seconds} 秒更新</span></p></>:<p className="muted">考勤开放期间显示动态码。</p>}
-  <ErrorMessage message={error}/>
  </div>
  <dialog ref={display} className="attendance-presentation" aria-labelledby="attendance-display-title" onClose={()=>{setDisplayOpen(false);closeFullscreen();}}>
   {displayOpen&&<div className="attendance-presentation-inner">
@@ -213,7 +228,9 @@ function StudentCheckin({classId,activity,onSuccess,onBusyChange}:{classId:strin
 
 export default function Attendance({classId,manage}:{classId:string;manage:boolean}){
  const [items,setItems]=useState<Activity[]>([]),[offset,setOffset]=useState(0),[now,setNow]=useState(Date.now()),[selected,setSelected]=useState(''),[detail,setDetail]=useState<Detail|null>(null),[draft,setDraft]=useState<Draft|null>(null),[editing,setEditing]=useState(false),[changes,setChanges]=useState<Record<string,boolean>>({}),[error,setError]=useState(''),[listError,setListError]=useState(''),[detailError,setDetailError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[refreshingAfterSave,setRefreshingAfterSave]=useState(false),[listPage,setListPage]=useState(1),[busy,setBusy]=useState(false),[studentBusy,setStudentBusy]=useState(false),[networkCheck,setNetworkCheck]=useState<{state:'checking'|'ready'|'unavailable';ip?:string;cidr?:string;reason?:string}>({state:'checking'}),[listSort,setListSort]=useState<Sort>({key:'starts_at',desc:true}),[rosterSort,setRosterSort]=useState<Sort>({key:'student_no',desc:false}),[search,setSearch]=useState('');
- const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),detailPoll=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null),networkRequest=useRef<AbortController|null>(null);
+ const [streamError,setStreamError]=useState(''),[streamRevision,setStreamRevision]=useState(0),[teacherCode,setTeacherCode]=useState<CodeSnapshot|null>(null);
+ const lock=useRef(false),alive=useRef(true),listRequest=useRef<AbortController|null>(null),actionRequest=useRef<AbortController|null>(null),screen=useRef<HTMLDivElement>(null),networkRequest=useRef<AbortController|null>(null);
+ const pendingDetail=useRef<Detail|null>(null),detailTime=useRef(0),listTime=useRef(0);
  const base=`/classes/${classId}/attendance` as const;
  const dirty=!!draft||Object.keys(changes).length>0;
  const dirtyRef=useRef(dirty);dirtyRef.current=dirty;
@@ -223,7 +240,10 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   if(initial)setLoading(true);
   try{
    const result=await withAttendanceReadTimeout(c.signal,signal=>request<List>(base,'GET',undefined,signal));
-   if(!c.signal.aborted&&alive.current&&listRequest.current===c){setItems(result.items);setOffset(Date.parse(result.server_time)-Date.now());setListError('');}
+   if(!c.signal.aborted&&alive.current&&listRequest.current===c){
+    const time=Date.parse(result.server_time);
+    if(Number.isFinite(time)&&time>=listTime.current){listTime.current=time;setItems(result.items);setOffset(time-Date.now());setListError('');}
+   }
   }catch(e){
    if(alive.current&&listRequest.current===c&&!c.signal.aborted)setListError(e instanceof AttendanceReadTimeout||manage?(e as Error).message:'暂时无法读取考勤，请重试。');
   }finally{
@@ -231,31 +251,65 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   }
  },[base,manage]);
  useEffect(()=>{
+  listTime.current=detailTime.current=0;pendingDetail.current=null;
   alive.current=true;void load(true);
-  const timer=window.setInterval(()=>{if(!lock.current&&!listRequest.current&&document.visibilityState==='visible')void load();},5000);
   const ticker=window.setInterval(()=>setNow(Date.now()),1000);
-  return()=>{alive.current=false;listRequest.current?.abort();listRequest.current=null;actionRequest.current?.abort();detailPoll.current?.abort();detailPoll.current=null;window.clearInterval(timer);window.clearInterval(ticker);};
+  return()=>{alive.current=false;listRequest.current?.abort();listRequest.current=null;actionRequest.current?.abort();window.clearInterval(ticker);};
  },[load]);
- const hasDetail=!!detail,hasDraft=!!draft;
+ const hasDraft=!!draft,detailId=manage?selected:'';
+ const applyPushedDetail=useCallback((value:Detail)=>{
+  const time=Date.parse(value.server_time);
+  if(time<detailTime.current)return;
+  if(lock.current||dirtyRef.current){
+   if(!pendingDetail.current||time>=Date.parse(pendingDetail.current.server_time))pendingDetail.current=value;
+   return;
+  }
+  detailTime.current=time;
+  setDetail(previous=>previous?.attendance.id===value.attendance.id?value:previous);
+  setOffset(time-Date.now());setDetailError('');
+ },[]);
  useEffect(()=>{
-  if(!manage||!selected||!hasDetail||hasDraft||dirty||busy)return;
-  const timer=window.setInterval(async()=>{
-   if(lock.current||dirtyRef.current||detailPoll.current&&!detailPoll.current.signal.aborted||document.visibilityState!=='visible')return;
-   const c=new AbortController();detailPoll.current=c;
-   try{
-    const value=await withAttendanceReadTimeout(c.signal,signal=>request<Detail>(`${base}/${selected}`,'GET',undefined,signal));
-    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current&&detailPoll.current===c){setDetail(previous=>previous?.attendance.id===selected?value:previous);setOffset(Date.parse(value.server_time)-Date.now());setDetailError('');}
-   }catch(e){
-    if(!c.signal.aborted&&alive.current&&!lock.current&&!dirtyRef.current&&detailPoll.current===c)setDetailError('自动刷新考勤名单失败，当前显示的是上次读取的记录：'+(e as Error).message);
-   }finally{if(detailPoll.current===c)detailPoll.current=null;}
-  },5000);
-  return()=>{window.clearInterval(timer);detailPoll.current?.abort();detailPoll.current=null;};
- },[base,manage,selected,hasDetail,hasDraft,dirty,busy]);
+  const pending=pendingDetail.current;
+  if(!pending||dirty||busy)return;
+  pendingDetail.current=null;
+  if(pending.attendance.id===detailId)applyPushedDetail(pending);
+ },[dirty,busy,detailId,applyPushedDetail]);
+ useEffect(()=>{
+  setStreamError('');setTeacherCode(null);pendingDetail.current=null;
+  if(hasDraft)return;
+  let unsubscribe:(()=>void)|undefined;
+  function visibility(){
+   unsubscribe?.();unsubscribe=undefined;
+   if(document.visibilityState!=='visible'){setTeacherCode(null);return;}
+   unsubscribe=watchAttendance(base,detailId,(kind,value)=>{
+    const time=typeof value?.server_time==='string'?Date.parse(value.server_time):NaN;
+    if(!Number.isFinite(time))return false;
+    if(!detailId&&kind==='attendance-list'&&Array.isArray(value.items)){
+     if(time>=listTime.current){listTime.current=time;setItems(value.items);setOffset(time-Date.now());setListError('');}
+     setLoading(false);setStreamError('');return true;
+    }
+    if(detailId&&kind==='attendance-detail'&&value.attendance?.id===detailId&&Array.isArray(value.items)){
+     applyPushedDetail(value);setStreamError('');return true;
+    }
+    if(detailId&&kind==='attendance-code'&&value.attendance_id===detailId&&Number.isInteger(value.version)&&
+      (value.code===null||typeof value.code==='string'&&/^[0-9]{4}$/.test(value.code)&&Number.isFinite(Date.parse(value.valid_until)))){
+     setTeacherCode(value.code===null?null:value);setOffset(time-Date.now());return true;
+    }
+    return false;
+   },(message,revoked)=>{
+    setStreamError(message);
+    if(revoked){listRequest.current?.abort();actionRequest.current?.abort();pendingDetail.current=null;if(detailId)setDetail(null);else setItems([]);}
+    setLoading(false);
+   },()=>setTeacherCode(null));
+  }
+  visibility();document.addEventListener('visibilitychange',visibility);
+  return()=>{unsubscribe?.();document.removeEventListener('visibilitychange',visibility);};
+ },[base,detailId,hasDraft,applyPushedDetail,streamRevision]);
  const page=draft?(editing?'edit':'create'):selected?'detail':'list';
  const previousPage=useRef(page);
  useEffect(()=>{if(previousPage.current!==page){screen.current?.scrollIntoView({block:'start'});previousPage.current=page;}},[page]);
  async function run(operation:(signal:AbortSignal)=>Promise<void>){
-  if(lock.current)return;detailPoll.current?.abort();lock.current=true;setBusy(true);setError('');setNotice('');
+  if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');
   const c=new AbortController();actionRequest.current=c;
   try{await operation(c.signal);}
   catch(e){if(alive.current&&!c.signal.aborted)setError((e as Error).message);}
@@ -264,26 +318,27 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  async function fetchDetail(id:string,signal:AbortSignal,resetSearch=false){
   const value=await withAttendanceReadTimeout(signal,readSignal=>request<Detail>(`${base}/${id}`,'GET',undefined,readSignal));
   if(signal.aborted||!alive.current)return;
+  detailTime.current=Date.parse(value.server_time);
   setDetail(value);setSelected(id);setChanges({});setDraft(null);setEditing(false);setDetailError('');setOffset(Date.parse(value.server_time)-Date.now());if(resetSearch)setSearch('');
  }
  function discard(){return !dirty||window.confirm('是否放弃当前未保存的考勤修改？');}
- function back(){if(busy||studentBusy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setDraft(null);setEditing(false);setSearch('');setError('');setDetailError('');setNotice('');setNetworkCheck({state:'checking'});void load();}
+ function back(){if(busy||studentBusy||!discard())return;setSelected('');setDetail(null);setChanges({});setDraft(null);setEditing(false);setSearch('');setError('');setDetailError('');setNotice('');setNetworkCheck({state:'checking'});void load();}
  function select(a:Activity){
   if(busy||!discard())return;
   setError('');setNotice('');
   if(manage)void run(signal=>fetchDetail(a.id,signal,true));else setSelected(a.id);
  }
- function create(){if(busy||!discard())return;detailPoll.current?.abort();setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setDetailError('');setNotice('');setNetworkCheck({state:'checking'});}
+ function create(){if(busy||!discard())return;setSelected('');setDetail(null);setChanges({});setEditing(false);setDraft(newDraft());setError('');setDetailError('');setNotice('');setNetworkCheck({state:'checking'});}
  const setPresent=useCallback((s:Student,present:boolean)=>{
-  detailPoll.current?.abort();
+  dirtyRef.current=true;
   setChanges(old=>{const next={...old};if(present===s.present)delete next[s.id];else next[s.id]=present;return next;});
  },[]);
  const setAbsent=useCallback((s:Student)=>{
-  detailPoll.current?.abort();
+  dirtyRef.current=true;
   setChanges(old=>({...old,[s.id]:false}));
  },[]);
  function setAll(present:boolean){
-  detailPoll.current?.abort();
+  dirtyRef.current=true;
   setChanges(Object.fromEntries((detail?.items??[]).filter(s=>s.present!==present||!present&&s.source!=='manual').map(s=>[s.id,present])));
  }
  const detectNetwork=useCallback(async(overwrite=false)=>{
@@ -377,7 +432,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
  ],[busy,changes,recordStatus,setPresent,setAbsent]);
  return <div className="attendance-screen" ref={screen}>
   {page!=='list'&&<div className="attendance-back"><button type="button" className="secondary" disabled={busy||studentBusy} onClick={back}><ArrowLeft size={16}/>返回考勤列表</button></div>}
-  <ErrorMessage message={error}/><ErrorMessage message={listError}/>{page==='detail'&&<ErrorMessage message={detailError}/>}{notice&&<p className="notice" role="status">{notice}</p>}{refreshingAfterSave&&<p className="muted" role="status">正在刷新考勤名单…</p>}
+  <ErrorMessage message={error}/><ErrorMessage message={listError}/><ErrorMessage message={streamError}/>{streamError&&<button type="button" className="secondary" disabled={busy} onClick={()=>setStreamRevision(n=>n+1)}>重新连接实时考勤</button>}{page==='detail'&&<ErrorMessage message={detailError}/>}{notice&&<p className="notice" role="status">{notice}</p>}{refreshingAfterSave&&<p className="muted" role="status">正在刷新考勤名单…</p>}
   {page==='list'&&<Panel title="课程考勤" actions={<div className="actions"><button type="button" className="secondary" disabled={busy||loading} onClick={()=>void load(true)}><RefreshCw size={16}/>刷新</button>{manage&&<button type="button" disabled={busy} onClick={create}>新建考勤</button>}</div>}>
    {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>{listError?'暂时无法读取考勤记录，请刷新重试。':'暂无考勤记录。'}</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表" preferenceName="attendance-activities" page={listPage} onPageChange={setListPage}/>}
   </Panel>}
@@ -398,11 +453,11 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
    <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={()=>{setDraft(null);setEditing(false);setError('');}}>取消</button><button type="submit" disabled={busy||!draft.title.trim()||draft.network_enabled&&networkCheck.state!=='ready'}>保存考勤</button></div>
   </form></Panel>}
   {manage&&detail&&current&&!draft&&<>
-   <Panel title={current.title} actions={<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={refreshRoster}><RefreshCw size={15}/>刷新名单</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>{detailPoll.current?.abort();setDraft(editDraft(current));setEditing(true);setNetworkCheck({state:'checking'});}}>编辑</button><button type="button" className="secondary attendance-delete" disabled={busy||dirty} onClick={()=>void remove()}>删除</button></div>}>
+   <Panel title={current.title} actions={<div className="actions"><button type="button" className="secondary" disabled={busy} onClick={refreshRoster}><RefreshCw size={15}/>刷新名单</button><button type="button" className="secondary" disabled={busy||dirty} onClick={()=>{dirtyRef.current=true;setDraft(editDraft(current));setEditing(true);setNetworkCheck({state:'checking'});}}>编辑</button><button type="button" className="secondary attendance-delete" disabled={busy||dirty} onClick={()=>void remove()}>删除</button></div>}>
     <div className="attendance-detail-meta"><Status tone={phase(current,serverNow)==='进行中'?'active':'neutral'}>{phase(current,serverNow)}</Status><span>{methodLabel(current)}</span><span>{formatDate(current.starts_at)} 至 {formatDate(current.ends_at)}</span>{current.location_enabled&&<span>范围 {current.radius_m} 米 · 最大定位误差 {current.max_accuracy_m} 米</span>}{current.network_enabled&&<span>网段 {current.network_cidr}</span>}</div>
     <div className="attendance-summary"><div><span>应到</span><strong>{detail.items.length}</strong></div><div><span>出勤</span><strong className="attendance-green">{presentCount}</strong></div><div><span>缺勤</span><strong className="attendance-red">{absentCount}</strong></div><div><span>待考勤</span><strong>{unrecordedCount}</strong></div></div>
    </Panel>
-   {current.code_enabled&&<TeacherCode classId={classId} activity={current} offset={offset}/>}
+   {current.code_enabled&&<TeacherCode activity={current} offset={offset} code={teacherCode}/>}
    <Panel title="学生考勤名单">
     <p className="muted attendance-roster-hint">名单最后更新：{new Date(detail.server_time).toLocaleString('zh-CN',{hour12:false})}{refreshingAfterSave?' · 正在读取最新记录':''}</p>
     <div className="attendance-roster-tools"><label>搜索学生<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="姓名、学号或账号"/></label><div className="actions"><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(true)}>全部出勤</button><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(false)}>全部缺勤</button><button type="button" className="secondary" disabled={busy||dirty||!detail.items.length} onClick={()=>csv('考勤明细-'+current.title,['姓名','学号','账号','状态','来源','更新时间'],detail.items.map(s=>[s.display_name,s.student_no,s.username,recordStatus(s),sourceLabel(s.source),s.updated_at]))}>导出 CSV</button></div></div>
