@@ -7,8 +7,10 @@ export class EditorSession {
  context(files:{name:string;content:string}[]){this.siblings=files;}
  private socket:WebSocket|null=null;private docs=new Map<string,Doc>();private next=0;private stopped=false;
  private waiting=new Map<number,(value:any)=>void>();private reconnect=0;private retry=0;
+ analysisUnavailable=false;
  role:Role='connecting';constructor(private scope:EditorScope,private change:()=>void){this.open()}
  private key(){return 'sc.lsp.'+this.scope.kind+'.'+this.scope.id;}
+ private availability(unavailable:boolean){if(this.analysisUnavailable!==unavailable){this.analysisUnavailable=unavailable;this.change()}}
  private send(data:any){if(this.socket?.readyState===WebSocket.OPEN)this.socket.send(JSON.stringify(data));}
  private doc(n:string){let d=this.docs.get(n);if(!d){d={rev:0,canonical:null,seen:false,pending:null,inflight:null,conflict:false};this.docs.set(n,d);this.send({op:'read',name:n});}return d;}
  private open(){
@@ -31,7 +33,11 @@ export class EditorSession {
     else{d.canonical=m.text;d.inflight=null;if(d.pending!==null&&m.text!==null&&m.text!==d.pending)d.conflict=true;}
     d.seen=true;d.rev=m.rev;this.flush(m.name,d);this.change();return;
    }
-   if(m.type==='result'||m.type==='unavailable'){const finish=this.waiting.get(m.id);this.waiting.delete(m.id);finish?.(m.type==='result'?m.data:undefined);}
+   if(m.type==='result'||m.type==='unavailable'){
+    const finish=this.waiting.get(m.id);if(!finish)return;
+    if(m.type==='result'||m.reason==='analysis'||m.reason==='capacity')this.availability(m.type==='unavailable');
+    finish(m.type==='result'?m.data:undefined);
+   }
   };
   socket.onclose=()=>{
    if(this.stopped||socket!==this.socket)return;
@@ -47,13 +53,18 @@ export class EditorSession {
  take(){this.send({op:'takeover'})}
  choose(name:string,local:boolean){const d=this.doc(name);d.conflict=false;if(!local)d.pending=null;this.flush(name,d);this.change()}
  async ask(name:string,text:string,offset:number,op='completion',token?:string,signal?:AbortSignal):Promise<any>{
-  if(this.role!=='writer'||signal?.aborted)return undefined;
-  this.set(name,text);const d=this.doc(name);this.flush(name,d);
-  for(let i=0;i<30&&(!d.seen||d.canonical!==text)&&!d.conflict;i++)await new Promise(r=>setTimeout(r,15));
-  if(!d.seen||d.conflict||d.canonical!==text||signal?.aborted)return undefined;
+  const sleep=()=>new Promise(r=>setTimeout(r,25));
+  for(let i=0;i<60&&this.role==='connecting'&&!this.stopped&&!signal?.aborted;i++)await sleep();
+  if(this.role!=='writer'||this.stopped||signal?.aborted)return undefined;
+  const d=this.doc(name);
+  if(op!=='resolve'){this.set(name,text);this.flush(name,d)}
+  // Resolving an old suggestion may read that acknowledged snapshot, never publish it.
+  const valid=()=>d.seen&&d.canonical===text&&d.inflight===null&&d.pending===null&&!d.conflict;
+  if(op!=='resolve')for(let i=0;i<60&&!valid()&&!d.conflict&&!this.stopped&&!signal?.aborted;i++)await sleep();
+  if(!valid()||this.stopped||signal?.aborted||this.role!=='writer')return undefined;
   const id=++this.next;return new Promise(resolve=>{
    const done=(v:any)=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);this.waiting.delete(id);resolve(v)};
-   const abort=()=>{this.send({op:'cancel',id});done(undefined)};const timer=window.setTimeout(abort,14000);signal?.addEventListener('abort',abort,{once:true});this.waiting.set(id,done);
+   const abort=()=>{this.send({op:'cancel',id});done(undefined)};const timer=window.setTimeout(()=>{this.availability(true);abort()},14000);signal?.addEventListener('abort',abort,{once:true});this.waiting.set(id,done);
    this.send({id,op,name,offset,rev:d.rev,token,context:this.siblings.filter(f=>f.name!==name)});
   });
  }

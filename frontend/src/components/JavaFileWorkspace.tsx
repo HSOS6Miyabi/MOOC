@@ -145,6 +145,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
    requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocusMode(false);});
   }}>
   {error&&<div className={prompt?'java-navigation-error':'java-workspace-message'}><ErrorMessage message={error}/></div>}
+  {scope&&remote&&(remote.role==='offline'||remote.analysisUnavailable)&&<small className="muted" role="status">语义分析暂不可用；仍可编辑并使用基础补全。</small>}
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
 {removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}

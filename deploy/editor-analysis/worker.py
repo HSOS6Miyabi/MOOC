@@ -4,6 +4,48 @@ from pathlib import Path
 from aiohttp import web
 from pyright_protocol import Analyzer
 
+def call_position(before):
+    """Innermost open call at the cursor; commas inside closed calls or literals do not count."""
+    frames=[]
+    # Keep UTF-16 conversion at the boundary; these offsets index Python text.
+    tokens=re.finditer(r"""//[^\n]*|/\*[\s\S]*?(?:\*/|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[(){}\[\],]""", before)
+    for token in tokens:
+        c=token.group(0)
+        if c in ("(", "[", "{"):
+            frames.append([c,token.start(),0])
+        elif c in (")", "]", "}"):
+            if frames and frames[-1][0]=={")":"(","]":"[","}":"{"}[c]:frames.pop()
+        elif c=="," and frames and frames[-1][0]=="(":
+            frames[-1][2]+=1
+    if not frames or frames[-1][0]!="(":return None
+    _,start,active=frames[-1]
+    name=re.search(r"([\w$]+)\s*$", before[:start])
+    return (name.group(1),name.start(1),name.end(1),active) if name else None
+
+def kotlin_signature_parameters(label,name):
+    """Rendered Analysis API declaration; report actual parameter spans, not guessed types."""
+    start=re.search(r"(?<![\w$])"+re.escape(name)+r"\s*\(",label)
+    if not start:return []
+    arg=start.end();part=arg;depth=0;params=[]
+    for i,c in enumerate(label[arg:],arg):
+        if c==")" and depth==0 or c=="," and depth==0:
+            a=part
+            while a<i and label[a].isspace():a+=1
+            if a<i:
+                # LSP label offsets, like browser selections, are UTF-16.
+                off=lambda j:len(label[:j].encode("utf-16-le"))//2
+                params.append({"label":[off(a),off(i)]})
+            if c==")":return params
+            part=i+1
+        elif c in "(<[{" :depth+=1
+        elif c in ")>]}":depth=max(0,depth-1)
+    return []
+
+def signature_result(signatures,active):
+    if not signatures:return None
+    selected=next((k for k,v in enumerate(signatures) if len(v["parameters"])>active),0)
+    return {"activeSignature":selected,"activeParameter":active,"signatures":signatures}
+
 class Slot:
  def __init__(self):
     self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.docs={};self.cache={};self.project=set();self.last=0
@@ -59,9 +101,9 @@ class Slot:
         if op=="completion":
             pref=re.search(r"[\w]*$",before).group(0);start=len(before)-len(pref);suffix=text[len(before):];end=len(before)+len(re.match(r"[\w]*",suffix).group(0))
         elif op=="signature":
-            call=re.search(r"([\w]+)\([^()]*$",before)
+            call=call_position(before)
             if not call:return None
-            pref=call.group(1);start=call.start(1);end=start+len(pref)
+            pref,start,end,active=call
         else:
             lef=re.search(r"[\w]*$",before).group(0);start=len(before)-len(lef);pref=lef+re.match(r"[\w]*",text[len(before):]).group(0);end=start+len(pref)
             if not pref:return None
@@ -85,7 +127,8 @@ class Slot:
         if op=="completion":
             self.cache={i["token"]:i for i in items};return items
         exact=[i for i in items if i["label"]==pref]
-        if op=="signature":return {"activeSignature":0,"activeParameter":before[call.end(1):].count(","),"signatures":[dict(label=i["detail"],documentation=i["documentation"],parameters=[]) for i in exact]}
+        if op=="signature":
+            return signature_result([dict(label=i["detail"],documentation=i["documentation"],parameters=kotlin_signature_parameters(i["detail"],pref)) for i in exact],active)
         return "\n".join(i["detail"]+("\n"+i["documentation"] if i["documentation"] else "") for i in exact[:4])
     if self.lang=="java":
         if op not in ("completion","resolve","hover","signature"):return None
@@ -100,9 +143,9 @@ class Slot:
             if not part:return None
             pos=len(before)+len(re.match(r"[\w$]*",text[len(before):]).group(0));lookup=part;mode="detail"
         elif op=="signature":
-            call=re.search(r"([\w$]+)\(([^()]*)$",before)
+            call=call_position(before)
             if not call:return None
-            lookup=call.group(1);pos=call.end(1);active=call.group(2).count(",");mode="signature"
+            lookup,_,pos,active=call;mode="signature"
         else:pos=len(before)
         java=os.environ["JDK"+str(self.target)+"_JAVA"]
         proc=await asyncio.create_subprocess_exec(java,"--add-modules","ALL-SYSTEM","-Xmx256m","-cp",os.environ["JDK_HINTS_CLASSES"],"JdkHints",str(len(full[:pos].encode("utf-16-le"))//2),mode,name,*sorted(set(paths)-{name}),cwd=root,stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
@@ -115,7 +158,13 @@ class Slot:
             parts=line.split("\t");parts+=[""]*(5-len(parts))
             if len(parts)!=5 or not parts[0] or (lookup and lookup!=parts[0]):continue
             label,kind,sig,doc,params=parts
-            found.append(dict(label=label,insertText=sig if kind=="global-type" else label,kind={"method":2,"constructor":4,"type":7,"global-type":7,"field":5,"package":9}.get(kind,1),detail=sig,documentation=doc,parameters=[dict(label=v) for v in params.split("|") if v]))
+            parameters=[dict(label=v) for v in params.split("|") if v]
+            if op=="signature" and kind=="method":
+                # The parameter text must occur in the label for Monaco to highlight it.
+                # Javac's ExecutableType rendering ends with the return type.
+                returns=sig.rpartition(")")[2]
+                sig=f"{returns} {label}("+", ".join(a["label"] for a in parameters)+")"
+            found.append(dict(label=label,insertText=sig if kind=="global-type" else label,kind={"method":2,"constructor":4,"type":7,"global-type":7,"field":5,"package":9}.get(kind,1),detail=sig,documentation=doc,parameters=parameters))
         if op=="completion":
             self.cache.clear();end=pos+len(re.match(r"[\w$]*",text[pos:]).group(0));start=pos-len(re.search(r"[\w$]*$",text[:pos]).group(0))
             for i in found:
@@ -125,7 +174,7 @@ class Slot:
         if op=="hover":return "\n".join(i["detail"]+("\n"+i["documentation"] if i["documentation"] else "") for i in found[:4])
         if not found:return None
         sigs=[dict(label=i["detail"],documentation=i["documentation"],parameters=i["parameters"]) for i in found]
-        return dict(activeSignature=next((k for k,v in enumerate(sigs) if len(v["parameters"])>active),0),activeParameter=active,signatures=sigs)
+        return signature_result(sigs,active)
     ident={"uri":(root/name).as_uri()};previous=self.docs.get(name)
     version=1 if previous is None else previous[0]+1
     if previous is None:await self.a.send(dict(method="textDocument/didOpen",params=dict(textDocument=dict(**ident,languageId="python",version=version,text=text))))
@@ -137,7 +186,7 @@ class Slot:
         item=self.cache.get(p.get("token"))
         if not item:return None
         r=await self.a.req("completionItem/resolve",item)
-        return dict(detail=clean(r.get("detail")),documentation=clean(r.get("documentation")))
+        return dict(detail=clean(r.get("detail") or item.get("detail")),documentation=clean(r.get("documentation") or item.get("documentation")))
     if op not in methods:raise web.HTTPBadRequest()
     res=await self.a.req(methods[op],dict(textDocument=ident,position=dict(line=line,character=col)),timeout=12)
     if op=="completion":
@@ -145,12 +194,29 @@ class Slot:
         self.cache.clear();ret=[]
         for i in items:
             key=secrets.token_urlsafe(12);self.cache[key]=i
-            label=i.get("label","");ret.append({"label":label[:300],"kind":i.get("kind",1),"detail":clean(i.get("detail")),"token":key})
+            label=i.get("label","");ret.append({"label":label[:300],"kind":i.get("kind",1),"detail":clean(i.get("detail")),"documentation":clean(i.get("documentation")),"token":key})
         return ret
     if op=="hover":return clean((res or {}).get("contents"))
     if not res:return None
-    return {"activeSignature":res.get("activeSignature",0),"activeParameter":res.get("activeParameter",0),
-        "signatures":[{"label":clean(s.get("label")),"documentation":clean(s.get("documentation")),"parameters":[{"label":a.get("label","")} for a in s.get("parameters",[])[:50]]} for s in res.get("signatures",[])[:15]]}
+    signatures=[]
+    for s in res.get("signatures",[])[:15]:
+        label=clean(s.get("label"))
+        params=[]
+        for a in s.get("parameters",[])[:50]:
+            span=a.get("label","")
+            if isinstance(span,str):span=clean(span)
+            elif not (isinstance(span,list) and len(span)==2 and all(type(x)==int for x in span)
+                and 0<=span[0]<span[1]<=len(label.encode("utf-16-le"))//2):
+                span=""
+            params.append({"label":span,"documentation":clean(a.get("documentation"))})
+        signatures.append({"label":label,"documentation":clean(s.get("documentation")),"parameters":params,
+            "activeParameter":s.get("activeParameter")})
+    index=res.get("activeSignature")
+    if not signatures:return None
+    if type(index)!=int or not 0<=index<len(signatures):index=0
+    active=signatures[index]["activeParameter"]
+    if type(active)!=int:active=res.get("activeParameter")
+    return {"activeSignature":index,"activeParameter":active if type(active)==int else 0,"signatures":signatures}
 def clean(x):
  if isinstance(x,dict):x=x.get("value","")
  if isinstance(x,list):x="\n".join(clean(v) for v in x)
