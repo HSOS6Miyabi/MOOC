@@ -131,7 +131,7 @@ class Gateway:
             for pid,(_,other) in list(s.peers.items()):
                 if pid!=peer and s.questions.get(pid)==q and not other.closed:await other.send_json({"type":"state","name":name,"rev":version+1,"text":text})
             continue
-        if op not in ("completion","signature","hover","resolve") or version!=p.get("rev") or len(pending)>=4:await ws.send_json({"type":"unavailable","id":p.get("id"),"reason":"version-or-limit"});continue
+        if op not in ("completion","signature","hover","resolve","semanticTokens") or version!=p.get("rev") or len(pending)>=4:await ws.send_json({"type":"unavailable","id":p.get("id"),"reason":"version-or-limit"});continue
         i=p.get("id")
         if type(i)!=int or i<0 or i in pending:raise ValueError("id")
         try:

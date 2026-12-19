@@ -3,6 +3,7 @@ import asyncio,contextlib,hmac,json,os,re,secrets,tempfile,time
 from pathlib import Path
 from aiohttp import web
 from pyright_protocol import Analyzer
+from java_semantic import JavaSemantic
 
 def lf_text(text):
     return text.replace("\r\n","\n").replace("\r","\n")
@@ -56,8 +57,11 @@ def signature_result(signatures,active):
 
 class Slot:
  def __init__(self):
-    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.docs={};self.cache={};self.project=set();self.last=0
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
  async def reset(self):
+    if self.java_semantic is not None:
+        semantic,self.java_semantic=self.java_semantic,None
+        await semantic.close()
     if self.a is not None:await self.a.close()
     if self.root is not None:self.root.cleanup()
     self.a=None;self.root=None;self.id=None;self.docs.clear();self.cache.clear();self.project.clear()
@@ -77,24 +81,29 @@ class Slot:
     ext={"python":".py","java":".java","kotlin":".kt"}[self.lang]
     if not isinstance(name,str) or not re.fullmatch(r"[\w.$-]+(?:/[\w.$-]+)*",name) or len(name)>220 or not name.endswith(ext) or any(s in (".","..") for s in name.split("/")):raise web.HTTPBadRequest()
     return name
- async def analyze(self,p):
+ def snapshot(self,p):
     name=self.filename(p.get("name"));text=p.get("text")
     if not isinstance(text,str) or len(text)>80000 or (name not in self.docs and len(self.docs)>=20):raise web.HTTPBadRequest()
-    offset=p.get("offset");op=p.get("op")
-    if type(offset)!=int or offset<0 or offset>len(text.encode("utf-16-le"))//2:raise web.HTTPBadRequest()
-    root=Path(self.root.name).resolve()
-    kotlin_hints=self.lang=="kotlin" and op in ("completion","resolve","hover","signature")
     siblings=p.get("context",[]);paths={};total=len(text)
-    if kotlin_hints:
-        offset=kotlin_psi_offset(text,offset)
-        text=lf_text(text)
     if not isinstance(siblings,list) or len(siblings)>19:raise web.HTTPBadRequest()
     for f in siblings:
         if not isinstance(f,dict) or not isinstance(f.get("content"),str):raise web.HTTPBadRequest()
         n=self.filename(f.get("name"));v=f["content"];total+=len(v)
         if n==name or n in paths or len(v)>80000 or total>240000:raise web.HTTPBadRequest()
-        paths[n]=lf_text(v) if kotlin_hints else v
+        paths[n]=v
     paths[name]=text
+    return name,text,paths
+ async def analyze(self,p):
+    name,text,paths=self.snapshot(p)
+    offset=p.get("offset");op=p.get("op")
+    if type(offset)!=int or offset<0 or offset>len(text.encode("utf-16-le"))//2:raise web.HTTPBadRequest()
+    if self.lang=="kotlin" and op in ("completion","resolve","hover","signature"):
+        # Work on a normalized hints view; semanticTokens retains the raw browser snapshot.
+        try:offset=kotlin_psi_offset(text,offset)
+        except UnicodeDecodeError as exc:raise web.HTTPBadRequest() from exc
+        text=lf_text(text)
+        paths={n:lf_text(value) for n,value in paths.items()}
+    root=Path(self.root.name).resolve()
     for n in (self.project-set(paths)):
         (root/n).unlink(missing_ok=True)
         if self.lang=="python" and n in self.docs:await self.a.send(dict(method="textDocument/didClose",params=dict(textDocument=dict(uri=(root/n).as_uri()))))
@@ -244,14 +253,25 @@ async def handler(req):
     slot.last=time.monotonic()
     if op=="close":await slot.reset();return web.json_response({})
     if op=="touch":return web.json_response({})
-    if op=="ask":return web.json_response(await slot.analyze(data))
-    raise web.HTTPNotFound()
+    if op!="ask":raise web.HTTPNotFound()
+    if slot.lang!="java" or data.get("op")!="semanticTokens":
+        return web.json_response(await slot.analyze(data))
+    if os.getenv("LSP_JAVA_SEMANTIC_TOKENS","1")!="1":
+        return web.json_response(None)
+    name,text,paths=slot.snapshot(data)
+    if slot.java_semantic is None:
+        slot.java_semantic=JavaSemantic(os.environ["JDK"+str(slot.target)+"_JAVA"],os.environ["JDK_HINTS_CLASSES"])
+    analyzer=slot.java_semantic
+    documents=[(name,text)]+[(n,paths[n]) for n in sorted(set(paths)-{name})]
+ # Keep completion and lease renewal independent of the slow semantic compile.
+ return web.json_response(await analyzer.tokens(documents))
 async def watchdog(app):
  async def expire():
     while True:
         await asyncio.sleep(5)
         async with slot.lock:
             if slot.id and time.monotonic()-slot.last>65:await slot.reset()
+            if slot.java_semantic is not None:await slot.java_semantic.reap()
  t=asyncio.create_task(expire())
  try:yield
  finally:t.cancel();await slot.reset()
