@@ -3,13 +3,14 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const fs=require('node:fs');
 const os=require('node:os');
+const net=require('node:net');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 
 const longName='ThisFileHasAVeryLongNameForThemeToolbarAndNeedsHorizontalScroll.java';
 const starter='public class Main {\n    void example() {\n        int anchor = 10;\n    }\n}\n';
 const fixtureUser={id:'synthetic-theme-account',username:'theme-regression',display_name:'主题测试',platform_role:'teacher'};
 const local=(req,wanted)=>new URL(req.url()).origin===wanted;
-function routes(page,base,{exam=false,signedIn=true}={}){
+function routes(page,base,{exam=false,signedIn=true,onLogout=()=>{}}={}){
  let examOpened=false,version=0,answers={};
  return page.route('**/*',async route=>{
   const req=route.request();
@@ -20,6 +21,7 @@ function routes(page,base,{exam=false,signedIn=true}={}){
   if(api==='auth/branding')return json({name:'主题验收演示租户',short_name:'主题验收',login_accent_color:'#7c3aed',login_background_color:'#23334d'});
   if(api==='auth/options')return json({local:true,cas:false,ldap:false});
   if(api==='me')return signedIn?json({user:fixtureUser,required_exam_id:exam?'theme-exam':null}):json({},401);
+  if(api==='auth/logout'&&req.method()==='POST'){signedIn=false;onLogout();return json({});}
   if(api==='classes')return json({items:[]});
   if(api==='features')return json({modules:[{id:'workspace',enabled:true}]});
   if(api==='workspace/tasks')return json({classes:[],items:[],server_time:new Date().toISOString(),notifications:[]});
@@ -49,8 +51,21 @@ function routes(page,base,{exam=false,signedIn=true}={}){
 }
 
 function themeInput(page,mobile){
- const scope=mobile?'.mobile-topbar':'#workspace-navigation';
- return page.locator(scope).getByRole('combobox',{name:'全站主题',exact:true});
+ return mobile?page.locator('.mobile-topbar').getByRole('combobox',{name:'全站主题',exact:true})
+  :page.locator('#workspace-navigation .profile').getByRole('button',{name:/^全站主题：/});
+}
+function controlMode(control){
+ return control.evaluate(node=>node instanceof HTMLSelectElement?node.value:node.dataset.themeMode);
+}
+async function setThemeControl(page,control,mode){
+ if(await control.evaluate(node=>node instanceof HTMLSelectElement)){await control.selectOption(mode);return;}
+ for(let step=0;step<3;step++){
+  const previous=await controlMode(control);
+  if(previous===mode)return;
+  await control.click();
+  await page.waitForFunction(previous=>document.documentElement.dataset.themeMode!==previous,previous);
+ }
+ assert.equal(await controlMode(control),mode);
 }
 async function checkTheme(page,mode,resolved,{workspace=true}={}){
  await page.waitForFunction(({mode,resolved,workspace})=>{
@@ -94,26 +109,32 @@ async function contrast(page,selectors){
  return data.map(({selector,ratio})=>[selector,Number(ratio.toFixed(2))]);
 }
 
-async function regular(browser,base,mobile,artifacts){
- const width=mobile?320:1440;
+async function regular(browser,base,mobile,artifacts,width=mobile?320:1440){
  const context=await browser.newContext({viewport:{width,height:850},isMobile:mobile,hasTouch:mobile,colorScheme:'light'});
  const page=await context.newPage();page.setDefaultTimeout(12000);
  const errors=[];page.on('pageerror',err=>errors.push(err.message));
  try{
-  await routes(page,base);await rememberStyle(page,true);
+  let logouts=0;
+  await routes(page,base,{onLogout:()=>logouts++});await rememberStyle(page,true);
   await page.goto(base);
   const themes=themeInput(page,mobile);
   await themes.waitFor();
   await checkTheme(page,'system','light');
   await page.emulateMedia({colorScheme:'dark'});
   await checkTheme(page,'system','dark');
-  assert.equal(await themes.inputValue(),'system');
+  assert.equal(await controlMode(themes),'system');
   await page.emulateMedia({colorScheme:'light'});
   await checkTheme(page,'system','light');
   await themes.focus();
-  await page.keyboard.press('End');
+  if(mobile)await page.keyboard.press('End');
+  else{
+   assert.match(await themes.getAttribute('aria-label'),/跟随系统（当前浅色）$/);
+   await page.keyboard.press('Space');await checkTheme(page,'light','light');
+   assert.match(await themes.getAttribute('aria-label'),/浅色$/);
+   await page.keyboard.press('Enter');
+  }
   await checkTheme(page,'dark','dark');
-  assert.equal(await themes.inputValue(),'dark');
+  assert.equal(await controlMode(themes),'dark');
   const opener=page.getByRole('button',{name:'创建教学班',exact:true});
   await opener.click();
   const modal=page.getByRole('dialog',{name:'创建教学班',exact:true});
@@ -137,10 +158,10 @@ async function regular(browser,base,mobile,artifacts){
   assert(bounding.x>=0&&bounding.x+bounding.width<=width+1&&bounding.height>=44&&bounding.width>=44,JSON.stringify(bounding));
   if(mobile)assert.equal(await page.locator('.mobile-topbar .theme-switch-text').isVisible(),false);
   await page.screenshot({path:path.join(artifacts,'workspace-'+width+'-dark.png'),animations:'disabled'});
-  await themes.selectOption('light');await page.emulateMedia({colorScheme:'dark'});
+  await setThemeControl(page,themes,'light');await page.emulateMedia({colorScheme:'dark'});
   await checkTheme(page,'light','light');
   await page.reload();await themes.waitFor();await checkTheme(page,'light','light');
-  await themes.selectOption('system');await checkTheme(page,'system','dark');
+  await setThemeControl(page,themes,'system');await checkTheme(page,'system','dark');
   await page.emulateMedia({colorScheme:'light'});await checkTheme(page,'system','light');
   let configurationWrites=0;
   page.on('request',req=>{if(new URL(req.url()).pathname.startsWith('/api/v1/me/')&&req.method()!=='GET')configurationWrites++;});
@@ -149,11 +170,51 @@ async function regular(browser,base,mobile,artifacts){
   const bio=page.getByRole('textbox',{name:'个人简介',exact:true});
   await bio.waitFor();assert.equal(await bio.inputValue(),'原有简介');
   await bio.fill('未保存配置保留测试');
-  await themes.selectOption('dark');await checkTheme(page,'dark','dark');
+  await setThemeControl(page,themes,'dark');await checkTheme(page,'dark','dark');
   assert.equal(await bio.inputValue(),'未保存配置保留测试');
   assert.equal(configurationWrites,0,'theme must not save unrelated configuration');
+  assert.equal(logouts,0,'switching appearance must not sign out');
+  const navPanel=page.locator('#workspace-navigation');
+  const trigger=navPanel.getByRole('button',{name:'账户菜单',exact:true});
+  const menu=navPanel.getByRole('group',{name:'账户操作',exact:true});
+  const confirm=page.getByRole('dialog',{name:'退出登录',exact:true});
+  assert.equal(await navPanel.getByRole('button',{name:'退出登录',exact:true}).count(),0);
+  if(mobile){await nav.click();assert.equal(await navPanel.locator('[data-theme-switch=global]:visible').count(),0);}
+  await trigger.focus();await trigger.press('Enter');await menu.waitFor();
+  if(mobile)await page.waitForFunction(()=>document.querySelector('#workspace-navigation.mobile-open')?.getBoundingClientRect().left>=-0.5);
+  const box=await menu.boundingBox();
+  assert(box.x>=0&&box.x+box.width<=width+1&&box.y>=0&&box.y+box.height<=851,JSON.stringify(box));
+  await page.screenshot({path:path.join(artifacts,'workspace-account-'+width+'.png'),animations:'disabled'});
+  console.log('PASS account bounds',width,JSON.stringify(box));
+  assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+  await page.keyboard.press('Tab');
+  assert(await menu.getByRole('button',{name:'个人资料',exact:true}).evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
+  assert(await trigger.evaluate(el=>el===document.activeElement));
+  async function openLogout(){
+   if(mobile&&!(await navPanel.evaluate(el=>el.classList.contains('mobile-open'))))await nav.click();
+   await trigger.click();await menu.getByRole('button',{name:'退出登录',exact:true}).click();await confirm.waitFor();
+  }
+  await openLogout();
+  assert(await confirm.getByRole('button',{name:'取消',exact:true}).evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Escape');await confirm.waitFor({state:'hidden'});
+  assert.equal(logouts,0,'cancel must not send logout');
+  await openLogout();
+  const delayedPrompt=page.waitForEvent('dialog');
+  const submit=confirm.getByRole('button',{name:'退出登录',exact:true}).click();
+  const prompt=await delayedPrompt;
+  assert.match(prompt.message(),/未保存/);
+  await prompt.dismiss();await submit;await confirm.waitFor({state:'hidden'});
+  assert.equal(logouts,0,'a declined unsaved-change prompt must not sign out');
+  if(mobile)await navPanel.getByRole('button',{name:'关闭导航',exact:true}).click();
+  assert.equal(await bio.inputValue(),'未保存配置保留测试');
   await page.getByRole('button',{name:'撤销未保存的修改',exact:true}).click();
   assert.equal(await bio.inputValue(),'原有简介');
+  await openLogout();
+  await confirm.getByRole('button',{name:'退出登录',exact:true}).click();
+  await page.locator('.shell').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(async()=> (await fetch('/api/v1/me')).status),401);
+  assert.equal(logouts,1,'explicit confirmed logout sends exactly one POST');
   assert.deepEqual(errors,[]);
   console.log('PASS nav/dark form/refresh/keyboard/system',width,JSON.stringify(c));
  }finally{await context.close();}
@@ -178,6 +239,7 @@ async function coding(browser,base,mobile,artifacts){
   });
   await page.goto(base);await page.getByRole('button',{name:'进入考试',exact:true}).click();
   const global=themeInput(page,mobile);
+  assert.equal(await page.getByRole('button',{name:'账户菜单',exact:true}).count(),0,'secure exam has no account exit action');
   const ws=page.locator('.java-file-workspace'),toolbar=ws.locator('.java-files-toolbar');
   const editor=ws.locator(mobile?'.cm-editor':'.desktop-code-editor');
   const input=editor.locator(mobile?'.cm-content':'textarea.inputarea');
@@ -211,16 +273,16 @@ async function coding(browser,base,mobile,artifacts){
    await toolbar.evaluate(el=>el.style.removeProperty('max-width'));
    await themeLabel.waitFor({state:'visible'});
   }
-  await global.selectOption('dark');await checkTheme(page,'dark','dark');await waitEditorScheme('dark');
+  await setThemeControl(page,global,'dark');await checkTheme(page,'dark','dark');await waitEditorScheme('dark');
   const c=await contrast(page,['.workspace #sc-question-0 .panel','.workspace #sc-question-0 textarea']);
   await setEditorScheme('light','light');await checkTheme(page,'dark','dark');
-  assert.equal(await global.inputValue(),'dark','local settings do not recolor the site');
+  assert.equal(await controlMode(global),'dark','local settings do not recolor the site');
   await gear.click();await preferences.waitFor();
   await siteSettings.selectOption('light');await checkTheme(page,'light','light');
   assert.equal(await local.inputValue(),'light');
   await preferences.getByRole('button',{name:'完成',exact:true}).click();
   await preferences.waitFor({state:'hidden'});
-  assert.equal(await global.inputValue(),'light','site theme moved into settings shares the original preference');
+  assert.equal(await controlMode(global),'light','site theme moved into settings shares the original preference');
   await input.focus();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowDown');await page.keyboard.press('End');
   await page.keyboard.type(' //cursor_probe');
   const line=editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'cursor_probe'});
@@ -256,7 +318,7 @@ async function coding(browser,base,mobile,artifacts){
   await input.focus();await page.keyboard.type('_preserved');
   await editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'cursor_probe_preserved'}).waitFor();
   await toolbar.getByRole('button',{name:'退出全屏',exact:true}).click();
-  assert.equal(await global.inputValue(),'light');
+  assert.equal(await controlMode(global),'light');
   assert(await editor.evaluate(node=>node===window.themeEditorBefore));
   for(let i=0;i<16&&!files.get('Main.java').includes('cursor_probe_preserved');i++)await page.waitForTimeout(60);
   assert.equal(sockets,1,'theme must keep the original LSP socket');
@@ -286,15 +348,19 @@ async function main(){
  const root=path.resolve(__dirname,'..');
  assert(fs.existsSync(path.join(root,'dist/index.html')),'Run pnpm build first to test the production entry.');
  const artifacts=process.env.SMARTCOURSE_THEME_ARTIFACTS||fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-theme-'));
- const server=await preview({configFile:false,root,preview:{host:'127.0.0.1',port:0}});
+ const port=await new Promise((resolve,reject)=>{const probe=net.createServer();probe.once('error',reject);probe.listen(0,'127.0.0.1',()=>{const p=probe.address().port;probe.close(error=>error?reject(error):resolve(p));});});
+ const server=await preview({configFile:false,root,preview:{host:'127.0.0.1',port,strictPort:true}});
+ assert.equal(server.httpServer.address().address,'127.0.0.1');
+ assert.equal(server.httpServer.address().port,port);
  let browser;
  try{
   const base='http://127.0.0.1:'+server.httpServer.address().port;
   browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
    {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   for(const mobile of [false,true]){await regular(browser,base,mobile,artifacts);await coding(browser,base,mobile,artifacts);}
+  await regular(browser,base,true,artifacts,390);
   await login(browser,base);
-  console.log('PASS production-entry Chromium theme workflows (5); artifacts: '+artifacts);
+  console.log('PASS production-entry Chromium theme/account workflows (6); artifacts: '+artifacts);
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.httpServer.close(resolve));}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

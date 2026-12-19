@@ -18,9 +18,32 @@ label.theme-quick-switch[data-theme-compact=true]{flex:0 0 44px;width:44px;heigh
  .theme-quick-switch[data-theme-switch=editor] .theme-switch-text{display:none}
 }
 .theme-quick-switch:focus-within{outline:2px solid currentColor;outline-offset:2px}
-#workspace-navigation .desktop-theme-switch{align-self:flex-start;margin:0 0 8px 0}
+button.theme-cycle,.workspace-account-trigger{
+ flex:none;display:inline-grid;place-items:center;min-height:44px;padding:0;
+ color:inherit;background:transparent;border:1px solid color-mix(in srgb,currentColor 23%,transparent);border-radius:9px;
+}
+button.theme-cycle{width:44px;height:44px}
+#workspace-navigation .profile{position:relative;gap:6px}
+.workspace-account-actions{flex:none}
+button.workspace-account-trigger{width:30px;height:44px;border-color:transparent}
+button.workspace-account-trigger:focus-visible,.workspace-account-popover button:focus-visible{
+ outline:2px solid currentColor;outline-offset:2px;
+}
+button.workspace-account-trigger:hover,.workspace-account-popover button:hover{
+ background:color-mix(in srgb,currentColor 9%,transparent);
+}
+.workspace-account-popover{
+ position:absolute;z-index:2;inset-inline:0;inset-block-end:calc(100% + 6px);
+ display:grid;gap:4px;padding:6px;max-height:50dvh;overflow:auto;
+ border:1px solid var(--workspace-theme-border,#dce3ee);border-radius:10px;
+ background:var(--workspace-theme-surface,#fff);color:var(--workspace-theme-text,#182b43);box-shadow:0 5px 18px #0f172a25;
+}
+.workspace-account-popover[hidden]{display:none}
+.workspace-account-popover button{justify-content:flex-start;min-height:44px;padding:8px;color:inherit;background:transparent}
+.workspace-account-popover button svg{flex:none}
 @media(max-width:760px){
  #workspace-navigation .desktop-theme-switch{display:none}
+ button.workspace-account-trigger{width:44px}
  .mobile-topbar .brand{min-width:0;flex:1 1 auto}
 }
 @media(max-width:767px){
