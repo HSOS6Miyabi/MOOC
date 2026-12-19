@@ -2,6 +2,7 @@ import {runtimes,type Language} from './programming';
 import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
+import ThemeQuickSwitch from './ThemeQuickSwitch';
 import {ErrorMessage} from './ui';
 import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMode';
 
@@ -138,7 +139,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
    if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      (e.target instanceof Element&&e.target.closest('.java-name-prompt'))||hasEditorPopup(workspace.current))return;
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.theme-quick-switch select'))||hasEditorPopup(workspace.current))return;
    // Monaco can consume even a bare Escape. Give the editor the complete key event
    // before exiting, but never exit for the same stroke that closes an open popup.
    const root=workspace.current;
@@ -160,6 +161,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
    </div>}
+   {active&&file&&<ThemeQuickSwitch location="editor"/>}
    {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel} disabled={files.length>=limit} onClick={add}><Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{addLabel}</span></button>}
    {active&&file&&<button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
     aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>

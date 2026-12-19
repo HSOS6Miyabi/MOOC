@@ -1,0 +1,22 @@
+label.theme-quick-switch{
+ position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;
+ flex:none;min-width:44px;min-height:44px;margin:0;padding:0 10px;
+ border:1px solid color-mix(in srgb,currentColor 23%,transparent);border-radius:9px;
+ color:inherit;background:transparent;font-size:13px;white-space:nowrap;cursor:pointer;
+}
+.theme-quick-switch svg{flex:none}
+.theme-quick-switch select{
+ position:absolute;inset:-1px;width:calc(100% + 2px);height:calc(100% + 2px);max-width:none;
+ min-width:44px;min-height:44px;margin:0;opacity:0;cursor:pointer;border:0;
+}
+label.theme-quick-switch[data-theme-switch=editor]{flex:0 0 44px;width:44px;height:44px;padding:0}
+.theme-quick-switch:focus-within{outline:2px solid currentColor;outline-offset:2px}
+#workspace-navigation .desktop-theme-switch{align-self:flex-start;margin:0 0 8px 0}
+@media(max-width:760px){
+ #workspace-navigation .desktop-theme-switch{display:none}
+ .mobile-topbar .brand{min-width:0;flex:1 1 auto}
+}
+@media(max-width:767px){
+ label.theme-quick-switch{flex:0 0 44px;width:44px;height:44px;padding:0}
+ .theme-quick-switch .theme-switch-text{display:none}
+}

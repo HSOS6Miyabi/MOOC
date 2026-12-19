@@ -1,0 +1,66 @@
+/* Property-only theme change; the editor's own token stylesheet is independent. */
+:root[data-theme-surface=workspace]{
+ --page-background:#f6f8fc;
+ --page-foreground:#182b43;
+ color-scheme:light;
+}
+:root[data-theme-surface=workspace][data-theme=dark]{
+ color-scheme:dark;
+ --page-background:Canvas;
+ --page-foreground:CanvasText;
+ --workspace-theme-surface:color-mix(in srgb, Canvas 94%, CanvasText);
+ --workspace-theme-raised:ButtonFace;
+ --workspace-theme-field:Field;
+ --workspace-theme-text:CanvasText;
+ --workspace-theme-muted:color-mix(in srgb, CanvasText 74%, Canvas);
+ --workspace-theme-border:color-mix(in srgb, CanvasText 29%, Canvas);
+ --workspace-theme-accent:LinkText;
+ --workspace-theme-active:color-mix(in srgb, LinkText 24%, Canvas);
+}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ #workspace-navigation,.mobile-topbar,.workspace .panel,.workspace .class-card,.workspace .course-list,
+ .workspace .dialog,dialog,.overlay .dialog,.modal .dialog,
+ .workspace .question-editor,.workspace .answer-option,.workspace .exam-actions,
+ .workspace .code-tabs,.workspace .code-loading,.workspace .code-resizer,.workspace .java-name-prompt,
+ .workspace .teaching-tool,.workspace .draft-row,.workspace .resource-card,.workspace .inline-form,
+ .workspace .class-directory-filters,.workspace .task-filters,.workspace .task-row
+){
+ background:var(--workspace-theme-surface); color:var(--workspace-theme-text);
+ border-color:var(--workspace-theme-border);
+}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ .workspace .summary,.workspace .cover,.workspace .grade-feedback,.workspace .comment-compose,
+ .workspace .pending-image,.workspace .upload-box,.workspace .code-tabs .selected,
+ .workspace .section-nav,.workspace .admin-section,.workspace .segmented-control,
+ .workspace .markdown-editor,.workspace .pdf-toolbar,.workspace .pdf-search
+){
+ background:var(--workspace-theme-raised);color:var(--workspace-theme-text);border-color:var(--workspace-theme-border);
+}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ .workspace,.modal,.overlay
+) :is(input:not([type=range],[type=checkbox],[type=radio]),select,textarea):not(.theme-quick-switch select,.monaco-editor *,.cm-editor *){
+ background:var(--workspace-theme-field);color:FieldText;border-color:var(--workspace-theme-border);
+}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ .workspace header,.workspace th,.workspace td,.workspace .question-editor fieldset,
+ .workspace .content-row,.workspace .tabs,.workspace .card-action
+){border-color:var(--workspace-theme-border)}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ #workspace-navigation .nav,#workspace-navigation .nav-label,#workspace-navigation .icon,
+ .mobile-topbar .icon,.workspace .muted,.workspace .eyebrow,.workspace th,.workspace td small,
+ .workspace .site-breadcrumb,.workspace .date,.workspace .card-body p,.workspace .summary span,
+ .workspace .text-button,.workspace .code-tabs button,.workspace .course-list button,
+ .workspace .tabs button,.workspace .question-editor legend
+){color:var(--workspace-theme-muted)}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ #workspace-navigation .nav.active,.workspace .code-tabs button[aria-pressed=true],
+ .workspace .course-list button.selected,.workspace .tabs button.selected,
+ .workspace .java-focus-toggle[aria-pressed=true],.workspace .teaching-tool.active,
+ .workspace .draft-row.active
+){background:var(--workspace-theme-active);color:var(--workspace-theme-text)}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ .workspace .secondary,.overlay .secondary,.modal .secondary,.workspace .file-button
+){background:var(--workspace-theme-raised);color:var(--workspace-theme-text);border-color:var(--workspace-theme-border)}
+:root[data-theme-surface=workspace][data-theme=dark] :is(
+ .workspace .link,.workspace .card-action,.workspace .summary strong
+){color:var(--workspace-theme-accent)}
