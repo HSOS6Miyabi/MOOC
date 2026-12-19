@@ -974,21 +974,23 @@ async (sourcePage, capture = async () => {}) => {
   await questionEditors.nth(1).waitFor({ state: 'visible' });
   const javaQuestionEditor = questionEditors.nth(1);
   await javaQuestionEditor.getByLabel('题型').selectOption('java');
-  await javaQuestionEditor.getByLabel('入口类').waitFor({ state: 'visible' });
   await javaQuestionEditor.locator('input[aria-label="题目"]').fill('Read an integer and print twice its value.');
   await javaQuestionEditor.getByLabel('分值').fill('5');
   await javaQuestionEditor.locator('summary').filter({hasText:'题目标记'}).click();
   await javaQuestionEditor.getByLabel('知识点（逗号分隔）').fill('Java, standard input');
+  await javaQuestionEditor.getByRole('tab',{name:'判题与用例',exact:true}).click();
   await javaQuestionEditor.getByLabel('入口类').fill('Main');
   await javaQuestionEditor.getByLabel('输出比较规则').selectOption('exact');
   check('teacher can configure strict Java output comparison through the UI',
     await javaQuestionEditor.getByLabel('输出比较规则').inputValue() === 'exact');
   await javaQuestionEditor.getByRole('textbox', { name: '标准输入', exact: true }).fill('7');
   await javaQuestionEditor.getByRole('textbox', { name: '预期输出', exact: true }).fill('14');
+  await javaQuestionEditor.getByRole('tab',{name:'学生代码与样例',exact:true}).click();
   await javaQuestionEditor.getByRole('button', { name: '添加公开样例' }).click();
   const publicSampleEditor = javaQuestionEditor.locator('fieldset').filter({ hasText: '公开样例 1' });
   await publicSampleEditor.getByLabel('样例输入').fill('8');
   await publicSampleEditor.getByLabel('预期输出').fill('16');
+  await javaQuestionEditor.getByRole('tab',{name:'判题与用例',exact:true}).click();
   const dependencyEditor = javaQuestionEditor.locator('[data-source-kind="dependencies"]');
   await dependencyEditor.getByRole('button',{name:'添加依赖源码',exact:true}).click();
   const createDependency = dependencyEditor.getByRole('dialog',{name:'创建 Java 文件',exact:true});
@@ -1011,6 +1013,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.keyboard.press('Control+A');
   await teacher.keyboard.insertText('public class TeacherMultiplier { public static int twice(int value) { return value * 2; } }');
   await teacher.waitForFunction(()=>document.querySelector('[data-source-kind="dependencies"] .view-lines')?.textContent?.includes('TeacherMultiplier'),null,{timeout:10000});
+  await javaQuestionEditor.getByRole('tab',{name:'学生代码与样例',exact:true}).click();
   const starterEditor=javaQuestionEditor.locator('[data-source-kind="starter_files"]');
   await starterEditor.getByRole('button',{name:'添加初始源码',exact:true}).click();
   const createStarter = starterEditor.getByRole('dialog',{name:'创建 Java 文件',exact:true});
@@ -1021,6 +1024,7 @@ async (sourcePage, capture = async () => {}) => {
   await starterEditor.locator('.shared-code-editor').scrollIntoViewIfNeeded();
   await starterEditor.locator('.monaco-editor').waitFor({state:'visible',timeout:30000});
   check('teacher uses a single common Java editor for starter and dependency files',await javaQuestionEditor.locator('.monaco-editor').count()===1);
+  await javaQuestionEditor.getByRole('tab',{name:'判题与用例',exact:true}).click();
   await dependencyEditor.getByRole('button',{name:/编辑源码/}).click();
   await teacherCode.scrollIntoViewIfNeeded();
   await teacherCode.locator('.monaco-editor .view-lines').waitFor({state:'visible',timeout:30000});

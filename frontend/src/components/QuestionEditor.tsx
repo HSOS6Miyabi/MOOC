@@ -5,11 +5,18 @@ import {DescriptionEditor} from './AssessmentMarkdown';
 import AdaptiveVideo from './AdaptiveVideo';
 import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
-import {memo,useEffect,useRef,useState} from 'react';
+import {memo,useEffect,useId,useRef,useState,type FormEvent,type KeyboardEvent,type ReactNode} from 'react';
+import {flushSync} from 'react-dom';
 import {useQuery} from '@tanstack/react-query';
 import JavaFileWorkspace,{uniqueJavaFile,type JavaFile} from './JavaFileWorkspace';
 import {Paperclip,Plus,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
+import './question-editor.css';
+
+const questionPanels=[{id:'prompt',title:'题目与展示'},{id:'student',title:'学生代码与样例'},{id:'judge',title:'判题与用例'}] as const;
+type QuestionPanel=typeof questionPanels[number]['id'];
+const validateField=(value:unknown):value is HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement=>
+ value instanceof HTMLInputElement||value instanceof HTMLSelectElement||value instanceof HTMLTextAreaElement;
 
 type QuestionAttachment={id:string;name:string;media_type:string;size?:number;preview_ready?:boolean;codec?:string};
 
@@ -27,6 +34,12 @@ export function newQuestion(type='single'):any{
 }
 
 export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode=false,disabled=false,onUploadStateChange,classId,semanticAssessment,judgeRuntimes}:{value:any;judgeRuntimes?:unknown;classId?:string;semanticAssessment?:string;onChange:(q:any)=>void;onRemove:(id:string)=>void;draftMode?:boolean;disabled?:boolean;onUploadStateChange?:(id:string,active:boolean)=>void}){
+ const programming=q.type==='java';
+ const [panel,setPanel]=useState<QuestionPanel>('prompt');
+ const tabsId=useId(),tabRefs=useRef<Partial<Record<QuestionPanel,HTMLButtonElement|null>>>({});
+ const attachmentDisclosure=useRef<HTMLDetailsElement>(null);
+ const attachmentInitiallyOpen=useRef(!!(q.attachments?.length||q.attachment_max_mib)).current;
+ useEffect(()=>{setPanel('prompt');},[q.id,q.type]);
  const [sourceGroup,setSourceGroup]=useState<'starter_files'|'dependencies'|'junit'|null>(null);
  const [title,...lines]=String(q.prompt||'').trimStart().split(/\r?\n/);
  const description=[lines.join('\n'),q.description].filter(Boolean).join('\n\n');
@@ -38,6 +51,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  useEffect(()=>{setJunitText((q.junit_classes||[]).join('\n'));},[q.id,q.type]);
  const [uploading,setUploading]=useState(false),[attachmentStatus,setAttachmentStatus]=useState(''),[attachmentError,setAttachmentError]=useState('');
  const [dataBusy,setDataBusy]=useState(false),[dataError,setDataError]=useState('');
+ useEffect(()=>{if(programming&&panel==='prompt'&&attachmentError&&attachmentDisclosure.current)attachmentDisclosure.current.open=true;},[programming,panel,attachmentError]);
  async function addData(files:File[]){
   const existing=Array.isArray(latest.current.runtime_files)?[...latest.current.runtime_files]:[];
   if(!classId||disabled||dataBusy||!files.length)return;
@@ -128,7 +142,7 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
  const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[],requested?:string)=>JavaFile,limit:number)=>
   <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p>
    <JavaFileWorkspace scope={semanticAssessment?{kind:'assessments',id:semanticAssessment,question:q.id}:undefined} language={lang} readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)}
-    allowRename allowEmpty limit={limit} active={sourceGroup===kind} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)}
+    allowRename allowEmpty limit={limit} active={sourceGroup===kind&&panel===(kind==='starter_files'?'student':'judge')} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)}
     addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'文件名'}
     createFile={lang==='java'?createFile:(files,requested)=>{
      const next=kind==='junit'?{name:'MainTest.kt',content:'import org.junit.jupiter.api.Test\nimport org.junit.jupiter.api.Assertions.assertEquals\n\nclass MainTest {\n    @Test fun example() { assertEquals(2, 1+1) }\n}\n'}:template(lang,q.entrypoint||runtime.entry,kind==='dependencies');
@@ -136,13 +150,28 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
      if(!requested)while(files.some(f=>f.name===name))name=stem+(i++)+runtime.ext;
      return {name,content:name===next.name?next.content:''};
     }}/></fieldset>;
- return <section className="question-editor">
-  <div className="section-actions">
-   <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,description:q.description,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachment_max_mib:q.attachment_max_mib??null,attachments:q.attachments||[]})}>
-    <option value="single">单项选择</option><option value="multiple">多项选择</option><option value="fill">填空</option><option value="open">开放性答题</option>{!draftMode&&<option value="java">Java 编程</option>}
-   </select>
-   <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>onRemove(q.id)}><Trash2 size={15}/>移除题目</button>
-  </div>
+ function selectByKey(event:KeyboardEvent<HTMLButtonElement>,index:number){
+  if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.nativeEvent.isComposing)return;
+  const length=questionPanels.length;
+  const next=event.key==='ArrowLeft'?(index+length-1)%length:event.key==='ArrowRight'?(index+1)%length:event.key==='Home'?0:event.key==='End'?length-1:-1;
+  if(next<0)return;
+  event.preventDefault();
+  const id=questionPanels[next].id;
+  setPanel(id);tabRefs.current[id]?.focus();
+ }
+ function revealInvalidField(event:FormEvent<HTMLElement>){
+  const field=event.target;
+  if(!programming||!validateField(field)||!field.form)return;
+  const targetPanel=field.closest<HTMLElement>('[data-question-panel][hidden]')?.dataset.questionPanel;
+  if(!targetPanel||!questionPanels.some(item=>item.id===targetPanel))return;
+  // Let the native form report and focus its first invalid control.
+  if(Array.from(field.form.elements).find(element=>validateField(element)&&element.willValidate&&!element.validity.valid)!==field)return;
+  for(let el:HTMLElement|null=field;el;el=el.parentElement)if(el instanceof HTMLDetailsElement)el.open=true;
+  flushSync(()=>setPanel(targetPanel as QuestionPanel));
+ }
+ const renderPanel=(id:QuestionPanel,content:ReactNode)=><div role="tabpanel" id={tabsId+'-'+id+'-panel'}
+  aria-labelledby={tabsId+'-'+id+'-tab'} data-question-panel={id} className="sc-question-panel" hidden={panel!==id} tabIndex={0}>{content}</div>;
+ const commonFields=<>
   <label>题目<input aria-label="题目" required value={lines.length?title:q.prompt} onChange={e=>onChange({...latest.current,prompt:e.target.value,description})}/></label>
   <details className="form-stage" open={descriptionInitiallyOpen}><summary>题目说明（可选）</summary><DescriptionEditor label="题目说明" disabled={disabled} value={description} onChange={value=>onChange({...latest.current,prompt:lines.length?title:latest.current.prompt,description:value})}/></details>
   <div className="form-grid">
@@ -152,9 +181,8 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    <label>知识点（逗号分隔）<input value={topicText} onChange={e=>{setTopicText(e.target.value);change('topics',e.target.value.split(/[,，]/).map(v=>v.trim()).filter(Boolean));}}/></label>
   </div>
   </details>
-  {!draftMode&&q.type==='java'&&<section className="upload-box" aria-label="程序运行资料"><strong>程序运行资料（公开）</strong><p>学生可下载；每次试跑和正式判题都按原字节放到工作目录，只读。代码用下列文件名读取，不用于隐藏测试。</p><label className="file-button"><Paperclip size={16}/>添加 TXT / 图片<input type="file" multiple accept=".txt,.png,.jpg,.jpeg,.gif,.webp,.bmp" disabled={disabled||uploading||dataBusy||!classId} onChange={e=>{void addData(Array.from(e.target.files||[]));e.currentTarget.value='';}}/></label>
-  {(q.runtime_files||[]).map((a:any)=><div key={a.id}><a download={a.name} href={`/api/v1/classes/${classId}/question-data/${a.id}`}>{a.name}</a> · {a.size} B <button type="button" disabled={disabled||dataBusy} onClick={()=>change('runtime_files',q.runtime_files.filter((v:any)=>v.id!==a.id))}>移除 {a.name}</button></div>)}
-  {dataError&&<small role="alert">{dataError}</small>}{dataBusy&&<small role="status">正在保存原文件…</small>}</section>}
+ </>;
+ const attachmentsEditor=<>
   {!draftMode&&<div className="upload-box question-attachment-editor">
    <div className="section-actions"><strong>题目图片与附件</strong><span className="muted">{attachments.length} / 8</span></div>
    <label>单个附件大小限制（MiB，留空继承上级设置）<input type="number" min={1} max={8192} step={1} disabled={disabled||uploading} value={q.attachment_max_mib??''} onChange={e=>change('attachment_max_mib',e.target.value===''?null:Number(e.target.value))}/></label>
@@ -174,8 +202,17 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>void addAttachments(remaining)}>继续上传剩余附件</button></div>}
    {uploading&&<button type="button" className="text-button" onClick={()=>{uploadController.current?.abort();setAttachmentStatus('上传已取消。');}}>取消上传</button>}
    {attachmentStatus&&<small className="muted" role="status">{attachmentStatus}</small>}
-   <ErrorMessage message={attachmentError}/>
+   {(!programming||panel==='prompt')&&<ErrorMessage message={attachmentError}/>}
   </div>}
+ </>;
+ return <section className="question-editor" onInvalidCapture={revealInvalidField}>
+  <div className="section-actions">
+   <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,description:q.description,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachment_max_mib:q.attachment_max_mib??null,attachments:q.attachments||[]})}>
+    <option value="single">单项选择</option><option value="multiple">多项选择</option><option value="fill">填空</option><option value="open">开放性答题</option>{!draftMode&&<option value="java">Java 编程</option>}
+   </select>
+   <button type="button" className="secondary" disabled={disabled||uploading} onClick={()=>onRemove(q.id)}><Trash2 size={15}/>移除题目</button>
+  </div>
+  {!programming?<>{commonFields}
   {['single','multiple'].includes(q.type)&&<>
    <p className="muted">勾选正确选项。</p>
    {q.options.map((option:any,index:number)=><div className="option-editor" key={option.id}>
@@ -192,10 +229,35 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   </>}
   {q.type==='fill'&&<><PlainTextArea label="可接受答案（每行一个）" aria-label="可接受答案（每行一个）" required value={(q.answer||[]).join('\n')} onChange={e=>change('answer',e.target.value.split('\n'))}/><label className="checkbox"><input type="checkbox" checked={q.trim!==false} onChange={e=>change('trim',e.target.checked)}/>忽略首尾空格</label><label className="checkbox"><input type="checkbox" checked={!!q.ignore_case} onChange={e=>change('ignore_case',e.target.checked)}/>忽略大小写</label></>}
   {q.type==='open'&&<p className="muted">学生提交后，由教师评分。</p>}
-  {q.type==='java'&&<>
-    {historicalRuntimeUnavailable
-      ? <p className="notice" role="status">当前配置的判题环境暂不可用。历史值会保留；新建或发布前请选用可用环境。</p>
-      : <p className="muted">高级判题选项只在有可用节点时开放。Java / JDK 21 是兼容默认。</p>}
+   {attachmentsEditor}
+  </>:<>
+   <div className="sc-question-tabs" role="tablist" aria-label="编程题配置">
+    {questionPanels.map(({id,title},index)=><button key={id} type="button" role="tab" id={tabsId+'-'+id+'-tab'}
+     aria-controls={tabsId+'-'+id+'-panel'} aria-selected={panel===id} tabIndex={panel===id?0:-1}
+     ref={node=>{tabRefs.current[id]=node;}} onClick={()=>setPanel(id)} onKeyDown={event=>selectByKey(event,index)}>{title}</button>)}
+   </div>
+   {historicalRuntimeUnavailable&&<div className="sc-question-offstage-error">
+    <p className="notice" role="status">当前配置的判题环境暂不可用。历史值会保留；新建或发布前请选用可用环境。</p>
+    {panel!=='judge'&&<button type="button" className="text-button" onClick={()=>{setPanel('judge');tabRefs.current.judge?.focus();}}>查看判题环境</button>}
+   </div>}
+   {panel!=='prompt'&&attachmentError&&<div className="sc-question-offstage-error">
+    <ErrorMessage message={attachmentError}/><button type="button" className="text-button" onClick={()=>{setPanel('prompt');if(attachmentDisclosure.current)attachmentDisclosure.current.open=true;tabRefs.current.prompt?.focus();}}>查看附件</button>
+   </div>}
+   {panel!=='student'&&dataError&&<div className="sc-question-offstage-error">
+    <ErrorMessage message={dataError}/><button type="button" className="text-button" onClick={()=>{setPanel('student');tabRefs.current.student?.focus();}}>查看运行资料</button>
+   </div>}
+   {renderPanel('prompt',<>{commonFields}
+    {!draftMode&&<details className="form-stage" ref={attachmentDisclosure} open={attachmentInitiallyOpen}><summary>题目附件与大小限制（可选）<small>{attachments.length} / 8</small></summary>{attachmentsEditor}</details>}
+   </>)}
+   {renderPanel('student',<>
+    <p className="muted">这里的源码、样例和运行资料向学生公开。</p>
+    <div className="upload-box"><div className="section-actions"><strong>公开样例</strong><span className="muted">学生可直接运行，正式测试仍保持隐藏。</span></div>{(q.samples||[]).map((sample:any,index:number)=><fieldset key={index}><legend>公开样例 {index+1}</legend><div className="form-grid"><PlainTextArea label="样例输入" value={sample.input||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,input:e.target.value}:v))}/><PlainTextArea label="预期输出" value={sample.expected||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,expected:e.target.value}:v))}/></div><button type="button" className="text-button" onClick={()=>change('samples',q.samples.filter((_:any,i:number)=>i!==index))}>移除样例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('samples',[...(q.samples||[]),{input:'',expected:''}])}>添加公开样例</button></div>{source('starter_files','学生初始源码','学生开始作答时可见，可设置多个源文件。','添加初始源码','学生初始源码编辑器',createStarter,50)}
+  {!draftMode&&q.type==='java'&&<section className="upload-box" aria-label="程序运行资料"><strong>程序运行资料（公开）</strong><p>学生可下载；每次试跑和正式判题都按原字节放到工作目录，只读。代码用下列文件名读取，不用于隐藏测试。</p><label className="file-button"><Paperclip size={16}/>添加 TXT / 图片<input type="file" multiple accept=".txt,.png,.jpg,.jpeg,.gif,.webp,.bmp" disabled={disabled||uploading||dataBusy||!classId} onChange={e=>{void addData(Array.from(e.target.files||[]));e.currentTarget.value='';}}/></label>
+  {(q.runtime_files||[]).map((a:any)=><div key={a.id}><a download={a.name} href={`/api/v1/classes/${classId}/question-data/${a.id}`}>{a.name}</a> · {a.size} B <button type="button" disabled={disabled||dataBusy} onClick={()=>change('runtime_files',q.runtime_files.filter((v:any)=>v.id!==a.id))}>移除 {a.name}</button></div>)}
+  {dataError&&panel==='student'&&<small role="alert">{dataError}</small>}{dataBusy&&<small role="status">正在保存原文件…</small>}</section>}
+   </>)}
+   {renderPanel('judge',<>
+    <p className="muted">仅教师可见；这些设置用于正式判题。</p>
     <div className="form-grid">
     <label>编程语言<select disabled={disabled} value={lang} onChange={e=>switchLang(e.target.value as Language)}>
       {Object.entries(runtimes).map(([id,r])=>{const available=offeredJudgeTargets(judgeRuntimes,id as Language).length>0;return <option key={id} value={id} disabled={!available}>{r.name}{available?'':'（暂不可用）'}</option>;})}
@@ -206,6 +268,9 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
     <label>判题方式<select disabled={disabled} value={q.judge_mode} onChange={e=>{if(e.target.value==='junit'&&!offeredTargets.includes(21))return;onChange({...latest.current,judge_mode:e.target.value,jdk_target:e.target.value==='junit'?21:q.jdk_target??21});}}>
       <option value="stdin">标准输入与输出</option>
       {lang!=='python'&&<option value="junit" disabled={!offeredTargets.includes(21)}>JUnit 5{offeredTargets.includes(21)?'':'（JDK 21 暂不可用）'}</option>}
-    </select></label><label>{lang==='python'?'入口脚本':'入口类'}<input required value={q.entrypoint??runtime.entry} onChange={e=>change('entrypoint',e.target.value)}/></label></div><details className="form-stage"><summary>{runtime.name} 运行资源<small>{q.time_limit_ms} 毫秒 · {q.memory_limit_mb} MiB</small></summary><div className="form-grid"><label>运行时间限制（毫秒）<input type="number" min={100} max={30000} value={q.time_limit_ms} onChange={e=>change('time_limit_ms',Number(e.target.value))}/></label><label>内存限制（MB）<input type="number" min={64} max={2048} value={q.memory_limit_mb} onChange={e=>change('memory_limit_mb',Number(e.target.value))}/></label></div></details><div className="upload-box"><div className="section-actions"><strong>公开样例</strong><span className="muted">学生可直接运行，正式测试仍保持隐藏。</span></div>{(q.samples||[]).map((sample:any,index:number)=><fieldset key={index}><legend>公开样例 {index+1}</legend><div className="form-grid"><PlainTextArea label="样例输入" value={sample.input||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,input:e.target.value}:v))}/><PlainTextArea label="预期输出" value={sample.expected||''} onChange={e=>change('samples',q.samples.map((v:any,i:number)=>i===index?{...v,expected:e.target.value}:v))}/></div><button type="button" className="text-button" onClick={()=>change('samples',q.samples.filter((_:any,i:number)=>i!==index))}>移除样例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('samples',[...(q.samples||[]),{input:'',expected:''}])}>添加公开样例</button></div>{source('starter_files','学生初始源码','学生开始作答时可见，可设置多个源文件。','添加初始源码','学生初始源码编辑器',createStarter,50)}{source('dependencies','教师依赖源码','随学生代码一起编译，不向学生公开。','添加依赖源码','教师依赖源码编辑器',createDependency,20)}{q.judge_mode==='stdin'?<><label>输出比较规则<select aria-label="输出比较规则" value={q.exact_output?'exact':'whitespace'} onChange={e=>change('exact_output',e.target.value==='exact')}><option value="whitespace">忽略空白差异</option><option value="exact">严格匹配全部字符</option></select></label>{(q.tests||[]).map((test:any,index:number)=><fieldset key={index}><legend>测试用例 {index+1}</legend><div className="form-grid"><PlainTextArea label="标准输入" value={test.input} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,input:e.target.value}:t))}/><PlainTextArea label="预期输出" value={test.expected} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,expected:e.target.value}:t))}/></div><label>权重<input type="number" min={1} value={test.weight||1} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,weight:Number(e.target.value)}:t))}/></label><button type="button" className="text-button" onClick={()=>change('tests',q.tests.filter((_:any,i:number)=>i!==index))}>移除用例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('tests',[...(q.tests||[]),{input:'',expected:'',weight:1}])}>添加测试用例</button></>:<><PlainTextArea label="测试类名（每行一个）" aria-label="测试类名（每行一个）" value={junitText} onChange={e=>{setJunitText(e.target.value);const classes=Array.from(new Set<string>(e.target.value.split('\n').map(value=>value.trim()).filter(Boolean)));const weights=Object.fromEntries(classes.map(name=>[name,(q.junit_weights||{})[name]??1]));onChange({...latest.current,junit_classes:classes,junit_weights:weights});}}/>{(q.junit_classes||[]).length>0&&<div className="form-grid">{(q.junit_classes||[]).map((name:string)=><label key={name}>{name} 权重<input aria-label={`${name} 权重`} type="number" min={0.1} max={1000} step="any" value={(q.junit_weights||{})[name]??1} onChange={e=>change('junit_weights',{...(q.junit_weights||{}),[name]:Number(e.target.value)})}/></label>)}</div>}{source('junit','JUnit 测试源码','用于正式判题，仅教师可见。','添加 JUnit 文件','JUnit 代码编辑器',createJUnit,50)}</>}</>}
+    </select></label><label>{lang==='python'?'入口脚本':'入口类'}<input aria-label={lang==='python'?'入口脚本':'入口类'} required value={q.entrypoint??runtime.entry} onChange={e=>change('entrypoint',e.target.value)}/></label></div><details className="form-stage"><summary>{runtime.name} 运行资源<small>{q.time_limit_ms} 毫秒 · {q.memory_limit_mb} MiB</small></summary><div className="form-grid"><label>运行时间限制（毫秒）<input type="number" min={100} max={30000} value={q.time_limit_ms} onChange={e=>change('time_limit_ms',Number(e.target.value))}/></label><label>内存限制（MB）<input type="number" min={64} max={2048} value={q.memory_limit_mb} onChange={e=>change('memory_limit_mb',Number(e.target.value))}/></label></div></details>
+    {source('dependencies','教师依赖源码','随学生代码一起编译，不向学生公开。','添加依赖源码','教师依赖源码编辑器',createDependency,20)}{q.judge_mode==='stdin'?<><h4>隐藏测试用例</h4><label>输出比较规则<select aria-label="输出比较规则" value={q.exact_output?'exact':'whitespace'} onChange={e=>change('exact_output',e.target.value==='exact')}><option value="whitespace">忽略空白差异</option><option value="exact">严格匹配全部字符</option></select></label>{(q.tests||[]).map((test:any,index:number)=><fieldset key={index}><legend>测试用例 {index+1}</legend><div className="form-grid"><PlainTextArea label="标准输入" value={test.input} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,input:e.target.value}:t))}/><PlainTextArea label="预期输出" value={test.expected} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,expected:e.target.value}:t))}/></div><label>权重<input type="number" min={1} value={test.weight||1} onChange={e=>change('tests',q.tests.map((t:any,i:number)=>i===index?{...t,weight:Number(e.target.value)}:t))}/></label><button type="button" className="text-button" onClick={()=>change('tests',q.tests.filter((_:any,i:number)=>i!==index))}>移除用例</button></fieldset>)}<button type="button" className="secondary" onClick={()=>change('tests',[...(q.tests||[]),{input:'',expected:'',weight:1}])}>添加测试用例</button></>:<><PlainTextArea label="测试类名（每行一个）" aria-label="测试类名（每行一个）" value={junitText} onChange={e=>{setJunitText(e.target.value);const classes=Array.from(new Set<string>(e.target.value.split('\n').map(value=>value.trim()).filter(Boolean)));const weights=Object.fromEntries(classes.map(name=>[name,(q.junit_weights||{})[name]??1]));onChange({...latest.current,junit_classes:classes,junit_weights:weights});}}/>{(q.junit_classes||[]).length>0&&<div className="form-grid">{(q.junit_classes||[]).map((name:string)=><label key={name}>{name} 权重<input aria-label={`${name} 权重`} type="number" min={0.1} max={1000} step="any" value={(q.junit_weights||{})[name]??1} onChange={e=>change('junit_weights',{...(q.junit_weights||{}),[name]:Number(e.target.value)})}/></label>)}</div>}{source('junit','JUnit 测试源码','用于正式判题，仅教师可见。','添加 JUnit 文件','JUnit 代码编辑器',createJUnit,50)}</>}
+   </>)}
+  </>}
  </section>;
 });

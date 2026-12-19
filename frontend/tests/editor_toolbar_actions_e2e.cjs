@@ -129,6 +129,7 @@ async function checkTeacherFileTemplates(browser,base){
   await page.route('**/api/v1/**',route=>route.fulfill({json:{upload_max_mib:32}}));
   await page.goto(base+'/tests/java_run_layout_mock.html?author=1');
   const current=()=>page.getByTestId('question-fixture').textContent().then(JSON.parse);
+  await page.getByRole('tab',{name:'学生代码与样例',exact:true}).click();
   const starter=page.locator('[data-source-kind="starter_files"]');
   const addStarter=starter.getByRole('button',{name:'添加初始源码'});
   await addStarter.tap();
@@ -140,6 +141,7 @@ async function checkTeacherFileTemplates(browser,base){
   await field.press('Enter');
   let q=await current();assert.equal(q.starter_files[0].name,'pkg/Main.java');
   assert.match(q.starter_files[0].content,/package pkg;[\s\S]*public class Main/);
+  await page.getByRole('tab',{name:'判题与用例',exact:true}).click();
   const tests=page.locator('[data-source-kind="junit"]');
   const addTest=tests.getByRole('button',{name:'添加 JUnit 文件'});
   await addTest.focus();

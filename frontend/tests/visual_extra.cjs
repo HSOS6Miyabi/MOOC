@@ -291,6 +291,7 @@ async function main(){
   await snap(teacher,'08-fill-question',question.getByLabel('可接受答案（每行一个）'));
   check('ordinary teacher screens do not request either dedicated code editor module',(await sourceResources(teacher)).length===0);
   await question.getByLabel('题型').selectOption('java');
+  await question.getByRole('tab',{name:'判题与用例',exact:true}).click();
   await question.getByLabel('判题方式').selectOption('junit');
   check('empty Java question does not instantiate or request a code editor',await question.locator('.shared-code-editor').count()===0&&(await sourceResources(teacher)).length===0);
   const testClasses=question.getByLabel('测试类名（每行一个）');
