@@ -79,6 +79,10 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
  const syntaxLanguage=file?(courseFiles?.editorLanguage(file)??language):language;
  const nameExtension=courseFiles?.defaultExtension??runtimes[language].ext;
  const fileNameKey=(name:string)=>courseFiles?name.toLowerCase():name;
+ const conflicts=(first:string,second:string)=>{
+  const a=fileNameKey(first),b=fileNameKey(second);
+  return a===b||!!courseFiles&&(a.startsWith(b+'/')||b.startsWith(a+'/'));
+ };
  const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;
  const publicType=syntaxLanguage==='java'&&file?.content.match(/^\s*public\s+(?:(?:abstract|final|sealed|strictfp|non-sealed)\s+)*(?:class|interface|enum|record)\s+([\p{L}_$][\p{L}\p{N}_$]*)/mu)?.[1];
  const suggestedName=publicType&&file.name.slice(0,file.name.lastIndexOf('/')+1)+publicType+'.java';
@@ -126,7 +130,7 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
   if(!prompt||localReadOnly)return;
   const name=prompt.name.trim();
   if(!validName(name,courseFiles?'':nameExtension)){setError(courseFiles?'请输入有效的相对文件路径。':'请输入有效的 '+nameExtension+' 文件路径。');input.current?.focus();return;}
-  if(files.some(f=>fileNameKey(f.name)===fileNameKey(name)&&(prompt.kind==='new'||f.name!==prompt.original))){setError('同名文件已存在，请换一个名称。');input.current?.focus();return;}
+  if(files.some(f=>conflicts(f.name,name)&&(prompt.kind==='new'||f.name!==prompt.original))){setError('同名文件已存在，请换一个名称。');input.current?.focus();return;}
   if(prompt.kind==='rename'){
    if(!allowRename||!files.some(f=>f.name===prompt.original)){dismiss();return;}
    if(name!==prompt.original)rename(prompt.original,name);
@@ -193,7 +197,7 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
   {scope&&remote&&(remote.role==='offline'||remote.analysisUnavailable)&&<small className="muted" role="status">语义分析暂不可用；仍可编辑并使用基础补全。</small>}
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
-{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
+{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>conflicts(file.name,removed.at(-1)!.file.name))} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
   {(active||!readOnly)&&<div className="java-files-toolbar">
    {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
@@ -235,7 +239,7 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
   {active&&file&&<>
    {!readOnly&&suggestedName&&suggestedName!==file.name&&validName(suggestedName,'.java')&&<div className="notice">
     公开类型 {publicType} 应保存在 {suggestedName} 中。
-    {!files.some(item=>fileNameKey(item.name)===fileNameKey(suggestedName))&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
+    {!files.some(item=>conflicts(item.name,suggestedName))&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
    <div ref={stage} className="java-workspace-editor-stage">
     <CodeEditor positions={navigationView?.positions} semantic={remote} filename={file.name} language={syntaxLanguage} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel} fitHeight={focused?focusHeight:undefined}/>

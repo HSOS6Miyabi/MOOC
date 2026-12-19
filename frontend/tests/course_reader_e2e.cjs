@@ -146,6 +146,16 @@ async function run(browser,mobile){
  assert.equal(await one.locator('.shared-code-editor').getAttribute('data-code-language'),'plaintext');
  await primary.click();
  await waitText(one,mobile,new RegExp(marker));
+ await one.getByRole('button',{name:'新建',exact:true}).click();
+ const filename=one.getByRole('textbox',{name:'新文件名'});
+ await filename.fill('NOTES.TXT');await filename.press('Enter');
+ await one.getByRole('alert').filter({hasText:'同名文件'}).waitFor();
+ await filename.fill('notes.txt/invalid.py');await filename.press('Enter');
+ await one.getByRole('alert').filter({hasText:'同名文件'}).waitFor();
+ await filename.fill('nested/addon.py');await filename.press('Enter');
+ await one.getByRole('button',{name:'nested/addon.py',exact:true}).waitFor();
+ await insertText(page,one,mobile,'print("NEW_DRAFT_FILE")');await waitText(one,mobile,/NEW_DRAFT_FILE/);
+ assert.match(await page.evaluate(key=>localStorage.getItem(key),key),/nested\/addon\.py/);
  await two.scrollIntoViewIfNeeded();
  await waitText(two,mobile,/PublishedTwo/);
  assert.equal(await two.getByText(marker,{exact:false}).count(),0);
@@ -171,6 +181,7 @@ async function run(browser,mobile){
  await page.getByRole('dialog',{name:'恢复原始代码'}).getByRole('button',{name:'恢复原样'}).click();
  await waitText(one,mobile,/PublishedOne/);
  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
+ assert.equal(await one.getByRole('button',{name:'nested/addon.py',exact:true}).count(),0);
 
  // Test the actual resource collection, including directory order, keyboard or touch opening, and breadcrumb.
  await page.getByRole('button',{name:'← 全部集合'}).click();
