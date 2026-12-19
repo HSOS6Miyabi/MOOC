@@ -384,7 +384,9 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.locator('[aria-label="editable markdown"]').fill('Draft when browser storage is unavailable');
   await teacher.evaluate(()=>{const original=Storage.prototype.setItem;window.__restoreDraftStorage=()=>{Storage.prototype.setItem=original;delete window.__restoreDraftStorage;};Storage.prototype.setItem=function(key,value){if(key.startsWith('smartcourse-course-draft:'))throw new DOMException('Storage unavailable','QuotaExceededError');return original.call(this,key,value);};});
   await teacher.getByRole('button',{name:'我的教学班',exact:true}).click();
-  await teacher.getByText('浏览器无法保存本地草稿。请保存课程内容，或明确放弃草稿后退出编辑。',{exact:true}).waitFor();
+  const draftStorageMessage=teacher.getByText('浏览器无法保存本地草稿。请保存课程内容，或明确放弃草稿后退出编辑。',{exact:true});
+  const courseAuthorWorkspace=teacher.locator('main.workspace').filter({has:teacher.locator('.course-author-page')});
+  await courseAuthorWorkspace.getByRole('alert').and(draftStorageMessage).waitFor({state:'visible'});
   check('workspace navigation preserves the editor when local storage fails',await teacher.locator('[aria-label="editable markdown"]').isVisible());
   await teacher.evaluate(()=>window.__restoreDraftStorage());
   await discardCourseDraft();
