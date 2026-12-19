@@ -13,7 +13,7 @@ import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution';
 import 'monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints';
 import type {EditorSession} from '../lib/editorSession';
 import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
-import {completionSelectionSettled,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 // Monaco 0.52 exposes this preference only through its standalone profile storage.
 // @ts-expect-error the pinned ESM internals have no declarations
 import {StandaloneServices} from 'monaco-editor/esm/vs/editor/standalone/browser/standaloneServices';
@@ -57,7 +57,13 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
       const start=model.getOffsetAt({lineNumber,column:word.startColumn});
       return {incomplete:true,suggestions:items.map((i,index)=>{
         const target=importTargets[index],plan=target&&header?javaImportCompletion(header,target,i.label,start):undefined;
-        const c:monaco.languages.CompletionItem={label:i.label,detail:i.detail||'',documentation:i.documentation?safeText(i.documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===7?kinds.Class:kinds.Text,range,insertText:plan?.insertText??(i.insertText||i.label)};
+        const java=model.getLanguageId()==='java',signature=java?javaCompletionRowSignature(i):undefined;
+        const insertText=java&&(i.kind===2||i.kind===4)?i.label:(i.insertText||i.label);
+        const c:monaco.languages.CompletionItem={
+         label:signature?{label:i.label,detail:signature}:i.label,detail:i.detail||'',
+         documentation:i.documentation?safeText(i.documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===4?kinds.Constructor:i.kind===7?kinds.Class:kinds.Text,
+         range,insertText:plan?.insertText??insertText
+        };
         if(plan?.edit){
          const at=model.getPositionAt(plan.edit.at);
          c.additionalTextEdits=[{range:monaco.Range.fromPositions(at),text:plan.edit.text}];

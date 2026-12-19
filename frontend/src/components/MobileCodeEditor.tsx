@@ -10,7 +10,7 @@ import {autocompletion,insertCompletionText,pickedCompletion,type Completion,typ
 import {EditorView as CodeMirrorView,hoverTooltip,type ViewUpdate} from '@codemirror/view';
 import {sourceCompletions} from './javaCompletions';
 import {javaCompletionImportTarget,javaImportCompletion,readJavaImportHeader} from '../lib/javaAutoImport';
-import {completionSelectionSettled,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionSelectionSettled,javaCompletionRowSignature,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 import {editorLf} from '../lib/codeTokenRoles';
 import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
@@ -135,8 +135,9 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
       view.dispatch({changes:[{from:plan.edit.at,insert:plan.edit.text},replacement],
        selection:{anchor:from+plan.edit.text.length+plan.insertText.length},scrollIntoView:true,
        annotations:pickedCompletion.of(completion),userEvent:'input.complete'});
-     }:(i.insertText||i.label);
-     return {label:i.label,apply,detail:i.detail||'',type:i.kind===2?'method':i.kind===7?'class':'variable',info:()=>{
+     }:(language==='java'&&(i.kind===2||i.kind===4)?i.label:(i.insertText||i.label));
+     const signature=language==='java'?javaCompletionRowSignature(i):undefined;
+     return {label:i.label,apply,detail:signature??i.detail??'',type:i.kind===2?'method':i.kind===4||i.kind===7?'class':'variable',info:()=>{
       const dom=document.createElement('pre');dom.style.whiteSpace='pre-wrap';dom.textContent=i.documentation||i.detail||i.label;
       const view=ctx.view;
       if(!i.token||i.documentation||!view||!ctx.state.doc.eq(view.state.doc))return dom;

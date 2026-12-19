@@ -30,3 +30,16 @@ export function completionSelectionSettled(signal:AbortSignal):Promise<boolean>{
   signal.addEventListener('abort',abort,{once:true});
  });
 }
+
+// Java's worker returns javac's ExecutableType text, e.g. "(int[],int)int".
+// Keep the actual types, type parameters and return type on each overload row.
+export function javaCompletionRowSignature(item:EditorCompletion):string|undefined{
+ if((item.kind!==2&&item.kind!==4)||!item.detail)return;
+ const detail=item.detail.trim().replace(/\s+/g,' '),open=detail.indexOf('('),close=detail.lastIndexOf(')');
+ if(open<0||close<open||!detail.startsWith(item.label))return;
+ const generics=detail.slice(item.label.length,open).trim();
+ if(generics&&(!generics.startsWith('<')||!generics.endsWith('>')))return;
+ const parameters=detail.slice(open,close+1).replace(/,\s*/g,', ');
+ const returns=detail.slice(close+1).trim().replace(/^:\s*/,'');
+ return (generics?generics.replace(/,\s*/g,', ')+' ':'')+parameters+(returns?' : '+returns:'');
+}
