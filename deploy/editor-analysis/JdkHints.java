@@ -20,33 +20,67 @@ public final class JdkHints {
    Source(String name,String text){super(URI.create("mem:///"+name),Kind.SOURCE);content=text;}
    public CharSequence getCharContent(boolean ignore){return content;}
  }
- record Hint(String name,String signature,String kind,String doc,String params) implements Comparable<Hint>{
-   public int compareTo(Hint h){int d=name.compareTo(h.name);return d!=0?d:signature.compareTo(h.signature);}
+ record Hint(String name,String signature,String kind,String doc,String params,int match) implements Comparable<Hint>{
+   Hint(String name,String signature,String kind,String doc,String params){this(name,signature,kind,doc,params,0);}
+   public int compareTo(Hint h){
+     int rank=Integer.compare(h.match,match);
+     if(rank!=0)return rank;
+     int d=name.compareTo(h.name);return d!=0?d:signature.compareTo(h.signature);
+   }
  }
+ record SourceNote(String doc,List<String> names){}
+ static final SourceNote NO_SOURCE=new SourceNote("",List.of());
+ record DocKey(String name,List<String> types){}
  // Source archives come only from the selected trusted JDK. Match the declaring type, method and precise parameter types.
- static String sourceDoc(JavaCompiler compiler,Element elem){
-   if(!(elem.getEnclosingElement() instanceof TypeElement owner))return "";
+ static SourceNote sourceDoc(JavaCompiler compiler,Element elem,Map<String,Map<DocKey,SourceNote>> cache){
+   if(!(elem instanceof ExecutableElement method)||!(method.getEnclosingElement() instanceof TypeElement owner))return NO_SOURCE;
+   return cache.computeIfAbsent(owner.getQualifiedName().toString(),ignore->sourceDocs(compiler,owner)).getOrDefault(
+      new DocKey(method.getSimpleName().toString(),method.getParameters().stream().map(p->simpleType(p.asType().toString())).toList()),NO_SOURCE);
+ }
+ static Map<DocKey,SourceNote> sourceDocs(JavaCompiler compiler,TypeElement owner){
    try{
     Element top=owner;while(top.getEnclosingElement() instanceof TypeElement)top=top.getEnclosingElement();
     TypeElement outer=(TypeElement)top;
-    Path z=Path.of(System.getProperty("java.home"),"lib","src.zip");if(!Files.isRegularFile(z))return "";
+    Path z=Path.of(System.getProperty("java.home"),"lib","src.zip");if(!Files.isRegularFile(z))return Map.of();
     String path=outer.getQualifiedName().toString().replace('.','/')+".java";
     try(ZipFile zip=new ZipFile(z.toFile())){
-      var entry=zip.stream().filter(x->x.getName().endsWith("/"+path)).findFirst().orElse(null);if(entry==null||entry.getSize()>4000000)return "";
+      var entry=zip.stream().filter(x->x.getName().endsWith("/"+path)).findFirst().orElse(null);if(entry==null||entry.getSize()>4000000)return Map.of();
       String body;try(var in=zip.getInputStream(entry)){body=new String(in.readAllBytes(),StandardCharsets.UTF_8);}
       JavacTask t=(JavacTask)compiler.getTask(null,null,d->{},List.of("-proc:none"),null,List.of(new Source(outer.getSimpleName()+".java",body)));
-      DocTrees trees=DocTrees.instance(t);List<String> found=new ArrayList<>();
+      DocTrees trees=DocTrees.instance(t);Map<DocKey,SourceNote> found=new HashMap<>();Set<DocKey> ambiguous=new HashSet<>();
       for(var u:t.parse())new TreePathScanner<Void,Void>(){
        public Void visitMethod(MethodTree m,Void x){
-        TreePath p=getCurrentPath();if(!(p.getParentPath().getLeaf() instanceof ClassTree ct)||!ct.getSimpleName().contentEquals(owner.getSimpleName()))return null;
-        if(!(elem instanceof ExecutableElement method)||!m.getName().contentEquals(method.getSimpleName())||method.getParameters().size()!=m.getParameters().size())return null;
-        for(int i=0;i<m.getParameters().size();i++)if(!simpleType(m.getParameters().get(i).getType().toString()).equals(simpleType(method.getParameters().get(i).asType().toString())))return null;
-        var doc=trees.getDocCommentTree(p);if(doc!=null)found.add(doc.getFullBody().stream().map(Object::toString).collect(java.util.stream.Collectors.joining()).replaceAll("<[^>]{1,80}>","").replaceAll("\\s+"," ").strip());return null;
+        TreePath p=getCurrentPath();var owners=new ArrayDeque<String>();
+        for(TreePath q=p.getParentPath();q!=null&&q.getLeaf() instanceof ClassTree ct;q=q.getParentPath())owners.addFirst(ct.getSimpleName().toString());
+        String pkg=u.getPackageName()==null?"":u.getPackageName()+".";
+        if(!owner.getQualifiedName().contentEquals(pkg+String.join(".",owners)))return null;
+        var key=new DocKey(m.getName().toString(),m.getParameters().stream().map(a->simpleType(a.getType().toString())).toList());
+        var doc=trees.getDocCommentTree(p);
+        String text=doc==null?"":doc.getFullBody().stream().map(Object::toString).collect(java.util.stream.Collectors.joining()).replaceAll("<[^>]{1,80}>","").replaceAll("\\s+"," ").strip();
+        var note=new SourceNote(text.substring(0,Math.min(1600,text.length())),m.getParameters().stream().map(a->a.getName().toString()).toList());
+        if(found.putIfAbsent(key,note)!=null)ambiguous.add(key);
+        return null;
        }
       }.scan(u,null);
-      return found.size()==1?found.get(0).substring(0,Math.min(1600,found.get(0).length())):"";
+      ambiguous.forEach(found::remove);
+      return found;
     }
-   }catch(Exception ignored){return "";}
+   }catch(Exception ignored){return Map.of();}
+ }
+ // Only successfully attributed arguments influence the order; an incomplete
+ // expression or a mismatch does not remove alternative overloads.
+ static int overloadMatch(Types types,Trees trees,TreePath parent,ExecutableType fn){
+   if(parent==null||!(parent.getLeaf() instanceof MethodInvocationTree call))return 0;
+   var args=call.getArguments();var params=fn.getParameterTypes();int rank=0;
+   for(int i=0;i<Math.min(args.size(),params.size());i++){
+     var arg=trees.getTypeMirror(new TreePath(parent,args.get(i)));
+     var param=params.get(i);
+     if(arg==null||arg.getKind()==TypeKind.ERROR||arg.getKind()==TypeKind.NONE)continue;
+     if(types.isSameType(arg,param))rank+=3;
+     else if(types.isAssignable(arg,param))rank++;
+     else rank-=3;
+   }
+   return rank;
  }
  static String simpleType(String s){return s.replaceAll("@[\\w.]+(?:\\([^)]*\\))?\\s*","").replaceAll("(?:[a-z_$][\\w$]*\\.)+","").replaceAll("\\s+","").replace("...","[]");}
  // Build-time immutable index for each actual JDK. No guessed class names and no unrelated filesystem scan.
@@ -83,6 +117,8 @@ public final class JdkHints {
    final String prefix=source.substring(start,offset);
    int end=offset;while(end<source.length()&&Character.isJavaIdentifierPart(source.charAt(end)))end++;
    TreeSet<Hint> hits=new TreeSet<>();
+   Map<String,Map<DocKey,SourceNote>> docs=new HashMap<>();
+   boolean rich=op.equals("detail")||op.equals("signature");
    JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
    try(StandardJavaFileManager fm=compiler.getStandardFileManager(null,Locale.ROOT,StandardCharsets.UTF_8)){
      fm.setLocationFromPaths(StandardLocation.CLASS_PATH,List.of()); fm.setLocationFromPaths(StandardLocation.SOURCE_PATH,List.of());
@@ -136,8 +172,11 @@ public final class JdkHints {
           if(tm instanceof DeclaredType dt&&dt.asElement() instanceof TypeElement type){
            var scope=trees.getScope(getCurrentPath());
            for(var e:type.getEnclosedElements())if(e instanceof ExecutableElement c&&c.getKind()==ElementKind.CONSTRUCTOR&&trees.isAccessible(scope,e,dt)){
-            var params=c.getParameters().stream().map(v->v.asType()+" "+v.getSimpleName()).toList();String n=type.getSimpleName().toString();
-            hits.add(new Hint(n,n+"("+String.join(", ",params)+")","constructor","detail".equals(op)?sourceDoc(compiler,c):"",String.join("|",params)));
+            var note=rich?sourceDoc(compiler,c,docs):NO_SOURCE;
+            var params=java.util.stream.IntStream.range(0,c.getParameters().size()).mapToObj(i->{
+              var v=c.getParameters().get(i);return v.asType()+" "+(op.equals("signature")&&i<note.names().size()?note.names().get(i):v.getSimpleName());
+            }).toList();String n=type.getSimpleName().toString();
+            hits.add(new Hint(n,n+"("+String.join(", ",params)+")","constructor",note.doc(),String.join("|",params)));
            }
           }
          }
@@ -158,8 +197,10 @@ public final class JdkHints {
                if(e.getKind()!=ElementKind.METHOD&&!e.getKind().isField())continue;
                TypeMirror sig=types.asMemberOf(dt,e);
                if(!op.equals("completion")&&!n.equals(prefix))continue;
-               var labels=e instanceof ExecutableElement fn&&sig instanceof ExecutableType et?java.util.stream.IntStream.range(0,fn.getParameters().size()).mapToObj(i->et.getParameterTypes().get(i)+" "+fn.getParameters().get(i).getSimpleName()).toList():List.<String>of();
-               hits.add(new Hint(n,n+" "+sig,e.getKind()==ElementKind.METHOD?"method":"field",op.equals("detail")?sourceDoc(compiler,e):"",String.join("|",labels)));
+               var note=rich?sourceDoc(compiler,e,docs):NO_SOURCE;
+               var labels=e instanceof ExecutableElement fn&&sig instanceof ExecutableType et?java.util.stream.IntStream.range(0,fn.getParameters().size()).mapToObj(i->et.getParameterTypes().get(i)+" "+(i<note.names().size()?note.names().get(i):fn.getParameters().get(i).getSimpleName())).toList():List.<String>of();
+               int rank=op.equals("signature")&&sig instanceof ExecutableType et?overloadMatch(types,trees,getCurrentPath().getParentPath(),et):0;
+               hits.add(new Hint(n,n+" "+sig,e.getKind()==ElementKind.METHOD?"method":"field",note.doc(),String.join("|",labels),rank));
              }
            }
          }
