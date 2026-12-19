@@ -65,6 +65,13 @@ async function run(browser,spec,touch,offline=false){
   await awaitText(signature,spec.signature);await awaitText(signature,spec.doc);
   assert(packets.some(p=>p.op==='signature'&&p.kind==='result'&&p.data?.signatures.some(x=>spec.signature.test(x.label)&&spec.doc.test(x.documentation||''))));
   await screenshot('first-signature');
+  if(spec.overload&&!touch){
+   // Prove the signature is not a side effect of clicking/accepting the candidate.
+   await page.keyboard.press('Escape');await input.focus();await page.keyboard.press('Control+a');await page.keyboard.insertText(spec.code);
+   await at(spec.line,1);
+   await page.keyboard.type('System.nanoTime(',{delay:65});
+   await awaitText(signature,spec.signature);await awaitText(signature,spec.doc);await screenshot('manual-signature');
+  }
   if(spec.overload){
    await page.keyboard.press('Escape');await input.focus();await page.keyboard.press('Control+a');await page.keyboard.insertText(spec.overload);
    await at(spec.overloadLine,1);await page.keyboard.type(spec.overloadExpr,{delay:50});

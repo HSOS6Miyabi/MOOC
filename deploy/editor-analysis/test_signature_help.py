@@ -25,7 +25,8 @@ async def run(which):
             item=next(i for i in await ask(source,"completion") if i["label"]==candidate)
             info=await ask(source,"resolve",item["token"])
             assert doc in info["documentation"],info
-            hover=await ask(s1.replace(candidate+"(",candidate[:-1]+"|"+candidate[-1:]+"(").replace("(|)","()"),"hover")
+            start,_,rest=s1.replace("(|)","()").rpartition(candidate+"(")
+            hover=await ask(start+candidate[:-1]+"|"+candidate[-1:]+"("+rest,"hover")
             assert doc in hover,hover
             first=await ask(s1,"signature")
             sig=first["signatures"][first["activeSignature"]]

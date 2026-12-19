@@ -68,8 +68,8 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    });
   }
  }} basicSetup={SETUP} aria-label={label}/>
- {active&&<div className="editor-signature-help" role="status">
-  <code>{param?<>{active.label.slice(0,param[0])}<strong>{active.label.slice(param[0],param[1])}</strong>{active.label.slice(param[1])}</>:active.label}</code>
-  {paramDoc&&<small>{paramDoc}</small>}{active.documentation&&<small>{active.documentation}</small>}
+ {active&&<div className="editor-signature-help" role="status" style={{padding:"6px 0",maxHeight:"9rem",overflow:"auto",overflowWrap:"anywhere"}}>
+  <code style={{display:"block",marginBottom:4}}>{param?<>{active.label.slice(0,param[0])}<strong>{active.label.slice(param[0],param[1])}</strong>{active.label.slice(param[1])}</>:active.label}</code>
+  {paramDoc&&<small style={{display:"block"}}>{paramDoc}</small>}{active.documentation&&<small style={{display:"block"}}>{active.documentation}</small>}
  </div>}</>;
 });
