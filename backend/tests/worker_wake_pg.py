@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 
 MIGRATION = Path(__file__).resolve().parents[1] / 'migrations/20261220000600_worker_wake_events.sql'
 JOB = 'bbc7b83a-86dd-4d78-b99c-4c6ab1367599'
@@ -16,7 +17,7 @@ CHANNEL = 'smartcourse_work_ready_v1'
 FIXTURE = """
 CREATE TABLE jobs (id uuid PRIMARY KEY,status text,lease_id uuid,locked_at timestamptz,
  available_at timestamptz,priority integer,kind text,payload jsonb,created_at timestamptz,
- heartbeat_at timestamptz,progress integer);
+ heartbeat_at timestamptz,progress integer, error text, tries integer DEFAULT 0, updated_at timestamptz);
 CREATE TABLE attempts (id uuid, status text, deadline timestamptz, auto_submit_retry_at timestamptz, questions jsonb);
 CREATE TABLE assessments (id uuid, questions jsonb, revision integer, deleted boolean, purged_at timestamptz);
 CREATE TABLE job_scheduling (kind text, paused boolean);
@@ -89,6 +90,53 @@ def postgres(bin_dir):
             step('irrelevant_setting_quiet',"UPDATE system_settings SET value=jsonb_build_object('SITE_LOGO','fixture') WHERE key='runtime';",[])
             step('capacity_setting_wakes',"UPDATE system_settings SET value=jsonb_build_object('WORKER_CONCURRENCY',4) WHERE key='runtime';",['settings'])
             step('quality_eligibility',f"INSERT INTO ai_model_assignments VALUES('quality','{JOB}');",['settings'])
+
+            # Drive the actual Rust SQL's selection and claim with controlled
+            # PostgreSQL row-lock contention; no notification on rollback.
+            source=(MIGRATION.parents[1]/'src/worker.rs').read_text(encoding='utf-8')
+            selection=re.search(r'const ELIGIBLE_CLAIM: &str = r#"(.*?)"#;',source,re.S)[1]
+            update=re.search(r'let claim_sql = format!\(\s*"([^"]+)"\s*\)',source,re.S)[1]
+            waiting=re.search(r'const CLAIM_ROW_WAIT: &str = "([^"]+)";',source)[1]
+            types='uuid,jsonb,bool,bool,bool,bool,jsonb,bool,bigint,bigint,bigint,bigint,bigint,bigint'
+            values=f"""'{LEASE}','["libvpx-vp9"]',true,true,true,false,'[]',false,10,10,10,10,10,10"""
+            def choose(statement):
+                return sql(f"BEGIN; SELECT pg_advisory_xact_lock(1935897187,1); PREPARE pick({types}) AS {statement}; EXECUTE pick({values}); COMMIT;").strip()
+            step('insert_sole_delayed_owner',f"INSERT INTO jobs(id,status,available_at,priority,kind,payload,created_at) VALUES('{JOB}','queued',now(),0,'video','{{}}',now());",['queue'])
+            locker=subprocess.Popen(args,text=True,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT,bufsize=1)
+            waiter=None
+            try:
+                locker.stdin.write(f"BEGIN; SELECT id FROM jobs WHERE id='{JOB}' FOR UPDATE;\n")
+                locker.stdin.flush()
+                assert locker.stdout.readline().strip()==JOB,"fixture row was not locked"
+                assert not choose(update.replace("{ELIGIBLE_CLAIM}",selection)), "SKIP LOCKED claimed a held row"
+                assert choose(selection+" LIMIT 1")==JOB, "lock-free eligibility cannot identify held sole job"
+                env=dict(os.environ,PGAPPNAME="sc_worker_fixture_row_wait")
+                statement=waiting.replace("$1",f"'{JOB}'")
+                waiter=subprocess.Popen([*args,'-c',"BEGIN; SET LOCAL lock_timeout='20s'; "+statement+"; ROLLBACK;"],
+                                       text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
+                expires=time.monotonic()+4
+                while time.monotonic()<expires:
+                    if sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='sc_worker_fixture_row_wait' AND wait_event_type='Lock';").strip()=="1":
+                        break
+                    time.sleep(.025)
+                else:
+                    raise AssertionError("the targeted waiter did not block on the held row")
+                assert sql("SELECT pg_try_advisory_xact_lock(1935897187,1);").strip()=="t","waiter took the global advisory lock"
+                locker.stdin.write("ROLLBACK;\n\\echo release-no-row-mutation\n")
+                locker.stdin.flush()
+                assert locker.stdout.readline().strip()=="release-no-row-mutation"
+                payload,errors=waiter.communicate(timeout=5)
+                assert waiter.returncode==0 and payload.strip()==JOB,errors
+                assert listen('SELECT 1;','ROLLBACK_NO_NOTIFY')==[], "rollback should not send an artificial notification"
+                assert choose(update.replace("{ELIGIBLE_CLAIM}",selection))==JOB+"|video|{}", "the one fresh claim did not take the released job"
+                assert listen('SELECT 1;','REFRESH_ONE_CLAIM')==['lease']
+                print('PASS sole SKIP LOCKED job wakes after a read-only rollback and is claimed once',flush=True)
+            finally:
+                for proc in (locker,waiter):
+                    if proc is not None and proc.poll() is None:
+                        proc.terminate()
+                        proc.communicate(timeout=5)
         finally:
             if listener is not None:
                 listener.terminate()

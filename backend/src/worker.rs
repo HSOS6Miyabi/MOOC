@@ -1,7 +1,7 @@
 use crate::App;
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgListener};
-use std::{future::Future, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use std::{future::Future, path::PathBuf, pin::Pin, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -359,6 +359,83 @@ async fn set_judge_capabilities(app: &App, capabilities: &mut Value, enabled: bo
     capabilities["judge_runtimes"] = json!(runtimes);
 }
 
+type WaitingClaim = (Uuid, Pin<Box<dyn Future<Output = bool> + Send>>);
+
+async fn wait_claim_lock(db: sqlx::PgPool, id: Uuid) -> bool {
+    loop {
+        // This transaction NEVER holds the global claim advisory lock. It
+        // blocks on one proven-due row, and never updates or claims it.
+        let unlocked = async {
+            let mut tx = db.begin().await?;
+            sqlx::query("SET LOCAL lock_timeout = '20s'")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("SET LOCAL statement_timeout = '24s'")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query_scalar::<_, Uuid>(CLAIM_ROW_WAIT)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            tx.rollback().await
+        }
+        .await;
+        match unlocked {
+            Ok(()) => return true,
+            Err(error)
+                if error
+                    .as_database_error()
+                    .and_then(|database| database.code())
+                    .is_some_and(|state| state == "55P03") =>
+            {
+                // A severely delayed holder is still a real in-flight wait
+                // for this same row, not another queue scan. The server-side
+                // timeout also bounds cleanup if the worker drops this future.
+            }
+            Err(error) => {
+                tracing::warn!(job_id=%id, %error, "queue row wait interrupted; waiting for a database scheduling signal");
+                return false;
+            }
+        }
+    }
+}
+
+async fn claim_row_wakeup(waiting: &mut Option<WaitingClaim>) -> bool {
+    match waiting {
+        Some((_, future)) => future.as_mut().await,
+        None => std::future::pending::<bool>().await,
+    }
+}
+
+const CLAIM_ROW_WAIT: &str = "SELECT id FROM jobs WHERE id=$1 AND status='queued' FOR UPDATE";
+const ELIGIBLE_CLAIM: &str = r#"SELECT id FROM jobs WHERE $1::uuid IS NOT NULL AND status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
+                    WHEN payload ? 'judge_runtimes' THEN CASE
+                      WHEN jsonb_typeof(payload->'judge_runtimes')='array' THEN CASE
+                        WHEN jsonb_array_length(payload->'judge_runtimes')>0
+                        THEN payload->'judge_runtimes' ELSE '["unsupported"]'::jsonb END
+                      ELSE '["unsupported"]'::jsonb END
+                    WHEN kind='java_run' THEN jsonb_build_array(
+                      COALESCE(payload->>'language','java') || ':' || COALESCE(payload->>'jdk_target','21'))
+                    WHEN kind='judge' THEN COALESCE((
+                      SELECT jsonb_build_array(COALESCE(q->>'language','java') || ':' || COALESCE(q->>'jdk_target','21'))
+                      FROM attempts a CROSS JOIN LATERAL jsonb_array_elements(a.questions) AS items(q)
+                      WHERE a.id=CASE WHEN payload->>'attempt_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+                        THEN (payload->>'attempt_id')::uuid END
+                        AND q->>'id'=payload->>'question_id' AND q->>'type'='java'
+                      LIMIT 1), '["unsupported"]'::jsonb)
+                    WHEN kind='teacher_trial' THEN COALESCE((
+                      SELECT jsonb_agg(DISTINCT (COALESCE(q->>'language','java') || ':' || COALESCE(q->>'jdk_target','21')))
+                      FROM assessments a CROSS JOIN LATERAL jsonb_array_elements(a.questions) AS items(q)
+                      WHERE a.id=CASE WHEN payload->>'assessment_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+                        THEN (payload->>'assessment_id')::uuid END
+                        AND a.revision::text=payload#>>'{trial,revision}'
+                        AND NOT a.deleted AND a.purged_at IS NULL AND q->>'type'='java'
+                        AND (payload#>'{trial,question_ids}') ? (q->>'id')
+                        AND (payload#>>'{trial,run_question}' IS NULL OR q->>'id'=payload#>>'{trial,run_question}')
+                        AND ((payload#>'{trial,answers}') -> (q->>'id')) <> 'null'::jsonb
+                    ), '["unsupported"]'::jsonb)
+                    ELSE '["unsupported"]'::jsonb END) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run','teacher_trial') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run','teacher_trial'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id"#;
+
 async fn run_worker(
     app: Arc<App>,
     worker: &str,
@@ -457,10 +534,16 @@ async fn run_worker(
     let mut recover_due = None;
     let mut drain = true;
     let mut retry: Option<DependencyRetry> = None;
+    let mut locked_row: Option<WaitingClaim> = None;
+    let claim_sql = format!(
+        "UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=({ELIGIBLE_CLAIM} FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"
+    );
+    let visible_sql = format!("{ELIGIBLE_CLAIM} LIMIT 1");
     tracing::info!(%role, "worker event listener started");
     loop {
         let now = *wake.borrow_and_update();
         if !now.listening {
+            locked_row = None;
             wake.changed().await?;
             continue;
         }
@@ -523,6 +606,7 @@ async fn run_worker(
             let quality_limit = runtime.number("QUALITY_CONCURRENCY");
             let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
 
+            let mut blocked = None;
             while tasks.len() < count {
                 let lease = Uuid::new_v4();
                 let cancels = lease_events.resubscribe();
@@ -531,49 +615,36 @@ async fn run_worker(
                 sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
                     .execute(&mut *claim)
                     .await?;
-                let row=sqlx::query(r#"UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
-                    WHEN payload ? 'judge_runtimes' THEN CASE
-                      WHEN jsonb_typeof(payload->'judge_runtimes')='array' THEN CASE
-                        WHEN jsonb_array_length(payload->'judge_runtimes')>0
-                        THEN payload->'judge_runtimes' ELSE '["unsupported"]'::jsonb END
-                      ELSE '["unsupported"]'::jsonb END
-                    WHEN kind='java_run' THEN jsonb_build_array(
-                      COALESCE(payload->>'language','java') || ':' || COALESCE(payload->>'jdk_target','21'))
-                    WHEN kind='judge' THEN COALESCE((
-                      SELECT jsonb_build_array(COALESCE(q->>'language','java') || ':' || COALESCE(q->>'jdk_target','21'))
-                      FROM attempts a CROSS JOIN LATERAL jsonb_array_elements(a.questions) AS items(q)
-                      WHERE a.id=CASE WHEN payload->>'attempt_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
-                        THEN (payload->>'attempt_id')::uuid END
-                        AND q->>'id'=payload->>'question_id' AND q->>'type'='java'
-                      LIMIT 1), '["unsupported"]'::jsonb)
-                    WHEN kind='teacher_trial' THEN COALESCE((
-                      SELECT jsonb_agg(DISTINCT (COALESCE(q->>'language','java') || ':' || COALESCE(q->>'jdk_target','21')))
-                      FROM assessments a CROSS JOIN LATERAL jsonb_array_elements(a.questions) AS items(q)
-                      WHERE a.id=CASE WHEN payload->>'assessment_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
-                        THEN (payload->>'assessment_id')::uuid END
-                        AND a.revision::text=payload#>>'{trial,revision}'
-                        AND NOT a.deleted AND a.purged_at IS NULL AND q->>'type'='java'
-                        AND (payload#>'{trial,question_ids}') ? (q->>'id')
-                        AND (payload#>>'{trial,run_question}' IS NULL OR q->>'id'=payload#>>'{trial,run_question}')
-                        AND ((payload#>'{trial,answers}') -> (q->>'id')) <> 'null'::jsonb
-                    ), '["unsupported"]'::jsonb)
-                    ELSE '["unsupported"]'::jsonb END) OR (kind='quality' AND $6 AND $8) OR (kind='similarity' AND $6)) AND (kind<>'video' OR ($2::jsonb ? COALESCE(payload#>>'{options,encoder}','libvpx-vp9') AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='video')<$9)) AND (kind<>'document' OR ($3 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='document')<$10)) AND (kind<>'knowledge_index' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='knowledge_index')<$10) AND (kind<>'probe' OR ($4 AND (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='probe')<$11)) AND (kind NOT IN ('judge','java_run','teacher_trial') OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind IN ('judge','java_run','teacher_trial'))<$12) AND (kind<>'quality' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='quality')<$13) AND (kind<>'similarity' OR (SELECT count(*) FROM jobs running WHERE running.status='running' AND running.kind='similarity')<$14) ORDER BY priority DESC,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id,kind,payload"#)
-    .bind(lease)
-    .bind(&capabilities["encoders"])
-    .bind(capabilities["documents"].as_bool().unwrap_or(false))
-    .bind(capabilities["probe"].as_bool().unwrap_or(false))
-    .bind(media)
-    .bind(java)
-    .bind(&capabilities["judge_runtimes"])
-    .bind(quality_configured)
-    .bind(video_limit)
-    .bind(document_limit)
-    .bind(metadata_limit)
-    .bind(judge_limit)
-    .bind(quality_limit)
-    .bind(similarity_limit)
-    .fetch_optional(&mut *claim)
-    .await?;
+                // The same eligibility predicate is used for both the atomic
+                // SKIP LOCKED claim and the lock-free observation after a miss.
+                macro_rules! eligible_query {
+                    ($statement:expr) => {
+                        sqlx::query($statement)
+                            .bind(lease)
+                            .bind(&capabilities["encoders"])
+                            .bind(capabilities["documents"].as_bool().unwrap_or(false))
+                            .bind(capabilities["probe"].as_bool().unwrap_or(false))
+                            .bind(media)
+                            .bind(java)
+                            .bind(&capabilities["judge_runtimes"])
+                            .bind(quality_configured)
+                            .bind(video_limit)
+                            .bind(document_limit)
+                            .bind(metadata_limit)
+                            .bind(judge_limit)
+                            .bind(quality_limit)
+                            .bind(similarity_limit)
+                    };
+                }
+                let row = eligible_query!(&claim_sql)
+                    .fetch_optional(&mut *claim)
+                    .await?;
+                if row.is_none() {
+                    blocked = eligible_query!(&visible_sql)
+                        .fetch_optional(&mut *claim)
+                        .await?
+                        .map(|row| row.get::<Uuid, _>("id"));
+                }
                 claim.commit().await?;
                 let Some(row) = row else {
                     break;
@@ -586,6 +657,15 @@ async fn run_worker(
                     if let Err(error) = execute(app, id, lease, kind, payload, cancels).await {
                         tracing::error!(%id,%error,"job bookkeeping failed");
                     }
+                });
+            }
+            if locked_row.as_ref().map(|(id, _)| *id) != blocked {
+                locked_row = blocked.map(|id| {
+                    (
+                        id,
+                        Box::pin(wait_claim_lock(app.db.clone(), id))
+                            as Pin<Box<dyn Future<Output = bool> + Send>>,
+                    )
                 });
             }
             queue_due = next_queue_deadline(&app, media, java).await?;
@@ -623,6 +703,7 @@ async fn run_worker(
         drain = tokio::select! {
             event=wake.changed()=>{event?;false},
             _=tasks.join_next(),if !tasks.is_empty()=>true,
+            unlocked=claim_row_wakeup(&mut locked_row)=>{locked_row=None;unlocked},
             _=wait_until([queue_due,exam_due,recover_due,retry_due].into_iter().flatten().min())=>false,
         };
     }
