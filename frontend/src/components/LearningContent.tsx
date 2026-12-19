@@ -10,6 +10,7 @@ import {assetHtml,mediaRetryPosition,retryAssetMedia} from '../lib/assetMedia';
 import {LearningEvents} from '../lib/learningEvents';
 import {LearningResume} from '../lib/learningResume';
 import {withRequestTimeout} from '../lib/requestTimeout';
+import {courseReaderAccess,externalImagesForVerifiedCollection} from '../lib/courseReaderAccess';
 const PdfViewer=lazy(()=>import('./PdfViewer'));
 type Progress={completed:boolean;active_seconds:number;watched_ratio:number;last_position:number};
 type LearningProps={course:Course;classId:string;collectionId?:string;allowDownload?:boolean;trackProgress?:boolean;allowExternalImages?:boolean};
@@ -19,8 +20,9 @@ const courseBlocks=(course:Course)=>(course as WithBlocks).blocks;
 
 export default function LearningContent(props:LearningProps){
  const {userId}=useContext(CurrentAvatarContext);
- if(!hasPublishedCourseBlocks(courseBlocks(props.course)))return <LearningPane {...props}/>;
- if(!props.collectionId)return <Panel><ErrorMessage message="课程内容已不可访问。"/></Panel>;
+ const mode=courseReaderAccess(courseBlocks(props.course),props.collectionId,props.allowExternalImages);
+ if(mode==='managed-only')return <LearningPane {...props} allowExternalImages={false}/>;
+ if(mode==='unavailable'||!props.collectionId)return <Panel><ErrorMessage message="课程内容已不可访问。"/></Panel>;
  return <AuthorizedPublishedCourse key={JSON.stringify([userId,props.classId,props.collectionId,props.course.id])}
   {...props} collectionId={props.collectionId}/>;
 }
@@ -46,7 +48,7 @@ function AuthorizedPublishedCourse({course,classId,collectionId,allowDownload,tr
     const [items,collections]=data;
     const item=items.items.find(item=>item.id===course.id&&!item.deleted),collection=collections.items.find(item=>item.id===collectionId&&!item.deleted);
     if(!item||!collection)throw new Error('unavailable');
-    if(!life.signal.aborted){setAccess({course:item,allowDownload:collection.allow_download!==false,allowExternalImages:collection.kind==='course'});setFailed(false);}
+    if(!life.signal.aborted){setAccess({course:item,allowDownload:collection.allow_download!==false,allowExternalImages:externalImagesForVerifiedCollection(collection.kind)});setFailed(false);}
    }catch{
     if(!life.signal.aborted){setAccess(null);setFailed(true);}
    }finally{busy=false;}

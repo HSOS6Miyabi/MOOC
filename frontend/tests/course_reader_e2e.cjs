@@ -69,7 +69,7 @@ async function run(browser,mobile){
   if(url.pathname==='/api/v1/collections/set-a/items'){
    assert.equal(url.searchParams.get('class_id'),'class-a');
    const itemId=url.searchParams.get('item_id');
-   if(itemId)assert.ok(['one','empty'].includes(itemId),'narrow recheck selects the open modern item');
+   if(itemId)assert.ok(['one','empty','legacy','extra'].includes(itemId),'narrow recheck selects the open item only');
    if(!allowed)return finish(route,{message:'not authorized'},403);
    const revised=contentRevision===1?ordered:ordered.map(block=>block.id==='code-one'?
     {...block,files:[source('class RevisionTwo {}'),...firstCode.files.slice(1)]}:block);
@@ -250,7 +250,71 @@ async function checkImages(browser){
  console.log('Published Markdown: same-origin image, explicit HTTPS opt-in plus no-referrer, private/HTTP/SVG rejection, and ordinary links passed');
  await ctx.close();
 }
+async function checkLegacyImageAuthorization(browser){
+ const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lNo0AAAAASUVORK5CYII=','base64');
+ const managed='/api/v1/assets/f9a9dfd0-a001-4000-8000-000000000009';
+ const external='https://static.example.org/course.png';
+ const body_html=`<p>旧正文保留</p><img alt="站内图" src="${managed}"><img alt="站外图" src="${external}">`;
+ const received={...lesson('legacy-images','旧正文图片',null),body_html};
+ for(const [mode,freshKind] of [['unscoped',null],['restricted',null],['qualified','resource'],['qualified','course'],['qualified','denied']]){
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  const page=await ctx.newPage(),imageRequests=[];
+  let release;const gate=new Promise(resolve=>{release=resolve;});
+  try{
+   await page.addInitScript(()=>{
+    const original=window.fetch;
+    window.fixtureFetch=[];
+    window.fetch=function(input,init){
+     window.fixtureFetch.push([String(input),init?.cache]);
+     return original.call(this,input,init);
+    };
+   });
+   await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.resourceType()==='image'){
+     imageRequests.push(req.url());
+     if(req.url()!==external&&req.url()!==origin+managed)return route.abort();
+     return route.fulfill({contentType:'image/png',body:pixel});
+    }
+    if(url.origin!==origin)return route.abort();
+    if(url.pathname==='/api/v1/collections/set-a/items'){
+     assert.equal(url.searchParams.get('item_id'),'legacy-images');await gate;
+     return route.fulfill({json:{items:[received]}});
+    }
+    if(url.pathname==='/api/v1/classes/class-a/collections'){
+     await gate;
+     return route.fulfill(freshKind==='denied'?{status:403,json:{message:'synthetic denial'}}:
+      {json:{items:[{id:'set-a',kind:freshKind,allow_download:false}]}});
+    }
+    return route.continue();
+   });
+   await page.goto(origin+'/tests/course_reader_fixture.html?legacy-images='+mode);
+   const image=page.getByRole('img',{name:'站外图'});
+   const imageSource=page.locator('img[alt="站外图"][src]');
+   if(freshKind){
+    await page.getByText('正在检查课程访问权限…',{exact:true}).waitFor();
+    await page.waitForFunction(()=>window.fixtureFetch.length===2);
+    assert.equal(await imageSource.count(),0);
+    assert.equal(imageRequests.includes(external),false);
+    assert.deepEqual(await page.evaluate(()=>window.fixtureFetch.map(([,cache])=>cache)),['no-store','no-store']);
+   }
+   release();
+   if(freshKind==='denied')await page.getByText('课程内容已不可访问。',{exact:true}).waitFor();
+   else{await page.getByText('旧正文保留',{exact:true}).waitFor();await page.getByRole('img',{name:'站内图'}).waitFor();}
+   if(freshKind==='course'){
+    await image.waitFor();await page.waitForFunction(()=>[...document.images].some(i=>i.alt==='站外图'&&i.complete&&i.naturalWidth>0));
+    assert.equal(await image.getAttribute('referrerpolicy'),'no-referrer');
+    assert.equal(imageRequests.filter(url=>url===external).length,1);
+   }else{
+    assert.equal(await imageSource.count(),0);
+    assert.equal(imageRequests.includes(external),false);
+   }
+   if(!freshKind)assert.deepEqual(await page.evaluate(()=>window.fixtureFetch),[]);
+  }finally{release();await ctx.close();}
+ }
+ console.log('Legacy images: managed-only unscoped/restricted, no pending image, fresh resource denied, fresh course allowed, rejection fails closed.');
+}
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM||undefined});
- try{await run(browser,false);await run(browser,true);await checkImages(browser);}finally{await browser.close();}
+ try{await run(browser,false);await run(browser,true);await checkImages(browser);await checkLegacyImageAuthorization(browser);}finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
