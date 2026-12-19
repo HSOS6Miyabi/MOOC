@@ -183,8 +183,17 @@ async function coding(browser,base,mobile,artifacts){
   const input=editor.locator(mobile?'.cm-content':'textarea.inputarea');
   await input.waitFor({state:'attached'});
   await local.scrollIntoViewIfNeeded();
-  assert.equal(await toolbar.locator('.theme-switch-text').count(),0,'the editor theme action is icon-only at every width');
+  const themeLabel=toolbar.locator('[data-theme-switch=editor] .theme-switch-text');
+  assert.equal(await themeLabel.isVisible(),!mobile,'narrow layouts prefer an icon, wide desktop can display a label');
   assert(await toolbar.locator('[data-theme-switch=editor] svg').isVisible());
+  if(!mobile){
+   await toolbar.evaluate(el=>el.style.maxWidth='480px');
+   await themeLabel.waitFor({state:'hidden'});
+   const narrow=await local.boundingBox();
+   assert(narrow.width>=44&&narrow.height>=44,'editor in a narrow desktop container keeps its tap target');
+   await toolbar.evaluate(el=>el.style.removeProperty('max-width'));
+   await themeLabel.waitFor({state:'visible'});
+  }
   await global.selectOption('dark');await checkTheme(page,'dark','dark');assert.equal(await local.inputValue(),'dark');
   const c=await contrast(page,['.workspace #sc-question-0 .panel','.workspace #sc-question-0 textarea']);
   await local.selectOption('light');await checkTheme(page,'light','light');assert.equal(await global.inputValue(),'light');
