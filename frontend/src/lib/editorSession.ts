@@ -3,15 +3,25 @@ type Doc={rev:number;canonical:string|null;seen:boolean;pending:string|null;infl
 type Sibling={name:string;content:string};
 type Resolution={detail?:string;documentation:string};
 type ResolutionSnapshot={name:string;doc:Doc;revision:number;text:string;offset:number;context:Sibling[]};
+type DiagnosticReply={type:string;rev?:number;data?:unknown};
+type DiagnosticJob={id:number;name:string;text:string;context:Sibling[];finish:(reply?:DiagnosticReply)=>void;cancel:(notify?:boolean)=>void};
 const sameContext=(a:Sibling[],b:Sibling[])=>a.length===b.length&&a.every((f,i)=>f.name===b[i].name&&f.content===b[i].content);
 export type Role='connecting'|'offline'|'reader'|'writer';
 export class EditorSession {
  private debounce=0;
  private siblings:Sibling[]=[];
  private accessEpoch=0;
+ private diagnosticsOffered=false;
+ private diagnostic?:DiagnosticJob;
+ private interactive=0;
+ get supportsDiagnostics(){return this.diagnosticsOffered&&!this.stopped&&this.role==='writer'&&this.socket?.readyState===WebSocket.OPEN;}
  private snapshotChanged=new Set<()=>void>();
  private resolved?:{snapshot:ResolutionSnapshot;items:Map<string,Resolution>};
- context(files:Sibling[]){this.siblings=files;}
+ context(files:Sibling[]){
+  const active=this.diagnostic;
+  if(active&&!sameContext(active.context,files.filter(f=>f.name!==active.name)))active.cancel();
+  this.siblings=files;
+ }
  private signalSnapshot(){for(const fn of this.snapshotChanged)fn();}
  private validSnapshot(d:Doc,text:string){return d.seen&&d.canonical===text&&d.inflight===null&&d.pending===null&&!d.conflict;}
  private waitForSnapshot(valid:()=>boolean,stop:()=>boolean,signal?:AbortSignal){
@@ -64,6 +74,8 @@ export class EditorSession {
    if(this.stopped||socket!==this.socket)return;
    let m:any;try{m=JSON.parse(e.data)}catch{return}
    if(m.type==='ready'||m.type==='role'){
+    this.diagnostic?.cancel();
+    this.diagnosticsOffered=m.capabilities?.diagnostics===true;
     this.role=m.role;this.retry=0;this.accessEpoch++;this.resolved=undefined;if(m.ticket)try{sessionStorage.setItem(this.key(),m.ticket)}catch{}
     for(const [name,d] of this.docs){d.seen=false;this.send({op:'read',name})}this.signalSnapshot();this.change();return;
    }
@@ -74,6 +86,7 @@ export class EditorSession {
     d.seen=true;d.rev=m.rev;this.flush(m.name,d);this.signalSnapshot();this.change();return;
    }
    if(m.type==='result'||m.type==='unavailable'){
+    const diagnostics=this.diagnostic;if(diagnostics&&diagnostics.id===m.id){diagnostics.finish(m);return;}
     const finish=this.waiting.get(m.id);if(!finish)return;
     if(m.type==='result'||m.reason==='analysis'||m.reason==='capacity')this.availability(m.type==='unavailable');
     finish(m.type==='result'?m.data:undefined);
@@ -81,18 +94,50 @@ export class EditorSession {
   };
   socket.onclose=()=>{
    if(this.stopped||socket!==this.socket)return;
+   this.diagnostic?.cancel(false);this.diagnosticsOffered=false;
    this.role='offline';this.accessEpoch++;for(const d of this.docs.values()){if(d.inflight!==null&&d.pending===null)d.pending=d.inflight;d.inflight=null;d.seen=false}
    this.resolved=undefined;this.signalSnapshot();this.clear();this.change();this.reconnect=window.setTimeout(()=>this.open(),Math.min(30000,1200*2**Math.min(5,this.retry++)));
   };
  }
  private clear(){for(const f of this.waiting.values())f(undefined);this.waiting.clear()}
- set(name:string,text:string){const d=this.doc(name);if(!d.conflict)d.pending=text===(d.inflight??d.canonical)?null:text;clearTimeout(this.debounce);this.debounce=window.setTimeout(()=>{for(const [n,doc] of this.docs)this.flush(n,doc)},120)}
+ set(name:string,text:string){if(this.diagnostic?.name===name&&this.diagnostic.text!==text)this.diagnostic.cancel();const d=this.doc(name);if(!d.conflict)d.pending=text===(d.inflight??d.canonical)?null:text;clearTimeout(this.debounce);this.debounce=window.setTimeout(()=>{for(const [n,doc] of this.docs)this.flush(n,doc)},120)}
  state(name:string){return this.docs.get(name)}
  private flush(name:string,d:Doc){if(!d.seen||d.conflict||this.role!=='writer'||d.pending===null||d.inflight!==null)return;
   if(d.pending===d.canonical){d.pending=null;return}d.inflight=d.pending;d.pending=null;this.send({op:'update',name,base:d.rev,text:d.inflight});}
  take(){this.send({op:'takeover'})}
  choose(name:string,local:boolean){const d=this.doc(name);d.conflict=false;if(!local)d.pending=null;this.flush(name,d);this.change()}
  async ask(name:string,text:string,offset:number,op='completion',token?:string,signal?:AbortSignal):Promise<any>{
+  if(op==='diagnostics')return this.askDiagnostics(name,text,offset,signal);
+  if(op!=='completion'&&op!=='resolve'&&op!=='signature'&&op!=='hover')return this.askCurrent(name,text,offset,op,token,signal);
+  if(signal?.aborted)return undefined;
+  // Navigation/completion/signature/hover never wait behind a background diagnostic.
+  this.diagnostic?.cancel();this.interactive++;
+  try{return await this.askCurrent(name,text,offset,op,token,signal)}finally{this.interactive--}
+ }
+ private askDiagnostics(name:string,text:string,offset:number,signal?:AbortSignal):Promise<unknown[]|undefined>{
+  const doc=this.docs.get(name),socket=this.socket,epoch=this.accessEpoch;
+  if(!this.supportsDiagnostics||this.interactive||!doc||!this.validSnapshot(doc,text)||signal?.aborted)return Promise.resolve(undefined);
+  const id=++this.next,rev=doc.rev,context=this.siblings.filter(f=>f.name!==name).map(f=>({name:f.name,content:f.content}));
+  this.diagnostic?.cancel();
+  return new Promise(resolve=>{
+   const finish=(reply?:DiagnosticReply)=>{
+    if(this.diagnostic?.id!==id)return;
+    this.diagnostic=undefined;window.clearTimeout(timer);signal?.removeEventListener('abort',onAbort);
+    const exact=reply?.type==='result'&&reply.rev===rev&&Array.isArray(reply.data)&&
+     !signal?.aborted&&this.supportsDiagnostics&&this.socket===socket&&this.accessEpoch===epoch&&doc.rev===rev&&
+     this.validSnapshot(doc,text)&&sameContext(context,this.siblings.filter(f=>f.name!==name));
+    resolve(exact?reply.data as unknown[]:undefined);
+   };
+   const cancel=(notify=true)=>{if(notify&&this.socket===socket)this.send({op:'cancel',id});finish()};
+   const onAbort=()=>cancel();
+   const timer=window.setTimeout(onAbort,4000);
+   this.diagnostic={id,name,text,context,finish,cancel};
+   signal?.addEventListener('abort',onAbort,{once:true});
+   // Advisory, read-only: diagnostics must never publish input or issue a snapshot read.
+   this.send({id,op:'diagnostics',name,offset,rev,context});
+  });
+ }
+ private async askCurrent(name:string,text:string,offset:number,op:string,token?:string,signal?:AbortSignal):Promise<any>{
   if(this.role==='connecting')await this.waitForSnapshot(()=>this.role!=='connecting',()=>this.stopped,signal);
   if(this.role!=='writer'||this.stopped||signal?.aborted)return undefined;
   const d=this.doc(name);
@@ -119,6 +164,6 @@ export class EditorSession {
    this.send({id,op,name,offset,rev:d.rev,token,context});
   });
  }
- close(){this.stopped=true;this.resolved=undefined;this.signalSnapshot();clearTimeout(this.debounce);clearTimeout(this.reconnect);this.clear();this.socket?.close()}
+ close(){this.diagnostic?.cancel(false);this.diagnosticsOffered=false;this.stopped=true;this.resolved=undefined;this.signalSnapshot();clearTimeout(this.debounce);clearTimeout(this.reconnect);this.clear();this.socket?.close()}
 }
 const pageId=globalThis.crypto?.randomUUID?.()??'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>((Math.random()*16|0)&(c==='x'?15:3)|(c==='y'?8:0)).toString(16));
