@@ -5,6 +5,8 @@ import {BookOpen,FileText,Plus,Search,Upload,ExternalLink} from 'lucide-react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,ErrorMessage,Empty,Tabs} from '../components/ui';
 import DifySettings from '../components/DifySettings';
+import {PageSizeSelect} from '../components/AdminTableTools';
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 
 type Faq={id:string;question:string;answer:string;keywords:string;published:boolean;updated_at:string};
 type FaqDraft=Pick<Faq,'question'|'answer'|'keywords'|'published'>;
@@ -19,6 +21,9 @@ export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=ma
  const [draft,setDraft]=useState<FaqDraft|null>(null),[editing,setEditing]=useState<string|null>(null),[importOpen,setImportOpen]=useState(false),[importText,setImportText]=useState('');
  const [query,setQuery]=useState(''),[searched,setSearched]=useState(false),[hits,setHits]=useState<Hit[]>([]),[difyStatus,setDifyStatus]=useState('');
  const [busy,setBusy]=useState(''),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[notice,setNotice]=useState('');
+ const [faqPageSize,setFaqPageSize]=usePersistentPageSize('course-knowledge-faq',50);
+ const [inventoryPageSize,setInventoryPageSize]=usePersistentPageSize('course-knowledge-inventory',50);
+ const pageSize=section==='faq'?faqPageSize:inventoryPageSize;
  const editor=useRef<HTMLDivElement>(null),searchGeneration=useRef(0);
  const base='/classes/'+classId;
  const navigation=useContext(NavigationGuardContext);
@@ -35,15 +40,15 @@ export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=ma
   if(section!=='faq'&&section!=='inventory')return;
   const controller=new AbortController();
   setLoading(true);setLoadError('');
-  const endpoint=(base+(section==='faq'?'/faq':'/knowledge')+'?q='+encodeURIComponent(applied)+'&offset='+offset) as ApiRequestPath;
+  const endpoint=(base+(section==='faq'?'/faq':'/knowledge')+'?q='+encodeURIComponent(applied)+'&offset='+offset+'&limit='+pageSize) as ApiRequestPath;
   void request<Page<Faq>&{published_count:number;total:number}&{dify_mode:string|null}>(endpoint,'GET',undefined,controller.signal).then(value=>{
    if(controller.signal.aborted)return;
    if(section==='faq'){setFaq(value.items);setPublishedCount(value.published_count);setTotal(value.total);}
    else{setMaterials(value.items as unknown as Material[]);setDifyMode(value.dify_mode);}
-   setMore(value.has_more);if(offset>0&&value.items.length===0)setOffset(v=>Math.max(0,v-50));
+   setMore(value.has_more);if(offset>0&&value.items.length===0)setOffset(v=>Math.max(0,v-pageSize));
   }).catch(e=>{if(!controller.signal.aborted)setLoadError((e as Error).message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
- },[base,section,applied,offset,revision]);
+ },[base,section,applied,offset,pageSize,revision]);
  useEffect(()=>()=>{searchGeneration.current++;},[]);
  function changeSection(value:string){
   if(value===section)return true;
@@ -106,7 +111,7 @@ export default function CourseKnowledge({classId,manage,onOpenItem,manageDify=ma
   try{await onOpenItem(collectionId,itemId);}catch(e){setError((e as Error).message);}finally{setBusy('');}
  }
  const filterForm=<form className="knowledge-search" onSubmit={e=>{e.preventDefault();setApplied(filter.trim());setOffset(0);setRevision(v=>v+1);}}><input aria-label={section==='faq'?'搜索问答':'搜索资料清单'} value={filter} maxLength={250} onChange={e=>setFilter(e.target.value)} placeholder={section==='faq'?'搜索问题、关键词或参考答案':'搜索资料名称、集合或章节'}/><button className="secondary" type="submit" disabled={loading||!!busy}><Search size={16}/>搜索</button></form>;
- const pagination=!loadError&&(offset>0||more)&&<div className="knowledge-pagination"><button className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-50))}>上一页</button><span>第 {Math.floor(offset/50)+1} 页</span><button className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+50)}>下一页</button></div>;
+ const pagination=!loadError&&<div className="knowledge-pagination" role="navigation" aria-label={section==='faq'?'高频问答分页':'资料清单分页'}><button type="button" className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-pageSize))}>上一页</button><span aria-live="polite">第 {Math.floor(offset/pageSize)+1} 页</span><button type="button" className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+pageSize)}>下一页</button><PageSizeSelect pageSize={pageSize} disabled={loading||!!busy} onPageSize={size=>{if(section==='faq')setFaqPageSize(size);else setInventoryPageSize(size);setOffset(0);}}/></div>;
  return <div className="course-knowledge">
   <Panel title="课程知识库"><p className="muted">查阅高频问题、检索课程资料，并通过出处定位原始教学内容。</p><Tabs wrap value={section} onChange={changeSection} tabs={[{id:'faq',label:'高频问答'},{id:'search',label:'资料检索'},{id:'inventory',label:'资料清单'},...(manageDify?[{id:'dify',label:'Dify 连接'}]:[])]}/><ErrorMessage message={error}/>{notice&&<p className="notice" role="status">{notice}</p>}
    {section==='faq'&&<>

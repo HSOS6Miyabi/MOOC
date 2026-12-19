@@ -447,7 +447,7 @@ mod tests {
     }
 }
 
-pub async fn admin_documents(app: &App, class: Uuid, page: i64) -> Result<Value> {
+pub async fn admin_documents(app: &App, class: Uuid, page: i64, limit: i64) -> Result<Value> {
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM classes WHERE id=$1 AND deleted_at IS NULL)",
     )
@@ -474,7 +474,7 @@ pub async fn admin_documents(app: &App, class: Uuid, page: i64) -> Result<Value>
         .get(format!("{}/datasets/{dataset}/documents", config.base_url))
         .timeout(Duration::from_secs(30))
         .bearer_auth(&config.api_key)
-        .query(&[("page", page), ("limit", 50)])
+        .query(&[("page", page), ("limit", limit)])
         .send()
         .await
         .map_err(|_| upstream_error("无法连接 Dify 知识库"))?;

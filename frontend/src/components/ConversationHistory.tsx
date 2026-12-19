@@ -3,22 +3,25 @@ import {MessageSquare,Plus,Search,Pencil,Trash2,Check,X,ArrowLeft} from 'lucide-
 import {request,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 import {HistoryOperation} from '../lib/historyOperation';
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
+import {PageSizeSelect} from './AdminTableTools';
 
 export type ConversationSummary={id:string;title:string;context_title:string;item_id:string|null;assessment_id:string|null;updated_at:string};
 export default function ConversationHistory({classId,selected,onSelect,onNew,onBack,onRename,onDelete,onBusyChange}:{classId:string;selected:string|null;onSelect:(id:string,signal:AbortSignal)=>Promise<void>;onBusyChange:(busy:boolean)=>void;onNew:()=>void;onBack:()=>void;onRename:(id:string,title:string)=>void;onDelete:(id:string)=>void}){
  const [items,setItems]=useState<ConversationSummary[]>([]),[query,setQuery]=useState(''),[applied,setApplied]=useState(''),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[editing,setEditing]=useState(''),[title,setTitle]=useState(''),[version,setVersion]=useState(0),[loadError,setLoadError]=useState('');
+ const [pageSize,setPageSize]=usePersistentPageSize('conversation-history',30);
  const generation=useRef(0),operation=useRef(new HistoryOperation()).current;
  useEffect(()=>()=>{if(operation.cancel())onBusyChange(false);},[operation,onBusyChange]);
  useEffect(()=>{
   const current=++generation.current,controller=new AbortController();
   setLoading(true);setError('');setLoadError('');
-  void request<{items:ConversationSummary[];has_more:boolean}>(('/assistant/conversations?class_id='+encodeURIComponent(classId)+'&q='+encodeURIComponent(applied)+'&offset='+offset) as ApiRequestPath,'GET',undefined,controller.signal).then(value=>{
+  void request<{items:ConversationSummary[];has_more:boolean}>(('/assistant/conversations?class_id='+encodeURIComponent(classId)+'&q='+encodeURIComponent(applied)+'&offset='+offset+'&limit='+pageSize) as ApiRequestPath,'GET',undefined,controller.signal).then(value=>{
    if(current!==generation.current)return;
    setItems(value.items);setMore(value.has_more);
-   if(offset>0&&value.items.length===0)setOffset(Math.max(0,offset-30));
+   if(offset>0&&value.items.length===0)setOffset(Math.max(0,offset-pageSize));
   }).catch(e=>{if(e.name!=='AbortError'&&current===generation.current)setLoadError(e.message);}).finally(()=>{if(current===generation.current)setLoading(false);});
   return()=>{generation.current++;controller.abort();};
- },[classId,applied,offset,version]);
+ },[classId,applied,offset,pageSize,version]);
  function start(id:string){
   const controller=operation.begin();
   if(!controller)return null;
@@ -70,6 +73,6 @@ export default function ConversationHistory({classId,selected,onSelect,onNew,onB
     </>}
    </article>)}
   </div>}
-  {!loadError&&(offset>0||more)&&<div className="knowledge-pagination"><button className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-30))}>上一页</button><span>第 {Math.floor(offset/30)+1} 页</span><button className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+30)}>下一页</button></div>}
+  {!loadError&&<div className="knowledge-pagination" role="navigation" aria-label="历史会话分页"><button type="button" className="secondary" disabled={!offset||loading||!!busy} onClick={()=>setOffset(v=>Math.max(0,v-pageSize))}>上一页</button><span aria-live="polite">第 {Math.floor(offset/pageSize)+1} 页</span><button type="button" className="secondary" disabled={!more||loading||!!busy} onClick={()=>setOffset(v=>v+pageSize)}>下一页</button><PageSizeSelect pageSize={pageSize} disabled={loading||!!busy} onPageSize={size=>{setPageSize(size);setOffset(0);}}/></div>}
  </div>;
 }

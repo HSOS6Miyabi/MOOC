@@ -36,13 +36,18 @@ struct ListOptions {
     q: String,
     #[serde(default)]
     offset: i64,
+    limit: Option<i64>,
 }
 
-fn validate_list(options: &ListOptions) -> Result<i64> {
-    if options.q.chars().count() > 250 || !(0..=100000).contains(&options.offset) {
+fn validate_list(options: &ListOptions) -> Result<(i64, i64)> {
+    let limit = options.limit.unwrap_or(50);
+    if options.q.chars().count() > 250
+        || !(0..=100000).contains(&options.offset)
+        || !(1..=100).contains(&limit)
+    {
         return Err(bad("检索条件无效"));
     }
-    Ok(options.offset)
+    Ok((options.offset, limit))
 }
 
 async fn authorize(
@@ -65,10 +70,10 @@ async fn faq_list(
 ) -> Result<Json<Value>> {
     let user = authorize(&app, &headers, class, false).await?;
     let manager = auth::class_access(&app, &user, class, true).await.is_ok();
-    let offset = validate_list(&options)?;
+    let (offset, limit) = validate_list(&options)?;
     let q = options.q.trim();
-    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(f) - 'class_id' FROM class_faq f WHERE class_id=$1 AND deleted_at IS NULL AND ($2 OR published) AND ($3='' OR strpos(lower(question||' '||answer||' '||keywords),lower($3))>0) ORDER BY updated_at DESC,id DESC LIMIT 51 OFFSET $4")
-        .bind(class).bind(manager).bind(q).bind(offset).fetch_all(&app.db).await?;
+    let items: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(f) - 'class_id' FROM class_faq f WHERE class_id=$1 AND deleted_at IS NULL AND ($2 OR published) AND ($3='' OR strpos(lower(question||' '||answer||' '||keywords),lower($3))>0) ORDER BY updated_at DESC,id DESC LIMIT $5 OFFSET $4")
+        .bind(class).bind(manager).bind(q).bind(offset).bind(limit + 1).fetch_all(&app.db).await?;
     let published: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM class_faq WHERE class_id=$1 AND deleted_at IS NULL AND published",
     )
@@ -82,9 +87,9 @@ async fn faq_list(
     .bind(manager)
     .fetch_one(&app.db)
     .await?;
-    let has_more = items.len() > 50;
+    let has_more = items.len() > limit as usize;
     Ok(Json(
-        json!({"items":items.into_iter().take(50).collect::<Vec<_>>(),"published_count":published,"total":total,"has_more":has_more}),
+        json!({"items":items.into_iter().take(limit as usize).collect::<Vec<_>>(),"published_count":published,"total":total,"has_more":has_more}),
     ))
 }
 
@@ -188,15 +193,15 @@ async fn inventory(
 ) -> Result<Json<Value>> {
     let user = authorize(&app, &headers, class, false).await?;
     let manager = auth::class_access(&app, &user, class, true).await.is_ok();
-    let offset = validate_list(&options)?;
-    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'collection_id',i.collection_id,'title',i.title,'chapter',i.chapter,'collection_name',c.name,'kind',i.kind,'included',x.item_id IS NULL,'has_text',i.body_markdown<>'' OR COALESCE(a.metadata->>'text','')<>'','has_subtitle',COALESCE(s.state='ready',false)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN class_knowledge_exclusions x ON x.class_id=cc.class_id AND x.item_id=i.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($2 OR x.item_id IS NULL) AND ($3='' OR strpos(lower(i.title||' '||i.chapter||' '||c.name),lower($3))>0) ORDER BY cc.position,i.position,i.id LIMIT 51 OFFSET $4")
-        .bind(class).bind(manager).bind(options.q.trim()).bind(offset).fetch_all(&app.db).await?;
-    let has_more = items.len() > 50;
+    let (offset, limit) = validate_list(&options)?;
+    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',i.id,'collection_id',i.collection_id,'title',i.title,'chapter',i.chapter,'collection_name',c.name,'kind',i.kind,'included',x.item_id IS NULL,'has_text',i.body_markdown<>'' OR COALESCE(a.metadata->>'text','')<>'','has_subtitle',COALESCE(s.state='ready',false)) FROM items i JOIN collections c ON c.id=i.collection_id JOIN class_collections cc ON cc.collection_id=c.id LEFT JOIN class_knowledge_exclusions x ON x.class_id=cc.class_id AND x.item_id=i.id LEFT JOIN assets a ON a.id=i.asset_id AND a.state='ready' LEFT JOIN assets s ON s.id=i.subtitle_asset_id AND s.media_type='text/vtt' WHERE cc.class_id=$1 AND NOT i.deleted AND NOT c.deleted AND c.published AND (cc.open_at IS NULL OR cc.open_at<=now()) AND ($2 OR x.item_id IS NULL) AND ($3='' OR strpos(lower(i.title||' '||i.chapter||' '||c.name),lower($3))>0) ORDER BY cc.position,i.position,i.id LIMIT $5 OFFSET $4")
+        .bind(class).bind(manager).bind(options.q.trim()).bind(offset).bind(limit + 1).fetch_all(&app.db).await?;
+    let has_more = items.len() > limit as usize;
     let dify = crate::dify::active(&app, class)
         .await?
         .map(|config| config.mode);
     Ok(Json(
-        json!({"items":items.into_iter().take(50).collect::<Vec<_>>(),"has_more":has_more,"dify_mode":dify}),
+        json!({"items":items.into_iter().take(limit as usize).collect::<Vec<_>>(),"has_more":has_more,"dify_mode":dify}),
     ))
 }
 

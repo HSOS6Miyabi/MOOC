@@ -54,12 +54,21 @@ struct Filters {
     search: Option<String>,
     status: Option<String>,
     page: Option<i64>,
+    page_size: Option<i64>,
 }
 
 fn page(value: Option<i64>) -> Result<i64> {
     let value = value.unwrap_or(1);
     if !(1..=100000).contains(&value) {
         return Err(bad("页码无效"));
+    }
+    Ok(value)
+}
+
+fn page_size(value: Option<i64>, max: i64) -> Result<i64> {
+    let value = value.unwrap_or(50);
+    if !(1..=max).contains(&value) {
+        return Err(bad("每页条数无效"));
     }
     Ok(value)
 }
@@ -73,6 +82,7 @@ async fn list(
     let search = query.search.unwrap_or_default();
     let status = query.status.unwrap_or_default();
     let page = page(query.page)?;
+    let size = page_size(query.page_size, 100)?;
     if search.chars().count() > 200
         || ![
             "",
@@ -99,7 +109,7 @@ async fn list(
             'total',(SELECT count(*) FROM filtered),
             'items',COALESCE((
                 SELECT jsonb_agg(to_jsonb(p) ORDER BY p.created_at DESC,p.id DESC)
-                FROM (SELECT * FROM filtered ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET $3) p
+                FROM (SELECT * FROM filtered ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $3) p
             ),'[]'::jsonb),
             'summary',COALESCE((
                 SELECT jsonb_object_agg(index_status,n)
@@ -109,7 +119,8 @@ async fn list(
     ))
     .bind(status)
     .bind(search)
-    .bind((page - 1) * 50)
+    .bind((page - 1) * size)
+    .bind(size)
     .fetch_one(&app.db)
     .await?;
     Ok(Json(result))
@@ -219,6 +230,7 @@ async fn dify_list(
     crate::notifications::admin(&app, &headers).await?;
     let search = query.search.unwrap_or_default();
     let page = page(query.page)?;
+    let size = page_size(query.page_size, 100)?;
     if search.chars().count() > 200 {
         return Err(bad("搜索词过长"));
     }
@@ -227,8 +239,8 @@ async fn dify_list(
         .bind(&search)
         .fetch_one(&app.db)
         .await?;
-    let items:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('class_id',c.id,'class_name',c.name,'enabled',d.enabled,'mode',d.mode,'dataset_id',d.dataset_id,'key_configured',d.api_key<>'') {from} ORDER BY c.name,c.id LIMIT 50 OFFSET $2"))
-        .bind(search).bind((page-1)*50).fetch_all(&app.db).await?;
+    let items:Vec<Value>=sqlx::query_scalar(&format!("SELECT jsonb_build_object('class_id',c.id,'class_name',c.name,'enabled',d.enabled,'mode',d.mode,'dataset_id',d.dataset_id,'key_configured',d.api_key<>'') {from} ORDER BY c.name,c.id LIMIT $3 OFFSET $2"))
+        .bind(search).bind((page-1)*size).bind(size).fetch_all(&app.db).await?;
     Ok(Json(json!({"items":items,"total":total})))
 }
 
@@ -239,7 +251,7 @@ async fn dify_documents(
     Query(query): Query<Filters>,
 ) -> Result<Json<Value>> {
     crate::notifications::admin(&app, &headers).await?;
-    crate::dify::admin_documents(&app, id, page(query.page)?)
+    crate::dify::admin_documents(&app, id, page(query.page)?, page_size(query.page_size, 50)?)
         .await
         .map(Json)
 }

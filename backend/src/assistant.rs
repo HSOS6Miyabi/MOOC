@@ -262,6 +262,7 @@ struct ConversationList {
     q: String,
     #[serde(default)]
     offset: i64,
+    limit: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -279,14 +280,18 @@ async fn list_conversations(
     permitted(&app, &user).await?;
     auth::class_access(&app, &user, options.class_id, false).await?;
     crate::features::require(&app, "assistant", Some(options.class_id)).await?;
-    if options.q.chars().count() > 250 || !(0..=100000).contains(&options.offset) {
+    let limit = options.limit.unwrap_or(30);
+    if options.q.chars().count() > 250
+        || !(0..=100000).contains(&options.offset)
+        || !(1..=100).contains(&limit)
+    {
         return Err(bad("检索条件无效"));
     }
-    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'title',c.title,'created_at',c.created_at,'updated_at',c.updated_at,'item_id',c.item_id,'assessment_id',c.assessment_id,'context_title',COALESCE(i.title,a.title,'')) FROM ai_conversations c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN assessments a ON a.id=c.assessment_id WHERE c.user_id=$1 AND c.class_id=$2 AND c.deleted_at IS NULL AND ($3='' OR strpos(lower(c.title),lower($3))>0 OR EXISTS(SELECT 1 FROM ai_messages m WHERE m.conversation_id=c.id AND strpos(lower(m.content),lower($3))>0)) ORDER BY c.updated_at DESC,c.id DESC LIMIT 31 OFFSET $4")
-        .bind(user.id).bind(options.class_id).bind(options.q.trim()).bind(options.offset).fetch_all(&app.db).await?;
-    let has_more = items.len() > 30;
+    let items: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('id',c.id,'title',c.title,'created_at',c.created_at,'updated_at',c.updated_at,'item_id',c.item_id,'assessment_id',c.assessment_id,'context_title',COALESCE(i.title,a.title,'')) FROM ai_conversations c LEFT JOIN items i ON i.id=c.item_id LEFT JOIN assessments a ON a.id=c.assessment_id WHERE c.user_id=$1 AND c.class_id=$2 AND c.deleted_at IS NULL AND ($3='' OR strpos(lower(c.title),lower($3))>0 OR EXISTS(SELECT 1 FROM ai_messages m WHERE m.conversation_id=c.id AND strpos(lower(m.content),lower($3))>0)) ORDER BY c.updated_at DESC,c.id DESC LIMIT $5 OFFSET $4")
+        .bind(user.id).bind(options.class_id).bind(options.q.trim()).bind(options.offset).bind(limit + 1).fetch_all(&app.db).await?;
+    let has_more = items.len() > limit as usize;
     Ok(Json(
-        json!({"items":items.into_iter().take(30).collect::<Vec<_>>(),"has_more":has_more}),
+        json!({"items":items.into_iter().take(limit as usize).collect::<Vec<_>>(),"has_more":has_more}),
     ))
 }
 

@@ -144,12 +144,12 @@ POST /assessments/{id}/evaluation/reviews|Submit a rubric-based evaluation revie
 GET /classes/{class}/dify|Read Dify configuration and status without API key||
 PATCH /classes/{class}/dify|Configure Dify dataset or chat mode|enabled:boolean,mode:string,base_url:string,dataset_id:string,inputs:object,api_key:string,clear_api_key:boolean|
 POST /classes/{class}/dify/test|Test the saved Dify configuration|query:string,reasoning_effort:off/low/high/xhigh|
-GET /classes/{class}/faq|List course frequently asked questions and permitted drafts||q:string,offset:integer
+GET /classes/{class}/faq|List course frequently asked questions and permitted drafts||q:string,offset:integer,limit:integer
 POST /classes/{class}/faq|Create a FAQ answer; keep in draft until reviewed|question:string!,answer:string!,keywords:string,published:boolean!|
 POST /classes/{class}/faq/import|Bulk import FAQ entries as drafts|items:array!|
 PATCH /classes/{class}/faq/{id}|Edit or publish a FAQ entry|question:string!,answer:string!,keywords:string,published:boolean!|
 DELETE /classes/{class}/faq/{id}|Move a course FAQ entry to the recycle bin||
-GET /classes/{class}/knowledge|List accessible course knowledge items||q:string,offset:integer
+GET /classes/{class}/knowledge|List accessible course knowledge items||q:string,offset:integer,limit:integer
 POST /classes/{class}/knowledge/search|Search course material and published FAQs, returning sources|query:string!|
 PATCH /classes/{class}/knowledge/items/{item}|Enable or disable a material's participation in automatic retrieval|included:boolean!|
 GET /classes/{class}/insights|Read learning insights in the authorized scope||
@@ -161,7 +161,7 @@ PATCH /classes/{class}/insights/alerts/{alert}|Record a learning intervention or
 POST /classes/{class}/insights/alerts/{alert}/ack|Acknowledge an alert addressed to the authenticated user||
 POST /classes/{class}/insights/advice|Generate learning advice for an authorized student|student_id:uuid!,reasoning_effort:off/low/high/xhigh|
 GET /assistant/options|List the authenticated user's available course assistant options||
-GET /assistant/conversations|Search the authenticated user's own conversations||class_id:uuid!,q:string,offset:integer
+GET /assistant/conversations|Search the authenticated user's own conversations||class_id:uuid!,q:string,offset:integer,limit:integer
 POST /assistant/conversations|Create a personal assistant conversation within an authorized class|class_id:uuid!,item_id:uuid,assessment_id:uuid|
 GET /assistant/conversations/{id}|Read the authenticated user's own conversation history||offset:integer
 PATCH /assistant/conversations/{id}|Rename the authenticated user's own conversation|title:string!|
@@ -242,10 +242,10 @@ GET /admin/templates|List categories active version and immutable template histo
 POST /admin/templates|Create a new prompt or notification template version; activate only after confirmation|family:prompt/mail!,category:string!,name:string!,subject:string,body:string!,activate:boolean|
 POST /admin/templates/activate|Activate a version or restore defaults with null|family:prompt/mail!,category:string!,version:nullableinteger!|
 POST /admin/templates/preview|Render a sample notification with the proposed template|family:string!,category:string!,name:string!,subject:string!,body:string!|
-GET /admin/knowledge|List local knowledge source indexing status||search:string,status:string,page:integer
+GET /admin/knowledge|List local knowledge source indexing status||search:string,status:string,page:integer,page_size:integer
 POST /admin/knowledge/reindex|Queue knowledge source reindexing|asset_ids:uuidarray!|
-GET /admin/knowledge/dify|List configured Dify knowledge sources||search:string,page:integer
-GET /admin/knowledge/dify/{id}|List remote Dify documents and indexing status||page:integer
+GET /admin/knowledge/dify|List configured Dify knowledge sources||search:string,page:integer,page_size:integer
+GET /admin/knowledge/dify/{id}|List remote Dify documents and indexing status||page:integer,page_size:integer
 POST /assessments/{id}/trial|Grade a teacher trial without recording an attempt|revision:integer!,question_ids:array!,answers:object!,run_question:string,stdin:string,async_id:string|
 
 POST /classes/{class}/question-data|Create an immutable public UTF-8-named TXT/image fixture scoped to this class; byte preserving, teacher permission required.|name:string!,base64:string!|
