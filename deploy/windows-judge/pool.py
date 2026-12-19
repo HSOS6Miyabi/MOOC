@@ -23,10 +23,17 @@ class WarmPool:
                 busy=self.state.count("busy")
                 target=min(self.capacity,self.baseline+(busy if busy>=self.threshold else 0))
                 active=sum(self.state.count(s) for s in ("warming","ready","busy","resetting"))
+                now=time.monotonic()
+                next_retry=None
                 for i,s in enumerate(self.state):
-                    if s=="cold" and active<target and time.monotonic()>=self.retry_at[i]:
-                        self.state[i]="warming"; active+=1
-                        threading.Thread(target=self._boot,args=(i,),daemon=True).start()
+                    if active>=target: break
+                    if s!="cold": continue
+                    retry_at=self.retry_at[i]
+                    if retry_at>now:
+                        next_retry=retry_at if next_retry is None else min(next_retry,retry_at)
+                        continue
+                    self.state[i]="warming"; active+=1
+                    threading.Thread(target=self._boot,args=(i,),daemon=True).start()
                 # Shrink only idle slots; do not interrupt any lease or a reset already in flight.
                 surplus=sum(self.state.count(s) for s in ("warming","ready","busy"))-target
                 for i in range(self.capacity-1,-1,-1):
@@ -34,7 +41,10 @@ class WarmPool:
                     if self.state[i]=="ready":
                         self.state[i]="resetting";surplus-=1
                         threading.Thread(target=self._shrink,args=(i,),daemon=True).start()
-                self.cv.wait(1)
+                # All state transitions by checkout, boot, retire and release notify
+                # this condition. Only an eligible cold slot needs a timer.
+                pending=active<target and next_retry is not None
+                self.cv.wait(max(0.,next_retry-time.monotonic()) if pending else None)
     def _shrink(self,i):
         try: self.retire(self.guests[i])
         except Exception:
