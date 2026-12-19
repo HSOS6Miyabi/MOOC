@@ -4,6 +4,14 @@ from pathlib import Path
 from aiohttp import web
 from pyright_protocol import Analyzer
 
+def lf_text(text):
+    return text.replace("\r\n","\n").replace("\r","\n")
+
+def kotlin_psi_offset(text,editor_offset):
+    """PSI uses LF text; preserve the browser line and UTF-16 column at the caret."""
+    prefix=text.encode("utf-16-le")[:2*editor_offset].decode("utf-16-le")
+    return len(lf_text(prefix).encode("utf-16-le"))//2
+
 def call_position(before):
     """Innermost open call at the cursor; commas inside closed calls or literals do not count."""
     frames=[]
@@ -75,13 +83,17 @@ class Slot:
     offset=p.get("offset");op=p.get("op")
     if type(offset)!=int or offset<0 or offset>len(text.encode("utf-16-le"))//2:raise web.HTTPBadRequest()
     root=Path(self.root.name).resolve()
+    kotlin_hints=self.lang=="kotlin" and op in ("completion","resolve","hover","signature")
     siblings=p.get("context",[]);paths={};total=len(text)
+    if kotlin_hints:
+        offset=kotlin_psi_offset(text,offset)
+        text=lf_text(text)
     if not isinstance(siblings,list) or len(siblings)>19:raise web.HTTPBadRequest()
     for f in siblings:
         if not isinstance(f,dict) or not isinstance(f.get("content"),str):raise web.HTTPBadRequest()
         n=self.filename(f.get("name"));v=f["content"];total+=len(v)
         if n==name or n in paths or len(v)>80000 or total>240000:raise web.HTTPBadRequest()
-        paths[n]=v
+        paths[n]=lf_text(v) if kotlin_hints else v
     paths[name]=text
     for n in (self.project-set(paths)):
         (root/n).unlink(missing_ok=True)

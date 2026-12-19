@@ -18,21 +18,30 @@ const specs=[
   argument:'2,',active:/separator: str/},
 ];
 async function run(browser,spec,touch,offline=false){
+ const crlf=spec.lang==='kotlin'&&process.env.RICH_KOTLIN_CRLF;
+ const fixtureLineEnd=text=>crlf?text.replaceAll('\n','\r\n'):text;
+ const initial=crlf?[
+  {name:spec.name,content:fixtureLineEnd('import support.courseProbe\n'+'\n'.repeat(10)+'fun main() {\n    val seed = "🐑"; \n}\n')},
+  {name:'support/Probe.kt',content:fixtureLineEnd('package support\n'+spec.code.split('fun main()')[0])}
+ ]:[{name:spec.name,content:spec.code}];
  const id=randomUUID(),ctx=await browser.newContext({viewport:{width:touch?390:1350,height:touch?844:950},hasTouch:touch,isMobile:touch});
  await ctx.addCookies([{name:'smartcourse_session',value:'synthetic-editor',url:base,httpOnly:true}]);
  const page=await ctx.newPage(),requests=new Map(),packets=[],errors=[];
- let writer=false;
+ let writer=false,crlfSeen=false,crossFileSeen=false;
  page.on('pageerror',e=>errors.push(e.message));
  page.on('websocket',w=>{
   if(!w.url().includes('/editor-ws/'))return;
-  w.on('framesent',m=>{const f=JSON.parse(m.payload);if(f.id!=null&&f.op!=='cancel')requests.set(f.id,f.op)});
+  w.on('framesent',m=>{const f=JSON.parse(m.payload);if(f.id!=null&&f.op!=='cancel')requests.set(f.id,f.op);
+   if(f.op==='update'&&f.text?.includes('\r\n')&&f.text?.includes('🐑')&&f.text?.includes('"abc".courseP'))crlfSeen=true;
+   if(f.op==='completion'&&f.context?.some(x=>x.name==='support/Probe.kt'&&x.content.includes('\r\n')))crossFileSeen=true;
+  });
   w.on('framereceived',m=>{const f=JSON.parse(m.payload);if(f.role==='writer')writer=true;
    if(f.id!=null)packets.push({op:requests.get(f.id),kind:f.type,reason:f.reason,data:f.data});});
  });
  await page.route('**/api/v1/**',r=>r.fulfill({json:r.request().method()==='GET'?{
   id,title:'语言语义提示回归',mode:'exam',status:'working',can_manage:false,deadline:new Date(Date.now()+3600000).toISOString(),
   editor_gateway_enabled:!offline,config:{single_session:false,require_fullscreen:false,restrict_browser:false,disable_copy_paste:false},
-  questions:[{id:spec.lang,type:'java',language:spec.lang,points:10,prompt:'补充下面的方法',entrypoint:spec.name,starter_files:[{name:spec.name,content:spec.code}]}],answers:{}
+  questions:[{id:spec.lang,type:'java',language:spec.lang,points:10,prompt:'补充下面的方法',entrypoint:spec.name,starter_files:initial}],answers:{}
  }:{} }));
  const mode=touch?'mobile':'desktop',label=spec.lang+'-'+mode;
  const input=page.locator(touch?'.cm-content':'textarea.inputarea'),editor=page.locator('[data-code-editor-engine]');
@@ -51,7 +60,7 @@ async function run(browser,spec,touch,offline=false){
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1&realId='+id);
   await input.waitFor({state:'attached'});
   if(!offline)await page.waitForFunction(()=>document.querySelector('[data-code-editor-engine]')!==null);
-  await at(spec.line,spec.lang==='java'?1:'end');
+  await at(crlf?13:spec.line,spec.lang==='java'?1:'end');
   await page.keyboard.type(spec.typed,{delay:50});
   try{await match.waitFor({timeout:3500})}catch{await page.keyboard.press('Control+Space');await match.waitFor({timeout:22000});}
   if(offline){assert(!writer&&!packets.length);assert(!(await doc.filter({hasText:spec.doc}).count()));await screenshot('fallback');return;}
@@ -85,6 +94,7 @@ async function run(browser,spec,touch,offline=false){
   assert.equal(updated?.activeParameter,1);
   if(spec.overload)assert(updated.signatures.length>1);
   await screenshot('active-parameter');
+  if(crlf)assert(crossFileSeen&&(!touch?crlfSeen:true),'the actual gateway did not receive the cross-file CRLF fixture');
   assert.deepEqual(errors,[]);
   console.log('PASS',label,JSON.stringify({completion:spec.match,signature:updated.signatures[updated.activeSignature].label,active:await active.first().textContent(),alternatives:updated.signatures.length}));
  }catch(error){await screenshot('failure').catch(()=>{});console.error(label,JSON.stringify({writer,errors,packets},null,2).slice(-14000));throw error;}
