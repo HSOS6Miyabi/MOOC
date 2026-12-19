@@ -22,8 +22,9 @@ export function ViewportErrors(){
  const noticeRef=useRef<HTMLDivElement>(null);
  useLayoutEffect(()=>{
   const notice=noticeRef.current;
-  const bar=!dialog&&top?.node.closest('main.workspace')?.querySelector<HTMLElement>('.course-author-save');
-  if(!notice||!bar)return;
+  const workspace=dialog?null:top?.node.closest<HTMLElement>('main.workspace');
+  const bar=workspace?.querySelector<HTMLElement>('.course-author-save');
+  if(!notice||!workspace||!bar)return;
   let frame=0;
   const clear=()=>{notice.style.removeProperty('bottom');notice.style.removeProperty('max-height');};
   const position=()=>{
@@ -42,10 +43,29 @@ export function ViewportErrors(){
   const schedule=()=>{if(!frame)frame=requestAnimationFrame(position);};
   const observer=new ResizeObserver(schedule);
   observer.observe(bar);
+  // Ask AI can move the bar without changing its size or the scroll position.
+  // Observe only this workspace's widget classes and direct mount points.
+  const aiChanges=new MutationObserver(records=>{
+   const replaced=records.some(record=>record.type==='childList'&&
+    [...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&
+     (node.matches('.ai-widget')||!!node.querySelector('.ai-widget'))));
+   if(replaced)observeAi();
+   if(replaced||records.some(record=>record.type==='attributes'))schedule();
+  });
+  const observeAi=()=>{
+   aiChanges.disconnect();
+   aiChanges.observe(workspace,{childList:true});
+   for(const widget of workspace.querySelectorAll<HTMLElement>('.ai-widget')){
+    const parent=widget.parentElement;
+    if(parent&&parent!==workspace)aiChanges.observe(parent,{childList:true});
+    aiChanges.observe(widget,{attributes:true,attributeFilter:['class']});
+   }
+  };
+  observeAi();
   window.addEventListener('scroll',schedule,{capture:true,passive:true});
   window.addEventListener('resize',schedule);
   position();
-  return ()=>{observer.disconnect();window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);if(frame)cancelAnimationFrame(frame);clear();};
+  return ()=>{observer.disconnect();aiChanges.disconnect();window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);if(frame)cancelAnimationFrame(frame);clear();};
  },[dialog,top]);
  useEffect(()=>{hide(prev=>prev.filter(v=>list.includes(v)));},[list]);
  useEffect(()=>{
