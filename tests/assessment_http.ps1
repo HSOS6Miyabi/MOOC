@@ -758,7 +758,7 @@ COMMIT;
         Assert-True (@($option.Keys | Where-Object { $_ -notin @('id', 'text') }).Count -eq 0) 'student choice options expose only identifiers and text'
     }
     $maliciousZip = Invoke-CodeZipImport -AttemptId $privateAttemptId -QuestionId 'private-java' -EntryName '../Evil.java' -Source 'public class Evil {}' -Cookie $studentACookie
-    Assert-True ($maliciousZip.Status -eq 400 -and $maliciousZip.Body.Contains('Java 文件路径无效')) 'Java ZIP import rejects parent-directory traversal entries'
+    Assert-True ($maliciousZip.Status -eq 400 -and $maliciousZip.Body.Contains('文件路径无效')) 'Java ZIP import rejects parent-directory traversal entries'
 
     $strictExamBody = ConvertFrom-Json -AsHashtable -InputObject (ConvertTo-Json -InputObject $privateBody -Depth 40)
     $strictExamBody.title = 'Examination with private Java dependencies'
