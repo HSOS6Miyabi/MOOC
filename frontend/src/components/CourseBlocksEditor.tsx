@@ -1,10 +1,13 @@
 import {ArrowDown,ArrowUp,ChevronDown,ChevronRight,FileCode,FileText,GripVertical,Plus,Trash2,Upload,Video} from 'lucide-react';
-import {lazy,Suspense,useEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
+import {lazy,Suspense,useContext,useEffect,useRef,useState,type ComponentType,type ReactNode} from 'react';
 import {upload,type Asset} from '../lib/api';
 import type {CourseDraftAttachments} from '../lib/courseDraftAttachments';
 import {BLOCK_LABEL,COURSE_BLOCK_KINDS,MAX_CODE_FILES,MAX_COURSE_BLOCKS,makeCourseBlock,moveCourseBlock,unusedCourseCodeName,validCourseCodeFilename,
  type AuthorCourseBlock,type CourseCodeFile} from '../lib/courseBlocks';
 import CodeEditor from './CodeEditor';
+import CodeHistoryControls from './CodeHistoryControls';
+import {CurrentAvatarContext} from './UserAvatar';
+import {makeCodeHistory} from '../lib/codeHistory';
 import FileDrop from './FileDrop';
 import {ErrorMessage} from './ui';
 
@@ -15,7 +18,8 @@ const VideoUpload=lazy(()=>import('./VideoUpload'));
 const icons={markdown:FileText,video:Video,document:FileText,code:FileCode};
 const dragType='application/x-smartcourse-course-block';
 type BlockChange=(update:(blocks:AuthorCourseBlock[])=>AuthorCourseBlock[])=>void;
-type Props={blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string;externalImages?:boolean;attachments:CourseDraftAttachments};
+export type CourseBlockHistoryScope={collectionId:string;itemId?:string;draftUuid?:string;resetBlocks?:readonly AuthorCourseBlock[]};
+type Props={historyScope?:CourseBlockHistoryScope;blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string;externalImages?:boolean;attachments:CourseDraftAttachments};
 
 function AssetReady({id,label,onRemove,disabled,attachments}:{id:string;label:string;onRemove:()=>void;disabled:boolean;attachments:CourseDraftAttachments}){
  const {asset,error}=attachments.get(id)??{};
@@ -72,7 +76,13 @@ function UploadBlockFile({label,accept,subtitle=false,onAsset,onBusy,disabled}:{
  </div>;
 }
 
-function SourceFiles({block,update,disabled}:{block:Extract<AuthorCourseBlock,{kind:'code'}>;update:(next:AuthorCourseBlock)=>void;disabled:boolean}){
+function SourceFiles({block,update,disabled,historyScope}:{block:Extract<AuthorCourseBlock,{kind:'code'}>;update:(next:AuthorCourseBlock)=>void;disabled:boolean;historyScope?:CourseBlockHistoryScope}){
+ const {userId}=useContext(CurrentAvatarContext);
+ const previousBlock=historyScope?.resetBlocks?.find(previous=>previous.kind==='code'&&previous.id===block.id);
+ const baseline=useRef(previousBlock?.kind==='code'?previousBlock:block).current;
+ const itemKey=historyScope?.itemId?'item:'+historyScope.itemId:historyScope?.draftUuid?'draft:'+historyScope.draftUuid:'';
+ const history=makeCodeHistory('author',itemKey?userId:undefined,[historyScope?.collectionId??'',itemKey,block.id],
+  {files:baseline.files,entrypoint:baseline.entrypoint},'恢复本次打开该代码块时的所有文件与入口文件');
  const [selected,setSelected]=useState(0);
  const [nameEdit,setNameEdit]=useState<{index:number;value:string}>();
  const [error,setError]=useState('');
@@ -115,6 +125,11 @@ function SourceFiles({block,update,disabled}:{block:Extract<AuthorCourseBlock,{k
     {block.files.map((f,i)=><button type="button" key={editorKey(f)} className="secondary" aria-pressed={i===index}
       disabled={disabled} onClick={()=>{setSelected(i);setNameEdit(undefined);setError('');}}>{f.name}</button>)}
    </div>
+   <CodeHistoryControls config={history} value={{files:block.files,entrypoint:block.entrypoint}} disabled={disabled}
+    validate={next=>next.files.length>0&&next.files.length<=MAX_CODE_FILES&&next.files.every((item,i)=>validCourseCodeFilename(item.name)&&
+     !next.files.slice(0,i).some(early=>early.name.toLowerCase()===item.name.toLowerCase()))}
+    apply={next=>{if(!disabled){const same=next.files.findIndex(item=>item.name===file?.name);setSelected(Math.max(0,same));setNameEdit(undefined);setError('');
+     update({...block,files:next.files.slice(),entrypoint:next.entrypoint});}}}/>
    <button type="button" className="secondary" disabled={disabled||block.files.length>=MAX_CODE_FILES} onClick={()=>{
      setNameEdit({index:-1,value:unusedCourseCodeName(block.files)});setError('');
     }}><Plus size={16} aria-hidden="true"/> 新建文件</button>
@@ -169,7 +184,7 @@ function BlockVideo({block,update,active,disabled,onBusy,attachments}:{block:Ext
  </div>;
 }
 
-export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,invalidId,externalImages=false,attachments}:Props){
+export default function CourseBlocksEditor({historyScope,blocks,change,disabled,onTransfer,invalidId,externalImages=false,attachments}:Props){
  const [opened,setOpened]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
  const [visited,setVisited]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
  const [over,setOver]=useState(''),[announcement,setAnnouncement]=useState('');
@@ -223,7 +238,7 @@ export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,in
     if(block.kind==='markdown')body=<div inert={disabled}><Suspense fallback={<p role="status">正在载入正文编辑器…</p>}>
      <MarkdownEditor externalImages={externalImages} value={block.markdown} onChange={markdown=>update({...block,markdown})}/>
     </Suspense></div>;
-    else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled}/>;
+    else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled} historyScope={historyScope}/>;
     else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy} attachments={attachments}/>;
     else body=<>{block.asset_id&&<AssetReady attachments={attachments} key={block.asset_id} id={block.asset_id} label="文档" disabled={disabled} onRemove={()=>next({asset_id:undefined})}/>}
      <UploadBlockFile label={block.asset_id?'更换文档':'上传文档'} disabled={disabled&&!active} onBusy={onBusy}

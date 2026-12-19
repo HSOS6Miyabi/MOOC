@@ -10,6 +10,7 @@ import {ApiError,request,streamAssistant,type ApiRequestPath} from '../lib/api';
 import {ErrorMessage} from './ui';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import CodeEditor from './CodeEditor';
+import {makeCodeHistory} from '../lib/codeHistory';
 import ConversationHistory from './ConversationHistory';
 import './ask-ai.css';
 
@@ -293,7 +294,9 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
     {showContext&&<div className="ai-context" aria-label="附加内容">
      <label>选中文本<textarea rows={3} maxLength={8000} value={selectedText} disabled={!canAsk||busy} onChange={e=>setSelectedText(e.target.value)} placeholder="可通过“附带选中文本”自动填入，也可以手动粘贴。"/></label>
      <label>报错信息<textarea rows={3} maxLength={12000} value={errorText} disabled={!canAsk||busy} onChange={e=>setErrorText(e.target.value)} placeholder="粘贴编译错误、运行错误或其他提示。"/></label>
-     <div className="ai-code-context"><div className="section-actions"><strong>我的代码</strong><small className={codeText.length>30000?'error':'muted'}>{codeText.length} / 30000</small></div><CodeEditor label="我的代码" value={codeText} onChange={setCodeText} height={320} readOnly={!canAsk||busy}/></div>
+     <div className="ai-code-context"><div className="section-actions"><strong>我的代码</strong><small className={codeText.length>30000?'error':'muted'}>{codeText.length} / 30000</small></div><CodeEditor label="我的代码" history={makeCodeHistory('ai',conversation?userId:undefined,
+      [classId,itemId?'course:'+itemId:assessmentId?'assessment:'+assessmentId:'class',conversation??'temporary'],
+      {files:[{name:'代码片段.txt',content:''}]},'清空当前附加代码，不发送任何内容')} value={codeText} onChange={setCodeText} height={320} readOnly={!canAsk||busy}/></div>
     </div>}
     <form className="ai-prompt" onSubmit={e=>{e.preventDefault();void send();}}>
      <textarea ref={question} aria-label="向 AI 提问" rows={2} maxLength={8000} value={text} disabled={!canAsk||busy} onChange={e=>setText(e.target.value)} placeholder="有什么想问的？" onKeyDown={e=>{

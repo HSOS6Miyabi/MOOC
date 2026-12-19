@@ -5,10 +5,12 @@ import {DescriptionEditor} from './AssessmentMarkdown';
 import AdaptiveVideo from './AdaptiveVideo';
 import {randomUuid} from '../lib/uuid';
 import {retryAssetMedia} from '../lib/assetMedia';
-import {memo,useEffect,useId,useRef,useState,type FormEvent,type KeyboardEvent,type ReactNode} from 'react';
+import {memo,useContext,useEffect,useId,useRef,useState,type FormEvent,type KeyboardEvent,type ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 import {useQuery} from '@tanstack/react-query';
 import JavaFileWorkspace,{uniqueJavaFile,type JavaFile} from './JavaFileWorkspace';
+import {CurrentAvatarContext} from './UserAvatar';
+import {makeCodeHistory} from '../lib/codeHistory';
 import {Paperclip,Plus,Trash2,X} from 'lucide-react';
 import {request,upload,type Asset} from '../lib/api';
 import './question-editor.css';
@@ -33,7 +35,8 @@ export function newQuestion(type='single'):any{
  };
 }
 
-export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode=false,disabled=false,onUploadStateChange,classId,semanticAssessment,judgeRuntimes}:{value:any;judgeRuntimes?:unknown;classId?:string;semanticAssessment?:string;onChange:(q:any)=>void;onRemove:(id:string)=>void;draftMode?:boolean;disabled?:boolean;onUploadStateChange?:(id:string,active:boolean)=>void}){
+export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode=false,disabled=false,onUploadStateChange,classId,semanticAssessment,historyContext,judgeRuntimes}:{value:any;judgeRuntimes?:unknown;classId?:string;semanticAssessment?:string;historyContext?:string;onChange:(q:any)=>void;onRemove:(id:string)=>void;draftMode?:boolean;disabled?:boolean;onUploadStateChange?:(id:string,active:boolean)=>void}){
+ const {userId}=useContext(CurrentAvatarContext);
  const programming=q.type==='java';
  const [panel,setPanel]=useState<QuestionPanel>('prompt');
  const tabsId=useId(),tabRefs=useRef<Partial<Record<QuestionPanel,HTMLButtonElement|null>>>({});
@@ -139,9 +142,17 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
   'public class '+name+' {\n    public static void main(String[] args) {\n        \n    }\n}\n',requested);
  const createDependency=(files:JavaFile[],requested?:string)=>javaFile(files,'TeacherSupport.java',name=>'public class '+name+' {\n    \n}\n',requested);
  const createJUnit=(files:JavaFile[],requested?:string)=>javaFile(files,'MainTest.java',name=>'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\n\npublic class '+name+' {\n    @Test void example() {\n        assertEquals(2, 1 + 1);\n    }\n}\n',requested);
+ const historyId=JSON.stringify([historyContext??null,q.id,lang]);
+ const historyBase=useRef<{id:string;files:Record<'starter_files'|'dependencies'|'junit',JavaFile[]>}|null>(null);
+ if(historyBase.current?.id!==historyId){
+  const copy=(v:unknown):JavaFile[]=>Array.isArray(v)?v.map(f=>({...f})):[];
+  historyBase.current={id:historyId,files:{starter_files:copy(q.starter_files),dependencies:copy(q.dependencies),junit:copy(q.junit)}};
+ }
  const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[],requested?:string)=>JavaFile,limit:number)=>
   <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p>
    <JavaFileWorkspace scope={semanticAssessment?{kind:'assessments',id:semanticAssessment,question:q.id}:undefined} language={lang} readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)}
+    history={makeCodeHistory('question',historyContext?userId:undefined,[historyContext??'temporary',String(q.id??''),lang,kind],
+     {files:historyBase.current?.files[kind]??[]},'恢复本次打开题目时这一组的文件',kind!=='starter_files')}
     allowRename allowEmpty limit={limit} active={sourceGroup===kind&&panel===(kind==='starter_files'?'student':'judge')} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)}
     addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'文件名'}
     createFile={lang==='java'?createFile:(files,requested)=>{

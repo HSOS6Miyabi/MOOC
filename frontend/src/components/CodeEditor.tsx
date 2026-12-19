@@ -1,7 +1,9 @@
 import type {EditorSession} from '../lib/editorSession';
 import {EditorActions,type EditorCommands} from './EditorActions';
+import CodeHistoryControls from './CodeHistoryControls';
+import type {CodeHistoryConfig} from '../lib/codeHistory';
 import type {RefObject} from 'react';
-import {lazy,memo,Suspense,useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 
 const Desktop=lazy(()=>import('./DesktopCodeEditor'));
 const Mobile=lazy(()=>import('./MobileCodeEditor'));
@@ -12,7 +14,7 @@ const subscribe=(change:()=>void)=>{const query=mobileMedia();query.addEventList
 const snapshot=()=>mobileMedia().matches;
 
 export type CodeEditorProps={
- positions?:Map<string,number>;semantic?:EditorSession;filename?:string;
+ positions?:Map<string,number>;semantic?:EditorSession;filename?:string;history?:CodeHistoryConfig;
  value:string;
  onChange:(value:string)=>void;
  readOnly?:boolean;
@@ -48,7 +50,7 @@ function cancelsUnusedHistoryKey(event:React.KeyboardEvent){
   event.preventDefault();
  }
 }
-export default memo(function CodeEditor({positions,semantic,filename,value,onChange,readOnly=false,height,fitHeight,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
+export default memo(function CodeEditor({positions,semantic,filename,history,value,onChange,readOnly=false,height,fitHeight,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
  const mobile=useSyncExternalStore(subscribe,snapshot,()=>false);
  const [visible,setVisible]=useState(false);
  const commands=useRef<EditorCommands|null>(null);
@@ -70,7 +72,11 @@ export default memo(function CodeEditor({positions,semantic,filename,value,onCha
   return()=>observer.disconnect();
  },[visible]);
  const Engine=mobile?Mobile:Desktop;
+ const historyName=filename??'代码片段.txt';
+ const historyValue=useMemo(()=>({files:[{name:historyName,content:value}]}),[historyName,value]);
  return <div ref={host} className="shared-code-editor" onKeyDownCapture={capturesHistoryKey} onKeyDown={cancelsUnusedHistoryKey} role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
+  {history&&<div className="single-editor-history"><CodeHistoryControls config={history} value={historyValue} disabled={readOnly}
+   validate={next=>next.files.length===1&&next.files[0].name===historyName} apply={next=>{if(!readOnly)emit(next.files[0].content);}}/></div>}
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>
    <EditorActions commands={commands} readOnly={readOnly} documentKey={documentKey}><Engine positions={positions} semantic={semantic} filename={filename} commands={commands} documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} fitHeight={fitHeight} label={label} language={language}/></EditorActions>
   </Suspense>:<div className="code-loading" style={{height:editorHeight}}><button type="button" className="secondary" onClick={()=>setVisible(true)}>加载代码编辑器</button></div>}

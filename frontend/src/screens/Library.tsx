@@ -271,7 +271,8 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
    </details>
   </section>
   <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy} externalImages={selected.kind==='course'}
-   invalidId={invalidBlock} attachments={attachments} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}/>
+   invalidId={invalidBlock} attachments={attachments} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}
+    historyScope={{collectionId:selected.id,itemId:draft.id,resetBlocks:originalDraft.current?.blocks??undefined}}/>
   <div className="course-author-save" ref={courseSaveRef}>
    {error&&<div className="course-author-error" role="alert">{error}</div>}
    <div className="course-author-save-main">

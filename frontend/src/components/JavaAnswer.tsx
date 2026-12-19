@@ -1,7 +1,9 @@
 import {languageOf,runtimes,template} from './programming';
 import JavaWindow from './JavaWindow';
 import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
-import {memo,useCallback,useEffect,useId,useRef,useState} from 'react';
+import {memo,useCallback,useContext,useEffect,useId,useRef,useState} from 'react';
+import {CurrentAvatarContext} from './UserAvatar';
+import {makeCodeHistory} from '../lib/codeHistory';
 import {Check,Clock3,LoaderCircle,Play,TriangleAlert,Upload,X} from 'lucide-react';
 import JavaFileWorkspace,{type JavaFile} from './JavaFileWorkspace';
 import {ApiError,request} from '../lib/api';
@@ -20,6 +22,7 @@ const historyTime=(value?:string)=>{
  return Number.isFinite(parsed.valueOf())?parsed:null;
 };
 export default memo(function JavaAnswer({navigationView,attemptId,semanticEnabled=false,trialRevision,question,value,onChange,readOnly=false,allowImport=true,allowRun=true,exam=false}:{navigationView?:{selected:string;positions:Map<string,number>};attemptId:string;semanticEnabled?:boolean;trialRevision?:number;question:any;value:any;onChange:(questionId:string,value:{files:JavaFile[]})=>void;readOnly?:boolean;allowImport?:boolean;allowRun?:boolean;exam?:boolean}){
+ const {userId}=useContext(CurrentAvatarContext);
  const [runProgress,setRunProgress]=useState<JudgeProgress|null>(null);
  const [runFailure,setRunFailure]=useState(false),[feedbackDismissed,setFeedbackDismissed]=useState(false);
  const [editorInitiated,setEditorInitiated]=useState(false);
@@ -41,7 +44,11 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  const trialJUnit=trialRevision!==undefined&&question.judge_mode==='junit';
  const lang=languageOf(question),runtime=runtimes[lang];
  const fallback=[template(lang,question.entrypoint||runtime.entry)];
- const files:JavaFile[]=value?.files?.length?value.files:readOnly?[]:question.starter_files?.length?question.starter_files:fallback;
+ const starter:JavaFile[]=question.starter_files?.length?question.starter_files:fallback;
+ const files:JavaFile[]=value?.files?.length?value.files:readOnly?[]:starter;
+ const history=makeCodeHistory(trialRevision===undefined?'attempt':'trial',userId,
+  [attemptId,String(question.id??''),lang,...(trialRevision===undefined?[]:[String(trialRevision)])],{files:starter},
+  question.starter_files?.length?'恢复题目提供的初始文件':'恢复这道题的默认代码模板',exam);
  const [importRevision,setImportRevision]=useState(0),[stdin,setStdin]=useState(''),[job,setJob]=useState<string|null>(null),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [expectedSample,setExpectedSample]=useState<string|null>(null),[importing,setImporting]=useState(false),[jobRetry,setJobRetry]=useState(0),[statusUnavailable,setStatusUnavailable]=useState(false);
  const importRequest=useRef<AbortController|null>(null);
@@ -131,7 +138,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
   <span className="run-result-history" title="历史结果未与当前源码核对。">上次运行{timestamp&&<> · <time dateTime={historical.updatedAt}>{timestamp.toLocaleString([],{dateStyle:'short',timeStyle:'short'})}</time></>}</span>
   {sourceSnapshot(files)!==historical.source&&<span className="run-result-dirty" title="打开上次运行结果后，当前源码发生了修改。">代码已修改</span>}
  </span>;
- return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 {runtime.ext} / ZIP<input type="file" multiple accept={runtime.ext+',.zip'} disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
+ return <div className="java-answer"><JavaFileWorkspace navigationView={navigationView} history={history} historyDisabled={busy||importing} scope={semanticEnabled?{kind:trialRevision===undefined?'attempts':'assessments',id:attemptId,question:question.id}:undefined} language={lang} key={importRevision} files={files} onChange={updateFiles} readOnly={readOnly} toolbarActions={!readOnly?toolbarRun:undefined} editorFeedback={!readOnly?feedback:undefined} editorFeedbackRequireVisible={!editorInitiated} extraActions={allowImport?<label className="file-button"><Upload size={15}/>导入 {runtime.ext} / ZIP<input type="file" multiple accept={runtime.ext+',.zip'} disabled={busy||importing} onChange={e=>{const selected=Array.from(e.currentTarget.files||[]);e.currentTarget.value='';void importFiles(selected);}}/></label>:undefined}/>
  {!readOnly&&<>{!allowRun&&<p className="muted">本题暂不支持在线运行。</p>}{!trialJUnit&&<label>运行输入<textarea rows={3} value={stdin} onChange={e=>setStdin(e.target.value)} placeholder="输入公开样例或自己的调试数据"/></label>}<div className="section-actions"><span className="muted">{exam?'提交后统一评分。':question.judge_mode==='junit'?'提交后通过教师提供的 JUnit 测试判分。':'提交后通过教师提供的测试用例判分。'}</span><button type="button" className="java-primary-run" aria-label={runLabel} title={runLabel+(phaseLabel?' · '+phaseLabel:'')}
   aria-busy={busy||!!job} data-compact-label={!job&&!busy||undefined} disabled={disabledRun} onClick={()=>void run()}>
   <Icon size={15} aria-hidden="true"/><span className="java-run-label">{runLabel}</span>

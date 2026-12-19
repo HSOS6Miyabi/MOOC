@@ -4,6 +4,8 @@ import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor,{type CodeEditorProps} from './CodeEditor';
 import ThemeQuickSwitch from './ThemeQuickSwitch';
 import EditorPreferencesButton from './EditorPreferencesButton';
+import CodeHistoryControls from './CodeHistoryControls';
+import type {CodeHistoryConfig,HistorySnapshot} from '../lib/codeHistory';
 import {ErrorMessage} from './ui';
 import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMode';
 
@@ -11,6 +13,8 @@ export type JavaFile={name:string;content:string;language?:string};
 import {EditorSession,type EditorScope} from '../lib/editorSession';
 type Props={
  navigationView?:{selected:string;positions:Map<string,number>};
+ history?:CodeHistoryConfig;
+ historyDisabled?:boolean;
  courseFiles?:{editorLanguage:(file:JavaFile)=>NonNullable<CodeEditorProps['language']>;defaultExtension:string};
  scope?:EditorScope;
  language?:Language;
@@ -42,7 +46,7 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
+export default memo(function JavaFileWorkspace({navigationView,history,historyDisabled=false,courseFiles,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
@@ -84,6 +88,20 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
   return a===b||!!courseFiles&&(a.startsWith(b+'/')||b.startsWith(a+'/'));
  };
  const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;
+ const groupReadOnly=localReadOnly||!active||historyDisabled||remote?.role==='connecting'||!!scope&&!remote||files.some(item=>remote?.state(item.name)?.conflict);
+ function canRestore(next:HistorySnapshot){
+  return (allowEmpty||next.files.length>0)&&next.files.length<=limit&&
+   next.files.every((item,i)=>validName(item.name,courseFiles?'':nameExtension)&&
+    !next.files.slice(0,i).some(prev=>conflicts(prev.name,item.name)));
+ }
+ function restoreFiles(next:HistorySnapshot){
+  if(groupReadOnly||!canRestore(next))return;
+  const selectedName=file?.name;
+  const named=next.files.findIndex(item=>item.name===selectedName);
+  const entry=next.files.findIndex(item=>item.name===next.entrypoint);
+  setSelected(named>=0?named:Math.max(0,entry));setPrompt(null);setError('');setRemoved([]);
+  onChange(next.files.slice());
+ }
  const publicType=syntaxLanguage==='java'&&file?.content.match(/^\s*public\s+(?:(?:abstract|final|sealed|strictfp|non-sealed)\s+)*(?:class|interface|enum|record)\s+([\p{L}_$][\p{L}\p{N}_$]*)/mu)?.[1];
  const suggestedName=publicType&&file.name.slice(0,file.name.lastIndexOf('/')+1)+publicType+'.java';
  // Paths are editable; don't use a tab index or filename as the editor model identity.
@@ -187,7 +205,7 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
    if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.theme-quick-switch select,[data-editor-preferences] dialog[open]'))||hasEditorPopup(workspace.current))return;
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.theme-quick-switch select,[data-editor-preferences] dialog[open],[data-code-history] dialog[open]'))||hasEditorPopup(workspace.current))return;
    // Monaco can consume even a bare Escape. Give the editor the complete key event
    // before exiting, but never exit for the same stroke that closes an open popup.
    const root=workspace.current;
@@ -212,15 +230,17 @@ export default memo(function JavaFileWorkspace({navigationView,courseFiles,scope
      aria-haspopup="dialog" aria-expanded={prompt?.kind==='new'} aria-controls={prompt?.kind==='new'?promptId:undefined}
      disabled={files.length>=limit} onClick={add}><Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{addLabel}</span></button>}
    </div>}
-   {active&&file&&<div className="java-toolbar-actions">
-    {!localReadOnly&&toolbarActions}
-    <ThemeQuickSwitch location="editor"/>
+   {active&&(file||history&&!groupReadOnly)&&<div className="java-toolbar-actions">
+    {!localReadOnly&&file&&toolbarActions}
+    {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
+     apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
+    {file&&<><ThemeQuickSwitch location="editor"/>
     <EditorPreferencesButton/>
     <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
      <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
-    </button>
+    </button></>}
    </div>}
   </div>}
   {!localReadOnly&&active&&prompt&&<div ref={namePanel} id={promptId} className="java-name-prompt" role="dialog"

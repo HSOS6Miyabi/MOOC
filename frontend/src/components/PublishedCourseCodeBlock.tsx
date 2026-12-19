@@ -2,10 +2,10 @@ import {lazy,Suspense,useMemo,useState} from 'react';
 import type {JavaFile} from './JavaFileWorkspace';
 import {runtimes,type Language} from './programming';
 import type {CodeEditorProps} from './CodeEditor';
-import ConfirmationDialog from './ConfirmationDialog';
+import {makeCodeHistory} from '../lib/codeHistory';
 import {
  courseCodeDraftKey,courseCodeModelKey,maxCourseDraftFiles,readCourseCodeDraft,
- sameCourseCodeFiles,saveCourseCodeDraft,type CourseCodeIdentity,
+ saveCourseCodeDraft,type CourseCodeIdentity,
 } from '../lib/courseReaderDraft';
 
 const JavaFileWorkspace=lazy(()=>import('./JavaFileWorkspace'));
@@ -42,37 +42,26 @@ function LocalWorkspace({identity,original,language,title,entrypoint}:LocalWorks
   try{return {files:readCourseCodeDraft(window.localStorage,storageKey)??original.slice(),error:''};}
   catch{return {files:original.slice(),error:'无法读取本地草稿。仍可编辑，但请不要依赖此浏览器的存储。'};}
  });
- const [files,setFiles]=useState(initial.files),[notice,setNotice]=useState(''),[error,setError]=useState(initial.error);
- const [resetOpen,setResetOpen]=useState(false),[generation,changeGeneration]=useState(0);
- const navigationView=useMemo(()=>({selected:entrypoint&&original.some(file=>file.name===entrypoint)?entrypoint:original[0]?.name??'',positions:new Map<string,number>()}),[generation]);
+ const [files,setFiles]=useState(initial.files),[error,setError]=useState(initial.error);
+ const history={...makeCodeHistory('reader',storageKey?identity.userId:null,
+  [identity.courseId,String(identity.contentRevision),identity.blockId],
+  {files:original,entrypoint:entrypoint&&original.some(file=>file.name===entrypoint)?entrypoint:undefined},'恢复教师发布时的所有文件与代码'),
+  resetActionLabel:'恢复原始代码',resetConfirmLabel:'恢复原样'};
+ const navigationView=useMemo(()=>({selected:entrypoint&&original.some(file=>file.name===entrypoint)?entrypoint:original[0]?.name??'',positions:new Map<string,number>()}),[entrypoint,original]);
  function update(next:JavaFile[]){
-  setFiles(next);setNotice('');
+  setFiles(next);
   if(!storageKey)return;
   try{saveCourseCodeDraft(window.localStorage,storageKey,next,original);setError('');}
   catch{setError('未能保存到此浏览器。编辑仍保留在当前页面。');}
  }
- function reset(){
-  setResetOpen(false);setFiles(original.slice());changeGeneration(n=>n+1);
-  if(storageKey){
-   try{window.localStorage.removeItem(storageKey);setError('');}
-   catch{setError('已恢复当前页面的原始代码，但无法删除旧本地草稿。刷新后旧草稿可能重新出现。');}
-  }
-  setNotice('已恢复发布时的文件与代码。');
- }
  return <>
   <div className="published-code-toolbar">
    <p className="muted">{storageKey?'编辑只保存在当前浏览器，不会提交给教师。':'未登录或无可用修订号。本次编辑只保留在当前页面。'} 当前练习不提供运行环境。</p>
-   <button type="button" className="secondary" disabled={sameCourseCodeFiles(files,original)}
-    onClick={()=>setResetOpen(true)}>恢复原始代码</button>
   </div>
   {error&&<p role="alert">{error}</p>}
-  {notice&&<p role="status">{notice}</p>}
   <Suspense fallback={<p role="status">正在加载代码编辑器…</p>}>
-   <JavaFileWorkspace key={generation} navigationView={navigationView} files={files} onChange={update} courseFiles={courseFiles} language={defaultLanguage??'java'}
+   <JavaFileWorkspace navigationView={navigationView} files={files} onChange={update} history={history} courseFiles={courseFiles} language={defaultLanguage??'java'}
     limit={maxCourseDraftFiles} editorLabel={title+'代码编辑器'}/>
   </Suspense>
-  {resetOpen&&<ConfirmationDialog title="恢复原始代码" confirmLabel="恢复原样" onCancel={()=>setResetOpen(false)} onConfirm={reset}>
-   <p>只丢弃这个代码块的本地修改，恢复教师发布时的所有文件。</p>
-  </ConfirmationDialog>}
  </>;
 }
