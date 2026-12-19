@@ -66,6 +66,9 @@ function useCourseSaveClearance(editing:boolean){
 }
 export default function Library({initialCollection,onReturn,routeCollectionId,onRouteCollection}:{initialCollection?:Collection;onReturn?:()=>void;routeCollectionId?:string;onRouteCollection?:(id?:string)=>void}={}){
  const [collections,setCollections]=useState<Collection[]>([]),[selected,setSelected]=useState<Collection|null>(initialCollection??null),[items,setItems]=useState<Course[]>([]),[draft,setDraft]=useState<AuthorDraft|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[draftSavedAt,setDraftSavedAt]=useState(''),[trash,setTrash]=useState(!!initialCollection?.deleted),[settings,setSettings]=useState(false),[newCollection,setNewCollection]=useState(false),[form,setForm]=useState({name:'',description:'',kind:'course'});
+ const singleBlock=draft?.blocks?.length===1?draft.blocks[0]:undefined;
+ // Match the server's legacy learning bridge without altering either saved threshold.
+ const usesVideoCompletion=singleBlock?.kind==='video'&&!!singleBlock.asset_id&&!singleBlock.url?.trim();
  const {userId}=useContext(CurrentAvatarContext),navigation=useContext(NavigationGuardContext);
  const courseSaveRef=useCourseSaveClearance(!!draft);
  const [invalidBlock,setInvalidBlock]=useState<string>();
@@ -263,10 +266,11 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
    <details className="course-author-conditions">
     <summary>简介与完成条件</summary>
     <PlainTextArea label="简介（可选）" rows={2} disabled={busy} value={draft.description??''} onChange={e=>setDraft({...draft,description:e.currentTarget.value})}/>
+    <p className="muted" role="status">{usesVideoCompletion?'达到有效观看比例即可完成。':'按有效阅读时长计，学生需要点击“确认完成”。仅单个上传视频可用观看比例。'}</p>
     <div className="course-author-condition-fields">
-     <label>最低阅读秒数<input type="number" min={0} max={86400} step={1} disabled={busy} value={draft.reading_seconds??60} onChange={e=>setDraft({...draft,reading_seconds:Math.max(0,Math.min(86400,Math.trunc(Number(e.currentTarget.value))))})}/></label>
-     {(draft.blocks??[]).some(b=>b.kind==='video')&&<label>完成观看比例（%）<input type="number" min={0} max={100} step={1} disabled={busy}
-      value={Math.round((draft.completion_ratio??0.9)*100)} onChange={e=>setDraft({...draft,completion_ratio:Math.max(0,Math.min(100,Number(e.currentTarget.value)))/100})}/></label>}
+     {usesVideoCompletion?<label>完成观看比例（%）<input type="number" min={0} max={100} step={1} disabled={busy}
+      value={Math.round((draft.completion_ratio??0.9)*100)} onChange={e=>setDraft({...draft,completion_ratio:Math.max(0,Math.min(100,Number(e.currentTarget.value)))/100})}/></label>:
+     <label>最低阅读秒数<input type="number" min={0} max={86400} step={1} disabled={busy} value={draft.reading_seconds??60} onChange={e=>setDraft({...draft,reading_seconds:Math.max(0,Math.min(86400,Math.trunc(Number(e.currentTarget.value))))})}/></label>}
     </div>
    </details>
   </section>
