@@ -307,9 +307,18 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
     ))
 }
 
+#[derive(Clone, Copy, Deserialize)]
+struct AccessEventOptions {
+    #[serde(default)]
+    permissions: bool,
+    #[serde(default)]
+    site: bool,
+}
+
 async fn access_events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    Query(options): Query<AccessEventOptions>,
 ) -> Result<(
     HeaderMap,
     Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>,
@@ -324,10 +333,13 @@ async fn access_events(
     // cannot fall in the gap between the database read and the subscription.
     let signals = app.job_events.subscribe_access(user.id);
     signals.ensure_connected()?;
-    let site_signals = app
-        .job_events
-        .subscribe_site(user.id, user.platform_role == "admin");
-    site_signals.ensure_connected()?;
+    let site_signals = options.site.then(|| {
+        app.job_events
+            .subscribe_site(user.id, user.platform_role == "admin")
+    });
+    if let Some(site) = site_signals.as_ref() {
+        site.ensure_connected()?;
+    }
     let updates = stream::unfold(
         (
             app,
@@ -336,16 +348,18 @@ async fn access_events(
             signals,
             site_signals,
             None::<chrono::DateTime<chrono::Utc>>,
+            None::<Option<Uuid>>,
             true,
             false,
         ),
-        |(
+        move |(
             app,
             headers,
             user_id,
             mut signals,
             mut site_signals,
             mut deadline,
+            mut previous,
             initial,
             finished,
         )| async move {
@@ -368,7 +382,12 @@ async fn access_events(
                                 std::future::pending::<()>().await;
                             }
                         } => Ok(Wake::Access),
-                        result = site_signals.changed() => result.map(Wake::Site),
+                        result = async {
+                            match site_signals.as_mut() {
+                                Some(site) => site.changed().await,
+                                None => std::future::pending().await,
+                            }
+                        } => result.map(Wake::Site),
                     };
                     // A lost listener can miss a committed change. Close the stream
                     // so the client reconnects and receives an authoritative snapshot.
@@ -384,8 +403,14 @@ async fn access_events(
                             let at =
                                 crate::job_events::access_deadline(&app, &headers, user_id).await?;
                             deadline = at;
+                            let changed = previous != Some(exam);
+                            previous = Some(exam);
+                            if !changed && !options.permissions {
+                                return Ok(None);
+                            }
+                            let kind = if changed { "access" } else { "permissions" };
                             Ok::<_, crate::domain::Error>(Some(
-                            Event::default().event("access").data(
+                            Event::default().event(kind).data(
                                 json!({
                                     "access_mode": if exam.is_some() { "exam" } else { "normal" },
                                     "required_exam_id": exam,
@@ -453,6 +478,7 @@ async fn access_events(
                         signals,
                         site_signals,
                         deadline,
+                        previous,
                         false,
                         finished,
                     ),

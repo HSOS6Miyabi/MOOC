@@ -33,18 +33,20 @@ export function subscribeAccessEvents(onAccess:(data:string,reconnected:boolean)
     retry=undefined;
     if(stopped||source||suspended||navigator.onLine===false)return;
     let current:EventSource;
-    try{current=new EventSource('/api/v1/access-events');}
+    try{current=new EventSource('/api/v1/access-events?permissions=true&site=true');}
     catch{reconnect();return;}
     source=current;
     let first=true;
     handshake=window.setTimeout(()=>{if(source===current)reconnect();},12000);
-    current.addEventListener('access',event=>{
+    const apply=(event:Event)=>{
       if(source!==current||stopped)return;
       window.clearTimeout(handshake);handshake=undefined;
       failures=0;notifiedDisconnected=false;
       const reconnected=first&&seenSnapshot;first=false;seenSnapshot=true;
       onAccess((event as MessageEvent<string>).data,reconnected);
-    });
+    };
+    current.addEventListener('access',apply);
+    current.addEventListener('permissions',apply);
     current.addEventListener('site',event=>{
       if(source!==current||stopped)return;
       try{

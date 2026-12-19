@@ -17,7 +17,7 @@ async def access_events(stream):
         if size>ACCESS_BUDGET:raise AccessClosed("oversized access event")
         line=chunk.rstrip(b"\r\n")
         if not line:
-            if data and event in (b"access",b"session"):yield event
+            if data and event in (b"access",b"permissions",b"session"):yield event
             event=None;data=False;size=0
         elif line.startswith(b":"):
             if event is None and not data:size=0
@@ -41,7 +41,7 @@ class Gateway:
     self.sessions={};self.cleanup_jobs=set();self.auth=auth or self.check;self.worker_urls=workers or [s.rstrip("/") for s in os.environ["LSP_WORKERS"].split(",")]
     self.resume_ttl=TTL if resume_ttl is None else resume_ttl;self.stopping=False
     self.access_url=access_url if access_url is not None else (
-      os.environ["SMARTCOURSE_INTERNAL_API"].rstrip("/")+"/api/v1/access-events" if auth is None else None)
+      os.environ["SMARTCOURSE_INTERNAL_API"].rstrip("/")+"/api/v1/access-events?permissions=true" if auth is None else None)
     self.worker_secret=os.environ["LSP_WORKER_SECRET"];self.origins=set(os.environ["LSP_ORIGINS"].split(","))
     self.static_diagnostics=os.getenv("LSP_STATIC_DIAGNOSTICS","0")=="1"
     if len(self.worker_secret)<32 or not self.origins:raise ValueError("Missing gateway settings")

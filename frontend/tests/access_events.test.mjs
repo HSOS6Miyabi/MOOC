@@ -24,7 +24,7 @@ test('access SSE reconciles with events and frees every timer/listener', () => {
     const snapshots=[],topics=[],reconnects=[];let ended=0;
     const stop=subscribeAccessEvents((raw,reconnected)=>{snapshots.push(JSON.parse(raw));reconnects.push(reconnected);},()=>ended++,undefined,topic=>topics.push(topic));
     assert.equal(connections.length,1);
-    assert.equal(connections[0].url,'/api/v1/access-events');
+    assert.equal(connections[0].url,'/api/v1/access-events?permissions=true&site=true');
     connections[0].access({access_mode:'normal'});
     connections[0].dispatchEvent(new MessageEvent('site',{data:'{"topic":"admin_knowledge"}'}));
     connections[0].dispatchEvent(new MessageEvent('site',{data:'{"topic":"unregistered"}'}));
