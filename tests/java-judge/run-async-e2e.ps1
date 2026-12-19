@@ -93,6 +93,35 @@ if ($badPublicResult.result.stderr -or (($publicDiagnostics | ConvertTo-Json -De
 }
 $report.checks['public_compile_diagnostics_owned_and_redacted'] = 'ok'
 
+# Model a pre-upgrade job record in the same disposable CI PostgreSQL service.
+if (-not ([Uri]$ApiRoot).IsLoopback -or -not ([Uri]$env:DATABASE_URL).IsLoopback) { throw 'Legacy result fixture requires loopback API and DB' }
+$legacyJob = [Guid]::NewGuid().ToString()
+$fixtureAttempt = ([Guid]$attempt).ToString()
+$sqlLegacy = @"
+INSERT INTO jobs(id,kind,status,owner_id,class_id,payload,result,error,log)
+SELECT '$legacyJob','java_run','completed',t.user_id,a.class_id,
+       jsonb_build_object('attempt_id',t.id::text,'question_id','q-pass'),
+       '{"status":"compile_error","stdout":"LEGACY_PRIVATE_SENTINEL","stderr":"/var/lib/hidden/expected","window_png":"fixture"}',
+       'LEGACY_PRIVATE_SENTINEL','LEGACY_PRIVATE_SENTINEL'
+FROM attempts t JOIN assessments a ON a.id=t.assessment_id
+WHERE t.id='$fixtureAttempt';
+"@
+$sqlLegacy | psql $env:DATABASE_URL -X -q -v ON_ERROR_STOP=1
+if ($LASTEXITCODE -ne 0) { throw 'Could not install loopback-only legacy fixture' }
+$legacyRead = Invoke-Api GET "/attempts/$attempt/jobs/$legacyJob" $studentCookie
+Require-Status $legacyRead 200 'historical_public_run_read'
+if ($legacyRead.Json.result.output_unavailable -ne $true -or $legacyRead.Text -match 'LEGACY_PRIVATE_SENTINEL|/var/lib/hidden|window_png') {
+    throw 'archived attempt-run endpoint exposed old private output'
+}
+$legacyGenericRead = Invoke-Api GET "/jobs/$legacyJob" $studentCookie
+if ($legacyGenericRead.Status -eq 200) {
+    if ($legacyGenericRead.Json.result.output_unavailable -ne $true -or $legacyGenericRead.Text -match 'LEGACY_PRIVATE_SENTINEL|/var/lib/hidden|window_png') {
+        throw 'generic student task endpoint exposed old private output'
+    }
+} elseif ($legacyGenericRead.Status -ne 403) { throw 'unexpected authorization result on archived generic task' }
+$report.checks['historic_raw_outputs_are_not_reopened'] = 'ok'
+
+
 $teacherAssessment = Invoke-Api GET "/assessments/$assessment" $adminCookie
 Require-Status $teacherAssessment 200 'teacher_trial_assessment'
 $teacherCompile = Invoke-Api POST "/assessments/$assessment/trial" $adminCookie @{
