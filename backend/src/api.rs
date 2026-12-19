@@ -399,6 +399,20 @@ async fn access_events(
                                 SiteSignal::AdminAlerts => return Ok(None),
                                 SiteSignal::Branding => "branding",
                                 SiteSignal::Features => "features",
+                                SiteSignal::Encoders => "encoders",
+                                SiteSignal::AdminScheduler
+                                    if identity.user.platform_role == "admin" =>
+                                {
+                                    "admin_scheduler"
+                                }
+                                SiteSignal::AdminKnowledge
+                                    if identity.user.platform_role == "admin" =>
+                                {
+                                    "admin_knowledge"
+                                }
+                                SiteSignal::AdminScheduler | SiteSignal::AdminKnowledge => {
+                                    return Ok(None);
+                                }
                             };
                             Ok(Some(
                                 Event::default()
