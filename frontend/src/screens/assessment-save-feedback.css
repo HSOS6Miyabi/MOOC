@@ -1,0 +1,7 @@
+.editor-actions>.assessment-save-error{
+ box-sizing:border-box;flex:0 0 100%;min-width:0;margin:0;padding:.45rem .65rem;
+ max-block-size:clamp(3rem,24dvh,8rem);overflow:auto;overflow-wrap:anywhere;
+ border-inline-start:3px solid currentColor;border-radius:6px;
+ color:#8f261d;background:#fff4f1;font-size:.875rem;line-height:1.45;
+}
+:root[data-theme=dark] .editor-actions>.assessment-save-error{color:#ffd6cc;background:#4b2527}
