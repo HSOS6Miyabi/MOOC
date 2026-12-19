@@ -2,10 +2,11 @@
 export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void) {
   if(typeof EventSource==='undefined')return ()=>{};
   const delays=[350,1000,2500,5000,8000];
-  let source:EventSource|undefined,retry:number|undefined;
+  let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
   let failures=0,stopped=false,suspended=false;
   const drop=()=>{
     window.clearTimeout(retry);retry=undefined;
+    window.clearTimeout(handshake);handshake=undefined;
     source?.close();source=undefined;
   };
   const stop=()=>{
@@ -29,8 +30,10 @@ export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:
     try{current=new EventSource('/api/v1/access-events');}
     catch{reconnect();return;}
     source=current;
+    handshake=window.setTimeout(()=>{if(source===current)reconnect();},12000);
     current.addEventListener('access',event=>{
       if(source!==current||stopped)return;
+      window.clearTimeout(handshake);handshake=undefined;
       failures=0;
       onAccess((event as MessageEvent<string>).data);
     });
