@@ -1,0 +1,28 @@
+.markdown-image-modal.modal{margin:auto;width:min(540px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);border:0}
+.markdown-image-modal .markdown-image-form.dialog{box-sizing:border-box;display:grid;gap:15px;width:100%;max-width:none;min-width:0;padding:clamp(15px,4vw,25px)}
+.markdown-image-header{height:auto;min-height:0;border:0;color:inherit;display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:start;gap:8px}
+.markdown-image-header h2{padding:0;margin:0 0 5px;color:inherit;font-size:1.2rem}
+.markdown-image-header p{margin:0;font-size:.875rem;line-height:1.5}
+.markdown-image-header button.icon{width:44px;height:44px;padding:0;display:grid;place-items:center}
+.markdown-image-fields{min-inline-size:0;display:grid;gap:11px;border:0;margin:0;padding:0}
+.markdown-image-fields label{display:block;margin:0;min-width:0;font-size:.9rem}
+.markdown-image-fields label small{font-weight:normal;opacity:.82}
+.markdown-image-fields label input{box-sizing:border-box;display:block;width:100%;min-width:0;margin:5px 0 0}
+.markdown-image-select-file{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:10px}\n.markdown-image-select-file input[hidden]{display:none}\n.markdown-image-select-file button{min-height:44px}\n.markdown-image-filename{display:block;overflow-wrap:anywhere}
+.markdown-image-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.markdown-image-sources button[aria-pressed=true]{outline:2px solid #006bc7;outline-offset:-2px;background:#e3efff;color:#134782}
+.markdown-image-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.markdown-image-actions button,.markdown-image-sources button{min-height:44px}
+.markdown-image-form button:focus-visible,.markdown-image-form input:focus-visible,.markdown-insert-image:focus-visible{outline:2px solid #0082d9;outline-offset:-2px}
+.markdown-editor .markdown-insert-image{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:38px;padding:5px 8px;white-space:nowrap;font-size:.8rem}
+.markdown-image-progress{display:grid;gap:5px;font-size:.875rem}
+.markdown-image-progress-track{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.markdown-image-progress-track progress{width:100%;accent-color:#1479cd}
+.markdown-image-error{margin:0;padding:8px 10px;border-radius:7px;color:#a11824;background:#fff0f1;font-size:.875rem;overflow-wrap:anywhere}
+.markdown-image-cancelled,.markdown-image-notice{margin:0;font-size:.875rem}
+.markdown-image-notice{padding:7px 12px}
+:root[data-theme=dark] .markdown-image-modal .markdown-image-form.dialog{background:#17253b;color:#e6eefb}
+:root[data-theme=dark] .markdown-image-modal .markdown-image-fields input{background:#102034;color:#e6eefb;border-color:#687b95}
+:root[data-theme=dark] .markdown-image-modal .markdown-image-sources button[aria-pressed=true]{background:#204372;color:#e6eefb;outline-color:#79bafa}
+:root[data-theme=dark] .markdown-image-error{background:#4c2632;color:#ffd1d6}
+@media(max-width:480px){.markdown-editor .markdown-insert-image{min-height:44px}}

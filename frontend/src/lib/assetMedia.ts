@@ -1,3 +1,5 @@
+import {markdownImageUrl} from './markdownImageUrl.ts';
+
 /** Same-origin asset links remain stable; a proxy retry covers CORS or expired S3 links. */
 export function proxyAssetUrl(source:string):string|null {
  try{
@@ -10,11 +12,16 @@ export function retryAssetMedia(element:HTMLImageElement|HTMLVideoElement|HTMLTr
  const source=element.getAttribute('src')||'',proxy=proxyAssetUrl(source);
  if(proxy)element.src=proxy;
 }
-export function assetHtml(html:string):string {
+export function assetHtml(html:string,externalImages=false):string {
  const template=document.createElement('template');template.innerHTML=html;
  for(const image of template.content.querySelectorAll('img')){
   const source=image.getAttribute('src')||'';
-  if(proxyAssetUrl(source))image.crossOrigin='anonymous';
+  const safe=markdownImageUrl(source,externalImages);
+  image.removeAttribute('srcset');
+  if(!safe){image.removeAttribute('src');continue;}
+  if(proxyAssetUrl(safe))image.crossOrigin='anonymous';
+  else image.referrerPolicy='no-referrer';
+  image.src=safe;
  }
  return template.innerHTML;
 }
