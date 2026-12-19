@@ -342,11 +342,11 @@ impl Hub {
         });
     }
 
-    pub(crate) async fn start(&self, db: PgPool) -> sqlx::Result<()> {
+    pub(crate) async fn start(&self, db: PgPool) -> sqlx::Result<tokio::task::JoinHandle<()>> {
         let mut listener = Self::connect(&db).await?;
         self.set_listening(true);
         let hub = self.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             loop {
                 match listener.try_recv().await {
                     Ok(Some(note)) => hub.notify(note.payload()),
@@ -371,7 +371,7 @@ impl Hub {
                 }
             }
         });
-        Ok(())
+        Ok(task)
     }
 }
 

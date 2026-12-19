@@ -139,7 +139,7 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|x| x == "worker") {
         return worker::run(app).await;
     }
-    app.job_events.start(app.db.clone()).await?;
+    let event_listener = app.job_events.start(app.db.clone()).await?;
     tokio::spawn(insights::schedule(app.clone()));
     tokio::spawn(mail::schedule(app.clone()));
     tokio::spawn(security::schedule(app.clone()));
@@ -184,16 +184,26 @@ async fn main() -> anyhow::Result<()> {
         .await
     };
     tokio::pin!(server);
-    tokio::select! {
-        result = &mut server => result?,
+    let result = tokio::select! {
+        result = &mut server => result,
         _ = process::shutdown_signal() => {
+            event_listener.abort();
+            // Wake long-lived SSE responses before waiting for HTTP drain.
+            app.job_events.set_listening(false);
             let _ = stop.send(());
             match tokio::time::timeout(std::time::Duration::from_secs(20), &mut server).await {
-                Ok(result) => result?,
-                Err(_) => tracing::info!("HTTP shutdown grace period completed"),
+                Ok(result) => result,
+                Err(_) => {
+                    tracing::info!("HTTP shutdown grace period completed");
+                    Ok(())
+                }
             }
         }
-    }
+    };
+    event_listener.abort();
+    let _ = event_listener.await;
+    app.job_events.set_listening(false);
+    result?;
     Ok(())
 }
 
