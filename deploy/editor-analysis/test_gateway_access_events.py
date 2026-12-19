@@ -128,14 +128,14 @@ async def run():
             print("PASS no permission GET during more than ten seconds of SSE keepalive comments",flush=True)
 
             control.grants[key_a]=False
-            control.say(key_a[0],"access")
-            control.say(key_b[0],"access")
+            control.say(key_a[0],"permissions")
+            control.say(key_b[0],"permissions")
             await no_access(a)
             await until(lambda: issued in worker.closed and control.calls[key_b]==before[key_b]+1)
             assert len(gate.sessions)==1 and control.calls[key_a]==before[key_a]+1
             await b.send_json({"op":"read","name":FILE})
             assert (await msg(b,"state"))["text"] is None
-            print("PASS an actual access event rechecks the exact scope and retains unrelated authorized peers",flush=True)
+            print("PASS a same-mode permissions event rechecks the exact scope and retains unrelated authorized peers",flush=True)
 
             await update(b)
             await send_ask(b,2)

@@ -141,10 +141,12 @@ async fn main() -> anyhow::Result<()> {
         return worker::run(app).await;
     }
     let event_listener = app.job_events.start(app.db.clone()).await?;
-    tokio::spawn(insights::schedule(app.clone()));
-    tokio::spawn(mail::schedule(app.clone()));
-    tokio::spawn(security::schedule(app.clone()));
-    tokio::spawn(uploads::schedule_workspace_cleanup(app.clone()));
+    let background = [
+        tokio::spawn(insights::schedule(app.clone())),
+        tokio::spawn(mail::schedule(app.clone())),
+        tokio::spawn(security::schedule(app.clone())),
+        tokio::spawn(uploads::schedule_workspace_cleanup(app.clone())),
+    ];
     let router = Router::new()
         .route(
             "/api/v1/health",
@@ -188,6 +190,7 @@ async fn main() -> anyhow::Result<()> {
     let result = tokio::select! {
         result = &mut server => result,
         _ = process::shutdown_signal() => {
+            for task in &background { task.abort(); }
             event_listener.abort();
             // Wake long-lived SSE responses before waiting for HTTP drain.
             app.job_events.set_listening(false);
@@ -203,6 +206,12 @@ async fn main() -> anyhow::Result<()> {
     };
     event_listener.abort();
     let _ = event_listener.await;
+    for task in &background {
+        task.abort();
+    }
+    for task in background {
+        let _ = task.await;
+    }
     app.job_events.set_listening(false);
     result?;
     Ok(())
