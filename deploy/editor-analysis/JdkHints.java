@@ -211,6 +211,195 @@ public final class JdkHints {
    return hits;
  }
 
+ // Supplemental runtime advisories, deliberately narrower than a nullability analysis.
+ // Only resolved instance accesses / arrays with a literal null receiver qualify.
+ // Skip conditional arms unless the controlling boolean is statically known.
+ static final class NullWarnings extends TreePathScanner<Void,Void> {
+   private final Trees trees;
+   private final CompilationUnitTree unit;
+   private final int length;
+   private int remaining;
+
+   NullWarnings(Trees trees,CompilationUnitTree unit,int length,int limit) {
+     this.trees=trees;this.unit=unit;this.length=length;this.remaining=limit;
+   }
+
+   private static TreePath child(TreePath parent,Tree tree) {
+     return tree==null?null:new TreePath(parent,tree);
+   }
+
+   private Boolean knownBoolean(TreePath path,int depth) {
+     if(path==null||depth<=0)return null;
+     Tree tree=path.getLeaf();
+     if(tree instanceof ParenthesizedTree par)
+       return knownBoolean(child(path,par.getExpression()),depth-1);
+     if(tree instanceof LiteralTree literal&&literal.getValue() instanceof Boolean value)return value;
+     if(tree.getKind()==Tree.Kind.IDENTIFIER||tree.getKind()==Tree.Kind.MEMBER_SELECT){
+       if(trees.getElement(path) instanceof VariableElement variable&&variable.getConstantValue() instanceof Boolean value)return value;
+       return null;
+     }
+     if(tree instanceof UnaryTree unary&&tree.getKind()==Tree.Kind.LOGICAL_COMPLEMENT){
+       Boolean operand=knownBoolean(child(path,unary.getExpression()),depth-1);
+       return operand==null?null:!operand;
+     }
+     if(tree instanceof BinaryTree binary&&(tree.getKind()==Tree.Kind.CONDITIONAL_AND||tree.getKind()==Tree.Kind.CONDITIONAL_OR)){
+       Boolean left=knownBoolean(child(path,binary.getLeftOperand()),depth-1);
+       if(left==null)return null;
+       if(tree.getKind()==Tree.Kind.CONDITIONAL_AND&&!left)return false;
+       if(tree.getKind()==Tree.Kind.CONDITIONAL_OR&&left)return true;
+       return knownBoolean(child(path,binary.getRightOperand()),depth-1);
+     }
+     return null;
+   }
+
+   private Tree literalNull(TreePath path){
+     while(path!=null){
+       Tree tree=path.getLeaf();
+       if(tree instanceof ParenthesizedTree par){
+         path=child(path,par.getExpression());
+       }else if(tree instanceof TypeCastTree cast){
+         var type=trees.getTypeMirror(child(path,cast.getType()));
+         if(type==null||!EnumSet.of(TypeKind.DECLARED,TypeKind.ARRAY,TypeKind.TYPEVAR,TypeKind.INTERSECTION).contains(type.getKind()))return null;
+         path=child(path,cast.getExpression());
+       }else return tree.getKind()==Tree.Kind.NULL_LITERAL?tree:null;
+     }
+     return null;
+   }
+
+   private void warn(Tree literal,String message){
+     if(remaining<=0||literal==null)return;
+     SourcePositions positions=trees.getSourcePositions();
+     long start=positions.getStartPosition(unit,literal),end=positions.getEndPosition(unit,literal);
+     if(start>=0&&start<end&&end<=length){
+       System.out.println("2\t"+start+"\t"+end+"\t"+message);
+       remaining--;
+     }
+   }
+
+   private boolean returnsOrThrows(TreePath path,int depth){
+     if(path==null||depth<=0)return false;
+     Tree tree=path.getLeaf();
+     if(tree.getKind()==Tree.Kind.RETURN||tree.getKind()==Tree.Kind.THROW)return true;
+     if(tree instanceof BlockTree block){
+       for(var stmt:block.getStatements()){
+         if(returnsOrThrows(child(path,stmt),depth-1))return true;
+         if(directTransfer(stmt))return false;
+       }
+     }
+     if(tree instanceof IfTree branch){
+       Boolean test=knownBoolean(child(path,branch.getCondition()),32);
+       if(test!=null)return returnsOrThrows(child(path,test?branch.getThenStatement():branch.getElseStatement()),depth-1);
+       return returnsOrThrows(child(path,branch.getThenStatement()),depth-1)
+           &&returnsOrThrows(child(path,branch.getElseStatement()),depth-1);
+     }
+     return false;
+   }
+
+   private static boolean directTransfer(Tree tree){
+     return tree.getKind()==Tree.Kind.BREAK||tree.getKind()==Tree.Kind.CONTINUE||tree.getKind()==Tree.Kind.YIELD;
+   }
+
+   @Override public Void scan(Tree tree,Void unused){
+     return remaining>0?super.scan(tree,unused):null;
+   }
+
+   @Override public Void visitMethodInvocation(MethodInvocationTree node,Void unused){
+     if(node.getMethodSelect() instanceof MemberSelectTree member){
+       TreePath selector=child(getCurrentPath(),member);
+       Tree literal=literalNull(child(selector,member.getExpression()));
+       if(literal!=null){
+         Element resolved=trees.getElement(selector);
+         if(resolved!=null&&resolved.getKind()==ElementKind.METHOD&&!resolved.getModifiers().contains(Modifier.STATIC))
+           warn(literal,"Known null receiver is used for an instance method.");
+       }
+     }
+     return super.visitMethodInvocation(node,unused);
+   }
+
+   @Override public Void visitMemberSelect(MemberSelectTree node,Void unused){
+     TreePath path=getCurrentPath(),receiver=child(path,node.getExpression());
+     Tree literal=literalNull(receiver);
+     if(literal!=null){
+       Element resolved=trees.getElement(path);
+       var type=trees.getTypeMirror(receiver);
+       if(type!=null&&type.getKind()==TypeKind.ARRAY&&node.getIdentifier().contentEquals("length"))
+         warn(literal,"Known null array is used to read its length.");
+       else if(resolved!=null&&resolved.getKind()==ElementKind.FIELD&&!resolved.getModifiers().contains(Modifier.STATIC))
+         warn(literal,"Known null receiver is used for an instance field.");
+     }
+     return super.visitMemberSelect(node,unused);
+   }
+
+   @Override public Void visitArrayAccess(ArrayAccessTree node,Void unused){
+     TreePath receiver=child(getCurrentPath(),node.getExpression());
+     Tree literal=literalNull(receiver);
+     if(literal!=null){
+       var type=trees.getTypeMirror(receiver);
+       if(type!=null&&type.getKind()==TypeKind.ARRAY)warn(literal,"Known null array is indexed.");
+     }
+     return super.visitArrayAccess(node,unused);
+   }
+
+   @Override public Void visitBlock(BlockTree node,Void unused){
+     for(var statement:node.getStatements()){
+       scan(statement,unused);
+       if(remaining<=0||directTransfer(statement)||returnsOrThrows(child(getCurrentPath(),statement),32))break;
+     }
+     return null;
+   }
+
+   @Override public Void visitIf(IfTree node,Void unused){
+     scan(node.getCondition(),unused);
+     Boolean test=knownBoolean(child(getCurrentPath(),node.getCondition()),32);
+     if(test!=null)scan(test?node.getThenStatement():node.getElseStatement(),unused);
+     return null;
+   }
+
+   @Override public Void visitConditionalExpression(ConditionalExpressionTree node,Void unused){
+     scan(node.getCondition(),unused);
+     Boolean test=knownBoolean(child(getCurrentPath(),node.getCondition()),32);
+     if(test!=null)scan(test?node.getTrueExpression():node.getFalseExpression(),unused);
+     return null;
+   }
+
+   @Override public Void visitBinary(BinaryTree node,Void unused){
+     if(node.getKind()!=Tree.Kind.CONDITIONAL_AND&&node.getKind()!=Tree.Kind.CONDITIONAL_OR)
+       return super.visitBinary(node,unused);
+     scan(node.getLeftOperand(),unused);
+     Boolean left=knownBoolean(child(getCurrentPath(),node.getLeftOperand()),32);
+     if(left!=null&&left==(node.getKind()==Tree.Kind.CONDITIONAL_AND))scan(node.getRightOperand(),unused);
+     return null;
+   }
+
+   @Override public Void visitWhileLoop(WhileLoopTree node,Void unused){
+     scan(node.getCondition(),unused);
+     if(Boolean.TRUE.equals(knownBoolean(child(getCurrentPath(),node.getCondition()),32)))scan(node.getStatement(),unused);
+     return null;
+   }
+
+   @Override public Void visitForLoop(ForLoopTree node,Void unused){
+     scan(node.getInitializer(),unused);
+     scan(node.getCondition(),unused);
+     if(node.getCondition()==null||Boolean.TRUE.equals(knownBoolean(child(getCurrentPath(),node.getCondition()),32)))scan(node.getStatement(),unused);
+     return null; // Updates may not run after the body.
+   }
+
+   @Override public Void visitEnhancedForLoop(EnhancedForLoopTree node,Void unused){
+     return scan(node.getExpression(),unused); // Empty iteration does not evaluate the body.
+   }
+
+   @Override public Void visitDoWhileLoop(DoWhileLoopTree node,Void unused){
+     return scan(node.getStatement(),unused); // The test itself may not run after the body.
+   }
+
+   @Override public Void visitSwitch(SwitchTree node,Void unused){return scan(node.getExpression(),unused);}
+   @Override public Void visitSwitchExpression(SwitchExpressionTree node,Void unused){return scan(node.getExpression(),unused);}
+   @Override public Void visitAssert(AssertTree node,Void unused){return null;}
+   @Override public Void visitLambdaExpression(LambdaExpressionTree node,Void unused){return null;}
+   @Override public Void visitCatch(CatchTree node,Void unused){return null;}
+ }
+
+
  // Report the selected source only, using compiler UTF-16 positions. This
  // analyzes trees and types; it never generates, loads or executes student classes.
  static void staticDiagnostics(String text,String file,String[] siblings)throws Exception{
@@ -226,7 +415,7 @@ public final class JdkHints {
      var task=(JavacTask)compiler.getTask(new StringWriter(),fm,diagnostics,List.of(
        "--release",String.valueOf(Runtime.version().feature()),"-proc:none","-implicit:none",
        "-Xmaxerrs","120","-Xmaxwarns","120"),null,docs);
-     task.parse();task.analyze();
+     var units=task.parse();task.analyze();
      int count=0;
      for(var d:diagnostics.getDiagnostics()){
        if(d.getSource()==null||!input.toUri().equals(d.getSource().toUri()))continue;
@@ -244,6 +433,12 @@ public final class JdkHints {
        if(message.isEmpty())continue;
        System.out.println(severity+"\t"+start+"\t"+end+"\t"+message.substring(0,Math.min(600,message.length())));
        if(++count>=120)break;
+     }
+     // Leave partially attributed (or compiler-unreachable) code to javac.
+     if(count<120&&diagnostics.getDiagnostics().stream().noneMatch(row->row.getKind()==Diagnostic.Kind.ERROR)){
+       Trees trees=Trees.instance(task);
+       for(var unit:units)if(unit.getSourceFile()!=null&&input.toUri().equals(unit.getSourceFile().toUri()))
+         new NullWarnings(trees,unit,text.length(),Math.min(32,120-count)).scan(unit,null);
      }
    }
  }
