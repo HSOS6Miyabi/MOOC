@@ -23,6 +23,30 @@ export type CodeEditorProps={
 };
 export type EngineProps=CodeEditorProps&{commands:RefObject<EditorCommands|null>};
 
+// Only act on editor text surfaces, not tabs, filename fields, find inputs or the resizer.
+function editorKeyboardTarget(event:React.KeyboardEvent){
+ return !event.nativeEvent.isComposing&&event.keyCode!==229&&event.target instanceof Element&&
+  !!event.target.closest('.desktop-code-editor textarea.inputarea,.desktop-code-editor .native-edit-context,.cm-editor .cm-content');
+}
+function capturesHistoryKey(event:React.KeyboardEvent){
+ if(!editorKeyboardTarget(event))return;
+ const apple=/Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+ if(event.key==='BrowserBack'||event.key==='BrowserForward'||
+    (!apple&&event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&
+     (event.key==='ArrowLeft'||event.key==='ArrowRight'))){
+  event.preventDefault();
+  event.stopPropagation();
+ }
+}
+function cancelsUnusedHistoryKey(event:React.KeyboardEvent){
+ if(event.defaultPrevented||!editorKeyboardTarget(event)||event.altKey||event.ctrlKey||event.shiftKey)return;
+ const apple=/Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+ // Let Monaco/CodeMirror process deletion and indentation first; only cancel browser fallback.
+ if((event.key==='Backspace'&&!event.metaKey)||
+    (apple&&event.metaKey&&(event.key==='['||event.key===']'))){
+  event.preventDefault();
+ }
+}
 export default memo(function CodeEditor({positions,semantic,filename,value,onChange,readOnly=false,height,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
  const mobile=useSyncExternalStore(subscribe,snapshot,()=>false);
  const [visible,setVisible]=useState(false);
@@ -45,7 +69,7 @@ export default memo(function CodeEditor({positions,semantic,filename,value,onCha
   return()=>observer.disconnect();
  },[visible]);
  const Engine=mobile?Mobile:Desktop;
- return <div ref={host} className="shared-code-editor" role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
+ return <div ref={host} className="shared-code-editor" onKeyDownCapture={capturesHistoryKey} onKeyDown={cancelsUnusedHistoryKey} role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>
    <EditorActions commands={commands} readOnly={readOnly} documentKey={documentKey}><Engine positions={positions} semantic={semantic} filename={filename} commands={commands} documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/></EditorActions>
   </Suspense>:<div className="code-loading" style={{height:editorHeight}}><button type="button" className="secondary" onClick={()=>setVisible(true)}>加载代码编辑器</button></div>}

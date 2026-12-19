@@ -76,7 +76,8 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    scrollBeyondLastLine:false,tabSize:4,insertSpaces:true,wordWrap:'on',
    padding:{top:12,bottom:12},bracketPairColorization:{enabled:true},
    folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:false,
-   wordBasedSuggestions:'off',readOnly:latest.current.readOnly
+   // An upward completion must not be clipped by the rounded editor frame.
+   fixedOverflowWidgets:true,wordBasedSuggestions:'off',readOnly:latest.current.readOnly
   });
   editor.current=instance;
   commands.current={
