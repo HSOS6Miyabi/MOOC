@@ -11,6 +11,8 @@ export function useCodeDiagnosticsPanel(state:StaticState,documentKey:string,ena
  const open=enabled&&openKey===documentKey;
  const result=state.phase==='ready'?state.snapshot:undefined;
  const n=result?.findings.filter(item=>item.severity===1).length??0;
+ const warnings=result?.findings.filter(item=>item.severity===2).length??0;
+ const summary=(n?n+' 个错误':'未发现错误')+(warnings?' · '+warnings+' 个警告':'');
  useLayoutEffect(()=>{if(open)panel.current?.focus({preventScroll:true});},[open]);
  function close(restore:boolean){setOpenKey(undefined);if(restore)button.current?.focus({preventScroll:true});}
  function select(finding:StaticFinding){
@@ -32,7 +34,7 @@ export function useCodeDiagnosticsPanel(state:StaticState,documentKey:string,ena
    </div>
    <div className="java-static-diagnostics-body">
     <p role="status" className="muted">{state.phase==='checking'?'正在检查当前文件…':state.phase==='hidden'?'编辑器可见后检查当前文件。':
-      !result?'静态诊断暂不可用；仍可编辑或运行代码。':result.incomplete?'部分诊断未显示。':n?n+' 个错误':'未发现错误'}</p>
+      !result?'静态诊断暂不可用；仍可编辑或运行代码。':result.incomplete?'部分诊断未显示。':summary}</p>
     {!!result?.findings.length&&<ul aria-label="当前文件诊断">
      {result.findings.map(item=><li key={item.key}><button type="button" onClick={()=>select(item)}>
       <span className={'java-static-diagnostic-level level-'+item.severity}>{levels[item.severity]}</span>
