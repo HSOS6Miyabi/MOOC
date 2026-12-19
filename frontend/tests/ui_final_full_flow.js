@@ -383,9 +383,25 @@ async (sourcePage, capture = async () => {}) => {
 
   const restoredAssetId='00000000-0000-4000-8000-000000000125';
   const restoredAssetPath='**/api/v1/assets/'+restoredAssetId+'/metadata';
-  let restoredAssetState='processing';
-  const restoredAssetMetadata=route=>route.fulfill({json:{id:restoredAssetId,name:'恢复的文档.pdf',media_type:'application/pdf',size:1,metadata:{},state:restoredAssetState}});
+  let restoredAssetState='processing',restoredAssetReads=0,restoredAssetStreams=0;
+  let deliverRestoredAsset,observeRestoredAssetStream;
+  const restoredAssetTerminal=new Promise(resolve=>{deliverRestoredAsset=resolve;});
+  const restoredAssetSubscribed=new Promise(resolve=>{observeRestoredAssetStream=resolve;});
+  const restoredAssetMetadata=route=>{
+    restoredAssetReads++;
+    return route.fulfill({json:{id:restoredAssetId,name:'恢复的文档.pdf',media_type:'application/pdf',size:1,metadata:{},state:restoredAssetState}});
+  };
+  const restoredAssetEvents=async route=>{
+    restoredAssetStreams++;
+    observeRestoredAssetStream();
+    await restoredAssetTerminal;
+    return route.fulfill({status:200,contentType:'text/event-stream',
+      headers:{'cache-control':'no-store, no-transform'},
+      body:[{id:restoredAssetId,status:'running'},{id:restoredAssetId,status:'completed'}]
+        .map(value=>'event: job\ndata: '+JSON.stringify(value)+'\n\n').join('')});
+  };
   await teacher.route(restoredAssetPath,restoredAssetMetadata);
+  await teacher.route(restoredAssetPath+'/events',restoredAssetEvents);
   try{
     await teacher.evaluate(async ({teacherId,collectionId,itemId,assetId})=>{
       const response=await fetch('/api/v1/collections/'+collectionId+'/items');
@@ -402,11 +418,23 @@ async (sourcePage, capture = async () => {}) => {
     const assetStatus=restoredDoc.locator('.course-block-asset').getByRole('status');
     await assetStatus.filter({hasText:'正在准备'}).waitFor();
     check('restored course draft cannot be saved before its attachment is ready',await teacher.getByRole('button',{name:'保存内容'}).isDisabled());
+    await Promise.race([restoredAssetSubscribed,teacher.waitForTimeout(5000).then(()=>{throw new Error('restored asset did not subscribe to SSE');})]);
+    // Stay unready longer than the former 2 s fallback interval before publishing.
+    await teacher.waitForTimeout(2300);
+    check('restored course attachment remains subscribed without polling',restoredAssetReads===1&&restoredAssetStreams===1,
+      {reads:restoredAssetReads,streams:restoredAssetStreams});
     restoredAssetState='ready';
+    deliverRestoredAsset();
     await assetStatus.filter({hasText:'已就绪'}).waitFor();
     check('restored course draft becomes saveable after attachment processing',await teacher.getByRole('button',{name:'保存内容'}).isEnabled());
+    check('restored course metadata is loaded once after the terminal SSE',restoredAssetReads===2&&restoredAssetStreams===1,
+      {reads:restoredAssetReads,streams:restoredAssetStreams});
     await discardCourseDraft();
-  }finally{await teacher.unroute(restoredAssetPath,restoredAssetMetadata);}
+  }finally{
+    deliverRestoredAsset();
+    await teacher.unroute(restoredAssetPath+'/events',restoredAssetEvents);
+    await teacher.unroute(restoredAssetPath,restoredAssetMetadata);
+  }
 
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').fill('Draft when browser storage is unavailable');
@@ -465,6 +493,7 @@ async (sourcePage, capture = async () => {}) => {
   await pdfBlock.getByLabel('上传文档',{exact:true}).setInputFiles(config.pdfFixturePath);
   const pdfUploadResponse = await pdfUploadPromise;
   const pdfUpload = await pdfUploadResponse.json();
+  check('PDF upload returns an asset',pdfUploadResponse.ok()&&Boolean(pdfUpload.id),{status:pdfUploadResponse.status(),state:pdfUpload.state});
   result.ids.pdfAssetId = pdfUpload.id;
   await pdfBlock.locator('.course-block-asset').getByRole('status').filter({hasText:'已就绪'}).waitFor();
   await (await addCourseMarkdown()).fill('Synthetic PDF document used for repeatable PDF.js rendering checks.');

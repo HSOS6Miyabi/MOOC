@@ -22,7 +22,10 @@ const legacy={id:'fixture-item',title:'上次已保存的标题',kind:'content',
 async function run(browser,origin,width){
  const ctx=await browser.newContext({viewport:{width,height:900},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'});
  const page=await ctx.newPage(),reads=new Map(),writes=[],unexpected=[],panics=[],dialogs=[];
- let listing=[legacy],documentReady=false,failSubtitle=width===1440;
+ let listing=[legacy],documentReady=false,failSubtitle=width===1440,documentStreams=0;
+ let sendTerminal,observeDocumentStream;
+ const terminal=new Promise(resolve=>{sendTerminal=resolve;});
+ const subscribed=new Promise(resolve=>{observeDocumentStream=resolve;});
  try{
   page.on('pageerror',e=>panics.push(e.message));
   page.on('dialog',async d=>{dialogs.push(d.message());await d.accept();});
@@ -37,6 +40,12 @@ async function run(browser,origin,width){
    const p=url.pathname;
    if(m==='GET'&&p==='/api/v1/collections')return route.fulfill({json:{items:[]}});
    if(m==='GET'&&p===baseApi)return route.fulfill({json:{items:listing}});
+   if(m==='GET'&&p===`/api/v1/assets/${doc}/metadata/events`){
+    documentStreams++;observeDocumentStream();
+    await terminal;
+    return route.fulfill({status:200,contentType:'text/event-stream',headers:{'cache-control':'no-store, no-transform'},
+     body:[{id:doc,status:'running'},{id:doc,status:'completed'}].map(x=>'event: job\ndata: '+JSON.stringify(x)+'\n\n').join('')});
+   }
    if(m==='GET'&&p.startsWith('/api/v1/assets/')&&p.endsWith('/metadata')){
     const k=p.split('/')[4];
     reads.set(k,(reads.get(k)||0)+1);
@@ -77,13 +86,17 @@ async function run(browser,origin,width){
   await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)||'{}').value?.title==='等待处理期间编辑标题',draftKey);
   assert.ok(await save.isDisabled());
   assert.equal(writes.length,0);
-  documentReady=true;
+  await Promise.race([subscribed,page.waitForTimeout(5000).then(()=>{throw new Error('missing document event stream');})]);
+  await page.waitForTimeout(2300);
+  assert.equal(reads.get(doc),1,'no metadata polling while processing');
+  assert.equal(documentStreams,1,'duplicate blocks share one subscription');
+  documentReady=true;sendTerminal();
   await page.waitForFunction(()=>document.querySelector('.course-author-save-actions > button:last-child')?.disabled===false);
   assert.ok(await save.isEnabled());
   assert.equal(writes.length,0,'ready must not silently submit');
   assert.equal(reads.get(movie),1,'expanding an already-watched video must not repeat metadata');
   assert.equal(reads.get(sub),width===1440?2:1,'only an explicit retry adds a subtitle request');
-  assert.ok(reads.get(doc)>=2,'processing uses the existing polling mechanism');
+  assert.equal(reads.get(doc),2,'read final metadata exactly once after terminal push');
   await save.click();
   await page.getByText('课程已保存。',{exact:true}).waitFor();
   assert.equal(writes.length,1);
@@ -96,7 +109,7 @@ async function run(browser,origin,width){
   console.log(JSON.stringify({width,restored_old_draft:true,save_disabled_while_unready:true,kept_draft:true,
     success_only_after_user_submission:true,document_metadata_reads:reads.get(doc),video_metadata_reads:reads.get(movie),
     subtitle_metadata_reads:reads.get(sub),explicit_error_retry:width===1440,writes:writes.length,external_network:0}));
- }finally{await ctx.close();}
+ }finally{sendTerminal();await ctx.close();}
 }
 async function main(){
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
