@@ -75,7 +75,7 @@ async function checkWorkspaceActions(browser,width,artifacts){
   const active=named(before[0].name),newButton=named('新建');
   const workspaceTab=await active.boundingBox(),nb=await newButton.boundingBox();assert(Math.abs(workspaceTab.y-nb.y)<18);
   await newButton.click();const nameInput=page.getByLabel('新文件名');assert(await nameInput.evaluate(e=>e===document.activeElement));
-  await nameInput.fill('../no.java');await nameInput.press('Enter');await page.getByText('请输入有效的 .java 文件路径，例如 src/Helper.java。').waitFor();
+  await nameInput.fill('../no.java');await nameInput.press('Enter');await page.getByRole('alert').filter({hasText:'请输入有效的 .java 文件路径。'}).waitFor();
   await nameInput.fill(before[1].name);await nameInput.press('Enter');await page.getByText('同名文件已存在，请换一个名称。').waitFor();
   await nameInput.press('Escape');assert.deepEqual(await files(),before);
   await input.focus();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowRight');
@@ -166,7 +166,7 @@ async function main(){
   server:{host:'127.0.0.1',port:5202,strictPort:true,hmr:false}});
  let browser;
  try{
-  await vite.listen();browser=await chromium.launch({headless:true});
+  await vite.listen();browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?{executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(30000);

@@ -6,6 +6,7 @@ const path=require('node:path');
 const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
 
 async function fitAndFocus(page,width,toolbar,add,full){
+ await add.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'nearest'}));
  const sizes=await Promise.all([toolbar.boundingBox(),add.boundingBox(),full.boundingBox()]);
  assert(sizes.every(Boolean));
  if(width<500)for(const [index,b] of sizes.entries()){
@@ -51,16 +52,18 @@ async function main(){
     const toolbar=workspace.locator('.java-files-toolbar');
     const add=toolbar.getByRole('button',{name:'新建',exact:true});
     const full=toolbar.getByRole('button',{name:'全屏编辑',exact:true});
-    const mainRun=page.getByRole('button',{name:'运行代码',exact:true});
+    const mainRun=page.locator('.java-primary-run');
+    const innerRun=toolbar.getByRole('button',{name:'运行代码',exact:true});
     const sampleRun=page.getByRole('button',{name:'运行样例',exact:true});
     await full.waitFor();
     assert.equal(await add.getAttribute('title'),'新建');
     assert.equal(await full.getAttribute('title'),'全屏编辑');
     assert.equal(await full.getAttribute('aria-pressed'),'false');
     await fitAndFocus(page,width,toolbar,add,full);
-    for(const button of [add,full]){
+    for(const button of [add,full,innerRun]){
      assert.equal(await button.locator('.java-toolbar-button-text').isVisible(),!mobile);
      assert(await button.locator('svg').isVisible());
+     const bounds=await button.boundingBox();assert(bounds.width>=44&&bounds.height>=44);
     }
     assert.equal(await mainRun.locator('.java-run-label').isVisible(),!mobile);
     assert.equal(await mainRun.locator('.java-run-short-label').isVisible(),mobile);
@@ -83,6 +86,8 @@ async function main(){
     await field.waitFor({state:'hidden'});
     assert(await add.evaluate(b=>b===document.activeElement));
     await page.keyboard.press('Tab');
+    assert(await innerRun.evaluate(b=>b===document.activeElement),'the first fixed action is run');
+    await page.keyboard.press('Tab');
     assert(await full.evaluate(b=>b===document.activeElement),'next Tab reaches full-screen button');
     await page.keyboard.press('Enter');
     const close=toolbar.getByRole('button',{name:'退出全屏',exact:true});
@@ -104,7 +109,7 @@ async function main(){
     console.log('PASS toolbar',width,'primary/sample labels, focus and click');
    }finally{await page.close();}
   }
-  console.log('PASS compact file toolbar and unchanged desktop controls; artifacts: '+artifacts);
+  console.log('PASS responsive file toolbar on mobile and desktop; artifacts: '+artifacts);
  }finally{if(browser)await browser.close();await vite.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1});

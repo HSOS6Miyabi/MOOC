@@ -1,5 +1,5 @@
 import {runtimes,type Language} from './programming';
-import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {memo,useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
 import ThemeQuickSwitch from './ThemeQuickSwitch';
@@ -24,24 +24,36 @@ type Props={
  editorLabel?:string;
  filenameLabel?:string;
  addLabel?:string;
- createFile?:(files:JavaFile[])=>JavaFile;
+ createFile?:(files:JavaFile[],name?:string)=>JavaFile;
+ toolbarActions?:ReactNode;
+ editorFeedback?:ReactNode;
+ editorFeedbackRequireVisible?:boolean;
  extraActions?:ReactNode;
 };
 function validName(name:string,ext:string){
  return name.endsWith(ext)&&new TextEncoder().encode(name).length<=240&&name.split('/').every(part=>part!=='.'&&part!=='..'&&/^[\p{L}\p{N}._$-]+$/u.test(part));
 }
-export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(name:string)=>string):JavaFile{
+export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(name:string)=>string,requested?:string):JavaFile{
+ if(requested)return {name:requested,content:makeContent(requested)};
  const stem=preferred.replace(/\.java$/,'');
  let name=stem+'.java',suffix=2;
  while(files.some(file=>file.name===name)){name=stem+suffix+'.java';suffix++;}
  return {name,content:makeContent(name)};
 }
-export default memo(function JavaFileWorkspace({navigationView,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions}:Props){
+export default memo(function JavaFileWorkspace({navigationView,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions,toolbarActions,editorFeedback,editorFeedbackRequireVisible=false}:Props){
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
  const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
  const [focusMode,setFocusMode]=useState(false),[focusHeight,setFocusHeight]=useState<number>();
  const hasFile=!!file,focused=focusMode&&active&&hasFile;
+ const [feedbackVisible,setFeedbackVisible]=useState(false);
+ const hasFeedback=!!editorFeedback;
+ useLayoutEffect(()=>{
+  if(!hasFeedback||!editorFeedbackRequireVisible||focused){setFeedbackVisible(false);return;}
+  const box=stage.current?.getBoundingClientRect();
+  const height=window.visualViewport?.height??window.innerHeight;
+  setFeedbackVisible(!!box&&box.top>=0&&box.top+56<height&&box.right>0&&box.left<window.innerWidth);
+ },[hasFeedback,editorFeedbackRequireVisible,focused]);
  const focusScroll=useRef({x:0,y:0});
  useEffect(()=>{if(!active||!hasFile)setFocusMode(false);},[active,hasFile]);
  useLayoutEffect(()=>{
@@ -69,17 +81,41 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
  const ids=useRef(new Map<string,string>()),nextId=useRef(0);
  function docId(name:string){let key=ids.current.get(name);if(!key){key='java-'+(++nextId.current);ids.current.set(name,key);}return key;}
  const input=useRef<HTMLInputElement>(null),addButton=useRef<HTMLButtonElement>(null);
- const opener=useRef<HTMLButtonElement|null>(null);
- useLayoutEffect(()=>{if(prompt){input.current?.focus();input.current?.select();}},[prompt?.kind,prompt?.original]);
+ const opener=useRef<HTMLButtonElement|null>(null),namePanel=useRef<HTMLDivElement>(null);
+ const promptId=useId(),showPrompt=!!prompt;
+ const [anchorPosition,setAnchorPosition]=useState<{left:number;top:number}|null>(null);
+ useLayoutEffect(()=>{
+  if(!showPrompt)return;
+  const panel=namePanel.current,anchor=opener.current;
+  if(!panel||!anchor)return;
+  const place=()=>{
+   const r=anchor.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;
+   const view=window.visualViewport,x=view?.offsetLeft??0,y=view?.offsetTop??0;
+   const right=x+(view?.width??window.innerWidth),bottom=y+(view?.height??window.innerHeight);
+   const left=Math.max(x+8,Math.min(r.left,right-w-8));
+   const below=r.bottom+6<=bottom-h-8||r.top-y<bottom-r.bottom;
+   const top=Math.max(y+8,Math.min(below?r.bottom+6:r.top-h-6,bottom-h-8));
+   setAnchorPosition(previous=>previous?.left===left&&previous.top===top?previous:{left,top});
+  };
+  place();
+  const observer=typeof ResizeObserver==='undefined'?undefined:new ResizeObserver(place);
+  observer?.observe(panel);
+  const view=window.visualViewport;
+  view?.addEventListener('resize',place);view?.addEventListener('scroll',place);
+  window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
+  return()=>{observer?.disconnect();view?.removeEventListener('resize',place);view?.removeEventListener('scroll',place);
+   window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);};
+ },[showPrompt,prompt?.kind,prompt?.original]);
+ useLayoutEffect(()=>{if(showPrompt&&anchorPosition){input.current?.focus();input.current?.select();}},[prompt?.kind,prompt?.original,!!anchorPosition]);
  useLayoutEffect(()=>{if(readOnly||!active){setPrompt(null);setError('');}},[readOnly,active]);
- function dismiss(){setPrompt(null);setError('');opener.current?.focus();}
+ function dismiss(restore=true){setPrompt(null);setError('');setAnchorPosition(null);if(restore)opener.current?.focus({preventScroll:true});}
  function rename(original:string,name:string){
   ids.current.set(name,docId(original));if(name!==original)ids.current.delete(original);
   onChange(files.map(item=>item.name===original?{...item,name}:item));
  }
  function startRename(original:string,button:HTMLButtonElement){
   if(localReadOnly||!allowRename)return;
-  opener.current=button;setError('');setPrompt({kind:'rename',original,name:original});
+  opener.current=button;setAnchorPosition(null);setError('');setPrompt({kind:'rename',original,name:original});
  }
  function confirmName(){
   if(!prompt||localReadOnly)return;
@@ -90,8 +126,13 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
    if(!allowRename||!files.some(f=>f.name===prompt.original)){dismiss();return;}
    if(name!==prompt.original)rename(prompt.original,name);
   }else{
-   if(files.length>=limit)return;
-   onChange([...files,{name,content:''}]);setSelected(files.length);onActivate?.();
+   if(files.length>=limit){setError('已达到源码文件上限。');return;}
+   const next=createFile?.(files,name)??{name,content:''};
+   if(next.name!==name){setError('无法添加此文件，请检查文件名。');return;}
+   onChange([...files,next]);setSelected(files.length);onActivate?.();
+   dismiss(false);
+   requestAnimationFrame(()=>selectedTab.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true}));
+   return;
   }
   dismiss();
  }
@@ -121,11 +162,9 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
  function add(){
   if(localReadOnly||files.length>=limit)return;
   setError('');
-  if(!createFile){onActivate?.();opener.current=addButton.current;setPrompt({kind:'new',original:'',name:''});return;}
-  // The teacher's preset already has a collision-free filename and matching public class.
-  const next=createFile(files);
-  if(!validName(next.name,runtimes[language].ext)||files.some(file=>file.name===next.name)){setError('无法添加此文件，请检查文件名。');return;}
-  setPrompt(null);onChange([...files,next]);setSelected(files.length);onActivate?.();
+  if(prompt?.kind==='new'){dismiss();return;}
+  opener.current=addButton.current;setAnchorPosition(null);onActivate?.();
+  setPrompt({kind:'new',original:'',name:createFile?.(files).name??''});
  }
  function remove(i:number){
   if(localReadOnly||(!allowEmpty&&files.length<=1)||!files[i])return;
@@ -139,43 +178,53 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
    if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.theme-quick-switch select'))||hasEditorPopup(workspace.current))return;
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.theme-quick-switch select'))||hasEditorPopup(workspace.current))return;
    // Monaco can consume even a bare Escape. Give the editor the complete key event
    // before exiting, but never exit for the same stroke that closes an open popup.
    const root=workspace.current;
    requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocusMode(false);});
   }}>
-  {error&&<div className={prompt?'java-navigation-error':'java-workspace-message'}><ErrorMessage message={error}/></div>}
+  {error&&!prompt&&<div className="java-navigation-error"><ErrorMessage message={error}/></div>}
   {scope&&remote&&(remote.role==='offline'||remote.analysisUnavailable)&&<small className="muted" role="status">语义分析暂不可用；仍可编辑并使用基础补全。</small>}
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
 {removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
   {(active||!readOnly)&&<div className="java-files-toolbar">
-   {active&&files.length>0&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
-    {files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
+   {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
+    {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>
      <button type="button" aria-pressed={index===i} title={item.name} onClick={()=>{setPrompt(null);setError('');setSelected(i);}}
       onContextMenu={e=>{if(!readOnly&&allowRename&&!e.defaultPrevented){e.preventDefault();startRename(item.name,e.currentTarget);}}}
       onKeyDown={e=>{if(e.key==='F2'&&!readOnly&&allowRename){e.preventDefault();startRename(item.name,e.currentTarget);}}}>
-      <FileCode size={14}/><span>{item.name||('未命名'+runtimes[language].ext)}</span></button>
+      <FileCode size={14} className="java-file-type-icon" aria-hidden="true"/><span>{item.name||('未命名'+runtimes[language].ext)}</span></button>
      {!localReadOnly&&allowRename&&index===i&&<button type="button" aria-label={'重命名 '+item.name} title="重命名 (F2)" onClick={e=>startRename(item.name,e.currentTarget)}><MoreHorizontal size={15}/></button>}
      {!readOnly&&(allowEmpty||files.length>1)&&<button type="button" aria-label={'移除'+item.name} onClick={()=>remove(i)}><X size={13}/></button>}
     </div>)}
+    {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel}
+     aria-haspopup="dialog" aria-expanded={prompt?.kind==='new'} aria-controls={prompt?.kind==='new'?promptId:undefined}
+     disabled={files.length>=limit} onClick={add}><Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{addLabel}</span></button>}
    </div>}
-   {active&&file&&<ThemeQuickSwitch location="editor"/>}
-   {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" aria-label={addLabel} title={addLabel} disabled={files.length>=limit} onClick={add}><Plus size={18} aria-hidden="true"/><span className="java-toolbar-button-text">{addLabel}</span></button>}
-   {active&&file&&<button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
-    aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
-    {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}<span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
-   </button>}
+   {active&&file&&<div className="java-toolbar-actions">
+    {!localReadOnly&&toolbarActions}
+    <ThemeQuickSwitch location="editor"/>
+    <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
+     aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
+     {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}
+     <span className="java-toolbar-button-text">{focused?'退出全屏':'全屏'}</span>
+    </button>
+   </div>}
   </div>}
-  {!readOnly&&active&&prompt&&<div className="java-name-prompt" role="group" aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}>
-   <input ref={input} aria-label={prompt.kind==='new'?'新文件名':filenameLabel} aria-invalid={!!error} placeholder={'例如 Helper'+runtimes[language].ext} value={prompt.name}
-    onChange={e=>{setError('');setPrompt({...prompt,name:e.target.value});}} onKeyDown={e=>{
-     if(e.nativeEvent.isComposing)return;
-     if(e.key==='Enter'){e.preventDefault();e.stopPropagation();confirmName();}
-     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
-    }}/>
-   <button type="button" onClick={confirmName}>{prompt.kind==='new'?'创建':'保存'}</button><button type="button" className="secondary" onClick={dismiss}>取消</button>
+  {!localReadOnly&&active&&prompt&&<div ref={namePanel} id={promptId} className="java-name-prompt" role="dialog"
+   aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}
+   style={anchorPosition??{left:0,top:0,visibility:'hidden'}} onKeyDown={e=>{
+    if(e.nativeEvent.isComposing||e.keyCode===229)return;
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss();}
+   }}>
+   <label htmlFor={promptId+'-name'}>{prompt.kind==='new'?'新文件名':filenameLabel}</label>
+   <input id={promptId+'-name'} ref={input} aria-invalid={!!error} aria-describedby={error?promptId+'-error':undefined}
+    placeholder={'例如 Helper'+runtimes[language].ext} value={prompt.name} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();e.stopPropagation();confirmName();}}} onChange={e=>{setError('');setPrompt({...prompt,name:e.target.value});}}/>
+   {error&&<small className="error" id={promptId+'-error'} role="alert">{error}</small>}
+   <div className="java-name-prompt-buttons"><button type="button" onClick={confirmName}>{prompt.kind==='new'?'创建':'保存'}</button>
+    <button type="button" className="secondary" onClick={()=>dismiss()}>取消</button></div>
   </div>}
   {active&&file&&<>
    {!readOnly&&suggestedName&&suggestedName!==file.name&&validName(suggestedName,runtimes[language].ext)&&<div className="notice">
@@ -184,6 +233,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
    </div>}
    <div ref={stage} className="java-workspace-editor-stage">
     <CodeEditor positions={navigationView?.positions} semantic={remote} filename={file.name} language={language} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel} fitHeight={focused?focusHeight:undefined}/>
+    {(focused||!editorFeedbackRequireVisible||feedbackVisible)&&editorFeedback}
    </div>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}

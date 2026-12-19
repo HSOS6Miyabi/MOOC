@@ -1,4 +1,5 @@
-import {useState} from 'react';
+import {lazy,Suspense,useState} from 'react';
+import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {createRoot} from 'react-dom/client';
 import JavaAnswer from '../src/components/JavaAnswer';
 import type {JavaFile} from '../src/components/JavaFileWorkspace';
@@ -13,4 +14,14 @@ function RunReviewFixture(){
    value={value} allowImport={false} onChange={(_,next)=>setValue(next)}/>
  </main>;
 }
-createRoot(document.getElementById('root')!).render(<RunReviewFixture/>);
+const QuestionEditor=lazy(()=>import('../src/components/QuestionEditor'));
+const query=new QueryClient({defaultOptions:{queries:{retry:false}}});
+function QuestionEditorFixture(){
+ const [question,setQuestion]=useState({id:'q1',type:'java',language:'java',prompt:'本地教师编程题',points:10,
+  entrypoint:'pkg.Main',judge_mode:'junit',jdk_target:21,starter_files:[],dependencies:[],junit:[],junit_classes:[],junit_weights:{}});
+ return <main style={{maxWidth:1000,margin:'16px auto',padding:'0 12px'}}>
+  <QueryClientProvider client={query}><Suspense><QuestionEditor value={question} onChange={setQuestion} onRemove={()=>{}}/></Suspense></QueryClientProvider>
+  <pre data-testid="question-fixture">{JSON.stringify(question)}</pre>
+ </main>;
+}
+createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('author')?<QuestionEditorFixture/>:<RunReviewFixture/>);

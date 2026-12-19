@@ -116,10 +116,26 @@ export default memo(function QuestionEditor({value:q,onChange,onRemove,draftMode
    if((q.starter_files?.length||q.dependencies?.length||q.junit?.length)&&!window.confirm('更换语言将清除不兼容的源码和 JUnit 测试。标准输入输出测试和公开样例会保留。继续吗？'))return;
    onChange({...latest.current,language:next,jdk_target:target,entrypoint:runtimes[next].entry,starter_files:[],dependencies:[],junit:[],junit_classes:[],junit_weights:{},judge_mode:'stdin',tests:q.tests?.length?q.tests:[{input:'',expected:'',weight:1}]});
  };
- const createStarter=(files:JavaFile[])=>{const parts=String(q.entrypoint||'Main').split('.'),name=parts.pop()||'Main';const preferred=[...parts,name+'.java'].join('/');return uniqueJavaFile(files,preferred,path=>{const className=path.split('/').pop()!.replace(/\.java$/,'');return (parts.length?'package '+parts.join('.')+';\n\n':'')+'public class '+className+' {\n    public static void main(String[] args) {\n        \n    }\n}\n';});};
- const createDependency=(files:JavaFile[])=>uniqueJavaFile(files,'TeacherSupport.java',name=>'public class '+name.replace(/\.java$/,'')+' {\n    \n}\n');
- const createJUnit=(files:JavaFile[])=>uniqueJavaFile(files,'MainTest.java',name=>'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\n\npublic class '+name.replace(/\.java$/,'')+' {\n    @Test void example() {\n        assertEquals(2, 1 + 1);\n    }\n}\n');
- const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[])=>JavaFile,limit:number)=> <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p><JavaFileWorkspace scope={semanticAssessment?{kind:'assessments',id:semanticAssessment,question:q.id}:undefined} language={lang} readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)} allowRename allowEmpty limit={limit} active={sourceGroup===kind} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)} addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'Java 文件名'} createFile={lang==='java'?createFile:files=>{const next=kind==='junit'?{name:'MainTest.kt',content:'import org.junit.jupiter.api.Test\nimport org.junit.jupiter.api.Assertions.assertEquals\n\nclass MainTest {\n    @Test fun example() { assertEquals(2, 1+1) }\n}\n'}:template(lang,q.entrypoint||runtime.entry,kind==='dependencies');const stem=next.name.slice(0,-runtime.ext.length);let i=2,name=next.name;while(files.some(f=>f.name===name))name=stem+(i++)+runtime.ext;return {...next,name,content:name===next.name?next.content:''};}}/></fieldset>;
+ const javaFile=(files:JavaFile[],preferred:string,body:(name:string)=>string,requested?:string)=>uniqueJavaFile(files,preferred,path=>{
+  const parts=path.split('/'),name=parts.pop()!.replace(/\.java$/,'');
+  if(![...parts,name].every(segment=>/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(segment)))return '';
+  return (parts.length?'package '+parts.join('.')+';\n\n':'')+body(name);
+ },requested);
+ const createStarter=(files:JavaFile[],requested?:string)=>javaFile(files,String(q.entrypoint||'Main').split('.').join('/')+'.java',name=>
+  'public class '+name+' {\n    public static void main(String[] args) {\n        \n    }\n}\n',requested);
+ const createDependency=(files:JavaFile[],requested?:string)=>javaFile(files,'TeacherSupport.java',name=>'public class '+name+' {\n    \n}\n',requested);
+ const createJUnit=(files:JavaFile[],requested?:string)=>javaFile(files,'MainTest.java',name=>'import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\n\npublic class '+name+' {\n    @Test void example() {\n        assertEquals(2, 1 + 1);\n    }\n}\n',requested);
+ const source=(kind:'starter_files'|'dependencies'|'junit',title:string,description:string,addLabel:string,editorLabel:string,createFile:(files:JavaFile[],requested?:string)=>JavaFile,limit:number)=>
+  <fieldset className="java-source-group" data-source-kind={kind}><legend>{title}</legend><p className="muted">{description}</p>
+   <JavaFileWorkspace scope={semanticAssessment?{kind:'assessments',id:semanticAssessment,question:q.id}:undefined} language={lang} readOnly={disabled} files={q[kind]||[]} onChange={files=>change(kind,files)}
+    allowRename allowEmpty limit={limit} active={sourceGroup===kind} onActivate={()=>setSourceGroup(kind)} onDeactivate={()=>setSourceGroup(null)}
+    addLabel={addLabel} editorLabel={editorLabel} filenameLabel={kind==='junit'?'测试文件名':'文件名'}
+    createFile={lang==='java'?createFile:(files,requested)=>{
+     const next=kind==='junit'?{name:'MainTest.kt',content:'import org.junit.jupiter.api.Test\nimport org.junit.jupiter.api.Assertions.assertEquals\n\nclass MainTest {\n    @Test fun example() { assertEquals(2, 1+1) }\n}\n'}:template(lang,q.entrypoint||runtime.entry,kind==='dependencies');
+     const stem=next.name.slice(0,-runtime.ext.length);let i=2,name=requested??next.name;
+     if(!requested)while(files.some(f=>f.name===name))name=stem+(i++)+runtime.ext;
+     return {name,content:name===next.name?next.content:''};
+    }}/></fieldset>;
  return <section className="question-editor">
   <div className="section-actions">
    <select aria-label="题型" value={q.type} onChange={e=>onChange({...newQuestion(e.target.value),id:q.id,prompt:q.prompt,description:q.description,points:q.points,topics:q.topics||[],difficulty:q.difficulty||'medium',attachment_max_mib:q.attachment_max_mib??null,attachments:q.attachments||[]})}>

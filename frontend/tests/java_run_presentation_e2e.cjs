@@ -52,7 +52,7 @@ async function student(browser,base,width,artifactDir){
    }});
   });
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
-  const main=page.getByRole('button',{name:'运行代码',exact:true});
+  const main=page.locator('.java-primary-run');
   const first=page.getByRole('button',{name:'运行样例',exact:true}).first();
   const publicSamples=page.locator('.java-answer .public-samples');
   const result=page.locator('.java-answer > .run-output');
@@ -107,7 +107,7 @@ async function teacher(browser,base,width,mode,artifactDir){
   await page.goto(base+'/tests/java_run_layout_mock.html?mode='+mode);
   const result=page.locator('.java-answer > .run-output');
   const historyButton=page.getByRole('button',{name:'查看上次试运行结果',exact:true});
-  const main=page.getByRole('button',{name:junit?'运行 JUnit 测试':'运行代码',exact:true});
+  const main=page.locator('.java-primary-run');
   const sample=page.locator('.java-answer .public-samples');
   const editor=page.locator(mobile?'.cm-editor':'.desktop-code-editor');
   const input=editor.locator(mobile?'.cm-content':'textarea.inputarea');
