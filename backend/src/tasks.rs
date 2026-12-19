@@ -38,6 +38,18 @@ async fn owner(app: &App, user: &auth::User, id: Uuid, control: bool) -> Result<
     if user.platform_role == "admin" {
         return Ok(());
     }
+    // Teacher preview results can include that teacher's own fixture
+    // locations. A previously authorized job owner cannot keep access after
+    // losing class-management access.
+    if row.get::<String, _>("kind") == "teacher_trial" {
+        return auth::class_access(
+            app,
+            user,
+            row.get::<Option<Uuid>, _>("class_id").ok_or(forbidden())?,
+            true,
+        )
+        .await;
+    }
     if crate::rbac::browser()
         && sqlx::query_scalar::<_, bool>("SELECT authorization_job($1,$2,$3)")
             .bind(user.id)
@@ -72,9 +84,15 @@ const JOB_STATUS_SQL: &str = "SELECT jsonb_build_object(
     'kind',kind,
     'status',status,
     'progress',progress,
-    'result',result,
-    'error',error,
-    'log',log,
+    'result',CASE WHEN result IS NOT NULL
+        AND result->>'output_policy' IS DISTINCT FROM 'student-safe-v1'
+        AND kind='java_run'
+        THEN jsonb_build_object('status',result->'status','runtime',result->'runtime','output_unavailable',true)
+        ELSE result END,
+    'error',CASE WHEN kind IN ('java_run','teacher_trial') AND error IS NOT NULL
+        AND error<>'等待 Java 判题节点超过 5 分钟。未执行，请检查节点后重试。'
+        THEN '运行服务暂不可用，请重试或联系教师。' ELSE error END,
+    'log',CASE WHEN kind IN ('java_run','teacher_trial') THEN NULL ELSE log END,
     'tries',tries,
     'created_at',created_at,
     'started_at',CASE WHEN status<>'queued' THEN locked_at END,
@@ -111,6 +129,7 @@ async fn status(
             .fetch_one(&app.db)
             .await?;
     }
+    crate::judging::archived_teacher_run_output(&mut result);
     Ok(Json(result))
 }
 async fn events(
@@ -134,14 +153,19 @@ async fn streaming_job_state(app: &App, headers: &HeaderMap, id: Uuid) -> Result
     let query = format!(
         "{JOB_STATUS_SQL} AND ($3 OR ($4 AND authorization_job($2,id,false)) OR (kind IN ('quality','similarity','judge') AND class_id IS NOT NULL AND EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active')) OR (kind NOT IN ('quality','similarity','judge') AND (owner_id=$2 OR EXISTS(SELECT 1 FROM members m JOIN classes c ON c.id=m.class_id AND c.deleted_at IS NULL WHERE m.class_id=jobs.class_id AND m.user_id=$2 AND m.role='teacher' AND m.status='active'))))"
     );
-    sqlx::query_scalar(&query)
+    let mut result: Value = sqlx::query_scalar(&query)
         .bind(id)
         .bind(identity.user.id)
         .bind(identity.user.platform_role == "admin")
         .bind(!headers.contains_key("authorization"))
         .fetch_optional(&app.db)
         .await?
-        .ok_or_else(forbidden)
+        .ok_or_else(forbidden)?;
+    if result["kind"] == "teacher_trial" {
+        owner(app, &identity.user, id, false).await?;
+    }
+    crate::judging::archived_teacher_run_output(&mut result);
+    Ok(result)
 }
 
 fn job_events(

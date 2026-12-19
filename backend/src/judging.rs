@@ -1,3 +1,5 @@
+mod diagnostics;
+
 use crate::{App, assessment};
 use assessment::Language;
 use serde_json::{Value, json};
@@ -408,10 +410,77 @@ fn junit_summary(result: &Value) -> anyhow::Result<Value> {
     Ok(summary)
 }
 
+fn diagnostic_manifest(files: &[Value]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|file| json!({"name":file["name"]}))
+        .collect()
+}
+
+fn compiler_diagnostics(
+    result: &Value,
+    lang: Language,
+    student: &Value,
+    manifest: &[Value],
+    teacher_preview: bool,
+) -> Vec<Value> {
+    let text = result["compile"]["stderr"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| result["compile"]["stdout"].as_str())
+        .unwrap_or("");
+    if teacher_preview {
+        diagnostics::compile_teacher(lang, text, student, manifest)
+    } else {
+        diagnostics::compile(lang, text, student, manifest)
+    }
+}
+
+pub(crate) fn archived_teacher_run_output(job: &mut Value) {
+    if job["kind"] != "teacher_trial" || job["result"]["output_policy"] == "student-safe-v1" {
+        return;
+    }
+    let Some(result) = job["result"].as_object_mut() else {
+        return;
+    };
+    if let Some(stdout) = result.get_mut("stdout") {
+        *stdout = json!(diagnostics::public_output(
+            stdout.as_str().unwrap_or(""),
+            16000
+        ));
+    }
+    let compiler_failure = result.get("status").is_some_and(|v| v == "compile_error");
+    if let Some(stderr) = result.get_mut("stderr") {
+        *stderr = if compiler_failure {
+            json!("")
+        } else {
+            json!(diagnostics::public_output(
+                stderr.as_str().unwrap_or(""),
+                4000
+            ))
+        };
+    }
+    if compiler_failure {
+        result.insert(
+            "diagnostics".into(),
+            json!(diagnostics::fallback("compile_error", false)),
+        );
+    }
+}
+
 pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    run_for(app, payload, false).await
+}
+
+pub(crate) async fn run_teacher(app: &App, payload: &Value) -> anyhow::Result<Value> {
+    run_for(app, payload, true).await
+}
+
+async fn run_for(app: &App, payload: &Value, teacher_preview: bool) -> anyhow::Result<Value> {
     let lang = Language::of(payload).map_err(|e| anyhow::anyhow!(e.1))?;
     let target = assessment::jdk_target(payload).map_err(|e| anyhow::anyhow!(e.1))?;
     let mut source = files(&payload["files"], "student", lang)?;
+    let student_files = source.len();
     source.extend(optional_files(
         &payload["dependencies"],
         "student/__smartcourse_dependencies",
@@ -422,6 +491,15 @@ pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let memory = payload["memory_limit_mb"].as_i64().unwrap_or(512);
     let time = payload["time_limit_ms"].as_i64().unwrap_or(3000);
     let data = crate::question_data::materialize(app, payload).await?;
+    // An explicit run never executes hidden tests. Public stdout remains
+    // available with teacher support code, but raw stderr and captures can
+    // contain internals from that source and are not returned in that case.
+    let public_data = data.is_empty()
+        || payload["runtime_files"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["visibility"] == "public"));
+    let public_errors = teacher_preview || (public_data && student_files == source.len());
+    let manifest = diagnostic_manifest(&source);
     let value = execute(
         app,
         lang,
@@ -438,9 +516,49 @@ pub async fn run(app: &App, payload: &Value) -> anyhow::Result<Value> {
         memory,
     )
     .await?;
-    Ok(
-        json!({"runtime":value["runtime"],"window_png":window_png(&value),"status":failure(&value).unwrap_or("completed"),"stdout":value["run"]["stdout"].as_str().unwrap_or("").chars().take(16000).collect::<String>(),"stderr":value["run"]["stderr"].as_str().unwrap_or(value["compile"]["stderr"].as_str().unwrap_or("")).chars().take(16000).collect::<String>()}),
-    )
+    let status = failure(&value).unwrap_or("completed");
+    let runtime_stderr = value["run"]["stderr"].as_str().unwrap_or("");
+    let mut visible = if status == "compile_error" {
+        compiler_diagnostics(&value, lang, &payload["files"], &manifest, teacher_preview)
+    } else if public_errors && lang == Language::Python && status == "runtime_error" {
+        // Some compatible runners report Python syntax errors in the run stage.
+        diagnostics::compile(lang, runtime_stderr, &payload["files"], &manifest)
+    } else {
+        Vec::new()
+    };
+    if visible.is_empty() {
+        visible = if public_errors
+            && status == "runtime_error"
+            && runtime_stderr.lines().take(64).any(|line| {
+                let line = line.trim_start();
+                line.starts_with("AssertionError")
+                    || line.starts_with("java.lang.AssertionError")
+                    || (line.starts_with("Exception in thread ")
+                        && line.contains(" java.lang.AssertionError"))
+            }) {
+            vec![
+                json!({"code":"assertion_failed","message":"公开运行中的断言失败。请检查自己的断言条件。"}),
+            ]
+        } else {
+            diagnostics::fallback(status, false)
+        };
+    }
+    Ok(json!({
+        "runtime":value["runtime"],
+        "window_png":public_errors.then(|| window_png(&value)).flatten(),
+        "status":status,
+        "diagnostics":visible,
+        "output_hidden":!public_errors,
+        "output_policy":"student-safe-v1",
+        "stdout":if (teacher_preview || public_data) && status != "compile_error" {
+            diagnostics::public_output(value["run"]["stdout"].as_str().unwrap_or(""), 16000)
+        } else { String::new() },
+        // Compiler output never crosses the student-facing API. Here we keep
+        // only bounded/redacted stderr from runs without private materials.
+        "stderr":if public_errors && status != "compile_error" {
+            diagnostics::public_output(runtime_stderr, 4000)
+        } else { String::new() }
+    }))
 }
 
 fn current_judge_entry(grading: &Value, key: &str, job: Uuid) -> bool {
@@ -450,6 +568,23 @@ fn current_judge_entry(grading: &Value, key: &str, job: Uuid) -> bool {
 }
 
 pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::Result<Value> {
+    grade_for(app, question, answer, false).await
+}
+
+pub(crate) async fn grade_teacher(
+    app: &App,
+    question: &Value,
+    answer: &Value,
+) -> anyhow::Result<Value> {
+    grade_for(app, question, answer, true).await
+}
+
+async fn grade_for(
+    app: &App,
+    question: &Value,
+    answer: &Value,
+    teacher_preview: bool,
+) -> anyhow::Result<Value> {
     let lang = Language::of(question).map_err(|e| anyhow::anyhow!(e.1))?;
     let target = assessment::jdk_target(question).map_err(|e| anyhow::anyhow!(e.1))?;
     let mut sources = files(&answer["files"], "student", lang)?;
@@ -465,9 +600,12 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
     let data = crate::question_data::materialize(app, question).await?;
     let mut screenshot = None;
     let mut runtime = Value::Null;
-    let (earned, status, details) = if question["judge_mode"].as_str() == Some("junit") {
+    let mut compile_errors = Vec::new();
+    let junit = question["judge_mode"] == "junit";
+    let (earned, status, details) = if junit {
         let mut junit_sources = sources;
         junit_sources.extend(files(&question["junit"], "tests", lang)?);
+        let manifest = diagnostic_manifest(&junit_sources);
         let classes = question["junit_classes"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("missing JUnit classes"))?
@@ -513,6 +651,15 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
                     }
                     screenshot = screenshot.or_else(|| window_png(&result).map(str::to_owned));
                     if let Some(status) = failure(&result) {
+                        if status == "compile_error" {
+                            compile_errors = compiler_diagnostics(
+                                &result,
+                                lang,
+                                &answer["files"],
+                                &manifest,
+                                teacher_preview,
+                            );
+                        }
                         break 'weighted (
                             0.0,
                             status,
@@ -562,6 +709,15 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
             }
             screenshot = window_png(&result).map(str::to_owned);
             if let Some(status) = failure(&result) {
+                if status == "compile_error" {
+                    compile_errors = compiler_diagnostics(
+                        &result,
+                        lang,
+                        &answer["files"],
+                        &manifest,
+                        teacher_preview,
+                    );
+                }
                 (0.0, status, json!({"status":status}))
             } else {
                 let summary = junit_summary(&result)?;
@@ -586,6 +742,7 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
         let mut total = 0.0;
         let mut results = Vec::new();
         let mut status = "accepted";
+        let manifest = diagnostic_manifest(&sources);
         for (index, test) in tests.iter().enumerate() {
             let weight = test["weight"].as_f64().unwrap_or(1.0);
             total += weight;
@@ -617,6 +774,15 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
             }
             screenshot = screenshot.or_else(|| window_png(&result).map(str::to_owned));
             let state = if let Some(error) = failure(&result) {
+                if error == "compile_error" && compile_errors.is_empty() {
+                    compile_errors = compiler_diagnostics(
+                        &result,
+                        lang,
+                        &answer["files"],
+                        &manifest,
+                        teacher_preview,
+                    );
+                }
                 error
             } else {
                 if output_matches(
@@ -639,7 +805,12 @@ pub async fn grade_java(app: &App, question: &Value, answer: &Value) -> anyhow::
         anyhow::ensure!(total > 0.0, "no tests");
         (max * passed / total, status, json!({"cases":results}))
     };
-    let grade = json!({"status":"graded","runtime":runtime,"score":earned,"max_score":max,"verdict":status,"details":details});
+    let visible = if status == "compile_error" && !compile_errors.is_empty() {
+        compile_errors
+    } else {
+        diagnostics::fallback(status, junit)
+    };
+    let grade = json!({"status":"graded","runtime":runtime,"score":earned,"max_score":max,"verdict":status,"details":details,"diagnostics":visible});
     let mut grade = grade;
     if let Some(png) = screenshot {
         grade["window_png"] = json!(png);
@@ -676,7 +847,11 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     let mut grade = grade_java(app, question, &answers[key]).await?;
     let earned = grade["score"].clone();
     let status = grade["verdict"].clone();
-    let screenshot = grade.as_object_mut().and_then(|g| g.remove("window_png"));
+    // A hidden input may have been drawn by the student program. Keep window
+    // captures in authorized teacher trials, never in a formal student's job.
+    if let Some(entry) = grade.as_object_mut() {
+        entry.remove("window_png");
+    }
     let mut tx = app.db.begin().await?;
     let row = sqlx::query("SELECT grading,grading_revision FROM attempts WHERE id=$1 FOR UPDATE")
         .bind(attempt)
@@ -705,11 +880,7 @@ pub async fn judge(app: &App, payload: &Value) -> anyhow::Result<Value> {
     assessment::update_grade(&mut tx, attempt, &grading)
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
-    let mut summary =
-        json!({"attempt_id":attempt,"question_id":key,"score":earned,"verdict":status});
-    if let Some(png) = screenshot {
-        summary["window_png"] = json!(png);
-    }
+    let summary = json!({"attempt_id":attempt,"question_id":key,"score":earned,"verdict":status});
     crate::worker::complete_job(&mut tx, job, lease, &summary).await?;
     tx.commit().await?;
     Ok(summary)

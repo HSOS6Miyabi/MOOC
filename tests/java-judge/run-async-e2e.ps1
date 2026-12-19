@@ -80,6 +80,41 @@ $debugResult = Wait-ApiJob $attempt $debugJob $studentCookie
 if ($debugResult.status -ne 'completed' -or -not ([string]$debugResult.result.stdout).Contains('debug-output')) { throw "debug result unexpected: $($debugResult | ConvertTo-Json -Depth 20)" }
 $report.checks['debug_stdout_stderr'] = 'ok'
 
+$badPublicSource = 'public class Solution { public static int answer(){ return notDefinedInStudent; } }'
+$badPublic = Invoke-Api POST "/attempts/$attempt/run" $studentCookie @{ question_id='q-pass'; files=@(@{name='Solution.java';content=$badPublicSource}); stdin='' }
+Require-Status $badPublic 200 'debug_compile_diagnostics_enqueue'
+$badPublicResult = Wait-ApiJob $attempt ([string]$badPublic.Json.job_id) $studentCookie
+$publicDiagnostics = @($badPublicResult.result.diagnostics)
+if ($badPublicResult.status -ne 'completed' -or $badPublicResult.result.status -ne 'compile_error' -or $publicDiagnostics.Count -lt 1 -or $publicDiagnostics[0].file -ne 'Solution.java' -or [int]$publicDiagnostics[0].line -ne 1 -or $publicDiagnostics[0].code -ne 'unknown_symbol') {
+    throw 'public compile run did not expose the owned source position and safe reason'
+}
+if ($badPublicResult.result.stderr -or (($publicDiagnostics | ConvertTo-Json -Depth 8 -Compress) -match 'notDefinedInStudent|TeacherSupport|HiddenPass|[A-Za-z]:\\|/opt/')) {
+    throw 'public compile diagnostics leaked the compiler transcript or private sources'
+}
+$report.checks['public_compile_diagnostics_owned_and_redacted'] = 'ok'
+
+$teacherAssessment = Invoke-Api GET "/assessments/$assessment" $adminCookie
+Require-Status $teacherAssessment 200 'teacher_trial_assessment'
+$teacherCompile = Invoke-Api POST "/assessments/$assessment/trial" $adminCookie @{
+    async_id = [Guid]::NewGuid().ToString()
+    revision = [int]$teacherAssessment.Json.revision
+    question_ids = @('q-compile')
+    run_question = 'q-compile'
+    answers = @{ 'q-compile' = @{ files = @(@{name='Solution.java';content=$badPublicSource}) } }
+}
+Require-Status $teacherCompile 200 'teacher_junit_compile_enqueue'
+$teacherCompileJob = [string]$teacherCompile.Json.job_id
+if (-not $teacherCompileJob) { throw 'teacher JUnit preview was not queued' }
+Require-Status (Invoke-Api GET "/jobs/$teacherCompileJob" $studentCookie) 403 'student_cannot_read_teacher_junit_job'
+$teacherCompileResult = Wait-Task $teacherCompileJob
+$teacherDiagnostic = @($teacherCompileResult.result.diagnostics)[0]
+if ($teacherCompileResult.status -ne 'completed' -or $teacherCompileResult.result.verdict -ne 'compile_error' -or $teacherDiagnostic.file -ne 'Solution.java' -or [int]$teacherDiagnostic.line -ne 1 -or $teacherDiagnostic.code -ne 'unknown_symbol') {
+    throw 'real teacher JUnit preview omitted the student source location or safe compiler reason'
+}
+$report.checks['real_teacher_junit_compile_diagnostics'] = 'ok'
+
+
+
 $submitted = Invoke-Api POST "/attempts/$attempt/submit" $studentCookie @{ version=1; answers=$answers }
 Require-Status $submitted 200 'submit_enqueue'
 $submittedJobs = @($submitted.Json.jobs)
@@ -107,6 +142,15 @@ if ($partialClasses.Count -ne 2 -or [double]$partialClasses[0].weight -ne 3 -or 
     throw "weighted JUnit class details unexpected: $($partial | ConvertTo-Json -Depth 20 -Compress)"
 }
 if ($compile.verdict -ne 'compile_error' -or [double]$compile.score -ne 0) { throw "compile grading unexpected" }
+$compileDiagnostics = @($compile.diagnostics)
+if ($compileDiagnostics.Count -lt 1 -or $compileDiagnostics[0].file -ne 'Solution.java' -or [int]$compileDiagnostics[0].line -lt 1 -or -not $compileDiagnostics[0].message) {
+    throw 'real JUnit automatic grade did not retain a safe student-source diagnostic'
+}
+if (($compileDiagnostics | ConvertTo-Json -Depth 10 -Compress) -match 'HiddenCompile|TeacherSupport|[A-Za-z]:\\|/opt/') {
+    throw 'formal grade leaked hidden test or runner path via diagnostics'
+}
+$report.checks['real_junit_formal_compile_diagnostics_are_student_scoped'] = 'ok'
+
 $report.checks['junit_weighted_partial_compile'] = 'ok'
 $report.grading = $grading
 $report.attempt_status_after_grade = $teacherDetail.Json.status
