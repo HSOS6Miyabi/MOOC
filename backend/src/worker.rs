@@ -263,20 +263,30 @@ async fn security_deadline(app: &App, exam: bool, timer: bool) -> Option<Instant
     scheduled_at(next, Duration::ZERO)
 }
 
-async fn next_queue_deadline(app: &App, media: bool, judge: bool) -> sqlx::Result<Option<Instant>> {
-    let seconds = sqlx::query_scalar::<_, Option<f64>>(
-        "SELECT EXTRACT(EPOCH FROM (min(available_at)-now()))::float8 FROM jobs
-         WHERE status='queued' AND available_at>now()
-         AND (kind<>'teacher_trial' OR available_at<created_at+interval '5 minutes')
-         AND (($1 AND kind IN ('document','video','probe','knowledge_index'))
-           OR ($2 AND kind IN ('judge','java_run','teacher_trial','quality','similarity')))
-         AND NOT EXISTS (SELECT 1 FROM job_scheduling s WHERE s.paused AND
-            (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial')))",
-    )
-    .bind(media)
-    .bind(judge)
-    .fetch_one(&app.db)
-    .await?;
+const CLAIM_CUTOFF: &str = "SELECT now() FROM pg_advisory_xact_lock(1935897187,1)";
+const NEXT_QUEUE_DUE: &str = r#"SELECT EXTRACT(EPOCH FROM (min(available_at)-statement_timestamp()))::float8
+    FROM jobs WHERE status='queued' AND available_at>$3
+      AND (kind<>'teacher_trial' OR available_at<created_at+interval '5 minutes')
+      AND (($1 AND kind IN ('document','video','probe','knowledge_index'))
+        OR ($2 AND kind IN ('judge','java_run','teacher_trial','quality','similarity')))
+      AND NOT EXISTS (SELECT 1 FROM job_scheduling s WHERE s.paused AND
+         (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial')))"#;
+
+async fn next_queue_deadline(
+    app: &App,
+    media: bool,
+    judge: bool,
+    claim_cutoff: chrono::DateTime<chrono::Utc>,
+) -> sqlx::Result<Option<Instant>> {
+    // Only exclude rows that were already due at the last claim's transaction
+    // timestamp. A delayed row which crossed its deadline since then must arm
+    // an immediate retry; clock passage alone sends no PostgreSQL notification.
+    let seconds = sqlx::query_scalar::<_, Option<f64>>(NEXT_QUEUE_DUE)
+        .bind(media)
+        .bind(judge)
+        .bind(claim_cutoff)
+        .fetch_one(&app.db)
+        .await?;
     Ok(scheduled_at(seconds, Duration::ZERO))
 }
 
@@ -607,14 +617,16 @@ async fn run_worker(
             let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
 
             let mut blocked = None;
+            let mut empty_claim_cutoff = None;
             while tasks.len() < count {
                 let lease = Uuid::new_v4();
                 let cancels = lease_events.resubscribe();
                 let mut claim = app.db.begin().await?;
                 // Serialize job claims across workers so the next statement sees committed limits.
-                sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
-                    .execute(&mut *claim)
-                    .await?;
+                let claim_cutoff =
+                    sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(CLAIM_CUTOFF)
+                        .fetch_one(&mut *claim)
+                        .await?;
                 // The same eligibility predicate is used for both the atomic
                 // SKIP LOCKED claim and the lock-free observation after a miss.
                 macro_rules! eligible_query {
@@ -647,6 +659,7 @@ async fn run_worker(
                 }
                 claim.commit().await?;
                 let Some(row) = row else {
+                    empty_claim_cutoff = Some(claim_cutoff);
                     break;
                 };
                 let app = app.clone();
@@ -668,7 +681,13 @@ async fn run_worker(
                     )
                 });
             }
-            queue_due = next_queue_deadline(&app, media, java).await?;
+            queue_due = match empty_claim_cutoff {
+                Some(cutoff) => next_queue_deadline(&app, media, java, cutoff).await?,
+                // All local slots are occupied. Observing timers while we
+                // cannot claim would just wake early; task completion drains
+                // again, with a fresh claim cutoff and the existing global caps.
+                None => None,
+            };
             let blocked =
                 awaiting_runtime(&app, &capabilities, judge_configured, remote.is_some()).await?;
             if retry.as_ref().map(|backoff| backoff.job) != blocked {

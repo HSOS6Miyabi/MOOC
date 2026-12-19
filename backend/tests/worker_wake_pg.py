@@ -97,6 +97,8 @@ def postgres(bin_dir):
             selection=re.search(r'const ELIGIBLE_CLAIM: &str = r#"(.*?)"#;',source,re.S)[1]
             update=re.search(r'let claim_sql = format!\(\s*"([^"]+)"\s*\)',source,re.S)[1]
             waiting=re.search(r'const CLAIM_ROW_WAIT: &str = "([^"]+)";',source)[1]
+            cutoff_statement=re.search(r'const CLAIM_CUTOFF: &str = "([^"]+)";',source)[1]
+            due_statement=re.search(r'const NEXT_QUEUE_DUE: &str = r#"(.*?)"#;',source,re.S)[1]
             types='uuid,jsonb,bool,bool,bool,bool,jsonb,bool,bigint,bigint,bigint,bigint,bigint,bigint'
             values=f"""'{LEASE}','["libvpx-vp9"]',true,true,true,false,'[]',false,10,10,10,10,10,10"""
             def choose(statement):
@@ -137,6 +139,55 @@ def postgres(bin_dir):
                     if proc is not None and proc.poll() is None:
                         proc.terminate()
                         proc.communicate(timeout=5)
+            # Advance the database clock across available_at after the initial
+            # atomic claim. Use exact production SQL and the emitted cutoff.
+            claim_sql=update.replace("{ELIGIBLE_CLAIM}",selection)
+            def timed_claim_with(bound_values):
+                lines=sql(f"BEGIN; {cutoff_statement}; PREPARE pick({types}) AS {claim_sql}; "
+                          f"EXECUTE pick({bound_values}); COMMIT;").splitlines()
+                return lines[0],lines[1:]
+            def timed_claim():
+                return timed_claim_with(values)
+            def seconds_until(cutoff):
+                value=sql("PREPARE due(bool,bool,timestamptz) AS "
+                          f"{due_statement}; EXECUTE due(true,false,'{cutoff}');").strip()
+                return float(value) if value else None
+            def insert_after(job,seconds):
+                return (f"INSERT INTO jobs(id,status,available_at,priority,kind,payload,created_at) "
+                        f"VALUES('{job}','queued',now()+interval '{seconds} seconds',0,'video','{{}}',now());")
+            step('fixture_retires_previous_owner',f"DELETE FROM jobs WHERE id='{JOB}';",[f'retire:{JOB}:{LEASE}'])
+            step('insert_future_scheduled_only',insert_after(JOB,30),['queue'])
+            cutoff,rows=timed_claim()
+            assert not rows
+            assert 0 < seconds_until(cutoff) <= 30, "a strictly future job must preserve its wake time"
+            step('remove_future_fixture',f"DELETE FROM jobs WHERE id='{JOB}';",['queue'])
+            step('insert_about_to_be_due',insert_after(JOB,2),['queue'])
+            cutoff,rows=timed_claim()
+            assert not rows, "begin the claim before available_at"
+            sql(f"SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ((SELECT available_at FROM jobs "
+                f"WHERE id='{JOB}')-clock_timestamp())))+0.05);")
+            assert listen('SELECT 1;','CLOCK_NO_NOTIFY')==[], "time passage never generates a notification"
+            assert sql("SELECT count(*) FROM jobs WHERE status='queued' AND available_at>now();").strip()=="0", \
+                "fixture must reproduce the old deadline query losing the only job"
+            assert seconds_until(cutoff)<0, "the saved cutoff must rearm the timer immediately"
+            after,rows=timed_claim()
+            assert rows==[JOB+"|video|{}"] and seconds_until(after) is None
+            assert listen('SELECT 1;','CLOCK_ONE_CLAIM')==['lease']
+            print('PASS delayed job crossing the claim/deadline boundary arms exactly one fresh claim',flush=True)
+
+            # When another process saturates the global video cap, being due
+            # cannot lead to permanent timer waking. Releasing that exact
+            # running lease commits the real notification and permits a claim.
+            queued='9cd07c78-37f1-45f0-adb3-ed1167d23b64'
+            step('insert_over_video_cap',insert_after(queued,0),['queue'])
+            capped=f"""'{LEASE}','["libvpx-vp9"]',true,true,true,false,'[]',false,1,10,10,10,10,10"""
+            before,rows=timed_claim_with(capped)
+            assert not rows and seconds_until(before) is None
+            assert listen('SELECT 1;','CAP_IDLE')==[]
+            step('video_slot_release',f"UPDATE jobs SET status='completed' WHERE id='{JOB}';",[f'retire:{JOB}:{LEASE}'])
+            assert timed_claim_with(capped)[1]==[queued+"|video|{}"]
+            assert listen('SELECT 1;','CAP_ONE_CLAIM')==['lease']
+            print('PASS capacity-blocked due row parks and claims once on committed slot release',flush=True)
         finally:
             if listener is not None:
                 listener.terminate()
