@@ -1,10 +1,16 @@
 import {forwardRef,useEffect,useImperativeHandle,useRef,useState,type RefObject} from 'react';
 import {request} from '../lib/api';
+import {waitForJobEvents} from '../lib/jobStatus';
 import {mediaRetryPosition,retryAssetMedia} from '../lib/assetMedia';
 import AdaptiveVideo from './AdaptiveVideo';
 import {ErrorMessage} from './ui';
 
 type Compatibility={status:string;url?:string};
+type CompatibilityEvent={status:'running'|'completed'|'failed'|'cancelled';compatibility:Compatibility};
+function compatibilityEvent(value:Compatibility):CompatibilityEvent{
+ const status=value.status==='ready'?'completed':value.status==='processing'?'running':value.status==='missing'?'cancelled':'failed';
+ return {status,compatibility:value};
+}
 type Props={
  assetId:string;subtitleId?:string|null;title?:string;codec?:unknown;
  allowCompatibility:boolean;showReload?:boolean;trackVideoProgress?:boolean;
@@ -43,27 +49,21 @@ const CourseVideoPlayer=forwardRef<HTMLVideoElement,Props>(function CourseVideoP
   setError(value.status==='missing'?'兼容视频任务已停止，请重新生成。':'兼容视频生成失败，请稍后重试。');
   return false;
  }
- useEffect(()=>{
-  if(!allowCompatibility||state!=='processing')return;
-  const controller=new AbortController();let timer:number|undefined;
-  const poll=async()=>{
-   try{
-    const status=await request<Compatibility>(compatibilityPath,'GET',undefined,controller.signal);
-    if(!controller.signal.aborted&&applyCompatibility(status))timer=window.setTimeout(poll,2000);
-   }catch(e){
-    if(!controller.signal.aborted){setState('failed');setError((e as Error).message);}
-   }
-  };
-  void poll();
-  return()=>{controller.abort();window.clearTimeout(timer);};
- },[assetId,allowCompatibility,state]);
  async function requestCompatibility(){
   if(!allowCompatibility||pending.current||converting)return;
   const controller=new AbortController();pending.current=controller;
   setError('');setState('requesting');
   try{
    const status=await request<Compatibility>(compatibilityPath,'POST',{},controller.signal);
-   if(!controller.signal.aborted)applyCompatibility(status);
+   if(controller.signal.aborted)return;
+   if(!applyCompatibility(status))return;
+   // Compatibility tasks are shared across viewers. Use the source asset's
+   // subscription (same ACL as GET), never somebody else's private job ID.
+   const terminal=await waitForJobEvents<CompatibilityEvent>(compatibilityPath,{
+    signal:controller.signal,
+    read:async(path,_method,_body,signal)=>compatibilityEvent(await request<Compatibility>(path,'GET',undefined,signal)),
+   });
+   if(!controller.signal.aborted)applyCompatibility(terminal.compatibility??{status:'failed'});
   }catch(e){
    if(!controller.signal.aborted){setState('failed');setError((e as Error).message);}
   }finally{

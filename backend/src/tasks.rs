@@ -33,6 +33,10 @@ pub fn routes() -> Router<Arc<App>> {
             "/assets/{id}/compatibility",
             get(compatibility_status).post(compatibility_request),
         )
+        .route(
+            "/assets/{id}/compatibility/events",
+            get(crate::asset_compat_events::events),
+        )
 }
 async fn owner(app: &App, user: &auth::User, id: Uuid, control: bool) -> Result<()> {
     let row = sqlx::query("SELECT owner_id,class_id,kind FROM jobs WHERE id=$1")
@@ -280,7 +284,7 @@ where
                         };
                         let event = Event::default()
                             .event("error")
-                            .data(json!({"error":message}).to_string());
+                            .data(json!({"error":message,"status":error.0.as_u16()}).to_string());
                         return Some((
                             Ok::<_, Infallible>(event),
                             (signals, load, previous, None, true),
@@ -504,7 +508,7 @@ async fn encoders(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Jso
         json!({"workers":rows,"browser":{"encoder":"libvpx-vp9","crf":24,"cpu_used":2,"multithread":true}}),
     ))
 }
-async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
+pub(crate) async fn compatibility_value(app: &App, id: Uuid) -> Result<Value> {
     let row =
         sqlx::query("SELECT metadata,media_type FROM assets WHERE id=$1 AND recycle_at IS NULL")
             .bind(id)

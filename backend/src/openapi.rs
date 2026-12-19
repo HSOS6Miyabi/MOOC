@@ -257,6 +257,7 @@ fn build() -> Value {
         ("/assets/{id}/original", "post", "Media"),
         ("/assets/{id}/encode", "post", "Media"),
         ("/assets/{id}/compatibility", "get post", "Media"),
+        ("/assets/{id}/compatibility/events", "get", "Media"),
         ("/media/encoders", "get", "Media"),
         ("/uploads", "post", "Media"),
         ("/uploads/{id}", "get", "Media"),

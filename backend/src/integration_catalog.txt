@@ -79,6 +79,7 @@ POST /assets/{id}/original|Associate an original media asset with an encoded ass
 POST /assets/{id}/encode|Queue a media encoding job. First discover supported worker encoders.|encoder:string!,crf:integer,cpu_used:integer,cq:integer,preset:string,trial:boolean|
 GET /assets/{id}/compatibility|Read the H.264 compatibility version state||
 POST /assets/{id}/compatibility|Request a compatible H.264 media version||
+GET /assets/{id}/compatibility/events|Subscribe to asset-scoped H.264 compatibility status over SSE||
 GET /media/encoders|Discover currently available worker encoders||
 POST /uploads|Create a resumable server upload; returns ID, chunk size and count|name:string!,size:integer!|
 GET /uploads/{id}|Inspect a resumable upload and received chunks||

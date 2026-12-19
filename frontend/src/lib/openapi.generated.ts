@@ -98,6 +98,7 @@ export type ApiPath =
   | "/assets"
   | "/assets/{id}"
   | "/assets/{id}/compatibility"
+  | "/assets/{id}/compatibility/events"
   | "/assets/{id}/encode"
   | "/assets/{id}/metadata"
   | "/assets/{id}/original"
@@ -355,6 +356,7 @@ export interface ApiMethodMap {
   "/assets": "POST";
   "/assets/{id}": "GET";
   "/assets/{id}/compatibility": "GET" | "POST";
+  "/assets/{id}/compatibility/events": "GET";
   "/assets/{id}/encode": "POST";
   "/assets/{id}/metadata": "GET";
   "/assets/{id}/original": "POST";
