@@ -1,3 +1,4 @@
+import JudgeDiagnostics from './JudgeDiagnostics';
 import {languageOf,runtimes,template} from './programming';
 import JavaWindow from './JavaWindow';
 import {teacherTrial,storedTrial,readTrial} from '../lib/teacherTrial';
@@ -35,7 +36,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
    connect:(onJob,onError)=>connectJobEvents(endpoint,onJob,onError),
    onValue:value=>{
     setStatusUnavailable(false);setError('');
-    if(terminalJob(value.status)){setJob(null);setResult(value.result||{status:value.status,stderr:value.error});}
+    if(terminalJob(value.status)){setJob(null);setResult(value.result||{status:value.status});}
    },
    onUnavailable:error=>{setStatusUnavailable(true);setError(permanentError(error)?(error as Error).message:'暂时无法读取运行状态，可重新查询当前任务。');},
    permanentError,pollMs:1000
@@ -69,7 +70,8 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
  {result?.runtime&&<small className="muted">运行环境：{result.runtime.language} {result.runtime.version}{result.runtime.language!=='java'&&result.runtime.jdk_version?' · JDK '+result.runtime.jdk_version:''}</small>}
  {result&&trialJUnit&&<div className="run-output" role="status"><JavaWindow png={result.window_png}/>
   <strong>{({accepted:'测试全部通过',wrong_answer:'部分测试未通过',compile_error:'编译错误',runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制'} as Record<string,string>)[result.verdict]||result.verdict} · {result.score} / {result.max_score} 分</strong>
+  <JudgeDiagnostics result={result}/>
   {(result.details?.classes||[result.details]).map((item:any,i:number)=>item?.started!=null&&<p key={i}>{question.junit_classes?.[i]||'JUnit'} 通过 {item.passed} / {item.started} 项测试</p>)}
  </div>}
- {result&&!trialJUnit&&<div className="run-output"><strong>{({completed:'运行完成',compile_error:'编译错误',runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制',failed:'执行服务暂不可用',cancelled:'运行已取消'} as Record<string,string>)[result.status]||result.status}</strong><JavaWindow png={result.window_png}/>{result.stdout&&<><small className="muted">标准输出</small><pre>{result.stdout}</pre></>}{result.stderr&&<><small className="muted">标准错误</small><pre>{result.stderr}</pre></>}{!result.window_png&&!result.stdout&&!result.stderr&&<pre>无输出</pre>}{expectedSample!==null&&<><small className="muted">预期输出</small><pre>{expectedSample||'（空输出）'}</pre></>}</div>}</div>;
+ {result&&!trialJUnit&&<div className="run-output"><strong>{({completed:'运行完成',compile_error:'编译错误',runtime_error:'运行异常',time_or_memory_limit:'达到时间或内存限制',failed:'执行服务暂不可用',cancelled:'运行已取消'} as Record<string,string>)[result.status]||result.status}</strong><JavaWindow png={result.window_png}/>{result.stdout&&<><small className="muted">标准输出</small><pre>{result.stdout}</pre></>}{result.stderr&&<><small className="muted">标准错误</small><pre>{result.stderr}</pre></>}<JudgeDiagnostics result={result}/>{result.output_hidden&&<p className="muted">本次运行含教师私有资料，不显示原始错误输出。</p>}{result.output_unavailable&&<p className="muted">旧运行记录没有可公开的输出，请重新运行。</p>}{!result.window_png&&!result.stdout&&!result.stderr&&!result.diagnostics?.length&&!result.output_hidden&&!result.output_unavailable&&<pre>无输出</pre>}{expectedSample!==null&&<><small className="muted">预期输出</small><pre>{expectedSample||'（空输出）'}</pre></>}</div>}</div>;
 });

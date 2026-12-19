@@ -1463,14 +1463,14 @@ async fn evaluate_trial(
             return Ok(Json(Value::Null));
         }
         if payload["judge_mode"] == "junit" {
-            return crate::judging::grade_java(app, &payload, &answers[key])
+            return crate::judging::grade_teacher(app, &payload, &answers[key])
                 .await
                 .map(Json)
                 .map_err(trial_error);
         }
         payload["files"] = answers[key]["files"].clone();
         payload["stdin"] = json!(input);
-        return crate::judging::run(app, &payload)
+        return crate::judging::run_teacher(app, &payload)
             .await
             .map(Json)
             .map_err(trial_error);
@@ -1484,7 +1484,7 @@ async fn evaluate_trial(
         let question = by_id[key];
         let answer = &answers[key];
         let grade = if question["type"] == "java" && !answer.is_null() {
-            crate::judging::grade_java(app, question, answer)
+            crate::judging::grade_teacher(app, question, answer)
                 .await
                 .map_err(trial_error)?
         } else if question["type"] == "open" {
@@ -2669,7 +2669,22 @@ async fn attempt_job_state(
         return Err(forbidden());
     }
     // A formal judging task can expose its lifecycle but not hidden results, logs or errors.
-    let result:Option<Value>=sqlx::query_scalar("SELECT CASE WHEN kind='judge' THEN jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress) ELSE jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress,'result',result,'error',error) END FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind IN ('java_run','judge')").bind(job).bind(id.to_string()).fetch_optional(&app.db).await?;
+    // Legacy run results stored raw runner output. A UI refresh must not
+    // re-expose it after rollout. Keep the lifecycle without guessing at it.
+    let result: Option<Value> = sqlx::query_scalar(
+        r#"SELECT jsonb_build_object('id',id,'kind',kind,'status',status,'progress',progress)
+           || CASE WHEN kind='judge' THEN '{}'::jsonb ELSE jsonb_build_object(
+             'result',CASE WHEN result IS NULL THEN NULL
+               WHEN result->>'output_policy'='student-safe-v1' THEN result
+               ELSE jsonb_build_object('status',result->'status','runtime',result->'runtime','output_unavailable',true)
+             END,
+             'error',CASE WHEN error IS NOT NULL THEN '运行服务暂不可用，请重试或联系教师。' ELSE NULL END
+           ) END FROM jobs WHERE id=$1 AND payload->>'attempt_id'=$2 AND kind IN ('java_run','judge')"#,
+    )
+    .bind(job)
+    .bind(id.to_string())
+    .fetch_optional(&app.db)
+    .await?;
     result.ok_or(missing())
 }
 
