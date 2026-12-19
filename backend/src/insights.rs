@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -370,27 +370,25 @@ async fn scan(app: &App, class: Uuid, automatic: bool) -> Result<usize> {
 }
 
 pub async fn schedule(app: Arc<App>) {
-    let poll_seconds = std::env::var("INSIGHTS_POLL_SECONDS")
+    let interval_seconds = std::env::var("INSIGHTS_POLL_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(60)
         .clamp(1, 60);
-    loop {
-        crate::scheduler::tick(&app, "learning_insights", poll_seconds as i32, async {
-            let classes = sqlx::query_scalar::<_,Uuid>("SELECT s.class_id FROM class_insight_settings s JOIN classes c ON c.id=s.class_id WHERE s.enabled AND NOT c.archived AND feature_enabled('insights',s.class_id) AND (s.last_scan_at IS NULL OR s.last_scan_at<now()-interval '5 minutes') ORDER BY s.last_scan_at NULLS FIRST LIMIT 100").fetch_all(&app.db).await?;
-            let mut failed = false;
-            for class in classes {
-                if let Err(error) = scan(&app, class, true).await {
-                    failed = true;
-                    tracing::warn!(?error,%class,"learning insight scan failed");
-                }
+    let app = app.as_ref();
+    crate::scheduler::run_on_api_schedule(app, "learning_insights", interval_seconds as i32, || async move {
+        let classes = sqlx::query_scalar::<_,Uuid>("SELECT s.class_id FROM class_insight_settings s JOIN classes c ON c.id=s.class_id WHERE s.enabled AND NOT c.archived AND feature_enabled('insights',s.class_id) AND (s.last_scan_at IS NULL OR s.last_scan_at<now()-interval '5 minutes') ORDER BY s.last_scan_at NULLS FIRST LIMIT 100").fetch_all(&app.db).await?;
+        let mut failed = false;
+        for class in classes {
+            if let Err(error) = scan(app, class, true).await {
+                failed = true;
+                tracing::warn!(?error,%class,"learning insight scan failed");
             }
-            anyhow::ensure!(!failed, "learning insight scan failed");
-            Ok(())
-        })
-        .await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
+        }
+        anyhow::ensure!(!failed, "learning insight scan failed");
+        Ok(())
+    })
+    .await;
 }
 
 async fn teacher(app: &App, headers: &HeaderMap, class: Uuid) -> Result<auth::User> {

@@ -13,9 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{
     Connection, Either,
-    postgres::{PgAdvisoryLock, PgAdvisoryLockKey},
+    postgres::{PgAdvisoryLock, PgAdvisoryLockKey, PgListener},
 };
-use std::{future::Future, sync::Arc};
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::time::Instant;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -123,7 +124,20 @@ async fn history(
 
 // The session lock spans the visible claim and the completion transaction.
 // Both use its connection so that only the current owner can record a run.
-async fn execute<F>(app: &App, key: &str, default_seconds: i32, work: F) -> anyhow::Result<()>
+const SCHEDULE_LOCK_NAMESPACE: i32 = 1935897188;
+
+enum Dispatch {
+    Idle,
+    OwnedElsewhere(i32),
+    Finished,
+}
+
+async fn execute<F>(
+    app: &App,
+    key: &str,
+    desired_default: Option<i32>,
+    work: F,
+) -> anyhow::Result<Dispatch>
 where
     F: Future<Output = anyhow::Result<()>>,
 {
@@ -132,17 +146,17 @@ where
          AND (default_interval_seconds<>$2 OR (enabled AND (run_requested OR next_run_at<=now() OR last_status='running')))",
     )
     .bind(key)
-    .bind(default_seconds)
+    .bind(desired_default)
     .fetch_optional(&app.db)
     .await?;
     let Some((id, previous_default)) = candidate else {
-        return Ok(());
+        return Ok(Dispatch::Idle);
     };
-    let lock = PgAdvisoryLock::with_key(PgAdvisoryLockKey::IntPair(1935897188, id));
+    let lock = PgAdvisoryLock::with_key(PgAdvisoryLockKey::IntPair(SCHEDULE_LOCK_NAMESPACE, id));
     let Either::Left(mut guard) = lock.try_acquire(app.db.acquire().await?).await? else {
-        return Ok(());
+        return Ok(Dispatch::OwnedElsewhere(id));
     };
-    if previous_default != default_seconds {
+    if let Some(default_seconds) = desired_default.filter(|value| *value != previous_default) {
         sqlx::query(
             "UPDATE scheduled_tasks SET default_interval_seconds=$2,
                 next_run_at=CASE WHEN interval_seconds IS NULL THEN
@@ -157,17 +171,18 @@ where
     }
     let started: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
         "UPDATE scheduled_tasks SET last_started_at=now(),last_status='running',
-            default_interval_seconds=$2,run_requested=false,
-            next_run_at=now()+make_interval(secs=>COALESCE(interval_seconds,$2))
+            default_interval_seconds=COALESCE($2,default_interval_seconds),run_requested=false,
+            next_run_at=now()+make_interval(secs=>COALESCE(interval_seconds,$2,default_interval_seconds))
          WHERE task_key=$1 AND enabled AND (run_requested OR next_run_at<=now() OR last_status='running')
          RETURNING last_started_at",
     )
     .bind(key)
-    .bind(default_seconds)
+    .bind(desired_default)
     .fetch_optional(&mut *guard)
     .await?;
     let Some(started) = started else {
-        return Ok(());
+        guard.release_now().await?;
+        return Ok(Dispatch::Idle);
     };
     let result = work.await;
     let retry_soon = key == "asset_retention"
@@ -197,13 +212,13 @@ where
             last_status=CASE WHEN $2 THEN 'succeeded' ELSE 'failed' END,
             run_count=run_count+1,
             next_run_at=statement_timestamp()+make_interval(secs=>CASE WHEN $3 THEN 2
-                ELSE COALESCE(interval_seconds,$4) END)
+                ELSE COALESCE(interval_seconds,$4,default_interval_seconds) END)
          WHERE task_key=$1 RETURNING last_finished_at",
     )
     .bind(key)
     .bind(succeeded)
     .bind(retry_soon)
-    .bind(default_seconds)
+    .bind(desired_default)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO scheduled_task_runs(task_key,started_at,finished_at,succeeded) VALUES($1,$2,$3,$4)")
@@ -212,15 +227,141 @@ where
         .bind(key).execute(&mut *tx).await?;
     tx.commit().await?;
     guard.release_now().await?;
-    Ok(())
+    Ok(Dispatch::Finished)
 }
 
 pub async fn tick<F>(app: &App, key: &str, default_seconds: i32, work: F)
 where
     F: Future<Output = anyhow::Result<()>>,
 {
-    if let Err(error) = execute(app, key, default_seconds, work).await {
+    if let Err(error) = execute(app, key, Some(default_seconds), work).await {
         tracing::warn!(task = key, ?error, "scheduled task dispatch failed");
+    }
+}
+
+/// Wait on the scheduler's own advisory lock instead of polling a row that
+/// belongs to another API instance. A transaction-scoped wait is released on
+/// cancellation, crash or rollback; the next dispatch still claims normally.
+async fn wait_for_owner(app: &App, lock_id: i32) -> anyhow::Result<()> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1,$2)")
+        .bind(SCHEDULE_LOCK_NAMESPACE)
+        .bind(lock_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    Ok(())
+}
+
+const NEXT_API_DEADLINE_SQL: &str = "SELECT EXTRACT(EPOCH FROM (CASE
+          WHEN run_requested OR last_status='running' THEN clock_timestamp()
+          ELSE next_run_at END - clock_timestamp()))::float8
+     FROM scheduled_tasks
+     WHERE task_key=$1 AND scope='api' AND manageable AND enabled";
+const API_WAKE_CHANNEL: &str = "smartcourse_api_schedule_v1";
+
+fn local_deadline(seconds: f64) -> anyhow::Result<Instant> {
+    anyhow::ensure!(seconds.is_finite(), "invalid scheduled task deadline");
+    let delay = Duration::try_from_secs_f64(seconds.max(0.0))?;
+    Instant::now()
+        .checked_add(delay)
+        .ok_or_else(|| anyhow::anyhow!("scheduled task deadline is out of range"))
+}
+
+async fn wait_for_api_schedule(
+    listener: &mut PgListener,
+    key: &str,
+    deadline: Option<Instant>,
+) -> sqlx::Result<bool> {
+    let timer = async {
+        if let Some(at) = deadline {
+            tokio::time::sleep_until(at).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(timer);
+    loop {
+        tokio::select! {
+            biased;
+            event = listener.try_recv() => match event? {
+                Some(event) if event.payload() == key => return Ok(true),
+                Some(_) => {},
+                None => return Ok(false),
+            },
+            _ = &mut timer => return Ok(true),
+        }
+    }
+}
+
+/// A managed API schedule needs one authoritative wake-up, not an idle tick.
+/// LISTEN precedes reconciliation so a committed change can't fall in a gap.
+pub(crate) async fn run_on_api_schedule<F, W>(
+    app: &App,
+    key: &str,
+    default_seconds: i32,
+    mut work: F,
+) where
+    F: FnMut() -> W,
+    W: Future<Output = anyhow::Result<()>>,
+{
+    const RETRY_START: Duration = Duration::from_millis(250);
+    const RETRY_LIMIT: Duration = Duration::from_secs(30);
+    let mut retry = RETRY_START;
+    // Install the process environment default at startup only. Thereafter
+    // the stored value is authoritative, so differently configured replicas
+    // cannot repeatedly wake one another by rewriting each other's default.
+    let mut desired_default = Some(default_seconds);
+    loop {
+        let outcome: anyhow::Result<()> = async {
+            let mut listener = PgListener::connect_with(&app.db).await?;
+            // A transparent reconnect can miss committed schedule mutations.
+            listener.eager_reconnect(false);
+            listener.listen(API_WAKE_CHANNEL).await?;
+            loop {
+                if app.db.is_closed() {
+                    return Ok(());
+                }
+                if let Dispatch::OwnedElsewhere(lock_id) =
+                    execute(app, key, desired_default, work()).await?
+                {
+                    tokio::select! {
+                        _ = app.db.close_event() => return Ok(()),
+                        result = wait_for_owner(app, lock_id) => result?,
+                    }
+                    continue;
+                }
+                desired_default = None;
+                let deadline = sqlx::query_scalar::<_, f64>(NEXT_API_DEADLINE_SQL)
+                    .bind(key)
+                    .fetch_optional(&app.db)
+                    .await?
+                    .map(local_deadline)
+                    .transpose()?;
+                retry = RETRY_START;
+                let keep_listening = tokio::select! {
+                    _ = app.db.close_event() => return Ok(()),
+                    result = wait_for_api_schedule(&mut listener, key, deadline) => result?,
+                };
+                anyhow::ensure!(keep_listening, "API schedule listener disconnected");
+            }
+        }
+        .await;
+        let Err(error) = outcome else { return };
+        if app.db.is_closed() {
+            return;
+        }
+        tracing::warn!(
+            task = key,
+            ?error,
+            retry_ms = retry.as_millis(),
+            "API scheduled task reconciliation failed"
+        );
+        tokio::select! {
+            _ = app.db.close_event() => return,
+            _ = tokio::time::sleep(retry) => {},
+        }
+        retry = retry.saturating_mul(2).min(RETRY_LIMIT);
     }
 }
 
