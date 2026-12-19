@@ -1,12 +1,14 @@
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
 import {PdfTextCache} from '../lib/pdfTextCache';
 import {pdfCanvasSize} from '../lib/pdfCanvas';
+import {PDF_ZOOM_LEVELS,pdfFitScale,pdfPageInput,pdfZoomStep} from '../lib/pdfViewport';
 import workerURL from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {ErrorMessage} from './ui';
 import './pdf-viewer.css';
 
 type SearchMatch={page:number;excerpt:string};
+type PageSize={width:number;height:number};
 const pageTexts=new WeakMap<PDFDocumentProxy,PdfTextCache>();
 function readPageText(pdf:PDFDocumentProxy,page:number){
  let cache=pageTexts.get(pdf);
@@ -14,13 +16,15 @@ function readPageText(pdf:PDFDocumentProxy,page:number){
  return cache.read(page,async()=>{
   const document=await pdf.getPage(page);
   const content=await document.getTextContent();
-  return content.items.map((item:any)=>item.str||'').join(' ');
+  return content.items.map(item=>'str' in item?item.str:'').join(' ');
  });
 }
 
-function Sheet({pdf,number,width,zoom,active,retry,onError}:{pdf:PDFDocumentProxy;number:number;width:number;zoom:number;active:boolean;retry:number;onError:(message:string)=>void}){
- const canvas=useRef<HTMLCanvasElement>(null);
- const [ratio,setRatio]=useState<number>();
+function Sheet({pdf,number,fallback,availableWidth,zoom,active,retry,onSize,onError}:{
+ pdf:PDFDocumentProxy;number:number;fallback:PageSize;availableWidth:number;zoom:number|null;
+ active:boolean;retry:number;onSize:(number:number,size:PageSize)=>void;onError:(message:string)=>void;
+}){
+ const canvas=useRef<HTMLCanvasElement>(null),[size,setSize]=useState<PageSize>();
  useEffect(()=>{
   const element=canvas.current;
   if(!element||!active)return;
@@ -28,8 +32,11 @@ function Sheet({pdf,number,width,zoom,active,retry,onError}:{pdf:PDFDocumentProx
   void pdf.getPage(number).then(async document=>{
    if(disposed)return;
    const original=document.getViewport({scale:1});
-   setRatio(original.width/original.height);
-   const viewport=document.getViewport({scale:width*zoom/original.width});
+   if(original.width<=0||original.height<=0)throw new Error('Invalid page dimensions');
+   const measured={width:original.width,height:original.height};
+   setSize(previous=>previous?.width===measured.width&&previous.height===measured.height?previous:measured);
+   onSize(number,measured);
+   const viewport=document.getViewport({scale:zoom??pdfFitScale(original.width,availableWidth)});
    const backing=pdfCanvasSize(viewport.width,viewport.height,devicePixelRatio||1);
    const context=element.getContext('2d');
    if(!context)throw new Error('Canvas unavailable');
@@ -37,48 +44,87 @@ function Sheet({pdf,number,width,zoom,active,retry,onError}:{pdf:PDFDocumentProx
    task=document.render({canvasContext:context,viewport,transform:backing.transform});
    await task.promise;
   }).catch(()=>{if(!disposed)onError('第 '+number+' 页加载失败，请重试。');});
-  return()=>{disposed=true;task?.cancel();element.width=0;element.height=0;};
- },[pdf,number,width,zoom,active,retry,onError]);
- return <div className="pdf-sheet" style={{width:width*zoom,aspectRatio:ratio}}>
-  {active&&<canvas ref={canvas} aria-label={`第 ${number} 页`}/>}
+  return()=>{disposed=true;task?.cancel();};
+ },[pdf,number,availableWidth,zoom,active,retry,onSize,onError]);
+ const geometry=size??fallback;
+ const scale=zoom??pdfFitScale(geometry.width,availableWidth);
+ return <div className="pdf-sheet" style={{width:geometry.width*scale,aspectRatio:geometry.width/geometry.height}} data-pdf-page={number}>
+  {active&&<canvas ref={canvas} role="img" aria-label={'第 '+number+' 页'}/>}
  </div>;
 }
 
 export default function PdfViewer({url,title}:{url:string;title:string}){
- const scroll=useRef<HTMLDivElement>(null),container=useRef<HTMLDivElement>(null),searchVersion=useRef(0);
- const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,setZoom]=useState(1),[error,setError]=useState(''),[loading,setLoading]=useState(true),[text,setText]=useState(''),[textError,setTextError]=useState(false),[documentRetry,setDocumentRetry]=useState(0),[pageRetry,setPageRetry]=useState(0);
- const [aspect,setAspect]=useState(1);
+ const scroll=useRef<HTMLDivElement>(null),searchVersion=useRef(0);
+ const currentPage=useRef(1),editingPage=useRef(false),programmaticTop=useRef<number|null>(null);
+ const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[width,setWidth]=useState(600),[zoom,setZoom]=useState<number|null>(null);
+ const [sizes,setSizes]=useState(new Map<number,PageSize>()),[firstSize,setFirstSize]=useState<PageSize>({width:612,height:792});
+ const [error,setError]=useState(''),[loading,setLoading]=useState(true),[text,setText]=useState(''),[textError,setTextError]=useState(false);
+ const [documentRetry,setDocumentRetry]=useState(0),[pageRetry,setPageRetry]=useState(0);
  const [pageField,setPageField]=useState('1'),[searchError,setSearchError]=useState('');
  const [query,setQuery]=useState(''),[matches,setMatches]=useState<SearchMatch[]>([]),[searching,setSearching]=useState(false),[searchProgress,setSearchProgress]=useState(0),[searched,setSearched]=useState(false);
 
  useEffect(()=>{
-  let disposed=false,task:any;
+  let disposed=false,task:ReturnType<typeof import('pdfjs-dist')['getDocument']>|undefined;
   searchVersion.current++;
-  setPdf(null);setError('');setPage(1);setPageField('1');setText('');setTextError(false);setLoading(true);setQuery('');setSearchError('');setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
+  currentPage.current=1;editingPage.current=false;programmaticTop.current=null;
+  setPdf(null);setError('');setPage(1);setPageField('1');setZoom(null);setSizes(new Map());
+  setText('');setTextError(false);setLoading(true);setQuery('');setSearchError('');setMatches([]);setSearched(false);setSearching(false);setSearchProgress(0);
   void import('pdfjs-dist').then(async api=>{
    if(disposed)return;
    api.GlobalWorkerOptions.workerSrc=workerURL;
-   const load=async (source:string)=>{task=api.getDocument({url:source,withCredentials:false,isEvalSupported:false});return await task.promise as PDFDocumentProxy;};
+   const load=(source:string)=>{task=api.getDocument({url:source,withCredentials:false,isEvalSupported:false});return task.promise;};
    let document:PDFDocumentProxy;
-   try{document=await load(url);}catch(error){if(disposed||!url.startsWith('/api/v1/assets/')||url.includes('proxy=1'))throw error;await task?.destroy();if(disposed)return;document=await load(url+(url.includes('?')?'&':'?')+'proxy=1');}
+   try{document=await load(url);}catch(error){
+    if(disposed||!url.startsWith('/api/v1/assets/')||url.includes('proxy=1'))throw error;
+    await task?.destroy();if(disposed)return;
+    document=await load(url+(url.includes('?')?'&':'?')+'proxy=1');
+   }
    if(disposed)return;
    const first=(await document.getPage(1)).getViewport({scale:1});
-   if(!disposed){setAspect(first.width/first.height);setPdf(document);setLoading(false);}
+   if(!disposed){setFirstSize({width:first.width,height:first.height});setPdf(document);setLoading(false);}
   }).catch(()=>{if(!disposed){setError('文档预览加载失败，请稍后重试。');setLoading(false);}});
   return()=>{disposed=true;searchVersion.current++;void task?.destroy();};
  },[url,documentRetry]);
 
- useEffect(()=>{
-  if(!container.current)return;
-  const observer=new ResizeObserver(entries=>setWidth(Math.max(200,entries[0].contentRect.width-24)));
-  observer.observe(container.current);
-  return()=>observer.disconnect();
+ useLayoutEffect(()=>{
+  const box=scroll.current;if(!box)return;
+  const measure=()=>{
+   if(!box.clientWidth)return;
+   const style=getComputedStyle(box);
+   setWidth(Math.max(1,box.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0)));
+  };
+  measure();
+  if(typeof ResizeObserver==='undefined'){
+   window.addEventListener('resize',measure);
+   return()=>window.removeEventListener('resize',measure);
+  }
+  const observer=new ResizeObserver(measure);
+  observer.observe(box);return()=>observer.disconnect();
  },[]);
 
+ const measurePage=useCallback((number:number,size:PageSize)=>{
+  setSizes(previous=>{
+   const value=previous.get(number);
+   if(value?.width===size.width&&value.height===size.height)return previous;
+   const next=new Map(previous);next.set(number,size);return next;
+  });
+ },[]);
+ const scrollToPage=useCallback((number:number)=>{
+  const box=scroll.current,sheet=box?.children[number-1] as HTMLElement|undefined;
+  if(!box||!sheet)return;
+  const padding=parseFloat(getComputedStyle(box).paddingTop)||0;
+  const target=Math.min(Math.max(0,sheet.offsetTop-padding),Math.max(0,box.scrollHeight-box.clientHeight));
+  programmaticTop.current=target;
+  box.scrollTop=target;
+ },[]);
  function navigatePage(next:number){
-  setPage(next);setPageField(String(next));
-  const box=scroll.current,sheet=box?.children[next-1] as HTMLElement|undefined;
-  if(box&&sheet)box.scrollTop=sheet.offsetTop-12;
+  if(!pdf)return;
+  const target=Math.min(Math.max(1,next),pdf.numPages);
+  currentPage.current=target;setPage(target);setPageField(String(target));scrollToPage(target);
+ }
+ function submitPageField(){
+  if(!pdf)return;
+  navigatePage(pdfPageInput(pageField,currentPage.current,pdf.numPages));
  }
  useEffect(()=>{
   if(!pdf)return;
@@ -88,21 +134,49 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
    .catch(()=>{if(!disposed)setTextError(true);});
   return()=>{disposed=true;};
  },[pdf,page,pageRetry]);
- useEffect(()=>{
-  if(pdf)navigatePage(page);
- },[pdf,width,zoom]);
+ useLayoutEffect(()=>{
+  if(pdf)scrollToPage(currentPage.current);
+ },[pdf,width,zoom,scrollToPage]);
+
  function trackScroll(){
   const box=scroll.current;
-  if(!box||!pdf)return;
+  if(!box||!pdf||!box.children.length)return;
+  if(programmaticTop.current!==null){
+   const current=programmaticTop.current;programmaticTop.current=null;
+   if(Math.abs(box.scrollTop-current)<=1)return;
+  }
   const atEnd=box.scrollTop>0&&box.scrollTop+box.clientHeight>=box.scrollHeight-1;
-  const marker=atEnd?box.scrollHeight:box.scrollTop+Math.min(box.clientHeight/2,box.clientWidth*zoom/aspect/2);
+  const current=box.children[currentPage.current-1] as HTMLElement|undefined;
+  const marker=atEnd?box.scrollHeight:box.scrollTop+Math.min(box.clientHeight/2,(current?.offsetHeight??box.clientHeight)/2);
   let low=0,high=box.children.length-1;
   while(low<high){
    const mid=Math.ceil((low+high)/2);
    if((box.children[mid] as HTMLElement).offsetTop<=marker)low=mid;
    else high=mid-1;
   }
-  if(low+1!==page){setPage(low+1);setPageField(String(low+1));}
+  if(low+1!==currentPage.current){
+   currentPage.current=low+1;setPage(low+1);
+   if(!editingPage.current)setPageField(String(low+1));
+  }
+ }
+
+ const currentSize=sizes.get(page)??firstSize;
+ const actualScale=zoom??pdfFitScale(currentSize.width,width);
+ const increase=pdfZoomStep(actualScale,1),decrease=pdfZoomStep(actualScale,-1);
+ const resizePercent=Math.round(actualScale*100);
+ const buffer=Math.min(6,Math.max(2,Math.ceil(1000/(currentSize.height*actualScale))));
+ function viewportKeys(event:KeyboardEvent<HTMLDivElement>){
+  if(event.target!==event.currentTarget||!pdf||event.altKey||event.ctrlKey||event.metaKey||event.nativeEvent.isComposing)return;
+  const horizontalOverflow=event.currentTarget.scrollWidth>event.currentTarget.clientWidth+1;
+  if(event.key==='PageUp'||(!horizontalOverflow&&event.key==='ArrowLeft'))navigatePage(currentPage.current-1);
+  else if(event.key==='PageDown'||(!horizontalOverflow&&event.key==='ArrowRight'))navigatePage(currentPage.current+1);
+  else if(event.key==='Home')navigatePage(1);
+  else if(event.key==='End')navigatePage(pdf.numPages);
+  else if(event.key==='+'||event.key==='='){if(increase!==null)setZoom(increase);}
+  else if(event.key==='-'){if(decrease!==null)setZoom(decrease);}
+  else if(event.key==='0')setZoom(null);
+  else return;
+  event.preventDefault();
  }
 
  async function searchDocument(){
@@ -131,15 +205,35 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
   }
  }
 
- return <section className="pdf-viewer" ref={container} aria-label={`${title}文档预览`}>
-  <div className="pdf-toolbar"><div className="pdf-pagination">
-   <button className="secondary" disabled={!pdf||page<=1} onClick={()=>navigatePage(page-1)}>上一页</button>
-   <label>第 <input aria-label="文档页码" type="number" min={1} max={pdf?.numPages||1} step={1} style={{width:`calc(${Math.max(4,String(pdf?.numPages||1).length)}ch + 2rem)`}} disabled={!pdf} value={pageField} onChange={e=>{const raw=e.target.value;setPageField(raw);const n=Number(raw);if(pdf&&Number.isInteger(n)&&n>=1&&n<=pdf.numPages)navigatePage(n);}} onBlur={()=>{const n=Number(pageField);const next=pdf&&pageField.trim()&&Number.isInteger(n)?Math.max(1,Math.min(pdf.numPages,n)):page;navigatePage(next);}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}}}/> / {pdf?.numPages||'—'} 页</label>
-   <button className="secondary" disabled={!pdf||page>=pdf.numPages} onClick={()=>navigatePage(page+1)}>下一页</button></div>
-   <select aria-label="文档缩放" value={zoom} onChange={e=>setZoom(Number(e.target.value))}><option value={0.75}>75%</option><option value={1}>适应宽度</option><option value={1.25}>125%</option><option value={1.5}>150%</option></select>
+ return <section className="pdf-viewer" aria-label={title+'文档预览'}>
+  <div className="pdf-toolbar" role="group" aria-label="文档阅读工具">
+   <form className="pdf-pagination" onSubmit={event=>{event.preventDefault();submitPageField();}} aria-label="文档分页">
+    <button type="button" className="secondary" disabled={!pdf||page<=1} onClick={()=>navigatePage(currentPage.current-1)}>上一页</button>
+    <label>第 <input aria-label="文档页码" type="number" inputMode="numeric" min={1} max={pdf?.numPages||1} step={1} disabled={!pdf} value={pageField}
+     onFocus={()=>{editingPage.current=true;}} onChange={event=>setPageField(event.currentTarget.value)}
+     onBlur={()=>{editingPage.current=false;submitPageField();}}
+     onKeyDown={event=>{
+      if(event.key==='Enter'){event.preventDefault();event.currentTarget.blur();}
+      if(event.key==='Escape'){event.preventDefault();setPageField(String(currentPage.current));}
+     }}/> / <span data-pdf-page-count>{pdf?.numPages||'—'}</span> 页</label>
+    <button type="button" className="secondary" disabled={!pdf||page>=pdf.numPages} onClick={()=>navigatePage(currentPage.current+1)}>下一页</button>
+   </form>
+   <div className="pdf-zoom-controls" role="group" aria-label="调整显示比例">
+    <button type="button" className="secondary pdf-zoom-step" aria-label="缩小文档" title="缩小（-）" disabled={!pdf||decrease===null} onClick={()=>setZoom(decrease)}>−</button>
+    <select aria-label="文档缩放" value={zoom??'fit'} disabled={!pdf} onChange={event=>{
+     const value=event.currentTarget.value;
+     if(value==='fit')setZoom(null);else if(PDF_ZOOM_LEVELS.some(level=>String(level)===value))setZoom(Number(value));
+    }}>
+     <option value="fit">适宽 {pdf?resizePercent+'%':''}</option>
+     {PDF_ZOOM_LEVELS.map(level=><option value={level} key={level}>{Math.round(level*100)}%</option>)}
+    </select>
+    <button type="button" className="secondary pdf-zoom-step" aria-label="放大文档" title="放大（+）" disabled={!pdf||increase===null} onClick={()=>setZoom(increase)}>+</button>
+    <button type="button" className="secondary pdf-zoom-fit" aria-pressed={zoom===null} disabled={!pdf} onClick={()=>setZoom(null)} title="适应宽度，不超过原始大小（0）">适应宽度</button>
+    <output className="pdf-reader-sr-only" aria-live="polite">{pdf?'第 '+page+' 页，共 '+pdf.numPages+' 页；缩放 '+resizePercent+'%':''}</output>
+   </div>
   </div>
-  <form className="pdf-search" onSubmit={e=>{e.preventDefault();void searchDocument();}}>
-   <label>全文搜索<input type="search" value={query} placeholder="输入关键词" onChange={e=>{searchVersion.current++;setQuery(e.target.value);setSearching(false);setSearched(false);setMatches([]);setSearchProgress(0);setSearchError('');}}/></label>
+  <form className="pdf-search" onSubmit={event=>{event.preventDefault();void searchDocument();}}>
+   <label>全文搜索<input type="search" value={query} placeholder="输入关键词" onChange={event=>{searchVersion.current++;setQuery(event.target.value);setSearching(false);setSearched(false);setMatches([]);setSearchProgress(0);setSearchError('');}}/></label>
    <button type="submit" className="secondary" disabled={!pdf||searching||!query.trim()}>{searching?'正在搜索…':'搜索'}</button>
    {searching&&<span className="muted" role="status">已搜索 {Math.ceil(searchProgress)}%</span>}
   </form>
@@ -148,9 +242,10 @@ export default function PdfViewer({url,title}:{url:string;title:string}){
   <ErrorMessage message={error}/>
   {error&&<button type="button" className="secondary" onClick={()=>{if(pdf){setError('');setPageRetry(n=>n+1);}else setDocumentRetry(n=>n+1);}}>重新加载{pdf?'页面':'文档'}</button>}
   {loading&&<p className="muted" role="status">正在加载文档页面…</p>}
-  <div className="pdf-page" ref={scroll} onScroll={trackScroll} style={{['--sheet-ratio' as string]:aspect}}>
-   {pdf&&Array.from({length:pdf.numPages},(_,i)=><Sheet key={url+':'+i} pdf={pdf} number={i+1} width={width} zoom={zoom}
-    active={Math.abs(i+1-page)<=Math.max(2,Math.ceil(1000*aspect/(width*zoom)))} retry={pageRetry} onError={setError}/>)}
+  <div className="pdf-page" ref={scroll} tabIndex={0} role="region" aria-label="文档阅读区"
+   aria-keyshortcuts="PageUp PageDown Home End + - 0" onScroll={trackScroll} onKeyDown={viewportKeys}>
+   {pdf&&Array.from({length:pdf.numPages},(_,i)=><Sheet key={url+':'+i} pdf={pdf} number={i+1} fallback={firstSize} availableWidth={width} zoom={zoom}
+    active={Math.abs(i+1-page)<=buffer} retry={pageRetry} onSize={measurePage} onError={setError}/>)}
   </div>
   {textError&&<p className="muted" role="status">当前页面无法提取文本，仍可查看文档图像。</p>}
   {text&&<details className="pdf-text"><summary>查看本页文本</summary><p>{text}</p></details>}
