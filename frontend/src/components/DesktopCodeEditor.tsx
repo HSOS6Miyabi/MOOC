@@ -23,6 +23,7 @@ import {codeLineStarts,codeTokenClass,editorLf} from '../lib/codeTokenRoles';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
+import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import type {EngineProps} from './CodeEditor';
 import {sourceCompletions} from './javaCompletions';
 
@@ -122,7 +123,8 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  const models=useRef(new Map<string,ModelRecord>());
  const active=useRef<string|null>(null);
  const colored=useRef<monaco.editor.IEditorDecorationsCollection|null>(null);
- const scheme=useCodeColorScheme();
+ const {fontFamily,fontSize,theme}=useEditorPreferences();
+ const scheme=useCodeColorScheme(theme),font=EDITOR_FONTS[fontFamily].css;
  const tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const syncing=useRef(false);
  const latest=useRef({onChange,readOnly,documentKey});
@@ -131,7 +133,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  useLayoutEffect(()=>{
   if(!host.current)return;
   const instance=monaco.editor.create(host.current,{
-   model:null,theme:'sc-code-'+scheme,automaticLayout:true,minimap:{enabled:false},fontSize:14,
+   model:null,theme:'sc-code-'+scheme,automaticLayout:true,minimap:{enabled:false},fontSize,fontFamily:font,
    scrollBeyondLastLine:false,tabSize:4,insertSpaces:true,wordWrap:'on',
    padding:{top:12,bottom:12},bracketPairColorization:{enabled:true},
    folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:false,
@@ -207,6 +209,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  },[documentKey,value,language,semantic,filename]);
  useLayoutEffect(()=>editor.current?.updateOptions({readOnly,ariaLabel:label}),[readOnly,label]);
 
+ useLayoutEffect(()=>editor.current?.updateOptions({fontSize,fontFamily:font}),[fontSize,font]);
  useLayoutEffect(()=>{if(editor.current)monaco.editor.setTheme('sc-code-'+scheme);},[scheme]);
  useLayoutEffect(()=>{
   const model=editor.current?.getModel(),marks=colored.current;

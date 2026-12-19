@@ -1,4 +1,4 @@
-import {memo,useCallback,useLayoutEffect,useMemo,useEffect,useRef,useState} from 'react';
+import {memo,useCallback,useLayoutEffect,useMemo,useEffect,useRef,useState,type CSSProperties} from 'react';
 import CodeMirror,{type EditorState,type EditorView} from '@uiw/react-codemirror';
 import {java,javaLanguage} from '@codemirror/lang-java';
 import type {EngineProps} from './CodeEditor';
@@ -7,10 +7,11 @@ import {python,pythonLanguage} from '@codemirror/lang-python';
 import {StreamLanguage} from '@codemirror/language';
 import {kotlin} from '@codemirror/legacy-modes/mode/clike';
 import {autocompletion,type CompletionContext} from '@codemirror/autocomplete';
-import {hoverTooltip} from '@codemirror/view';
+import {EditorView as CodeMirrorView,hoverTooltip} from '@codemirror/view';
 import {sourceCompletions} from './javaCompletions';
 import {parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 import {editorLf} from '../lib/codeTokenRoles';
+import {EDITOR_FONTS,useEditorPreferences} from '../lib/editorPreferences';
 import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
 import {codeMirrorSyntaxColor,mobileCodeColoring,type CodeColorSnapshot} from '../lib/mobileCodeColoring';
 
@@ -25,6 +26,8 @@ const completion=(lang:'java'|'python'|'kotlin')=>({
 });
 const kt=StreamLanguage.define(kotlin);
 const modes={java:[java(),javaLanguage.data.of(completion('java'))], python:[python(),pythonLanguage.data.of(completion('python'))],kotlin:[kt,kt.data.of(completion('kotlin'))],plaintext:[]};
+// One persistent extension; font updates only change the editor-scoped CSS variables.
+const TYPOGRAPHY=CodeMirrorView.theme({'.cm-scroller':{fontFamily:'var(--sc-editor-font)',fontSize:'var(--sc-editor-size)'}});
 const SETUP={lineNumbers:true,foldGutter:true,bracketMatching:true,closeBrackets:true,indentOnInput:true,history:true,autocompletion:true};
 
 export default memo(function MobileCodeEditor({positions,semantic,filename,commands,value,onChange,readOnly=false,height=400,label='Java 源代码编辑器',language='java',documentKey='source',fitHeight}:EngineProps){
@@ -34,15 +37,17 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  const active=signature?.signatures[signature.activeSignature];
  const param=active&&signature?parameterSpan(active,signature.activeParameter):undefined;
  const paramDoc=active&&signature?active.parameters[signature.activeParameter]?.documentation:undefined;
- const scheme=useCodeColorScheme(),tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
+ const {fontFamily,fontSize,theme}=useEditorPreferences();
+ const scheme=useCodeColorScheme(theme),tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const colorSnapshot=useMemo(()=>({text:editorLf(value),tokens}),[value,tokens]);
  const colorRef=useRef<CodeColorSnapshot>(colorSnapshot);
  colorRef.current=colorSnapshot;
  const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
  const currentView=useRef<EditorView|null>(null);
  useLayoutEffect(()=>{currentView.current?.dispatch({});},[colorSnapshot]);
+ useLayoutEffect(()=>{currentView.current?.requestMeasure();},[fontSize,fontFamily]);
  const extensions=useMemo(()=>{
-  const colors=language==='plaintext'?modes[language]:[...modes[language],codeMirrorSyntaxColor,colorPlugin];
+  const colors=[TYPOGRAPHY,...modes[language],...(language==='plaintext'?[]:[codeMirrorSyntaxColor,colorPlugin])];
   if(!semantic||!filename||language==='plaintext')return colors;
   return [...colors,autocompletion({
    positionInfo(_view,list,_option,_info,space){
@@ -84,7 +89,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   };
  },[commands,positions,filename]);
  return <div className={fitHeight===undefined?'sc-code-palette mobile-code-editor-frame':'sc-code-palette mobile-code-editor-frame is-fit'} data-code-scheme={scheme} data-code-language={language}
-  style={fitHeight===undefined?undefined:{height:fitHeight}} onKeyDown={e=>{
+  style={{height:fitHeight,'--sc-editor-font':EDITOR_FONTS[fontFamily].css,'--sc-editor-size':fontSize+'px'} as CSSProperties} onKeyDown={e=>{
    if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
       !(e.target instanceof Element)||!e.target.closest('.cm-content'))return;
    signatureRequest.current?.abort();signatureRequest.current=null;

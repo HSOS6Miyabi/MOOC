@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useState} from 'react';
+import type {EditorThemeMode} from './editorPreferences';
 import type {EditorSession} from './editorSession';
 import {decodeSemanticCodeTokens,editorLf,MAX_CODE_COLOR_CHARS,mergeCodeTokens,syntaxCodeTokens,type CodeLanguage,type CodeToken} from './codeTokenRoles';
 import './codeTokenColors.css';
@@ -43,7 +44,7 @@ function activeScheme():Scheme{
  if(html.classList.contains('light'))return 'light';
  return window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
 }
-export function useCodeColorScheme(){
+export function useCodeColorScheme(mode:EditorThemeMode='site'){
  const [scheme,setScheme]=useState<Scheme>(activeScheme);
  useEffect(()=>{
   const observe=()=>setScheme(activeScheme());
@@ -53,5 +54,5 @@ export function useCodeColorScheme(){
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','data-color-scheme']});
   return()=>{media.removeEventListener('change',observe);observer.disconnect();};
  },[]);
- return scheme;
+ return mode==='site'?scheme:mode==='kenvix-dark'?'dark':'light';
 }

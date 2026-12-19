@@ -3,6 +3,7 @@ import {memo,useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type Re
 import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
 import ThemeQuickSwitch from './ThemeQuickSwitch';
+import EditorPreferencesButton from './EditorPreferencesButton';
 import {ErrorMessage} from './ui';
 import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMode';
 
@@ -178,7 +179,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
    if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.theme-quick-switch select'))||hasEditorPopup(workspace.current))return;
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.theme-quick-switch select,[data-editor-preferences] dialog[open]'))||hasEditorPopup(workspace.current))return;
    // Monaco can consume even a bare Escape. Give the editor the complete key event
    // before exiting, but never exit for the same stroke that closes an open popup.
    const root=workspace.current;
@@ -206,6 +207,7 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
    {active&&file&&<div className="java-toolbar-actions">
     {!localReadOnly&&toolbarActions}
     <ThemeQuickSwitch location="editor"/>
+    <EditorPreferencesButton/>
     <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}

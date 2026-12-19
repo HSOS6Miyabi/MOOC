@@ -1,0 +1,178 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {chromium}=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright');
+const {variants,fixturePlugin,actualAttempt,goToEntry,hasEditorText}=require('./code_editor_viewport_e2e.cjs');
+
+const key='smartcourse.editor.display.v1';
+const editorScript={
+ name:'editor-preferences-fixture',enforce:'pre',
+ transform(source,id){
+  if(!id.replaceAll('\\','/').endsWith('/tests/code_editor_mock.tsx'))return;
+  return source+`
+window.__prefsSiteTheme=async mode=>(await import('../src/lib/workspaceTheme')).setWorkspaceTheme(mode);
+window.__prefsEngine=async mobile=>{
+ if(mobile){
+  const {EditorView}=await import('@codemirror/view');
+  const view=EditorView.findFromDOM(document.querySelector('.cm-editor'));
+  return [view,view.state.selection.main.head,view.state.doc.toString()];
+ }
+ const {editor}=await import('monaco-editor/esm/vs/editor/editor.api'),view=editor.getEditors()[0],model=view.getModel();
+ return [view,model.getOffsetAt(view.getPosition()),model.getValue()];
+};
+`;
+ }
+};
+
+async function looks(page,mobile,scheme,size,font){
+ const line=mobile?'.cm-scroller':'.desktop-code-editor .view-line';
+ await page.waitForFunction(({line,scheme,size,font})=>{
+  const element=document.querySelector(line),palette=document.querySelector('.sc-code-palette');
+  if(!element||!palette)return false;
+  const computed=getComputedStyle(element);
+  return palette.dataset.codeScheme===scheme&&computed.fontSize===size+'px'&&computed.fontFamily.includes(font);
+ },{line,scheme,size,font},{timeout:10000});
+}
+
+async function runCase(browser,base,width,artifacts){
+ const mobile=width<768;
+ const context=await browser.newContext({viewport:{width,height:mobile?690:800},isMobile:mobile,hasTouch:mobile,colorScheme:'light'});
+ const page=await context.newPage();
+ try{
+  let opens=0,updates=0,revision=0,current=variants.java.source;
+  const externalFonts=[],failedFonts=[];
+  page.on('request',r=>{if(r.resourceType()==='font'&&new URL(r.url()).origin!==base)externalFonts.push(r.url());});
+  page.on('response',r=>{if(r.request().resourceType()==='font'&&r.status()>=400)failedFonts.push(r.status());});
+  await page.routeWebSocket(url=>url.pathname.startsWith('/editor-ws/'),route=>{
+   opens++;
+   route.onMessage(data=>{
+    const m=JSON.parse(data.toString()),send=r=>route.send(JSON.stringify(r));
+    if(!m.op)send({type:'ready',role:'writer'});
+    else if(m.op==='read')send({type:'state',name:m.name,rev:revision,text:current});
+    else if(m.op==='update'){current=m.text;updates++;send({type:'ack',name:m.name,rev:++revision});}
+    else if(m.id)send({type:'unavailable',id:m.id});
+   });
+  });
+  const {editor,input,errors}=await actualAttempt(page,base,variants.java,current,'light',0,mobile,true);
+  await page.waitForFunction(()=>typeof window.__prefsEngine==='function');
+  const workspace=page.locator('.java-file-workspace').first();
+  const button=workspace.getByRole('button',{name:'编辑器设置',exact:true});
+  const dialog=page.getByRole('dialog',{name:'编辑器设置',exact:true});
+  const font=dialog.getByRole('combobox',{name:'字体',exact:true});
+  const size=dialog.getByRole('combobox',{name:'字体大小',exact:true});
+  const theme=dialog.getByRole('combobox',{name:'配色风格',exact:true});
+
+  await looks(page,mobile,'light',14,'ui-monospace');
+  const target=await button.boundingBox();
+  assert(target.width>=44&&target.height>=44,'touch/keyboard gear target width and height');
+  await goToEntry(page,input);
+  await page.keyboard.type('local_pref_probe');
+  await hasEditorText(editor,mobile,'local_pref_probe');
+  const edited=await page.evaluate(async m=>{
+   window.__prefsOriginal=await window.__prefsEngine(m);
+   return window.__prefsOriginal.slice(1);
+  },mobile);
+  assert(edited[1].includes('local_pref_probe')&&opens===1);
+
+  await button.click();
+  await dialog.waitFor();
+  const bounds=await dialog.boundingBox(),screen=page.viewportSize();
+  assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=screen.width&&bounds.y+bounds.height<=screen.height);
+  assert.equal(await button.getAttribute('aria-expanded'),'true');
+  await font.selectOption('jetbrains-mono');
+  await size.selectOption('21');
+  await theme.selectOption('kenvix-dark');
+  await looks(page,mobile,'dark',21,'JetBrains Mono');
+  assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'light');
+  assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),
+   {fontFamily:'jetbrains-mono',fontSize:21,theme:'kenvix-dark'});
+
+  await dialog.getByRole('button',{name:'完成'}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert(await button.evaluate(el=>el===document.activeElement));
+  assert(await page.evaluate(async m=>{
+   const actual=await window.__prefsEngine(m),old=window.__prefsOriginal;
+   return actual[0]===old[0]&&actual[1]===old[1]&&actual[2]===old[2];
+  },mobile),'same active editor, caret and edited text');
+  assert.equal(opens,1,'preference update must not reopen editor WebSocket');
+
+  // Restore text focus without moving its cursor; verify actual editor Undo/history.
+  await input.focus();
+  await page.keyboard.press('Control+z');
+  if((await page.evaluate(async m=>(await window.__prefsEngine(m))[2],mobile)).includes('local_pref_probe')){
+   await page.keyboard.press('Control+z');
+  }
+  await page.waitForFunction(async m=>!(await window.__prefsEngine(m))[2].includes('local_pref_probe'),mobile);
+  assert(opens===1&&updates>0);
+
+  await workspace.getByRole('button',{name:'全屏编辑'}).click();
+  await button.click();
+  await dialog.waitFor();
+  assert(await dialog.evaluate(el=>el.matches(':modal')));
+  await theme.selectOption('light');
+  await page.evaluate(()=>window.__prefsSiteTheme('dark'));
+  await looks(page,mobile,'light',21,'JetBrains Mono');
+  assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'dark');
+  if(artifacts)await page.screenshot({path:path.join(artifacts,`prefs-${width}-fullscreen.png`)});
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await workspace.getByRole('button',{name:'退出全屏'}).waitFor();
+  await button.focus();
+  await page.keyboard.press('Escape');
+  await workspace.getByRole('button',{name:'全屏编辑'}).waitFor();
+
+  await page.reload();
+  await looks(page,mobile,'light',21,'JetBrains Mono');
+  await button.click();
+  assert.equal(await size.inputValue(),'21');
+  assert.equal(await font.inputValue(),'jetbrains-mono');
+  assert.equal(await theme.inputValue(),'light');
+  await dialog.getByRole('button',{name:'恢复默认'}).click();
+  await looks(page,mobile,'dark',14,'ui-monospace');
+  assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),
+   {fontFamily:'system',fontSize:14,theme:'site'});
+  await dialog.getByRole('button',{name:'完成'}).click();
+  await page.evaluate(()=>window.__prefsSiteTheme('light'));
+  await looks(page,mobile,'light',14,'ui-monospace');
+
+  if(width===1440){
+   const second=await context.newPage();
+   await second.goto(base+'/tests/code_editor_mock.html?workspace=1');
+   await looks(second,false,'light',14,'ui-monospace');
+   await button.click();
+   await size.selectOption('18');
+   await looks(second,false,'light',18,'ui-monospace');
+   const otherOrigin=new URL(base);otherOrigin.hostname='localhost';
+   const other=await context.newPage();
+   await other.goto(otherOrigin.origin+'/tests/code_editor_mock.html?workspace=1');
+   await looks(other,false,'light',14,'ui-monospace');
+   assert.equal(await other.evaluate(name=>localStorage.getItem(name),key),null,'second origin cannot read the preference');
+  }
+
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(externalFonts,[]);
+  assert.deepEqual(failedFonts,[]);
+  console.log(`PASS width=${width} engine=${mobile?'CodeMirror':'Monaco'}: live typography/palette, modal full-screen Escape, text/caret/undo and WS preserved, storage reload/reset, no external fonts`);
+ }finally{await context.close();}
+}
+
+(async()=>{
+ const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
+ const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-preferences-test-'));
+ const artifacts=process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR;
+ if(artifacts)fs.mkdirSync(artifacts,{recursive:true});
+ const root=path.resolve(__dirname,'..');
+ const dependencies=fs.realpathSync(path.join(root,'node_modules'));
+ const vite=await createServer({configFile:false,root,cacheDir,plugins:[fixturePlugin,editorScript,react()],
+  optimizeDeps:{entries:['tests/code_editor_mock.html']},server:{host:'127.0.0.1',port:0,hmr:false,fs:{allow:[root,dependencies]}}});
+ let browser;
+ try{
+  await vite.listen();
+  const base='http://127.0.0.1:'+vite.httpServer.address().port;
+  browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?
+   {executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
+  for(const width of [1440,320,390])await runCase(browser,base,width,artifacts);
+ }finally{await browser?.close();await vite.close();fs.rmSync(cacheDir,{force:true,recursive:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});
