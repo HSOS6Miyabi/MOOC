@@ -1,0 +1,136 @@
+'use strict';
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const frontend=path.resolve(__dirname,'..');
+const load=require('node:module').createRequire(path.join(frontend,'package.json'));
+const chromium=require(process.env.SMARTCOURSE_PLAYWRIGHT_PACKAGE||'playwright').chromium;
+const htmlPath='/__sc_static_diagnostics.html',entryPath='/__sc_static_diagnostics_fixture.js';
+const file=path.join(frontend,'__sc_static_diagnostics_fixture.js').replaceAll('\\','/');
+const names={java:'Main.java',kotlin:'Main.kt',python:'main.py'};
+const other={java:'Other.java',kotlin:'Other.kt',python:'other.py'};
+const program='// synthetic\r\nvalue = "😀"; BAD value\r\n';
+const newProgram='// synthetic\nvalue = "😀"; HOLD_BAD value\n';
+const entry=[
+ "import React from 'react';",
+ "import {createRoot} from 'react-dom/client';",
+ "import JavaFileWorkspace from '/src/components/JavaFileWorkspace.tsx';",
+ "import '/src/style.css';",
+ "import '/src/workspace-theme.css';",
+ "const nameMap="+JSON.stringify(names)+",others="+JSON.stringify(other)+";",
+ "const code="+JSON.stringify(program)+";",
+ "const lang=new URLSearchParams(location.search).get('lang')||'java';",
+ "const h=React.createElement,scope={kind:'attempts',id:'synthetic-static',question:'synthetic-question'};",
+ "function App(){const [files,setFiles]=React.useState([{name:nameMap[lang],content:code},{name:others[lang],content:'// synthetic other'}]);",
+ "return h(JavaFileWorkspace,{scope,language:lang,files,onChange:setFiles,toolbarActions:h('button',{type:'button'},'运行')});}",
+ "createRoot(document.getElementById('root')).render(h(App));"
+].join('\n');
+const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic Static Diagnostics</title></head><body><div id="root"></div><script type="module" src="'+entryPath+'"></script></body></html>';
+const fixture={
+ name:'sc-static-diagnostics-fixture',
+ resolveId(id){if(id===entryPath||id===file)return file;},
+ load(id){if(id===file)return entry;},
+ configureServer(server){server.middlewares.use((req,res,next)=>{
+  if(req.url?.split('?',1)[0]!==htmlPath)return next();
+  server.transformIndexHtml(htmlPath,html).then(body=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end(body);},next);
+ });}
+};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitFor(fn,label){
+ for(let i=0;i<200;i++){const value=fn();if(value)return value;await sleep(35);}
+ throw new Error('No synthetic '+label);
+}
+async function flow(browser,origin,width,language,legacy=false){
+ const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+ const page=await context.newPage();page.setDefaultTimeout(14000);
+ const namesOnPage=new Map([[names[language],{text:program,rev:1}],[other[language],{text:'// synthetic other',rev:1}]]);
+ const reqs=[],cancelled=[],pageErrors=[],outside=[];
+ let held=null,replay=null;
+ page.on('pageerror',e=>pageErrors.push(e.message));
+ try{
+  await page.route('**/*',route=>{
+   if(new URL(route.request().url()).origin!==origin){outside.push(route.request().url());return route.abort();}
+   return route.continue();
+  });
+  await page.routeWebSocket('**/editor-ws/**',ws=>{
+   function send(value){ws.send(JSON.stringify(value));}
+   ws.onMessage(raw=>{
+    const m=JSON.parse(String(raw));
+    if(m.page){send({type:'ready',role:'writer',...(legacy?{}:{capabilities:{diagnostics:true}})});return;}
+    if(m.op==='cancel'){cancelled.push(m.id);return;}
+    if(m.op==='read'){const state=namesOnPage.get(m.name);send({type:'state',name:m.name,text:state?.text??null,rev:state?.rev??0});return;}
+    if(m.op==='update'){
+     const state=namesOnPage.get(m.name);
+     if(!state||state.rev!==m.base){send({type:'conflict',name:m.name,text:state?.text??null,rev:state?.rev??0});return;}
+     state.rev++;state.text=m.text; send({type:'ack',name:m.name,rev:state.rev});return;
+    }
+    if(m.op!=='diagnostics'){if(m.id)send({type:'result',id:m.id,rev:m.rev,data:null});return;}
+    const state=namesOnPage.get(m.name);
+    reqs.push({name:m.name,rev:m.rev,text:state?.text});
+    if(state?.rev!==m.rev){send({type:'unavailable',id:m.id,reason:'snapshot'});return;}
+    if(m.name===other[language]){send({type:'result',id:m.id,rev:m.rev,data:[]});return;}
+    const line=state.text.replace(/\r\n?/g,'\n').split('\n')[1]||'';
+    const token=line.includes('HOLD_BAD')?'HOLD_BAD':'BAD';
+    const at=line.indexOf(token);
+    if(at<0){send({type:'result',id:m.id,rev:m.rev,data:null});return;}
+    const diagnostic={range:{start:{line:1,character:at},end:{line:1,character:at+token.length}},severity:1,
+     message:token==='BAD'?'合成静态错误 UTF-16':'已过时的合成静态错误'};
+    const result={type:'result',id:m.id,rev:m.rev,data:[diagnostic]};
+    if(token==='HOLD_BAD'){held=result;replay=()=>send(result);return;}
+    send(result);
+   });
+  });
+  await page.goto(origin+htmlPath+'?lang='+language);
+  const monaco=width>767,editor=page.locator(monaco?'.monaco-editor textarea.inputarea':'.cm-content');
+  await editor.waitFor();
+  const error=page.locator('.java-static-diagnostics-toggle');
+  await error.click();
+  const panel=page.getByRole('region',{name:'静态诊断',exact:true});
+  await panel.waitFor();
+  if(legacy){
+   await panel.getByText('静态诊断暂不可用；仍可编辑或运行代码。',{exact:true}).waitFor();
+   assert.equal(await panel.getByText('未发现错误',{exact:true}).count(),0);
+   await sleep(780);assert.equal(reqs.length,0);assert.deepEqual(outside,[]);assert.deepEqual(pageErrors,[]);
+   console.log('PASS legacy gateway unavailable, no diagnostics request or false clean at '+width);
+   return;
+  }
+  await panel.getByText('合成静态错误 UTF-16',{exact:true}).waitFor();
+  assert.equal(await error.getAttribute('aria-label'),'错误（1）');
+  const expected='2:'+(program.split('\r\n')[1].indexOf('BAD')+1);
+  await panel.getByText(expected,{exact:true}).waitFor();
+  const marker=page.locator(monaco?'.monaco-editor .squiggly-error':'.cm-content .sc-static-diagnostic.level-1');
+  await marker.first().waitFor();
+  if(!monaco)assert.equal(await marker.first().innerText(),'BAD');
+  await panel.getByRole('button',{name:/合成静态错误 UTF-16/}).click();
+  await panel.waitFor({state:'hidden'});
+  assert(await editor.evaluate(e=>document.activeElement===e),'jump focuses the actual editor');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText(newProgram);
+  await waitFor(()=>held,'old diagnostic request');
+  await marker.first().waitFor({state:'hidden'});
+  await page.getByRole('button',{name:other[language],exact:true}).click();
+  await waitFor(()=>cancelled.includes(held.id),'request cancel on file switch');
+  replay();
+  await error.click();
+  await panel.getByText('未发现错误',{exact:true}).waitFor();
+  assert.equal(await panel.getByText('已过时的合成静态错误',{exact:true}).count(),0);
+  assert.equal(await marker.count(),0);
+  assert(reqs.some(r=>r.name===other[language]&&r.text==='// synthetic other'));
+  assert.deepEqual(outside,[]);assert.deepEqual(pageErrors,[]);
+  console.log('PASS synthetic gateway: '+language+' '+width+' '+(monaco?'Monaco':'CodeMirror')+' marker, exact UTF-16, jump, edit cancel, new empty snapshot');
+ }finally{await context.close();}
+}
+(async()=>{
+ const vite=path.join(path.dirname(load.resolve('vite/package.json')),'dist','node','index.js');
+ const {createServer}=await import(pathToFileURL(vite).href);
+ const react=load('@vitejs/plugin-react');
+ const server=await createServer({configFile:false,root:frontend,plugins:[fixture,(react.default||react)()],
+  optimizeDeps:{entries:['tests/semantic_colors_mock.html']},server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false}});
+ let browser;
+ try{
+  await server.listen();
+  const origin='http://127.0.0.1:'+server.httpServer.address().port;
+  browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE});
+  for(const args of [[1440,'java'],[390,'python'],[320,'kotlin'],[390,'java',true]])await flow(browser,origin,...args);
+ }finally{if(browser)await browser.close();await server.close();}
+})().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
