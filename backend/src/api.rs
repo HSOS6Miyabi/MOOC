@@ -293,43 +293,78 @@ async fn me(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Valu
 async fn access_events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+) -> Result<(
+    HeaderMap,
+    Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>,
+)> {
+    let user = auth::current(&app, &headers).await?;
+    // Subscribe before the first snapshot so a concurrent session or exam change
+    // cannot fall in the gap between the database read and the subscription.
+    let signals = app.job_events.subscribe_access(user.id);
+    signals.ensure_connected()?;
     let updates = stream::unfold(
-        (app, headers, None::<Option<Uuid>>, false),
-        |(app, headers, previous, finished)| async move {
+        (app, headers, user.id, signals, None, true, false),
+        |(app, headers, user_id, mut signals, deadline, initial, finished)| async move {
             if finished {
                 return None;
             }
-            loop {
-                if previous.is_some() {
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                }
-                match auth::session_exam(&app, &headers).await {
-                    Ok(exam) if previous == Some(exam) => continue,
-                    Ok(exam) => {
-                        let event = Event::default().event("access").data(
-                            json!({
-                                "access_mode": if exam.is_some() { "exam" } else { "normal" },
-                                "required_exam_id": exam,
-                            })
-                            .to_string(),
-                        );
-                        return Some((Ok(event), (app, headers, Some(exam), false)));
+            if !initial {
+                let wake = if let Some(at) = deadline {
+                    let delay = (at - chrono::Utc::now()).to_std().unwrap_or_default();
+                    tokio::select! {
+                        result = signals.changed() => result,
+                        _ = tokio::time::sleep(delay) => Ok(()),
                     }
-                    Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
-                        let event = Event::default().event("session").data("{}");
-                        return Some((Ok(event), (app, headers, previous, true)));
-                    }
-                    Err(_) => return None,
+                } else {
+                    signals.changed().await
+                };
+                // A lost listener can miss a committed change. Close the stream
+                // so the client reconnects and receives an authoritative snapshot.
+                if wake.is_err() {
+                    return None;
                 }
+            }
+            let result = async {
+                let exam = auth::session_exam(&app, &headers).await?;
+                let deadline = crate::job_events::access_deadline(&app, &headers, user_id).await?;
+                Ok::<_, crate::domain::Error>((exam, deadline))
+            }
+            .await;
+            match result {
+                Ok((exam, deadline)) => {
+                    let event = Event::default().event("access").data(
+                        json!({
+                            "access_mode": if exam.is_some() { "exam" } else { "normal" },
+                            "required_exam_id": exam,
+                        })
+                        .to_string(),
+                    );
+                    Some((
+                        Ok(event),
+                        (app, headers, user_id, signals, deadline, false, false),
+                    ))
+                }
+                Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+                    let event = Event::default().event("session").data("{}");
+                    Some((
+                        Ok(event),
+                        (app, headers, user_id, signals, None, false, true),
+                    ))
+                }
+                Err(_) => None,
             }
         },
     );
-    Sse::new(updates).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(10))
-            .text("keep-alive"),
-    )
+    let mut stream_headers = HeaderMap::new();
+    stream_headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    Ok((
+        stream_headers,
+        Sse::new(updates).keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(10))
+                .text("keep-alive"),
+        ),
+    ))
 }
 
 #[derive(Deserialize)]

@@ -1,3 +1,4 @@
+import {subscribeAccessEvents} from './lib/accessEvents';
 import {ViewportErrors} from './components/VisibleErrors';
 import PlainTextArea from "./components/PlainTextArea";
 import {installEmbeddedVideoPlayback} from './lib/adaptiveVideoPlayback';
@@ -238,7 +239,7 @@ function App(){
     if(authenticated)setUser(authenticated);
     const transient=error instanceof ApiError&&(error.status>=500||[0,200,401,408].includes(error.status));
     setRefreshError(transient?'正在重新连接教学平台…':(error as Error).message||'暂时无法连接服务，请稍后重试。');
-    if(transient){
+    if(transient&&reconnectAttempts.current<5){
      const delay=Math.min(1000*2**reconnectAttempts.current++,10000);
      reconnectTimer.current=window.setTimeout(()=>{if(generation===refreshGeneration.current)void refresh();},delay);
     }
@@ -258,18 +259,12 @@ function App(){
   const storage=(event:StorageEvent)=>{if(event.key==='smartcourse-access-mode-changed')change();};
   let channel:BroadcastChannel|null=null;
   try{channel=new BroadcastChannel('smartcourse-access-mode');channel.onmessage=change;}catch{}
-  let source:EventSource|null=null;
-  if(typeof EventSource!=='undefined'){
-   source=new EventSource('/api/v1/access-events');
-   source.addEventListener('access',event=>{
-    try{const state=JSON.parse((event as MessageEvent<string>).data);if(typeof state?.required_exam_id==='string'){enterRestrictedMode(state.required_exam_id);setError('');}}catch{}
-    change();
-   });
-   source.addEventListener('session',()=>{source?.close();change();});
-  }
+  const unsubscribe=subscribeAccessEvents(raw=>{
+   try{const state=JSON.parse(raw);if(typeof state?.required_exam_id==='string'){enterRestrictedMode(state.required_exam_id);setError('');}}catch{}
+   change();
+  },change);
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
-  const timer=setInterval(change,15000);
-  return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);source?.close();channel?.close();clearInterval(timer);};
+  return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
  },[user?.id,mfaPending]);
  const workspaceAvailable=!loading&&!brandingLoading&&!!user&&maintenance.mode!=='blocked'&&!mfaPending&&!completionBlocked;
  const blocker=useBlocker(({currentLocation,nextLocation,historyAction})=>historyAction==='POP'&&!!user&&(!!exam||(currentLocation.key!==nextLocation.key&&!mayLeaveWorkspace())));
