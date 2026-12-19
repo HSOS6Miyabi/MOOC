@@ -1,6 +1,8 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {ArrowLeft,CheckCircle2,RefreshCw,MapPin,Wifi,Maximize,Monitor,X} from 'lucide-react';
 import {request} from '../lib/api';
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
+import {PageSizeSelect} from '../components/AdminTableTools';
 import {AttendanceReadTimeout,withAttendanceReadTimeout} from '../lib/attendanceRead';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import {csv} from '../lib/export';
@@ -31,7 +33,6 @@ const percent=(p:number|null|undefined)=>p==null?'—':p.toFixed(1)+'%';
 const hasOwn=(o:object,k:string)=>Object.prototype.hasOwnProperty.call(o,k);
 
 const attendanceCollator=new Intl.Collator('zh-CN',{numeric:true});
-const attendancePageSize=50;
 function compare(x:SortValue,y:SortValue){
  if(x==null)return y==null?0:1;
  if(y==null)return -1;
@@ -42,8 +43,9 @@ function compare(x:SortValue,y:SortValue){
 function Status({children,tone='neutral'}:{children:ReactNode;tone?:'neutral'|'active'|'present'|'absent'}){
  return <span className={'attendance-status attendance-status-'+tone}>{children}</span>;
 }
-function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label,page:controlledPage,onPageChange}:{rows:T[];columns:Column<T>[];sort:Sort;onSort:(s:Sort)=>void;label:string;page?:number;onPageChange?:(page:number)=>void}){
+function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label,preferenceName,page:controlledPage,onPageChange}:{rows:T[];columns:Column<T>[];sort:Sort;onSort:(s:Sort)=>void;label:string;preferenceName:string;page?:number;onPageChange?:(page:number)=>void}){
  const [localPage,setLocalPage]=useState(1);
+ const [pageSize,setPageSize]=usePersistentPageSize(preferenceName,50);
  const page=controlledPage??localPage,setPage=onPageChange??setLocalPage;
  const sortable=columns.filter(c=>c.value);
  const changeSort=(value:Sort)=>{setPage(1);onSort(value);};
@@ -53,16 +55,16 @@ function AttendanceTable<T extends {id:string}>({rows,columns,sort,onSort,label,
   const value=column.value;
   return rows.map(row=>({row,key:value(row)})).sort((a,b)=>{const result=compare(a.key,b.key);return a.key==null||b.key==null?result:(sort.desc?-result:result);}).map(entry=>entry.row);
  },[rows,columns,sort]);
- const pages=Math.max(1,Math.ceil(ordered.length/attendancePageSize)),currentPage=Math.min(page,pages);
+ const pages=Math.max(1,Math.ceil(ordered.length/pageSize)),currentPage=Math.min(page,pages);
  useEffect(()=>{if(page!==currentPage)setPage(currentPage);},[page,currentPage,setPage]);
- const visible=ordered.slice((currentPage-1)*attendancePageSize,currentPage*attendancePageSize);
+ const visible=ordered.slice((currentPage-1)*pageSize,currentPage*pageSize);
  return <>
   <div className="attendance-mobile-sort"><label>排序方式<select aria-label={label+'排序方式'} value={sort.key} onChange={e=>changeSort({key:e.target.value,desc:false})}>{sortable.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></label><button type="button" className="secondary" aria-label={sort.desc?'改为升序':'改为降序'} onClick={()=>changeSort({...sort,desc:!sort.desc})}>{sort.desc?'降序 ↓':'升序 ↑'}</button></div>
   <div className="table-scroll attendance-table" tabIndex={0} role="region" aria-label={label}><table role="table">
    <thead role="rowgroup"><tr role="row">{columns.map(c=><th key={c.key} role="columnheader" scope="col" aria-sort={c.value?(sort.key===c.key?(sort.desc?'descending':'ascending'):'none'):undefined}>{c.value?<button type="button" className="text-button attendance-sort" onClick={()=>changeSort({key:c.key,desc:sort.key===c.key?!sort.desc:false})}>{c.label}{sort.key===c.key?(sort.desc?' ↓':' ↑'):''}</button>:c.label}</th>)}</tr></thead>
    <tbody role="rowgroup">{visible.map(row=><tr role="row" key={row.id}>{columns.map(c=><td role="cell" key={c.key} data-label={c.label} className={c.wide?'attendance-cell-wide':undefined}><span className="attendance-cell-label" aria-hidden="true">{c.label}</span>{c.render(row)}</td>)}</tr>)}</tbody>
   </table></div>
-  {pages>1&&<nav className="workspace-pagination attendance-pagination" aria-label={label+'分页'}><button type="button" className="secondary" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button><span aria-live="polite">{currentPage} / {pages} 页 · {ordered.length} 条</span><button type="button" className="secondary" disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></nav>}
+  <nav className="workspace-pagination attendance-pagination" aria-label={label+'分页'}><button type="button" className="secondary" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>上一页</button><span aria-live="polite">{currentPage} / {pages} 页 · {ordered.length} 条</span><button type="button" className="secondary" disabled={currentPage>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button><PageSizeSelect pageSize={pageSize} onPageSize={size=>{setPageSize(size);setPage(1);}}/></nav>
  </>;
 }
 function position():Promise<Position>{
@@ -377,7 +379,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
   {page!=='list'&&<div className="attendance-back"><button type="button" className="secondary" disabled={busy||studentBusy} onClick={back}><ArrowLeft size={16}/>返回考勤列表</button></div>}
   <ErrorMessage message={error}/><ErrorMessage message={listError}/>{page==='detail'&&<ErrorMessage message={detailError}/>}{notice&&<p className="notice" role="status">{notice}</p>}{refreshingAfterSave&&<p className="muted" role="status">正在刷新考勤名单…</p>}
   {page==='list'&&<Panel title="课程考勤" actions={<div className="actions"><button type="button" className="secondary" disabled={busy||loading} onClick={()=>void load(true)}><RefreshCw size={16}/>刷新</button>{manage&&<button type="button" disabled={busy} onClick={create}>新建考勤</button>}</div>}>
-   {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>{listError?'暂时无法读取考勤记录，请刷新重试。':'暂无考勤记录。'}</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表" page={listPage} onPageChange={setListPage}/>}
+   {loading?<p role="status">正在读取考勤…</p>:!items.length?<Empty>{listError?'暂时无法读取考勤记录，请刷新重试。':'暂无考勤记录。'}</Empty>:<AttendanceTable rows={items} columns={listColumns} sort={listSort} onSort={setListSort} label="考勤列表" preferenceName="attendance-activities" page={listPage} onPageChange={setListPage}/>}
   </Panel>}
   {manage&&draft&&<Panel title={editing?'编辑考勤':'新建考勤'}><form className="attendance-form" onSubmit={e=>void save(e)}>
    <label>考勤名称<input required maxLength={200} disabled={busy} value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})} placeholder="例如：第 1 次课堂考勤"/></label>
@@ -405,7 +407,7 @@ export default function Attendance({classId,manage}:{classId:string;manage:boole
     <p className="muted attendance-roster-hint">名单最后更新：{new Date(detail.server_time).toLocaleString('zh-CN',{hour12:false})}{refreshingAfterSave?' · 正在读取最新记录':''}</p>
     <div className="attendance-roster-tools"><label>搜索学生<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="姓名、学号或账号"/></label><div className="actions"><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(true)}>全部出勤</button><button type="button" className="secondary" disabled={busy||!detail.items.length} onClick={()=>setAll(false)}>全部缺勤</button><button type="button" className="secondary" disabled={busy||dirty||!detail.items.length} onClick={()=>csv('考勤明细-'+current.title,['姓名','学号','账号','状态','来源','更新时间'],detail.items.map(s=>[s.display_name,s.student_no,s.username,recordStatus(s),sourceLabel(s.source),s.updated_at]))}>导出 CSV</button></div></div>
     <p className="attendance-roster-hint muted">共 {detail.items.length} 名学生，符合搜索条件 {roster.length} 名。批量设置适用于全部学生。</p>
-    {roster.length?<AttendanceTable key={search.trim().toLocaleLowerCase()} rows={roster} columns={rosterColumns} sort={rosterSort} onSort={setRosterSort} label="学生考勤名单"/>:<Empty>没有符合条件的学生。</Empty>}
+    {roster.length?<AttendanceTable key={search.trim().toLocaleLowerCase()} rows={roster} columns={rosterColumns} sort={rosterSort} onSort={setRosterSort} label="学生考勤名单" preferenceName="attendance-roster"/>:<Empty>没有符合条件的学生。</Empty>}
     <div className={'attendance-save-bar'+(pendingCount?' attendance-save-pending':'')}><span className="muted" role="status">{refreshingAfterSave?'出勤状态已保存，正在刷新名单…':pendingCount?`待保存 ${pendingCount} 项修改`:'所有出勤状态已保存'}</span><div className="actions"><button type="button" className="secondary" disabled={busy||!pendingCount} onClick={()=>setChanges({})}>取消修改</button><button type="button" disabled={busy||!pendingCount} onClick={()=>void saveRecords()}>批量保存出勤状态</button></div></div>
    </Panel>
   </>}
@@ -441,8 +443,8 @@ export function AttendanceStatistics({classId,manage}:{classId:string;manage:boo
   {data?<><div className="attendance-summary"><div><span>应到人次</span><strong>{data.expected}</strong></div><div><span>出勤人次</span><strong className="attendance-green">{data.present}</strong></div><div><span>缺勤人次</span><strong className="attendance-red">{data.absent}</strong></div><div><span>累计出勤率</span><strong>{percent(data.attendance_pct)}</strong></div></div>
    {data.events.length?<><Chart label="各项考勤出勤与缺勤人数" option={{grid:{left:40,right:12,top:42,bottom:82},legend:{data:['出勤','缺勤','待考勤']},xAxis:{type:'category',data:data.events.map(e=>e.title),axisLabel:{rotate:25,width:86,overflow:'truncate'}},yAxis:{type:'value',minInterval:1},dataZoom:data.events.length>8?[{type:'inside',startValue:Math.max(0,data.events.length-8)}]:[],series:[{name:'出勤',type:'bar',stack:'attendance',barMaxWidth:72,itemStyle:{color:'#16a34a'},data:data.events.map(e=>e.present)},{name:'缺勤',type:'bar',stack:'attendance',barMaxWidth:72,itemStyle:{color:'#dc2626'},data:data.events.map(e=>e.absent)},{name:'待考勤',type:'bar',stack:'attendance',barMaxWidth:72,itemStyle:{color:'#94a3b8'},data:data.events.map(e=>e.pending??0)}]}}/>
     <div className="section-actions"><h3>各项考勤</h3><button type="button" className="secondary" onClick={()=>csv('各项考勤统计',['考勤名称','开始时间','结束时间','状态','应到','出勤','缺勤','待考勤','出勤率%'],data.events.map(e=>[e.title,e.starts_at,e.ends_at,e.closed?'已结束':'进行中',e.expected,e.present,e.absent,e.pending??0,e.attendance_pct]))}>导出 CSV</button></div>
-    <AttendanceTable rows={data.events} columns={eventColumns} sort={eventSort} onSort={setEventSort} label="各项考勤汇总"/>
+    <AttendanceTable rows={data.events} columns={eventColumns} sort={eventSort} onSort={setEventSort} label="各项考勤汇总" preferenceName="attendance-statistic-activities"/>
    </>:<Empty>暂无已开始的考勤。</Empty>}
   </>:loading?<p role="status">正在读取考勤统计…</p>:<Empty>{error?'暂时无法读取考勤统计，请刷新重试。':'暂无考勤数据。'}</Empty>}
- </Panel>{manage&&data&&<Panel title="学生出勤汇总" actions={<button type="button" className="secondary" disabled={!data.students.length} onClick={()=>csv('学生出勤汇总',['姓名','学号','账号','应到','出勤','缺勤','出勤率%'],data.students.map(s=>[s.display_name,s.student_no,s.username,s.expected,s.present,s.absent,s.attendance_pct]))}>导出 CSV</button>}>{data.students.length?<AttendanceTable rows={data.students} columns={studentColumns} sort={studentSort} onSort={setStudentSort} label="学生考勤汇总"/>:<Empty>暂无已结束的考勤。</Empty>}</Panel>}</div>;
+ </Panel>{manage&&data&&<Panel title="学生出勤汇总" actions={<button type="button" className="secondary" disabled={!data.students.length} onClick={()=>csv('学生出勤汇总',['姓名','学号','账号','应到','出勤','缺勤','出勤率%'],data.students.map(s=>[s.display_name,s.student_no,s.username,s.expected,s.present,s.absent,s.attendance_pct]))}>导出 CSV</button>}>{data.students.length?<AttendanceTable rows={data.students} columns={studentColumns} sort={studentSort} onSort={setStudentSort} label="学生考勤汇总" preferenceName="attendance-statistic-students"/>:<Empty>暂无已结束的考勤。</Empty>}</Panel>}</div>;
 }

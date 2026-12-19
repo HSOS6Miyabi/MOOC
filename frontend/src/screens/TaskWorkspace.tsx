@@ -1,6 +1,8 @@
 import {useEffect,useMemo,useState,type Dispatch,type SetStateAction} from 'react';
 import {CalendarDays,RefreshCw,ArrowRight,Search,Download,ListFilter} from 'lucide-react';
 import {request} from '../lib/api';
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
+import {PageSizeSelect} from '../components/AdminTableTools';
 import {useBranding} from '../lib/branding';
 import {withRequestTimeout} from '../lib/requestTimeout';
 import {scheduleWorkspaceRefresh} from '../lib/workspaceRefresh';
@@ -13,6 +15,7 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  const {branding}=useBranding();
  const [data,setData]=useState<WorkspaceData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[refresh,setRefresh]=useState({sequence:0,quiet:false});
  const {search,classId,role,mode,status,page,advanced,section}=preferences;
+ const [pageSize,setPageSize]=usePersistentPageSize('task-workspace',20);
  function update(change:Partial<WorkspacePreferences>,resetPage=true){setPreferences(current=>({...current,...(resetPage?{page:1}:{}),...change}));}
  const [clock,setClock]=useState(Date.now),[offset,setOffset]=useState(0);
  useEffect(()=>{
@@ -38,7 +41,8 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  const filterCount=[classId,role,...(section==='tasks'?[mode,status]:[])].filter(Boolean).length;
  const scopedTasks=useMemo(()=>(data?.items??[]).filter(t=>{const c=classes.get(t.class_id);return !!c&&classMatches(c)&&(!mode||t.mode===mode)&&matches(t.title+' '+c.name);}),[data,classes,classId,role,mode,needle]);
  const filtered=useMemo(()=>sortTasks(scopedTasks.filter(t=>{if(!status)return true;const s=taskStatus(t,now);return status==='actionable'?actionable(s):status==='completed'?['submitted','graded','closed'].includes(s):s===status;}),now),[scopedTasks,status,now]);
- const visiblePage=Math.min(page,Math.max(1,Math.ceil(filtered.length/20)));
+ const pages=Math.max(1,Math.ceil(filtered.length/pageSize));
+ const visiblePage=Math.min(page,pages);
  useEffect(()=>{if(data&&page!==visiblePage)setPreferences(current=>({...current,page:visiblePage}));},[data,page,visiblePage,setPreferences]);
  const eventCount=useMemo(()=>section==='tasks'?calendarCount(filtered,now):0,[section,filtered,now]);
  function download(){
@@ -75,14 +79,14 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
      {classNotices.length===0?<Empty>当前筛选条件下没有待办通知。</Empty>:<div className="task-notice-list">{classNotices.map(c=><div className="task-notice" key={c.id}><div><strong>{c.name}</strong><small>{roleLabels[c.my_role]}</small></div><div className="task-actions">{c.pending_members>0&&<button className="secondary" onClick={()=>onOpen(c,{tab:'members'})}>入班申请 {c.pending_members}</button>}{c.pending_alerts>0&&<button className="secondary" onClick={()=>onOpen(c,{tab:'insights',insightsTab:'alerts'})}>{c.my_role==='student'?'未确认预警':'待处理预警'} {c.pending_alerts}</button>}</div></div>)}</div>}
     </>:<>
     <div className="task-list-heading"><span className="muted" role="status">共 {filtered.length} 项事务</span><span className="muted"><CalendarDays size={15}/> 本地时间</span></div>
-    {filtered.length===0?<Empty>当前筛选条件下没有事务。</Empty>:<div className="task-list">{filtered.slice((visiblePage-1)*20,visiblePage*20).map(t=>{
+    {filtered.length===0?<Empty>当前筛选条件下没有事务。</Empty>:<div className="task-list">{filtered.slice((visiblePage-1)*pageSize,visiblePage*pageSize).map(t=>{
      const c=classes.get(t.class_id)!;const s=taskStatus(t,now),schedule=taskSchedule(t),secureStart=time(t.secure_starts_at),secureEnd=time(t.secure_ends_at);
      return <article className="task-row" key={t.id}><div className="task-info"><div className="task-tags"><span>{modeLabels[t.mode]}</span><span>{roleLabels[t.my_role]}</span><span className={'task-status task-status-'+s}>{statusLabels[s]}</span></div><h3>{t.title}</h3><p>{c.name}</p></div>
       <dl className="task-dates"><div><dt>{schedule.start!==null&&schedule.start===secureStart?'安全考试开始':'开放时间'}</dt><dd>{displayDate(schedule.start)}</dd></div>{(schedule.close===null||schedule.start===null||schedule.close>schedule.start)&&<div><dt>{schedule.close!==null&&schedule.close===secureEnd?'安全考试截止':'正常截止'}</dt><dd>{displayDate(schedule.close)}</dd></div>}{t.allow_late&&schedule.end!==null&&schedule.end!==schedule.close&&<div><dt>{schedule.end===secureEnd?'安全考试截止':'迟交截止'}</dt><dd>{displayDate(schedule.end)}</dd></div>}{t.my_role==='student'&&t.working_deadline&&<div><dt>本次作答截止</dt><dd>{displayDate(t.working_deadline)}</dd></div>}</dl>
       <div className="task-result">{t.my_role==='student'?<><span>已作答 {t.attempt_count}/{t.max_attempts} 次</span><span>已提交 {t.submitted_count} 次</span></>:<><span>提交学生 {t.submitted_students} 人</span><span>待完成评分 {t.pending_grading} 份</span></>}<button type="button" className="secondary" onClick={()=>onOpen(c,{tab:'assessments',assessmentId:t.id})}>查看任务 <ArrowRight size={15}/></button></div>
      </article>;
     })}</div>}
-    {filtered.length>20&&<div className="task-pagination"><button className="secondary" disabled={visiblePage<=1} onClick={()=>update({page:visiblePage-1},false)}>上一页</button><span>第 {visiblePage} / {Math.ceil(filtered.length/20)} 页</span><button className="secondary" disabled={visiblePage*20>=filtered.length} onClick={()=>update({page:visiblePage+1},false)}>下一页</button></div>}
+    <nav className="workspace-pagination task-pagination" aria-label="任务分页"><button type="button" className="secondary" disabled={visiblePage<=1} onClick={()=>update({page:visiblePage-1},false)}>上一页</button><span aria-live="polite">第 {visiblePage} / {pages} 页</span><button type="button" className="secondary" disabled={visiblePage>=pages} onClick={()=>update({page:visiblePage+1},false)}>下一页</button><PageSizeSelect pageSize={pageSize} onPageSize={size=>{setPageSize(size);update({page:1},false);}}/></nav>
      <p className="muted task-help">日历包含当前筛选结果中尚未到达的开放、正常截止、迟交截止、安全考试及个人作答截止时间，可导入常用日历应用。</p>
     </>}
     <p className="muted task-help">更新于 {displayDate(data.server_time)} · 已归档的教学班不计入事务。</p>
