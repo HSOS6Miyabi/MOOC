@@ -27,6 +27,26 @@ COMPONENTS = {"database", "local", "objects"}
 CHUNK = 1024 * 1024
 PAGE_SIZE = 20
 MANIFEST_SUMMARIES = {}
+CHANGES = threading.Condition()
+STATE_REVISION = 0
+SCHEDULE_REVISION = 0
+EVENT_SLOTS = threading.BoundedSemaphore(16)
+
+
+def state_changed(*, schedule=False):
+    """Called only once the corresponding state file has been replaced."""
+    global STATE_REVISION, SCHEDULE_REVISION
+    with CHANGES:
+        STATE_REVISION += 1
+        if schedule:
+            SCHEDULE_REVISION += 1
+        CHANGES.notify_all()
+
+
+def stop_threads(stop):
+    with CHANGES:
+        stop.set()
+        CHANGES.notify_all()
 
 
 class Problem(Exception):
@@ -125,7 +145,10 @@ def save_job(job, **changes):
     with LOCK:
         updated = dict(job, **changes, updated_at=now())
         atomic_json(ROOT / "jobs" / (job["id"] + ".json"), updated)
+        terminal = updated["status"] in ("completed", "failed", "cancelled")
+        released = job["status"] == "running" and terminal
         job.update(updated)
+        state_changed(schedule=released)
 
 
 def jobs():
@@ -553,6 +576,7 @@ def update_schedule(body, actor=None):
         config.update(revision=uuid.uuid4().hex, updated_at=now(), updated_by=actor)
         config["next_run_at"] = next_schedule(config, datetime.datetime.now(datetime.timezone.utc)) if enabled else None
         atomic_json(ROOT / "schedule.json", config)
+        state_changed(schedule=True)
         return config
 
 
@@ -617,7 +641,7 @@ def scheduled_tick(instant=None):
             return
         due = datetime.datetime.fromisoformat(config["next_run_at"])
         if due > instant:
-            return
+            return due
         # The ID identifies one occurrence even if the service restarts between
         # publishing a task record and advancing the next run.
         identifier = uuid.uuid5(uuid.NAMESPACE_URL, "smartcourse-backup:" + config["revision"] + ":" + config["next_run_at"]).hex
@@ -630,15 +654,33 @@ def scheduled_tick(instant=None):
             launch(job)
         config.update(next_run_at=next_schedule(config, instant), last_job_id=identifier)
         atomic_json(ROOT / "schedule.json", config)
+        state_changed()
+        return datetime.datetime.fromisoformat(config["next_run_at"])
 
 
 def scheduler(stop):
+    retry_used = False
     while not stop.is_set():
+        # Capture a generation before inspecting disk, then recheck under the
+        # condition before waiting. Never hold the condition across LOCK/I/O.
+        with CHANGES:
+            generation = SCHEDULE_REVISION
+        timeout = None
         try:
-            scheduled_tick()
+            due = scheduled_tick()
+            retry_used = False
+            if due is not None:
+                seconds = (due - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+                timeout = min(threading.TIMEOUT_MAX, max(0, seconds))
         except Exception as error:
             print(f"Backup scheduler deferred: {type(error).__name__}", flush=True)
-        stop.wait(5)
+            # One delayed retry for a real write/start error, not an idle scan.
+            if not retry_used:
+                timeout = 30
+                retry_used = True
+        with CHANGES:
+            if CHANGES.wait_for(lambda: stop.is_set() or SCHEDULE_REVISION != generation, timeout=timeout):
+                retry_used = False
 
 
 def maintenance_state(backup_page=None, job_page=None, backup_page_size=PAGE_SIZE, job_page_size=PAGE_SIZE):
@@ -724,12 +766,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(403, {"error": "维护服务接入凭据无效。"})
         return False
 
+    def events(self):
+        if not EVENT_SLOTS.acquire(blocking=False):
+            self.send(503, {"error": "维护状态连接数已达上限。"})
+            return
+        try:
+            self.close_connection = True
+            self.connection.settimeout(6)
+            stop = self.server.event_stop
+            with CHANGES:
+                revision = STATE_REVISION
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"event: ready\ndata: {}\n\n")
+            self.wfile.flush()
+            while not stop.is_set():
+                with CHANGES:
+                    CHANGES.wait_for(lambda: stop.is_set() or STATE_REVISION != revision, timeout=12)
+                    if stop.is_set():
+                        break
+                    changed = STATE_REVISION != revision
+                    revision = STATE_REVISION
+                # Never transmit backup names, job IDs, details or credentials.
+                payload = b"event: refresh\ndata: {}\n\n" if changed else b": keep-alive\n\n"
+                self.wfile.write(payload)
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            EVENT_SLOTS.release()
+
     def do_GET(self):
         if self.path.startswith("/internal/"):
             if not self.internal_authenticated():
                 return
             try:
                 parsed = urlsplit(self.path)
+                if parsed.path == "/internal/events" and not parsed.query and not parsed.fragment:
+                    self.events()
+                    return
                 if parsed.path != "/internal/state":
                     self.send(404, {"error": "接口不存在。"})
                     return
@@ -754,6 +834,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(200, (HERE / name).read_bytes(), mime)
         elif self.path == "/api/state":
             self.send(200, maintenance_state())
+        elif self.path == "/api/events":
+            self.events()
         else:
             self.send(404, {"error": "页面不存在。"})
 
@@ -821,6 +903,7 @@ def main():
         server.password = password
         server.api_token = api_token
         stop = threading.Event()
+        server.event_stop = stop
         thread = threading.Thread(target=scheduler, args=(stop,), daemon=True)
         thread.start()
         try:
@@ -828,8 +911,9 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
-            stop.set()
+            stop_threads(stop)
             server.server_close()
+            thread.join(timeout=3)
 
 
 if __name__ == "__main__":

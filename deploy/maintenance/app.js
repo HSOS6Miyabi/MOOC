@@ -28,7 +28,7 @@ function element(tag,text,cls){const node=document.createElement(tag);if(text!==
 function size(n){return n>=1024**3?(n/1024**3).toFixed(2)+' GiB':n>=1024**2?(n/1024**2).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';}
 function time(value){return new Date(value).toLocaleString('zh-CN');}
 function components(list){return list.map(c=>labels[c]||c).join('、');}
-function reportError(){$('error').textContent=connectionError||actionError;$('error').hidden=!$('error').textContent;}
+function reportError(){$('error').textContent=connectionError||pushError||actionError;$('error').hidden=!$('error').textContent;}
 function record(title,tag){const box=element('article',undefined,'record'),head=element('div',undefined,'record-head');head.append(element('strong',title),element('span',tag,'tag'));box.append(head);return box;}
 function selectedBackup(){return current.backups.find(b=>b.id===$('source').value&&b.valid!==false);}
 function availability(){
@@ -116,7 +116,7 @@ async function refresh(force=false){
  }catch(e){
   if(refreshController!==controller)return;
   connected=false;connectionError='维护服务连接中断，请检查连接。';$('connection').textContent='连接中断';reportError();availability();
- }finally{clearTimeout(timer);if(refreshController===controller)refreshController=null;}
+ }finally{clearTimeout(timer);if(refreshController===controller){refreshController=null;drainRefresh();}}
 }
 async function submit(body,path='/api/jobs',idleRequired=true){
  if(sending||!connected||(idleRequired&&current.jobs.some(j=>j.status==='running')))return;
@@ -127,8 +127,8 @@ async function submit(body,path='/api/jobs',idleRequired=true){
   if(!response.ok)throw Error(result.error);
   if(path==='/api/jobs')$('confirm').value='';
   if(path==='/api/schedule'){current.schedule=result;loadSchedule();}
-  await refresh(true);
- }catch(e){actionError=e.message;reportError();}finally{sending=false;availability();}
+  refreshPending=false;await refresh(true);
+ }catch(e){actionError=e.message;reportError();}finally{sending=false;availability();drainRefresh();}
 }
 $('backup').addEventListener('submit',e=>{e.preventDefault();if(!connected)return;const full=$('scope').value==='full';if(full&&!window.confirm('确认已停止所有应用服务及对象存储写入？'))return;void submit({kind:'backup',components:full?['database','local','objects']:['database']});});
 $('restore').addEventListener('submit',e=>{e.preventDefault();const selected=[...document.querySelectorAll('[name=component]:checked')].map(e=>e.value);if(!connected||!selectedBackup()||!selected.length||$('confirm').value!=='RESTORE')return;void submit({kind:'restore',backup_id:$('source').value,components:selected,confirm:$('confirm').value});});
@@ -142,4 +142,46 @@ $('reset-schedule').addEventListener('click',()=>{loadSchedule();renderSchedule(
 $('source').addEventListener('change',selectBackup);
 $('source').addEventListener('blur',()=>{syncOptions();availability();});
 $('restore').addEventListener('input',availability);
-availability();void refresh();setInterval(()=>{if(!sending)void refresh();},3000);
+let pushSource=null,pushTimer=null,pushHandshake=null,pushAttempts=0,pushError='',refreshPending=false;
+const pushBackoff=[300,900,2000,5000];
+function closePush(){
+ clearTimeout(pushTimer);clearTimeout(pushHandshake);pushTimer=pushHandshake=null;
+ pushSource?.close();pushSource=null;
+}
+function queueRefresh(){refreshPending=true;drainRefresh();}
+function drainRefresh(){
+ if(!refreshPending||sending||refreshController||document.hidden)return;
+ refreshPending=false;void refresh();
+}
+function failedPush(current){
+ if(current!==pushSource)return;
+ closePush();
+ if(document.hidden)return;
+ if(pushAttempts<pushBackoff.length)pushTimer=setTimeout(createPush,pushBackoff[pushAttempts++]);
+ else{pushError='实时维护状态连接中断，请重新连接。';connected=false;$('connection').textContent='连接中断';reportError();availability();}
+}
+function createPush(){
+ if(document.hidden||pushSource)return;
+ let source;
+ try{source=new EventSource('/api/events');}catch{failedPush(null);return;}
+ pushSource=source;
+ pushHandshake=setTimeout(()=>failedPush(source),12000);
+ source.addEventListener('ready',()=>{
+  if(source!==pushSource)return;
+  clearTimeout(pushHandshake);pushHandshake=null;pushError='';reportError();queueRefresh();
+ });
+ source.addEventListener('refresh',()=>{if(source===pushSource)queueRefresh();});
+ source.onerror=()=>failedPush(source);
+}
+function visibility(){
+ closePush();refreshController?.abort();refreshController=null;
+ if(!document.hidden){pushAttempts=0;createPush();}
+}
+const reconnectButton=element('button','刷新 / 重新连接');
+reconnectButton.type='button';
+reconnectButton.addEventListener('click',()=>{queueRefresh();if(!pushSource){closePush();pushAttempts=0;createPush();}});
+$('connection').parentElement.append(reconnectButton);
+document.addEventListener('visibilitychange',visibility);
+window.addEventListener('pagehide',()=>{closePush();refreshController?.abort();refreshController=null;});
+window.addEventListener('pageshow',()=>{if(!pushSource&&!pushTimer&&!document.hidden){pushAttempts=0;createPush();}});
+availability();queueRefresh();createPush();

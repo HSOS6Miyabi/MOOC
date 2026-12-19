@@ -2,7 +2,7 @@ import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {PageSizeSelect} from '../components/AdminTableTools';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Archive,CalendarClock,DatabaseBackup,ExternalLink,RefreshCw} from 'lucide-react';
-import {request} from '../lib/api';
+import {ApiError,request} from '../lib/api';
 import {Panel,ErrorMessage,Empty} from '../components/ui';
 import './admin-maintenance.css';
 
@@ -25,19 +25,22 @@ function Pager({label,page,total,pageSize,onChange,onPageSize,disabled}:{label:s
 }
 function scheduleValues(s:Schedule){return {enabled:s.enabled,frequency:s.frequency,time:s.time,timezone:s.timezone,weekday:s.weekday,revision:s.revision};}
 export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyChange?:(dirty:boolean)=>void;onBusyChange?:(busy:boolean)=>void}){
+ const [pushError,setPushError]=useState(''),[streamRevision,setStreamRevision]=useState(0);
  const [connection,setConnection]=useState<Connection|null>(null),[state,setState]=useState<MaintenanceState|null>(null);
  const [error,setError]=useState(''),[loadError,setLoadError]=useState(''),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
  const [backupPage,setBackupPage]=useState(1),[jobPage,setJobPage]=useState(1),[draft,setDraft]=useState<Schedule|null>(null);
  const [backupPageSize,setBackupPageSize]=usePersistentPageSize('admin-maintenance-backups',20);
  const [jobPageSize,setJobPageSize]=usePersistentPageSize('admin-maintenance-jobs',20);
- const activeRequest=useRef<AbortController|null>(null),[refresh,setRefresh]=useState(0);
+ const activeRequest=useRef<AbortController|null>(null),pendingRefresh=useRef(false),loadLatest=useRef<()=>void>(()=>{}),[refresh,setRefresh]=useState(0);
+ const lastSchedule=useRef<Schedule|null>(null);
  const connected=!!connection?.connected;
  const dirty=!!draft&&!!state&&JSON.stringify(scheduleValues(draft))!==JSON.stringify(scheduleValues(state.schedule));
  const conflict=!!draft&&!!state&&draft.revision!==state.schedule.revision;
  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
  useEffect(()=>{onBusyChange?.(busy);return()=>onBusyChange?.(false);},[busy,onBusyChange]);
  const load=useCallback(async(force=false)=>{
-  if(activeRequest.current&&!force)return;
+  if(activeRequest.current&&!force){pendingRefresh.current=true;return;}
+  if(force)pendingRefresh.current=false;
   activeRequest.current?.abort();
   const controller=new AbortController();activeRequest.current=controller;
   try{
@@ -52,19 +55,66 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
     setDraft(previous=>previous===null?value.state!.schedule:previous);
    }
   }catch(e){
-   if(!controller.signal.aborted){setConnection(previous=>previous?{...previous,connected:false}:null);setLoadError((e as Error).message);}
+   if(!controller.signal.aborted){
+    if(e instanceof ApiError&&[401,403,410,423,428].includes(e.status)){
+     pendingRefresh.current=false;setState(null);setDraft(null);lastSchedule.current=null;setConnection(null);
+    }else setConnection(previous=>previous?{...previous,connected:false}:null);
+    setLoadError((e as Error).message);
+   }
   }finally{
-   if(activeRequest.current===controller){activeRequest.current=null;setLoading(false);}
+   if(activeRequest.current===controller){
+    activeRequest.current=null;setLoading(false);
+    if(pendingRefresh.current){pendingRefresh.current=false;loadLatest.current();}
+   }
   }
  },[backupPage,jobPage,backupPageSize,jobPageSize]);
+ loadLatest.current=()=>{if(busy){pendingRefresh.current=true;return;}if(!document.hidden)void load();};
  useEffect(()=>{
   if(busy)return;
   void load(true);
-  const timer=window.setInterval(()=>{if(!document.hidden&&!busy)void load();},4000);
-  return()=>{window.clearInterval(timer);activeRequest.current?.abort();activeRequest.current=null;};
+  return()=>{activeRequest.current?.abort();activeRequest.current=null;pendingRefresh.current=false;};
  },[load,busy,refresh]);
+ const configured=!!connection?.configured;
+ useEffect(()=>{
+  if(!configured)return;
+  let source:EventSource|undefined,backoff:number|undefined,handshake:number|undefined,attempts=0,stopped=false;
+  const delay=[300,900,2000,5000];
+  function close(){window.clearTimeout(backoff);window.clearTimeout(handshake);backoff=handshake=undefined;source?.close();source=undefined;}
+  function failed(current:EventSource|undefined){
+   if(stopped||source!==current)return;
+   close();
+   if(document.hidden)return;
+   if(attempts<delay.length)backoff=window.setTimeout(open,delay[attempts++]);
+   else setPushError('实时维护状态连接中断，请手动刷新或重新连接。');
+  }
+  function open(){
+   if(stopped||document.hidden||source)return;
+   let stream:EventSource;
+   try{stream=new EventSource('/api/v1/admin/maintenance/events');}catch{failed(undefined);return;}
+   source=stream;handshake=window.setTimeout(()=>failed(stream),12000);
+   stream.addEventListener('ready',()=>{
+    if(source!==stream)return;
+    window.clearTimeout(handshake);handshake=undefined;setPushError('');loadLatest.current();
+   });
+   stream.addEventListener('refresh',()=>{if(source===stream)loadLatest.current();});
+   stream.addEventListener('maintenance-unavailable',(event:MessageEvent)=>{
+    if(source!==stream)return;
+    try{
+     if([401,403,410,423,428].includes(JSON.parse(event.data)?.status)){
+      close();activeRequest.current?.abort();activeRequest.current=null;pendingRefresh.current=false;
+      setState(null);setDraft(null);setConnection(null);lastSchedule.current=null;
+      setPushError('维护管理权限已变更，请返回或刷新。');return;
+     }
+    }catch{/* use bounded reconnect for an invalid or transient signal */}
+    failed(stream);
+   });
+   stream.onerror=()=>failed(stream);
+  }
+  const visibility=()=>{close();if(!document.hidden){attempts=0;open();}};
+  open();document.addEventListener('visibilitychange',visibility);
+  return()=>{stopped=true;close();document.removeEventListener('visibilitychange',visibility);};
+ },[configured,streamRevision]);
  // Adopt a newer schedule only when there are no unsaved local edits.
- const lastSchedule=useRef<Schedule|null>(null);
  useEffect(()=>{
   if(!state)return;
   const previous=lastSchedule.current;
@@ -98,9 +148,9 @@ export default function AdminMaintenance({onDirtyChange,onBusyChange}:{onDirtyCh
  }
  const working=!!state?.active.length;
  return <div className="maintenance-workspace">
-  <ErrorMessage message={loadError||error}/>{notice&&<p className="notice" role="status">{notice}</p>}
+  <ErrorMessage message={loadError||error||pushError}/>{notice&&<p className="notice" role="status">{notice}</p>}
   <Panel>
-   <div className="maintenance-intro"><h2>备份与恢复</h2><button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/>刷新</button></div>
+   <div className="maintenance-intro"><h2>备份与恢复</h2><button type="button" className="secondary" disabled={busy} onClick={()=>{setRefresh(n=>n+1);if(pushError)setStreamRevision(n=>n+1);}}><RefreshCw size={15}/>刷新</button></div>
    <p className="muted maintenance-description">在此管理日常备份、计划及任务。停机完整备份和选择性恢复由独立维护控制台执行。</p>
    <div className="maintenance-connection" role="status"><span className={'maintenance-dot'+(connected?' connected':'')}/>{loading?'正在连接维护服务…':connected?'维护服务已连接':connection?.configured?'维护服务连接中断':connection?'尚未配置主站维护接入':'无法读取维护服务状态'}</div>
    {!connected&&<p className="muted">{connection?.configured?'请检查维护服务是否运行、内部服务地址和接入凭据。':connection?'部署人员可在 API 和维护服务中设置 MAINTENANCE_API_TOKEN，并配置 MAINTENANCE_INTERNAL_URL。':'请重新查询。'}{state?' 以下保留上次成功查询的记录，连接恢复前不能提交操作。':''}</p>}

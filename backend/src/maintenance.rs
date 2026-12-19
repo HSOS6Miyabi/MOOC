@@ -6,17 +6,21 @@ use axum::{
     Json, Router,
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
+    response::sse::{Event, KeepAlive, Sse},
     routing::{get, patch, post},
 };
+use chrono::{DateTime, Utc};
+use futures_util::{Stream, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/admin/maintenance", get(configuration))
         .route("/admin/maintenance/state", get(state))
+        .route("/admin/maintenance/events", get(events))
         .route("/admin/maintenance/backup", post(backup))
         .route("/admin/maintenance/schedule", patch(schedule))
         .route("/admin/maintenance/plan/cancel", post(cancel_plan))
@@ -152,6 +156,219 @@ async fn state(
             json!({"url":url,"configured":true,"connected":true,"state":value}),
         )),
         Err(_) => Ok(Json(json!({"url":url,"configured":true,"connected":false}))),
+    }
+}
+
+static EVENT_CONNECTIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+
+async fn stream_administrator(app: &App, headers: &HeaderMap) -> Result<auth::User> {
+    let identity = crate::api::stream_identity(app, headers, "/admin/maintenance/events").await?;
+    if identity.exam.is_some() {
+        return Err(Error(
+            StatusCode::LOCKED,
+            "安全考试期间不能读取维护状态".into(),
+        ));
+    }
+    if identity.user.platform_role != "admin" {
+        return Err(forbidden());
+    }
+    Ok(identity.user)
+}
+
+#[derive(Default)]
+struct MaintenanceSignals {
+    frame: Vec<u8>,
+    seen_ready: bool,
+    ready: bool,
+    refresh: bool,
+}
+impl MaintenanceSignals {
+    fn read(&mut self, bytes: &[u8]) -> Result<()> {
+        for byte in bytes {
+            if self.frame.len() >= 128 {
+                return Err(unavailable());
+            }
+            self.frame.push(*byte);
+            if self.frame.ends_with(b"\n\n") {
+                match self.frame.as_slice() {
+                    b"event: ready\ndata: {}\n\n" if !self.seen_ready => {
+                        self.seen_ready = true;
+                        self.ready = true;
+                    }
+                    b"event: refresh\ndata: {}\n\n" if self.seen_ready => self.refresh = true,
+                    b": keep-alive\n\n" if self.seen_ready => (),
+                    _ => return Err(unavailable()),
+                }
+                self.frame.clear();
+            }
+        }
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Option<&'static str> {
+        if std::mem::take(&mut self.ready) {
+            Some("ready")
+        } else if std::mem::take(&mut self.refresh) {
+            Some("refresh")
+        } else {
+            None
+        }
+    }
+}
+
+struct MaintenanceStream {
+    app: Arc<App>,
+    headers: HeaderMap,
+    user: Uuid,
+    access: crate::job_events::Signals,
+    deadline: Option<DateTime<Utc>>,
+    upstream: Option<reqwest::Response>,
+    incoming: MaintenanceSignals,
+    done: bool,
+    _permit: tokio::sync::SemaphorePermit<'static>,
+}
+
+impl MaintenanceStream {
+    async fn revalidate(&mut self) -> Result<()> {
+        self.access.ensure_connected()?;
+        if stream_administrator(&self.app, &self.headers).await?.id != self.user {
+            return Err(forbidden());
+        }
+        self.deadline =
+            crate::job_events::access_deadline(&self.app, &self.headers, self.user).await?;
+        Ok(())
+    }
+
+    fn failure(&mut self, error: Error) -> Event {
+        self.done = true;
+        self.upstream = None;
+        let status = error.0.as_u16();
+        Event::default()
+            .event("maintenance-unavailable")
+            .data(json!({"status":status}).to_string())
+    }
+}
+
+async fn maintenance_deadline(deadline: Option<DateTime<Utc>>) {
+    if let Some(deadline) = deadline {
+        tokio::time::sleep((deadline - Utc::now()).to_std().unwrap_or_default()).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+async fn events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+    let viewer = stream_administrator(&app, &headers).await?;
+    let access = app.job_events.subscribe_access(viewer.id);
+    access.ensure_connected()?;
+    let connection = connection().ok_or_else(unavailable)?;
+    let permit = EVENT_CONNECTIONS.try_acquire().map_err(|_| unavailable())?;
+    let url = connection
+        .base
+        .join("/internal/events")
+        .map_err(|_| unavailable())?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .read_timeout(Duration::from_secs(26))
+        .no_proxy()
+        .build()
+        .map_err(|_| unavailable())?;
+    let upstream = tokio::time::timeout(
+        Duration::from_secs(7),
+        client
+            .get(url)
+            .header("X-Maintenance-Token", connection.token)
+            .send(),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
+    if upstream.status() != StatusCode::OK
+        || upstream
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(str::trim)
+            != Some("text/event-stream")
+    {
+        return Err(unavailable());
+    }
+    let mut state = MaintenanceStream {
+        app,
+        headers,
+        user: viewer.id,
+        access,
+        deadline: None,
+        upstream: Some(upstream),
+        incoming: MaintenanceSignals::default(),
+        done: false,
+        _permit: permit,
+    };
+    state.revalidate().await?;
+    let events = stream::unfold(state, |mut state| async move {
+        while !state.done {
+            if let Some(event) = state.incoming.pop() {
+                // Recheck just before forwarding a meaningful signal; outgoing
+                // events are reconstructed, never copied from the sidecar.
+                if let Err(error) = state.revalidate().await {
+                    let event = state.failure(error);
+                    return Some((Ok(event), state));
+                }
+                return Some((Ok(Event::default().event(event).data("{}")), state));
+            }
+            let wake = tokio::select! {
+                biased;
+                notice = state.access.changed() => notice,
+                () = maintenance_deadline(state.deadline) => Ok(()),
+                next = state.upstream.as_mut().expect("active maintenance upstream").chunk() => {
+                    let result = match next {
+                        Ok(Some(bytes)) => state.incoming.read(&bytes),
+                        _ => Err(unavailable()),
+                    };
+                    if let Err(error) = result {
+                        let event = state.failure(error);
+                        return Some((Ok(event), state));
+                    }
+                    continue;
+                }
+            };
+            if let Err(error) = wake {
+                let event = state.failure(error);
+                return Some((Ok(event), state));
+            }
+            if let Err(error) = state.revalidate().await {
+                let event = state.failure(error);
+                return Some((Ok(event), state));
+            }
+        }
+        None
+    });
+    Ok(Sse::new(events).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(10))
+            .text("keep-alive"),
+    ))
+}
+
+#[cfg(test)]
+mod maintenance_signal_tests {
+    use super::*;
+
+    #[test]
+    fn maintenance_sse_only_forwards_known_empty_signals_and_coalesces_bursts() {
+        let mut parser = MaintenanceSignals::default();
+        parser.read(b"event: re").unwrap();
+        parser.read(b"ady\ndata: {}\n\n: keep-alive\n\nevent: refresh\ndata: {}\n\nevent: refresh\ndata: {}\n\n").unwrap();
+        assert_eq!(parser.pop(), Some("ready"));
+        assert_eq!(parser.pop(), Some("refresh"));
+        assert_eq!(parser.pop(), None);
+        assert!(parser.read(b"event: refresh\ndata: private\n\n").is_err());
+        assert!(MaintenanceSignals::default().read(&[b'x'; 129]).is_err());
     }
 }
 
