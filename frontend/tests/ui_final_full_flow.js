@@ -115,6 +115,7 @@ async (sourcePage, capture = async () => {}) => {
   check('teacher creates a class through the UI', classResponse.status() === 201 && Boolean(result.ids.classId), { status: classResponse.status(), classId: result.ids.classId });
 
   // New content starts with no blocks; create exactly one explicit prose block.
+  const courseAuthorTitle=teacher.locator('.course-author-page').getByRole('textbox',{name:'标题',exact:true});
   const addCourseMarkdown=async()=>{
     await teacher.getByRole('button',{name:'添加正文',exact:true}).click();
     const block=teacher.locator('.course-block-card[data-block-kind="markdown"]');
@@ -135,7 +136,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByRole('button', { name: new RegExp(collectionName) }).click();
   await teacher.getByRole('button', { name: '添加内容' }).click();
   const newLessonMarkdown=await addCourseMarkdown();
-  await teacher.getByLabel('标题').fill(lessonName);
+  await courseAuthorTitle.fill(lessonName);
   await newLessonMarkdown.fill('This synthetic lesson explains why explicit types help reviewers understand a program.');
   await capture(teacher, '04-markdown-rich');
   const markdownSource = '# Synthetic lesson\n\nThis synthetic lesson explains why explicit types help reviewers understand a program.\n\n- Markdown source mode marker';
@@ -393,7 +394,7 @@ async (sourcePage, capture = async () => {}) => {
   await teacher.getByRole('button', { name: new RegExp(resourceName) }).click();
   await teacher.getByRole('button', { name: '添加内容' }).click();
   const resourceMarkdown=await addCourseMarkdown();
-  await teacher.getByLabel('标题').fill(resourceItemName);
+  await courseAuthorTitle.fill(resourceItemName);
   await resourceMarkdown.fill('This resource note is used to verify resource discussion access.');
   await teacher.locator('.course-author-conditions summary').click();
   await teacher.getByLabel('最低阅读秒数').fill('0');
@@ -404,7 +405,7 @@ async (sourcePage, capture = async () => {}) => {
 
   if (!config.pdfFixturePath) throw new Error('UI configuration is missing pdfFixturePath.');
   await teacher.getByRole('button', { name: '添加内容' }).click();
-  await teacher.getByLabel('标题').fill(pdfTitle);
+  await courseAuthorTitle.fill(pdfTitle);
   await teacher.getByRole('button',{name:'添加文档',exact:true}).click();
   const pdfBlock=teacher.locator('.course-block-card[data-block-kind="document"]');
   const pdfUploadPromise = teacher.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/assets');
