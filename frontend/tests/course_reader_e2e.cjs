@@ -274,7 +274,7 @@ async function checkLegacyImageAuthorization(browser){
     if(req.resourceType()==='image'){
      imageRequests.push(req.url());
      if(req.url()!==external&&req.url()!==origin+managed)return route.abort();
-     return route.fulfill({contentType:'image/png',body:pixel});
+     return route.fulfill({contentType:'image/png',headers:{'cross-origin-resource-policy':'cross-origin'},body:pixel});
     }
     if(url.origin!==origin)return route.abort();
     if(url.pathname==='/api/v1/collections/set-a/items'){

@@ -15,7 +15,7 @@ const VideoUpload=lazy(()=>import('./VideoUpload'));
 const icons={markdown:FileText,video:Video,document:FileText,code:FileCode};
 const dragType='application/x-smartcourse-course-block';
 type BlockChange=(update:(blocks:AuthorCourseBlock[])=>AuthorCourseBlock[])=>void;
-type Props={blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string};
+type Props={blocks:AuthorCourseBlock[];change:BlockChange;disabled:boolean;onTransfer:(active:boolean)=>void;invalidId?:string;externalImages?:boolean};
 
 function AssetReady({id,label,onRemove,disabled}:{id:string;label:string;onRemove:()=>void;disabled:boolean}){
  const [asset,setAsset]=useState<Asset>(),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
@@ -174,7 +174,7 @@ function BlockVideo({block,update,active,disabled,onBusy}:{block:Extract<AuthorC
  </div>;
 }
 
-export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,invalidId}:Props){
+export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,invalidId,externalImages=false}:Props){
  const [opened,setOpened]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
  const [visited,setVisited]=useState(()=>new Set(blocks.slice(0,1).map(b=>b.id)));
  const [over,setOver]=useState(''),[announcement,setAnnouncement]=useState('');
@@ -226,7 +226,7 @@ export default function CourseBlocksEditor({blocks,change,disabled,onTransfer,in
    let body:ReactNode=null;
    if(visited.has(block.id)){
     if(block.kind==='markdown')body=<div inert={disabled}><Suspense fallback={<p role="status">正在载入正文编辑器…</p>}>
-     <MarkdownEditor externalImages value={block.markdown} onChange={markdown=>update({...block,markdown})}/>
+     <MarkdownEditor externalImages={externalImages} value={block.markdown} onChange={markdown=>update({...block,markdown})}/>
     </Suspense></div>;
     else if(block.kind==='code')body=<SourceFiles block={block} update={update} disabled={disabled}/>;
     else if(block.kind==='video')body=<BlockVideo block={block} update={update} active={active} disabled={disabled} onBusy={onBusy}/>;

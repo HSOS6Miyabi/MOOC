@@ -226,7 +226,7 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
     </div>
    </details>
   </section>
-  <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy}
+  <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy} externalImages={selected.kind==='course'}
    invalidId={invalidBlock} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}/>
   <div className="course-author-save">
    {error&&<div className="course-author-error" role="alert">{error}</div>}

@@ -15,6 +15,64 @@ const legacyItem={id:'fixture-item',title:'旧版内容',chapter:'第一章',pos
  reading_seconds:60,completion_ratio:0.9};
 const ids=page=>page.locator('.course-block-card').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-block-id')));
 
+async function checkAuthorExternalImages(browser,origin){
+ const existing='https://static.example.org/author-existing.png';
+ const inserted='https://static.example.org/author-inserted.png';
+ const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lNo0AAAAASUVORK5CYII=','base64');
+ for(const resource of [true,false]){
+  const context=await browser.newContext({serviceWorkers:'block'});
+  const page=await context.newPage(),remote=[];
+  try{
+   await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.origin!==origin){
+     remote.push(req.url());
+     if(req.url()===existing||req.url()===inserted)
+      return route.fulfill({contentType:'image/png',headers:{'cross-origin-resource-policy':'cross-origin'},body:pixel});
+     return route.abort();
+    }
+    if(url.pathname==='/api/v1/collections')return route.fulfill({json:{items:[]}});
+    if(url.pathname===baseApi)return route.fulfill({json:{items:[{...legacyItem,body_markdown:'原有正文\n\n![合成既有外图]('+existing+')'}]}});
+    return url.pathname.startsWith('/api/')?route.abort():route.continue();
+   });
+   await page.goto(origin+'/tests/course_blocks_mock.html'+(resource?'?shared':''));
+   await page.getByRole('button',{name:'编辑',exact:true}).click();
+   await page.getByRole('heading',{name:resource?'编辑资料':'编辑课程'}).waitFor();
+   const editor=page.locator('.markdown-editor');
+   await editor.getByRole('button',{name:'预览',exact:true}).click();
+   const preview=editor.getByLabel('Markdown 预览');
+   await preview.getByText('原有正文',{exact:true}).waitFor();
+   if(resource){
+    await preview.locator('img[alt="合成既有外图"][src^="data:"]').waitFor();
+    assert.deepEqual(remote,[]);
+   }else{
+    await preview.locator('img[alt="合成既有外图"][src="'+existing+'"]').waitFor();
+    await page.waitForFunction(url=>[...document.images].some(i=>i.src===url&&i.complete&&i.naturalWidth>0),existing);
+    assert.ok(remote.includes(existing));
+   }
+   await editor.getByRole('button',{name:'编辑',exact:true}).click();
+   await editor.locator('.mdxeditor-rich-text-editor [contenteditable="true"] p').first().click();
+   await editor.locator('.markdown-insert-image').click();
+   const dialog=page.getByRole('dialog',{name:'插入图片'});
+   await dialog.getByRole('button',{name:'图片链接'}).click();
+   await dialog.getByRole('textbox',{name:'图片地址'}).fill(inserted);
+   await dialog.getByRole('textbox',{name:/替代文字/}).fill('合成新外图');
+   await dialog.getByRole('button',{name:'插入图片',exact:true}).click();
+   if(resource){
+    await dialog.getByRole('alert').filter({hasText:'请输入本站已上传图片的地址。'}).waitFor();
+    assert.deepEqual(remote,[]);
+   }else{
+    await dialog.waitFor({state:'hidden'});
+    await editor.locator('img[alt="合成新外图"][src="'+inserted+'"]').waitFor();
+    await page.waitForFunction(url=>[...document.images].some(i=>i.src===url&&i.complete&&i.naturalWidth>0),inserted);
+    assert.ok(remote.includes(inserted));
+    assert.ok(remote.every(url=>url===existing||url===inserted));
+   }
+  }finally{await context.close();}
+ }
+ console.log('PASS resource author preview and insertion refuse external URLs; explicitly authorized course author preview and insertion pass with mock-only image bytes.');
+}
+
 async function main(){
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
  const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-author-browser-'));
@@ -132,6 +190,7 @@ async function main(){
    assert.deepEqual(unexpected,[]);assert.deepEqual(panics,[]);
    await ctx.close();console.log('PASS course author '+width+': mixed content, actual file upload flow, keyboard/drag when enabled, geometry, optimistic save and retained draft');
   }
+  await checkAuthorExternalImages(browser,'http://127.0.0.1:'+port);
  }finally{if(browser)await browser.close();await server.close();fs.rmSync(cacheDir,{recursive:true,force:true});}
 }
 main().catch(err=>{console.error(err.stack||err);process.exitCode=1;});
