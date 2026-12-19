@@ -28,6 +28,21 @@ async function tab(page,label){
  if(page.viewportSize().width>760)await page.getByRole('tab',{name:label,exact:true}).click();
  else await page.getByLabel(label==='运行配置'?'系统管理页面':'运行配置分类',{exact:true}).selectOption({label});
 }
+async function brandingSection(page,section,field){
+ const label='站点与品牌分类';
+ const editor=page.locator('#runtime-'+field);
+ if(page.viewportSize().width>760){
+  const button=page.getByRole('group',{name:label,exact:true}).getByRole('button',{name:section,exact:true});
+  await button.click();
+  await editor.waitFor({state:'visible'});
+  assert.equal(await button.getAttribute('aria-pressed'),'true',section+' desktop choice is selected');
+ }else{
+  const select=page.getByRole('combobox',{name:label,exact:true});
+  await select.selectOption({label:section});
+  await editor.waitFor({state:'visible'});
+  assert.equal((await select.locator('option:checked').textContent()).trim(),section,section+' mobile choice is selected');
+ }
+}
 async function snap(page,name,width,height){
  await page.setViewportSize({width,height});await page.evaluate(()=>window.scrollTo(0,0));
  await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
@@ -97,10 +112,10 @@ async function main(){
    ['公开首页教学场景',['SITE_LANDING_EXPERIENCE_TITLE','SITE_LANDING_EXPERIENCE_CHIP','SITE_LANDING_STUDENT_TITLE']]
   ];
   for(const [section,keys] of sections){
-   await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
+   await brandingSection(page,section,keys[0]);
    for(const key of keys)await page.locator('#runtime-'+key).fill(config[key]);
   }
-  await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:'站点标识',exact:true}).click();
+  await brandingSection(page,'站点标识','SITE_NAME');
   check(await page.locator('#runtime-SITE_NAME').inputValue()===config.SITE_NAME,'brand drafts survive section changes');
   const images=await page.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=180;canvas.height=90;let ctx=canvas.getContext('2d');ctx.fillStyle='#174c79';ctx.fillRect(0,0,180,90);ctx.fillStyle='#e4bd63';ctx.fillRect(20,20,140,50);const logo=canvas.toDataURL('image/png');
@@ -158,19 +173,21 @@ async function main(){
   await snap(page,'sso-appearance-desktop',1440,900);await snap(page,'sso-appearance-mobile',390,844);
   await page.setViewportSize({width:1440,height:900});
   await tab(page,'站点与品牌');
-  await snap(page,'settings-saved-desktop',1440,900);
-  await snap(page,'settings-mobile',390,844);
-  await snap(page,'settings-narrow',320,720);
-  for(const [section] of sections.slice(1)){
-   await page.getByRole('group',{name:'站点与品牌分类'}).getByRole('button',{name:section,exact:true}).click();
-   const suffix=sections.findIndex(s=>s[0]===section);
-   await snap(page,'settings-section-'+suffix+'-desktop',1440,900);
-   if(section==='登录页面')await checkColorControls(page);
-   await snap(page,'settings-section-'+suffix+'-mobile',390,844);
-   if(section==='登录页面'){
-    await checkColorControls(page);
-    await snap(page,'settings-section-'+suffix+'-narrow',320,720);
-    await checkColorControls(page);
+  for(const [device,width,height,overview] of [
+   ['desktop',1440,900,'settings-saved-desktop'],
+   ['mobile',390,844,'settings-mobile'],
+   ['narrow',320,720,'settings-narrow']
+  ]){
+   await page.setViewportSize({width,height});
+   const [section,keys]=sections[0];
+   await brandingSection(page,section,keys[0]);
+   await snap(page,overview,width,height);
+   for(let index=1;index<sections.length;index++){
+    const [detail,detailKeys]=sections[index];
+    if(device==='narrow'&&detail!=='登录页面')continue;
+    await brandingSection(page,detail,detailKeys[0]);
+    await snap(page,'settings-section-'+index+'-'+device,width,height);
+    if(detail==='登录页面')await checkColorControls(page);
    }
   }
   const guest=await context(browser),login=await guest.newPage();await login.emulateMedia({reducedMotion:'reduce'});
