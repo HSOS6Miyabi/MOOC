@@ -124,7 +124,7 @@ function App(){
  const [workspacePreferences,setWorkspacePreferences]=useState(defaultWorkspacePreferences);
  const [loginMode,setLoginMode]=useState<'auto'|'ldap'|'local'>('auto'),[ldapSource,setLdapSource]=useState(''),[username,setUsername]=useState(''),[password,setPassword]=useState('');
  const reconnectTimer=useRef<number|undefined>(undefined),reconnectAttempts=useRef(0);
- const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null);
+ const refreshGeneration=useRef(0),activeUserId=useRef<string|null>(null),refreshing=useRef<AbortController|null>(null);
  const casReturnTo=/^\/join\/[a-zA-Z0-9-]+$/.test(location.pathname)?location.pathname:null;
  function casLoginHref(source?:string){const params=new URLSearchParams();if(source)params.set('source',source);if(casReturnTo)params.set('return_to',casReturnTo);return '/api/v1/auth/cas'+(params.size?'?'+params.toString():'');}
  const optionsQuery=useQuery({queryKey:['auth-options'],enabled:!user,queryFn:()=>request<{cas:boolean;ldap:boolean;local?:boolean;providers?:{id:string;label:string;protocol:'ldap'|'oidc'|'saml'|'oauth2'}[];cas_sources?:{id:string;label:string}[];appearances?:SsoAppearances}>('/auth/options'),staleTime:0,refetchOnMount:'always',retry:1});
@@ -207,9 +207,12 @@ function App(){
  async function refresh(initial=false){
   window.clearTimeout(reconnectTimer.current);
   const generation=++refreshGeneration.current;if(initial)setLoading(true);
+  refreshing.current?.abort();
+  const controller=new AbortController();refreshing.current=controller;
+  const deadline=window.setTimeout(()=>controller.abort(),15000);
   let authenticated:User|null=null;
   try{
-   const me=await request('/me');if(generation!==refreshGeneration.current)return;
+   const me=await request('/me','GET',undefined,controller.signal);if(generation!==refreshGeneration.current)return;
    authenticated=me.user;setRefreshError('');
    if(activeUserId.current!==me.user.id){finishStepup(false);resetPrivateState();setUser(null);setLoading(true);activeUserId.current=me.user.id;}
    setMaintenance({mode:me.maintenance_mode||'off',message:me.maintenance_message||''});
@@ -221,19 +224,20 @@ function App(){
    if(me.required_exam_id){setUser(me.user);enterRestrictedMode(me.required_exam_id);}
    else if(me.profile_completion?.mode==='required'&&me.profile_completion.needs_email){setUser(me.user);setClasses([]);setExam(null);setSelected(null);setCreating(false);return;}
    else{
-    const data=await request('/classes');if(generation!==refreshGeneration.current)return;
+    const data=await request('/classes','GET',undefined,controller.signal);if(generation!==refreshGeneration.current)return;
     const current=selectedRef.current;
     if(current){
      let next:Class|undefined=data.items.find((c:Class)=>c.id===current.id);
-     if(!next){try{next=await request<Class>(`/classes/${current.id}`);}catch(e){if(!(e instanceof ApiError)||![403,404].includes(e.status))throw e;}}
+     if(!next){try{next=await request<Class>(`/classes/${current.id}`,"GET",undefined,controller.signal);}catch(e){if(!(e instanceof ApiError)||![403,404].includes(e.status))throw e;}}
      if(generation!==refreshGeneration.current)return;
      if(!next){setSelected(value=>value?.id===current.id?null:value);if(routeRef.current.classId===current.id)setClassError('当前教学班已不可访问。');}
      else {const updated=next;setSelected(value=>{if(value?.id!==current.id)return value;const merged={...value,...updated,my_role:updated.my_role,permissions:updated.permissions};return JSON.stringify(merged)===JSON.stringify(value)?value:merged;});}
     }
     setUser(me.user);setClasses(data.items);setExam(null);
    }
-  }catch(error){
+  }catch(failure){
    if(generation!==refreshGeneration.current)return;
+   const error=controller.signal.aborted?new ApiError('账户信息读取超时，请重试。',408):failure;
    if(!authenticated&&error instanceof ApiError&&error.status===401){reconnectAttempts.current=0;finishStepup(false);activeUserId.current=null;resetPrivateState();setMfa(null);setMaintenance({mode:'off',message:''});setUser(null);setExam(null);setRefreshError('');}
    else {
     if(authenticated)setUser(authenticated);
@@ -245,14 +249,14 @@ function App(){
     }
    }
    return;
-  }finally{if(generation===refreshGeneration.current)setLoading(false);}
+  }finally{window.clearTimeout(deadline);if(refreshing.current===controller)refreshing.current=null;if(generation===refreshGeneration.current)setLoading(false);}
   reconnectAttempts.current=0;
  }
  useEffect(()=>{
   void refresh(true);
   const online=()=>void refresh();
   window.addEventListener('online',online);
-  return()=>{++refreshGeneration.current;window.clearTimeout(reconnectTimer.current);window.removeEventListener('online',online);};
+  return()=>{++refreshGeneration.current;refreshing.current?.abort();window.clearTimeout(reconnectTimer.current);window.removeEventListener('online',online);};
  },[]);
  useEffect(()=>{
   if(!user||mfaPending)return;const change=()=>void refresh();
@@ -360,7 +364,7 @@ function App(){
  }
  async function logout(propagateError=false){
   if(logoutLock.current)return;logoutLock.current=true;setLogoutBusy(true);setError('');
-  try{await request('/auth/logout','POST',{});go({view:'classes'},true);++refreshGeneration.current;finishStepup(false);activeUserId.current=null;resetPrivateState();setUser(null);setMfa(null);setExam(null);setMaintenance({mode:'off',message:''});await refresh(true);}
+  try{await request('/auth/logout','POST',{});go({view:'classes'},true);++refreshGeneration.current;refreshing.current?.abort();window.clearTimeout(reconnectTimer.current);finishStepup(false);activeUserId.current=null;resetPrivateState();setUser(null);setMfa(null);setExam(null);setMaintenance({mode:'off',message:''});await refresh(true);}
   catch(e){setError((e as Error).message||'退出登录失败，请重试。');if(propagateError)throw e;}finally{logoutLock.current=false;setLogoutBusy(false);}
  }
  const refreshIssue=refreshError?<div role="alert" className="notice"><p>{refreshError}</p><button type="button" className="secondary" onClick={()=>void refresh()}>重新连接</button></div>:null;
