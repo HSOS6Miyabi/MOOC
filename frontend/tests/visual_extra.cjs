@@ -466,14 +466,18 @@ async function main(){
   await snap(teacher,'14-server-encoding',crfInput);
   const mockJobId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const mockEncodePath='**/assets/*/encode',mockJobPath='**/jobs/'+mockJobId,mockCancelPath=mockJobPath+'/cancel';
+  const mockEventsPath=mockJobPath+'/events';
   const mockEncode=route=>route.fulfill({status:200,json:{job_id:mockJobId,asset_id:mockJobId}});
-  const mockJob=route=>route.fulfill({status:200,json:{status:'running',progress:0.25}});
-  let releaseCancel,cancelRequests=0;
+  let releaseCancel,releaseEvents,cancelRequests=0,jobReads=0;
   const heldCancel=new Promise(resolve=>{releaseCancel=resolve;});
+  const heldEvents=new Promise(resolve=>{releaseEvents=resolve;});
+  // Hold an SSE connection open while the user cancels the running operation.
+  const mockEvents=async route=>{await heldEvents;await route.abort().catch(()=>{});};
+  const mockJob=route=>{jobReads++;return route.fulfill({status:200,json:{status:'running',progress:0.25}});};
   const mockCancel=async route=>{cancelRequests++;await heldCancel;await route.fulfill({status:200,json:{status:'cancelled'}});};
-  await teacher.route(mockEncodePath,mockEncode);await teacher.route(mockJobPath,mockJob);await teacher.route(mockCancelPath,mockCancel);
+  await teacher.route(mockEncodePath,mockEncode);await teacher.route(mockJobPath,mockJob);await teacher.route(mockEventsPath,mockEvents);await teacher.route(mockCancelPath,mockCancel);
   try{
-   const runningJob=teacher.waitForRequest(r=>r.method()==='GET'&&new URL(r.url()).pathname.endsWith('/jobs/'+mockJobId));
+   const runningJob=teacher.waitForRequest(r=>r.method()==='GET'&&new URL(r.url()).pathname.endsWith('/jobs/'+mockJobId+'/events'));
    await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
    await runningJob;
    const startedCancel=teacher.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/jobs/'+mockJobId+'/cancel'));
@@ -485,9 +489,10 @@ async function main(){
    releaseCancel();
    await upload.getByRole('button',{name:'取消',exact:true}).waitFor({state:'hidden'});
    check('repeated cancel clicks send one server cancellation',cancelRequests===1&&!(await upload.getByRole('button',{name:'试编码前 10 秒'}).isDisabled()));
+   check('cancelling the event stream never starts job polling',jobReads===0);
   }finally{
-   releaseCancel();
-   await teacher.unroute(mockEncodePath,mockEncode);await teacher.unroute(mockJobPath,mockJob);await teacher.unroute(mockCancelPath,mockCancel);
+   releaseCancel();releaseEvents();
+   await teacher.unroute(mockEncodePath,mockEncode);await teacher.unroute(mockJobPath,mockJob);await teacher.unroute(mockEventsPath,mockEvents);await teacher.unroute(mockCancelPath,mockCancel);
   }
   await upload.getByRole('button',{name:'试编码前 10 秒'}).click();
   await upload.getByText('试编码画面对照',{exact:true}).waitFor({timeout:120000});

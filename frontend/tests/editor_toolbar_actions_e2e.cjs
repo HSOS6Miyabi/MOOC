@@ -34,9 +34,10 @@ async function checkFilePanel(page,toolbar,output,width){
  await newTab.waitFor();assert.equal(await newTab.getAttribute('aria-pressed'),'true');
  await page.waitForFunction(()=>document.activeElement?.getAttribute('title')==='src/Helper.java');
 }
-async function checkStudent(browser,base,w,output){
+async function checkStudent(browser,base,w,output,jobStreams){
  const touch=w<500,page=await browser.newPage({viewport:{width:w,height:780},isMobile:touch,hasTouch:touch});
- const runs=[],errors=[];let phase='queued',release,postAwaiting=false;
+ const runs=[],errors=[];let release,postAwaiting=false,reads=0;
+ const currentJob=()=>jobStreams.get('student-job-'+w+'-'+runs.length);
  let gate=new Promise(resolve=>{release=resolve;});
  page.on('pageerror',e=>errors.push(e.message));
  const initial={id:'mock-attempt',title:'发布实验室',mode:'lab',status:'working',deadline:new Date(Date.now()+1e6).toISOString(),
@@ -48,15 +49,10 @@ async function checkStudent(browser,base,w,output){
    const req=route.request(),p=new URL(req.url()).pathname;
    if(req.method()==='POST'&&p.endsWith('/run')){
     runs.push(req.postDataJSON());postAwaiting=true;await gate;
-    return route.fulfill({json:{job_id:'student-'+runs.length}});
+    return route.fulfill({json:{job_id:'student-job-'+w+'-'+runs.length}});
    }
-   if(/\/jobs\/student-\d+\/events$/.test(p))return route.abort();
-   if(/\/jobs\/student-\d+$/.test(p)){
-    const result=phase==='completed'?(runs.length===2?{status:'compile_error',stderr:hiddenText,stdout:hiddenText,output_hidden:true,
-     output_policy:'student-safe-v1',diagnostics:[{file:'Main.java',line:1,column:8,message:safeDiagnostic}]}:
-     {status:'completed',stdout:'sample-output'}):undefined;
-    return route.fulfill({json:{status:phase,result}});
-   }
+   if(/\/jobs\/student-job-\d+-\d+\/events$/.test(p))return route.continue();
+   if(/\/jobs\/student-job-\d+-\d+$/.test(p)){reads++;return route.fulfill({status:404,json:{}});}
    return route.fulfill({json:p.endsWith('/events')?{}:initial});
   });
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1');
@@ -74,17 +70,22 @@ async function checkStudent(browser,base,w,output){
   await inside.click();await currentPhase(page,'submitting');assert(await outside.isDisabled());
   await outside.press('Enter');assert.equal(runs.length,1);assert(postAwaiting);
   release();await currentPhase(page,'queued');assert(await inside.isDisabled()&&await outside.isDisabled());
-  phase='running';await currentPhase(page,'worker_claimed');assert(!/正在编译|[0-9]+%/.test(await inside.getAttribute('title')));
-  phase='completed';await page.locator('.java-answer > .run-output').getByText('sample-output',{exact:true}).waitFor();
+  assert(currentJob(),'student must receive queued over the live SSE stream');
+  currentJob().write(jobEvent({status:'running'}));await currentPhase(page,'worker_claimed');assert(!/正在编译|[0-9]+%/.test(await inside.getAttribute('title')));
+  const success={status:'completed',result:{status:'completed',stdout:'sample-output'}};
+  currentJob().end(jobEvent(success));
+  await page.locator('.java-answer > .run-output').getByText('sample-output',{exact:true}).waitFor();
   assert.equal(runs[0].stdin,custom);assert.equal(runs[0].files.at(-1).name,'src/Helper.java');
-  gate=new Promise(resolve=>{release=resolve;});phase='queued';
+  gate=new Promise(resolve=>{release=resolve;});
   await outside.click();assert(await inside.isDisabled());await inside.press('Enter');assert.equal(runs.length,2);release();
   await currentPhase(page,'queued');
   // Enter fullscreen while the shared outside-originated run is still awaiting a result.
   await bar.getByRole('button',{name:'全屏编辑',exact:true}).click();
   const fullscreen=page.getByRole('dialog',{name:'代码编辑器全屏模式'});await fullscreen.waitFor();
   if(!touch){await info.waitFor({state:'visible'});await decor.waitFor({state:'visible'});}
-  phase='completed';const feedback=fullscreen.getByRole('region',{name:'运行结果提示'});
+  currentJob().end(jobEvent({status:'completed',result:{status:'compile_error',stderr:hiddenText,stdout:hiddenText,
+   output_hidden:true,output_policy:'student-safe-v1',diagnostics:[{file:'Main.java',line:1,column:8,message:safeDiagnostic}]}}));
+  const feedback=fullscreen.getByRole('region',{name:'运行结果提示'});
   await feedback.getByText(safeDiagnostic).waitFor();
   assert.equal(await page.getByText(hiddenText,{exact:true}).count(),0);
   const fb=await rect(feedback);assert(fb&&fb.x>=0&&fb.x+fb.width<=w+1&&fb.y>=0&&fb.y+fb.height<=780);
@@ -93,21 +94,25 @@ async function checkStudent(browser,base,w,output){
   await feedback.waitFor({state:'hidden'});assert(await fullscreen.isVisible());
   await page.keyboard.press('Escape');await fullscreen.waitFor({state:'hidden'});
   assert(await page.locator('.java-answer > .run-output').getByText(safeDiagnostic).isVisible());
-  phase='completed';await sample.click();
+  await sample.click();
+  await currentPhase(page,'queued');currentJob().end(jobEvent(success));
   await page.locator('.java-answer > .run-output').getByText('预期输出',{exact:true}).waitFor();
   assert.equal(runs.length,3);assert.equal(runs[2].stdin,'sample-input');assert.deepEqual(errors,[]);
+  assert.equal(reads,0,'healthy student streams must not read job snapshots');
   console.log('PASS student',w,'anchored filename, shared guard, real status, safe fullscreen error, preserved sample');
  }finally{release?.();await page.close();}
 }
-async function checkTeacher(browser,base,w){
+const jobEvent=value=>'event: job\ndata: '+JSON.stringify(value)+'\n\n';
+async function checkTeacher(browser,base,w,teacherStreams){
  const touch=w<500,page=await browser.newPage({viewport:{width:w,height:780},isMobile:touch,hasTouch:touch});
- const posts=[];let phase='queued';
+ const posts=[],jobId='teacher-job-'+w;
+ let reads=0;
  try{
   await page.route('**/api/v1/**',route=>{
    const req=route.request(),p=new URL(req.url()).pathname;
-   if(req.method()==='POST'&&p.endsWith('/trial')){posts.push(req.postDataJSON());return route.fulfill({json:{job_id:'teacher-job'}});}
-   if(p.endsWith('/jobs/teacher-job'))return route.fulfill({json:{status:phase,result:phase==='completed'?
-    {verdict:'wrong_answer',score:4,max_score:5,details:{started:2,passed:1},diagnostics:[{message:'公开测试未通过'}]}:undefined}});
+   if(req.method()==='POST'&&p.endsWith('/trial')){posts.push(req.postDataJSON());return route.fulfill({json:{job_id:jobId}});}
+   if(p.endsWith('/jobs/'+jobId+'/events'))return route.continue();
+   if(p.endsWith('/jobs/'+jobId))reads++;
    return route.fulfill({status:404,json:{}});
   });
   await page.goto(base+'/tests/java_run_layout_mock.html?mode=junit');
@@ -117,9 +122,13 @@ async function checkTeacher(browser,base,w){
   assert.equal((await inside.locator('.java-toolbar-button-text').textContent()).trim(),'运行');
   await bar.getByRole('button',{name:'全屏编辑',exact:true}).click();
   await inside.press('Enter');await currentPhase(page,'queued');
-  phase='running';await currentPhase(page,'worker_claimed');assert(!/正在编译/.test(await inside.getAttribute('title')));
-  phase='completed';
+  const stream=teacherStreams.get(jobId);
+  assert(stream,'teacher must receive queued over the live SSE stream');
+  stream.write(jobEvent({status:'running'}));await currentPhase(page,'worker_claimed');assert(!/正在编译/.test(await inside.getAttribute('title')));
+  stream.end(jobEvent({status:'completed',result:{verdict:'wrong_answer',score:4,max_score:5,
+   details:{started:2,passed:1},diagnostics:[{message:'公开测试未通过'}]}}));
   const panel=page.getByRole('region',{name:'运行结果提示'});await panel.getByText('部分测试未通过').waitFor();
+  assert.equal(reads,0,'healthy teacher job stream must not read a job snapshot');
   assert.equal(posts.length,1);assert.equal(posts[0].run_question,'q1');assert(posts[0].async_id);
   await bar.getByRole('button',{name:'退出全屏',exact:true}).click();
   await page.locator('.java-answer > .run-output').getByText(/4 \/ 5/).waitFor();
@@ -160,15 +169,26 @@ async function checkTeacherFileTemplates(browser,base){
  const cache=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-toolbar-actions-vite-'));
  const output=path.resolve(process.env.SMARTCOURSE_EDITOR_ARTIFACT_DIR||cache);fs.mkdirSync(output,{recursive:true});
  const {createServer}=await import('vite'),{default:react}=await import('@vitejs/plugin-react');
- const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir:cache,plugins:[react()],
+ const teacherStreams=new Map();
+ const teacherStreamFixture={name:'editor-job-event-fixture',configureServer(server){
+  server.middlewares.use((req,res,next)=>{
+   const match=new URL(req.url,'http://127.0.0.1').pathname.match(/^\/api\/v1\/(?:attempts\/[^/]+\/)?jobs\/(teacher-job-\d+|student-job-\d+-\d+)\/events$/);
+   if(!match)return next();
+   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+   teacherStreams.set(match[1],res);
+   res.on('close',()=>{if(teacherStreams.get(match[1])===res)teacherStreams.delete(match[1]);});
+   res.write(jobEvent({status:'queued'}));
+  });
+ }};
+ const vite=await createServer({configFile:false,root:path.resolve(__dirname,'..'),cacheDir:cache,plugins:[teacherStreamFixture,react()],
   optimizeDeps:{entries:['tests/code_editor_mock.html','tests/java_run_layout_mock.html']},server:{host:'127.0.0.1',port:0,hmr:false}});
  let browser;
  try{
   await vite.listen();const base='http://127.0.0.1:'+vite.httpServer.address().port;
   browser=await chromium.launch({headless:true,...(process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE?{executablePath:process.env.SMARTCOURSE_CHROMIUM_EXECUTABLE}:{})});
   if(process.env.SMARTCOURSE_TOOLBAR_AUTHOR_ONLY!=='1'){
-   for(const width of [1440,320])await checkStudent(browser,base,width,output);
-   for(const width of [1440,390])await checkTeacher(browser,base,width);
+   for(const width of [1440,320])await checkStudent(browser,base,width,output,teacherStreams);
+   for(const width of [1440,390])await checkTeacher(browser,base,width,teacherStreams);
   }
   await checkTeacherFileTemplates(browser,base);
  }finally{await browser?.close();await vite.close();}

@@ -3,6 +3,8 @@ import AdaptiveVideo from './AdaptiveVideo';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,request,upload,type Asset} from '../lib/api';
 import {readyVideoSource,TrialPositionSync} from '../lib/videoSource';
+import {waitForJobEvents} from '../lib/jobStatus';
+import {VIDEO_JOB_TIMEOUT_MS,videoJobPercent,type VideoJob} from '../lib/videoUploadOptimization';
 import {ErrorMessage} from './ui';
 import {encoderLabels,preferredServerEncoder,serverEncoderOptions,parseEncodingTemplates,supportedVideoFilename,validEncodingParameters,videoUploadAccept,x264Presets,type EncodingTemplate} from '../lib/videoEncodingPreferences';
 
@@ -157,14 +159,15 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
   });
  }
  async function waitJob(id:string,signal:AbortSignal){
-  while(true){
-   await wait(signal);
-   const value=await request<any>(`/jobs/${id}`,'GET',undefined,signal);
-   setProgress((value.progress||0)*100);
-   setTaskLog(String(value.log||''));
-   if(value.status==='completed')return value;
-   if(['failed','cancelled'].includes(value.status))throw new Error(value.error||'服务器编码未完成');
-  }
+  const value=await waitForJobEvents<VideoJob>(`/jobs/${encodeURIComponent(id)}`,{
+   signal,read:request<VideoJob>,timeoutMs:VIDEO_JOB_TIMEOUT_MS,
+   onValue(next){
+    setProgress(videoJobPercent(next,100));
+    setTaskLog(String(next.log||''));
+   },
+  });
+  if(value.status!=='completed')throw new Error(value.error||'服务器编码未完成');
+  return value;
  }
  async function start(){
   if(control.current||!file||pendingChoice||(optimize&&(!encoderAvailable||!encodingValid)))return;

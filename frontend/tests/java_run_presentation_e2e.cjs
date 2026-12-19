@@ -94,14 +94,16 @@ async function teacher(browser,base,width,mode,artifactDir){
    if(request.method()==='POST'&&url.endsWith('/trial')){
     posts.push(request.postDataJSON());return route.fulfill({json:{job_id:'current-'+posts.length}});
    }
-   if(url.endsWith('/jobs/historical'))return route.fulfill({json:{
+   const event=value=>route.fulfill({contentType:'text/event-stream',body:'event: job\ndata: '+JSON.stringify(value)+'\n\n'});
+   if(url.endsWith('/jobs/historical/events'))return event({
     status:'completed',...(junit?{updated_at:timestamp}:{}),
     result:{status:'completed',stdout:'previous-trial-output',verdict:'accepted',score:21,max_score:25,details:{started:2,passed:2}}
-   }});
-   if(url.endsWith('/jobs/current-1'))return route.fulfill({json:{
+   });
+   if(url.endsWith('/jobs/current-1/events'))return event({
     status:'completed',result:{status:'completed',stdout:'new-trial-output',verdict:'accepted',score:24,max_score:25,details:{started:3,passed:3}}
-   }});
-   if(url.endsWith('/jobs/current-2'))return route.fulfill({json:{status:'failed',error:'可见的试运行错误'}});
+   });
+   if(url.endsWith('/jobs/current-2/events'))return event({status:'failed',error:'可见的试运行错误'});
+   if(/\/jobs\/(historical|current-\d+)$/.test(url))assert.fail('teacher result must not poll its job');
    return route.fulfill({status:404,json:{}});
   });
   await page.goto(base+'/tests/java_run_layout_mock.html?mode='+mode);
