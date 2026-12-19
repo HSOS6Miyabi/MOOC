@@ -5,6 +5,7 @@ from aiohttp import web
 from pyright_protocol import Analyzer
 from java_semantic import JavaSemantic
 from kotlin_semantic import KotlinSemantic
+from python_semantic import PythonSemantic
 
 def lf_text(text):
     return text.replace("\r\n","\n").replace("\r","\n")
@@ -58,7 +59,7 @@ def signature_result(signatures,active):
 
 class Slot:
  def __init__(self):
-    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.python_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
  async def reset(self):
     if self.java_semantic is not None:
         semantic,self.java_semantic=self.java_semantic,None
@@ -68,7 +69,7 @@ class Slot:
         await semantic.close()
     if self.a is not None:await self.a.close()
     if self.root is not None:self.root.cleanup()
-    self.a=None;self.root=None;self.id=None;self.docs.clear();self.cache.clear();self.project.clear()
+    self.a=None;self.root=None;self.id=None;self.python_semantic=None;self.docs.clear();self.cache.clear();self.project.clear()
  async def start(self,id,language,target):
     if self.id is not None:raise web.HTTPConflict()
     if language not in ("python","java","kotlin"):raise web.HTTPNotImplemented()
@@ -261,9 +262,12 @@ async def handler(req):
     if data.get("op")!="semanticTokens":
         if slot.kotlin_semantic is not None:await slot.kotlin_semantic.preempt()
         return web.json_response(await slot.analyze(data))
-    if slot.lang not in ("java","kotlin") or os.getenv("LSP_"+slot.lang.upper()+"_SEMANTIC_TOKENS","1")!="1":
+    if slot.lang not in ("java","kotlin","python") or os.getenv("LSP_"+slot.lang.upper()+"_SEMANTIC_TOKENS","1")!="1":
         return web.json_response(None)
     name,text,paths=slot.snapshot(data)
+    if slot.lang=="python":
+        if slot.python_semantic is None:slot.python_semantic=PythonSemantic()
+        return web.json_response(slot.python_semantic.lookup(name,text))
     documents=[(name,text)]+[(n,paths[n]) for n in sorted(set(paths)-{name})]
     if slot.lang=="kotlin":
         if slot.kotlin_semantic is None:
