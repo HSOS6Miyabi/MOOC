@@ -667,29 +667,39 @@ async function main(){
  await p.getByRole('button',{name:'刷新',exact:true}).click();
  await p.getByText('知识库查询暂不可用',{exact:true}).waitFor({state:'detached'});
  const knowledgeRefresh=p.getByRole('button',{name:'刷新',exact:true});
- const mockSource={id:'polling-fixture',name:'索引刷新测试',titles:'测试资料',media_type:'text/vtt',state:'ready',ref_count:1,index_kind:'subtitle',has_index:false,index_status:'queued'};
+ const knowledgeJobId=randomUUID();
+ const mockSource={id:'event-fixture',name:'索引刷新测试',titles:'测试资料',media_type:'text/vtt',state:'ready',ref_count:1,index_kind:'subtitle',has_index:false,index_status:'queued'};
  const queuedPage={items:[mockSource],total:1,summary:{queued:1}};
  const readyPage={items:[{...mockSource,has_index:true,index_status:'ready'}],total:1,summary:{ready:1}};
- let pollRequests=0,releasePoll;
- const pollGate=new Promise(resolve=>{releasePoll=resolve;});
+ let knowledgeReads=0,releaseIndexResponse,knowledgeJobCreated=false;
+ const indexResponse=new Promise(resolve=>{releaseIndexResponse=resolve;});
  const slowKnowledge=async route=>{
-  pollRequests++;
-  if(pollRequests===1){await route.fulfill({json:queuedPage});return;}
-  await pollGate;
+  knowledgeReads++;
+  if(knowledgeReads===1){await route.fulfill({json:queuedPage});return;}
+  await indexResponse;
   await route.fulfill({json:readyPage}).catch(()=>{});
  };
  await p.route(knowledgeRoute,slowKnowledge);
  try{
   await knowledgeRefresh.click();
   await p.getByRole('row').filter({hasText:mockSource.name}).getByText('等待处理',{exact:true}).waitFor();
-  await p.waitForRequest(req=>knowledgeRoute(new URL(req.url()))&&req.method()==='GET',{timeout:15000});
   await p.waitForTimeout(5500);
-  check(pollRequests===2,'slow index refresh completes without being superseded by another timer');
-  releasePoll();
+  check(knowledgeReads===1,'a queued index does not trigger idle knowledge polling');
+  const eventRead=p.waitForRequest(req=>knowledgeRoute(new URL(req.url()))&&req.method()==='GET',{timeout:15000});
+  // The real DB trigger publishes admin_knowledge to the logged-in admin's
+  // site stream. This fixture never runs an indexing task or contacts a model.
+  sql("INSERT INTO jobs(id,kind,payload,status,owner_id,available_at) VALUES ('"+knowledgeJobId+"','knowledge_index','{}','queued','"+users.admin+"',now()+interval '1 day')");
+  knowledgeJobCreated=true;
+  await eventRead;
+  await p.waitForTimeout(5500);
+  check(knowledgeReads===2,'one site change starts one refresh and its slow response is not superseded by a timer');
+  releaseIndexResponse();
   await p.getByRole('row').filter({hasText:mockSource.name}).getByText('已索引',{exact:true}).waitFor();
+  check(knowledgeReads===2,'the site-driven knowledge refresh has no fallback reads');
  }finally{
-  releasePoll();
+  releaseIndexResponse();
   await p.unroute(knowledgeRoute,slowKnowledge);
+  if(knowledgeJobCreated)sql("DELETE FROM jobs WHERE id='"+knowledgeJobId+"' AND kind='knowledge_index'");
  }
  await tab(p,'Dify 知识库');
  await p.getByRole('heading',{name:'Dify 知识库状态',exact:true}).waitFor();

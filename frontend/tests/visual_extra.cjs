@@ -556,13 +556,16 @@ async function main(){
   check('playback rate is applied',await player.evaluate(v=>v.playbackRate===1.5));
   await snap(student,'18-video-learning',player);
   const originalVideoUrl=await player.getAttribute('src');
-  let releaseCompatibility,compatibilityPosts=0,compatibilityReads=0;
+  let releaseCompatibility,releaseCompatibilityEvents,observeCompatibilityStream,compatibilityPosts=0,compatibilityReads=0,compatibilityStreams=0;
   const holdCompatibility=new Promise(resolve=>{releaseCompatibility=resolve;});
+  const holdCompatibilityEvents=new Promise(resolve=>{releaseCompatibilityEvents=resolve;});
+  const observedCompatibilityStream=new Promise(resolve=>{observeCompatibilityStream=resolve;});
   const originalAsset=new URL(originalVideoUrl,config.origin);
   const proxyAsset=new URL(originalAsset);
   proxyAsset.searchParams.set('proxy','1');
   const isProxyAsset=url=>url.href===proxyAsset.href;
   const compatibilityPath=url=>url.href===originalAsset.origin+originalAsset.pathname+'/compatibility';
+  const compatibilityEventsPath=url=>url.href===originalAsset.origin+originalAsset.pathname+'/compatibility/events';
   // Only the exact proxy retry should fail decoding; the original and ready source stay healthy.
   const brokenProxy=route=>route.fulfill({status:200,contentType:'video/mp4',body:'Invalid video bytes in the proxy retry fixture.'});
   const compatibilityRoute=async route=>{
@@ -577,6 +580,13 @@ async function main(){
     await route.fulfill({status:200,json:{status:'missing'}});
    }
   };
+  const compatibilityEvents=async route=>{
+   compatibilityStreams++;
+   observeCompatibilityStream();
+   await holdCompatibilityEvents;
+   await route.fulfill({status:200,contentType:'text/event-stream',headers:{'Cache-Control':'no-store'},
+    body:'event: job\ndata: '+JSON.stringify({status:'cancelled',compatibility:{status:'missing'}})+'\n\n'}).catch(()=>{});
+  };
   async function captureCompatibility(name,target){
    await snap(student,name,target);
    await inspectImage(student,name+'-desktop');
@@ -586,6 +596,7 @@ async function main(){
    await student.setViewportSize({width:1440,height:900});
   }
   await student.route(compatibilityPath,compatibilityRoute);
+  await student.route(compatibilityEventsPath,compatibilityEvents);
   await student.route(isProxyAsset,brokenProxy);
   try{
    const badProxyResponse=student.waitForResponse(r=>isProxyAsset(new URL(r.url()))&&r.ok());
@@ -604,8 +615,14 @@ async function main(){
    await creating.waitFor();
    check('compatibility request creation prevents duplicate requests',await creating.isDisabled()&&await creating.getAttribute('aria-busy')==='true');
    await captureCompatibility('18a-compatibility-creating',creating);
-   check('compatibility polling starts only after the creation response',compatibilityReads===0&&compatibilityPosts===1);
+   check('compatibility does not subscribe before the creation response',compatibilityStreams===0&&compatibilityReads===0&&compatibilityPosts===1);
+   const compatibilitySubscribed=student.waitForRequest(r=>r.method()==='GET'&&compatibilityEventsPath(new URL(r.url())));
    releaseCompatibility();
+   await compatibilitySubscribed;
+   await Promise.race([observedCompatibilityStream,student.waitForTimeout(5000).then(()=>{throw new Error('Compatibility event stream did not reach its fixture');})]);
+   await studentVideoBlock.getByRole('button',{name:'正在生成兼容版本…',exact:true}).waitFor();
+   check('compatibility processing subscribes without a status GET',compatibilityStreams===1&&compatibilityReads===0);
+   releaseCompatibilityEvents();
    const retry=student.getByRole('button',{name:'重新生成兼容版本',exact:true});
    await retry.waitFor();
    check('missing compatibility task exits the processing state',await retry.isEnabled()&&await studentVideoBlock.getByRole('alert').filter({hasText:'兼容视频任务已停止，请重新生成。'}).isVisible());
@@ -616,9 +633,11 @@ async function main(){
    await student.waitForFunction(src=>document.querySelector('[data-course-block="video"] video.course-video')?.getAttribute('src')===src,originalVideoUrl);
    check('retry switches to the ready compatible video',compatibilityPosts===2&&await player.getAttribute('src')===originalVideoUrl);
    check('compatibility error is cleared on recovery',await studentVideoBlock.getByRole('alert').filter({hasText:'兼容视频任务已停止，请重新生成。'}).count()===0);
+   check('compatibility terminal event and ready retry never fall back to status GET',compatibilityStreams===1&&compatibilityReads===0);
   }finally{
-   releaseCompatibility();
+   releaseCompatibility();releaseCompatibilityEvents();
    await student.unroute(isProxyAsset,brokenProxy);
+   await student.unroute(compatibilityEventsPath,compatibilityEvents);
    await student.unroute(compatibilityPath,compatibilityRoute);
   }
   await teacher.context().close();await student.context().close();
