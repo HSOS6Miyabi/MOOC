@@ -33,10 +33,10 @@ const fixturePlugin={
 const tailCode='public class Solution {\n    public int twoSum(int[] nums, int target) {\n'+
  Array.from({length:38},(_,i)=>'        int n'+i+' = '+i+';\n').join('')+'        \n    }\n}\n';
 
-async function actualAttempt(page,base,variant,source,theme,scroll,mobile){
+async function actualAttempt(page,base,variant,source,theme,scroll,mobile,editorGateway=false){
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/api/v1/**',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
-  id:'viewport-attempt',title:'Editor viewport test',mode:'exam',status:'working',can_manage:false,
+  id:'viewport-attempt',title:'Editor viewport test',mode:'exam',status:'working',can_manage:false,editor_gateway_enabled:editorGateway,
   deadline:new Date(Date.now()+3600000).toISOString(),config:{single_session:false,require_fullscreen:false,restrict_browser:false,disable_copy_paste:false},
   questions:[{id:'q1',type:'java',language:variant.file.endsWith('.kt')?'kotlin':variant.file.endsWith('.py')?'python':'java',
   points:10,prompt:'Local editor regression fixture',entrypoint:variant.entry,starter_files:[{name:variant.file,content:source}]}],answers:{}
@@ -208,4 +208,5 @@ async function main(){
   console.log((before?'REPRODUCED clipping at baseline':'PASS real browser popup and navigation checks')+'; artifacts: '+artifacts);
  }finally{if(browser)await browser.close();await vite.close();}
 }
-main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={variants,tailCode,fixturePlugin,actualAttempt,goToEntry,popup,geometry,hasEditorText};
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

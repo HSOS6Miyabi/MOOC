@@ -17,6 +17,7 @@ export type CodeEditorProps={
  onChange:(value:string)=>void;
  readOnly?:boolean;
  height?:number;
+ fitHeight?:number;
  label?:string;
  documentKey?:string;
  language?:'java'|'plaintext'|'python'|'kotlin';
@@ -47,7 +48,7 @@ function cancelsUnusedHistoryKey(event:React.KeyboardEvent){
   event.preventDefault();
  }
 }
-export default memo(function CodeEditor({positions,semantic,filename,value,onChange,readOnly=false,height,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
+export default memo(function CodeEditor({positions,semantic,filename,value,onChange,readOnly=false,height,fitHeight,label='Java 源代码编辑器',documentKey='source',language='java'}:CodeEditorProps){
  const mobile=useSyncExternalStore(subscribe,snapshot,()=>false);
  const [visible,setVisible]=useState(false);
  const commands=useRef<EditorCommands|null>(null);
@@ -57,7 +58,7 @@ export default memo(function CodeEditor({positions,semantic,filename,value,onCha
  const emit=useCallback((next:string)=>change.current(next),[]);
  const drag=useRef<{id:number;y:number;start:number}|null>(null);
  const [customHeight,setCustomHeight]=useState<number|null>(null);
- const editorHeight=customHeight??height??(mobile?400:560);
+ const editorHeight=fitHeight??customHeight??height??(mobile?400:560);
  const resize=(next:number)=>setCustomHeight(Math.max(180,Math.min(1800,Math.round(next))));
  useEffect(()=>{
   if(visible)return;

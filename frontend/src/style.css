@@ -252,6 +252,13 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .shared-code-editor .monaco-editor textarea,.shared-code-editor .monaco-editor input{margin:0;padding:0;min-width:0;border:0;border-radius:0;background:transparent}
 .shared-code-editor .monaco-editor .find-widget input{background:transparent;color:inherit}
 .java-file-workspace,.java-source-group{min-width:0;max-width:100%}
+.java-focus-toggle{flex:none;min-height:38px;white-space:nowrap;padding:7px 10px;font-size:13px}
+.java-editor-focus-mode{position:fixed;top:var(--java-focus-top,0);left:var(--java-focus-left,0);z-index:1000;display:flex;flex-direction:column;gap:8px;width:var(--java-focus-width,100vw);height:100vh;height:var(--java-focus-height,100dvh);max-width:none;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--page-background,#f6f8fc)}
+.java-editor-focus-mode>:not(.java-files-toolbar,.java-workspace-editor-stage,.java-name-prompt,.java-navigation-error){display:none}
+.java-editor-focus-mode>.java-files-toolbar{flex:none;overflow:visible}
+.java-editor-focus-mode>.java-files-toolbar>.code-tabs{flex:1;min-width:0}
+.java-editor-focus-mode>.java-workspace-editor-stage{flex:1;min-height:0;min-width:0}
+.java-editor-focus-mode .code-resizer{display:none}
 .java-file-workspace .code-tabs{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
 .java-file-workspace .code-tabs>div{flex:none;max-width:100%}
 .java-file-workspace .code-tabs button{display:flex;align-items:center;gap:6px;min-width:0;max-width:260px}

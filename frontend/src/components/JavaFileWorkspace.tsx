@@ -1,8 +1,9 @@
 import {runtimes,type Language} from './programming';
 import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {FileCode,MoreHorizontal,Plus,X} from 'lucide-react';
+import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor from './CodeEditor';
 import {ErrorMessage} from './ui';
+import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMode';
 
 export type JavaFile={name:string;content:string};
 import {EditorSession,type EditorScope} from '../lib/editorSession';
@@ -37,6 +38,23 @@ export function uniqueJavaFile(files:JavaFile[],preferred:string,makeContent:(na
 export default memo(function JavaFileWorkspace({navigationView,scope,language="java",files,onChange,readOnly=false,allowRename=true,allowEmpty=false,limit=50,active=true,onActivate,onDeactivate,editorLabel=runtimes[language].name+' 源代码编辑器',filenameLabel='文件名',addLabel='新建',createFile,extraActions}:Props){
  const [selected,setSelected]=useState(()=>Math.max(0,files.findIndex(f=>f.name===navigationView?.selected))),[prompt,setPrompt]=useState<{kind:'new'|'rename';original:string;name:string}|null>(null),[error,setError]=useState(''),[removed,setRemoved]=useState<{file:JavaFile;index:number}[]>([]);
  const index=Math.min(selected,Math.max(0,files.length-1)),file=files[index];
+ const workspace=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
+ const [focusMode,setFocusMode]=useState(false),[focusHeight,setFocusHeight]=useState<number>();
+ const hasFile=!!file,focused=focusMode&&active&&hasFile;
+ const focusScroll=useRef({x:0,y:0});
+ useEffect(()=>{if(!active||!hasFile)setFocusMode(false);},[active,hasFile]);
+ useLayoutEffect(()=>{
+  const root=workspace.current,content=stage.current;
+  if(!focused||!root||!content)return;
+  return enterEditorFocus(root,content,focusScroll.current,setFocusHeight);
+ },[focused]);
+ function toggleFocus(){
+  if(!focused){
+   focusScroll.current={x:window.scrollX,y:window.scrollY};
+   focusEditorText(workspace.current);
+  }
+  setFocusMode(!focused);
+ }
  useLayoutEffect(()=>{if(navigationView&&file)navigationView.selected=file.name},[file?.name,navigationView]);
  const [remote,setRemote]=useState<EditorSession>(),[,refresh]=useState(0);
  useEffect(()=>{if(!scope||!active||readOnly)return;const sess=new EditorSession(scope,()=>refresh(v=>v+1));setRemote(sess);return()=>{sess.close();setRemote(undefined);};},[scope?.kind,scope?.id,scope?.question,active,readOnly]);
@@ -116,8 +134,17 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
   setSelected(index>i?index-1:Math.min(index,Math.max(0,files.length-2)));
   setError('');
  }
- return <div className="java-file-workspace" data-file-count={files.length}>
-  <ErrorMessage message={error}/>
+ return <div ref={workspace} className={focused?'java-file-workspace java-editor-focus-mode':'java-file-workspace'} data-file-count={files.length}
+  role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
+  onKeyDownCapture={e=>{
+   if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt'))||hasEditorPopup(workspace.current))return;
+   // Monaco can consume even a bare Escape. Give the editor the complete key event
+   // before exiting, but never exit for the same stroke that closes an open popup.
+   const root=workspace.current;
+   requestAnimationFrame(()=>{if(root?.isConnected&&!hasEditorPopup(root))setFocusMode(false);});
+  }}>
+  {error&&<div className={prompt?'java-navigation-error':'java-workspace-message'}><ErrorMessage message={error}/></div>}
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
 {removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>file.name===removed.at(-1)!.file.name)} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
@@ -133,6 +160,10 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
     </div>)}
    </div>}
    {!localReadOnly&&<button ref={addButton} type="button" className="java-new-file" disabled={files.length>=limit} onClick={add}><Plus size={15}/>{addLabel}</button>}
+   {active&&file&&<button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
+    aria-label={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
+    {focused?<Minimize2 size={16} aria-hidden="true"/>:<Maximize2 size={16} aria-hidden="true"/>}{focused?'退出全屏':'全屏'}
+   </button>}
   </div>}
   {!readOnly&&active&&prompt&&<div className="java-name-prompt" role="group" aria-label={(prompt.kind==='new'?'创建 ':'重命名 ')+(language==='java'?'Java':runtimes[language].name)+' 文件'}>
    <input ref={input} aria-label={prompt.kind==='new'?'新文件名':filenameLabel} aria-invalid={!!error} placeholder={'例如 Helper'+runtimes[language].ext} value={prompt.name}
@@ -148,7 +179,9 @@ export default memo(function JavaFileWorkspace({navigationView,scope,language="j
     公开类型 {publicType} 应保存在 {suggestedName} 中。
     {!files.some(item=>item.name===suggestedName)&&<button type="button" className="text-button" onClick={()=>rename(file.name,suggestedName)}>修正文件名</button>}
    </div>}
-   <CodeEditor positions={navigationView?.positions} semantic={remote} filename={file.name} language={language} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel}/>
+   <div ref={stage} className="java-workspace-editor-stage">
+    <CodeEditor positions={navigationView?.positions} semantic={remote} filename={file.name} language={language} documentKey={docId(file.name)} value={remote?.role==='reader'&&state?.canonical!=null?state.canonical:file.content} onChange={updateContent} readOnly={localReadOnly} label={editorLabel} fitHeight={focused?focusHeight:undefined}/>
+   </div>
    {onDeactivate&&<button type="button" className="text-button java-close-editor" onClick={onDeactivate}>收起代码编辑器</button>}
   </>}
   {!active&&files.length>0&&<button type="button" className="secondary" onClick={onActivate}>编辑源码（{files.length} 个文件）</button>}
