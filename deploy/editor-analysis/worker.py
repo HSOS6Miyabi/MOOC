@@ -4,6 +4,7 @@ from pathlib import Path
 from aiohttp import web
 from pyright_protocol import Analyzer
 from java_semantic import JavaSemantic
+from kotlin_semantic import KotlinSemantic
 
 def lf_text(text):
     return text.replace("\r\n","\n").replace("\r","\n")
@@ -57,10 +58,13 @@ def signature_result(signatures,active):
 
 class Slot:
  def __init__(self):
-    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
+    self.lock=asyncio.Lock();self.id=None;self.root=None;self.a=None;self.java_semantic=None;self.kotlin_semantic=None;self.docs={};self.cache={};self.project=set();self.last=0
  async def reset(self):
     if self.java_semantic is not None:
         semantic,self.java_semantic=self.java_semantic,None
+        await semantic.close()
+    if self.kotlin_semantic is not None:
+        semantic,self.kotlin_semantic=self.kotlin_semantic,None
         await semantic.close()
     if self.a is not None:await self.a.close()
     if self.root is not None:self.root.cleanup()
@@ -254,17 +258,31 @@ async def handler(req):
     if op=="close":await slot.reset();return web.json_response({})
     if op=="touch":return web.json_response({})
     if op!="ask":raise web.HTTPNotFound()
-    if slot.lang!="java" or data.get("op")!="semanticTokens":
+    if data.get("op")!="semanticTokens":
+        if slot.kotlin_semantic is not None:await slot.kotlin_semantic.preempt()
         return web.json_response(await slot.analyze(data))
-    if os.getenv("LSP_JAVA_SEMANTIC_TOKENS","1")!="1":
+    if slot.lang not in ("java","kotlin") or os.getenv("LSP_"+slot.lang.upper()+"_SEMANTIC_TOKENS","1")!="1":
         return web.json_response(None)
     name,text,paths=slot.snapshot(data)
-    if slot.java_semantic is None:
-        slot.java_semantic=JavaSemantic(os.environ["JDK"+str(slot.target)+"_JAVA"],os.environ["JDK_HINTS_CLASSES"])
-    analyzer=slot.java_semantic
     documents=[(name,text)]+[(n,paths[n]) for n in sorted(set(paths)-{name})]
- # Keep completion and lease renewal independent of the slow semantic compile.
- return web.json_response(await analyzer.tokens(documents))
+    if slot.lang=="kotlin":
+        if slot.kotlin_semantic is None:
+            slot.kotlin_semantic=KotlinSemantic(os.environ["ANALYSIS_JAVA"],os.environ["KOTLIN_ANALYSIS_CP"],
+                os.environ["JDK"+str(slot.target)+"_HOME"],os.environ["KOTLIN_STDLIB"])
+        kotlin_reply=slot.kotlin_semantic.submit(documents)
+        analyzer=None
+    else:
+        if slot.java_semantic is None:
+            slot.java_semantic=JavaSemantic(os.environ["JDK"+str(slot.target)+"_JAVA"],os.environ["JDK_HINTS_CLASSES"])
+        analyzer=slot.java_semantic
+ # Keep completion and lease renewal independent of slow semantic analysis; K2 is preemptible above.
+ if analyzer is not None:return web.json_response(await analyzer.tokens(documents))
+ if isinstance(kotlin_reply,asyncio.Task):
+    try:kotlin_reply=await kotlin_reply
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():raise
+        kotlin_reply=None
+ return web.json_response(kotlin_reply)
 async def watchdog(app):
  async def expire():
     while True:
