@@ -1,3 +1,5 @@
+import {editorKeyboardTarget} from './editorTextTarget.ts';
+
 type Shortcut = 'save'|'signature'|'find'|'block';
 type Key = Pick<KeyboardEvent,'key'|'code'|'ctrlKey'|'metaKey'|'altKey'|'shiftKey'|'isComposing'>;
 
@@ -34,7 +36,7 @@ function handle(event:KeyboardEvent){
  const action=classifyEditorBrowserShortcut(event);
  if(!action)return;
  const path=event.composedPath();
- const isEditorText=path.some(node=>node instanceof Element&&node.matches('.monaco-editor textarea.inputarea,.cm-content'));
+ const isEditorText=!!event.target&&editorKeyboardTarget({target:event.target,nativeEvent:event,keyCode:event.keyCode});
  if(action==='find'&&isEditorText)return; // preserve the editor's own find command
  event.preventDefault();
  event.stopImmediatePropagation();
