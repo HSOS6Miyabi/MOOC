@@ -1,4 +1,6 @@
 import {UserIdentity} from './UserAvatar';
+import {PageSizeSelect} from './AdminTableTools';
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {useEffect,useRef,useState} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {csv} from '../lib/export';
@@ -16,8 +18,9 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
  const canCalculate=!permissions||permissions.includes('class.grade_rules.read');
  const [weightedError,setWeightedError]=useState('');
  const [data,setData]=useState<Data|null>(null),[calculated,setCalculated]=useState<Record<string,CalculatedStudent>>({}),[error,setError]=useState(''),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0),[search,setSearch]=useState(''),[mode,setMode]=useState(''),[page,setPage]=useState(1),[exporting,setExporting]=useState(false);
+ const [pageSize,setPageSize]=usePersistentPageSize('gradebook',50);
  const exportRequest=useRef<AbortController|null>(null);
- const query=(view:'page'|'export')=>`?view=${view}&search=${encodeURIComponent(search.trim())}`+(view==='page'?`&offset=${(page-1)*50}&limit=50`:'');
+ const query=(view:'page'|'export')=>`?view=${view}&search=${encodeURIComponent(search.trim())}`+(view==='page'?`&offset=${(page-1)*pageSize}&limit=${pageSize}`:'');
  useEffect(()=>{setPage(1);setSearch('');setExporting(false);return()=>{exportRequest.current?.abort();exportRequest.current=null;};},[classId]);
  useEffect(()=>{
   const abort=new AbortController();
@@ -29,7 +32,7 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
    void Promise.allSettled([loadGrades,loadWeighted]).then(([grades,weighted])=>{
     if(abort.signal.aborted)return;
     if(grades.status==='fulfilled'){
-     setData(grades.value);const last=Math.max(1,Math.ceil(grades.value.total/50));if(page>last)setPage(last);
+     setData(grades.value);const last=Math.max(1,Math.ceil(grades.value.total/pageSize));if(page>last)setPage(last);
     }else setError((grades.reason as Error).message);
     if(weighted.status==='fulfilled')setCalculated(Object.fromEntries(weighted.value.items.map(item=>[item.id,item])));
     else setWeightedError('综合成绩读取失败：'+(weighted.reason as Error).message);
@@ -37,10 +40,10 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
    });
   },search?200:0);
   return()=>{window.clearTimeout(timer);abort.abort();};
- },[classId,revision,canCalculate,page,search]);
+ },[classId,revision,canCalculate,page,pageSize,search]);
  const activities=data?.activities.filter(x=>!mode||x.mode===mode)||[];
  const students=data?.students||[];
- const pageCount=Math.max(1,Math.ceil((data?.total||0)/50)),visiblePage=Math.min(page,pageCount);
+ const pageCount=Math.max(1,Math.ceil((data?.total||0)/pageSize)),visiblePage=Math.min(page,pageCount);
  const total=(student:Student)=>student.total_score===null?'未评分':number(student.total_score)+' / '+number(student.graded_max_score??0);
  const weightedScore=(student:Student)=>calculated[student.id]?.score==null?'—':number(calculated[student.id].score!);
  const weightedStatus=(student:Student)=>weightedError?'暂时无法读取':calculated[student.id]?.score==null?'暂无成绩':calculated[student.id].provisional?'暂定':'已确定';
@@ -69,6 +72,6 @@ export default function Gradebook({classId,permissions}:{classId:string;permissi
   <p className="muted">按活动设置选取有效作答成绩；总分仅汇总已评分的活动，学习完成情况与已结束考勤的出勤率单独显示。{canCalculate?'加权综合成绩采用教学班的成绩计算规则。':''}</p>
   <div className="admin-filter-form"><label>搜索学生<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} maxLength={200} disabled={exporting} placeholder="姓名、学号或账号"/></label><label>活动类型<select aria-label="活动类型" disabled={exporting} value={mode} onChange={e=>setMode(e.target.value)}><option value="">全部</option>{Object.entries(modes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><button type="button" className="secondary" disabled={loading||exporting} onClick={()=>setRevision(v=>v+1)}>刷新</button><button type="button" className="secondary" disabled={!data||loading||exporting||!data.total} onClick={()=>void exportCsv()}>{exporting?'正在导出…':'导出 CSV'}</button></div>
   <ErrorMessage message={error}/>{canCalculate&&<ErrorMessage message={weightedError}/>} {loading&&!data?<p role="status">正在读取成绩…</p>:!students.length?<Empty>{error?'暂时无法读取成绩，请刷新重试。':'暂无学生成绩。'}</Empty>:<div className="table-scroll academic-gradebook" tabIndex={0} role="region" aria-label="综合成绩表"><table><thead><tr><th>学生</th><th>学习完成</th><th>出勤 / 应到</th><th>出勤率</th>{activities.map(a=><th key={a.id}><small>{modes[a.mode]}</small><div>{a.title}</div></th>)}<th>已评分总分（全部活动）</th><th>已评分活动数</th>{canCalculate&&<><th>加权综合成绩</th><th>等级</th></>}</tr></thead><tbody>{students.map(s=><tr key={s.id}><td><UserIdentity name={s.display_name} username={s.username} assetId={s.avatar_asset_id} size={32} detail={s.student_no}/></td><td>{s.learning_completed} / {data?.learning_total}</td><td>{s.attendance_expected?`${s.attendance_present} / ${s.attendance_expected}`:'—'}</td><td>{s.attendance_pct==null?'—':number(s.attendance_pct)+'%'}</td>{activities.map(a=><td key={a.id}>{gradeText(s.grades[a.id])}{evaluationText(s.grades[a.id])&&<small>{evaluationText(s.grades[a.id])}</small>}</td>)}<td>{total(s)}</td><td>{s.graded_count} / {data?.activities.length}</td>{canCalculate&&<><td><strong>{weightedScore(s)}</strong><small>{weightedStatus(s)}</small></td><td>{calculated[s.id]?.level||'—'}</td></>}</tr>)}</tbody></table></div>}
-  <div className="workspace-pagination"><button className="secondary" disabled={visiblePage<=1||loading||exporting} onClick={()=>setPage(visiblePage-1)}>上一页</button><span>{visiblePage} / {pageCount} 页 · {data?.total??0} 名学生</span><button className="secondary" disabled={visiblePage>=pageCount||loading||exporting} onClick={()=>setPage(visiblePage+1)}>下一页</button></div>
+  <div className="workspace-pagination" role="navigation" aria-label="综合成绩册分页"><button type="button" className="secondary" disabled={visiblePage<=1||loading||exporting} onClick={()=>setPage(visiblePage-1)}>上一页</button><span aria-live="polite">{visiblePage} / {pageCount} 页 · {data?.total??0} 名学生</span><button type="button" className="secondary" disabled={visiblePage>=pageCount||loading||exporting} onClick={()=>setPage(visiblePage+1)}>下一页</button><PageSizeSelect pageSize={pageSize} onPageSize={size=>{setPageSize(size);setPage(1);}} disabled={exporting}/></div>
  </Panel>;
 }
