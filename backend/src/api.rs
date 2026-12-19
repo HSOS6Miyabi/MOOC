@@ -29,6 +29,10 @@ pub fn routes(app: Arc<App>) -> Router {
         .merge(crate::integration::routes())
         .route("/classes", get(classes).post(create_class))
         .route("/workspace/tasks", get(workspace_tasks))
+        .route(
+            "/workspace/tasks/events",
+            get(crate::workspace_events::workspace_tasks_events),
+        )
         .route("/classes/{id}", get(class_detail))
         .merge(crate::classroom::routes())
         .merge(crate::attendance::routes())
@@ -465,7 +469,10 @@ async fn classes(
     Ok(Json(crate::domain::directory_result(rows, limit, offset)))
 }
 
-async fn workspace_tasks(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Json<Value>> {
+pub(crate) async fn workspace_tasks(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     if auth::restricted_exam(&app, user.id).await?.is_some() {
         return Err(crate::domain::Error(

@@ -71,6 +71,7 @@ mod teaching;
 mod teaching_reports;
 mod uploads;
 mod worker;
+mod workspace_events;
 
 use axum::{Json, Router, routing::get};
 use serde_json::json;
