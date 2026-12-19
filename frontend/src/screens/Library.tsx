@@ -4,7 +4,7 @@ import {UserIdentity,CurrentAvatarContext} from '../components/UserAvatar';
 import {NavigationGuardContext} from '../lib/navigationGuard';
 import Modal from '../components/Modal';
 import ConfirmationDialog from '../components/ConfirmationDialog';
-import {useContext,useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {LatestRequest} from '../lib/latestRequest';
 import {ArrowLeft,BookOpen,FileText,Plus,Save,Trash2} from 'lucide-react';
 import {ApiError,request,type Collection,type Course} from '../lib/api';
@@ -22,9 +22,51 @@ const normalizedDraft=(value:AuthorDraft):AuthorDraft=>{
  return {...draft,blocks:courseDraftBlocks(draft)};
 };
 const initial=():AuthorDraft=>({title:'',description:'',chapter:'',position:0,reading_seconds:60,completion_ratio:0.9,blocks:[]});
+function useCourseSaveClearance(editing:boolean){
+ const saveRef=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{
+  const bar=saveRef.current, workspace=bar?.closest<HTMLElement>('.workspace');
+  if(!editing||!bar||!workspace)return;
+  const desktop=window.matchMedia('(min-width:761px)');
+  const bottomProperty='--course-author-ai-bottom',heightProperty='--course-author-ai-max-height';
+  let frame=0,appliedBottom='',appliedHeight='';
+  const apply=(bottom:string,height:string)=>{
+   if(appliedBottom===bottom&&appliedHeight===height)return;
+   appliedBottom=bottom;appliedHeight=height;
+   if(bottom){workspace.style.setProperty(bottomProperty,bottom);workspace.style.setProperty(heightProperty,height);}
+   else{workspace.style.removeProperty(bottomProperty);workspace.style.removeProperty(heightProperty);}
+  };
+  const update=()=>{
+   frame=0;
+   if(!desktop.matches){apply('','');return;}
+   const bounds=bar.getBoundingClientRect(),viewport=window.innerHeight;
+   if(bounds.height===0||bounds.bottom<=0||bounds.top>=viewport){apply('','');return;}
+   const edge=24,gap=12,topEdge=12;
+   const aboveBottom=Math.max(edge,Math.ceil(viewport-bounds.top+gap));
+   const aboveHeight=Math.max(0,viewport-aboveBottom-topEdge);
+   const belowHeight=Math.max(0,Math.floor(viewport-edge-bounds.bottom-gap));
+   // Sticky save normally leaves the larger area above. For a short form
+   // scrolled near the top, keep the assistant usable in free space below.
+   const below=aboveHeight<220&&belowHeight>aboveHeight;
+   apply((below?edge:aboveBottom)+'px',(below?belowHeight:aboveHeight)+'px');
+  };
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update);};
+  const observer=new ResizeObserver(schedule);observer.observe(bar);
+  window.addEventListener('scroll',schedule,{capture:true,passive:true});
+  window.addEventListener('resize',schedule);
+  update();
+  return ()=>{
+   observer.disconnect();window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);
+   if(frame)cancelAnimationFrame(frame);
+   apply('','');
+  };
+ },[editing]);
+ return saveRef;
+}
 export default function Library({initialCollection,onReturn,routeCollectionId,onRouteCollection}:{initialCollection?:Collection;onReturn?:()=>void;routeCollectionId?:string;onRouteCollection?:(id?:string)=>void}={}){
  const [collections,setCollections]=useState<Collection[]>([]),[selected,setSelected]=useState<Collection|null>(initialCollection??null),[items,setItems]=useState<Course[]>([]),[draft,setDraft]=useState<AuthorDraft|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[draftSavedAt,setDraftSavedAt]=useState(''),[trash,setTrash]=useState(!!initialCollection?.deleted),[settings,setSettings]=useState(false),[newCollection,setNewCollection]=useState(false),[form,setForm]=useState({name:'',description:'',kind:'course'});
  const {userId}=useContext(CurrentAvatarContext),navigation=useContext(NavigationGuardContext);
+ const courseSaveRef=useCourseSaveClearance(!!draft);
  const [invalidBlock,setInvalidBlock]=useState<string>();
  const originalHadBlocks=useRef(false);
  const mutationLock=useRef(false);
@@ -228,7 +270,7 @@ export default function Library({initialCollection,onReturn,routeCollectionId,on
   </section>
   <CourseBlocksEditor key={(draft.id||'new')+':'+editorGeneration} blocks={draft.blocks??[]} disabled={busy} externalImages={selected.kind==='course'}
    invalidId={invalidBlock} change={fn=>setDraft(d=>d?{...d,blocks:fn(d.blocks??[])}:d)} onTransfer={setBusy}/>
-  <div className="course-author-save">
+  <div className="course-author-save" ref={courseSaveRef}>
    {error&&<div className="course-author-error" role="alert">{error}</div>}
    <div className="course-author-save-main">
     <small className="course-author-draft-status" role="status">{savingCourse?'正在保存内容…':busy?'文件操作进行中…':draftSavedAt?`本机草稿已保存 · ${new Date(draftSavedAt).toLocaleTimeString()}`:'内容保存后，其顺序将用于课程阅读。'}</small>
