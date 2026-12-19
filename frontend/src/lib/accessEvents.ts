@@ -1,4 +1,4 @@
-export type SiteChange='notifications'|'admin_alerts'|'branding'|'features'|'admin_scheduler'|'encoders';
+export type SiteChange='notifications'|'admin_alerts'|'branding'|'features'|'admin_scheduler'|'encoders'|'admin_knowledge';
 
 /** Subscribe to authenticated access changes without polling /me. */
 export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void) {
@@ -47,7 +47,7 @@ export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:
       if(source!==current||stopped)return;
       try{
         const topic=JSON.parse((event as MessageEvent<string>).data)?.topic;
-        if(topic==='notifications'||topic==='admin_alerts'||topic==='branding'||topic==='features'||topic==='admin_scheduler'||topic==='encoders')onSite?.(topic);
+        if(topic==='notifications'||topic==='admin_alerts'||topic==='branding'||topic==='features'||topic==='admin_scheduler'||topic==='encoders'||topic==='admin_knowledge')onSite?.(topic);
       }catch{}
     });
     current.addEventListener('session',()=>{

@@ -21,11 +21,14 @@ test('access SSE reconciles with events and frees every timer/listener', () => {
   function runTimer(){const [id,step]=timers.entries().next().value;timers.delete(id);step.fn();}
   function page(type,persisted){const ev=new Event(type);Object.defineProperty(ev,'persisted',{value:persisted});window.dispatchEvent(ev);}
   try{
-    const snapshots=[];let ended=0;
-    const stop=subscribeAccessEvents(raw=>snapshots.push(JSON.parse(raw)),()=>ended++);
+    const snapshots=[],topics=[];let ended=0;
+    const stop=subscribeAccessEvents(raw=>snapshots.push(JSON.parse(raw)),()=>ended++,undefined,topic=>topics.push(topic));
     assert.equal(connections.length,1);
     assert.equal(connections[0].url,'/api/v1/access-events');
     connections[0].access({access_mode:'normal'});
+    connections[0].dispatchEvent(new MessageEvent('site',{data:'{"topic":"admin_knowledge"}'}));
+    connections[0].dispatchEvent(new MessageEvent('site',{data:'{"topic":"unregistered"}'}));
+    assert.deepEqual(topics,['admin_knowledge']);
     assert.equal(timers.size,0,'an idle live stream never starts an HTTP refresh timer');
     connections[0].dispatchEvent(new Event('error'));
     assert(connections[0].closed);

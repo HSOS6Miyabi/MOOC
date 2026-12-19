@@ -1,9 +1,8 @@
 import Modal from '../components/Modal';
 import './admin-ai-management.css';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
 import {Panel,Empty,ErrorMessage,Tabs} from '../components/ui';
-import {scheduleIndexRefresh} from '../lib/knowledgePolling';
 import {PageSizeSelect} from '../components/AdminTableTools';
 import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 
@@ -22,7 +21,18 @@ export default function KnowledgeManagement({canWrite=true,onBusyChange}:{canWri
  const pageSize=tab==='local'?localPageSize:difyPageSize;
  useEffect(()=>{onBusyChange?.(busy);return()=>onBusyChange?.(false);},[busy,onBusyChange]);
  useEffect(()=>{const c=new AbortController();setError('');setLoading(true);const params=new URLSearchParams({search:q,page:String(page),page_size:String(pageSize)});if(tab==='local')params.set('status',status);const path=(tab==='local'?'/admin/knowledge?':'/admin/knowledge/dify?')+params;void request<any>(path as ApiRequestPath,'GET',undefined,c.signal).then(v=>{if(!c.signal.aborted){const last=Math.max(1,Math.ceil(v.total/pageSize));if(page>last){setPage(last);setSelected([]);return;}if(tab==='local'){setData(v);setSelected(previous=>previous.filter(id=>v.items.some((item:Source)=>item.id===id&&allowed(item))));}else setRemote(v);}}).catch(e=>{if(!c.signal.aborted){setError(e.message);if(tab==='local'){setData(null);setSelected([]);}else setRemote(null);}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[tab,q,status,page,pageSize,reload]);
- useEffect(()=>scheduleIndexRefresh(tab,loading,busy,data?.summary,()=>setReload(n=>n+1)),[tab,loading,busy,data]);
+ const pendingIndex=useRef(false);
+ useEffect(()=>{
+  if(tab!=='local'){pendingIndex.current=false;return;}
+  if(!busy&&pendingIndex.current){pendingIndex.current=false;setReload(n=>n+1);}
+  const changed=(event:Event)=>{
+   if((event as CustomEvent<{topic?:string}>).detail?.topic!=='admin_knowledge')return;
+   if(busy)pendingIndex.current=true;
+   else setReload(n=>n+1);
+  };
+  window.addEventListener('smartcourse-site-updated',changed);
+  return()=>window.removeEventListener('smartcourse-site-updated',changed);
+ },[tab,busy]);
  useEffect(()=>{if(!dataset)return;const c=new AbortController();setDocs(null);setDocError('');void request<{items:Doc[];total:number;has_more:boolean}>(('/admin/knowledge/dify/'+dataset.class_id+'?page='+docPage+'&page_size='+docPageSize) as ApiRequestPath,'GET',undefined,c.signal).then(v=>{if(!c.signal.aborted)setDocs(v);}).catch(e=>{if(!c.signal.aborted)setDocError(e.message);});return()=>c.abort();},[dataset,docPage,docPageSize,reload]);
  async function reindex(ids:string[]){if(!canWrite||busy||loading||!ids.length)return;if(!window.confirm('为所选 '+ids.length+' 个文件重建索引？'))return;setBusy(true);setError('');setNotice('');try{const v=await request<{queued:number}>('/admin/knowledge/reindex','POST',{asset_ids:ids});setNotice('已提交 '+v.queued+' 个重建任务。重复提交的任务会自动合并。');setSelected([]);setReload(n=>n+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  const total=tab==='local'?data?.total||0:remote?.total||0,eligible=data?.items.filter(allowed).map(v=>v.id)||[],selectedEligible=selected.filter(id=>eligible.includes(id));
