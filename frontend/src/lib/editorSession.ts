@@ -7,6 +7,7 @@ type DiagnosticReply={type:string;rev?:number;data?:unknown};
 type DiagnosticJob={id:number;name:string;text:string;context:Sibling[];finish:(reply?:DiagnosticReply)=>void;cancel:(notify?:boolean)=>void};
 const sameContext=(a:Sibling[],b:Sibling[])=>a.length===b.length&&a.every((f,i)=>f.name===b[i].name&&f.content===b[i].content);
 export type Role='connecting'|'offline'|'reader'|'writer';
+const RECONNECT_WINDOW_MS=30_000;
 export class EditorSession {
  private debounce=0;
  private siblings:Sibling[]=[];
@@ -18,6 +19,7 @@ export class EditorSession {
  private snapshotChanged=new Set<()=>void>();
  private resolved?:{snapshot:ResolutionSnapshot;items:Map<string,Resolution>};
  context(files:Sibling[]){
+  if(this.stopped)return;
   const active=this.diagnostic;
   if(active&&!sameContext(active.context,files.filter(f=>f.name!==active.name)))active.cancel();
   this.siblings=files;
@@ -56,28 +58,82 @@ export class EditorSession {
   if(items.size>24){const oldest=items.keys().next().value;if(oldest!==undefined)items.delete(oldest)}
  }
  private socket:WebSocket|null=null;private docs=new Map<string,Doc>();private next=0;private stopped=false;
- private waiting=new Map<number,(value:any)=>void>();private reconnect=0;private retry=0;
+ private waiting=new Map<number,(value:any)=>void>();private reconnect=0;private connectTimeout=0;private retry=0;
+ private reconnectDeadline=0;private suspended=false;private blocked=false;
  analysisUnavailable=false;
- role:Role='connecting';constructor(private scope:EditorScope,private change:()=>void){this.open()}
+ role:Role='connecting';
+ constructor(private scope:EditorScope,private change:()=>void){
+  globalThis.addEventListener?.('online',this.onOnline);
+  globalThis.addEventListener?.('pagehide',this.onHide);
+  globalThis.addEventListener?.('pageshow',this.onShow);
+  this.open();
+ }
+ private onOnline=()=>{
+  if(this.stopped||this.suspended||this.blocked||this.socket)return;
+  this.reconnectDeadline=0;this.retry=0;this.open();
+ };
+ private onHide=(event:PageTransitionEvent)=>{
+  if(!event.persisted){this.close();return;}
+  this.suspended=true;
+  this.disconnect(this.socket,false);
+ };
+ private onShow=(event:PageTransitionEvent)=>{
+  if(!event.persisted||!this.suspended)return;
+  this.suspended=false;this.onOnline();
+ };
+ private releaseSocket(socket:WebSocket|null){
+  clearTimeout(this.connectTimeout);this.connectTimeout=0;
+  this.socket=null;
+  if(socket){
+   socket.onopen=null;socket.onmessage=null;socket.onerror=null;socket.onclose=null;
+   try{socket.close()}catch{}
+  }
+ }
+ private resetDocuments(){
+  for(const d of this.docs.values()){
+   if(d.inflight!==null&&d.pending===null)d.pending=d.inflight;
+   d.inflight=null;d.seen=false;
+  }
+ }
+ private disconnect(socket:WebSocket|null,retry:boolean){
+  if(this.stopped||socket!==this.socket)return;
+  this.releaseSocket(socket);
+  clearTimeout(this.reconnect);this.reconnect=0;
+  clearTimeout(this.debounce);this.debounce=0;
+  this.diagnostic?.cancel(false);this.diagnosticsOffered=false;
+  this.role='offline';this.accessEpoch++;this.resetDocuments();this.resolved=undefined;
+  this.signalSnapshot();this.clear();this.change();
+  if(!retry||this.suspended||this.blocked)return;
+  if(!this.reconnectDeadline)this.reconnectDeadline=Date.now()+RECONNECT_WINDOW_MS;
+  const delay=Math.min(8_000,1_200*2**Math.min(3,this.retry++));
+  if(Date.now()+delay<this.reconnectDeadline)this.reconnect=window.setTimeout(()=>this.open(),delay);
+ }
  private key(){return 'sc.lsp.'+this.scope.kind+'.'+this.scope.id;}
  private availability(unavailable:boolean){if(this.analysisUnavailable!==unavailable){this.analysisUnavailable=unavailable;this.change()}}
  private send(data:any){if(this.socket?.readyState===WebSocket.OPEN)this.socket.send(JSON.stringify(data));}
  private doc(n:string){let d=this.docs.get(n);if(!d){d={rev:0,canonical:null,seen:false,pending:null,inflight:null,conflict:false};this.docs.set(n,d);this.send({op:'read',name:n});}return d;}
  private open(){
-  if(this.stopped)return;
+  if(this.stopped||this.suspended||this.blocked||this.socket)return;
+  clearTimeout(this.reconnect);this.reconnect=0;
+  if(!this.reconnectDeadline)this.reconnectDeadline=Date.now()+RECONNECT_WINDOW_MS;
+  const remaining=this.reconnectDeadline-Date.now();
+  if(remaining<=0)return;
   let socket:WebSocket;
   try{socket=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/editor-ws/'+this.scope.kind+'/'+encodeURIComponent(this.scope.id)+'/'+encodeURIComponent(this.scope.question));}
-  catch{this.role='offline';this.change();return;}
+  catch{this.disconnect(null,true);return;}
   this.socket=socket;
-  socket.onopen=()=>{if(this.stopped)return;let resume=null;try{resume=sessionStorage.getItem(this.key())}catch{}this.send({page:pageId,resume});};
+  this.connectTimeout=window.setTimeout(()=>this.disconnect(socket,true),Math.min(remaining,10_000));
+  socket.onopen=()=>{if(this.stopped||socket!==this.socket)return;let resume=null;try{resume=sessionStorage.getItem(this.key())}catch{}this.send({page:pageId,resume});};
   socket.onmessage=e=>{
    if(this.stopped||socket!==this.socket)return;
    let m:any;try{m=JSON.parse(e.data)}catch{return}
    if(m.type==='ready'||m.type==='role'){
-    this.diagnostic?.cancel();
+    if(m.role!=='writer'&&m.role!=='reader')return;
+    clearTimeout(this.connectTimeout);this.connectTimeout=0;this.reconnectDeadline=0;
+    this.diagnostic?.cancel();this.clear();this.resetDocuments();
     this.diagnosticsOffered=m.capabilities?.diagnostics===true;
     this.role=m.role;this.retry=0;this.accessEpoch++;this.resolved=undefined;if(m.ticket)try{sessionStorage.setItem(this.key(),m.ticket)}catch{}
-    for(const [name,d] of this.docs){d.seen=false;this.send({op:'read',name})}this.signalSnapshot();this.change();return;
+    for(const name of this.docs.keys())this.send({op:'read',name});this.signalSnapshot();this.change();return;
    }
    if(m.type==='state'||m.type==='conflict'||m.type==='ack'){
     const d=this.docs.get(m.name);if(!d)return;
@@ -92,20 +148,22 @@ export class EditorSession {
     finish(m.type==='result'?m.data:undefined);
    }
   };
-  socket.onclose=()=>{
+  socket.onclose=event=>{
    if(this.stopped||socket!==this.socket)return;
-   this.diagnostic?.cancel(false);this.diagnosticsOffered=false;
-   this.role='offline';this.accessEpoch++;for(const d of this.docs.values()){if(d.inflight!==null&&d.pending===null)d.pending=d.inflight;d.inflight=null;d.seen=false}
-   this.resolved=undefined;this.signalSnapshot();this.clear();this.change();this.reconnect=window.setTimeout(()=>this.open(),Math.min(30000,1200*2**Math.min(5,this.retry++)));
+   if(event?.code===1008){
+    this.blocked=true;
+    try{sessionStorage.removeItem(this.key())}catch{}
+   }
+   this.disconnect(socket,!this.blocked);
   };
  }
  private clear(){for(const f of this.waiting.values())f(undefined);this.waiting.clear()}
- set(name:string,text:string){if(this.diagnostic?.name===name&&this.diagnostic.text!==text)this.diagnostic.cancel();const d=this.doc(name);if(!d.conflict)d.pending=text===(d.inflight??d.canonical)?null:text;clearTimeout(this.debounce);this.debounce=window.setTimeout(()=>{for(const [n,doc] of this.docs)this.flush(n,doc)},120)}
+ set(name:string,text:string){if(this.stopped)return;if(this.diagnostic?.name===name&&this.diagnostic.text!==text)this.diagnostic.cancel();const d=this.doc(name);if(!d.conflict)d.pending=text===(d.inflight??d.canonical)?null:text;clearTimeout(this.debounce);this.debounce=window.setTimeout(()=>{for(const [n,doc] of this.docs)this.flush(n,doc)},120)}
  state(name:string){return this.docs.get(name)}
  private flush(name:string,d:Doc){if(!d.seen||d.conflict||this.role!=='writer'||d.pending===null||d.inflight!==null)return;
   if(d.pending===d.canonical){d.pending=null;return}d.inflight=d.pending;d.pending=null;this.send({op:'update',name,base:d.rev,text:d.inflight});}
  take(){this.send({op:'takeover'})}
- choose(name:string,local:boolean){const d=this.doc(name);d.conflict=false;if(!local)d.pending=null;this.flush(name,d);this.change()}
+ choose(name:string,local:boolean){if(this.stopped)return;const d=this.doc(name);d.conflict=false;if(!local)d.pending=null;this.flush(name,d);this.change()}
  async ask(name:string,text:string,offset:number,op='completion',token?:string,signal?:AbortSignal):Promise<any>{
   if(op==='diagnostics')return this.askDiagnostics(name,text,offset,signal);
   if(op!=='completion'&&op!=='resolve'&&op!=='signature'&&op!=='hover')return this.askCurrent(name,text,offset,op,token,signal);
@@ -164,6 +222,16 @@ export class EditorSession {
    this.send({id,op,name,offset,rev:d.rev,token,context});
   });
  }
- close(){this.diagnostic?.cancel(false);this.diagnosticsOffered=false;this.stopped=true;this.resolved=undefined;this.signalSnapshot();clearTimeout(this.debounce);clearTimeout(this.reconnect);this.clear();this.socket?.close()}
+ close(){
+  if(this.stopped)return;
+  this.stopped=true;this.role='offline';this.accessEpoch++;
+  globalThis.removeEventListener?.('online',this.onOnline);
+  globalThis.removeEventListener?.('pagehide',this.onHide);
+  globalThis.removeEventListener?.('pageshow',this.onShow);
+  this.releaseSocket(this.socket);
+  clearTimeout(this.debounce);clearTimeout(this.reconnect);this.debounce=0;this.reconnect=0;
+  this.diagnostic?.cancel(false);this.diagnosticsOffered=false;this.resolved=undefined;
+  this.signalSnapshot();this.snapshotChanged.clear();this.clear();this.docs.clear();this.siblings=[];
+ }
 }
 const pageId=globalThis.crypto?.randomUUID?.()??'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>((Math.random()*16|0)&(c==='x'?15:3)|(c==='y'?8:0)).toString(16));
