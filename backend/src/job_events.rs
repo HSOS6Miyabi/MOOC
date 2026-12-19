@@ -31,6 +31,10 @@ pub(crate) struct Hub {
     jobs: Topics,
     attempts: Topics,
     attendance: Topics,
+    assessments: Topics,
+    workspace: Topics,
+    insights: Topics,
+    assets: Topics,
     notifications: Topics,
     admin_alerts: Signal,
     branding: Signal,
@@ -47,6 +51,10 @@ impl Default for Hub {
             jobs: Topics::default(),
             attempts: Topics::default(),
             attendance: Topics::default(),
+            assessments: Topics::default(),
+            workspace: Topics::default(),
+            insights: Topics::default(),
+            assets: Topics::default(),
             notifications: Topics::default(),
             admin_alerts: watch::channel(()).0,
             branding: watch::channel(()).0,
@@ -66,6 +74,7 @@ pub(crate) struct Signals {
     job: Option<Subscription>,
     attempt: Option<Subscription>,
     attendance: Option<Subscription>,
+    domain_topic: Option<Subscription>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,6 +203,7 @@ impl Signals {
             _ = wait_topic(self.job.as_mut().map(|sub| &mut sub.receiver)) => (),
             _ = wait_topic(self.attempt.as_mut().map(|sub| &mut sub.receiver)) => (),
             _ = wait_topic(self.attendance.as_mut().map(|sub| &mut sub.receiver)) => (),
+            _ = wait_topic(self.domain_topic.as_mut().map(|sub| &mut sub.receiver)) => (),
         }
         self.ensure_connected()
     }
@@ -212,6 +222,7 @@ impl Hub {
             job: job.map(|id| Subscription::new(&self.jobs, id)),
             attempt: attempt.map(|id| Subscription::new(&self.attempts, id)),
             attendance: None,
+            domain_topic: None,
         }
     }
 
@@ -228,6 +239,36 @@ impl Hub {
         signals.jobs_policy = Some(self.jobs_policy.subscribe());
         signals.attendance = Some(Subscription::new(&self.attendance, class));
         signals
+    }
+
+    fn subscribe_domain(&self, user_id: Uuid, topics: &Topics, object: Uuid) -> Signals {
+        let mut signals = self.subscribe_access(user_id);
+        signals.jobs_policy = Some(self.jobs_policy.subscribe());
+        signals.domain_topic = Some(Subscription::new(topics, object));
+        signals
+    }
+
+    pub(crate) fn subscribe_attempt(
+        &self,
+        user_id: Uuid,
+        attempt: Uuid,
+        assessment: Uuid,
+    ) -> Signals {
+        let mut signals = self.subscribe_domain(user_id, &self.assessments, assessment);
+        signals.attempt = Some(Subscription::new(&self.attempts, attempt));
+        signals
+    }
+
+    pub(crate) fn subscribe_workspace(&self, user_id: Uuid) -> Signals {
+        self.subscribe_domain(user_id, &self.workspace, user_id)
+    }
+
+    pub(crate) fn subscribe_insights(&self, user_id: Uuid, class: Uuid) -> Signals {
+        self.subscribe_domain(user_id, &self.insights, class)
+    }
+
+    pub(crate) fn subscribe_asset(&self, user_id: Uuid, source_asset: Uuid) -> Signals {
+        self.subscribe_domain(user_id, &self.assets, source_asset)
     }
 
     // is_admin is the authenticated platform role, not a client parameter.
@@ -272,6 +313,10 @@ impl Hub {
                     "user" => notify_topic(&self.users, id),
                     "attempt" => notify_topic(&self.attempts, id),
                     "attendance" => notify_topic(&self.attendance, id),
+                    "assessment" => notify_topic(&self.assessments, id),
+                    "workspace" => notify_topic(&self.workspace, id),
+                    "insights" => notify_topic(&self.insights, id),
+                    "asset" => notify_topic(&self.assets, id),
                     "notification" => notify_topic(&self.notifications, id),
                     _ => (),
                 }
@@ -462,6 +507,54 @@ mod tests {
         hub.set_listening(true);
         assert!(old.changed().await.is_err());
         assert!(hub.subscribe_access(user).ensure_connected().is_ok());
+    }
+
+    #[tokio::test]
+    async fn domain_topics_are_keyed_and_keep_the_existing_authorization_signals() {
+        let hub = Hub::default();
+        hub.set_listening(true);
+        let user = Uuid::new_v4();
+        let class_or_asset = Uuid::new_v4();
+        let attempt = Uuid::new_v4();
+        let assessment = Uuid::new_v4();
+        let mut grades = hub.subscribe_attempt(user, attempt, assessment);
+        let mut workspace = hub.subscribe_workspace(user);
+        let mut insights = hub.subscribe_insights(user, class_or_asset);
+        let mut asset = hub.subscribe_asset(user, class_or_asset);
+        let mut access = hub.subscribe_access(user);
+        hub.notify(&format!("assessment:{assessment}"));
+        assert!(grades.changed().now_or_never().unwrap().is_ok());
+        hub.notify(&format!("attempt:{attempt}"));
+        assert!(grades.changed().now_or_never().unwrap().is_ok());
+        hub.notify(&format!("workspace:{}", Uuid::new_v4()));
+        assert!(workspace.changed().now_or_never().is_none());
+        hub.notify(&format!("workspace:{user}"));
+        assert!(workspace.changed().now_or_never().unwrap().is_ok());
+        hub.notify(&format!("insights:{class_or_asset}"));
+        assert!(insights.changed().now_or_never().unwrap().is_ok());
+        assert!(asset.changed().now_or_never().is_none());
+        hub.notify(&format!("asset:{class_or_asset}"));
+        assert!(asset.changed().now_or_never().unwrap().is_ok());
+        assert!(insights.changed().now_or_never().is_none());
+        assert!(access.changed().now_or_never().is_none());
+        hub.notify(&format!("user:{user}"));
+        for stream in [
+            &mut grades,
+            &mut workspace,
+            &mut insights,
+            &mut asset,
+            &mut access,
+        ] {
+            assert!(stream.changed().now_or_never().unwrap().is_ok());
+        }
+        drop(grades);
+        drop(workspace);
+        drop(insights);
+        drop(asset);
+        assert!(hub.assessments.lock().unwrap().is_empty());
+        assert!(hub.workspace.lock().unwrap().is_empty());
+        assert!(hub.insights.lock().unwrap().is_empty());
+        assert!(hub.assets.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
