@@ -67,6 +67,7 @@ async function run(browser,mobile){
   if(url.pathname==='/api/v1/classes/class-a/collections')return finish(route,{items:allowed?[{id:'set-a',name:'合成课程集',kind:'course',published:true,allow_download:false,description:'',owner_id:'teacher'}]:[]});
   if(url.pathname==='/api/v1/collections/set-a/items'){
    assert.equal(url.searchParams.get('class_id'),'class-a');
+   if(url.searchParams.has('item_id'))assert.equal(url.searchParams.get('item_id'),'one');
    if(!allowed)return finish(route,{message:'not authorized'},403);
    const revised=contentRevision===1?ordered:ordered.map(block=>block.id==='code-one'?
     {...block,files:[source('class RevisionTwo {}'),...firstCode.files.slice(1)]}:block);

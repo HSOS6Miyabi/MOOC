@@ -37,7 +37,7 @@ function AuthorizedPublishedCourse({course,classId,collectionId,allowDownload,tr
     const data=await withRequestTimeout(async signal=>{
      const encodedCollection=encodeURIComponent(collectionId),encodedClass=encodeURIComponent(classId);
      const [itemResponse,collectionResponse]=await Promise.all([
-      authorizedFetch(`/collections/${encodedCollection}/items?class_id=${encodedClass}`,{method:'GET',cache:'no-store',signal}),
+      authorizedFetch(`/collections/${encodedCollection}/items?class_id=${encodedClass}&item_id=${encodeURIComponent(course.id)}`,{method:'GET',cache:'no-store',signal}),
       authorizedFetch(`/classes/${encodedClass}/collections`,{method:'GET',cache:'no-store',signal}),
      ]);
      if(!itemResponse.ok||!collectionResponse.ok)throw new Error('unavailable');
