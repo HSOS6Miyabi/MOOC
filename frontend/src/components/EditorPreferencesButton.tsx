@@ -2,12 +2,11 @@ import {useId,useRef,useState} from 'react';
 import {Settings} from 'lucide-react';
 import {DEFAULT_EDITOR_PREFERENCES,EDITOR_FONTS,EDITOR_THEMES,FONT_MAX,FONT_MIN,
  saveEditorPreferences,useEditorPreferences,type EditorPreferences} from '../lib/editorPreferences';
-import {setWorkspaceTheme,useWorkspaceTheme} from '../lib/workspaceTheme';
 import './editor-preferences.css';
 
 export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}:{codeLanguage:boolean;canEdit:boolean;canRename:boolean}){
  const id=useId(),trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null);
- const settings=useEditorPreferences(),workspaceTheme=useWorkspaceTheme();
+ const settings=useEditorPreferences();
  const [open,setOpen]=useState(false),[message,setMessage]=useState('');
  const [sizeDraft,setSizeDraft]=useState<string|null>(null);
  const sizeDraftRef=useRef<string|null>(null);
@@ -41,7 +40,7 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
    aria-describedby={id+'-note'} onClose={()=>{changeSizeDraft(null);setOpen(false);trigger.current?.focus({preventScroll:true});}}>
    <h2 id={id+'-title'}>编辑器设置</h2>
    <div className="editor-preferences-body">
-   <p id={id+'-note'}>字体和配色风格只影响编辑器。全站主题也可以在站点菜单中更改；设置保存在当前浏览器。</p>
+   <p id={id+'-note'}>字体和配色只影响编辑器，设置保存在当前浏览器。</p>
    <div className="editor-preferences-fields">
     <label>字体
      <select value={settings.fontFamily} onChange={e=>inform({fontFamily:e.currentTarget.value as EditorPreferences['fontFamily']})}>
@@ -66,20 +65,12 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
      </div>
      <small id={id+'-size-range'}>{FONT_MIN}–{FONT_MAX} px。按 Enter 或离开输入框应用。</small>
     </fieldset>
-    <label>配色风格
+    <label>编辑器配色
      <select value={settings.theme} onChange={e=>inform({theme:e.currentTarget.value as EditorPreferences['theme']})}>
       {Object.entries(EDITOR_THEMES).map(([key,name])=><option key={key} value={key}>{name}</option>)}
      </select>
     </label>
-    <label>全站主题
-     <select value={workspaceTheme.mode} onChange={e=>{
-      const next=e.currentTarget.value;
-      if(next==='system'||next==='light'||next==='dark')setWorkspaceTheme(next);
-     }}>
-      <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
-     </select>
-    </label>
-    <small>编辑器选了「跟随全站」时才会随全站主题切换。</small>
+    <small>选「跟随全站」时，编辑器会随着站点主题一起切换。</small>
    </div>
    <details className="editor-shortcuts">
     <summary>快捷键提示</summary>
@@ -90,7 +81,7 @@ export default function EditorPreferencesButton({codeLanguage,canEdit,canRename}
       <dt>选择 / 接受候选</dt><dd><kbd>↑</kbd> / <kbd>↓</kbd>，<kbd>Enter</kbd> 接受</dd>
      </>}
      {codeLanguage&&<>
-      <dt>查看参数与重载</dt><dd><kbd>Ctrl</kbd> + <kbd>P</kbd>（不是 <kbd>⌘</kbd> + <kbd>P</kbd>）</dd>
+      <dt>查看参数与重载</dt><dd><kbd>Ctrl</kbd> + <kbd>P</kbd>（macOS 也可用 <kbd>⌘</kbd> + <kbd>P</kbd>）</dd>
       <dt>参数提示备用键</dt>
       <dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd><br/>
        <small>Windows / Linux 的 Monaco，以及 CodeMirror。</small><br/>
