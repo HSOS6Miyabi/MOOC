@@ -14,6 +14,7 @@ BUNDLE = Path(__file__).resolve().parent
 from pool import WarmPool, UncleanGuest
 RUNTIMES = {"java":("21.0.0","25.0.5.1+2"),"kotlin":("2.5.0",),"python":("3.15.3",)}
 POOL = None
+MAX_RUN_MEMORY_BYTES = 2 * 1024**3
 BOOT_LOCK=threading.Lock()
 SSH = ["ssh", "-i", "state/windows-key", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
        "-o", "UserKnownHostsFile=state/guest_known_hosts", "-o", "HostKeyAlias=smartcourse-guest", "-o", "StrictHostKeyChecking=yes",
@@ -180,12 +181,26 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, [{"language":k,"version":v} for k,versions in RUNTIMES.items() for v in versions] if available else [])
 
     def do_POST(self):
-        size = int(self.headers.get("Content-Length", 0))
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self.respond(400, {})
         if self.path != "/api/v2/execute" or not 0 < size <= 8*1024*1024:
             return self.respond(400, {})
-        req = json.loads(self.rfile.read(size))
-        if req.get("language") not in RUNTIMES or req.get("version") not in RUNTIMES[req["language"]]:
+        try:
+            req = json.loads(self.rfile.read(size))
+        except (ValueError, UnicodeError):
             return self.respond(400, {})
+        if not isinstance(req, dict):
+            return self.respond(400, {})
+        lang = req.get("language")
+        if not isinstance(lang, str) or lang not in RUNTIMES or req.get("version") not in RUNTIMES[lang]:
+            return self.respond(400, {})
+        # The application always sends an integer byte limit. Never turn an
+        # omitted/invalid request into a guest-controller failure and a 502.
+        memory = req.get("run_memory_limit")
+        if type(memory) is not int or not 1 <= memory <= MAX_RUN_MEMORY_BYTES:
+            return self.respond(400, {"error": "invalid_run_memory_limit"})
         target=req.get("jdk_target",21)
         if (target not in (21,25) or not isinstance(req.get("args"),list) or not req["args"]
             or (req["args"][0]=="junit" and (target!=21 or req["language"]=="python"))
