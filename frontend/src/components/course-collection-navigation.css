@@ -1,0 +1,18 @@
+.course-list:is(.course-chapter-index,.course-resource-index){display:grid;gap:.4rem;min-width:0}
+.course-chapter-group>h2,.course-resource-index>h2{font-size:.9rem;margin:.35rem .5rem;overflow-wrap:anywhere}
+.course-chapter-group+.course-chapter-group{border-top:1px solid var(--line,#dce3ec);padding-top:.4rem}
+.course-nav-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;padding:0}
+.course-list:is(.course-chapter-index,.course-resource-index) button{min-height:44px;min-width:0;width:100%;max-width:none}
+.course-resource-index ol,.course-resource-index ul{display:flex;list-style:none;margin:0;padding:0;gap:.25rem}
+.course-resource-index ol{flex-wrap:wrap;align-items:center;font-size:.83rem}
+.course-resource-index ol li+li::before{content:'/';opacity:.55;margin-right:.15rem}
+.course-resource-index ol li{display:flex;align-items:center;min-width:0;overflow-wrap:anywhere}
+.course-resource-index ol button{padding:.25rem .5rem}
+.course-resource-index ul{flex-direction:column;min-width:0}
+.course-resource-index ul button{flex-direction:row;align-items:center;min-width:0}
+.course-resource-index ul svg{flex:none}
+.course-resource-index ul span{overflow-wrap:anywhere}
+@media(max-width:1000px){
+ .course-chapter-entries{display:flex;gap:.35rem;overflow-x:auto}
+ .course-list.course-chapter-index button{width:auto;min-width:8rem;max-width:14rem;flex:none}
+}

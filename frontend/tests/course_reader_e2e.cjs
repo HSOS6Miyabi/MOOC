@@ -64,18 +64,26 @@ async function run(browser,mobile){
   requests.push([request.method(),url.pathname,request.postData()]);
   if(url.pathname==='/api/v1/classes/class-a/features')return finish(route,{modules:[{id:'content',enabled:true}]});
   if(url.pathname==='/api/v1/classes/class-a')return finish(route,{id:'class-a',name:'本地测试教学班',description:'',archived:false,owner_id:'teacher',my_role:'student'});
-  if(url.pathname==='/api/v1/classes/class-a/collections')return finish(route,{items:allowed?[{id:'set-a',name:'合成课程集',kind:'course',published:true,allow_download:false,description:'',owner_id:'teacher'}]:[]});
+  if(url.pathname==='/api/v1/classes/class-a/collections')return finish(route,{items:allowed?[{id:'set-a',name:'合成课程集',kind:'course',published:true,allow_download:false,description:'',owner_id:'teacher'},
+   {id:'set-files',name:'合成资料集',kind:'resource',published:true,allow_download:false,description:'',owner_id:'teacher'}]:[]});
   if(url.pathname==='/api/v1/collections/set-a/items'){
    assert.equal(url.searchParams.get('class_id'),'class-a');
-   if(url.searchParams.has('item_id'))assert.equal(url.searchParams.get('item_id'),'one');
+   const itemId=url.searchParams.get('item_id');
+   if(itemId)assert.ok(['one','empty'].includes(itemId),'narrow recheck selects the open modern item');
    if(!allowed)return finish(route,{message:'not authorized'},403);
    const revised=contentRevision===1?ordered:ordered.map(block=>block.id==='code-one'?
     {...block,files:[source('class RevisionTwo {}'),...firstCode.files.slice(1)]}:block);
-   return finish(route,{items:[{...lesson('one','第一节课程',revised),content_revision:contentRevision},
-    lesson('legacy','旧式课程',null),lesson('empty','新版空节',[])]});
+   const items=[{...lesson('one','第一节课程',revised),content_revision:contentRevision},
+    lesson('legacy','旧式课程',null),{...lesson('extra','课程扩展',null),chapter:'章节扩展'},lesson('empty','新版空节',[])];
+   return finish(route,{items:itemId?items.filter(item=>item.id===itemId):items});
+  }
+  if(url.pathname==='/api/v1/collections/set-files/items'){
+   assert.equal(url.searchParams.get('class_id'),'class-a');
+   return finish(route,{items:[{...lesson('first-note','甲目录材料',null),chapter:'目录甲/第三层/深层'},
+    {...lesson('root-note','根目录文件',null),chapter:''},{...lesson('sibling-note','并列资料',null),chapter:'目录乙'}]});
   }
   if(url.pathname==='/api/v1/classes/class-a/progress')return finish(route,{items:[]});
-  if(/^\/api\/v1\/classes\/class-a\/items\/(one|legacy|empty)\/learning$/.test(url.pathname))
+  if(/^\/api\/v1\/classes\/class-a\/items\/(one|legacy|empty|first-note|root-note|sibling-note)\/learning$/.test(url.pathname))
    return finish(route,{completed:false,active_seconds:0,watched_ratio:0,last_position:0});
   const matched=/^\/api\/v1\/assets\/([^/]+)(?:\/(metadata|preview))?$/.exec(url.pathname);
   if(matched){
@@ -95,7 +103,11 @@ async function run(browser,mobile){
  const oldLesson=()=>page.getByRole('button',{name:'实验预习 旧式课程'}).click();
  await page.goto(origin+'/tests/course_reader_fixture.html');
  const open=()=>page.getByRole('button',{name:'合成课程集'}).click();
- await open();await newLesson();
+ await open();
+ const chapters=page.getByRole('navigation',{name:'课程章节'});
+ assert.deepEqual(await chapters.getByRole('heading').allTextContents(),['实验预习','章节扩展','实验预习']);
+ assert.deepEqual(await chapters.locator('button span').allTextContents(),['第一节课程','旧式课程','课程扩展','新版空节']);
+ await newLesson();
  const blocks=page.locator('[data-course-block]');
  await blocks.nth(6).waitFor({state:'attached'});
  assert.deepEqual(await blocks.evaluateAll(nodes=>nodes.map(node=>node.dataset.blockId)),ordered.map(block=>block.id));
@@ -113,6 +125,7 @@ async function run(browser,mobile){
  assert.ok(await page.getByRole('link',{name:'打开外部视频（新标签页）'}).getAttribute('href')==='https://example.com/lessons/intro');
  assert.equal(await page.getByRole('link',{name:/原文件/}).count(),0);
  assert.equal(requests.filter(([,url])=>url.includes(ids.noPreview+'/preview')).length,0);
+ await page.getByText(/此 Office 文件尚无可用的 PDF 预览/).waitFor();
 
  const one=page.locator('[data-block-id="code-one"]'),two=page.locator('[data-block-id="code-two"]');
  const primary=one.getByRole('button',{name:'Main.java',exact:true});
@@ -159,6 +172,22 @@ async function run(browser,mobile){
  await waitText(one,mobile,/PublishedOne/);
  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
 
+ // Test the actual resource collection, including directory order, keyboard or touch opening, and breadcrumb.
+ await page.getByRole('button',{name:'← 全部集合'}).click();
+ await page.getByRole('button',{name:'合成资料集'}).click();
+ const dirs=page.getByRole('navigation',{name:'资料目录'});
+ assert.deepEqual(await dirs.locator('.course-directory-entries button span').allTextContents(),['目录甲','根目录文件','目录乙']);
+ const folder=dirs.getByRole('button',{name:'打开目录 目录甲'});
+ if(mobile)await folder.tap();else{await folder.focus();await page.keyboard.press('Enter');}
+ await dirs.getByRole('button',{name:'打开目录 第三层'}).click();
+ await dirs.getByRole('button',{name:'打开目录 深层'}).click();
+ await dirs.getByRole('button',{name:'甲目录材料'}).click();
+ await page.getByRole('heading',{name:'甲目录材料'}).waitFor();
+ await dirs.getByRole('button',{name:'根目录'}).click();
+ assert.equal(await page.getByRole('heading',{name:'甲目录材料'}).count(),0);
+ await dirs.getByRole('button',{name:'根目录文件'}).waitFor();
+ await page.getByRole('button',{name:'← 全部集合'}).click();await open();
+
  // Actual UI navigation enters a fresh authorization check. Previously seen
  // sources/media cannot reappear if the collection is then removed.
  await oldLesson();allowed=false;await newLesson();
@@ -169,7 +198,7 @@ async function run(browser,mobile){
  assert.ok(!requests.some(([method,url])=>method!=='GET'&&!url.endsWith('/learning')),'reader never writes or starts server execution');
  assert.deepEqual(unexpected,[]);
  assert.deepEqual(errors,[]);
- console.log(`${mobile?'390px touch / CodeMirror':'1390px desktop / Monaco'}: ordered four kinds, PDF, ${video?'WebM playback':'video control (no fixture bytes)'}, multi-file, draft scope/reset and revocation passed`);
+ console.log(`${mobile?'390px touch / CodeMirror':'1390px desktop / Monaco'}: ordered four kinds, PDF, ${video?'WebM playback':'video control (no fixture bytes)'}, multi-file, draft scope/reset, ordered chapters, nested directories and revocation passed`);
  await ctx.close();
 }
 
