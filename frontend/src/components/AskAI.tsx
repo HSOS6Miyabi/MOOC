@@ -11,6 +11,7 @@ import {ErrorMessage} from './ui';
 import {useNavigationProtection} from '../lib/navigationGuard';
 import CodeEditor from './CodeEditor';
 import {makeCodeHistory} from '../lib/codeHistory';
+import {withRequestTimeout} from '../lib/requestTimeout';
 import ConversationHistory from './ConversationHistory';
 import './ask-ai.css';
 
@@ -110,11 +111,12 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
   const check=()=>{
    if(accessBlocked.current)return;
    checkController?.abort();const controller=new AbortController();checkController=controller;
-   void request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,controller.signal).then(value=>{
+   void withRequestTimeout(signal=>request(classId?`/classes/${classId}/assistant`:'/assistant/options','GET',undefined,signal),
+    {signal:controller.signal,message:'读取助教权限超时，请重试。'}).then(value=>{
    if(!active||controller.signal.aborted)return;
    setAvailabilityError('');setEffortOptions(value.reasoning_efforts);setAvailable(value.available);setConfigured(value.configured);setHistoryAvailable(value.history_available??value.available);setEnabled(value.enabled!==false);setAssistantName(value.name||'课程 AI 助教');setWelcome(value.welcome||'');
    if(value.history_available===false)clearUnavailableHistory();
-  }).catch(e=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);setAvailabilityError((e as Error).message||'暂时无法读取助教状态。');}});
+  }).catch(e=>{if(active&&!controller.signal.aborted){setAvailable(false);setHistoryAvailable(false);clearUnavailableHistory();setAvailabilityError((e as Error).message||'暂时无法读取助教状态。');}});
   };
   const accessChanged=(event:Event)=>{
    const detail=(event as CustomEvent<{connected:boolean;accessMode?:'normal'|'exam'}>).detail;
