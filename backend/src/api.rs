@@ -361,12 +361,13 @@ async fn access_events(
                     }
                 };
                 let result = match wake {
-                    Wake::Access => async {
-                        let exam = auth::session_exam(&app, &headers).await?;
-                        let at =
-                            crate::job_events::access_deadline(&app, &headers, user_id).await?;
-                        deadline = at;
-                        Ok::<_, crate::domain::Error>(Some(
+                    Wake::Access => {
+                        async {
+                            let exam = auth::session_exam(&app, &headers).await?;
+                            let at =
+                                crate::job_events::access_deadline(&app, &headers, user_id).await?;
+                            deadline = at;
+                            Ok::<_, crate::domain::Error>(Some(
                             Event::default().event("access").data(
                                 json!({
                                     "access_mode": if exam.is_some() { "exam" } else { "normal" },
@@ -375,8 +376,9 @@ async fn access_events(
                                 .to_string(),
                             ),
                         ))
+                        }
+                        .await
                     }
-                    .await,
                     Wake::Site(signal) => {
                         async {
                             let identity = auth::current_with_exam(&app, &headers).await?;
