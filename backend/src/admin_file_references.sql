@@ -39,7 +39,7 @@ WITH RECURSIVE related(id) AS (
     FROM refs JOIN related ON refs.asset_id=related.id
 ), page AS (
     SELECT * FROM matched_refs ORDER BY kind,title,id,revision,asset_id
-    LIMIT 20 OFFSET $2
+    LIMIT $3 OFFSET $2
 ), enriched AS (
     SELECT p.*,CASE
         WHEN p.kind IN ('item','subtitle','item_image','item_history') THEN

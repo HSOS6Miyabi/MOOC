@@ -21,9 +21,9 @@ GET /admin/maintenance|Get independent maintenance console URL and whether main 
 POST /admin/maintenance/backup|Create an online database backup or request a full backup; full backup requires independent console confirmation|scope:database/full!|
 POST /admin/maintenance/plan/cancel|Cancel a pending full backup request; confirm before cancelling|id:string!|
 PATCH /admin/maintenance/schedule|Set a daily or weekly database backup schedule; time is local HH:MM in the IANA timezone; weekday is Monday 0 to Sunday 6; use the current revision|enabled:boolean!,frequency:daily/weekly!,time:string!,timezone:string!,weekday:integer!,revision:string!|
-GET /admin/maintenance/state|List backup history, maintenance tasks, service connection, current schedule and pending full backup request||backup_page:integer,job_page:integer
-GET /admin/files|Search all registered platform files by name, owner, type, state and storage provider||search:string,state:string,media:string,provider:string,page:integer,sort:string
-GET /admin/files/{id}|Get file details and 20 current or historical references per page, including their total count||reference_page:integer
+GET /admin/maintenance/state|List backup history, maintenance tasks, service connection, current schedule and pending full backup request||backup_page:integer,job_page:integer,backup_page_size:integer,job_page_size:integer
+GET /admin/files|Search all registered platform files by name, owner, type, state and storage provider||search:string,state:string,media:string,provider:string,page:integer,sort:string,page_size:integer
+GET /admin/files/{id}|Get file details and paginated current or historical references, including their total count||reference_page:integer,reference_page_size:integer
 PATCH /admin/files/{id}|Rename an active file after confirming its current name|name:string!,expected_name:string!|
 POST /admin/jobs/batch|Cancel or retry up to 100 jobs, returning individual results; confirm first|ids:uuidarray!,action:cancel/retry!|
 GET /admin/jobs|Search platform background jobs including priority||search:string,filter:string,page:integer,page_size:integer,sort:string,direction:asc/desc,secondary_filter:string,priority:integer
@@ -236,9 +236,9 @@ DELETE /admin/roles/{id}|Delete a role and revoke its assignments||
 POST /admin/role-assignments|Grant a role within an organization, class, or the institution|username:string!,role_id:uuid!,scope_kind:global/organization/class!,organization_id:nullableuuid,class_id:nullableuuid|
 DELETE /admin/role-assignments/{id}|Revoke a role assignment||
 GET /classes/{class}/proctoring|Read examination monitoring status without answers or grades||search:string,status:working/submitted/graded,page:integer,page_size:integer
-GET /admin/ai-calls|Search individual model requests without prompts or response content||search:string,status:pending/interrupted/success/failed,feature:default/assistant/teaching/quality/insights,days:integer,page:integer
+GET /admin/ai-calls|Search individual model requests without prompts or response content||search:string,status:pending/interrupted/success/failed,feature:default/assistant/teaching/quality/insights,days:integer,page:integer,page_size:integer
 GET /admin/ai-calls/{id}|Read model call diagnostics and related attempts without request payloads||
-GET /admin/templates|List categories active version and immutable template history||family:prompt/mail!,category:string,page:integer
+GET /admin/templates|List categories active version and immutable template history||family:prompt/mail!,category:string,page:integer,page_size:integer
 POST /admin/templates|Create a new prompt or notification template version; activate only after confirmation|family:prompt/mail!,category:string!,name:string!,subject:string,body:string!,activate:boolean|
 POST /admin/templates/activate|Activate a version or restore defaults with null|family:prompt/mail!,category:string!,version:nullableinteger!|
 POST /admin/templates/preview|Render a sample notification with the proposed template|family:string!,category:string!,name:string!,subject:string!,body:string!|

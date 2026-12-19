@@ -124,6 +124,8 @@ async fn configuration(State(app): State<Arc<App>>, headers: HeaderMap) -> Resul
 struct Pages {
     backup_page: Option<u32>,
     job_page: Option<u32>,
+    backup_page_size: Option<u32>,
+    job_page_size: Option<u32>,
 }
 
 async fn state(
@@ -139,9 +141,11 @@ async fn state(
         ));
     };
     let path = format!(
-        "/internal/state?backup_page={}&job_page={}",
+        "/internal/state?backup_page={}&job_page={}&backup_page_size={}&job_page_size={}",
         pages.backup_page.unwrap_or(1).clamp(1, 100000),
-        pages.job_page.unwrap_or(1).clamp(1, 100000)
+        pages.job_page.unwrap_or(1).clamp(1, 100000),
+        pages.backup_page_size.unwrap_or(20).clamp(1, 100),
+        pages.job_page_size.unwrap_or(20).clamp(1, 100)
     );
     match service(connection, &path, None).await {
         Ok(value) => Ok(Json(

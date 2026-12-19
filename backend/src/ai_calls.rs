@@ -31,6 +31,7 @@ struct Filters {
     feature: Option<String>,
     days: Option<i32>,
     page: Option<i64>,
+    page_size: Option<i64>,
 }
 
 async fn list(
@@ -44,6 +45,7 @@ async fn list(
     let feature = query.feature.unwrap_or_default();
     let days = query.days.unwrap_or(30);
     let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(50).clamp(1, 100);
     if search.chars().count() > 200
         || !["", "pending", "interrupted", "success", "failed"].contains(&status.as_str())
         || ![
@@ -69,13 +71,14 @@ async fn list(
         .fetch_one(&app.db)
         .await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT {FIELDS} {from} ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET $5"
+        "SELECT {FIELDS} {from} ORDER BY r.created_at DESC,r.id DESC LIMIT $6 OFFSET $5"
     ))
     .bind(days)
     .bind(status)
     .bind(feature)
     .bind(search)
-    .bind((page - 1) * 50)
+    .bind((page - 1) * page_size)
+    .bind(page_size)
     .fetch_all(&app.db)
     .await?;
     Ok(Json(json!({"items":items,"total":total})))

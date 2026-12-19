@@ -440,6 +440,7 @@ struct FileFilters {
     media: Option<String>,
     provider: Option<String>,
     page: Option<i64>,
+    page_size: Option<i64>,
     sort: Option<String>,
 }
 const FILE_WHERE: &str = " FROM assets a JOIN users u ON u.id=a.owner_id WHERE strpos(lower(concat_ws(' ',a.name,a.id::text,u.username,u.display_name)),lower($1))>0 AND ($2='' OR ($2='recycled' AND a.recycle_at IS NOT NULL) OR ($2<>'recycled' AND a.recycle_at IS NULL AND a.state=$2)) AND ($3='' OR starts_with(a.media_type,$3)) AND ($4='' OR storage_provider_key(a.path)=$4)";
@@ -455,7 +456,8 @@ async fn files(
     let state = f.state.unwrap_or_default();
     let media = f.media.unwrap_or_default();
     let provider = f.provider.unwrap_or_default();
-    let offset = (f.page.unwrap_or(1).clamp(1, 100000) - 1) * 50;
+    let page_size = f.page_size.unwrap_or(50).clamp(1, 100);
+    let offset = (f.page.unwrap_or(1).clamp(1, 100000) - 1) * page_size;
     let order = match f.sort.as_deref() {
         Some("name") => "a.name,a.id",
         Some("size") => "a.size DESC,a.id",
@@ -469,13 +471,14 @@ async fn files(
         .fetch_one(&app.db)
         .await?;
     let items: Vec<Value> = sqlx::query_scalar(&format!(
-        "SELECT {FILE_FIELDS}{FILE_WHERE} ORDER BY {order} LIMIT 50 OFFSET $5"
+        "SELECT {FILE_FIELDS}{FILE_WHERE} ORDER BY {order} LIMIT $6 OFFSET $5"
     ))
     .bind(search)
     .bind(state)
     .bind(media)
     .bind(provider)
     .bind(offset)
+    .bind(page_size)
     .fetch_all(&app.db)
     .await?;
     let providers: Vec<Value> = sqlx::query_scalar(
@@ -491,6 +494,7 @@ async fn files(
 #[derive(Deserialize)]
 struct FileDetailQuery {
     reference_page: Option<i64>,
+    reference_page_size: Option<i64>,
 }
 
 async fn file_detail(
@@ -514,9 +518,11 @@ async fn file_detail(
     .await?
     .ok_or_else(missing)?;
     let page = query.reference_page.unwrap_or(1).clamp(1, 100000);
+    let page_size = query.reference_page_size.unwrap_or(20).clamp(1, 100);
     let references: Value = sqlx::query_scalar(include_str!("admin_file_references.sql"))
         .bind(id)
-        .bind((page - 1) * 20)
+        .bind((page - 1) * page_size)
+        .bind(page_size)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -524,7 +530,8 @@ async fn file_detail(
         "file":file,
         "references":references["items"],
         "reference_total":references["total"],
-        "reference_page":page
+        "reference_page":page,
+        "reference_page_size":page_size
     })))
 }
 

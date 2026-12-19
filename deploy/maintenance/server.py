@@ -641,7 +641,7 @@ def scheduler(stop):
         stop.wait(5)
 
 
-def maintenance_state(backup_page=None, job_page=None):
+def maintenance_state(backup_page=None, job_page=None, backup_page_size=PAGE_SIZE, job_page_size=PAGE_SIZE):
     with LOCK:
         records, history = backups(), jobs()
         active = [j for j in history if j["status"] == "running"]
@@ -651,11 +651,12 @@ def maintenance_state(backup_page=None, job_page=None):
                               "backup_bytes": sum(b["bytes"] for b in records if b["valid"]),
                               "invalid_count": sum(not b["valid"] for b in records),
                               "running": len(active)},
-                  "backup_total": len(records), "job_total": len(history)}
+                  "backup_total": len(records), "job_total": len(history),
+                  "backup_page_size": backup_page_size, "job_page_size": job_page_size}
         if backup_page is not None:
-            records = records[(backup_page - 1) * PAGE_SIZE:backup_page * PAGE_SIZE]
+            records = records[(backup_page - 1) * backup_page_size:backup_page * backup_page_size]
         if job_page is not None:
-            history = history[(job_page - 1) * PAGE_SIZE:job_page * PAGE_SIZE]
+            history = history[(job_page - 1) * job_page_size:job_page * job_page_size]
         result.update(backups=records, jobs=history)
         return result
 
@@ -736,7 +737,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pages = [int(query.get(k, ["1"])[0]) for k in ("backup_page", "job_page")]
                 if any(not 1 <= page <= 100000 for page in pages):
                     raise Problem("页码无效。")
-                self.send(200, maintenance_state(*pages))
+                sizes = [int(query.get(k, [str(PAGE_SIZE)])[0]) for k in ("backup_page_size", "job_page_size")]
+                if any(not 1 <= size <= 100 for size in sizes):
+                    raise Problem("每页条数无效。")
+                self.send(200, maintenance_state(*pages, *sizes))
             except (Problem, ValueError):
                 self.send(400, {"error": "查询参数无效。"})
             return

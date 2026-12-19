@@ -112,6 +112,7 @@ struct ListQuery {
     family: String,
     category: Option<String>,
     page: Option<i64>,
+    page_size: Option<i64>,
 }
 
 async fn list(
@@ -124,6 +125,7 @@ async fn list(
     let category = query.category.as_deref().unwrap_or(choices[0].0);
     validate_category(&query.family, category)?;
     let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(25).clamp(1, 100);
     if !(1..=100000).contains(&page) {
         return Err(bad("页码无效"));
     }
@@ -139,8 +141,8 @@ async fn list(
     .bind(category)
     .fetch_one(&app.db)
     .await?;
-    let versions: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(v)||jsonb_build_object('author',u.display_name) FROM managed_template_versions v LEFT JOIN users u ON u.id=v.created_by WHERE v.family=$1 AND v.category=$2 ORDER BY v.version DESC LIMIT 25 OFFSET $3")
-        .bind(&query.family).bind(category).bind((page-1)*25).fetch_all(&app.db).await?;
+    let versions: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(v)||jsonb_build_object('author',u.display_name) FROM managed_template_versions v LEFT JOIN users u ON u.id=v.created_by WHERE v.family=$1 AND v.category=$2 ORDER BY v.version DESC LIMIT $4 OFFSET $3")
+        .bind(&query.family).bind(category).bind((page-1)*page_size).bind(page_size).fetch_all(&app.db).await?;
     let (subject, body) = default_body(&app, &query.family, category).await?;
     Ok(Json(
         json!({"categories":choices.iter().map(|(key,label)|json!({"key":key,"label":label})).collect::<Vec<_>>(),"category":category,"active_version":selected,"active_template":selected_template,"default":{"name":"系统默认","subject":subject,"body":body},"versions":versions,"total":total}),
