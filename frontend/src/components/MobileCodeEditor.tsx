@@ -44,6 +44,16 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  colorRef.current=colorSnapshot;
  const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
  const currentView=useRef<EditorView|null>(null);
+ const requestSignature=useRef<(view:EditorView)=>void>(()=>{});
+ requestSignature.current=view=>{
+  signatureRequest.current?.abort();signatureRequest.current=null;setSignature(null);
+  if(!semantic||!filename||language==='plaintext')return;
+  const doc=view.state.doc,pos=view.state.selection.main.head,control=new AbortController();
+  signatureRequest.current=control;
+  void semantic.ask(filename,doc.toString(),pos,'signature',undefined,control.signal).then(info=>{
+   if(!control.signal.aborted&&currentView.current===view&&view.state.doc===doc&&view.state.selection.main.head===pos&&info?.signatures?.length)setSignature(info);
+  }).catch(()=>{/* no signature available */});
+ };
  useLayoutEffect(()=>{currentView.current?.dispatch({});},[colorSnapshot]);
  useLayoutEffect(()=>{currentView.current?.requestMeasure();},[fontSize,fontFamily]);
  const extensions=useMemo(()=>{
@@ -82,6 +92,7 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
   if(positions&&filename&&positions.has(filename))view.dispatch({selection:{anchor:Math.min(view.state.doc.length,positions.get(filename)!)}});
   commands.current={
    focus:()=>view.focus(),
+   showSignature:()=>requestSignature.current(view),
    selectAll:()=>view.dispatch({selection:{anchor:0,head:view.state.doc.length}}),
    selection:()=>{const {from,to}=view.state.selection.main;return view.state.sliceDoc(from,to);},
    location:()=>view.state,
@@ -95,14 +106,10 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    signatureRequest.current?.abort();signatureRequest.current=null;
    if(active){e.preventDefault();e.stopPropagation();setSignature(null);}
   }}><CodeMirror theme={scheme} className="mobile-code-editor-source" onUpdate={u=>{if(u.selectionSet&&positions&&filename)positions.set(filename,u.state.selection.main.head)}} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={(v,update)=>{
-  onChange(v);signatureRequest.current?.abort();setSignature(null);
+  onChange(v);
   const pos=update.state.selection.main.head;
-  if(semantic&&filename&&['(',',',')'].includes(v[pos-1])){
-   const view=update.view,doc=update.state.doc,control=new AbortController();signatureRequest.current=control;
-   void semantic.ask(filename,v,pos,'signature',undefined,control.signal).then(info=>{
-    if(!control.signal.aborted&&view.state.doc===doc&&view.state.selection.main.head===pos&&info?.signatures?.length)setSignature(info);
-   });
-  }
+  if(['(',',',')'].includes(v[pos-1]))requestSignature.current(update.view);
+  else{signatureRequest.current?.abort();signatureRequest.current=null;setSignature(null);}
  }} basicSetup={SETUP} aria-label={label}/>
  {active&&<div className="editor-signature-help" role="status">
   <code style={{display:"block",marginBottom:4}}>{param?<>{active.label.slice(0,param[0])}<strong>{active.label.slice(param[0],param[1])}</strong>{active.label.slice(param[1])}</>:active.label}</code>

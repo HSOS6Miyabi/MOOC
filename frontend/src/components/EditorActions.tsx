@@ -1,7 +1,7 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type RefObject} from 'react';
 
 export const EditorPolicy=createContext({clipboardRestricted:false,browserRestricted:false});
-export type EditorCommands={selectAll:()=>void;selection:()=>string;location:()=>unknown;replace:(text:string)=>void;focus:()=>void};
+export type EditorCommands={selectAll:()=>void;selection:()=>string;location:()=>unknown;replace:(text:string)=>void;focus:()=>void;showSignature?:()=>void};
 type Props={commands:RefObject<EditorCommands|null>;readOnly:boolean;documentKey:string;children:ReactNode};
 export function EditorActions({commands,readOnly,documentKey,children}:Props){
  const {clipboardRestricted,browserRestricted}=useContext(EditorPolicy);

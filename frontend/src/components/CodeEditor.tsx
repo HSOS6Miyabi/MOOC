@@ -74,7 +74,19 @@ export default memo(function CodeEditor({positions,semantic,filename,history,val
  const Engine=mobile?Mobile:Desktop;
  const historyName=filename??'代码片段.txt';
  const historyValue=useMemo(()=>({files:[{name:historyName,content:value}]}),[historyName,value]);
- return <div ref={host} className="shared-code-editor" onKeyDownCapture={capturesHistoryKey} onKeyDown={cancelsUnusedHistoryKey} role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
+ return <div ref={host} className="shared-code-editor" onKeyDownCapture={event=>{
+  const show=commands.current?.showSignature;
+  const mobileSignatureShortcut=mobile&&event.shiftKey&&(event.code==='Space'||event.key===' ');
+  if(language!=='plaintext'&&show&&!event.defaultPrevented&&editorKeyboardTarget(event)&&
+     event.ctrlKey&&!event.altKey&&!event.metaKey&&
+     ((!event.shiftKey&&event.key.toLowerCase()==='p')||mobileSignatureShortcut)){
+   event.preventDefault();
+   event.stopPropagation();
+   if(!event.repeat)show();
+   return;
+  }
+  capturesHistoryKey(event);
+ }} onKeyDown={cancelsUnusedHistoryKey} role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
   {history&&<div className="single-editor-history"><CodeHistoryControls config={history} value={historyValue} disabled={readOnly}
    validate={next=>next.files.length===1&&next.files[0].name===historyName} apply={next=>{if(!readOnly)emit(next.files[0].content);}}/></div>}
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>

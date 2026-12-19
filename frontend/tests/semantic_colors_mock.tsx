@@ -70,6 +70,7 @@ const filename=language==='java'?'Counter.java':language==='kotlin'?'Counter.kt'
 const checkRemote=query.get('resolved')==='1'||!!compiled;
 const requests:string[]=[];
 const session={role:'writer',ask:async(_name:string,text:string,_offset:number,op:string)=>{
+ if(op==='signature')return {signatures:[{label:'fixtureSignature(value: number)',parameters:[{label:'value: number'}]}],activeSignature:0,activeParameter:0};
  if(op==='completion')return [{label:'reviewedSuggestion',detail:'Function (value: number)',token:'synthetic-receipt',kind:2}];
  if(op==='resolve')return {detail:'Function (value: number)',documentation:'Example documentation.'};
  if(op!=='semanticTokens')return undefined;

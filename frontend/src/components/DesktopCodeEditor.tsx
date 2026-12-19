@@ -156,6 +156,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   });
   commands.current={
    focus:()=>instance.focus(),
+   showSignature:()=>{void instance.getAction('editor.action.triggerParameterHints')?.run();},
    selection:()=>{const range=instance.getSelection();return range?instance.getModel()?.getValueInRange(range)??'':'';},
    location:()=>[instance.getModel()?.id,instance.getModel()?.getVersionId(),instance.getSelection()?.toString()].join(':'),
    selectAll:()=>{const range=instance.getModel()?.getFullModelRange();if(range)instance.setSelection(range);},
