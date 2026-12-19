@@ -314,13 +314,24 @@ pub(super) fn public_output(text: &str, limit: usize) -> String {
             .take(640)
             .collect();
         let lower = visible.to_ascii_lowercase();
-        let absolute_path = visible.as_bytes().windows(3).any(|bytes| {
-            bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
-        }) || visible.contains("\\\\")
-            || visible.split_whitespace().any(|word| {
-                word.trim_start_matches(['"', '\'', '(', '[', '='])
-                    .starts_with('/')
-            });
+        let absolute_unix_path = visible.char_indices().any(|(offset, ch)| {
+            ch == '/'
+                && visible[..offset]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|before| before.is_whitespace() || "\"'=,:([{<>|;".contains(before))
+                && visible[offset + 1..]
+                    .chars()
+                    .next()
+                    .is_some_and(|after| after.is_alphanumeric() || "/-._~".contains(after))
+        });
+        let absolute_path = absolute_unix_path
+            || visible.as_bytes().windows(3).any(|bytes| {
+                bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'\\' | b'/')
+            })
+            || visible.contains("\\\\");
         let sensitive = [
             "password",
             "passwd",
@@ -330,6 +341,7 @@ pub(super) fn public_output(text: &str, limit: usize) -> String {
             "authorization",
             "bearer ",
             "token=",
+            "token =",
             "token:",
             "access_token",
             "refresh_token",
@@ -484,6 +496,15 @@ mod tests {
             compile_teacher(Language::Java, text, &files, &staged)[0]["file"],
             "tests/student/Main.java"
         );
+    }
+
+    #[test]
+    fn public_output_never_repeats_an_embedded_internal_path() {
+        let raw = "job root=/var/lib/private-jobs/program\n(open:'/opt/vm/session')\nratio=1/2 and fraction 1 / 2\n";
+        let out = public_output(raw, 300);
+        assert!(!out.contains("/var/lib/private-jobs"));
+        assert!(!out.contains("/opt/vm"));
+        assert!(out.contains("ratio=1/2 and fraction 1 / 2"));
     }
 
     #[test]
