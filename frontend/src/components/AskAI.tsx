@@ -56,8 +56,8 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const identity=useContext(CurrentAvatarContext);
  const [chosenClass,setChosenClass]=useState('');
  const classId=fixedClassId??(classOptions?.some(option=>option.id===chosenClass)?chosenClass:classOptions?.length===1?classOptions[0].id:'');
- const [mobileEntry,setMobileEntry]=useState<HTMLElement|null>(null);
- useEffect(()=>setMobileEntry(document.getElementById('mobile-ai-entry')),[]);
+ const [entries,setEntries]=useState<{mobile:HTMLElement|null;desktop:HTMLElement|null}>({mobile:null,desktop:null});
+ useEffect(()=>setEntries({mobile:document.getElementById('mobile-ai-entry'),desktop:document.getElementById('desktop-ai-entry')}),[]);
  const [open,setOpen]=useState(false),[mobile,setMobile]=useState(()=>window.matchMedia('(max-width:760px)').matches);
  const windowRef=useRef<HTMLElement>(null),launchRef=useRef<HTMLButtonElement>(null),closeRef=useRef<HTMLButtonElement>(null),wasOpen=useRef(false),capturedSelection=useRef('');
  const [availabilityError,setAvailabilityError]=useState(''),[checkRevision,setCheckRevision]=useState(0);
@@ -241,9 +241,10 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
  const question=useRef<HTMLTextAreaElement>(null);
  const attachmentCount=[selectedText,errorText,codeText].filter(v=>v.trim()).length;
  const ready=!!classId&&available&&!availabilityError;
- const docked=mobile&&!!mobileEntry;
+ const entry=mobile?entries.mobile:entries.desktop;
+ const docked=!!entry;
  const launch=<button ref={launchRef} type="button" className="ai-toggle" onPointerDown={()=>{capturedSelection.current=window.getSelection()?.toString().trim()||'';}} onClick={()=>{const value=window.getSelection()?.toString().trim();if(value)capturedSelection.current=value;setOpen(true);}} aria-expanded={false} aria-label="问 AI" title="问 AI" aria-haspopup={mobile?'dialog':undefined}><MessageCircle size={20}/><span>问 AI</span></button>;
- return <div className={`ai-widget${open?' ai-open':''}${docked?' ai-docked':''}`}>
+ return <div className={`ai-widget${open?' ai-open':''}${docked?(mobile?' ai-docked':' ai-desktop-docked'):''}`}>
   {open&&<section ref={windowRef} className="ai-window ai-chat" role={mobile?'dialog':'region'} aria-modal={mobile||undefined} aria-label="问 AI">
    <div className="ai-heading">
     <Sparkles size={19} aria-hidden="true"/>
@@ -312,6 +313,6 @@ export default function AskAI({classId:fixedClassId,classOptions,itemId,assessme
    </div>}
    </>}
   </section>}
-  {!open&&(docked?createPortal(launch,mobileEntry!):launch)}
+  {!open&&(entry?createPortal(launch,entry):launch)}
  </div>;
 }

@@ -343,7 +343,7 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
 ('$vtt','$teacherId','structured-fixture.vtt','structured-fixture-$suffix.vtt','text/vtt',1);
 "@ | Out-Null
     $m1 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown='## Intro';html='<script>do not trust</script>'}
-    $imageMarkup = 'Conclusion ![Diagram](https://images.example.invalid/diagram.png)'
+    $imageMarkup = 'Conclusion ![Diagram](https://images.example.com/diagram.png)'
     $m2 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown=$imageMarkup}
     $bv = @{id=[guid]::NewGuid().ToString();kind='video';asset_id=$assetId;subtitle_asset_id=$vtt}
     $bd = @{id=[guid]::NewGuid().ToString();kind='document';asset_id=$zip}
@@ -360,9 +360,9 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     $got = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
     Assert-True ((@($got.blocks | ForEach-Object {$_.id}) -join ',') -eq (@($blocks | ForEach-Object {$_.id}) -join ',')) 'block IDs and order round trip'
     Assert-True ($got.blocks[0].html.Contains('<h2>Intro</h2>') -and -not $got.blocks[0].html.Contains('do not trust')) 'Markdown HTML is server-derived'
-    Assert-True ($got.blocks[4].html.Contains('src="https://images.example.invalid/diagram.png"')) 'explicit course Markdown can store/render a safe HTTPS image without a server fetch'
+    Assert-True ($got.blocks[4].html.Contains('src="https://images.example.com/diagram.png"')) 'explicit course Markdown can store/render a safe HTTPS image without a server fetch'
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Legacy ordinary course Markdown';kind='content';body_markdown=$imageMarkup}) 200 'legacy ordinary course Markdown uses the same explicit site scope'
-    $insecure = @{id=$m2.id;kind='markdown';markdown='![Diagram](http://images.example.invalid/diagram.png)'}
+    $insecure = @{id=$m2.id;kind='markdown';markdown='![Diagram](http://images.example.com/diagram.png)'}
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Disallowed HTTP image';blocks=@($insecure)}) 400 'ordinary course scope still rejects insecure HTTP images'
     Assert-True ($got.blocks[2].files[1].content -eq 'unchanged second file' -and $got.kind -eq 'content') 'source remains text and legacy mixed content is derived'
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Code only';blocks=@($bc)}) 200 'code-only needs no old body or attachment'

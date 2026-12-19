@@ -5,6 +5,7 @@ export type EditorCommands={selectAll:()=>void;selection:()=>string;location:()=
 type Props={commands:RefObject<EditorCommands|null>;readOnly:boolean;documentKey:string;children:ReactNode};
 export function EditorActions({commands,readOnly,documentKey,children}:Props){
  const {clipboardRestricted,browserRestricted}=useContext(EditorPolicy);
+ const actionLabel=readOnly?(clipboardRestricted?'查看操作':'查看与复制'):'编辑操作';
  const [at,setAt]=useState<{x:number;y:number}|null>(null),[notice,setNotice]=useState('');
  const host=useRef<HTMLDivElement>(null),menu=useRef<HTMLDivElement>(null);
  const latest=useRef({clipboardRestricted,browserRestricted,readOnly,documentKey});
@@ -42,8 +43,8 @@ export function EditorActions({commands,readOnly,documentKey,children}:Props){
   }
  }}>
  {children}
- {!browserRestricted&&<button type="button" className="editor-more" aria-label="编辑操作" aria-expanded={!!at} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();if(at)setAt(null);else open(r.left,r.bottom);}}>编辑操作</button>}
- {at&&!browserRestricted&&<div className="editor-action-menu" ref={menu} role="group" aria-label="编辑菜单" style={{left:at.x,top:at.y}} onKeyDown={e=>{
+ {!browserRestricted&&<button type="button" className="editor-more" aria-label={actionLabel} aria-expanded={!!at} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();if(at)setAt(null);else open(r.left,r.bottom);}}>{actionLabel}</button>}
+ {at&&!browserRestricted&&<div className="editor-action-menu" ref={menu} role="group" aria-label={readOnly?actionLabel+'菜单':'编辑菜单'} style={{left:at.x,top:at.y}} onKeyDown={e=>{
   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setAt(null);commands.current?.focus();}
   if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();const buttons=Array.from(menu.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));const i=buttons.indexOf(document.activeElement as HTMLButtonElement);buttons[(i+buttons.length+(e.key==='ArrowDown'?1:-1))%buttons.length]?.focus();}
  }} onBlur={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))setAt(null);}}>

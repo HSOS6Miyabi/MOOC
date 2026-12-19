@@ -67,7 +67,10 @@ async function checkWorkspaceActions(browser,width,artifacts){
  const input=page.locator(touch?'.cm-content':'.monaco-editor textarea.inputarea'),menu=page.getByRole('group',{name:'编辑菜单'}),work=page.locator('.java-file-workspace');
  const named=(name)=>page.getByRole('button',{name,exact:true});
  const files=async()=>JSON.parse(await page.getByTestId('workspace-files').textContent());
- const showMenu=async()=>{if(touch)await named('编辑操作').tap();else {await input.focus();await page.keyboard.press('Shift+F10');}await menu.waitFor();};
+ const showMenu=async(readonly=false)=>{
+  if(touch)await named(readonly?'查看与复制':'编辑操作').tap();else{await input.focus();await page.keyboard.press('Shift+F10');}
+  await (readonly?page.getByRole('group',{name:'查看与复制菜单',exact:true}):menu).waitFor();
+ };
  try{
   await page.goto(base);await input.waitFor({state:'attached'});
   const before=await files(),doc=work.locator('.shared-code-editor'),key=await doc.getAttribute('data-code-document');
@@ -80,7 +83,7 @@ async function checkWorkspaceActions(browser,width,artifacts){
   await nameInput.press('Escape');assert.deepEqual(await files(),before);
   await input.focus();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowRight');
   if(touch)await named('重命名 '+before[0].name).tap();else await active.click({button:'right'});
-  let rename=page.getByLabel('Java 文件名',{exact:true});await rename.fill('Renamed.java');await rename.press('Enter');
+  let rename=page.getByRole('dialog',{name:'重命名 Java 文件',exact:true}).getByLabel('文件名',{exact:true});await rename.fill('Renamed.java');await rename.press('Enter');
   assert.equal(await doc.getAttribute('data-code-document'),key);
   assert.equal((await files())[0].content,before[0].content);
   await input.focus();await page.keyboard.type('X');
@@ -105,7 +108,7 @@ async function checkWorkspaceActions(browser,width,artifacts){
     const blocked=await input.evaluate(el=>['copy','cut','paste'].every(type=>!el.dispatchEvent(new Event(type,{bubbles:true,cancelable:true}))));
     assert(blocked,'Clipboard events must be blocked by exam controls');
    }else assert.equal(await newButton.count(),0);
-   await showMenu();assert(await named('粘贴').isDisabled());
+   await showMenu(flag==='readonly');assert(await named('粘贴').isDisabled());
    if(flag==='restricted')assert(await named('复制').isDisabled());
    assert.equal(await page.evaluate(()=>window.testClipboard.reads+window.testClipboard.writes),0);assert.deepEqual(await files(),before);
   }

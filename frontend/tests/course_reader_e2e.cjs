@@ -105,6 +105,7 @@ async function run(browser,mobile){
  const open=()=>page.getByRole('button',{name:'合成课程集'}).click();
  await open();
  const chapters=page.getByRole('navigation',{name:'课程章节'});
+ await chapters.getByRole('button',{name:'实验预习 第一节课程'}).waitFor();
  assert.deepEqual(await chapters.getByRole('heading').allTextContents(),['实验预习','章节扩展','实验预习']);
  assert.deepEqual(await chapters.locator('button span').allTextContents(),['第一节课程','旧式课程','课程扩展','新版空节']);
  await newLesson();
@@ -187,6 +188,7 @@ async function run(browser,mobile){
  await page.getByRole('button',{name:'← 全部集合'}).click();
  await page.getByRole('button',{name:'合成资料集'}).click();
  const dirs=page.getByRole('navigation',{name:'资料目录'});
+ await dirs.getByRole('button',{name:'打开目录 目录甲'}).waitFor();
  assert.deepEqual(await dirs.locator('.course-directory-entries button span').allTextContents(),['目录甲','根目录文件','目录乙']);
  const folder=dirs.getByRole('button',{name:'打开目录 目录甲'});
  if(mobile)await folder.tap();else{await folder.focus();await page.keyboard.press('Enter');}
