@@ -1,18 +1,328 @@
 use crate::App;
 use serde_json::{Value, json};
-use sqlx::Row;
-use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use sqlx::{Row, postgres::PgListener};
+use std::{future::Future, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
+    sync::{broadcast, watch},
+    time::Instant,
 };
 use uuid::Uuid;
+
+const WORK_EVENTS: &str = "smartcourse_work_ready_v1";
+const MEDIA_SCHEDULE: [(&str, i32); 6] = [
+    ("storage_snapshot", 3600),
+    ("storage_deduplication", 30),
+    ("teaching_reports", 60),
+    ("asset_retention", 60),
+    ("expired_uploads", 60),
+    ("storage_deletions", 15),
+];
+
+#[derive(Clone, Copy, Default)]
+struct WorkerWake {
+    listening: bool,
+    reconcile: u64,
+    queue: u64,
+    settings: u64,
+    examinations: u64,
+    leases: u64,
+    maintenance: [u64; MEDIA_SCHEDULE.len()],
+}
+
+#[derive(Clone, Copy)]
+enum LeaseEvent {
+    RecheckAll,
+    Ended(Uuid, Uuid),
+}
+
+async fn subscribe(db: &sqlx::PgPool) -> Result<PgListener, sqlx::Error> {
+    let mut listener = PgListener::connect_with(db).await?;
+    listener.eager_reconnect(true);
+    listener.listen(WORK_EVENTS).await?;
+    Ok(listener)
+}
+
+fn reconcile(wake: &watch::Sender<WorkerWake>, leases: &broadcast::Sender<LeaseEvent>) {
+    wake.send_modify(|w| {
+        w.listening = true;
+        w.reconcile = w.reconcile.wrapping_add(1);
+    });
+    let _ = leases.send(LeaseEvent::RecheckAll);
+}
+
+fn dispatch_notice(
+    payload: &str,
+    wake: &watch::Sender<WorkerWake>,
+    leases: &broadcast::Sender<LeaseEvent>,
+) {
+    if let Some(parts) = payload.strip_prefix("retire:")
+        && let Some((id, lease)) = parts.split_once(':')
+        && let (Ok(id), Ok(lease)) = (Uuid::parse_str(id), Uuid::parse_str(lease))
+    {
+        let _ = leases.send(LeaseEvent::Ended(id, lease));
+        wake.send_modify(|w| {
+            w.queue = w.queue.wrapping_add(1);
+            w.leases = w.leases.wrapping_add(1);
+        });
+        return;
+    }
+    match payload {
+        "queue" => wake.send_modify(|w| w.queue = w.queue.wrapping_add(1)),
+        "settings" => wake.send_modify(|w| w.settings = w.settings.wrapping_add(1)),
+        "exam" => wake.send_modify(|w| w.examinations = w.examinations.wrapping_add(1)),
+        "lease" => wake.send_modify(|w| w.leases = w.leases.wrapping_add(1)),
+        name => {
+            if let Some(key) = name.strip_prefix("scheduled:")
+                && let Some(index) = MEDIA_SCHEDULE.iter().position(|&(name, _)| name == key)
+            {
+                wake.send_modify(|w| {
+                    w.maintenance[index] = w.maintenance[index].wrapping_add(1);
+                });
+            }
+        }
+    }
+}
+
+async fn relay_worker_events(
+    db: sqlx::PgPool,
+    mut listener: PgListener,
+    wake: watch::Sender<WorkerWake>,
+    leases: broadcast::Sender<LeaseEvent>,
+) {
+    loop {
+        match listener.try_recv().await {
+            Ok(Some(event)) => dispatch_notice(event.payload(), &wake, &leases),
+            // SQLx returns None after reconnecting and re-LISTENing when eager_reconnect is set.
+            Ok(None) => reconcile(&wake, &leases),
+            Err(sqlx::Error::PoolClosed) => return,
+            Err(error) => {
+                tracing::warn!(%error, "worker event connection lost");
+                wake.send_modify(|w| w.listening = false);
+                drop(listener);
+                let mut delay = Duration::from_millis(250);
+                listener = loop {
+                    tokio::time::sleep(delay).await;
+                    match subscribe(&db).await {
+                        Ok(connection) => break connection,
+                        Err(sqlx::Error::PoolClosed) => return,
+                        Err(error) => {
+                            tracing::warn!(%error, "worker event reconnect deferred");
+                            delay = (delay * 2).min(Duration::from_secs(10));
+                        }
+                    }
+                };
+                reconcile(&wake, &leases);
+            }
+        }
+    }
+}
+
+async fn advertise_worker(app: Arc<App>, id: String, mut value: watch::Receiver<Value>) {
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = heartbeat.tick() => {},
+            result = value.changed() => if result.is_err() { return; },
+        }
+        let capabilities = value.borrow_and_update().clone();
+        if let Err(error) = sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
+            .bind(&id).bind(&capabilities).execute(&app.db).await
+        {
+            tracing::warn!(%error, "worker capability heartbeat deferred");
+        }
+    }
+}
+
+fn scheduled_at(seconds: Option<f64>, overdue_floor: Duration) -> Option<Instant> {
+    let wait = Duration::try_from_secs_f64(seconds?.max(0.0)).ok()?;
+    Instant::now().checked_add(wait.max(overdue_floor))
+}
+
+fn due(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|value| value <= Instant::now())
+}
+
+async fn wait_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(value) => tokio::time::sleep_until(value).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+async fn run_media_schedule<F, T>(
+    app: Arc<App>,
+    mut wake: watch::Receiver<WorkerWake>,
+    index: usize,
+    action: F,
+) where
+    F: Fn(Arc<App>) -> T,
+    T: Future<Output = anyhow::Result<()>>,
+{
+    let (key, seconds) = MEDIA_SCHEDULE[index];
+    let mut last = WorkerWake::default();
+    let mut deadline = Some(Instant::now());
+    loop {
+        let now = *wake.borrow_and_update();
+        if now.listening
+            && (due(deadline)
+                || !last.listening
+                || now.reconcile != last.reconcile
+                || now.maintenance[index] != last.maintenance[index])
+        {
+            crate::scheduler::tick(&app, key, seconds, action(app.clone())).await;
+            // A different worker may still own the advisory lock. Preserve a
+            // real recovery deadline for an orphaned run, not a 1s status poll.
+            let next = sqlx::query_as::<_, (f64,bool)>(
+                "SELECT EXTRACT(EPOCH FROM ((CASE WHEN last_status='running' THEN
+                   GREATEST(next_run_at,last_started_at+interval '5 minutes')
+                 WHEN run_requested THEN now() ELSE next_run_at END) - now()))::float8,
+                 last_status='running' FROM scheduled_tasks WHERE task_key=$1 AND manageable AND enabled",
+            )
+            .bind(key)
+            .fetch_optional(&app.db)
+            .await;
+            deadline = match next {
+                Ok(at) => at.and_then(|(seconds, running)| {
+                    scheduled_at(
+                        Some(seconds),
+                        if running {
+                            Duration::from_secs(30)
+                        } else {
+                            Duration::from_secs(1)
+                        },
+                    )
+                }),
+                Err(error) => {
+                    tracing::warn!(task=key, %error, "scheduled deadline unavailable");
+                    Some(Instant::now() + Duration::from_secs(10))
+                }
+            };
+        }
+        last = now;
+        tokio::select! {
+            _ = wait_until(if now.listening { deadline } else { None }) => {},
+            result = wake.changed() => if result.is_err() { return; },
+        }
+    }
+}
+
+const EXAM_DUE: &str = "SELECT EXTRACT(EPOCH FROM (GREATEST(deadline,auto_submit_retry_at)-now()))::float8
+    FROM attempts WHERE status='working' ORDER BY GREATEST(deadline,auto_submit_retry_at),id LIMIT 1";
+const RECOVERY_DUE: &str = "SELECT EXTRACT(EPOCH FROM (min(COALESCE(heartbeat_at,locked_at))+interval '120 seconds'-now()))::float8
+    FROM jobs WHERE status='running'";
+
+async fn security_deadline(app: &App, exam: bool, timer: bool) -> Option<Instant> {
+    let key = if exam {
+        "exam_submission"
+    } else {
+        "job_recovery"
+    };
+    let read_due = || async {
+        if exam {
+            sqlx::query_scalar::<_, f64>(EXAM_DUE)
+                .fetch_optional(&app.db)
+                .await
+        } else {
+            sqlx::query_scalar::<_, Option<f64>>(RECOVERY_DUE)
+                .fetch_one(&app.db)
+                .await
+        }
+    };
+    let next = match read_due().await {
+        Ok(at) => at,
+        Err(error) => {
+            tracing::warn!(task=key, %error, "security deadline query deferred");
+            return Some(Instant::now() + Duration::from_secs(3));
+        }
+    };
+    if timer || next.is_some_and(|value| value <= 0.0) {
+        let result = if exam {
+            crate::assessment::submit_expired(app)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.1))
+        } else {
+            recover_expired_jobs(app).await
+        };
+        crate::scheduler::observe(app, key, result.is_ok()).await;
+        if let Err(error) = result {
+            tracing::warn!(task=key, %error, "security deadline action deferred");
+        }
+        // A real overdue row that another transaction currently locks is retried
+        // with a bound; with no pending deadlines the worker parks indefinitely.
+        return match read_due().await {
+            Ok(at) => scheduled_at(at, Duration::from_secs(1)),
+            Err(error) => {
+                tracing::warn!(task=key, %error, "security deadline reload deferred");
+                Some(Instant::now() + Duration::from_secs(3))
+            }
+        };
+    }
+    scheduled_at(next, Duration::ZERO)
+}
+
+async fn next_queue_deadline(app: &App, media: bool, judge: bool) -> sqlx::Result<Option<Instant>> {
+    let seconds = sqlx::query_scalar::<_, Option<f64>>(
+        "SELECT EXTRACT(EPOCH FROM (min(available_at)-now()))::float8 FROM jobs
+         WHERE status='queued' AND available_at>now()
+         AND (kind<>'teacher_trial' OR available_at<created_at+interval '5 minutes')
+         AND (($1 AND kind IN ('document','video','probe','knowledge_index'))
+           OR ($2 AND kind IN ('judge','java_run','teacher_trial','quality','similarity')))
+         AND NOT EXISTS (SELECT 1 FROM job_scheduling s WHERE s.paused AND
+            (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial')))",
+    )
+    .bind(media)
+    .bind(judge)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(scheduled_at(seconds, Duration::ZERO))
+}
+
+struct DependencyRetry {
+    job: Uuid,
+    attempts: usize,
+    deadline: Option<Instant>,
+}
+
+async fn awaiting_runtime(
+    app: &App,
+    capabilities: &Value,
+    judge_configured: bool,
+    remote_encoder: bool,
+) -> sqlx::Result<Option<Uuid>> {
+    let missing_judge = judge_configured
+        && capabilities["judge_runtimes"]
+            .as_array()
+            .is_none_or(Vec::is_empty);
+    let missing_encoder = remote_encoder
+        && capabilities["encoders"]
+            .as_array()
+            .is_none_or(Vec::is_empty);
+    if !missing_judge && !missing_encoder {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE status='queued' AND available_at<=now()
+         AND (($1 AND kind IN ('judge','java_run','teacher_trial')) OR ($2 AND kind='video'))
+         AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes')
+         AND NOT EXISTS (SELECT 1 FROM job_scheduling s WHERE s.paused AND
+            (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial')))
+         ORDER BY priority DESC,created_at,id LIMIT 1",
+    )
+    .bind(missing_judge)
+    .bind(missing_encoder)
+    .fetch_optional(&app.db)
+    .await
+}
 
 pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     let mut tasks = tokio::task::JoinSet::new();
     let mut maintenance = tokio::task::JoinSet::new();
+    let worker = Uuid::new_v4().to_string();
     let result = {
-        let work = run_worker(app, &mut tasks, &mut maintenance);
+        let work = run_worker(app.clone(), &worker, &mut tasks, &mut maintenance);
         tokio::pin!(work);
         tokio::select! {
             biased;
@@ -24,6 +334,17 @@ pub async fn run(app: Arc<App>) -> anyhow::Result<()> {
     maintenance.abort_all();
     while tasks.join_next().await.is_some() {}
     while maintenance.join_next().await.is_some() {}
+    // The listener and per-job subscriptions are gone before cleanup. The
+    // bounded best-effort removal affects only this instance's advertisement.
+    let withdraw = sqlx::query("DELETE FROM worker_capabilities WHERE id=$1")
+        .bind(&worker)
+        .execute(&app.db);
+    if !matches!(
+        tokio::time::timeout(Duration::from_secs(2), withdraw).await,
+        Ok(Ok(_))
+    ) {
+        tracing::warn!("worker advertisement withdrawal deferred");
+    }
     result
 }
 
@@ -40,10 +361,10 @@ async fn set_judge_capabilities(app: &App, capabilities: &mut Value, enabled: bo
 
 async fn run_worker(
     app: Arc<App>,
+    worker: &str,
     tasks: &mut tokio::task::JoinSet<()>,
     maintenance: &mut tokio::task::JoinSet<()>,
 ) -> anyhow::Result<()> {
-    let worker = Uuid::new_v4().to_string();
     let role = std::env::var("WORKER_ROLE").unwrap_or("all".into());
     anyhow::ensure!(
         matches!(role.as_str(), "media" | "judge" | "all"),
@@ -56,123 +377,161 @@ async fn run_worker(
     } else {
         None
     };
+    // LISTEN is active before any state snapshot/claim, so commits made during
+    // startup are either included in the drain or queued to this listener.
+    let listener = subscribe(&app.db).await?;
+    let (wake_tx, mut wake) = watch::channel(WorkerWake {
+        listening: true,
+        ..Default::default()
+    });
+    let (lease_tx, lease_events) = broadcast::channel(256);
+    maintenance.spawn(relay_worker_events(
+        app.db.clone(),
+        listener,
+        wake_tx,
+        lease_tx,
+    ));
+
     let mut capabilities = if media {
         execution_capabilities(&app, remote.as_ref()).await
     } else {
         json!({"encoders":[],"documents":false,"probe":false})
     };
     set_judge_capabilities(&app, &mut capabilities, java).await;
-    let mut capability_checked = std::time::Instant::now();
-    let mut advertised_at = std::time::Instant::now() - Duration::from_secs(6);
+    let (capability_tx, advertised) = watch::channel(capabilities.clone());
+    maintenance.spawn(advertise_worker(app.clone(), worker.to_owned(), advertised));
+    let mut last_probe = Instant::now();
+    let mut runtime = crate::runtime_settings::load(&app)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.1))?;
+    let mut quality_configured = java && crate::ai_management::configured(&app, "quality").await;
     if media {
-        let task_app = app.clone();
-        maintenance.spawn(async move {
-            loop {
-                crate::scheduler::tick(&task_app, "storage_snapshot", 3600, async {
-                    crate::storage_usage::snapshot(&task_app).await
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-        let task_app = app.clone();
-        maintenance.spawn(async move {
-            loop {
-                crate::scheduler::tick(&task_app, "storage_deduplication", 30, async {
-                    crate::storage_usage::deduplicate(&task_app).await
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-        let task_app = app.clone();
-        maintenance.spawn(async move {
-            loop {
-                crate::scheduler::tick(&task_app, "teaching_reports", 60, async {
-                    crate::teaching_reports::generate_due(&task_app)
-                        .await
-                        .map_err(|e| anyhow::anyhow!(e.1))
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-        let task_app = app.clone();
-        maintenance.spawn(async move {
-            loop {
-                crate::scheduler::tick(&task_app, "asset_retention", 60, async {
-                    crate::assets::cleanup_retention(&task_app).await
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-        let task_app = app.clone();
-        maintenance.spawn(async move {
-            loop {
-                crate::scheduler::tick(&task_app, "expired_uploads", 60, async {
-                    cleanup_uploads(&task_app).await
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-        let task_app = app.clone();
-        maintenance.spawn(async move {
-            loop {
-                crate::scheduler::tick(&task_app, "storage_deletions", 15, async {
-                    crate::direct_uploads::cleanup_deletions(&task_app)
-                        .await
-                        .map_err(|e| anyhow::anyhow!(e.1))
-                })
-                .await;
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
+        maintenance.spawn(run_media_schedule(
+            app.clone(),
+            wake.clone(),
+            0,
+            |app| async move { crate::storage_usage::snapshot(&app).await },
+        ));
+        maintenance.spawn(run_media_schedule(
+            app.clone(),
+            wake.clone(),
+            1,
+            |app| async move { crate::storage_usage::deduplicate(&app).await },
+        ));
+        maintenance.spawn(run_media_schedule(
+            app.clone(),
+            wake.clone(),
+            2,
+            |app| async move {
+                crate::teaching_reports::generate_due(&app)
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.1))
+            },
+        ));
+        maintenance.spawn(run_media_schedule(
+            app.clone(),
+            wake.clone(),
+            3,
+            |app| async move { crate::assets::cleanup_retention(&app).await },
+        ));
+        maintenance.spawn(run_media_schedule(
+            app.clone(),
+            wake.clone(),
+            4,
+            |app| async move { cleanup_uploads(&app).await },
+        ));
+        maintenance.spawn(run_media_schedule(
+            app.clone(),
+            wake.clone(),
+            5,
+            |app| async move {
+                crate::direct_uploads::cleanup_deletions(&app)
+                    .await
+                    .map_err(|e| anyhow::anyhow!(e.1))
+            },
+        ));
     }
-    tracing::info!(%role, "worker started");
+    let mut last = WorkerWake::default();
+    let mut queue_due = None;
+    let mut exam_due = None;
+    let mut recover_due = None;
+    let mut drain = true;
+    let mut retry: Option<DependencyRetry> = None;
+    tracing::info!(%role, "worker event listener started");
     loop {
-        let runtime = crate::runtime_settings::load(&app)
-            .await
-            .map_err(|e| anyhow::anyhow!(e.1))?;
-        let count = runtime.number("WORKER_CONCURRENCY") as usize;
-        let video_limit = runtime.number("VIDEO_CONCURRENCY");
-        let document_limit = runtime.number("DOCUMENT_CONCURRENCY");
-        let metadata_limit = runtime.number("MEDIA_METADATA_CONCURRENCY");
-        let judge_limit = runtime.number("JUDGE_CONCURRENCY");
-        let quality_limit = runtime.number("QUALITY_CONCURRENCY");
-        let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
-        if capability_checked.elapsed().as_secs() >= 15 {
+        let now = *wake.borrow_and_update();
+        if !now.listening {
+            wake.changed().await?;
+            continue;
+        }
+        let reconciled = !last.listening || now.reconcile != last.reconcile;
+        let configured = now.settings != last.settings || (reconciled && last.listening);
+        let changed = configured || reconciled || last.queue != now.queue;
+        if configured {
+            runtime = crate::runtime_settings::load(&app)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.1))?;
+            quality_configured = java && crate::ai_management::configured(&app, "quality").await;
+        }
+        let judge_configured = java && !runtime.text("PISTON_URL").trim().is_empty();
+        if configured {
+            retry = None;
+        }
+        let pending_retry = retry.as_ref().is_some_and(|retry| due(retry.deadline));
+        let mut retry_probe = false;
+        if pending_retry {
+            let target =
+                awaiting_runtime(&app, &capabilities, judge_configured, remote.is_some()).await?;
+            if let Some(backoff) = &mut retry
+                && Some(backoff.job) == target
+            {
+                backoff.deadline = None;
+                backoff.attempts += 1;
+                retry_probe = true;
+            } else {
+                retry = None;
+            }
+        }
+        if configured
+            || retry_probe
+            || ((changed || due(queue_due)) && last_probe.elapsed() >= Duration::from_secs(15))
+        {
+            // Remote endpoints have no push protocol. Probe on eligible work/
+            // configuration transitions, not every fifteen seconds when idle.
             if media {
                 capabilities = execution_capabilities(&app, remote.as_ref()).await;
             }
             set_judge_capabilities(&app, &mut capabilities, java).await;
-            capability_checked = std::time::Instant::now();
+            last_probe = Instant::now();
         }
-        let submitted = crate::assessment::submit_expired(&app).await;
-        crate::scheduler::observe(&app, "exam_submission", submitted.is_ok()).await;
-        if let Err(error) = submitted {
-            tracing::warn!(error=?error,"automatic submission deferred");
+        let exams_ready = due(exam_due);
+        if reconciled || exams_ready || now.examinations != last.examinations {
+            exam_due = security_deadline(&app, true, exams_ready).await;
         }
-        if advertised_at.elapsed() >= Duration::from_secs(5) {
-            sqlx::query("INSERT INTO worker_capabilities(id,capabilities) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET capabilities=$2,updated_at=now()")
-                .bind(&worker).bind(&capabilities).execute(&app.db).await?;
-            advertised_at = std::time::Instant::now();
+        let recovery_ready = due(recover_due);
+        if reconciled || recovery_ready || now.leases != last.leases {
+            recover_due = security_deadline(&app, false, recovery_ready).await;
         }
-        let recovered = recover_expired_jobs(&app).await;
-        crate::scheduler::observe(&app, "job_recovery", recovered.is_ok()).await;
-        if let Err(error) = recovered {
-            tracing::warn!(%error, "job recovery deferred");
-        }
-        let quality_configured = java && crate::ai_management::configured(&app, "quality").await;
-        while tasks.len() < count {
-            let lease = Uuid::new_v4();
-            let mut claim = app.db.begin().await?;
-            // Serialize job claims across workers so the next statement sees committed limits.
-            sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
-                .execute(&mut *claim)
-                .await?;
-            let row=sqlx::query(r#"UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
+        drain |= changed || due(queue_due) || exams_ready || recovery_ready || pending_retry;
+        last = now;
+        if drain {
+            let count = runtime.number("WORKER_CONCURRENCY") as usize;
+            let video_limit = runtime.number("VIDEO_CONCURRENCY");
+            let document_limit = runtime.number("DOCUMENT_CONCURRENCY");
+            let metadata_limit = runtime.number("MEDIA_METADATA_CONCURRENCY");
+            let judge_limit = runtime.number("JUDGE_CONCURRENCY");
+            let quality_limit = runtime.number("QUALITY_CONCURRENCY");
+            let similarity_limit = runtime.number("SIMILARITY_CONCURRENCY");
+
+            while tasks.len() < count {
+                let lease = Uuid::new_v4();
+                let cancels = lease_events.resubscribe();
+                let mut claim = app.db.begin().await?;
+                // Serialize job claims across workers so the next statement sees committed limits.
+                sqlx::query("SELECT pg_advisory_xact_lock(1935897187,1)")
+                    .execute(&mut *claim)
+                    .await?;
+                let row=sqlx::query(r#"UPDATE jobs SET status='running',progress=0,error=NULL,lease_id=$1,locked_at=now(),heartbeat_at=now(),tries=tries+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND available_at<=now() AND (kind<>'teacher_trial' OR created_at>now()-interval '5 minutes') AND NOT EXISTS(SELECT 1 FROM job_scheduling s WHERE s.paused AND (s.kind='*' OR s.kind=jobs.kind OR (s.kind='java_run' AND jobs.kind='teacher_trial'))) AND ((kind IN ('document','video','probe','knowledge_index') AND $5) OR (kind IN ('judge','java_run','teacher_trial') AND $6 AND $7::jsonb @> CASE
                     WHEN payload ? 'judge_runtimes' THEN CASE
                       WHEN jsonb_typeof(payload->'judge_runtimes')='array' THEN CASE
                         WHEN jsonb_array_length(payload->'judge_runtimes')>0
@@ -215,24 +574,57 @@ async fn run_worker(
     .bind(similarity_limit)
     .fetch_optional(&mut *claim)
     .await?;
-            claim.commit().await?;
-            let Some(row) = row else {
-                break;
-            };
-            let app = app.clone();
-            tasks.spawn(async move {
-                let id: Uuid = row.get("id");
-                let kind: String = row.get("kind");
-                let payload: Value = row.get("payload");
-                if let Err(error) = execute(app, id, lease, kind, payload).await {
-                    tracing::error!(%id,%error,"job bookkeeping failed");
+                claim.commit().await?;
+                let Some(row) = row else {
+                    break;
+                };
+                let app = app.clone();
+                tasks.spawn(async move {
+                    let id: Uuid = row.get("id");
+                    let kind: String = row.get("kind");
+                    let payload: Value = row.get("payload");
+                    if let Err(error) = execute(app, id, lease, kind, payload, cancels).await {
+                        tracing::error!(%id,%error,"job bookkeeping failed");
+                    }
+                });
+            }
+            queue_due = next_queue_deadline(&app, media, java).await?;
+            let blocked =
+                awaiting_runtime(&app, &capabilities, judge_configured, remote.is_some()).await?;
+            if retry.as_ref().map(|backoff| backoff.job) != blocked {
+                retry = blocked.map(|job| DependencyRetry {
+                    job,
+                    attempts: 0,
+                    deadline: None,
+                });
+            }
+            if let Some(backoff) = &mut retry {
+                if backoff.deadline.is_none() && backoff.attempts < 3 {
+                    backoff.deadline =
+                        Some(Instant::now() + Duration::from_secs([2, 5, 12][backoff.attempts]));
+                } else if retry_probe && backoff.attempts >= 3 {
+                    tracing::warn!(job_id=%backoff.job, "queued work requires an unavailable runtime; waiting for a new scheduling signal");
                 }
-            });
+            }
         }
-        tokio::select! {
-            _=tokio::time::sleep(Duration::from_secs(2))=>{},
-            _=tasks.join_next(),if !tasks.is_empty()=>{}
+        let status = retry.as_ref().map_or("idle", |backoff| {
+            if backoff.attempts >= 3 {
+                "unavailable"
+            } else {
+                "retrying"
+            }
+        });
+        capabilities["queued_runtime_dependency"] = json!(status);
+        let published_changed = *capability_tx.borrow() != capabilities;
+        if published_changed {
+            capability_tx.send_replace(capabilities.clone());
         }
+        let retry_due = retry.as_ref().and_then(|backoff| backoff.deadline);
+        drain = tokio::select! {
+            event=wake.changed()=>{event?;false},
+            _=tasks.join_next(),if !tasks.is_empty()=>true,
+            _=wait_until([queue_due,exam_due,recover_due,retry_due].into_iter().flatten().min())=>false,
+        };
     }
 }
 
@@ -489,6 +881,7 @@ async fn execute(
     lease: Uuid,
     kind: String,
     payload: Value,
+    mut cancellations: broadcast::Receiver<LeaseEvent>,
 ) -> anyhow::Result<()> {
     let heartbeat = async {
         loop {
@@ -518,7 +911,12 @@ async fn execute(
     };
     let cancelled = async {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            match cancellations.recv().await {
+                Ok(LeaseEvent::Ended(job, old)) if job == id && old == lease => {}
+                Ok(LeaseEvent::Ended(_, _)) => continue,
+                Ok(LeaseEvent::RecheckAll) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return Err(sqlx::Error::PoolClosed),
+            }
             let active = sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')",
             )
@@ -818,7 +1216,6 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
             .take()
             .ok_or_else(|| anyhow::anyhow!("missing stdout"))?;
         let mut lines = BufReader::new(stdout).lines();
-        let mut last_check = std::time::Instant::now();
         while let Some(line) = lines.next_line().await? {
             if duration > 0.0 {
                 if let Some(time) = line
@@ -827,14 +1224,6 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
                 {
                     let progress = (time / 1_000_000.0 / progress_duration).clamp(0.0, 0.99) as f32;
                     sqlx::query("UPDATE jobs SET progress=$3,updated_at=now() WHERE id=$1 AND lease_id=$2 AND status='running'").bind(id).bind(lease).bind(progress).execute(&app.db).await?;
-                }
-            }
-            if last_check.elapsed().as_secs() >= 2 {
-                last_check = std::time::Instant::now();
-                let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_id=$2 AND status='running')").bind(id).bind(lease).fetch_one(&app.db).await?;
-                if !active {
-                    child.kill().await?;
-                    anyhow::bail!("任务已取消");
                 }
             }
         }
@@ -887,4 +1276,54 @@ async fn video(app: &App, id: Uuid, lease: Uuid, payload: &Value) -> anyhow::Res
     }
     tx.commit().await?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod worker_wake_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn committed_event_routes_only_the_affected_scheduler_and_lease() {
+        let (wake, mut current) = watch::channel(WorkerWake::default());
+        let (leases, mut first) = broadcast::channel(8);
+        let mut other = first.resubscribe();
+        dispatch_notice("scheduled:expired_uploads", &wake, &leases);
+        assert!(current.has_changed().unwrap());
+        let state = *current.borrow_and_update();
+        assert_eq!(state.maintenance, [0, 0, 0, 0, 1, 0]);
+        assert_eq!(state.queue, 0);
+        let id = Uuid::new_v4();
+        let lease = Uuid::new_v4();
+        dispatch_notice(&format!("retire:{id}:{lease}"), &wake, &leases);
+        for reader in [&mut first, &mut other] {
+            assert!(
+                matches!(reader.try_recv(), Ok(LeaseEvent::Ended(job, owned)) if job==id && owned==lease)
+            );
+        }
+        let state = *current.borrow_and_update();
+        assert_eq!((state.queue, state.leases, state.examinations), (1, 1, 0));
+        dispatch_notice("retire:malformed", &wake, &leases);
+        assert!(!current.has_changed().unwrap());
+        reconcile(&wake, &leases);
+        assert!(matches!(first.try_recv(), Ok(LeaseEvent::RecheckAll)));
+        assert!(current.borrow().listening);
+    }
+
+    #[tokio::test]
+    async fn missing_deadline_parks_and_real_deadline_keeps_its_monotonic_budget() {
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(20),
+                wait_until(scheduled_at(None, Duration::ZERO))
+            )
+            .await
+            .is_err()
+        );
+        let now = Instant::now();
+        assert!(
+            scheduled_at(Some(-3.0), Duration::from_secs(1)).unwrap()
+                >= now + Duration::from_secs(1)
+        );
+        assert!(scheduled_at(Some(9.0), Duration::ZERO).unwrap() >= now + Duration::from_secs(9));
+    }
 }
