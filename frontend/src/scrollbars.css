@@ -1,0 +1,73 @@
+/* Keep platform overlay scrollbars and system highlight colors on touch and in
+   forced-colors mode. Do not change the geometry of custom/PDF controls. */
+@media (min-width:768px) and (hover:hover) and (pointer:fine) and (forced-colors:none){
+ :root{
+  --sc-scroll-paper:var(--page-background,#f6f8fc);
+  --sc-scroll-ink:var(--page-foreground,#182b43);
+  scrollbar-gutter:stable;
+ }
+ .sc-code-palette{
+  --sc-scroll-paper:var(--sc-bg);
+  --sc-scroll-ink:var(--sc-text);
+ }
+ .sc-code-palette :is(.suggest-widget,.suggest-details,.parameter-hints-widget,.monaco-hover){
+  --sc-scroll-paper:var(--sc-popup);
+  --sc-scroll-ink:var(--sc-popup-text);
+ }
+ :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *)){
+  --sc-scroll-track:color-mix(in srgb,var(--sc-scroll-paper) 96%,var(--sc-scroll-ink));
+  --sc-scroll-thumb:color-mix(in srgb,var(--sc-scroll-ink) 60%,var(--sc-scroll-paper));
+  --sc-scroll-hover:color-mix(in srgb,var(--sc-scroll-ink) 74%,var(--sc-scroll-paper));
+  --sc-scroll-active:color-mix(in srgb,var(--sc-scroll-ink) 88%,var(--sc-scroll-paper));
+  scrollbar-color:var(--sc-scroll-thumb) var(--sc-scroll-track);
+ }
+ :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *)):where(:focus-visible){
+  scrollbar-color:var(--sc-scroll-hover) var(--sc-scroll-track);
+ }
+ /* scrollbar-color inherits in Firefox; keep the PDF surface native. */
+ :where(.pdf-viewer){scrollbar-color:auto}
+
+ @supports selector(::-webkit-scrollbar){
+  /* Chromium ignores its pseudo-elements when a standard color is set. */
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *)){
+   scrollbar-color:auto;
+   scrollbar-width:auto;
+  }
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *))::-webkit-scrollbar{
+   width:12px;
+   height:12px;
+  }
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *))::-webkit-scrollbar-track,
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *))::-webkit-scrollbar-corner{
+   background-color:var(--sc-scroll-track);
+  }
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *))::-webkit-scrollbar-thumb{
+   background-color:var(--sc-scroll-thumb);
+   border:1px solid var(--sc-scroll-track);
+   border-radius:999px;
+  }
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *)):focus-visible::-webkit-scrollbar-thumb,
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *))::-webkit-scrollbar-thumb:hover{
+   background-color:var(--sc-scroll-hover);
+  }
+  :where(html,body,body *):not(:where(.pdf-viewer,.pdf-viewer *))::-webkit-scrollbar-thumb:active{
+   background-color:var(--sc-scroll-active);
+  }
+ }
+
+ /* Monaco uses draggable elements, not browser scrollbars. Leave its size,
+    fading, drag target and layout intact, and theme the visible slider only. */
+ .sc-code-palette .monaco-editor .monaco-scrollable-element > .scrollbar > .slider{
+  background-color:var(--sc-scroll-thumb);
+  background-clip:padding-box;
+  border:1px solid transparent;
+  border-radius:999px;
+  box-sizing:border-box;
+ }
+ .sc-code-palette .monaco-editor .monaco-scrollable-element > .scrollbar > .slider:hover{
+  background-color:var(--sc-scroll-hover);
+ }
+ .sc-code-palette .monaco-editor .monaco-scrollable-element > .scrollbar > .slider.active{
+  background-color:var(--sc-scroll-active);
+ }
+}

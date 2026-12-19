@@ -28,6 +28,7 @@ import EmailCompletion,{type ProfileCompletion} from './components/EmailCompleti
 import {BrandMark,BrandFooter,useBranding,useDocumentBranding} from './lib/branding';
 import './style.css';
 import './workspace-theme.css';
+import './scrollbars.css';
 import ThemeQuickSwitch from './components/ThemeQuickSwitch';
 import ConfirmationDialog from './components/ConfirmationDialog';
 import {setWorkspaceThemeSurface} from './lib/workspaceTheme';
