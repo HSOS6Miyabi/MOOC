@@ -249,6 +249,12 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .shared-code-editor .code-loading{display:grid;place-items:center;min-width:0;color:#64748b;background:#f8fafc;font-size:13px}
 .shared-code-editor .cm-editor{max-width:100%;font-size:14px}
 .shared-code-editor .cm-scroller{overflow:auto;overscroll-behavior:contain}
+.mobile-code-editor-frame.is-fit{display:flex;flex-direction:column;min-height:0}
+.mobile-code-editor-frame.is-fit>.mobile-code-editor-source{flex:1;min-height:0}
+.mobile-code-editor-frame>.editor-signature-help{flex:none;padding:6px 8px;max-height:9rem;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.mobile-code-editor-frame.is-fit>.editor-signature-help{max-height:min(9rem,35%)}
+.shared-code-editor .cm-tooltip.cm-mobile-completion-doc{overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.shared-code-editor .cm-mobile-completion-doc pre{margin:0}
 .shared-code-editor .monaco-editor textarea,.shared-code-editor .monaco-editor input{margin:0;padding:0;min-width:0;border:0;border-radius:0;background:transparent}
 .shared-code-editor .monaco-editor .find-widget input{background:transparent;color:inherit}
 .java-file-workspace,.java-source-group{min-width:0;max-width:100%}

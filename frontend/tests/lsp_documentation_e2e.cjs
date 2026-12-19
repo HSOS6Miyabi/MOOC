@@ -43,12 +43,21 @@ async function run(browser,spec,touch,offline=false){
   editor_gateway_enabled:!offline,config:{single_session:false,require_fullscreen:false,restrict_browser:false,disable_copy_paste:false},
   questions:[{id:spec.lang,type:'java',language:spec.lang,points:10,prompt:'补充下面的方法',entrypoint:spec.name,starter_files:initial}],answers:{}
  }:{} }));
- const mode=touch?'mobile':'desktop',label=spec.lang+'-'+mode;
+ const focusCheck=process.env.RICH_FOCUS_CHECK==='1'&&!offline;
+ const mode=touch?'mobile':'desktop',label=spec.lang+'-'+mode+(focusCheck?'-focus':'');
+ const fullscreen=page.getByRole('dialog',{name:'代码编辑器全屏模式'});
  const input=page.locator(touch?'.cm-content':'textarea.inputarea'),editor=page.locator('[data-code-editor-engine]');
  const match=page.locator(touch?'.cm-tooltip-autocomplete li[role=option]':'.suggest-widget.visible .monaco-list-row').filter({hasText:spec.match}).first();
  const doc=page.locator(touch?'.cm-completionInfo':'.suggest-details');
  const signature=page.locator(touch?'.editor-signature-help':'.parameter-hints-widget.visible');
  async function awaitText(loc,pattern){await loc.filter({hasText:pattern}).first().waitFor({timeout:23000});}
+ async function insideViewport(locator){
+  const rect=await locator.first().evaluate(el=>{
+   const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+Math.min(r.width/2,16),r.top+Math.min(r.height/2,12));
+   return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,w:innerWidth,h:innerHeight,hit:el.contains(hit)};
+  });
+  assert(rect.hit&&rect.top>=0&&rect.left>=0&&rect.bottom<=rect.h+1&&rect.right<=rect.w+1,label+' editor hint is clipped '+JSON.stringify(rect));
+ }
  async function screenshot(suffix){await page.screenshot({path:path.join(output,label+'-'+suffix+'.png'),animations:'disabled'});}
  async function at(line,column){
   await input.focus();await page.keyboard.press('Control+Home');
@@ -60,12 +69,17 @@ async function run(browser,spec,touch,offline=false){
   await page.goto(base+'/tests/code_editor_mock.html?attempt=1&realId='+id);
   await input.waitFor({state:'attached'});
   if(!offline)await page.waitForFunction(()=>document.querySelector('[data-code-editor-engine]')!==null);
+  if(focusCheck){
+   await page.getByRole('button',{name:'全屏编辑',exact:true}).click();
+   await fullscreen.waitFor({state:'visible'});
+  }
   await at(crlf?13:spec.line,spec.lang==='java'?1:'end');
   await page.keyboard.type(spec.typed,{delay:50});
   try{await match.waitFor({timeout:3500})}catch{await page.keyboard.press('Control+Space');await match.waitFor({timeout:22000});}
   if(offline){assert(!writer&&!packets.length);assert(!(await doc.filter({hasText:spec.doc}).count()));await screenshot('fallback');return;}
   assert(writer,label+' did not open a writer websocket');
   await awaitText(doc,spec.doc);await screenshot('completion-doc');
+  if(focusCheck)await insideViewport(doc);
   assert(packets.some(p=>p.op==='completion'&&p.kind==='result'&&p.data?.some?.(x=>x.label===spec.match)),label+' has no real completion packet');
   assert(packets.some(p=>p.op==='resolve'&&p.kind==='result'&&spec.doc.test(p.data?.documentation||''))||
     packets.some(p=>p.op==='completion'&&p.kind==='result'&&p.data?.some?.(x=>x.label===spec.match&&spec.doc.test(x.documentation||''))),label+' docs not sourced from analyzer');
@@ -74,6 +88,7 @@ async function run(browser,spec,touch,offline=false){
   await awaitText(signature,spec.signature);await awaitText(signature,spec.doc);
   assert(packets.some(p=>p.op==='signature'&&p.kind==='result'&&p.data?.signatures.some(x=>spec.signature.test(x.label)&&spec.doc.test(x.documentation||''))));
   await screenshot('first-signature');
+  if(focusCheck)await insideViewport(signature);
   if(spec.overload&&!touch){
    // Prove the signature is not a side effect of clicking/accepting the candidate.
    await page.keyboard.press('Escape');await input.focus();await page.keyboard.press('Control+a');await page.keyboard.insertText(spec.code);
@@ -96,7 +111,20 @@ async function run(browser,spec,touch,offline=false){
   await screenshot('active-parameter');
   if(crlf)assert(crossFileSeen&&(!touch?crlfSeen:true),'the actual gateway did not receive the cross-file CRLF fixture');
   assert.deepEqual(errors,[]);
-  console.log('PASS',label,JSON.stringify({completion:spec.match,signature:updated.signatures[updated.activeSignature].label,active:await active.first().textContent(),alternatives:updated.signatures.length}));
+  const activeLabel=await active.first().textContent();
+  if(focusCheck){
+   await insideViewport(signature);
+   await page.keyboard.press('Escape');
+   await signature.waitFor({state:'hidden'});
+   assert(await fullscreen.isVisible(),label+' exited on the Escape meant for signature help');
+   // A completion widget may have been open at the same time as the signature.
+   if(await doc.first().isVisible())await page.keyboard.press('Escape');
+   assert(await fullscreen.isVisible(),label+' exited on the Escape meant for completion');
+   await page.keyboard.press('Escape');
+   await fullscreen.waitFor({state:'hidden'});
+   assert(await input.evaluate(el=>el===document.activeElement||el.contains(document.activeElement)),label+' lost editor focus');
+  }
+  console.log('PASS',label,JSON.stringify({completion:spec.match,signature:updated.signatures[updated.activeSignature].label,active:activeLabel,alternatives:updated.signatures.length}));
  }catch(error){await screenshot('failure').catch(()=>{});console.error(label,JSON.stringify({writer,errors,packets},null,2).slice(-14000));throw error;}
  finally{await ctx.close();}
 }

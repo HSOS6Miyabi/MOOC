@@ -72,7 +72,7 @@ export default memo(function CodeEditor({positions,semantic,filename,value,onCha
  const Engine=mobile?Mobile:Desktop;
  return <div ref={host} className="shared-code-editor" onKeyDownCapture={capturesHistoryKey} onKeyDown={cancelsUnusedHistoryKey} role="group" aria-label={label} data-code-editor-engine={mobile?'codemirror':'monaco'} data-code-editor-active={visible?'true':'false'} data-code-language={language} data-code-document={documentKey}>
   {visible?<Suspense fallback={<div className="code-loading" role="status" style={{height:editorHeight}}>正在加载代码编辑器…</div>}>
-   <EditorActions commands={commands} readOnly={readOnly} documentKey={documentKey}><Engine positions={positions} semantic={semantic} filename={filename} commands={commands} documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} label={label} language={language}/></EditorActions>
+   <EditorActions commands={commands} readOnly={readOnly} documentKey={documentKey}><Engine positions={positions} semantic={semantic} filename={filename} commands={commands} documentKey={documentKey} value={value} onChange={emit} readOnly={readOnly} height={editorHeight} fitHeight={fitHeight} label={label} language={language}/></EditorActions>
   </Suspense>:<div className="code-loading" style={{height:editorHeight}}><button type="button" className="secondary" onClick={()=>setVisible(true)}>加载代码编辑器</button></div>}
   <div className="code-resizer" role="separator" aria-label="调整代码编辑器高度" aria-orientation="horizontal"
    aria-valuemin={180} aria-valuemax={1800} aria-valuenow={editorHeight} aria-valuetext={editorHeight+' 像素'} tabIndex={0}
