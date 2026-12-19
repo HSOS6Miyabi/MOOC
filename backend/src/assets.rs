@@ -952,6 +952,7 @@ async fn linked_access(
             SELECT id FROM items WHERE subtitle_asset_id=$1 AND NOT deleted
             UNION
             SELECT item_id FROM item_images WHERE asset_id=$1
+            UNION SELECT item_id FROM item_block_assets WHERE asset_id=$1
         )
         SELECT EXISTS(
             SELECT 1
@@ -987,6 +988,7 @@ async fn linked_access(
             SELECT 1
             FROM (
                 SELECT item_id FROM item_revision_images WHERE asset_id=$1
+                UNION SELECT item_id FROM item_revision_block_assets WHERE asset_id=$1
                 UNION
                 SELECT item_id FROM item_revisions WHERE asset_id=$1
                 UNION

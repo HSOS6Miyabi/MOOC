@@ -1,5 +1,5 @@
 use crate::{
-    App, auth,
+    App, auth, learning_blocks,
     domain::{Result, bad, forbidden, required},
 };
 use axum::{
@@ -224,6 +224,12 @@ async fn revisions(
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(r) FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$1 AND i.id=$2 AND i.purged_at IS NULL ORDER BY r.revision DESC").bind(collection).bind(item).fetch_all(&app.db).await?;
+    let rows = rows.into_iter().map(|mut row| {
+        if let Some(blocks) = row["snapshot"].get_mut("blocks") {
+            learning_blocks::render_read(blocks);
+        }
+        row
+    }).collect::<Vec<_>>();
     Ok(Json(json!({"items":rows})))
 }
 
@@ -248,6 +254,7 @@ async fn items(
         .into_iter()
         .map(|mut row| {
             row["body_html"] = Value::String(render(row["body_markdown"].as_str().unwrap_or("")));
+            if let Some(blocks) = row.get_mut("blocks") { learning_blocks::render_read(blocks); }
             row
         })
         .collect();
@@ -267,15 +274,6 @@ pub fn render(markdown: &str) -> String {
     let mut out = String::new();
     html::push_html(&mut out, parser);
     ammonia::clean(&out)
-}
-
-async fn validate_images(
-    app: &App,
-    user: &auth::User,
-    collection: Uuid,
-    body: &Value,
-) -> Result<Vec<Uuid>> {
-    validate_images_on(&app.db, user, collection, body).await
 }
 
 pub(crate) async fn validate_images_on<'e>(
@@ -323,8 +321,8 @@ pub(crate) async fn insert_item_images(
     Ok(())
 }
 
-async fn validate_item(
-    app: &App,
+async fn validate_item_on(
+    conn: &mut sqlx::PgConnection,
     user: &auth::User,
     collection: Uuid,
     body: &Value,
@@ -341,7 +339,7 @@ async fn validate_item(
         return Err(bad("只有视频课程可以配置字幕"));
     }
     if let Some(subtitle) = subtitle {
-        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='text/vtt' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND i.subtitle_asset_id=a.id) OR EXISTS(SELECT 1 FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$4 AND r.snapshot->>'subtitle_asset_id'=$1::text)))").bind(subtitle).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&app.db).await?;
+        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND a.media_type='text/vtt' AND a.state='ready' AND a.recycle_at IS NULL AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND i.subtitle_asset_id=a.id) OR EXISTS(SELECT 1 FROM item_revisions r JOIN items i ON i.id=r.item_id WHERE i.collection_id=$4 AND r.snapshot->>'subtitle_asset_id'=$1::text)))").bind(subtitle).bind(user.id).bind(user.platform_role=="admin").bind(collection).fetch_one(&mut *conn).await?;
         if !yes {
             return Err(bad("字幕文件不可用或没有使用权限"));
         }
@@ -357,7 +355,7 @@ async fn validate_item(
         return Err(bad("请选择主要文件"));
     }
     if let Some(asset) = asset {
-        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND (i.asset_id=a.id OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.item_id=i.id AND r.asset_id=a.id)))) AND a.state='ready' AND a.recycle_at IS NULL AND ($5 IN ('file','content') OR ($5='video' AND a.media_type LIKE 'video/%') OR ($5='document' AND (a.media_type='application/pdf' OR a.media_type LIKE 'application/vnd.openxmlformats-officedocument.%'))))").bind(asset).bind(user.id).bind(user.platform_role=="admin").bind(collection).bind(kind).fetch_one(&app.db).await?;
+        let yes:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$1 AND (a.owner_id=$2 OR $3 OR EXISTS(SELECT 1 FROM items i WHERE i.collection_id=$4 AND (i.asset_id=a.id OR EXISTS(SELECT 1 FROM item_revisions r WHERE r.item_id=i.id AND r.asset_id=a.id)))) AND a.state='ready' AND a.recycle_at IS NULL AND ($5 IN ('file','content') OR ($5='video' AND a.media_type LIKE 'video/%') OR ($5='document' AND (a.media_type='application/pdf' OR a.media_type LIKE 'application/vnd.openxmlformats-officedocument.%'))))").bind(asset).bind(user.id).bind(user.platform_role=="admin").bind(collection).bind(kind).fetch_one(&mut *conn).await?;
         if !yes {
             return Err(bad("文件尚未就绪或没有访问权限"));
         }
@@ -379,10 +377,6 @@ fn completion_conditions(body: &Value) -> Result<(i32, f32)> {
         return Err(bad("完成条件无效"));
     }
     Ok((seconds as i32, ratio as f32))
-}
-
-async fn item_location(app: &App, collection: Uuid, body: &Value) -> Result<String> {
-    item_location_on(&app.db, collection, body).await
 }
 
 pub(crate) async fn item_location_on<'e>(
@@ -440,6 +434,68 @@ fn position(body: &Value) -> Result<i32> {
     Ok(optional_position(body)?.unwrap_or(0))
 }
 
+struct ItemWrite {
+    kind: String,
+    asset: Option<Uuid>,
+    subtitle: Option<Uuid>,
+    markdown: String,
+    blocks: Option<Value>,
+    images: Vec<Uuid>,
+}
+
+async fn prepare_item_write(
+    conn: &mut sqlx::PgConnection,
+    user: &auth::User,
+    collection: Uuid,
+    item: Uuid,
+    incoming: &Value,
+    prior: Option<&Value>,
+    blocks: Option<learning_blocks::Blocks>,
+) -> Result<ItemWrite> {
+    if let Some(blocks) = blocks {
+        let media = learning_blocks::validate_assets(conn, user, collection, &blocks).await?;
+        let bridge = blocks.bridge(&media);
+        let mut images = std::collections::BTreeSet::new();
+        if let Some(entries) = blocks.value.as_array() {
+            for block in entries {
+                if let Some(markdown) = block.get("markdown") {
+                    images.extend(validate_images_on(&mut *conn, user, collection,
+                        &json!({"body_markdown": markdown})).await?);
+                }
+            }
+        }
+        let images = images.into_iter().collect();
+        return Ok(ItemWrite {
+            kind: bridge.kind.to_owned(), asset: bridge.asset, subtitle: bridge.subtitle,
+            markdown: bridge.markdown, blocks: Some(blocks.value), images,
+        });
+    }
+    if let Some(old) = prior.filter(|row| row["blocks"].is_array()) {
+        // A request from an old client must never erase or replace already-authored blocks.
+        for key in ["kind", "asset_id", "subtitle_asset_id", "body_markdown"] {
+            if let Some(new_value) = incoming.get(key) {
+                if new_value != &old[key] {
+                    return Err(bad("此内容已使用板块，请在新版编辑器修改正文或文件"));
+                }
+            }
+        }
+        let images: Vec<Uuid> = sqlx::query_scalar("SELECT asset_id FROM item_images WHERE item_id=$1")
+            .bind(item).fetch_all(&mut *conn).await?;
+        return Ok(ItemWrite {
+            kind: required(old, "kind")?.to_owned(), asset: optional_uuid(old, "asset_id")?,
+            subtitle: optional_uuid(old, "subtitle_asset_id")?,
+            markdown: old["body_markdown"].as_str().unwrap_or("").to_owned(),
+            blocks: Some(old["blocks"].clone()), images,
+        });
+    }
+    let (asset, subtitle) = validate_item_on(conn, user, collection, incoming).await?;
+    let images = validate_images_on(&mut *conn, user, collection, incoming).await?;
+    Ok(ItemWrite {
+        kind: required(incoming, "kind")?.to_owned(), asset, subtitle,
+        markdown: incoming["body_markdown"].as_str().unwrap_or("").to_owned(), blocks: None, images,
+    })
+}
+
 async fn create_item(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -448,16 +504,20 @@ async fn create_item(
 ) -> Result<Json<Value>> {
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
-    let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
-    let images = validate_images(&app, &user, collection, &body).await?;
-    let location = item_location(&app, collection, &body).await?;
-    let (seconds, ratio) = completion_conditions(&body)?;
+    let blocks = learning_blocks::input(&body)?;
     let id = Uuid::new_v4();
     let mut tx = app.db.begin().await?;
-    sqlx::query::<sqlx::Postgres>("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
- .bind(id).bind(collection).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(required(&body,"kind")?).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(seconds).bind(ratio).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1").bind(id).execute(&mut *tx).await?;
-    insert_item_images(&mut tx, id, &images).await?;
+    let selected = prepare_item_write(&mut tx, &user, collection, id, &body, None, blocks).await?;
+    let location = item_location_on(&mut *tx, collection, &body).await?;
+    let (seconds, ratio) = completion_conditions(&body)?;
+    let description = optional_text(&body, "description")?.unwrap_or("");
+    sqlx::query::<sqlx::Postgres>("INSERT INTO items(id,collection_id,title,description,kind,asset_id,subtitle_asset_id,body_markdown,chapter,position,reading_seconds,completion_ratio,blocks) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
+        .bind(id).bind(collection).bind(required(&body,"title")?).bind(description)
+        .bind(&selected.kind).bind(selected.asset).bind(selected.subtitle).bind(&selected.markdown)
+        .bind(&location).bind(position(&body)?).bind(seconds).bind(ratio).bind(&selected.blocks).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1")
+        .bind(id).execute(&mut *tx).await?;
+    insert_item_images(&mut tx, id, &selected.images).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id})))
 }
@@ -471,6 +531,7 @@ async fn update_item(
     let user = auth::current(&app, &headers).await?;
     manage(&app, &user, collection).await?;
     if body.get("ordered_ids").is_some() {
+        if body.get("blocks").is_some() { return Err(bad("不能同时重排内容和修改板块")); }
         let parse = |key: &str| {
             serde_json::from_value::<Vec<Uuid>>(body[key].clone()).map_err(|_| bad("内容顺序无效"))
         };
@@ -502,7 +563,7 @@ async fn update_item(
         tx.commit().await?;
         return Ok(Json(json!({"ok":true})));
     }
-    if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| body.get("title").is_none())
+    if let Some(deleted) = optional_bool(&body, "deleted")?.filter(|_| body.get("title").is_none() && body.get("blocks").is_none() && body.get("expected_content_revision").is_none())
     {
         let count = sqlx::query("UPDATE items SET deleted=$3 WHERE id=$1 AND collection_id=$2")
             .bind(item)
@@ -515,22 +576,36 @@ async fn update_item(
         }
         return Ok(Json(json!({"ok":true})));
     }
-    let (asset, subtitle) = validate_item(&app, &user, collection, &body).await?;
-    let images = validate_images(&app, &user, collection, &body).await?;
-    let location = item_location(&app, collection, &body).await?;
-    let (seconds, ratio) = completion_conditions(&body)?;
+    let blocks = learning_blocks::input(&body)?;
     let mut tx = app.db.begin().await?;
-    let changed=sqlx::query::<sqlx::Postgres>("UPDATE items SET content_revision=content_revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR title IS DISTINCT FROM $6 OR description IS DISTINCT FROM $7 OR chapter IS DISTINCT FROM $8 OR position IS DISTINCT FROM $9 OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 OR kind IS DISTINCT FROM $12 OR deleted IS DISTINCT FROM COALESCE($13,deleted) THEN 1 ELSE 0 END,revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR kind IS DISTINCT FROM $12 OR (kind='content' AND body_markdown IS DISTINCT FROM $5) OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted) WHERE id=$1 AND collection_id=$2")
- .bind(item).bind(collection).bind(asset).bind(subtitle).bind(body["body_markdown"].as_str().unwrap_or("")).bind(required(&body,"title")?).bind(body["description"].as_str().unwrap_or("")).bind(&location).bind(position(&body)?).bind(seconds).bind(ratio).bind(required(&body,"kind")?).bind(body["deleted"].as_bool()).execute(&mut *tx).await?;
-    if changed.rows_affected() == 0 {
-        return Err(crate::domain::missing());
+    let prior: Value = sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE i.id=$1 AND i.collection_id=$2 AND i.purged_at IS NULL FOR UPDATE")
+        .bind(item).bind(collection).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
+    if let Some(expected) = body.get("expected_content_revision") {
+        let expected = expected.as_i64().filter(|n| *n >= 1).ok_or(bad("预期内容修订号无效"))?;
+        if prior["content_revision"].as_i64() != Some(expected) {
+            return Err(crate::domain::Error(axum::http::StatusCode::CONFLICT, "内容已有更新，请刷新后再保存".into()));
+        }
     }
-    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1 ON CONFLICT DO NOTHING").bind(item).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM item_images WHERE item_id=$1")
-        .bind(item)
-        .execute(&mut *tx)
-        .await?;
-    insert_item_images(&mut tx, item, &images).await?;
+    let mut meta = body.clone();
+    if blocks.is_some() || prior["blocks"].is_array() {
+        for key in ["title", "description", "chapter", "position", "reading_seconds", "completion_ratio"] {
+            if meta.get(key).is_none() { meta[key] = prior[key].clone(); }
+        }
+    }
+    let selected = prepare_item_write(&mut tx, &user, collection, item, &body, Some(&prior), blocks).await?;
+    let location = item_location_on(&mut *tx, collection, &meta).await?;
+    let (seconds, ratio) = completion_conditions(&meta)?;
+    let title = required(&meta, "title")?;
+    let description = optional_text(&meta, "description")?.unwrap_or("");
+    let changed=sqlx::query::<sqlx::Postgres>("UPDATE items SET content_revision=content_revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR subtitle_asset_id IS DISTINCT FROM $4 OR body_markdown IS DISTINCT FROM $5 OR title IS DISTINCT FROM $6 OR description IS DISTINCT FROM $7 OR chapter IS DISTINCT FROM $8 OR position IS DISTINCT FROM $9 OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 OR kind IS DISTINCT FROM $12 OR deleted IS DISTINCT FROM COALESCE($13,deleted) OR blocks IS DISTINCT FROM $14 THEN 1 ELSE 0 END,revision=revision+CASE WHEN asset_id IS DISTINCT FROM $3 OR kind IS DISTINCT FROM $12 OR (kind='content' AND body_markdown IS DISTINCT FROM $5) OR reading_seconds IS DISTINCT FROM $10 OR completion_ratio IS DISTINCT FROM $11 OR blocks IS DISTINCT FROM $14 THEN 1 ELSE 0 END,asset_id=$3,subtitle_asset_id=$4,body_markdown=$5,title=$6,description=$7,chapter=$8,position=$9,reading_seconds=$10,completion_ratio=$11,kind=$12,deleted=COALESCE($13,deleted),blocks=$14 WHERE id=$1 AND collection_id=$2 AND purged_at IS NULL")
+        .bind(item).bind(collection).bind(selected.asset).bind(selected.subtitle).bind(&selected.markdown)
+        .bind(title).bind(description).bind(&location).bind(position(&meta)?).bind(seconds).bind(ratio)
+        .bind(&selected.kind).bind(optional_bool(&meta,"deleted")?).bind(&selected.blocks).execute(&mut *tx).await?;
+    if changed.rows_affected() == 0 { return Err(crate::domain::missing()); }
+    sqlx::query("INSERT INTO item_revisions(item_id,revision,asset_id,body_markdown,snapshot) SELECT id,content_revision,asset_id,body_markdown,to_jsonb(items) FROM items WHERE id=$1 ON CONFLICT DO NOTHING")
+        .bind(item).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM item_images WHERE item_id=$1").bind(item).execute(&mut *tx).await?;
+    insert_item_images(&mut tx, item, &selected.images).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})))
 }

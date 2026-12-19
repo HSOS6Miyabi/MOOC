@@ -33,6 +33,7 @@ mod judging;
 mod knowledge;
 mod knowledge_admin;
 mod learning;
+mod learning_blocks;
 mod llm;
 mod local_accounts;
 mod mail;

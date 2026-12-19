@@ -329,6 +329,64 @@ COMMIT;
     Assert-Status $studentFileAllowed 200 'student can read the original file after download is enabled'
     Assert-True ($studentFileAllowed.Text.Contains('DOWNLOAD_PERMISSION_FIXTURE_2026')) 'student receives the expected original attachment after permission is restored'
 
+
+    # Exercise the ordinary endpoints with structured values and an independent draft/ACL fixture.
+    $blockCollection = Invoke-Api -Method POST -Path '/api/v1/collections' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{kind='course';name="Structured $suffix"}
+    Assert-Status $blockCollection 200 'teacher creates a draft structured course'
+    $blockCollectionId = [string]$blockCollection.Json.id
+    $bp = "/api/v1/collections/$blockCollectionId"
+    $zip = [guid]::NewGuid().ToString()
+    $vtt = [guid]::NewGuid().ToString()
+    Invoke-DbSql -Sql @"
+INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
+('$zip','$teacherId','structured-fixture.zip','structured-fixture-$suffix.zip','application/zip',1),
+('$vtt','$teacherId','structured-fixture.vtt','structured-fixture-$suffix.vtt','text/vtt',1);
+"@ | Out-Null
+    $m1 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown='## Intro';html='<script>do not trust</script>'}
+    $m2 = @{id=[guid]::NewGuid().ToString();kind='markdown';markdown='Conclusion'}
+    $bv = @{id=[guid]::NewGuid().ToString();kind='video';asset_id=$assetId;subtitle_asset_id=$vtt}
+    $bd = @{id=[guid]::NewGuid().ToString();kind='document';asset_id=$zip}
+    $bc = @{id=[guid]::NewGuid().ToString();kind='code';language='java';entrypoint='src/Main.java';files=@(
+        @{name='src/Main.java';content='// synthetic example, never executed';language='java'},
+        @{name='sources.txt';content='unchanged second file'}
+    )}
+    $blocks = @($m1,$bv,$bc,$bd,$m2)
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Empty blocks';blocks=@()}) 400 'explicit empty is not legacy mode'
+    $newBlocks = Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='All four block types';blocks=$blocks}
+    Assert-Status $newBlocks 200 'teacher saves all four types, repeated Markdown, and multiple code files'
+    $blockItemId = [string]$newBlocks.Json.id
+    $bi = "$bp/items/$blockItemId"
+    $got = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
+    Assert-True ((@($got.blocks | ForEach-Object {$_.id}) -join ',') -eq (@($blocks | ForEach-Object {$_.id}) -join ',')) 'block IDs and order round trip'
+    Assert-True ($got.blocks[0].html.Contains('<h2>Intro</h2>') -and -not $got.blocks[0].html.Contains('do not trust')) 'Markdown HTML is server-derived'
+    Assert-True ($got.blocks[2].files[1].content -eq 'unchanged second file' -and $got.kind -eq 'content') 'source remains text and legacy mixed content is derived'
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Code only';blocks=@($bc)}) 200 'code-only needs no old body or attachment'
+    $urlBlock=@{id=[guid]::NewGuid().ToString();kind='video';url='https://example.invalid/training.mp4'}
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Remote video only';blocks=@($urlBlock)}) 200 'URL-only video saves without old asset or fetch'
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Wrong MIME';blocks=@(@{id=$bv.id;kind='video';asset_id=$zip})}) 400 'generic file cannot be used as uploaded video'
+    Assert-Status (Invoke-Api -Method POST -Path "/api/v1/classes/$classId/collections" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{collection_id=$blockCollectionId;allow_download=$true}) 200 'teacher links structured course'
+    $studentItems = "$bp/items?class_id=$classId"
+    $mp = "/api/v1/assets/$zip/metadata"
+    Assert-Status (Invoke-Api -Method GET -Path $studentItems -Cookie $studentACookie) 403 'draft is hidden from student'
+    Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 403 'draft secondary asset is not public'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bp -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{published=$true}) 200 'teacher publishes the structured course'
+    Assert-Status (Invoke-Api -Method GET -Path $studentItems -Cookie $studentACookie) 200 'eligible student reads published content'
+    Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 200 'eligible student reads non-primary asset metadata'
+    Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $outsiderCookie) 403 'outsider cannot read a published secondary attachment'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{expected_content_revision=$got.content_revision;blocks=@($bc,$m2,$bv,$m1)}) 200 'teacher reorders and removes a document'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{expected_content_revision=$got.content_revision;blocks=$blocks}) 409 'stale update cannot overwrite order'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Old client draft';body_markdown='Must not erase structured data'}) 400 'old client cannot erase blocks'
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Metadata only'}) 200 'old metadata-only update preserves blocks'
+    Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 403 'removed doc is not granted to student by history'
+    $bh = Invoke-Api -Method GET -Path "$bi/revisions" -Cookie $teacherCookie
+    Assert-Status $bh 200 'teacher reads immutable structured history'
+    $br = @($bh.Json.items | Where-Object {$_.revision -eq $got.content_revision})[0]
+    Assert-True ($br.snapshot.blocks[3].asset_id -eq $zip -and $br.snapshot.blocks[2].files[1].name -eq 'sources.txt') 'earlier revision preserves removed document and full sources'
+    Assert-Status (Invoke-Api -Method GET -Path "$bi/revisions" -Cookie $studentACookie) 403 'structured history stays editor-only'
+    # Leave existing class statistics unchanged for legacy assertions below.
+    Assert-Status (Invoke-Api -Method PATCH -Path $bp -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{published=$false}) 200 'structured course can return to draft'
+    Invoke-DbSql -Sql "DELETE FROM class_collections WHERE collection_id='$blockCollectionId';" | Out-Null
+
     $resourceCollection = Invoke-Api -Method POST -Path '/api/v1/collections' -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{ kind = 'resource'; name = "Learning Test Resources $suffix"; description = 'Synthetic hierarchical resources' }
     Assert-Status $resourceCollection 200 'teacher creates a resource collection'
     $resourceCollectionId = [string]$resourceCollection.Json.id

@@ -7,7 +7,7 @@ SELECT jsonb_build_object(
             'items',COALESCE((
                 SELECT jsonb_agg(jsonb_build_object(
                     'title',i.title,'description',i.description,'kind',i.kind,
-                    'asset_id',i.asset_id,'subtitle_asset_id',i.subtitle_asset_id,'body_markdown',i.body_markdown,
+                    'asset_id',i.asset_id,'subtitle_asset_id',i.subtitle_asset_id,'body_markdown',i.body_markdown,'blocks',i.blocks,
                     'chapter',i.chapter,'position',i.position,'reading_seconds',i.reading_seconds,
                     'completion_ratio',i.completion_ratio,'images',COALESCE((
                         SELECT jsonb_agg(im.asset_id ORDER BY im.asset_id) FROM item_images im WHERE im.item_id=i.id
