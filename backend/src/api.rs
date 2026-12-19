@@ -303,7 +303,15 @@ async fn access_events(
     let signals = app.job_events.subscribe_access(user.id);
     signals.ensure_connected()?;
     let updates = stream::unfold(
-        (app, headers, user.id, signals, None, true, false),
+        (
+            app,
+            headers,
+            user.id,
+            signals,
+            None::<chrono::DateTime<chrono::Utc>>,
+            true,
+            false,
+        ),
         |(app, headers, user_id, mut signals, deadline, initial, finished)| async move {
             if finished {
                 return None;
