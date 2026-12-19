@@ -16,7 +16,7 @@ const suffix=classes.main.slice(0,8);
 const names={main:'事务中心 Java '+suffix,other:'跨身份课程 '+suffix,archived:'已归档课程 '+suffix,private:'班外私有课程 '+suffix};
 const lit=v=>"'"+String(v).replace(/'/g,"''")+"'";
 const tuple=(...v)=>'('+v.map(lit).join(',')+')';
-const sql=s=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq','-c',s],{encoding:'utf8'});
+const sql=s=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:s,encoding:'utf8',env:{...process.env,PGCLIENTENCODING:'UTF8'}});
 const capture=createCapture('task-workspace');
 const errors=[];
 let browser,checks=0;
@@ -91,7 +91,7 @@ async function main(){
  check(adminData.items.some(t=>t.id===ids.private&&t.my_role==='admin'),'admin class visibility');
  const unauthenticated=await fetch(origin+'/api/v1/workspace/tasks');
  check(unauthenticated.status===401,'authentication required');
- browser=await chromium.launch({headless:true});
+ browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROME});
  const student=await pageFor('student');
  await student.getByLabel('搜索教学班').fill('无匹配内容');
  await student.getByText('没有符合筛选条件的教学班。',{exact:true}).waitFor();
@@ -140,23 +140,36 @@ async function main(){
  await student.getByRole('button',{name:'返回事务中心',exact:true}).click();
  await student.getByLabel('搜索事务').waitFor();
  check(await student.getByLabel('搜索事务').inputValue()==='未完成作业','filters preserved after returning from task');
+ // CI runs the API and PostgreSQL, not a queue worker. Put the existing attempt
+ // past its deadline, then use the real submit transaction from another client.
+ // The subscriber must refresh from its committed event, not the local clock.
+ // An attempt detail read after the deadline would itself finalize the attempt.
+ const expiring=await api('student','/attempts/'+working);
+ const saved=await api('student','/attempts/'+working+'/answers','PATCH',{version:expiring.version,answers:{q:'已保存的作答'}});
+ sql("UPDATE attempts SET deadline=now()-interval '1 minute' WHERE id="+lit(working));
  const waiting=await pageFor('student');
- const pendingTask={...item(ids.working),working_deadline:new Date(Date.now()-60000).toISOString()};
  let reads=0,release;
  const gate=new Promise(resolve=>{release=resolve;});
  await waiting.route('**/api/v1/workspace/tasks',async route=>{
-  const current=++reads;
-  if(current>1)await gate;
-  await route.fulfill({json:{...data,server_time:new Date().toISOString(),items:[current===1?pendingTask:{...pendingTask,working_count:0,working_deadline:null,submitted_count:1,pending_grading:1,submitted_students:1}]}});
+  if(++reads>1)await gate;
+  await route.continue();
  });
  try{
+  await waiting.clock.install();
+  const stream=waiting.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/workspace/tasks/events'&&response.status()===200);
   await workspace(waiting);
+  const subscription=await stream;
+  check((await subscription.headerValue('content-type')).startsWith('text/event-stream'),'workspace uses a real authenticated event stream');
   await row(waiting,'未完成作业').getByText('等待系统提交',{exact:true}).waitFor();
-  await waiting.waitForRequest(req=>new URL(req.url()).pathname==='/api/v1/workspace/tasks');
-  check(await row(waiting,'未完成作业').isVisible(),'automatic submission refresh preserves the current list');
+  await waiting.clock.runFor(16000);
+  check(reads===1,'waiting for server submission does not make a timer-driven status request');
+  const refresh=waiting.waitForRequest(req=>req.method()==='GET'&&new URL(req.url()).pathname==='/api/v1/workspace/tasks');
+  await api('student','/attempts/'+working+'/submit','POST',{version:saved.version,answers:{}});
+  await refresh;
+  check(await row(waiting,'未完成作业').getByText('等待系统提交',{exact:true}).isVisible(),'live submission refresh preserves the current list while the response is held');
   release();
   await row(waiting,'未完成作业').getByText('已提交',{exact:true}).waitFor();
-  check(reads>=2,'automatic submission status is refreshed without manual action');
+  check(reads===2,'one committed submission pushes one refreshed status, without browser action');
  }finally{release();await waiting.context().close();}
  const teacher=await pageFor('teacher');
  await workspace(teacher);
