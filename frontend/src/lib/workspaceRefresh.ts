@@ -1,4 +1,5 @@
 type RefreshEvents = {
+ onInitialRead:()=>void;
  onRefresh:()=>void;
  onSessionEnd:()=>void;
  onUnavailable?:()=>void;
@@ -11,10 +12,16 @@ const stableConnectionMs=30000;
 
 /** A scoped invalidation subscription. Reconnect timers never fetch a snapshot. */
 export function subscribeWorkspaceRefresh(endpoint:string,events:RefreshEvents):()=>void{
- if(typeof EventSource==='undefined'){events.onUnavailable?.();return ()=>{};}
+ if(typeof EventSource==='undefined'){events.onUnavailable?.();events.onInitialRead();return ()=>{};}
  let source:EventSource|undefined,retry:ReturnType<typeof setTimeout>|undefined;
  let handshake:ReturnType<typeof setTimeout>|undefined;
- let stopped=false,suspended=false,attempted=false,failures=0;
+ let stopped=false,suspended=false,initialRequested=false,failures=0;
+ function initialRead(){
+  if(initialRequested)return false;
+  initialRequested=true;
+  events.onInitialRead();
+  return true;
+ }
  function disconnect(){
   clearTimeout(retry);retry=undefined;
   clearTimeout(handshake);handshake=undefined;
@@ -34,6 +41,8 @@ export function subscribeWorkspaceRefresh(endpoint:string,events:RefreshEvents):
  function reconnect(stable=false){
   disconnect();
   if(stopped||suspended)return;
+  // Only the initial failed handshake may fall back to an ordinary read.
+  initialRead();
   if(stable)failures=0;
   if(!connectedToNetwork()||failures>=reconnectDelays.length){events.onUnavailable?.();return;}
   retry=setTimeout(connect,reconnectDelays[failures++]);
@@ -41,9 +50,7 @@ export function subscribeWorkspaceRefresh(endpoint:string,events:RefreshEvents):
  function connect(){
   retry=undefined;
   if(stopped||suspended||source)return;
-  if(!connectedToNetwork()){events.onUnavailable?.();return;}
-  const recovery=attempted;
-  attempted=true;
+  if(!connectedToNetwork()){events.onUnavailable?.();initialRead();return;}
   let current:EventSource;
   try{current=new EventSource('/api/v1'+endpoint);}catch{reconnect();return;}
   source=current;
@@ -55,9 +62,11 @@ export function subscribeWorkspaceRefresh(endpoint:string,events:RefreshEvents):
    readyAt=Date.now();
    clearTimeout(handshake);handshake=undefined;
    events.onReady?.();
-   if(recovery)events.onRefresh();
+   // The server subscribes before ready. Reading after ready closes the
+   // initial snapshot/subscription gap without a second GET on success.
+   if(!initialRead())events.onRefresh();
   });
-  current.addEventListener('refresh',()=>{if(isCurrent())events.onRefresh();});
+  current.addEventListener('refresh',()=>{if(isCurrent()&&readyAt!==undefined)events.onRefresh();});
   current.addEventListener('session',()=>{
    if(!isCurrent())return;
    stop();events.onSessionEnd();
@@ -67,7 +76,7 @@ export function subscribeWorkspaceRefresh(endpoint:string,events:RefreshEvents):
   });
  }
  function online(){if(stopped||source||suspended)return;disconnect();failures=0;connect();}
- function offline(){disconnect();if(!stopped&&!suspended)events.onUnavailable?.();}
+ function offline(){disconnect();if(!stopped&&!suspended){events.onUnavailable?.();initialRead();}}
  function hide(e:PageTransitionEvent){if(e.persisted){suspended=true;disconnect();}else stop();}
  function show(e:PageTransitionEvent){if(e.persisted&&!stopped){suspended=false;online();}}
  if(typeof window!=='undefined'){

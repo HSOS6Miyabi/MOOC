@@ -31,6 +31,7 @@ const profile={id:'synthetic-student',name:'本班学生',student_no:'synthetic'
  const cacheDir=fs.mkdtempSync(path.join(os.tmpdir(),'smartcourse-workspace-sse-')),modulePath=path.join(root,'tests','__workspace_sse_fixture.tsx');
  const counts={workspace:0,insight:0},connections={workspace:0,insight:0};
  const streams=new Map();
+ const holdReady=new Set(['workspace','insight']);
  let committed=false,minutes=4;
  const fixture={name:'workspace-scoped-event-fixture',
   resolveId(id){if(id==='/__workspace_sse_fixture.tsx')return modulePath;},
@@ -60,7 +61,9 @@ const profile={id:'synthetic-student',name:'本班学生',student_no:'synthetic'
      connections[scope]++;streams.set(scope,res);
      res.on('close',()=>{if(streams.get(scope)===res)streams.delete(scope);});
      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
-     res.write(event('ready'));return;
+     res.flushHeaders();
+     if(!holdReady.has(scope))res.write(event('ready'));
+     return;
     }
     if(pathname==='/api/v1/auth/branding')return json({});
     return json({},404);
@@ -80,11 +83,17 @@ const profile={id:'synthetic-student',name:'本班学生',student_no:'synthetic'
   await page.clock.install({time:new Date(start)});
   await page.goto(base+'/__workspace_sse_fixture.html');
   const workspace=page.locator('#task-fixture'),insight=page.locator('#insight-fixture');
-  await workspace.getByText('作答中',{exact:true}).waitFor();
-  await insight.getByText('4.0',{exact:true}).waitFor();
   const deadline=Date.now()+10000;
   while(streams.size!==2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
   assert.equal(streams.size,2);
+  assert.deepEqual(counts,{workspace:0,insight:0},'no first read before the subscription is ready');
+  // A commit while connections are starting will be in the first snapshot.
+  minutes=5;
+  holdReady.clear();
+  streams.get('workspace').write(event('ready'));streams.get('insight').write(event('ready'));
+  await workspace.getByText('作答中',{exact:true}).waitFor();
+  await insight.getByText('5.0',{exact:true}).waitFor();
+  assert.deepEqual(counts,{workspace:1,insight:1},'the normal handshake produces one initial GET per view');
   await page.clock.runFor(65000);
   await workspace.getByText('等待系统提交',{exact:true}).waitFor();
   assert.deepEqual(counts,{workspace:1,insight:1},'neither finalizing tasks nor the insights idle timer triggers a network read');
@@ -114,6 +123,29 @@ const profile={id:'synthetic-student',name:'本班学生',student_no:'synthetic'
   while(streams.size&&Date.now()<closedBy)await new Promise(resolve=>setTimeout(resolve,20));
   assert.equal(streams.size,0,'unmount closes remaining stream');
   assert.deepEqual(errors,[]);
-  console.log('PASS Chromium genuine scoped SSE: 65s quiet, local deadline, commit, class activity, one reconnect catch-up, session clear, unmount');
+  console.log('PASS Chromium scoped SSE: first ready precedes exactly one initial read per view; 65s quiet, local deadline, commit, class activity, one reconnect catch-up, session clear, unmount');
+
+  holdReady.add('insight');
+  const fallback=await browser.newPage({viewport:{width:1440,height:850}});
+  fallback.on('pageerror',err=>errors.push(err.message));
+  await fallback.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+  await fallback.clock.install({time:new Date(start)});
+  await fallback.goto(base+'/__workspace_sse_fixture.html');
+  await fallback.locator('#task-fixture').getByText('已提交',{exact:true}).waitFor();
+  const initialConnect=Date.now()+10000;
+  while(!streams.get('insight')&&Date.now()<initialConnect)await new Promise(resolve=>setTimeout(resolve,20));
+  assert(streams.get('insight'),'the first insight connection is open, but no ready was sent');
+  assert.deepEqual(counts,{workspace:3,insight:3},'insight initial GET is still waiting for ready');
+  await fallback.clock.runFor(12001);
+  await fallback.locator('#insight-fixture').getByText('11.0',{exact:true}).waitFor();
+  assert.deepEqual(counts,{workspace:3,insight:4},'missing ready permits exactly one initial fallback read');
+  minutes=13;holdReady.delete('insight');
+  await fallback.clock.runFor(400);
+  await fallback.locator('#insight-fixture').getByText('13.0',{exact:true}).waitFor();
+  await fallback.clock.runFor(65000);
+  assert.deepEqual(counts,{workspace:3,insight:5},'late ready reconciles once, then no timer reads');
+  await fallback.close();
+  assert.deepEqual(errors,[]);
+  console.log('PASS Chromium delayed first ready: one fallback read, one reconciliation after reconnect, no polling');
  }finally{for(const stream of streams.values())stream.end();await browser?.close();await vite.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

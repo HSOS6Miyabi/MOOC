@@ -41,9 +41,9 @@ export default function TaskWorkspace({onOpen,preferences,setPreferences}:{onOpe
  useEffect(()=>{
   const queue=coalesceWorkspaceRefresh(()=>load(true),()=>!!requestGate.current.current());
   updates.current=queue;
-  setLiveUnavailable(false);void load();
+  setLiveUnavailable(false);
   const stop=subscribeWorkspaceRefresh('/workspace/tasks/events',{
-   onRefresh:queue.request,onReady:()=>setLiveUnavailable(false),onUnavailable:()=>setLiveUnavailable(true),
+   onInitialRead:()=>void load(),onRefresh:queue.request,onReady:()=>setLiveUnavailable(false),onUnavailable:()=>setLiveUnavailable(true),
    onSessionEnd:()=>{
     queue.stop();requestGate.current.cancel();setData(null);setLoading(false);setRefreshing(false);setLiveUnavailable(false);
     setError('当前会话或访问权限已变更，请重新进入事务中心。');

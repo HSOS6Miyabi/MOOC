@@ -59,9 +59,9 @@ export default function LearningInsights({classId,initialTab,readOnly=false}:{cl
  useEffect(()=>{
   const queue=coalesceWorkspaceRefresh(load,()=>!!overviewRequest.current.current()||mutationLock.current);
   updates.current=queue;
-  setLiveUnavailable(false);void load();
+  setLiveUnavailable(false);
   const stop=subscribeWorkspaceRefresh(endpoint('/events'),{
-   onRefresh:queue.request,onReady:()=>setLiveUnavailable(false),onUnavailable:()=>setLiveUnavailable(true),
+   onInitialRead:()=>void load(),onRefresh:queue.request,onReady:()=>setLiveUnavailable(false),onUnavailable:()=>setLiveUnavailable(true),
    onSessionEnd:()=>{
     queue.stop();overviewRequest.current.cancel();
     setData(null);setRules(null);setSavedRules(null);setDetail(null);setStudentDetail(null);setAdvice(null);setAdviceRequest(null);

@@ -29,13 +29,14 @@ test('the display clock distinguishes working, finalizing and committed submissi
 test('scoped SSE first ready is not a second GET; reconnect catches up once and session closes',t=>{
  const opened=eventSourceFixture(t);
  t.mock.timers.enable({apis:['setTimeout']});
- let updates=0,ended=0,ready=0;
+ let updates=0,ended=0,ready=0,initial=0;
  const stop=subscribeWorkspaceRefresh('/workspace/tasks/events',{
-  onRefresh:()=>updates++,onSessionEnd:()=>ended++,onReady:()=>ready++,
+  onInitialRead:()=>initial++,onRefresh:()=>updates++,onSessionEnd:()=>ended++,onReady:()=>ready++,
  });
  assert.equal(opened[0].url,'/api/v1/workspace/tasks/events');
+ assert.equal(initial,0,'normal first read waits for the server subscription handshake');
  opened[0].emit('ready');opened[0].emit('ready');
- assert.equal(ready,1);assert.equal(updates,0);
+ assert.equal(initial,1);assert.equal(ready,1);assert.equal(updates,0);
  t.mock.timers.tick(80000);assert.equal(updates,0);
  opened[0].emit('refresh');assert.equal(updates,1);
  opened[0].emit('error');assert(opened[0].closed);
@@ -44,15 +45,16 @@ test('scoped SSE first ready is not a second GET; reconnect catches up once and 
  opened[1].emit('ready');opened[1].emit('ready');assert.equal(updates,2);assert.equal(ready,2);
  opened[1].emit('session');assert.equal(ended,1);assert(opened[1].closed);
  opened[1].emit('refresh');opened[1].emit('error');t.mock.timers.tick(80000);
- assert.equal(updates,2);assert.equal(opened.length,2);
+ assert.equal(initial,1);assert.equal(updates,2);assert.equal(opened.length,2);
  stop();
 });
 
 test('failed scope reconnects are bounded without polling or a guessed initial result',t=>{
  const opened=eventSourceFixture(t);
  t.mock.timers.enable({apis:['setTimeout']});
- let lost=0;
+ let lost=0,initial=0;
  const stop=subscribeWorkspaceRefresh('/classes/only-class/insights/events',{
+  onInitialRead:()=>initial++,
   onRefresh:()=>assert.fail('disconnection is not a refresh'),
   onSessionEnd:()=>assert.fail('network errors are not session logout'),
   onUnavailable:()=>lost++,
@@ -62,9 +64,25 @@ test('failed scope reconnects are bounded without polling or a guessed initial r
  }
  opened.at(-1).emit('error');
  t.mock.timers.tick(180000);
- assert.equal(opened.length,6);assert.equal(lost,1);
+ assert.equal(opened.length,6);assert.equal(lost,1);assert.equal(initial,1,'failed reconnects never cause additional GETs');
  assert(opened.every(source=>source.closed));
  assert(opened.every(source=>source.url==='/api/v1/classes/only-class/insights/events'));
+ stop();
+});
+
+test('handshake timeout permits one initial read and the next ready reconciles once',t=>{
+ const opened=eventSourceFixture(t);
+ t.mock.timers.enable({apis:['setTimeout']});
+ let initial=0,updates=0;
+ const stop=subscribeWorkspaceRefresh('/workspace/tasks/events',{
+  onInitialRead:()=>initial++,onRefresh:()=>updates++,onSessionEnd:()=>assert.fail('unexpected session end'),
+ });
+ t.mock.timers.tick(11999);assert.equal(initial,0);
+ t.mock.timers.tick(1);assert.equal(initial,1);assert(opened[0].closed);
+ t.mock.timers.tick(350);assert.equal(opened.length,2);
+ opened[1].emit('ready');opened[1].emit('ready');
+ assert.equal(initial,1);assert.equal(updates,1);
+ t.mock.timers.tick(65000);assert.equal(initial+updates,2);
  stop();
 });
 
