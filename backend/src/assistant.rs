@@ -784,18 +784,50 @@ async fn process_message(
         }
     }
 }
+fn assistant_is_shutting_down() -> crate::domain::Error {
+    crate::domain::Error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "助教服务正在停止，请稍后重试".into(),
+    )
+}
+
+async fn wait_for_assistant_shutdown(signal: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
+        if *signal.borrow_and_update() || signal.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn drain_stopped_assistant_stream(
+    receiver: tokio::sync::mpsc::Receiver<Result<Event>>,
+    worker: tokio::task::JoinHandle<()>,
+) {
+    // Wake sender.closed() before waiting; the stopped stream itself keeps
+    // graceful HTTP draining open long enough for bounded pending cleanup.
+    drop(receiver);
+    let _ = tokio::time::timeout(Duration::from_secs(3), worker).await;
+}
+
 async fn stream_message(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
     Json(body): Json<Value>,
 ) -> Result<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+    let mut shutdown = app.assistant_shutdown.subscribe();
+    if *shutdown.borrow() {
+        return Err(assistant_is_shutting_down());
+    }
     let user = auth::current(&app, &headers).await?;
     let class: Uuid = access(&app, &user, id).await?.get("class_id");
+    if *shutdown.borrow() {
+        return Err(assistant_is_shutting_down());
+    }
     let (events, mut receiver) = tokio::sync::mpsc::channel(32);
     let worker = app.clone();
     let request_headers = headers.clone();
-    tokio::spawn(async move {
+    let worker = tokio::spawn(async move {
         let live = Live {
             events: events.clone(),
             sent: String::new(),
@@ -805,7 +837,14 @@ async fn stream_message(
             let _ = events.send(Err(error)).await;
         }
     });
-    let first = receiver.recv().await.ok_or_else(missing)??;
+    let first = tokio::select! {
+        biased;
+        _ = wait_for_assistant_shutdown(&mut shutdown) => {
+            drain_stopped_assistant_stream(receiver, worker).await;
+            return Err(assistant_is_shutting_down());
+        }
+        event = receiver.recv() => event.ok_or_else(missing)??,
+    };
     let stream = stream::unfold(
         (
             Some(first),
@@ -813,25 +852,48 @@ async fn stream_message(
             app,
             headers,
             None::<tokio::time::Instant>,
+            shutdown,
+            worker,
         ),
-        move |(first, mut receiver, app, headers, mut checked)| async move {
-            let event = match first {
-                Some(meta) => meta,
-                None => match receiver.recv().await? {
-                    Ok(event) => event,
-                    Err(error) => Event::default()
-                        .event("error")
-                        .data(json!({"message":error.1}).to_string()),
-                },
+        move |(first, mut receiver, app, headers, mut checked, mut shutdown, worker)| async move {
+            let pending = async {
+                let event = match first {
+                    Some(meta) => meta,
+                    None => match receiver.recv().await? {
+                        Ok(event) => event,
+                        Err(error) => Event::default()
+                            .event("error")
+                            .data(json!({"message":error.1}).to_string()),
+                    },
+                };
+                let now = tokio::time::Instant::now();
+                if checked.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+                    response_permission(&app, &headers, id, user.id, class)
+                        .await
+                        .ok()?;
+                    checked = Some(now);
+                }
+                Some(event)
             };
-            let now = tokio::time::Instant::now();
-            if checked.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
-                response_permission(&app, &headers, id, user.id, class)
-                    .await
-                    .ok()?;
-                checked = Some(now);
+            let event = tokio::select! {
+                biased;
+                _ = wait_for_assistant_shutdown(&mut shutdown) => {
+                    // Drop the borrowed receive future before moving receiver.
+                    None
+                }
+                event = pending => Some(event),
+            };
+            match event {
+                Some(Some(event)) => Some((
+                    Ok(event),
+                    (None, receiver, app, headers, checked, shutdown, worker),
+                )),
+                Some(None) => None,
+                None => {
+                    drain_stopped_assistant_stream(receiver, worker).await;
+                    None
+                }
             }
-            Some((Ok(event), (None, receiver, app, headers, checked)))
         },
     );
     Ok(Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default()))
@@ -1049,5 +1111,33 @@ mod stream_disconnect_tests {
             .await,
             None::<()>
         );
+    }
+
+    #[tokio::test]
+    async fn process_shutdown_drops_the_receiver_before_waiting_for_worker_cleanup() {
+        let (events, receiver) = mpsc::channel(1);
+        let (shutdown, mut watch) = tokio::sync::watch::channel(false);
+        let (settled, confirmation) = oneshot::channel();
+        let worker = tokio::spawn(async move {
+            events.closed().await;
+            settled.send(()).unwrap();
+        });
+        let stream = tokio::spawn(async move {
+            wait_for_assistant_shutdown(&mut watch).await;
+            drain_stopped_assistant_stream(receiver, worker).await;
+        });
+        shutdown.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(1), stream)
+            .await
+            .expect("SSE worker should have settled during graceful drain")
+            .unwrap();
+        confirmation.await.unwrap();
+        let mut late = shutdown.subscribe();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_for_assistant_shutdown(&mut late),
+        )
+        .await
+        .expect("late admission must observe a previously signalled shutdown");
     }
 }

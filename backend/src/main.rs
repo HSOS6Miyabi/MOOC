@@ -86,6 +86,7 @@ use tower_http::{
 pub struct App {
     pub db: sqlx::PgPool,
     pub(crate) job_events: job_events::Hub,
+    pub(crate) assistant_shutdown: tokio::sync::watch::Sender<bool>,
     pub storage: storage::FileStorage,
     pub http: reqwest::Client,
     pub public_url: String,
@@ -123,6 +124,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Arc::new(App {
         db,
         job_events: job_events::Hub::default(),
+        assistant_shutdown: tokio::sync::watch::channel(false).0,
         storage,
         http: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
@@ -194,6 +196,7 @@ async fn main() -> anyhow::Result<()> {
             event_listener.abort();
             // Wake long-lived SSE responses before waiting for HTTP drain.
             app.job_events.set_listening(false);
+            app.assistant_shutdown.send_replace(true);
             let _ = stop.send(());
             match tokio::time::timeout(std::time::Duration::from_secs(20), &mut server).await {
                 Ok(result) => result,
