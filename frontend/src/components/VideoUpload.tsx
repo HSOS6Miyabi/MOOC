@@ -71,11 +71,12 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
 
  useEffect(()=>{
   let active=true;
-  let polling:AbortController|null=null;
+  let current:AbortController|null=null,pending=false;
   const refresh=()=>{
-   if(polling)return;
+   if(!active)return;
+   if(current){pending=true;return;}
    const controller=new AbortController();
-   polling=controller;
+   current=controller;
    const timeout=setTimeout(()=>controller.abort(),25000);
    void request('/media/encoders','GET',undefined,controller.signal).then(value=>{
     if(active&&!controller.signal.aborted){setAvailable(availableEncoderOptions('server',value.workers||[]));setCapabilityState('ready');}
@@ -83,13 +84,18 @@ export default function VideoUpload({onAsset,onBusy}:{onAsset:(asset:Asset)=>voi
     if(active){setAvailable([]);setCapabilityState('error');}
    }).finally(()=>{
     clearTimeout(timeout);
-    if(polling===controller)polling=null;
+    if(current===controller)current=null;
+    if(active&&pending){pending=false;refresh();}
    });
   };
+  const changed=(event:Event)=>{
+   if((event as CustomEvent<{topic?:string}>).detail?.topic==='encoders')refresh();
+  };
   refresh();
-  const timer=setInterval(refresh,30000);
+  window.addEventListener('smartcourse-site-updated',changed);
   return()=>{
-   active=false;clearInterval(timer);polling?.abort();
+   active=false;pending=false;current?.abort();
+   window.removeEventListener('smartcourse-site-updated',changed);
    control.current?.abort();
    if(localTrialUrl.current)URL.revokeObjectURL(localTrialUrl.current);
    if(sourcePreviewUrl.current)URL.revokeObjectURL(sourcePreviewUrl.current);

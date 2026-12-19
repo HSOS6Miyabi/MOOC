@@ -37,7 +37,18 @@ export default function AdminScheduler({showReports,onBusyChange,canManage=true,
    if(!ctrl.signal.aborted)setLoading(false);
   }
  },[]);
- useEffect(()=>{if(busy)return;void load();const timer=window.setInterval(()=>void load(),5000);return()=>{window.clearInterval(timer);active.current?.abort();};},[load,busy]);
+ useEffect(()=>{
+  if(busy)return;
+  const update=(event:Event)=>{
+   if((event as CustomEvent<{topic?:string}>).detail?.topic==='admin_scheduler'){
+    active.current?.abort();
+    void load();
+   }
+  };
+  void load();
+  window.addEventListener('smartcourse-site-updated',update);
+  return()=>{window.removeEventListener('smartcourse-site-updated',update);active.current?.abort();};
+ },[load,busy]);
  useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
  async function change(t:Task,body:object,message:string){if(busy)return;setBusy(true);setError('');setNotice('');try{await request(('/admin/scheduled-tasks/'+t.task_key) as ApiRequestPath,'PATCH',body);setNotice(message);setEditing(null);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function runs(t:Task){setBusy(true);setError('');try{const r=await request<{items:Run[]}>(('/admin/scheduled-tasks/'+t.task_key+'/runs') as ApiRequestPath);setHistory({task:t,items:r.items});}catch(e){setError((e as Error).message);}finally{setBusy(false);}}

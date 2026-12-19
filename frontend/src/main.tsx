@@ -273,6 +273,7 @@ function App(){
    }catch{}
    change();
   },change,()=>notifyAccess({connected:false}),topic=>{
+   window.dispatchEvent(new CustomEvent('smartcourse-site-updated',{detail:{topic}}));
    if(topic==='notifications')void queryClient.invalidateQueries({queryKey:['notification-count']});
    else if(topic==='admin_alerts')window.dispatchEvent(new Event('security-alerts-updated'));
    else if(topic==='branding')void queryClient.invalidateQueries({queryKey:['site-branding']});
