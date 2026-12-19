@@ -121,6 +121,28 @@ private fun encode(text: String, spans: Collection<Span>): String {
     return "{\"legend\":{\"tokenTypes\":[${names(types)}],\"tokenModifiers\":[${names(modifiers)}]},\"data\":[$data]}"
 }
 
+private fun KaSession.describeUnresolvedCall(psi: PsiElement): String? {
+    val callee = psi as? KtNameReferenceExpression ?: return null
+    val call = callee.parent as? KtCallExpression ?: return null
+    if (call.calleeExpression !== callee || (call.parent as? KtQualifiedExpression)?.selectorExpression === call)
+        return null
+
+    // FIR can report "unresolved reference" for a call on a local number even when its name
+    // is in scope. Refine that existing error only when K2 unambiguously finds the local value;
+    // never reinterpret an unknown identifier, member, overload or constructor by its spelling.
+    val symbol = callee.resolveSymbol() ?: callee.containingKtFile.scopeContext(callee).scopes.asSequence()
+        .map { it.scope.declarations(callee.getReferencedNameAsName()).take(2).toList() }
+        .firstOrNull { it.isNotEmpty() }
+        ?.singleOrNull()
+    val local = when (symbol) {
+        is KaLocalVariableSymbol -> symbol
+        is KaValueParameterSymbol -> symbol
+        else -> return null
+    }
+    if (local.returnType is KaErrorType) return null
+    return "Value '${callee.getReferencedName()}' cannot be called: no matching operator 'invoke' for this call."
+}
+
 private fun staticDiagnostics(file: KtFile): String {
     val entries = linkedSetOf<String>()
     fun add(severity: Int, start: Int, end: Int, notice: String) {
@@ -134,6 +156,7 @@ private fun staticDiagnostics(file: KtFile): String {
         if (entries.size >= 120) break
     }
     analyze(file) {
+        var callRefinements = 16
         for (issue in file.diagnostics().withCheckers(KaDiagnosticCheckerKind.COMMON)) {
             if (entries.size >= 120) break
             val range = issue.textRanges.firstOrNull() ?: continue
@@ -142,7 +165,12 @@ private fun staticDiagnostics(file: KtFile): String {
                 KaSeverity.WARNING -> 2
                 KaSeverity.INFO -> 3
             }
-            add(severity, range.startOffset, range.endOffset, issue.defaultMessage)
+            val message = if (issue.factoryName == "UNRESOLVED_REFERENCE" && callRefinements > 0
+                && issue.psi.parent is KtCallExpression) {
+                callRefinements--
+                describeUnresolvedCall(issue.psi) ?: issue.defaultMessage
+            } else issue.defaultMessage
+            add(severity, range.startOffset, range.endOffset, message)
         }
     }
     return entries.joinToString("\n")
