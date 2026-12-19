@@ -68,7 +68,7 @@ export default memo(function JavaAnswer({navigationView,attemptId,semanticEnable
     if(terminalJob(value.status)){runInFlight.current=false;setJob(null);setResult(value.result||{status:value.status});}
    },
    onUnavailable:error=>{setStatusUnavailable(true);setError(permanentError(error)?(error as Error).message:'暂时无法读取运行状态，可重新查询当前任务。');},
-   permanentError,pollMs:1000
+   permanentError
   });
  },[job,attemptId,jobRetry]);
  async function run(input=stdin,expected:string|null=null,origin:'editor'|'external'='external'){

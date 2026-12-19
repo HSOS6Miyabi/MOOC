@@ -20,8 +20,7 @@ export default function JudgeTaskStatus({id,attemptId,onChange}:{id:string;attem
     if(terminal(value.status))change.current();
    },
    onUnavailable:error=>{setError((error as Error).message);setUnavailable(true);},
-   permanentError:error=>error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status),
-   pollMs:4000
+   permanentError:error=>error instanceof ApiError&&[401,403,404,410,423,428].includes(error.status)
   });
  },[id,attemptId,revision]);
  async function control(action:'retry'|'cancel'){
