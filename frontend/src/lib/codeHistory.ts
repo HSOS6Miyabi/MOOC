@@ -27,6 +27,14 @@ export function makeCodeHistory(purpose:CodeHistoryPurpose,userId:string|null|un
  const identity=JSON.stringify([purpose,userId??null,...scope]);
  return {identity,key:!sessionOnly&&idPart(userId)&&scope.length>0&&scope.every(idPart)?prefix+identity:null,reset,resetLabel,sessionOnly};
 }
+export function historyMayAccess(mounted:boolean,disabled:boolean){
+ return mounted&&!disabled;
+}
+export function historyWorkspaceLocked({readOnly,active,busy,role,connecting,conflict}:{
+ readOnly:boolean;active:boolean;busy:boolean;role?:'connecting'|'reader'|'writer'|'offline';connecting:boolean;conflict:boolean;
+}){
+ return readOnly||!active||busy||connecting||role==='connecting'||role==='reader'||conflict;
+}
 export function sameHistorySnapshot(a:HistorySnapshot,b:HistorySnapshot){
  return a.entrypoint===b.entrypoint&&a.files.length===b.files.length&&a.files.every((f,i)=>{
   const other=b.files[i];

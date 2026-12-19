@@ -5,7 +5,7 @@ import CodeEditor,{type CodeEditorProps} from './CodeEditor';
 import ThemeQuickSwitch from './ThemeQuickSwitch';
 import EditorPreferencesButton from './EditorPreferencesButton';
 import CodeHistoryControls from './CodeHistoryControls';
-import type {CodeHistoryConfig,HistorySnapshot} from '../lib/codeHistory';
+import {historyWorkspaceLocked,type CodeHistoryConfig,type HistorySnapshot} from '../lib/codeHistory';
 import {ErrorMessage} from './ui';
 import {enterEditorFocus, focusEditorText, hasEditorPopup} from './editorFocusMode';
 
@@ -88,7 +88,8 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   return a===b||!!courseFiles&&(a.startsWith(b+'/')||b.startsWith(a+'/'));
  };
  const localReadOnly=readOnly||remote?.role==='reader'||!!state?.conflict;
- const groupReadOnly=localReadOnly||!active||historyDisabled||remote?.role==='connecting'||!!scope&&!remote||files.some(item=>remote?.state(item.name)?.conflict);
+ const groupReadOnly=historyWorkspaceLocked({readOnly,active,busy:historyDisabled,role:remote?.role,
+  connecting:!!scope&&!remote,conflict:!!state?.conflict||files.some(item=>remote?.state(item.name)?.conflict)});
  function canRestore(next:HistorySnapshot){
   return (allowEmpty||next.files.length>0)&&next.files.length<=limit&&
    next.files.every((item,i)=>validName(item.name,courseFiles?'':nameExtension)&&
@@ -201,6 +202,12 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   setSelected(index>i?index-1:Math.min(index,Math.max(0,files.length-2)));
   setError('');
  }
+ function undoRemovedFile(){
+  const item=removed.at(-1);
+  if(groupReadOnly||!item||files.length>=limit||files.some(file=>conflicts(file.name,item.file.name)))return;
+  const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);
+  setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));
+ }
  return <div ref={workspace} className={focused?'java-file-workspace java-editor-focus-mode':'java-file-workspace'} data-file-count={files.length}
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
@@ -215,7 +222,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   {scope&&remote&&(remote.role==='offline'||remote.analysisUnavailable)&&<small className="muted" role="status">语义分析暂不可用；仍可编辑并使用基础补全。</small>}
   {remote?.role==='reader'&&<div role="status">该实验正在另一标签页编辑。本页只读。 <button type="button" onClick={()=>remote.take()}>接管编辑</button></div>}
   {file&&remote&&state?.conflict&&remote.role==='writer'&&<div role="alert">已保留本页草稿，另一个标签页有不同版本。 <button type="button" onClick={()=>remote.choose(file.name,true)}>保留本页草稿</button> <button type="button" onClick={()=>{const text=state.canonical;remote.choose(file.name,false);if(text!==null)updateContent(text)}}>采用已确认版本</button></div>}
-{removed.length>0&&!readOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>conflicts(file.name,removed.at(-1)!.file.name))} onClick={()=>{const item=removed.at(-1)!;const next=[...files];next.splice(Math.min(item.index,next.length),0,item.file);onChange(next);setSelected(Math.min(item.index,files.length));setRemoved(previous=>previous.slice(0,-1));}}>撤销移除</button></div>}
+{removed.length>0&&!groupReadOnly&&<div className="notice section-actions" role="status"><span>已移除 {removed.at(-1)!.file.name}</span><button type="button" className="text-button" disabled={files.length>=limit||files.some(file=>conflicts(file.name,removed.at(-1)!.file.name))} onClick={undoRemovedFile}>撤销移除</button></div>}
   {(active||!readOnly)&&<div className="java-files-toolbar">
    {((active&&files.length>0)||!localReadOnly)&&<div className="code-tabs" ref={tabStrip} role="group" aria-label={courseFiles?'代码文件':language==='java'?'Java 文件':runtimes[language].name+' 文件'}>
     {active&&files.map((item,i)=><div key={docId(item.name)} ref={index===i?selectedTab:undefined} className={index===i?'selected':''}>

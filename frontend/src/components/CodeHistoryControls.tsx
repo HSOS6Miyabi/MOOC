@@ -1,7 +1,7 @@
 import {History,RotateCcw} from 'lucide-react';
 import {useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {EditorPolicy} from './EditorActions';
-import {appendCodeVersion,cloneHistorySnapshot,readCodeHistory,replaceCodeFromHistory,sameHistorySnapshot,sameHistoryStructure,writeCodeVersion,
+import {appendCodeVersion,cloneHistorySnapshot,historyMayAccess,readCodeHistory,replaceCodeFromHistory,sameHistorySnapshot,sameHistoryStructure,writeCodeVersion,
  type CodeHistoryConfig,type CodeVersion,type HistoryReason,type HistorySnapshot} from '../lib/codeHistory';
 import './code-history.css';
 
@@ -28,13 +28,16 @@ function ScopedHistory({config,value,apply,disabled=false,validate,storageKey,hi
  const dialog=useRef<HTMLDialogElement>(null),opener=useRef<HTMLElement|null>(null);
  const volatile=useRef<CodeVersion[]>([]),last=useRef(value),observed=useRef(value),scheduled=useRef<{snapshot:HistorySnapshot;timer:number}|null>(null);
  const latest=useRef({value,apply,validate,disabled});latest.current={value,apply,validate,disabled};
- const openedFrom=useRef<HistorySnapshot|null>(null);
+ const openedFrom=useRef<HistorySnapshot|null>(null),mounted=useRef(false);
+ const mayAccess=()=>historyMayAccess(mounted.current,latest.current.disabled);
 
  function getRows(){
+  if(!mayAccess())return [];
   if(!storageKey)return volatile.current;
   return readCodeHistory(window.localStorage,storageKey);
  }
  function record(next:HistorySnapshot,why:HistoryReason,visible=true){
+  if(!mayAccess())return false;
   try{
    const items=storageKey?writeCodeVersion(window.localStorage,storageKey,next,why):appendCodeVersion(volatile.current,next,why)?.rows;
    if(!items){if(visible)setStorageWarning(true);return false;}
@@ -48,6 +51,10 @@ function ScopedHistory({config,value,apply,disabled=false,validate,storageKey,hi
   if(scheduled.current)window.clearTimeout(scheduled.current.timer);
   scheduled.current=null;
  }
+ useLayoutEffect(()=>{
+  mounted.current=true;
+  return ()=>{mounted.current=false;cancelTimer();};
+ },[]);
  useEffect(()=>{
   const before=observed.current;
   observed.current=value;
@@ -55,21 +62,21 @@ function ScopedHistory({config,value,apply,disabled=false,validate,storageKey,hi
   if(!sameHistoryStructure(before,value))record(before,'auto');
   if(sameHistorySnapshot(last.current,value)){cancelTimer();return;}
   cancelTimer();
-  const timer=window.setTimeout(()=>{scheduled.current=null;if(!latest.current.disabled)record(value,'auto');},1250);
+  const timer=window.setTimeout(()=>{scheduled.current=null;if(mayAccess())record(value,'auto');},1250);
   scheduled.current={snapshot:value,timer};
   return ()=>{window.clearTimeout(timer);};
  },[value,disabled,storageKey]);
  useEffect(()=>{
   const flush=()=>{
-   if(scheduled.current&&!latest.current.disabled){const {snapshot}=scheduled.current;cancelTimer();record(snapshot,'auto',false);}
+   if(scheduled.current&&mayAccess()){const {snapshot}=scheduled.current;cancelTimer();record(snapshot,'auto',false);}
   };
   window.addEventListener('pagehide',flush);
-  return ()=>{window.removeEventListener('pagehide',flush);flush();};
+  return ()=>{window.removeEventListener('pagehide',flush);cancelTimer();};
  },[storageKey]);
  useEffect(()=>{
-  if(!view||!storageKey)return;
+  if(disabled||!view||!storageKey)return;
   const changed=(event:StorageEvent)=>{
-   if(event.key!==storageKey&&event.key!==null)return;
+   if(!mayAccess()||(event.key!==storageKey&&event.key!==null))return;
    try{
     const fresh=getRows();
     setRows(fresh);
@@ -79,19 +86,25 @@ function ScopedHistory({config,value,apply,disabled=false,validate,storageKey,hi
    }catch{setStorageWarning(true);}
   };
   window.addEventListener('storage',changed);return()=>window.removeEventListener('storage',changed);
- },[view,storageKey]);
+ },[disabled,view,storageKey]);
  function close(){
   setView(null);setError('');openedFrom.current=null;
   requestAnimationFrame(()=>opener.current?.isConnected&&opener.current.focus({preventScroll:true}));
  }
  useLayoutEffect(()=>{
-  if(disabled&&view){close();return;}
+  if(disabled){
+   cancelTimer();
+   volatile.current=[];
+   setRows(previous=>previous.length?[]:previous);
+   if(view)close();
+   return;
+  }
   const el=dialog.current;
   if(!el||!view)return;
   if(!el.open)el.showModal();
  },[!!view,disabled]);
  function open(next:View,trigger:HTMLElement){
-  if(latest.current.disabled)return;
+  if(!mayAccess())return;
   opener.current=trigger;openedFrom.current=cloneHistorySnapshot(latest.current.value);
   setError('');setNotice('');
   try{setRows(getRows());}catch{setRows([]);setStorageWarning(true);}
@@ -99,7 +112,7 @@ function ScopedHistory({config,value,apply,disabled=false,validate,storageKey,hi
  }
  function replace(){
   const current=latest.current;
-  if(current.disabled||!view)return;
+  if(!mayAccess()||!view)return;
   let requested:HistorySnapshot|undefined;
   try{requested=view.kind==='reset'?config.reset:getRows().find(v=>v.id===view.selection)?.snapshot;}
   catch{setError(checkpointMessage);return;}
