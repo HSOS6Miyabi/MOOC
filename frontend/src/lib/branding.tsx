@@ -59,7 +59,7 @@ export const defaultBranding:Branding={
 };
 export const brandingQueryKey=['site-branding'] as const;
 export function useBranding(){
- const query=useQuery({queryKey:brandingQueryKey,queryFn:()=>request<Branding>('/auth/branding'),staleTime:10000,refetchInterval:15000,refetchOnWindowFocus:true,retry:1});
+ const query=useQuery({queryKey:brandingQueryKey,queryFn:()=>request<Branding>('/auth/branding'),staleTime:10000,refetchOnWindowFocus:true,retry:1});
  return {branding:{...defaultBranding,...query.data,landing:{...defaultLanding,...query.data?.landing}},loading:query.isPending};
 }
 export function useDocumentBranding(branding:Branding){

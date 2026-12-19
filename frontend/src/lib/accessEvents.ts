@@ -1,5 +1,7 @@
+export type SiteChange='notifications'|'admin_alerts'|'branding'|'features';
+
 /** Subscribe to authenticated access changes without polling /me. */
-export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void) {
+export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:()=>void,onDisconnected?:()=>void,onSite?:(topic:SiteChange)=>void) {
   if(typeof EventSource==='undefined')return ()=>{};
   const delays=[350,1000,2500,5000,8000];
   let source:EventSource|undefined,retry:number|undefined,handshake:number|undefined;
@@ -40,6 +42,13 @@ export function subscribeAccessEvents(onAccess:(data:string)=>void,onSessionEnd:
       window.clearTimeout(handshake);handshake=undefined;
       failures=0;notifiedDisconnected=false;
       onAccess((event as MessageEvent<string>).data);
+    });
+    current.addEventListener('site',event=>{
+      if(source!==current||stopped)return;
+      try{
+        const topic=JSON.parse((event as MessageEvent<string>).data)?.topic;
+        if(topic==='notifications'||topic==='admin_alerts'||topic==='branding'||topic==='features')onSite?.(topic);
+      }catch{}
     });
     current.addEventListener('session',()=>{
       if(source!==current||stopped)return;

@@ -168,7 +168,7 @@ function App(){
  const siteFeatures=useModuleFeatures(undefined,!!user&&!exam&&!mfaPending&&!completionBlocked&&maintenance.mode!=='blocked');
  const siteAllows=(id:string)=>allows(siteFeatures.data,id);
  useEffect(()=>{if(!siteFeatures.data)return;const key=({tasks:'workspace',notifications:'notifications',library:'content',integrations:'integrations',recycle:'recycle'} as Record<string,string>)[view];if(key&&!siteAllows(key))go({view:'classes'},true);},[siteFeatures.data,view]);
- const notificationQuery=useQuery({queryKey:['notification-count',user?.id],queryFn:({signal})=>request<{unread:number}>('/notifications?count_only=true','GET',undefined,signal),enabled:!!user&&!exam&&!mfaPending&&!completionBlocked&&maintenance.mode!=='blocked'&&siteAllows('notifications'),refetchInterval:30000,retry:false});
+ const notificationQuery=useQuery({queryKey:['notification-count',user?.id],queryFn:({signal})=>request<{unread:number}>('/notifications?count_only=true','GET',undefined,signal),enabled:!!user&&!exam&&!mfaPending&&!completionBlocked&&maintenance.mode!=='blocked'&&siteAllows('notifications'),retry:false});
  const unreadCount=!exam&&!mfaPending&&!completionBlocked&&maintenance.mode!=='blocked'?(notificationQuery.data?.unread??0):0;
  const [inboxRevision,setInboxRevision]=useState(0);
  function updateUnreadCount(count?:number){
@@ -272,7 +272,12 @@ function App(){
     }
    }catch{}
    change();
-  },change,()=>notifyAccess({connected:false}));
+  },change,()=>notifyAccess({connected:false}),topic=>{
+   if(topic==='notifications')void queryClient.invalidateQueries({queryKey:['notification-count']});
+   else if(topic==='admin_alerts')window.dispatchEvent(new Event('security-alerts-updated'));
+   else if(topic==='branding')void queryClient.invalidateQueries({queryKey:['site-branding']});
+   else if(topic==='features')void queryClient.invalidateQueries({queryKey:['features']});
+  });
   window.addEventListener('access-mode-changed',change);window.addEventListener('storage',storage);
   return()=>{window.removeEventListener('access-mode-changed',change);window.removeEventListener('storage',storage);unsubscribe();channel?.close();};
  },[user?.id,mfaPending]);
@@ -303,7 +308,7 @@ function App(){
  function updateDestination(next:WorkspaceDestination){if(route.classId&&!exam&&routeRef.current.classId===route.classId&&routeRef.current.view===view)go({view,classId:route.classId,destination:next},false,true);}
  useEffect(()=>{if(navigationType==='POP'&&creating){dismissCreate();}},[historyInstance.instance]);
  useEffect(()=>{setNavOpen(false);setLogoutConfirm(false);},[exam,view,route.classId,user?.id,workspaceAvailable,stepup,creating]);
- useEffect(()=>{if(user?.platform_role!=='admin'||exam||mfaPending||completionBlocked){setAlertCount(0);return;}const controller=new AbortController();const read=()=>void request<{unread:number}>('/admin/security/records/alerts?count_only=true','GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setAlertCount(result.unread);}).catch(()=>{});read();const timer=setInterval(read,30000);window.addEventListener('security-alerts-updated',read);return()=>{controller.abort();clearInterval(timer);window.removeEventListener('security-alerts-updated',read);};},[user?.id,user?.platform_role,exam,mfaPending,completionBlocked]);
+ useEffect(()=>{if(user?.platform_role!=='admin'||exam||mfaPending||completionBlocked){setAlertCount(0);return;}const controller=new AbortController();const read=()=>void request<{unread:number}>('/admin/security/records/alerts?count_only=true','GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setAlertCount(result.unread);}).catch(()=>{});read();window.addEventListener('security-alerts-updated',read);return()=>{controller.abort();window.removeEventListener('security-alerts-updated',read);};},[user?.id,user?.platform_role,exam,mfaPending,completionBlocked]);
  useEffect(()=>{const mobile=window.matchMedia('(max-width:760px)');const reset=()=>{if(!mobile.matches)setNavOpen(false);};mobile.addEventListener('change',reset);return()=>mobile.removeEventListener('change',reset);},[]);
  useEffect(()=>{
   if(!navOpen)return;
