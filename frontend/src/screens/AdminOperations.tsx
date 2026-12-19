@@ -1,3 +1,4 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {UserIdentity,loginName} from '../components/UserAvatar';
 import AccountManagement,{type AccountAction,type AccountRecord} from '../components/AccountManagement';
 import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
@@ -39,7 +40,7 @@ export default function AdminOperations({mode,currentUserId,onOpenClass,onProfil
  const [detailUser,setDetailUser]=useState<string|null>(null);
  const endpoint=('/admin/'+mode) as ApiRequestPath;
  const [sort,setSort]=useState(''),[direction,setDirection]=useState('asc'),[secondary,setSecondary]=useState(''),[exporting,setExporting]=useState(false),[progress,setProgress]=useState('');
- const [pageSize,setPageSize]=useState(50),[priorityFilter,setPriorityFilter]=useState(''),[jobSelection,setJobSelection]=useState<Record<string,string>>({}),[batchResults,setBatchResults]=useState<{id:string;ok:boolean;error?:string}[]>([]),[bulkPriority,setBulkPriority]=useState('0');
+ const [pageSize,setPageSize]=usePersistentPageSize('admin-operations:'+mode,50),[priorityFilter,setPriorityFilter]=useState(''),[jobSelection,setJobSelection]=useState<Record<string,string>>({}),[batchResults,setBatchResults]=useState<{id:string;ok:boolean;error?:string}[]>([]),[bulkPriority,setBulkPriority]=useState('0');
  const [scheduling,setScheduling]=useState<string[]>([]),[scheduleKind,setScheduleKind]=useState('*'),[schedulingLoaded,setSchedulingLoaded]=useState(false);
  const exportAbort=useRef<AbortController|null>(null);
  useEffect(()=>()=>exportAbort.current?.abort(),[]);

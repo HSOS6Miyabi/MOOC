@@ -1,3 +1,4 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {AdminSort,AdminSortHeader,useAdminColumns,AdminPageSelect} from '../components/AdminTableTools';
 import {useEffect,useState} from 'react';
 import {RECYCLE_SELECTION_LIMIT,updateRecycleSelection} from '../lib/recycleSelection';
@@ -24,7 +25,7 @@ const dateFormat=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit'
 function timeLabel(value:string){return dateFormat.format(new Date(value));}
 
 export default function RecycleBin({isAdmin=false,embedded=false}:{isAdmin?:boolean;embedded?:boolean}={}){
- const [kind,setKind]=useState(''),[offset,setOffset]=useState(0),[revision,setRevision]=useState(0),[pageSize,setPageSize]=useState(50),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[restorable,setRestorable]=useState('');
+ const [kind,setKind]=useState(''),[offset,setOffset]=useState(0),[revision,setRevision]=useState(0),[pageSize,setPageSize]=usePersistentPageSize('recycle-bin',50,[20,50,100]),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[restorable,setRestorable]=useState('');
  const cols=useAdminColumns('recycle-bin',['','','所属位置','删除时间','预计清理时间','']);
  const changeSort=(s:string,d:string)=>{setSort(s);setDirection(d);setOffset(0);};
  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[selected,setSelected]=useState<Record<string,Entry>>({});

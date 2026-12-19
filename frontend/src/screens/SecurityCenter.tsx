@@ -1,3 +1,4 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {AdminSort,AdminSortHeader,AdminPagination,useAdminColumns} from '../components/AdminTableTools';
 import {UserIdentity} from '../components/UserAvatar';
 import {useEffect,useState,type FormEvent} from 'react';
@@ -98,7 +99,7 @@ export default function SecurityCenter({onDirtyChange,onBusyChange,initialTab='p
 }
 
 function SecurityRecords({kind,onBusyChange}:{kind:RecordKind;onBusyChange:(v:boolean)=>void}){
- const [data,setData]=useState<Page>(emptyPage),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(50),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[dateFrom,setDateFrom]=useState(''),[dateTo,setDateTo]=useState('');
+ const [data,setData]=useState<Page>(emptyPage),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=usePersistentPageSize('security-records:'+kind,50),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[dateFrom,setDateFrom]=useState(''),[dateTo,setDateTo]=useState('');
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0),[shorten,setShorten]=useState<SecurityRecord|null>(null),[days,setDays]=useState(1);
  const [loading,setLoading]=useState(false),[saving,setSaving]=useState(false);
  const busy=loading||saving;

@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {request,type ApiRequestPath} from '../lib/api';
+import {PAGE_SIZE_OPTIONS,usePersistentPageSize} from '../lib/usePersistentPageSize';
 
 export async function allAdminRows<T extends {id:string}>(endpoint:string,params:URLSearchParams,onProgress:(n:number,total:number)=>void,signal?:AbortSignal):Promise<T[]>{
  const rows:T[]=[],seen=new Set<string>();let total:number|undefined;
@@ -42,13 +43,17 @@ export function compareAdminValues(a:string|number|boolean|null|undefined,b:stri
  return direction==='desc'?-order:order;
 }
 
+export function PageSizeSelect({pageSize,onPageSize,disabled=false,options=PAGE_SIZE_OPTIONS}:{pageSize:number;onPageSize:(size:number)=>void;disabled?:boolean;options?:readonly number[]}) {
+ return <label>每页<select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={e=>onPageSize(Number(e.target.value))}>{options.map(n=><option key={n} value={n}>{n}</option>)}</select></label>;
+}
+
 export function AdminPagination({page,total,pageSize,onPage,onPageSize,disabled=false}:{page:number;total:number;pageSize:number;onPage:(page:number)=>void;onPageSize:(size:number)=>void;disabled?:boolean}){
  const pages=Math.max(1,Math.ceil(total/pageSize));
- return <div className="workspace-pagination" role="navigation" aria-label="列表分页"><button type="button" className="secondary" disabled={disabled||page<=1} onClick={()=>onPage(page-1)}>上一页</button><span aria-live="polite">{page} / {pages} 页 · {total} 条</span><button type="button" className="secondary" disabled={disabled||page>=pages} onClick={()=>onPage(page+1)}>下一页</button><label>每页<select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={e=>onPageSize(Number(e.target.value))}>{[20,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>;
+ return <div className="workspace-pagination" role="navigation" aria-label="列表分页"><button type="button" className="secondary" disabled={disabled||page<=1} onClick={()=>onPage(page-1)}>上一页</button><span aria-live="polite">{page} / {pages} 页 · {total} 条</span><button type="button" className="secondary" disabled={disabled||page>=pages} onClick={()=>onPage(page+1)}>下一页</button><PageSizeSelect pageSize={pageSize} onPageSize={onPageSize} disabled={disabled}/></div>;
 }
 
 export function AdminList<T>({name,rows,columns,filters=[],renderRow,rowKey,label,disabled=false,regionClassName=''}:{regionClassName?:string;name:string;rows:T[];columns:AdminColumn<T>[];filters?:AdminFilter<T>[];renderRow:(row:T)=>ReactNode;rowKey:(row:T)=>string;label:string;disabled?:boolean}){
- const [search,setSearch]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('asc'),[values,setValues]=useState<Record<string,string>>({}),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20);
+ const [search,setSearch]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('asc'),[values,setValues]=useState<Record<string,string>>({}),[page,setPage]=useState(1),[pageSize,setPageSize]=usePersistentPageSize('admin-list:'+name,20);
  const cols=useAdminColumns(name,columns.map(c=>c.fixed?'':c.label));
  const query=search.trim().toLocaleLowerCase(),selected=columns.find(c=>c.id===sort);
  let filtered=rows.filter(row=>(!query||columns.some(c=>String(c.search?.(row)??c.value?.(row)??'').toLocaleLowerCase().includes(query)))&&filters.every(f=>!values[f.id]||f.value(row)===values[f.id]));

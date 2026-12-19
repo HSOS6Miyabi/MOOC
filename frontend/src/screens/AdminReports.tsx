@@ -1,3 +1,4 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {UserIdentity} from '../components/UserAvatar';
 import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {useNavigationProtection} from '../lib/navigationGuard';
@@ -51,7 +52,7 @@ function Detail({report,onBack}:{report:Report;onBack:()=>void}){
  </>;
 }
 export default function AdminReports({schedulesOnly=false,canManage=true}:{schedulesOnly?:boolean;canManage?:boolean}={}){
- const [reports,setReports]=useState<Report[]>([]),[schedules,setSchedules]=useState<Schedule[]>([]),[page,setPage]=useState(1),[filter,setFilter]=useState(''),[search,setSearch]=useState(''),[scope,setScope]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[pageSize,setPageSize]=useState(50),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[detail,setDetail]=useState<Report|null>(null),[draft,setDraft]=useState<Draft|null>(null),[dialogError,setDialogError]=useState(''),[classes,setClasses]=useState<ClassChoice[]>([]),[classSearch,setClassSearch]=useState('');
+ const [reports,setReports]=useState<Report[]>([]),[schedules,setSchedules]=useState<Schedule[]>([]),[page,setPage]=useState(1),[filter,setFilter]=useState(''),[search,setSearch]=useState(''),[scope,setScope]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[pageSize,setPageSize]=usePersistentPageSize('admin-reports',50),[total,setTotal]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[detail,setDetail]=useState<Report|null>(null),[draft,setDraft]=useState<Draft|null>(null),[dialogError,setDialogError]=useState(''),[classes,setClasses]=useState<ClassChoice[]>([]),[classSearch,setClassSearch]=useState('');
  const reportQuery=useRef(new ReportQuery()).current,scheduleQuery=useRef(new ReportQuery()).current;
  const [reportLoadError,setReportLoadError]=useState(''),[scheduleLoadError,setScheduleLoadError]=useState(''),[scheduleLoading,setScheduleLoading]=useState(true);
  const activeClasses=useRef<AbortController|null>(null),mutation=useRef(false),originalDraft=useRef('');

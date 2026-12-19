@@ -1,3 +1,4 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import ManagedTemplates from './ManagedTemplates';
 import {AdminSort,AdminSortHeader,AdminPagination,useAdminColumns} from '../components/AdminTableTools';
 import EmailPreferences from '../components/EmailPreferences';
@@ -38,7 +39,7 @@ export default function AdminNotifications({onDirtyChange,onBusyChange}:{onDirty
 }
 
 function AnnouncementHistory({classes,revision,busy}:{classes:{id:string;name:string}[];revision:number;busy:boolean}){
- const [items,setItems]=useState<Announcement[]>([]),[total,setTotal]=useState(0),[search,setSearch]=useState(''),[email,setEmail]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(50),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ const [items,setItems]=useState<Announcement[]>([]),[total,setTotal]=useState(0),[search,setSearch]=useState(''),[email,setEmail]=useState(''),[sort,setSort]=useState(''),[direction,setDirection]=useState('desc'),[page,setPage]=useState(1),[pageSize,setPageSize]=usePersistentPageSize('admin-announcements',50),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const cols=useAdminColumns('announcement-history',['','发布范围','已读 / 接收','邮件投递','时间']);
  useEffect(()=>{const controller=new AbortController();setLoading(true);setError('');const params=new URLSearchParams({search,sort,direction,page:String(page),page_size:String(pageSize)});if(email)params.set('email',email);void request<{items:Announcement[];total:number}>(`/admin/announcements?${params}`,'GET',undefined,controller.signal).then(v=>{if(!controller.signal.aborted){setItems(v.items);setTotal(v.total);const last=Math.max(1,Math.ceil(v.total/pageSize));if(page>last)setPage(last);}}).catch(e=>{if(!controller.signal.aborted)setError(e.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[search,email,sort,direction,page,pageSize,refresh,revision]);
  const disabled=busy||loading;

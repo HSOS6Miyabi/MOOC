@@ -1,3 +1,4 @@
+import {usePersistentPageSize} from '../lib/usePersistentPageSize';
 import {UserIdentity} from '../components/UserAvatar';
 import {useEffect,useState} from 'react';
 import {request,type Collection} from '../lib/api';
@@ -11,7 +12,7 @@ export default function AdminCourses(){
  const [data,setData]=useState<{items:Entry[];total:number}|null>(null);
  const [search,setSearch]=useState(''),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(1);
  const [sort,setSort]=useState(''),[direction,setDirection]=useState('asc'),[secondary,setSecondary]=useState(''),[exporting,setExporting]=useState(false),[progress,setProgress]=useState('');
- const [pageSize,setPageSize]=useState(50);
+ const [pageSize,setPageSize]=usePersistentPageSize('admin-courses',50);
  const cols=useAdminColumns('collections',['','负责人','类型 / 状态','内容 / 教学班','']);
  const queryParams=()=>new URLSearchParams({search:query,filter,sort,direction,secondary_filter:secondary});
  async function exportAll(){setExporting(true);setError('');try{const rows=await allAdminRows<Entry>('/admin/collections',queryParams(),(n,total)=>setProgress(n+' / '+total));csv('课程与资料-全部记录',['名称','负责人','类型','状态','内容数','教学班数'],rows.map(r=>[r.name,r.owner,r.kind==='course'?'课程集':'资料集',r.deleted?'回收站':r.published?'已发布':'草稿',r.item_count,r.class_count]));}catch(e){setError((e as Error).message);}finally{setExporting(false);setProgress('');}}
