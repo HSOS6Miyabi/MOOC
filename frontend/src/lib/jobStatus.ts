@@ -1,9 +1,31 @@
-const states=new Set(['queued','running','completed','failed','cancelled']);
-export function terminalJob(status:string):boolean{
- return status==='completed'||status==='failed'||status==='cancelled';
+export type JudgeProgress=Readonly<{
+ phase:'checking'|'queued'|'worker_claimed'|'finished'|'failed'|'cancelled'|'unavailable';
+ label:string;
+ terminal:boolean;
+}>;
+
+// These are the database job states, not guest process stages. A worker's
+// lease can cover runtime checks, waiting for a guest, compilation or execution.
+const knownJobProgress={
+ queued:{phase:'queued',label:'排队中，等待判题节点',terminal:false},
+ running:{phase:'worker_claimed',label:'判题节点已接单，等待结果',terminal:false},
+ completed:{phase:'finished',label:'已收到运行结果',terminal:true},
+ failed:{phase:'failed',label:'运行任务未完成',terminal:true},
+ cancelled:{phase:'cancelled',label:'运行任务已取消',terminal:true},
+} as const satisfies Record<string,JudgeProgress>;
+type KnownJobStatus=keyof typeof knownJobProgress;
+const isKnownJobStatus=(status:unknown):status is KnownJobStatus=>typeof status==='string'&&Object.hasOwn(knownJobProgress,status);
+const unavailableProgress:JudgeProgress={phase:'unavailable',label:'任务状态暂不可用',terminal:false};
+
+export function judgeProgress(status:unknown):JudgeProgress{
+ return isKnownJobStatus(status)?knownJobProgress[status]:unavailableProgress;
 }
 
-type Job={status:string;[key:string]:any};
+export function terminalJob(status:string):boolean{
+ return judgeProgress(status).terminal;
+}
+
+type Job={status:KnownJobStatus;[key:string]:any};
 type WatchOptions={
  read:(signal:AbortSignal)=>Promise<unknown>;
  connect:(onJob:(data:string)=>void,onError:()=>void)=>()=>void;
@@ -15,7 +37,7 @@ type WatchOptions={
  readTimeoutMs?:number;
 };
 function jobValue(value:unknown):Job{
- if(!value||typeof value!=='object'||!('status' in value)||typeof value.status!=='string'||!states.has(value.status))throw new Error('任务状态响应格式无效。');
+ if(!value||typeof value!=='object'||!('status' in value)||!isKnownJobStatus(value.status))throw new Error('任务状态响应格式无效。');
  return value as Job;
 }
 
