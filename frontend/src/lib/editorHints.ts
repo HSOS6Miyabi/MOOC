@@ -17,3 +17,16 @@ export function parameterSpan(signature:EditorSignature,index:number):[number,nu
   if(value===signature.parameters[index])return [at,from];
  }
 }
+
+// A highlighted completion may move through many overloads in one key repeat.
+export function completionSelectionSettled(signal:AbortSignal):Promise<boolean>{
+ if(signal.aborted)return Promise.resolve(false);
+ return new Promise(resolve=>{
+  const finish=(settled:boolean)=>{
+   clearTimeout(timer);signal.removeEventListener('abort',abort);resolve(settled);
+  };
+  const abort=()=>finish(false);
+  const timer=setTimeout(()=>finish(true),120);
+  signal.addEventListener('abort',abort,{once:true});
+ });
+}

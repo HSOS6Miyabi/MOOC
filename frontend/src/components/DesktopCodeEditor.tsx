@@ -12,7 +12,7 @@ import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController';
 import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution';
 import 'monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints';
 import type {EditorSession} from '../lib/editorSession';
-import {parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {completionSelectionSettled,parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
 // Monaco 0.52 exposes this preference only through its standalone profile storage.
 // @ts-expect-error the pinned ESM internals have no declarations
 import {StandaloneServices} from 'monaco-editor/esm/vs/editor/standalone/browser/standaloneServices';
@@ -28,15 +28,17 @@ import type {EngineProps} from './CodeEditor';
 import {sourceCompletions} from './javaCompletions';
 
 const sessions=new WeakMap<monaco.editor.ITextModel,{s:EditorSession;name:string}>();
+const completionSnapshots=new WeakMap<monaco.editor.ITextModel,{version:number;lineNumber:number;column:number;started:number}>();
 const resolves=new WeakMap<monaco.languages.CompletionItem,(signal:AbortSignal)=>Promise<{detail?:string;documentation?:string}|null>>();
 const safeText=(s:string):monaco.IMarkdownString=>({value:s.replace(/[\\`*_{}\[\]()<>#!~|]/g,'\\$&'),isTrusted:false,supportHtml:false,supportThemeIcons:false});
 const kinds=monaco.languages.CompletionItemKind;
 const javaKinds={keyword:kinds.Keyword,class:kinds.Class,method:kinds.Method,property:kinds.Property,constant:kinds.Constant};
-async function withCancellation<T>(cancel:monaco.CancellationToken,run:(signal:AbortSignal)=>Promise<T>){
+async function withCancellation<T>(cancel:monaco.CancellationToken,run:(signal:AbortSignal)=>Promise<T>,model?:monaco.editor.ITextModel){
  const control=new AbortController();
  if(cancel.isCancellationRequested)control.abort();
  const sub=cancel.onCancellationRequested(()=>control.abort());
- try{return await run(control.signal)}finally{sub.dispose()}
+ const edit=model?.onDidChangeContent(()=>control.abort());
+ try{return await run(control.signal)}finally{sub.dispose();edit?.dispose()}
 }
 for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerCompletionItemProvider(lang,{
  triggerCharacters:['.'],
@@ -44,12 +46,13 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
   const x=sessions.get(model),pos={lineNumber,column};
   if(x){
     const offset=model.getOffsetAt(pos),version=model.getVersionId(),raw=model.getValue();
-    const items:EditorCompletion[]|undefined=await withCancellation(cancel,signal=>x.s.ask(x.name,raw,offset,'completion',undefined,signal));
-    if(cancel.isCancellationRequested||version!==model.getVersionId())return {suggestions:[]};
+    completionSnapshots.set(model,{version,lineNumber,column,started:performance.now()});
+    const items:EditorCompletion[]|undefined=await withCancellation(cancel,signal=>x.s.ask(x.name,raw,offset,'completion',undefined,signal),model);
+    if(cancel.isCancellationRequested||model.isDisposed()||version!==model.getVersionId()||sessions.get(model)!==x)return {suggestions:[]};
     if(Array.isArray(items)){
       const word=model.getWordUntilPosition(pos),range=new monaco.Range(lineNumber,word.startColumn,lineNumber,column);
-      return {suggestions:items.map(i=>{const c:monaco.languages.CompletionItem={label:i.label,detail:i.detail||'',documentation:i.documentation?safeText(i.documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===7?kinds.Class:kinds.Text,range,insertText:i.insertText||i.label};
-        if(i.token&&!i.documentation)resolves.set(c,signal=>model.isDisposed()||model.getVersionId()!==version?Promise.resolve(null):x.s.ask(x.name,raw,offset,'resolve',i.token,signal));return c})};
+      return {incomplete:true,suggestions:items.map(i=>{const c:monaco.languages.CompletionItem={label:i.label,detail:i.detail||'',documentation:i.documentation?safeText(i.documentation):undefined,kind:i.kind===2?kinds.Method:i.kind===7?kinds.Class:kinds.Text,range,insertText:i.insertText||i.label};
+        if(i.token&&!i.documentation)resolves.set(c,signal=>model.isDisposed()||model.getVersionId()!==version||sessions.get(model)!==x?Promise.resolve(null):x.s.ask(x.name,raw,offset,'resolve',i.token,signal));return c})};
     }
   }
   const result=sourceCompletions(lang,model.getLineContent(lineNumber),column-1,true);
@@ -57,7 +60,15 @@ for(const lang of ['java','kotlin','python'] as const)monaco.languages.registerC
   const range={startLineNumber:lineNumber,endLineNumber:lineNumber,startColumn:result.from+1,endColumn:result.to+1};
   return {suggestions:result.options.map(({label,kind})=>({label,insertText:label,kind:javaKinds[kind],range}))};
  },
- async resolveCompletionItem(item,cancel){const resolve=resolves.get(item);const r=resolve&&await withCancellation(cancel,resolve);if(r&&!cancel.isCancellationRequested){if(r.detail)item.detail=r.detail;if(r.documentation)item.documentation=safeText(r.documentation)}return item;}
+ async resolveCompletionItem(item,cancel){
+  const resolve=resolves.get(item);
+  const r=resolve&&await withCancellation(cancel,async signal=>(await completionSelectionSettled(signal))?resolve(signal):null);
+  if(r&&!cancel.isCancellationRequested){
+   if(r.detail)item.detail=r.detail;
+   if(r.documentation)item.documentation=safeText(r.documentation);
+  }
+  return item;
+ }
 });
 for(const lang of ['python','java','kotlin']){
  monaco.languages.registerHoverProvider(lang,{async provideHover(model,pos,cancel){
@@ -138,7 +149,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    padding:{top:12,bottom:12},bracketPairColorization:{enabled:true},
    folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:false,
    // An upward completion must not be clipped by the rounded editor frame.
-   fixedOverflowWidgets:true,wordBasedSuggestions:'off',readOnly:latest.current.readOnly
+   fixedOverflowWidgets:true,wordBasedSuggestions:'off',quickSuggestionsDelay:90,readOnly:latest.current.readOnly
   });
   // Match IDE behavior on the first suggestion; preserve an explicit user toggle.
   const storage=StandaloneServices.get(IStorageService),profile=0,user=0;
@@ -163,6 +174,37 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    replace:text=>{const range=instance.getSelection();if(!range||latest.current.readOnly)return;instance.pushUndoStop();instance.executeEdits('paste',[{range,text,forceMoveMarkers:true}]);instance.pushUndoStop();}
   };
   const caret=instance.onDidChangeCursorPosition(e=>{const {positions,filename}=nav.current;const model=instance.getModel();if(!syncing.current&&positions&&filename&&model)positions.set(filename,model.getOffsetAt(e.position))});
+  // An async '.' request may become stale before Monaco schedules another
+  // provider call. Let its normal quick suggestion win; retry only that lost
+  // final snapshot while the user is still typing identifiers in this editor.
+  let completionRetry:number|undefined,composing=false;
+  const cancelRetry=()=>window.clearTimeout(completionRetry);
+  const compositionStart=instance.onDidCompositionStart(()=>{composing=true;cancelRetry();});
+  const compositionEnd=instance.onDidCompositionEnd(()=>{composing=false;});
+  const completionTyping=instance.onDidChangeModelContent(event=>{
+   cancelRetry();
+   const change=event.changes[0];
+   if(syncing.current||composing||event.isUndoing||event.isRedoing||event.isFlush||
+      event.changes.length!==1||change.rangeLength||!/^[\p{L}\p{N}_$]+$/u.test(change.text))return;
+   const model=instance.getModel();
+   if(!model||latest.current.readOnly||sessions.get(model)?.s.role!=='writer')return;
+   const version=model.getVersionId(),previous=completionSnapshots.get(model);
+   const line=change.range.startLineNumber,column=change.range.startColumn+change.text.length;
+   if(!previous||previous.version>=version||previous.lineNumber!==line||
+      previous.column>=column||performance.now()-previous.started>1600)return;
+   completionRetry=window.setTimeout(()=>{
+    const pos=instance.getPosition();
+    if(!instance.hasTextFocus()||composing||latest.current.readOnly||
+       instance.getModel()!==model||model.getVersionId()!==version||
+       !pos||pos.lineNumber!==line||pos.column!==column||!instance.getSelection()?.isEmpty()||
+       sessions.get(model)?.s.role!=='writer'||completionSnapshots.get(model)?.version===version)return;
+    const word=model.getWordAtPosition(pos);
+    if(word&&word.endColumn===column&&word.startColumn<=previous.column&&Number.isNaN(Number(word.word)))
+     instance.trigger('smartcourse-suggestion','editor.action.triggerSuggest',{auto:true});
+   },180);
+  });
+  const completionBlur=instance.onDidBlurEditorText(cancelRetry);
+  const completionDismiss=instance.onKeyDown(e=>{if(e.keyCode===monaco.KeyCode.Escape)cancelRetry();});
   const listener=instance.onDidChangeModelContent(()=>{
    if(!syncing.current&&!latest.current.readOnly&&active.current===latest.current.documentKey){
     const model=instance.getModel();
@@ -170,6 +212,8 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
    }
   });
   return()=>{
+   cancelRetry();completionTyping.dispose();completionBlur.dispose();completionDismiss.dispose();
+   compositionStart.dispose();compositionEnd.dispose();
    commands.current=null;listener.dispose();caret.dispose();selection.dispose();selected.clear();
    colored.current?.clear();colored.current=null;
    instance.dispose();
@@ -203,7 +247,13 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
     }
    }
    const model=instance.getModel();
-   if(model){if(semantic&&filename)sessions.set(model,{s:semantic,name:filename});else sessions.delete(model)}
+   if(model){
+    const bound=sessions.get(model);
+    if(bound?.s!==semantic||bound?.name!==filename){
+     completionSnapshots.delete(model);
+     if(semantic&&filename)sessions.set(model,{s:semantic,name:filename});else sessions.delete(model);
+    }
+   }
    if(model&&model.getLanguageId()!==language)monaco.editor.setModelLanguage(model,language);
    if(model&&model.getValue()!==value)model.setValue(value);
   }finally{syncing.current=false;}
