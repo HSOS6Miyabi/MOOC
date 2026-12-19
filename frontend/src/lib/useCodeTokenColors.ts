@@ -1,7 +1,8 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {EditorThemeMode} from './editorPreferences';
 import type {EditorSession} from './editorSession';
 import {decodeSemanticCodeTokens,editorLf,MAX_CODE_COLOR_CHARS,mergeCodeTokens,syntaxCodeTokens,type CodeLanguage,type CodeToken} from './codeTokenRoles';
+import {codeTokensForDocument} from './codeTokenCarry';
 import './codeTokenColors.css';
 
 const NONE:CodeToken[]=[];
@@ -11,6 +12,8 @@ export function useCodeTokenColors(language:CodeLanguage,source:string,documentK
  const [local,setLocal]=useState<{key:typeof key;tokens:CodeToken[]}>();
  const [server,setServer]=useState<{key:typeof key;session:EditorSession;tokens:CodeToken[]}>();
  const role=session?.role;
+ const current=useRef({key,session});
+ current.current={key,session};
  useEffect(()=>{
   if(language==='plaintext'||text.length>MAX_CODE_COLOR_CHARS)return;
   const idle=window.setTimeout(()=>{try{setLocal({key,tokens:syntaxCodeTokens(language,text)});}catch{setLocal({key,tokens:NONE});}},65);
@@ -21,18 +24,18 @@ export function useCodeTokenColors(language:CodeLanguage,source:string,documentK
   const controller=new AbortController();
   let active=true;
   const timer=window.setTimeout(async ()=>{
-   if(!active||session.role!=='writer')return;
+   if(!active||current.current.key!==key||current.current.session!==session||session.role!=='writer')return;
    try{
     const payload:unknown=await session.ask(filename,source,0,'semanticTokens',undefined,controller.signal);
-    if(!active||controller.signal.aborted||session.role!=='writer')return;
+    if(!active||controller.signal.aborted||current.current.key!==key||current.current.session!==session||session.role!=='writer')return;
     const tokens=decodeSemanticCodeTokens(payload,text);
     if(tokens)setServer({key,session,tokens});
    }catch{/* grammar coloring remains available */}
   },750);
   return()=>{active=false;window.clearTimeout(timer);controller.abort();};
  },[key,session,filename,source,language,text,role]);
- return useMemo(()=>mergeCodeTokens(local?.key===key?local.tokens:NONE,
-  role==='writer'&&server&&server.key===key&&server.session===session?server.tokens:NONE),
+ return useMemo(()=>mergeCodeTokens(codeTokensForDocument(local,key),
+  role==='writer'&&server&&server.session===session?codeTokensForDocument(server,key):NONE),
  [key,local,server,session,role]);
 }
 type Scheme='dark'|'light';

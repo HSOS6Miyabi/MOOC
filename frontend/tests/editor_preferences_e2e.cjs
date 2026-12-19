@@ -63,6 +63,8 @@ async function runCase(browser,base,width,artifacts){
   const font=dialog.getByRole('combobox',{name:'字体',exact:true});
   const size=dialog.getByRole('combobox',{name:'字体大小',exact:true});
   const theme=dialog.getByRole('combobox',{name:'配色风格',exact:true});
+  const siteTheme=dialog.getByRole('combobox',{name:'全站主题',exact:true});
+  assert.equal(await workspace.getByRole('combobox',{name:'编辑器主题',exact:true}).count(),0);
 
   await looks(page,mobile,'light',14,'ui-monospace');
   const target=await button.boundingBox();
@@ -78,6 +80,7 @@ async function runCase(browser,base,width,artifacts){
 
   await button.click();
   await dialog.waitFor();
+  assert.equal(await theme.locator('option[value=kenvix-dark]').textContent(),'深色');
   const bounds=await dialog.boundingBox(),screen=page.viewportSize();
   assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=screen.width&&bounds.y+bounds.height<=screen.height);
   assert.equal(await button.getAttribute('aria-expanded'),'true');
@@ -112,7 +115,7 @@ async function runCase(browser,base,width,artifacts){
   await dialog.waitFor();
   assert(await dialog.evaluate(el=>el.matches(':modal')));
   await theme.selectOption('light');
-  await page.evaluate(()=>window.__prefsSiteTheme('dark'));
+  await siteTheme.selectOption('dark');
   await looks(page,mobile,'light',21,'JetBrains Mono');
   assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'dark');
   if(artifacts)await page.screenshot({path:path.join(artifacts,`prefs-${width}-fullscreen.png`)});
@@ -129,6 +132,7 @@ async function runCase(browser,base,width,artifacts){
   assert.equal(await size.inputValue(),'21');
   assert.equal(await font.inputValue(),'jetbrains-mono');
   assert.equal(await theme.inputValue(),'light');
+  assert.equal(await siteTheme.inputValue(),'dark');
   await dialog.getByRole('button',{name:'恢复默认'}).click();
   await looks(page,mobile,'dark',14,'ui-monospace');
   assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),

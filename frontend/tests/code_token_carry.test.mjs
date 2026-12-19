@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {carryCodeTokens,codeTokensForDocument} from '../src/lib/codeTokenCarry.ts';
+
+const token=(from,to,role='variable',source='resolved')=>({from,to,role,source});
+const byText=(text,words)=>words.map((word,i)=>{
+ const from=text.indexOf(word);
+ assert(from>=0);
+ return token(from,from+word.length,i===0?'property':'field');
+});
+const describe=(text,tokens)=>tokens.map(t=>[text.slice(t.from,t.to),t.role,t.source]);
+
+test('carries unchanged tokens across typing, deletion and newline changes, in UTF-16 coordinates',()=>{
+ const previous='left 🧪 value  right';
+ const source=byText(previous,['left','value','right']);
+ for(const current of ['left 🧪 valXue  right','left 🧪 vlue  right']){
+  assert.deepEqual(describe(current,carryCodeTokens(source,previous,current)),
+   [['left','property','resolved'],['right','field','resolved']]);
+ }
+ for(const current of ['left 🧪 value \n right','left 🧪 value right']){
+  assert.deepEqual(describe(current,carryCodeTokens(source,previous,current)),describe(previous,source));
+ }
+ const next='left 🧪 value \n right';
+ const nextSnapshot=carryCodeTokens(source,previous,next);
+ assert.deepEqual(carryCodeTokens(nextSnapshot,next,previous),source,'undoing the newline yields the original ranges');
+ assert.strictEqual(carryCodeTokens(source,previous,previous),source,'exact text keeps the token identity');
+});
+
+test('never extends a decoration onto a newly joined token or uncertain lexical suffix',()=>{
+ const previous='left value box\nright';
+ const source=byText(previous,['left','value','box','right']);
+ const add=(marker)=>'left value '+marker+'box\nright';
+ for(const marker of ['/*','//','#','"',"'","\\"]) {
+  assert.deepEqual(describe(add(marker),carryCodeTokens(source,previous,add(marker))),
+   [['left','property','resolved'],['value','field','resolved']]);
+ }
+ const joined='left_value box\nright';
+ assert.deepEqual(describe(joined,carryCodeTokens(source,previous,joined)),
+  [['box','field','resolved'],['right','field','resolved']]);
+ const commented='left // value\nright';
+ const commentTokens=byText(commented,['left','right']);
+ const merged='left // value right';
+ assert.deepEqual(describe(merged,carryCodeTokens(commentTokens,commented,merged)),[['left','property','resolved']]);
+});
+
+test('carries only within the same live file and language and bounds large snapshots',()=>{
+ const key={language:'java',documentKey:'one',filename:'Counter.java',text:'value'};
+ const tokens=[token(0,5)];
+ const snapshot={key,tokens};
+ assert.strictEqual(codeTokensForDocument(snapshot,key),tokens);
+ for(const other of [{documentKey:'two'},{filename:'Other.java'},{language:'python'},{language:'plaintext'}]){
+  assert.deepEqual(codeTokensForDocument(snapshot,{...key,...other}),[]);
+ }
+ assert.deepEqual(codeTokensForDocument(snapshot,{...key,text:'a'.repeat(40_000)}),[]);
+});

@@ -2,13 +2,14 @@ import {useId,useRef,useState} from 'react';
 import {Settings} from 'lucide-react';
 import {DEFAULT_EDITOR_PREFERENCES,EDITOR_FONTS,EDITOR_THEMES,FONT_MAX,FONT_MIN,
  saveEditorPreferences,useEditorPreferences,type EditorPreferences} from '../lib/editorPreferences';
+import {setWorkspaceTheme,useWorkspaceTheme} from '../lib/workspaceTheme';
 import './editor-preferences.css';
 
 const sizes=Array.from({length:FONT_MAX-FONT_MIN+1},(_,i)=>FONT_MIN+i);
 
 export default function EditorPreferencesButton(){
  const id=useId(),trigger=useRef<HTMLButtonElement>(null),dialog=useRef<HTMLDialogElement>(null);
- const settings=useEditorPreferences();
+ const settings=useEditorPreferences(),workspaceTheme=useWorkspaceTheme();
  const [open,setOpen]=useState(false),[message,setMessage]=useState('');
  function inform(change:Partial<EditorPreferences>,reset=false){
   const saved=saveEditorPreferences(change);
@@ -23,7 +24,7 @@ export default function EditorPreferencesButton(){
   <dialog id={id} ref={dialog} className="editor-preferences-dialog" aria-labelledby={id+'-title'}
    aria-describedby={id+'-note'} onClose={()=>{setOpen(false);trigger.current?.focus({preventScroll:true});}}>
    <h2 id={id+'-title'}>编辑器设置</h2>
-   <p id={id+'-note'}>设置即时生效，仅保存在当前浏览器，不改变全站主题。</p>
+   <p id={id+'-note'}>字体和配色风格只影响编辑器。全站主题也可以在站点菜单中更改；设置保存在当前浏览器。</p>
    <div className="editor-preferences-fields">
     <label>字体
      <select value={settings.fontFamily} onChange={e=>inform({fontFamily:e.currentTarget.value as EditorPreferences['fontFamily']})}>
@@ -41,6 +42,15 @@ export default function EditorPreferencesButton(){
       {Object.entries(EDITOR_THEMES).map(([key,name])=><option key={key} value={key}>{name}</option>)}
      </select>
     </label>
+    <label>全站主题
+     <select value={workspaceTheme.mode} onChange={e=>{
+      const next=e.currentTarget.value;
+      if(next==='system'||next==='light'||next==='dark')setWorkspaceTheme(next);
+     }}>
+      <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+     </select>
+    </label>
+    <small>编辑器选了「跟随全站」时才会随全站主题切换。</small>
    </div>
    {message&&<p className="editor-preferences-status" role="status">{message}</p>}
    <div className="editor-preferences-actions">

@@ -2,6 +2,7 @@ import {HighlightStyle,syntaxHighlighting} from '@codemirror/language';
 import {Decoration,ViewPlugin,EditorView,type DecorationSet,type ViewUpdate} from '@codemirror/view';
 import {tags} from '@lezer/highlight';
 import {codeTokenClass,type CodeToken} from './codeTokenRoles';
+import {carryCodeTokens} from './codeTokenCarry';
 
 export type CodeColorSnapshot={text:string;tokens:CodeToken[]};
 export function mobileCodeColoring(read:()=>CodeColorSnapshot){
@@ -17,9 +18,9 @@ export function mobileCodeColoring(read:()=>CodeColorSnapshot){
   private refresh(view:EditorView){
    this.last=read();
    const {text,tokens}=this.last;
-   this.decorations=view.state.doc.toString()===text
-    ?Decoration.set(tokens.map(t=>Decoration.mark({class:codeTokenClass(t)}).range(t.from,t.to)))
-    :Decoration.none;
+   // The editor transaction commits before React publishes its next snapshot.
+   const visible=carryCodeTokens(tokens,text,view.state.doc.toString());
+   this.decorations=Decoration.set(visible.map(t=>Decoration.mark({class:codeTokenClass(t)}).range(t.from,t.to)));
   }
   private refreshSelection(view:EditorView){
    // CodeMirror's drawSelection hides native selection paint. Mark the visible

@@ -2,7 +2,6 @@ import {runtimes,type Language} from './programming';
 import {memo,useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {FileCode,Maximize2,Minimize2,MoreHorizontal,Plus,X} from 'lucide-react';
 import CodeEditor,{type CodeEditorProps} from './CodeEditor';
-import ThemeQuickSwitch from './ThemeQuickSwitch';
 import EditorPreferencesButton from './EditorPreferencesButton';
 import CodeHistoryControls from './CodeHistoryControls';
 import {historyWorkspaceLocked,type CodeHistoryConfig,type HistorySnapshot} from '../lib/codeHistory';
@@ -212,7 +211,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
   role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-label={focused?'代码编辑器全屏模式':undefined}
   onKeyDownCapture={e=>{
    if(!focused||e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
-      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,.theme-quick-switch select,[data-editor-preferences] dialog[open],[data-code-history] dialog[open]'))||hasEditorPopup(workspace.current))return;
+      (e.target instanceof Element&&e.target.closest('.java-name-prompt,.java-run-feedback,[data-editor-preferences] dialog[open],[data-code-history] dialog[open]'))||hasEditorPopup(workspace.current))return;
    // Monaco can consume even a bare Escape. Give the editor the complete key event
    // before exiting, but never exit for the same stroke that closes an open popup.
    const root=workspace.current;
@@ -241,8 +240,7 @@ export default memo(function JavaFileWorkspace({navigationView,history,historyDi
     {!localReadOnly&&file&&toolbarActions}
     {history&&<CodeHistoryControls config={history} value={{files,entrypoint:files.some(item=>item.name===history.reset.entrypoint)?history.reset.entrypoint:undefined}}
      apply={restoreFiles} validate={canRestore} disabled={groupReadOnly}/>}
-    {file&&<><ThemeQuickSwitch location="editor"/>
-    <EditorPreferencesButton/>
+    {file&&<><EditorPreferencesButton/>
     <button type="button" className="secondary java-focus-toggle" onClick={toggleFocus}
      aria-label={focused?'退出全屏':'全屏编辑'} title={focused?'退出全屏':'全屏编辑'} aria-pressed={focused}>
      {focused?<Minimize2 size={18} aria-hidden="true"/>:<Maximize2 size={18} aria-hidden="true"/>}

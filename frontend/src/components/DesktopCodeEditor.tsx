@@ -78,7 +78,7 @@ for(const lang of ['python','java','kotlin']){
 (globalThis as typeof globalThis&{MonacoEnvironment?:{getWorker:()=>Worker}}).MonacoEnvironment={getWorker:()=>new EditorWorker()};
 
 const codeEditorThemes={
- light:{base:'vs',background:'#ffffff',text:'#1c2430',line:'#f1f4f8',selection:'#dce9f8',inactive:'#e7edf4',keyword:'53308d',string:'882620',literal:'325722',comment:'395943',doc:'235b4a',operator:'283746',popup:'#f5f8fc',popupText:'#1c2430',active:'#dce9f8',border:'#bcc8d4',match:'#144e85',gutter:'#f6f8fc',lineNumber:'#56636f',activeNumber:'#334c64',indent:'#dae0e7',activeIndent:'#a7b4c3',cursor:'#24384d',folding:'#dee5ed',warning:'#72570e',warningBg:'#f6edd1',duplicate:'#f6ebdb'},
+ light:{base:'vs',background:'#ffffff',text:'#1c2430',line:'#f1f4f8',selection:'#dce9f8',inactive:'#e7edf4',keyword:'5b21b6',string:'166534',literal:'9b3617',comment:'48566a',doc:'286052',operator:'273341',popup:'#f5f8fc',popupText:'#1c2430',active:'#dce9f8',border:'#bcc8d4',match:'#144e85',gutter:'#f6f8fc',lineNumber:'#56636f',activeNumber:'#334c64',indent:'#dae0e7',activeIndent:'#a7b4c3',cursor:'#24384d',folding:'#dee5ed',warning:'#72570e',warningBg:'#f6edd1',duplicate:'#f6ebdb'},
  dark:{base:'vs-dark',background:'#262626',text:'#a9b7c6',line:'#323232',selection:'#214283',inactive:'#4c4f56',keyword:'cc7832',string:'6a8759',literal:'6897bb',comment:'808080',doc:'8ab49f',operator:'e7e9eb',popup:'#46484a',popupText:'#e5eaf0',active:'#214283',border:'#66686b',match:'#90d2fd',gutter:'#313335',lineNumber:'#606366',activeNumber:'#a9b7c6',indent:'#373737',activeIndent:'#505050',cursor:'#bbbbbb',folding:'#2b2f32',warning:'#be9117',warningBg:'#4b4835',duplicate:'#4c432e'},
 } as const;
 for(const scheme of ['light','dark'] as const){

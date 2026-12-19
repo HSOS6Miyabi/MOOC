@@ -6,40 +6,40 @@
   --sc-selection: #dce9f8;
   --sc-inactive-selection: #e7edf4;
   --sc-text: #1c2430;
-  --sc-keyword: #53308d;
-  --sc-string: #882620;
-  --sc-literal: #325722;
-  --sc-comment: #395943;
-  --sc-doc-comment: #235b4a;
-  --sc-operator: #283746;
-  --sc-label: #635013;
+  --sc-keyword: #5b21b6;
+  --sc-string: #166534;
+  --sc-literal: #9b3617;
+  --sc-comment: #48566a;
+  --sc-doc-comment: #286052;
+  --sc-operator: #273341;
+  --sc-label: #69500d;
   --sc-label-bg: #f1ecd7;
-  --sc-entity: #69446a;
-  --sc-predefined: #126366;
-  --sc-namespace: #5c475e;
-  --sc-global-variable: #784328;
+  --sc-entity: #6e4b76;
+  --sc-predefined: #006064;
+  --sc-namespace: #5d4e68;
+  --sc-global-variable: #855033;
   --sc-class: #006b57;
-  --sc-interface: #673696;
-  --sc-enum: #903d0d;
-  --sc-record: #3e4f75;
-  --sc-type: #006480;
-  --sc-type-alias: #255c73;
-  --sc-primitive: #0051a1;
+  --sc-interface: #3a427e;
+  --sc-enum: #9e4208;
+  --sc-record: #304984;
+  --sc-type: #005876;
+  --sc-type-alias: #306272;
+  --sc-primitive: #0052a3;
   --sc-type-parameter: #565716;
-  --sc-annotation: #88323e;
-  --sc-function: #755415;
-  --sc-method: #8d255e;
-  --sc-static-method: #562196;
-  --sc-function-call: #185477;
-  --sc-method-call: #13598a;
-  --sc-constructor: #493a6a;
-  --sc-variable: #1b32a2;
-  --sc-parameter: #075984;
-  --sc-named-parameter: #74416d;
-  --sc-field: #1c6240;
-  --sc-property: #765606;
-  --sc-constant: #9b3427;
-  --sc-overloaded-operator: #8c155e;
+  --sc-annotation: #9a2c48;
+  --sc-function: #745019;
+  --sc-method: #8f2c63;
+  --sc-static-method: #612269;
+  --sc-function-call: #005b7c;
+  --sc-method-call: #184e9c;
+  --sc-constructor: #653581;
+  --sc-variable: #273c82;
+  --sc-parameter: #20604a;
+  --sc-named-parameter: #783d70;
+  --sc-field: #623a83;
+  --sc-property: #79540f;
+  --sc-constant: #9b3447;
+  --sc-overloaded-operator: #a01b57;
   --sc-gutter: #f6f8fc;
   --sc-line-number: #56636f;
   --sc-active-line-number: #334c64;
@@ -155,11 +155,12 @@
 .sc-code-palette .sc-code-entity { color: var(--sc-entity) !important; font-style: italic; }
 .sc-code-palette .sc-code-predefined { color: var(--sc-predefined) !important; }
 .sc-code-palette .sc-code-overloaded-operator { color: var(--sc-overloaded-operator) !important; font-weight: 600; }
-.sc-code-palette[data-code-scheme="dark"] .sc-code-declaration:is(.sc-code-function,.sc-code-method,.sc-code-static-method),
-.sc-code-palette[data-code-scheme="dark"] :is(.sc-code-constant,.sc-code-static-field,.sc-code-record) { font-style: italic; }
-.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] .sc-code-declaration:is(.sc-code-function,.sc-code-method) { font-style: normal; }
-.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] .sc-code-function.sc-code-reference { font-style: italic; }
-.sc-code-palette[data-code-scheme="dark"][data-code-language="kotlin"] .sc-code-type-parameter { font-weight: 700; }
+/* Kenvix token typography is identical in both schemes; only the palette changes. */
+.sc-code-palette[data-code-scheme] .sc-code-declaration:is(.sc-code-function,.sc-code-method,.sc-code-static-method),
+.sc-code-palette[data-code-scheme] :is(.sc-code-constant,.sc-code-static-field,.sc-code-record) { font-style: italic; }
+.sc-code-palette[data-code-scheme][data-code-language="kotlin"] .sc-code-declaration:is(.sc-code-function,.sc-code-method) { font-style: normal; }
+.sc-code-palette[data-code-scheme][data-code-language="kotlin"] .sc-code-function.sc-code-reference { font-style: italic; }
+.sc-code-palette[data-code-scheme][data-code-language="kotlin"] .sc-code-type-parameter { font-weight: 700; }
 .sc-code-palette .sc-code-lambda-delimiter { color: var(--sc-operator) !important; background-color: var(--sc-lambda-bg); font-weight: 700; }
 .sc-code-palette .sc-code-smart-constant { background-color: var(--sc-smart-bg); font-style: italic; }
 .sc-code-palette .sc-code-reassigned-parameter { text-decoration: underline var(--sc-effect); }

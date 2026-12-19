@@ -16,7 +16,7 @@ const out=process.env.SC_COLOR_OUTPUT||fs.mkdtempSync(path.join(os.tmpdir(),'sc-
 const ratioMin=4.5;
 async function run(){
  const b=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
- const receipts=[],compiler=[];
+ const receipts=[],compiler=[],lightTypography=new Map();
  try{
   for(const [language,wanted] of Object.entries(EXPECT)){
    for(const profile of ['desktop','mobile']){
@@ -41,7 +41,11 @@ async function run(){
        while(node=walker.nextNode())if(node.textContent.trim())return node.parentElement;
        return t;
       };
-      const roles=[...e.querySelectorAll('.sc-code-token')].map(t=>({role:[...t.classList].find(c=>c.startsWith('sc-code-')&&!['sc-code-token','sc-code-syntax','sc-code-resolved'].includes(c)),text:t.textContent.trim(),rgb:getComputedStyle(leaf(t)).color,font:getComputedStyle(leaf(t)).fontStyle,effects:[...t.classList]}));
+      const roles=[...e.querySelectorAll('.sc-code-token')].map(t=>{
+       const style=getComputedStyle(leaf(t));
+       return {role:[...t.classList].find(c=>c.startsWith('sc-code-')&&!['sc-code-token','sc-code-syntax','sc-code-resolved'].includes(c)),text:t.textContent.trim(),rgb:style.color,font:style.fontStyle,effects:[...t.classList],
+        metrics:[style.fontFamily,style.fontSize,style.fontWeight,style.fontStyle,style.letterSpacing,style.lineHeight]};
+      });
       const lum=s=>{
        const nums=s.startsWith('#')?s.slice(1).match(/../g).map(x=>parseInt(x,16)):s.match(/[\d.]+/g).slice(0,3).map(Number);
        return nums.map(x=>x/255).map((x,i)=>(x<=.04045?x/12.92:((x+.055)/1.055)**2.4)*[.2126,.7152,.0722][i]).reduce((a,b)=>a+b,0);
@@ -52,6 +56,12 @@ async function run(){
        normalMin:Math.min(...roles.map(r=>ratio(r.rgb,backgrounds[0]))),currentMin:Math.min(...roles.map(r=>ratio(r.rgb,backgrounds[1])))};
      });
      assert.equal(colors.scheme,scheme);
+     const typographyKey=language+'-'+profile;
+     const roleTypography=Object.entries(wanted).map(([role,symbol])=>[
+      role,colors.roles.find(t=>t.role==='sc-code-'+role&&t.text===symbol).metrics,
+     ]);
+     if(scheme==='light')lightTypography.set(typographyKey,roleTypography);
+     else assert.deepEqual(roleTypography,lightTypography.get(typographyKey),typographyKey+' glyph geometry/style must not depend on the palette');
      if(scheme==='light')assert(colors.min>=ratioMin,JSON.stringify({language,profile,scheme,min:colors.min}));
      const distinct=new Set(Object.keys(wanted).map(role=>colors.roles.find(t=>t.role==='sc-code-'+role&&t.text===wanted[role]).rgb));
      if(scheme==='light')assert.equal(distinct.size,Object.keys(wanted).length,'expected distinct visible role colors in light theme');
@@ -118,9 +128,22 @@ async function run(){
      }
      await page.screenshot({path:path.join(out,stem+'-selected.png'),animations:'disabled'});
      await page.keyboard.press('ArrowRight');
+     // Monaco virtualizes its lines. Bring the sampled class back into view
+     // after collapse moves the caret to the end of the selected document.
+     await page.keyboard.press('Control+Home');
      const unselected=engine.locator('.sc-code-class').filter({hasText:'Counter'}).first();
-     assert.equal(await unselected.evaluate(n=>getComputedStyle(n.querySelector('span:last-child')??n).color),
-      colors.roles.find(t=>t.role==='sc-code-class'&&t.text==='Counter').rgb,'temporary foreground disappears when the selection collapses');
+     await unselected.waitFor({state:'visible'});
+     const originalColor=colors.roles.find(t=>t.role==='sc-code-class'&&t.text==='Counter').rgb;
+     await page.waitForFunction(expected=>{
+      const token=[...document.querySelectorAll('.sc-code-class')].find(n=>n.textContent.trim()==='Counter'&&n.getClientRects().length);
+      if(!token)return false;
+      const walker=document.createTreeWalker(token,NodeFilter.SHOW_TEXT);
+      let node;
+      while(node=walker.nextNode()){
+       if(node.textContent.trim())return getComputedStyle(node.parentElement).color===expected;
+      }
+      return false;
+     },originalColor,{timeout:5000}); // Temporary selection foreground must really be gone.
      assert.deepEqual(errors,[]);
      receipts.push({language,profile,scheme,min:Number((scheme==='light'?colors.min:Math.min(colors.normalMin,colors.currentMin,selectedContrast)).toFixed(2)),
       normalMin:Number(colors.normalMin.toFixed(2)),currentMin:Number(colors.currentMin.toFixed(2)),roleCount:distinct.size,selectedBg,selectedFg,selectedContrast});

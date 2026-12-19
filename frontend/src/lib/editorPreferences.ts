@@ -8,7 +8,7 @@ export const EDITOR_FONTS={
  consolas:{label:'Consolas',css:'Consolas, '+SYSTEM},
  'cascadia-code':{label:'Cascadia Code',css:'"Cascadia Code", '+SYSTEM},
 } as const;
-export const EDITOR_THEMES={site:'跟随全站', 'kenvix-dark':'IDEA Kenvix 深色',light:'浅色'} as const;
+export const EDITOR_THEMES={site:'跟随全站', 'kenvix-dark':'深色',light:'浅色'} as const;
 export type EditorThemeMode=keyof typeof EDITOR_THEMES;
 export type EditorPreferences={fontFamily:keyof typeof EDITOR_FONTS;fontSize:number;theme:EditorThemeMode};
 export const FONT_MIN=12,FONT_MAX=24;

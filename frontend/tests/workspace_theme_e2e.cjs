@@ -48,9 +48,9 @@ function routes(page,base,{exam=false,signedIn=true}={}){
  });
 }
 
-function themeInput(page,where,mobile){
- const scope=where==='editor'?'.java-files-toolbar':mobile?'.mobile-topbar':'#workspace-navigation';
- return page.locator(scope).getByRole('combobox',{name:where==='editor'?'编辑器主题':'全站主题',exact:true});
+function themeInput(page,mobile){
+ const scope=mobile?'.mobile-topbar':'#workspace-navigation';
+ return page.locator(scope).getByRole('combobox',{name:'全站主题',exact:true});
 }
 async function checkTheme(page,mode,resolved,{workspace=true}={}){
  await page.waitForFunction(({mode,resolved,workspace})=>{
@@ -102,7 +102,7 @@ async function regular(browser,base,mobile,artifacts){
  try{
   await routes(page,base);await rememberStyle(page,true);
   await page.goto(base);
-  const themes=themeInput(page,'global',mobile);
+  const themes=themeInput(page,mobile);
   await themes.waitFor();
   await checkTheme(page,'system','light');
   await page.emulateMedia({colorScheme:'dark'});
@@ -177,26 +177,50 @@ async function coding(browser,base,mobile,artifacts){
    });
   });
   await page.goto(base);await page.getByRole('button',{name:'进入考试',exact:true}).click();
-  const global=themeInput(page,'global',mobile),local=themeInput(page,'editor',mobile);
+  const global=themeInput(page,mobile);
   const ws=page.locator('.java-file-workspace'),toolbar=ws.locator('.java-files-toolbar');
   const editor=ws.locator(mobile?'.cm-editor':'.desktop-code-editor');
   const input=editor.locator(mobile?'.cm-content':'textarea.inputarea');
+  const gear=toolbar.getByRole('button',{name:'编辑器设置',exact:true});
+  const preferences=ws.getByRole('dialog',{name:'编辑器设置',exact:true});
+  const local=preferences.getByRole('combobox',{name:'配色风格',exact:true});
+  const siteSettings=preferences.getByRole('combobox',{name:'全站主题',exact:true});
+  const palette=ws.locator('.sc-code-palette');
+  const waitEditorScheme=scheme=>palette.and(page.locator('[data-code-scheme="'+scheme+'"]')).waitFor();
+  async function setEditorScheme(value,scheme){
+   await gear.click();
+   await preferences.waitFor();
+   assert.equal(await siteSettings.inputValue(),await page.evaluate(()=>document.documentElement.dataset.themeMode));
+   assert.equal(await local.locator('option[value=kenvix-dark]').textContent(),'深色');
+   await local.selectOption(value);
+   await waitEditorScheme(scheme);
+   await preferences.getByRole('button',{name:'完成',exact:true}).click();
+   await preferences.waitFor({state:'hidden'});
+  }
   await input.waitFor({state:'attached'});
-  await local.scrollIntoViewIfNeeded();
-  const themeLabel=toolbar.locator('[data-theme-switch=editor] .theme-switch-text');
+  await gear.scrollIntoViewIfNeeded();
+  assert.equal(await toolbar.getByRole('combobox',{name:'编辑器主题',exact:true}).count(),0,'one editor-theme entry, under its settings');
+  const themeLabel=gear.locator('.java-toolbar-button-text');
   assert.equal(await themeLabel.isVisible(),!mobile,'narrow layouts prefer an icon, wide desktop can display a label');
-  assert(await toolbar.locator('[data-theme-switch=editor] svg').isVisible());
+  assert(await gear.locator('svg').isVisible());
   if(!mobile){
    await toolbar.evaluate(el=>el.style.maxWidth='480px');
    await themeLabel.waitFor({state:'hidden'});
-   const narrow=await local.boundingBox();
+   const narrow=await gear.boundingBox();
    assert(narrow.width>=44&&narrow.height>=44,'editor in a narrow desktop container keeps its tap target');
    await toolbar.evaluate(el=>el.style.removeProperty('max-width'));
    await themeLabel.waitFor({state:'visible'});
   }
-  await global.selectOption('dark');await checkTheme(page,'dark','dark');assert.equal(await local.inputValue(),'dark');
+  await global.selectOption('dark');await checkTheme(page,'dark','dark');await waitEditorScheme('dark');
   const c=await contrast(page,['.workspace #sc-question-0 .panel','.workspace #sc-question-0 textarea']);
-  await local.selectOption('light');await checkTheme(page,'light','light');assert.equal(await global.inputValue(),'light');
+  await setEditorScheme('light','light');await checkTheme(page,'dark','dark');
+  assert.equal(await global.inputValue(),'dark','local settings do not recolor the site');
+  await gear.click();await preferences.waitFor();
+  await siteSettings.selectOption('light');await checkTheme(page,'light','light');
+  assert.equal(await local.inputValue(),'light');
+  await preferences.getByRole('button',{name:'完成',exact:true}).click();
+  await preferences.waitFor({state:'hidden'});
+  assert.equal(await global.inputValue(),'light','site theme moved into settings shares the original preference');
   await input.focus();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowDown');await page.keyboard.press('End');
   await page.keyboard.type(' //cursor_probe');
   const line=editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'cursor_probe'});
@@ -204,7 +228,7 @@ async function coding(browser,base,mobile,artifacts){
   await editor.evaluate(node=>window.themeEditorBefore=node);
   const full=toolbar.getByRole('button',{name:'全屏编辑',exact:true});
   const measures=async()=>{
-   const {x,y,width:w,height:h}=await local.boundingBox();
+   const {x,y,width:w,height:h}=await gear.boundingBox();
    assert(x>=0&&x+w<=width+1&&y>=0&&h>=44&&w>=44,JSON.stringify({x,y,w,h}));
    const shape=await toolbar.evaluate(bar=>{
     const tabs=bar.querySelector('.code-tabs');
@@ -214,13 +238,17 @@ async function coding(browser,base,mobile,artifacts){
    assert(shape.page<=shape.viewport+1&&shape.bar<=shape.viewport+1,JSON.stringify(shape));
    if(mobile){
     assert(shape.visibleTabs>0&&shape.totalTabs>shape.visibleTabs&&['scroll','auto'].includes(shape.scrollX),JSON.stringify(shape));
-    for(const name of ['new','focus']){const btn=toolbar.locator(name==='new'?'.java-new-file':'.java-focus-toggle');const b=await btn.boundingBox();
+    for(const name of ['new','focus']){
+      const btn=toolbar.locator(name==='new'?'.java-new-file':'.java-focus-toggle');
+      // Add is intentionally the final tab in the horizontal file strip.
+      if(name==='new')await btn.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'nearest'}));
+      const b=await btn.boundingBox();
      assert(b.x>=0&&b.x+b.width<=width+1&&b.height>=44&&b.width>=44,JSON.stringify(b));}
    }
   };
   await measures();await full.click();
   await toolbar.getByRole('button',{name:'退出全屏',exact:true}).waitFor();
-  await local.selectOption('dark');await checkTheme(page,'dark','dark');
+  await setEditorScheme('kenvix-dark','dark');await checkTheme(page,'light','light');
   assert(await editor.evaluate(node=>node===window.themeEditorBefore));
   assert(await line.isVisible());
   await measures();
@@ -228,13 +256,13 @@ async function coding(browser,base,mobile,artifacts){
   await input.focus();await page.keyboard.type('_preserved');
   await editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'cursor_probe_preserved'}).waitFor();
   await toolbar.getByRole('button',{name:'退出全屏',exact:true}).click();
-  assert.equal(await global.inputValue(),'dark');
+  assert.equal(await global.inputValue(),'light');
   assert(await editor.evaluate(node=>node===window.themeEditorBefore));
   for(let i=0;i<16&&!files.get('Main.java').includes('cursor_probe_preserved');i++)await page.waitForTimeout(60);
   assert.equal(sockets,1,'theme must keep the original LSP socket');
   assert(files.get('Main.java').includes('cursor_probe_preserved'),'draft text and caret survived both changes and full-screen');
   assert.deepEqual(errors,[]);
-  console.log('PASS linked editor/fullscreen/320 boundary/draft-caret/socket',width,JSON.stringify(c));
+  console.log('PASS editor settings separate from site/fullscreen/320 boundary/draft-caret/socket',width,JSON.stringify(c));
  }finally{await context.close();}
 }
 
