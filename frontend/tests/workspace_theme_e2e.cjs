@@ -245,14 +245,18 @@ async function coding(browser,base,mobile,artifacts){
   const input=editor.locator(mobile?'.cm-content':'textarea.inputarea');
   const gear=toolbar.getByRole('button',{name:'编辑器设置',exact:true});
   const preferences=ws.getByRole('dialog',{name:'编辑器设置',exact:true});
-  const local=preferences.getByRole('combobox',{name:'配色风格',exact:true});
+  const local=preferences.getByRole('combobox',{name:'编辑器配色',exact:true});
   const siteSettings=preferences.getByRole('combobox',{name:'全站主题',exact:true});
   const palette=ws.locator('.sc-code-palette');
   const waitEditorScheme=scheme=>palette.and(page.locator('[data-code-scheme="'+scheme+'"]')).waitFor();
+  async function checkEditorThemeChoices(){
+   assert.equal(await siteSettings.count(),0,'the editor settings cannot change the site theme');
+   assert.deepEqual(await local.locator('option').allTextContents(),['跟随全站','深色','浅色']);
+  }
   async function setEditorScheme(value,scheme){
    await gear.click();
    await preferences.waitFor();
-   assert.equal(await siteSettings.inputValue(),await page.evaluate(()=>document.documentElement.dataset.themeMode));
+   await checkEditorThemeChoices();
    assert.equal(await local.locator('option[value=kenvix-dark]').textContent(),'深色');
    await local.selectOption(value);
    await waitEditorScheme(scheme);
@@ -277,12 +281,13 @@ async function coding(browser,base,mobile,artifacts){
   const c=await contrast(page,['.workspace #sc-question-0 .panel','.workspace #sc-question-0 textarea']);
   await setEditorScheme('light','light');await checkTheme(page,'dark','dark');
   assert.equal(await controlMode(global),'dark','local settings do not recolor the site');
+  await setThemeControl(page,global,'light');await checkTheme(page,'light','light');
+  assert.equal(await controlMode(global),'light','the original site theme control remains available');
   await gear.click();await preferences.waitFor();
-  await siteSettings.selectOption('light');await checkTheme(page,'light','light');
-  assert.equal(await local.inputValue(),'light');
+  await checkEditorThemeChoices();
+  assert.equal(await local.inputValue(),'light','the site control did not change the explicit editor preference');
   await preferences.getByRole('button',{name:'完成',exact:true}).click();
   await preferences.waitFor({state:'hidden'});
-  assert.equal(await controlMode(global),'light','site theme moved into settings shares the original preference');
   await input.focus();await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowDown');await page.keyboard.press('End');
   await page.keyboard.type(' //cursor_probe');
   const line=editor.locator(mobile?'.cm-line':'.view-line').filter({hasText:'cursor_probe'});

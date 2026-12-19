@@ -71,15 +71,20 @@ async function runCase(browser,base,width,artifacts){
     await page.keyboard.press('Enter');
    }
    await help.getByText('查看参数与重载',{exact:true}).waitFor();
-   assert.match(await help.innerText(),/考试会拦截 Ctrl \+ P/);
+   assert.match(await help.innerText(),/macOS 也可用 ⌘ \+ P/);
+   assert.match(await help.innerText(),/语言服务可用、光标位于函数调用内时显示/);
    assert.match(await help.innerText(),/macOS 的 Monaco/);
   }
   async function setSize(next){
    await size.fill(String(next));
    await size.press('Enter');
   }
-  const theme=dialog.getByRole('combobox',{name:'配色风格',exact:true});
+  const theme=dialog.getByRole('combobox',{name:'编辑器配色',exact:true});
   const siteTheme=dialog.getByRole('combobox',{name:'全站主题',exact:true});
+  async function checkThemeChoices(){
+   assert.equal(await siteTheme.count(),0,'global theme no longer has a control inside editor settings');
+   assert.deepEqual(await theme.locator('option').allTextContents(),['跟随全站','深色','浅色']);
+  }
   assert.equal(await workspace.getByRole('combobox',{name:'编辑器主题',exact:true}).count(),0);
 
   await looks(page,mobile,'light',14,'ui-monospace');
@@ -96,6 +101,7 @@ async function runCase(browser,base,width,artifacts){
 
   await button.click();
   await dialog.waitFor();
+  await checkThemeChoices();
   assert.equal(await theme.locator('option[value=kenvix-dark]').textContent(),'深色');
   const bounds=await dialog.boundingBox(),screen=page.viewportSize();
   assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=screen.width&&bounds.y+bounds.height<=screen.height);
@@ -164,12 +170,15 @@ async function runCase(browser,base,width,artifacts){
   await page.waitForFunction(async m=>!(await window.__prefsEngine(m))[2].includes('local_pref_probe'),mobile);
   assert(opens===1&&updates>0);
 
+  // This component-only fixture has no site navigation. The workspace fixture tests
+  // the real footer/topbar theme control; here establish a separate global state.
+  await page.evaluate(()=>window.__prefsSiteTheme('dark'));
   await workspace.getByRole('button',{name:'全屏编辑'}).click();
   await button.click();
   await dialog.waitFor();
   assert(await dialog.evaluate(el=>el.matches(':modal')));
+  await checkThemeChoices();
   await theme.selectOption('light');
-  await siteTheme.selectOption('dark');
   await openShortcuts();
   await looks(page,mobile,'light',36,'JetBrains Mono');
   assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'dark');
@@ -188,7 +197,8 @@ async function runCase(browser,base,width,artifacts){
   assert.equal(await slider.inputValue(),'36');
   assert.equal(await font.inputValue(),'jetbrains-mono');
   assert.equal(await theme.inputValue(),'light');
-  assert.equal(await siteTheme.inputValue(),'dark');
+  await checkThemeChoices();
+  assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),'dark');
   await dialog.getByRole('button',{name:'恢复默认'}).click();
   await looks(page,mobile,'dark',14,'ui-monospace');
   assert.deepEqual(await page.evaluate(name=>JSON.parse(localStorage.getItem(name)),key),
