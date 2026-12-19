@@ -1,0 +1,82 @@
+.sc-code-palette {
+  --sc-bg: #ffffff;
+  --sc-line: #eef4fa;
+  --sc-selection: #d5e6f9;
+  --sc-text: #1c2430;
+  --sc-keyword: #243c92;
+  --sc-string: #922019;
+  --sc-literal: #365c27;
+  --sc-comment: #366640;
+  --sc-class: #006b57;
+  --sc-interface: #673696;
+  --sc-enum: #9d400b; --sc-record: #3e4f75;
+  --sc-type: #006480;
+  --sc-type-parameter: #565716;
+  --sc-annotation: #88323e;
+  --sc-namespace: #5c475e;
+  --sc-function: #755415;
+  --sc-method: #8d255e;
+  --sc-static-method: #562196;
+  --sc-constructor: #493a6a;
+  --sc-variable: #1b32a2;
+  --sc-parameter: #075984;
+  --sc-field: #1c6240;
+  --sc-property: #765606;
+  --sc-constant: #9b3427;
+  --sc-overloaded-operator: #8c155e;
+}
+.sc-code-palette[data-code-scheme="dark"] {
+  --sc-bg: #1e1e1e;
+  --sc-line: #282a30;
+  --sc-selection: #344a62;
+  --sc-text: #eceff5;
+  --sc-keyword: #a4c5ff;
+  --sc-string: #f2b89e;
+  --sc-literal: #c4dfa0;
+  --sc-comment: #a6cd92;
+  --sc-class: #68d2ba;
+  --sc-interface: #d4b9ff;
+  --sc-enum: #ffc998; --sc-record: #a5c8f5;
+  --sc-type: #78cef6;
+  --sc-type-parameter: #e3d698;
+  --sc-annotation: #f6a9be;
+  --sc-namespace: #b9b9e3;
+  --sc-function: #e3dfa4;
+  --sc-method: #edcdb3;
+  --sc-static-method: #e1b5f8;
+  --sc-constructor: #b6e2d0;
+  --sc-variable: #a5d9ff;
+  --sc-parameter: #a3d5c4;
+  --sc-field: #c8e1a6;
+  --sc-property: #f6b2d2;
+  --sc-constant: #ffc194;
+  --sc-overloaded-operator: #f799dc;
+}
+.sc-code-palette .sc-code-class { color: var(--sc-class) !important; }
+.sc-code-palette .sc-code-interface { color: var(--sc-interface) !important; }
+.sc-code-palette .sc-code-enum { color: var(--sc-enum) !important; }
+.sc-code-palette .sc-code-record { color: var(--sc-record) !important; }
+.sc-code-palette .sc-code-type { color: var(--sc-type) !important; }
+.sc-code-palette .sc-code-type-parameter { color: var(--sc-type-parameter) !important; }
+.sc-code-palette .sc-code-annotation { color: var(--sc-annotation) !important; }
+.sc-code-palette .sc-code-namespace { color: var(--sc-namespace) !important; }
+.sc-code-palette .sc-code-function { color: var(--sc-function) !important; }
+.sc-code-palette .sc-code-method { color: var(--sc-method) !important; }
+.sc-code-palette .sc-code-static-method { color: var(--sc-static-method) !important; }
+.sc-code-palette .sc-code-constructor { color: var(--sc-constructor) !important; }
+.sc-code-palette .sc-code-variable { color: var(--sc-variable) !important; }
+.sc-code-palette .sc-code-parameter { color: var(--sc-parameter) !important; }
+.sc-code-palette .sc-code-field { color: var(--sc-field) !important; }
+.sc-code-palette .sc-code-property { color: var(--sc-property) !important; }
+.sc-code-palette .sc-code-constant { color: var(--sc-constant) !important; }
+.sc-code-palette .sc-code-overloaded-operator { color: var(--sc-overloaded-operator) !important; }
+/* CodeMirror can nest grammar-token spans inside range decorations. A rule on
+   only the decoration parent would pass DOM checks while still painting text
+   with the inner lexical foreground. */
+.sc-code-palette .cm-editor .sc-code-token span { color: inherit !important; }
+.sc-code-palette .cm-editor { background:var(--sc-bg); color:var(--sc-text); }
+.sc-code-palette .cm-activeLine { background:var(--sc-line) !important; }
+.sc-code-palette .cm-editor .cm-selectionBackground,
+.sc-code-palette .cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground,
+.sc-code-palette .monaco-editor .selected-text { background-color:var(--sc-selection) !important; }
+.sc-code-palette .cm-content ::selection { background-color:var(--sc-selection); }

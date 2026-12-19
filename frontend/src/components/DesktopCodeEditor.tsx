@@ -19,6 +19,8 @@ import {StandaloneServices} from 'monaco-editor/esm/vs/editor/standalone/browser
 // @ts-expect-error the pinned ESM internals have no declarations
 import {IStorageService} from 'monaco-editor/esm/vs/platform/storage/common/storage';
 
+import {codeLineStarts,codeTokenClass,editorLf} from '../lib/codeTokenRoles';
+import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import type {EngineProps} from './CodeEditor';
@@ -74,6 +76,30 @@ for(const lang of ['python','java','kotlin']){
 }
 (globalThis as typeof globalThis&{MonacoEnvironment?:{getWorker:()=>Worker}}).MonacoEnvironment={getWorker:()=>new EditorWorker()};
 
+const codeEditorThemes={
+ light:{base:'vs',background:'#ffffff',text:'#1c2430',line:'#eef4fa',selection:'#d5e6f9',keyword:'243c92',string:'922019',literal:'365c27',comment:'366640',popup:'#f5f8fc',active:'#d5e6f9'},
+ dark:{base:'vs-dark',background:'#1e1e1e',text:'#eceff5',line:'#282a30',selection:'#344a62',keyword:'a4c5ff',string:'f2b89e',literal:'c4dfa0',comment:'a6cd92',popup:'#262a33',active:'#344a62'},
+} as const;
+for(const scheme of ['light','dark'] as const){
+ const t=codeEditorThemes[scheme];
+ monaco.editor.defineTheme('sc-code-'+scheme,{
+  base:t.base,inherit:true,
+  rules:[{token:'keyword',foreground:t.keyword},{token:'string',foreground:t.string},
+   {token:'comment',foreground:t.comment},{token:'number',foreground:t.literal}],
+  colors:{'editor.background':t.background,'editor.foreground':t.text,
+   'editor.lineHighlightBackground':t.line,'editor.lineHighlightBorder':t.line,
+   'editor.selectionBackground':t.selection,'editor.inactiveSelectionBackground':t.selection,
+   'editorSuggestWidget.background':t.popup,'editorSuggestWidget.foreground':t.text,
+   'editorSuggestWidget.selectedBackground':t.active,'editorSuggestWidget.selectedForeground':t.text,
+   'editorHoverWidget.background':t.popup,'editorHoverWidget.foreground':t.text},
+ });
+}
+function logicalPosition(starts:number[],offset:number){
+ let first=0,last=starts.length-1;
+ while(first<last){const mid=Math.ceil((first+last)/2);if(starts[mid]<=offset)first=mid;else last=mid-1;}
+ return {line:first+1,column:offset-starts[first]+1};
+}
+
 const MODEL_LIMIT=8;
 type ModelRecord={model:monaco.editor.ITextModel;view:monaco.editor.ICodeEditorViewState|null};
 
@@ -83,6 +109,9 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  const editor=useRef<monaco.editor.IStandaloneCodeEditor|null>(null);
  const models=useRef(new Map<string,ModelRecord>());
  const active=useRef<string|null>(null);
+ const colored=useRef<monaco.editor.IEditorDecorationsCollection|null>(null);
+ const scheme=useCodeColorScheme();
+ const tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
  const syncing=useRef(false);
  const latest=useRef({onChange,readOnly,documentKey});
  latest.current={onChange,readOnly,documentKey};
@@ -90,7 +119,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  useLayoutEffect(()=>{
   if(!host.current)return;
   const instance=monaco.editor.create(host.current,{
-   model:null,theme:'vs',automaticLayout:true,minimap:{enabled:false},fontSize:14,
+   model:null,theme:'sc-code-'+scheme,automaticLayout:true,minimap:{enabled:false},fontSize:14,
    scrollBeyondLastLine:false,tabSize:4,insertSpaces:true,wordWrap:'on',
    padding:{top:12,bottom:12},bracketPairColorization:{enabled:true},
    folding:true,renderLineHighlight:'line',largeFileOptimizations:true,contextmenu:false,
@@ -101,6 +130,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   const storage=StandaloneServices.get(IStorageService),profile=0,user=0;
   if(storage.get('expandSuggestionDocs',profile)===undefined)storage.store('expandSuggestionDocs',true,profile,user);
   editor.current=instance;
+  colored.current=instance.createDecorationsCollection();
   commands.current={
    focus:()=>instance.focus(),
    selection:()=>{const range=instance.getSelection();return range?instance.getModel()?.getValueInRange(range)??'':'';},
@@ -117,6 +147,7 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
   });
   return()=>{
    commands.current=null;listener.dispose();caret.dispose();
+   colored.current?.clear();colored.current=null;
    instance.dispose();
    for(const record of models.current.values())record.model.dispose();
    models.current.clear();
@@ -155,5 +186,17 @@ export default memo(function DesktopCodeEditor({positions,semantic,filename,comm
  },[documentKey,value,language,semantic,filename]);
  useLayoutEffect(()=>editor.current?.updateOptions({readOnly,ariaLabel:label}),[readOnly,label]);
 
- return <div ref={host} className="desktop-code-editor" style={{width:'100%',height}}/>;
+ useLayoutEffect(()=>{if(editor.current)monaco.editor.setTheme('sc-code-'+scheme);},[scheme]);
+ useLayoutEffect(()=>{
+  const model=editor.current?.getModel(),marks=colored.current;
+  if(!marks)return;
+  const text=editorLf(value);
+  if(!model||model.getValue(monaco.editor.EndOfLinePreference.LF)!==text){marks.clear();return;}
+  const starts=codeLineStarts(text);
+  marks.set(tokens.map(t=>{
+   const from=logicalPosition(starts,t.from),to=logicalPosition(starts,t.to);
+   return {range:new monaco.Range(from.line,from.column,to.line,to.column),options:{description:'sc-code-role',inlineClassName:codeTokenClass(t)}};
+  }));
+ },[tokens,value,documentKey]);
+ return <div ref={host} className="desktop-code-editor sc-code-palette" data-code-scheme={scheme} style={{width:'100%',height}}/>;
 });

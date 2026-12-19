@@ -15,6 +15,7 @@
     "@codemirror/language-data": "6.5.2",
     "@codemirror/legacy-modes": "6.5.5",
     "@codemirror/view": "6.44.2",
+    "@codincod/codemirror-lang-kotlin": "0.1.1",
     "@ffmpeg/core-mt": "0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@jsquash/avif": "2.1.1",

@@ -10,6 +10,9 @@ import {autocompletion,type CompletionContext} from '@codemirror/autocomplete';
 import {hoverTooltip} from '@codemirror/view';
 import {sourceCompletions} from './javaCompletions';
 import {parameterSpan,type EditorCompletion,type EditorSignatureHelp} from '../lib/editorHints';
+import {editorLf} from '../lib/codeTokenRoles';
+import {useCodeColorScheme,useCodeTokenColors} from '../lib/useCodeTokenColors';
+import {codeMirrorSyntaxColor,mobileCodeColoring,type CodeColorSnapshot} from '../lib/mobileCodeColoring';
 
 const completion=(lang:'java'|'python'|'kotlin')=>({
  autocomplete:({state,pos,explicit}:{state:EditorState;pos:number;explicit:boolean})=>{
@@ -31,9 +34,17 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
  const active=signature?.signatures[signature.activeSignature];
  const param=active&&signature?parameterSpan(active,signature.activeParameter):undefined;
  const paramDoc=active&&signature?active.parameters[signature.activeParameter]?.documentation:undefined;
+ const scheme=useCodeColorScheme(),tokens=useCodeTokenColors(language,value,documentKey,semantic,filename);
+ const colorSnapshot=useMemo(()=>({text:editorLf(value),tokens}),[value,tokens]);
+ const colorRef=useRef<CodeColorSnapshot>(colorSnapshot);
+ colorRef.current=colorSnapshot;
+ const colorPlugin=useMemo(()=>mobileCodeColoring(()=>colorRef.current),[]);
+ const currentView=useRef<EditorView|null>(null);
+ useLayoutEffect(()=>{currentView.current?.dispatch({});},[colorSnapshot]);
  const extensions=useMemo(()=>{
-  if(!semantic||!filename||language==='plaintext')return modes[language];
-  return [...modes[language],autocompletion({
+  const colors=language==='plaintext'?modes[language]:[...modes[language],codeMirrorSyntaxColor,colorPlugin];
+  if(!semantic||!filename||language==='plaintext')return colors;
+  return [...colors,autocompletion({
    positionInfo(_view,list,_option,_info,space){
     // A long API document usually cannot fit beside a completion list on a phone.
     // Keep it in the same widget, below or above the whole list, with independent scrolling.
@@ -59,9 +70,10 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    }
    const local=sourceCompletions(language,line.text,ctx.pos-line.from,ctx.explicit);return local?{from:line.from+local.from,to:line.from+local.to,options:local.options.map(i=>({label:i.label,type:i.kind}))}:null;
   }]}),hoverTooltip(async(view,pos)=>{const snapshot=view.state.doc,text=await semantic.ask(filename,snapshot.toString(),pos,'hover');return text&&snapshot===view.state.doc?{pos,create:()=>{const dom=document.createElement('div');dom.textContent=text;return {dom}}}:null;})]
- },[semantic,filename,language]);
- useLayoutEffect(()=>()=>{commands.current=null;},[commands]);
+ },[semantic,filename,language,colorPlugin]);
+ useLayoutEffect(()=>()=>{commands.current=null;currentView.current=null;},[commands]);
  const bind=useCallback((view:EditorView)=>{
+  currentView.current=view;
   if(positions&&filename&&positions.has(filename))view.dispatch({selection:{anchor:Math.min(view.state.doc.length,positions.get(filename)!)}});
   commands.current={
    focus:()=>view.focus(),
@@ -71,13 +83,13 @@ export default memo(function MobileCodeEditor({positions,semantic,filename,comma
    replace:text=>{if(!view.state.readOnly)view.dispatch({...view.state.replaceSelection(text),userEvent:'input.paste',scrollIntoView:true});}
   };
  },[commands,positions,filename]);
- return <div className={fitHeight===undefined?'mobile-code-editor-frame':'mobile-code-editor-frame is-fit'}
+ return <div className={fitHeight===undefined?'sc-code-palette mobile-code-editor-frame':'sc-code-palette mobile-code-editor-frame is-fit'} data-code-scheme={scheme}
   style={fitHeight===undefined?undefined:{height:fitHeight}} onKeyDown={e=>{
    if(e.key!=='Escape'||e.defaultPrevented||e.nativeEvent.isComposing||e.keyCode===229||
       !(e.target instanceof Element)||!e.target.closest('.cm-content'))return;
    signatureRequest.current?.abort();signatureRequest.current=null;
    if(active){e.preventDefault();e.stopPropagation();setSignature(null);}
-  }}><CodeMirror className="mobile-code-editor-source" onUpdate={u=>{if(u.selectionSet&&positions&&filename)positions.set(filename,u.state.selection.main.head)}} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={(v,update)=>{
+  }}><CodeMirror theme={scheme} className="mobile-code-editor-source" onUpdate={u=>{if(u.selectionSet&&positions&&filename)positions.set(filename,u.state.selection.main.head)}} onCreateEditor={bind} key={documentKey} value={value} height={fitHeight===undefined?height+'px':'100%'} extensions={extensions} editable={!readOnly} readOnly={readOnly} onChange={(v,update)=>{
   onChange(v);signatureRequest.current?.abort();setSignature(null);
   const pos=update.state.selection.main.head;
   if(semantic&&filename&&['(',',',')'].includes(v[pos-1])){
