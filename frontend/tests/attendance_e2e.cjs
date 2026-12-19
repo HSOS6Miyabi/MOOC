@@ -12,7 +12,7 @@ const ids=Object.fromEntries(['teacher','alpha','zulu','class'].map(k=>[k,random
 const tokens=Object.fromEntries(['teacher','alpha','zulu'].map(k=>[k,randomUUID()]));
 const prefix='attendance-ui-'+randomUUID().slice(0,8);
 const extraStudents=Array.from({length:51},(_,i)=>({id:randomUUID(),name:'Page student '+String(i+1).padStart(3,'0'),no:'P'+String(i+1).padStart(3,'0')}));
-const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq','-c',statement],{encoding:'utf8'}).trim();
+const sql=statement=>execFileSync('psql',[db,'-v','ON_ERROR_STOP=1','-Atq'],{input:statement,encoding:'utf8',env:{...process.env,PGCLIENTENCODING:'UTF8'}}).trim();
 const endpoint='/classes/'+ids.class+'/attendance';
 const errors=[];
 let browser,proxy,oldSettings,campusUrl,delayCampus=false;
@@ -75,7 +75,7 @@ async function pageFor(role,mobile=false,slowList=false){
    await page.locator('.attendance-screen').getByRole('button',{name:'刷新',exact:true}).click();
    await page.getByText('正在读取考勤…',{exact:true}).waitFor();
    await empty.waitFor();
-   assert.equal(reads,1,'the periodic refresh must not interrupt an outstanding list read');
+   assert.equal(reads,1,'the live list subscription must not repeat an outstanding manual read');
   }finally{await page.unroute(listUrl,slowRead);}
  }
  return {page,context};
@@ -101,7 +101,7 @@ function cleanup(){
 }
 (async()=>{
  try{
-  setup();const campusIp=await startCampus();browser=await chromium.launch({headless:true});
+  setup();const campusIp=await startCampus();browser=await chromium.launch({headless:true,executablePath:process.env.SMARTCOURSE_CHROME});
   const teacher=await pageFor('teacher',false,true);
   const page=teacher.page;
   await page.getByRole('button',{name:'新建考勤',exact:true}).click();
@@ -246,7 +246,12 @@ function cleanup(){
   const start=new Date(Date.now()-60000).toISOString(),end=new Date(Date.now()+3600000).toISOString();
   const large=await api('teacher',endpoint,'POST',{title:'大班考勤',starts_at:start,ends_at:end,code_enabled:false,location_enabled:false,network_enabled:false});
   await page.getByRole('tab',{name:'考勤',exact:true}).click();
+  const rosterStream=page.waitForResponse(response=>{
+   const url=new URL(response.url());
+   return response.status()===200&&url.pathname==='/api/v1'+endpoint+'/events'&&url.searchParams.get('attendance_id')===large.id;
+  });
   await page.getByRole('row').filter({hasText:'大班考勤'}).getByRole('button',{name:'管理',exact:true}).click();
+  assert.match(await (await rosterStream).headerValue('content-type'),/^text\/event-stream/);
   const largeRoster=page.getByRole('region',{name:'学生考勤名单'});
   const pagination=page.getByRole('navigation',{name:'学生考勤名单分页'});
   const rows=largeRoster.locator('tbody tr');
@@ -279,32 +284,63 @@ function cleanup(){
   const lastStudent=extraStudents.at(-1);
   const target=largeDetail.items.find(s=>s.id===lastStudent.id);
   const largeUrl=origin+'/api/v1'+endpoint+'/'+large.id;
-  let detailReads=0,releaseRead;
-  const updated=new Promise(resolve=>{releaseRead=resolve;});
-  await page.route(largeUrl,async route=>{
-   if(++detailReads===1){
-    await updated;
+  const refreshRoster=page.getByRole('button',{name:'刷新名单',exact:true});
+  const lastStatus=largeRoster.getByRole('switch',{name:lastStudent.name+'出勤',exact:true});
+  await page.clock.install();
+  let detailReads=0,releaseRead,storeSnapshot,failSnapshot;
+  const holdResponse=new Promise(resolve=>{releaseRead=resolve;});
+  const snapshot=new Promise((resolve,reject)=>{storeSnapshot=resolve;failSnapshot=reject;});
+  const slowRoster=async route=>{
+   if(route.request().method()!=='GET'||++detailReads!==1)return route.continue();
+   try{
+    // Capture a real snapshot before the other client edits the record.
     const response=await route.fetch();
-    await new Promise(resolve=>setTimeout(resolve,6200));
+    assert.equal(response.status(),200);
+    assert.equal((await response.json()).items.find(s=>s.id===target.id).present,true);
+    storeSnapshot();
+    await holdResponse;
     await route.fulfill({response});
-   }else await route.continue();
-  });
+   }catch(error){failSnapshot(error);await route.abort().catch(()=>{});}
+  };
+  await page.route(largeUrl,slowRoster);
   try{
-   assert.equal(await largeRoster.getByRole('switch',{name:lastStudent.name+'出勤',exact:true}).isChecked(),true);
+   assert.equal(await lastStatus.isChecked(),true);
+   const requestStarted=page.waitForRequest(req=>req.url()===largeUrl&&req.method()==='GET');
+   await refreshRoster.click();
+   await requestStarted;
+   await snapshot;
    await api('teacher',endpoint+'/'+large.id+'/records','POST',{rows:[{user_id:target.id,present:false,version:target.version}]});
-  }finally{releaseRead();}
-  await page.waitForFunction(label=>[...document.querySelectorAll('input[role=switch]')].some(input=>input.getAttribute('aria-label')===label&&!input.checked),lastStudent.name+'出勤');
-  assert.equal(detailReads,1,'slow roster read must complete before another automatic request');
-  await page.unroute(largeUrl);
-  const failedPoll=route=>route.fulfill({status:503,json:{error:'名单自动刷新测试失败'}});
-  await page.route(largeUrl,failedPoll);
-  const pollError=page.getByRole('alert').filter({hasText:'自动刷新考勤名单失败'});
+   await page.clock.runFor(7000);
+   assert.equal(detailReads,1,'the pushed roster change must not issue another GET during a slow manual read');
+   assert.equal(await refreshRoster.isDisabled(),true);
+   assert.equal(await lastStatus.isChecked(),true,'an in-flight action preserves the displayed snapshot');
+   assert.equal(await rows.count(),3);
+   releaseRead();
+   await page.waitForFunction(label=>[...document.querySelectorAll('input[role=switch]')].some(input=>input.getAttribute('aria-label')===label&&!input.checked),lastStudent.name+'出勤');
+   assert.equal(detailReads,1,'the real SSE snapshot wins over the stale response without another GET');
+  }finally{releaseRead();await page.unroute(largeUrl,slowRoster);}
+
+  let failedReads=0;
+  const failedManualRead=route=>{
+   failedReads++;
+   return route.fulfill({status:503,json:{error:'名单手动刷新测试失败'}});
+  };
+  await page.route(largeUrl,failedManualRead);
+  const readError=page.getByRole('alert').filter({hasText:'名单手动刷新测试失败'});
   try{
-   await pollError.waitFor();
+   await refreshRoster.click();
+   await readError.waitFor();
    await page.getByText('名单最后更新：',{exact:false}).waitFor();
-   assert.equal(await rows.count(),3,'a failed poll preserves the current roster page');
-  }finally{await page.unroute(largeUrl,failedPoll);}
-  await pollError.waitFor({state:'hidden'});
+   assert.equal(await rows.count(),3,'a failed manual read preserves the current roster page');
+   assert.equal(await lastStatus.isChecked(),false);
+   await page.clock.runFor(7000);
+   assert.equal(failedReads,1,'a failed manual read must not start an automatic retry');
+  }finally{await page.unroute(largeUrl,failedManualRead);}
+  const recovered=page.waitForResponse(res=>res.url()===largeUrl&&res.request().method()==='GET'&&res.status()===200);
+  await refreshRoster.click();
+  await recovered;
+  await readError.waitFor({state:'hidden'});
+  console.log('PASS attendance real roster push, slow read coalescing, and manual failure recovery');
   const listResponse=await api('teacher',endpoint);
   const actual=listResponse.items.find(item=>item.id===large.id);
   const fillers=Array.from({length:50},(_,i)=>({...actual,id:randomUUID(),title:'分页考勤 '+(i+1),starts_at:new Date(Date.parse(actual.starts_at)+(i+1)*1000).toISOString()}));
