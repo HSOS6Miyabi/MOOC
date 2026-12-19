@@ -6,8 +6,9 @@ use axum::{Json, extract::State, http::HeaderMap};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgListener};
 use std::{io::Write, sync::Arc, time::Duration};
-use tokio::io::AsyncWriteExt;
+use tokio::{io::AsyncWriteExt, sync::watch};
 use uuid::Uuid;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -299,11 +300,34 @@ pub async fn test(
     Ok(Json(json!({"ok":true})))
 }
 
+type MailRow = (i64, String, String, String, bool, String);
+
+async fn claim(db: &PgPool, lease: Uuid) -> Result<Option<MailRow>> {
+    Ok(sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body,u.enabled,n.kind")
+        .bind(lease).fetch_optional(db).await?)
+}
+
+async fn finish(db: &PgPool, id: i64, lease: Uuid, status: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE user_notifications SET email_status=CASE
+        WHEN $3='sent' THEN 'sent'
+        WHEN email_status='disabled' THEN 'disabled'
+        WHEN $3='pending' AND email_attempts>=5 THEN 'failed'
+        ELSE $3 END,
+        email_available_at=now()+make_interval(secs=>30*power(2,email_attempts)::int),
+        email_lease=NULL WHERE id=$1 AND email_lease=$2",
+    )
+    .bind(id)
+    .bind(lease)
+    .bind(status)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn deliver(app: &App, config: &Config) -> Result<bool> {
     let lease = Uuid::new_v4();
-    let row: Option<(i64,String,String,String,bool,String)> = sqlx::query_as("WITH next AS (SELECT id FROM user_notifications WHERE email_status IN ('pending','sending') AND email_available_at<=now() AND email_attempts<5 ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE user_notifications n SET email_status='sending',email_attempts=email_attempts+1,email_lease=$1,email_available_at=now()+interval '2 minutes' FROM next,users u WHERE n.id=next.id AND u.id=n.user_id RETURNING n.id,u.email,n.title,n.body,u.enabled,n.kind")
-        .bind(lease).fetch_optional(&app.db).await?;
-    let Some((id, to, title, body, enabled, kind)) = row else {
+    let Some((id, to, title, body, enabled, kind)) = claim(&app.db, lease).await? else {
         return Ok(false);
     };
     let subscribed: bool = sqlx::query_scalar("SELECT email_status='sending' AND email_preference_allows(user_id,kind) AND notification_email_status()='pending' FROM user_notifications WHERE id=$1 AND email_lease=$2")
@@ -320,43 +344,188 @@ async fn deliver(app: &App, config: &Config) -> Result<bool> {
             "pending"
         }
     };
-    sqlx::query(
-        "UPDATE user_notifications SET email_status=CASE
-        WHEN $3='sent' THEN 'sent'
-        WHEN email_status='disabled' THEN 'disabled'
-        WHEN $3='pending' AND email_attempts>=5 THEN 'failed'
-        ELSE $3 END,
-        email_available_at=now()+make_interval(secs=>30*power(2,email_attempts)::int),
-        email_lease=NULL WHERE id=$1 AND email_lease=$2",
-    )
-    .bind(id)
-    .bind(lease)
-    .bind(status)
-    .execute(&app.db)
-    .await?;
+    finish(&app.db, id, lease, status).await?;
     Ok(true)
 }
 
-pub async fn schedule(app: Arc<App>) {
-    loop {
-        let result = async {
-            let config = load(&app).await?;
-            if !config.enabled {
-                return Ok(false);
-            }
-            config.validate()?;
-            sqlx::query("UPDATE user_notifications SET email_status='failed',email_lease=NULL WHERE email_status='sending' AND email_attempts>=5 AND email_available_at<=now()").execute(&app.db).await?;
-            deliver(&app, &config).await
+const MAIL_CHANNEL: &str = "smartcourse_mail_queue_v1";
+const INITIAL_LISTENER_RETRY: Duration = Duration::from_millis(250);
+
+// One listener and a coalescing in-process signal per application process,
+// regardless of number of recipients. Keep consuming events even during SMTP.
+async fn listen(db: &PgPool, events: watch::Sender<bool>) {
+    let mut retry = INITIAL_LISTENER_RETRY;
+    while !db.is_closed() {
+        let connected = async {
+            let mut listener = PgListener::connect_with(db).await?;
+            listener.eager_reconnect(false);
+            listener.listen(MAIL_CHANNEL).await?;
+            Ok::<_, sqlx::Error>(listener)
         }
         .await;
-        crate::scheduler::observe(&app, "mail_delivery", result.is_ok()).await;
-        match result {
-            Ok(true) => continue,
-            Ok(false) => (),
-            Err(error) => tracing::warn!(?error, "notification delivery failed"),
+        match connected {
+            Ok(mut listener) => {
+                retry = INITIAL_LISTENER_RETRY;
+                // LISTEN is committed before publishing this first wake. The
+                // drainer must take a new authoritative snapshot after a gap.
+                events.send_replace(true);
+                while let Ok(Some(_)) = listener.try_recv().await {
+                    events.send_replace(true);
+                }
+                events.send_replace(false);
+                if !db.is_closed() {
+                    tracing::warn!("mail queue listener disconnected");
+                }
+            }
+            Err(_) if !db.is_closed() => tracing::warn!("mail queue listener unavailable"),
+            Err(_) => break,
         }
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        if !db.is_closed() {
+            tokio::time::sleep(retry).await;
+            retry = (retry * 2).min(Duration::from_secs(10));
+        }
     }
+}
+
+// Includes final-attempt sending leases so they can be marked failed even if
+// no mail can be claimed. PostgreSQL supplies the time delta, not the web clock.
+async fn next_ready(db: &PgPool) -> Result<Option<Duration>> {
+    let seconds: Option<f64> = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM GREATEST(email_available_at-statement_timestamp(),interval '0'))::float8
+         FROM user_notifications WHERE email_status IN ('pending','sending')
+           AND (email_status='sending' OR email_attempts<5)
+         ORDER BY email_available_at,id LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()))
+}
+
+async fn finalize_expired(db: &PgPool) -> Result<u64> {
+    Ok(sqlx::query(
+        "WITH expired AS (
+             SELECT id FROM user_notifications WHERE email_status='sending'
+               AND email_attempts>=5 AND email_available_at<=now()
+             ORDER BY email_available_at,id FOR UPDATE SKIP LOCKED LIMIT 128
+         )
+         UPDATE user_notifications n SET email_status='failed',email_lease=NULL
+         FROM expired WHERE n.id=expired.id",
+    )
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
+// A committed due row can temporarily be locked by another transaction,
+// including one that will roll back and send no NOTIFY. Wait only on such a
+// known head after the normal nonblocking SKIP LOCKED path; never spin on it.
+async fn wait_for_due_unlock(db: &PgPool) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '2s'")
+        .execute(&mut *tx)
+        .await?;
+    let result = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM user_notifications WHERE email_status IN ('pending','sending')
+           AND (email_status='sending' OR email_attempts<5) AND email_available_at<=now()
+         ORDER BY email_available_at,id FOR UPDATE LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await;
+    tx.rollback().await?;
+    match result {
+        Ok(_) => Ok(()),
+        Err(sqlx::Error::Database(err)) if err.code().as_deref() == Some("55P03") => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+enum QueueState {
+    Continue,
+    Sleep(Option<Duration>),
+    InvalidConfig,
+}
+
+async fn drain_one(app: &App) -> Result<QueueState> {
+    let config = match load(app).await {
+        Ok(config) => config,
+        Err(error) if error.0 == axum::http::StatusCode::BAD_REQUEST => {
+            return Ok(QueueState::InvalidConfig);
+        }
+        Err(error) => return Err(error),
+    };
+    if !config.enabled {
+        return Ok(QueueState::Sleep(None));
+    }
+    if config.validate().is_err() {
+        return Ok(QueueState::InvalidConfig);
+    }
+    let expired = finalize_expired(&app.db).await?;
+    if deliver(app, &config).await? || expired == 128 {
+        return Ok(QueueState::Continue);
+    }
+    let delay = next_ready(&app.db).await?;
+    if delay == Some(Duration::ZERO) {
+        wait_for_due_unlock(&app.db).await?;
+        return Ok(QueueState::Continue);
+    }
+    Ok(QueueState::Sleep(delay))
+}
+
+async fn wake(events: &mut watch::Receiver<bool>, deadline: Option<Duration>) -> bool {
+    match deadline {
+        Some(delay) => tokio::select! {
+            biased;
+            changed = events.changed() => changed.is_ok(),
+            _ = tokio::time::sleep(delay) => true,
+        },
+        None => events.changed().await.is_ok(),
+    }
+}
+
+async fn drain(app: &App, mut events: watch::Receiver<bool>) {
+    let mut retry = INITIAL_LISTENER_RETRY;
+    loop {
+        let listening = *events.borrow_and_update();
+        if !listening {
+            if !wake(&mut events, None).await {
+                return;
+            }
+            continue;
+        }
+        let state = drain_one(app).await;
+        let successful = matches!(&state, Ok(QueueState::Continue | QueueState::Sleep(_)));
+        crate::scheduler::observe(app, "mail_delivery", successful).await;
+        let deadline = match state {
+            Ok(QueueState::Continue) => {
+                retry = INITIAL_LISTENER_RETRY;
+                continue;
+            }
+            Ok(QueueState::Sleep(delay)) => {
+                retry = INITIAL_LISTENER_RETRY;
+                delay
+            }
+            Ok(QueueState::InvalidConfig) => {
+                tracing::warn!("mail delivery paused: invalid SMTP configuration");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(?error, "notification delivery failed");
+                // Recovery from an actual SQL/processing failure, never an
+                // idle query. Do not retry if the listener has disconnected.
+                let delay = retry;
+                retry = (retry * 2).min(Duration::from_secs(10));
+                Some(delay)
+            }
+        };
+        if !wake(&mut events, deadline).await {
+            return;
+        }
+    }
+}
+
+pub async fn schedule(app: Arc<App>) {
+    let (changes, events) = watch::channel(false);
+    tokio::join!(listen(&app.db, changes), drain(&app, events));
 }
 
 #[cfg(test)]
@@ -374,3 +543,6 @@ mod tests {
         assert_eq!(quoted("a\"b\\c"), "\"a\\\"b\\\\c\"");
     }
 }
+#[cfg(test)]
+#[path = "mail_queue_tests.rs"]
+mod queue_tests;
