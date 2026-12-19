@@ -347,9 +347,17 @@ async (sourcePage, capture = async () => {}) => {
   await lessonRow().getByRole('button', { name: '编辑' }).click();
   await teacher.locator('[aria-label="editable markdown"]').waitFor({ state: 'visible' });
   await teacher.locator('[aria-label="editable markdown"]').fill(localDraftText);
-  await teacher.locator('.course-author-draft-status').filter({hasText:'本机草稿已保存'}).waitFor({timeout:5000});
   const teacherId=await teacher.evaluate(async()=>{const response=await fetch('/api/v1/me');return (await response.json()).user.id;});
-  check('local course drafts are scoped to the signed-in account',await teacher.evaluate(id=>Object.keys(localStorage).some(key=>key.startsWith('smartcourse-course-draft:'+id+':')),teacherId));
+  const localDraftKey='smartcourse-course-draft:'+teacherId+':'+result.ids.collectionId+':'+result.ids.itemId;
+  // Wait for the exact persisted content rather than a transient status label
+  // that can be superseded by other authoring status messages.
+  await teacher.waitForFunction(({key,text})=>{
+    const raw=localStorage.getItem(key);
+    if(!raw)return false;
+    const value=JSON.parse(raw).value;
+    return value?.blocks?.some(block=>block.kind==='markdown'&&block.markdown?.includes(text))===true;
+  },{key:localDraftKey,text:localDraftText});
+  check('local course drafts are scoped to the signed-in account',await teacher.evaluate(key=>!!localStorage.getItem(key),localDraftKey));
   await teacher.getByRole('button',{name:'退出编辑',exact:true}).click();
   teacher.once('dialog', dialog => { void dialog.accept(); });
   await lessonRow().getByRole('button', { name: '编辑' }).click();
