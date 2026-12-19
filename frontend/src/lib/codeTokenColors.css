@@ -193,3 +193,9 @@
 .sc-code-palette .cm-tooltip-autocomplete > ul > li[aria-selected="true"] { color: var(--sc-popup-text); background: var(--sc-popup-active); }
 .sc-code-palette .cm-completionMatchedText { color: var(--sc-popup-match); }
 .sc-code-palette .cm-completionDetail { opacity: 1; }
+
+/* Plain prose rendered as a fenced Monaco snippet has the editor's default
+   foreground, not the tooltip's. Keep it readable only inside the popup. */
+.sc-code-palette :is(.suggest-details .docs,.monaco-hover,.parameter-hints-widget) .monaco-tokenized-source .mtk1 {
+  color: var(--sc-popup-text);
+}
