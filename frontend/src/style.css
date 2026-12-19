@@ -267,8 +267,6 @@ input[type=checkbox],input[type=radio]{width:17px;height:17px;flex:none;accent-c
 .java-focus-toggle[aria-pressed=true]{background:#dbeafe;color:#1d4ed8}
 .java-run-short-label{display:none}
 @media(max-width:767px){
- .java-file-workspace>.java-files-toolbar{flex-wrap:nowrap}
- .java-file-workspace>.java-files-toolbar>.code-tabs{flex:1 1 auto;min-width:0}
  .java-file-workspace>.java-files-toolbar>:is(.java-new-file,.java-focus-toggle){
   flex:0 0 44px;width:44px;min-width:44px;height:44px;min-height:44px;padding:0
  }
@@ -1147,8 +1145,8 @@ select:not([multiple]):not([size]){
 .content-row[draggable=true],.order-grip{cursor:grab}
 .order-grip{vertical-align:middle;margin-right:6px;color:#7085a2}
 
-.java-files-toolbar{display:flex;align-items:center;min-width:0;max-width:100%;gap:3px;padding:3px 5px;background:#f1f5f9;border-radius:8px 8px 0 0}
-.java-files-toolbar .code-tabs{min-width:0;padding:2px;flex:0 1 auto}
+.java-files-toolbar{display:flex;flex-wrap:wrap;align-items:center;min-width:0;max-width:100%;gap:3px;padding:3px 5px;background:#f1f5f9;border-radius:8px 8px 0 0}
+.java-files-toolbar .code-tabs{min-width:0;padding:2px;flex:1 1 0}
 .java-files-toolbar .java-new-file{display:inline-flex;align-items:center;gap:.25rem;flex:none;padding:7px 9px;background:transparent;border:0;color:#244c70;font-size:.85rem}
 .java-files-toolbar .java-new-file:hover:not(:disabled){background:white}
 .java-files-toolbar{container:editor-toolbar / inline-size}
@@ -1158,6 +1156,11 @@ select:not([multiple]):not([size]){
 @container editor-toolbar (max-width:520px){
  .java-files-toolbar .java-toolbar-button-text,.java-files-toolbar .java-file-type-icon{display:none}
  .java-files-toolbar :is(.java-new-file,.java-focus-toggle,.java-toolbar-run){width:44px;max-width:44px;padding:0}
+}
+/* Keep the file list readable when history, preferences and full screen share a narrow toolbar. */
+@container editor-toolbar (max-width:420px){
+ .java-file-workspace>.java-files-toolbar>.code-tabs{flex:0 0 100%}
+ .java-files-toolbar>.java-toolbar-actions{max-width:100%;flex-wrap:wrap;justify-content:flex-end}
 }
 .java-name-prompt{position:fixed;z-index:1020;display:grid;gap:8px;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:12px;border:1px solid var(--border,#dce3ee);border-radius:10px;background:var(--surface,#fff);color:var(--text,#1e293b);box-shadow:0 12px 32px #0f172a26}
 .java-name-prompt label{font-size:13px;font-weight:600}
