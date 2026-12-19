@@ -353,6 +353,7 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     )}
     $blocks = @($m1,$bv,$bc,$bd,$m2)
     Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Empty blocks';blocks=@()}) 400 'explicit empty is not legacy mode'
+    Assert-Status (Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Explicit null on create';kind='content';body_markdown='Legacy text';blocks=$null}) 400 'only the PATCH round trip of an existing legacy row accepts explicit null'
     $newBlocks = Invoke-Api -Method POST -Path "$bp/items" -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='All four block types';blocks=$blocks}
     Assert-Status $newBlocks 200 'teacher saves all four types, repeated Markdown, and multiple code files'
     $blockItemId = [string]$newBlocks.Json.id
@@ -397,6 +398,10 @@ INSERT INTO assets(id,owner_id,name,path,media_type,size) VALUES
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{expected_content_revision=$got.content_revision;blocks=$blocks}) 409 'stale update cannot overwrite order'
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Old client draft';body_markdown='Must not erase structured data'}) 400 'old client cannot erase blocks'
     Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Metadata only'}) 200 'old metadata-only update preserves blocks'
+    $beforeNull = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
+    Assert-Status (Invoke-Api -Method PATCH -Path $bi -Cookie $teacherCookie -Origin $script:AllowedOrigin -Body @{title='Stale legacy draft';body_markdown='Must not erase structured data';blocks=$null}) 400 'explicit null cannot erase a structured row'
+    $afterNull = @((Invoke-Api -Method GET -Path "$bp/items" -Cookie $teacherCookie).Json.items | Where-Object {$_.id -eq $blockItemId})[0]
+    Assert-True (($afterNull.content_revision -eq $beforeNull.content_revision) -and ((ConvertTo-Json -InputObject $afterNull.blocks -Depth 30 -Compress) -ceq (ConvertTo-Json -InputObject $beforeNull.blocks -Depth 30 -Compress))) 'rejected null leaves the structured revision and full array unchanged'
     Assert-Status (Invoke-Api -Method GET -Path $mp -Cookie $studentACookie) 403 'removed doc is not granted to student by history'
     $bh = Invoke-Api -Method GET -Path "$bi/revisions" -Cookie $teacherCookie
     Assert-Status $bh 200 'teacher reads immutable structured history'
@@ -907,6 +912,9 @@ INSERT INTO exam_events(id,attempt_id,kind) VALUES
     Assert-Status $collaboratorItems 200 'collaborator reads collection items'
     $revisionOne = @($collaboratorItems.Json.items | Where-Object { $_.id -eq $videoItemId })[0]
     Assert-True ($revisionOne.asset_id -eq $assetId -and $revisionOne.body_markdown.Contains("/api/v1/assets/$imageAId")) 'existing media item keeps its linked asset and original illustration'
+    Assert-True ($revisionOne.Contains('blocks') -and $null -eq $revisionOne.blocks) 'legacy GET contains the explicit null returned by the API'
+    Assert-Status (Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$videoItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body @{title='Empty array is invalid';kind='video';asset_id=$assetId;blocks=@()}) 400 'legacy PATCH still rejects an explicit empty array'
+    Assert-Status (Invoke-Api -Method PATCH -Path "/api/v1/collections/$collectionId/items/$videoItemId" -Cookie $collaboratorCookie -Origin $script:AllowedOrigin -Body @{title='Wrong type is invalid';kind='video';asset_id=$assetId;blocks='invalid'}) 400 'legacy PATCH still rejects a non-array value'
     $itemEditBody = $revisionOne
     $itemEditBody['title'] = 'Video edited by collaborator'
     $itemEditBody['description'] = 'Existing video asset retained'

@@ -671,7 +671,6 @@ async fn update_item(
         }
         return Ok(Json(json!({"ok":true})));
     }
-    let blocks = learning_blocks::input(&body)?;
     let mut tx = app.db.begin().await?;
     let prior: Value = sqlx::query_scalar("SELECT to_jsonb(i) FROM items i WHERE i.id=$1 AND i.collection_id=$2 AND i.purged_at IS NULL FOR UPDATE")
         .bind(item).bind(collection).fetch_optional(&mut *tx).await?.ok_or(crate::domain::missing())?;
@@ -687,6 +686,14 @@ async fn update_item(
             ));
         }
     }
+    // Legacy GETs and revision snapshots include blocks:null. Only a still-legacy
+    // row, checked under FOR UPDATE, may round-trip that sentinel on PATCH.
+    let blocks =
+        if body.get("blocks") == Some(&Value::Null) && prior.get("blocks") == Some(&Value::Null) {
+            None
+        } else {
+            learning_blocks::input(&body)?
+        };
     let mut meta = body.clone();
     if blocks.is_some() || prior["blocks"].is_array() {
         for key in [
